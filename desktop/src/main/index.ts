@@ -22,7 +22,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { homedir, hostname } from "node:os";
-import { BrowserWindow, app, clipboard, dialog, ipcMain, net, protocol, safeStorage, session, shell, systemPreferences } from "electron";
+import { BrowserWindow, app, clipboard, dialog, ipcMain, net, powerMonitor, protocol, safeStorage, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { BLOB_SCHEME, CH } from "../shared/ipc";
@@ -179,9 +179,14 @@ function createWindow() {
     }
   });
   win.on("closed", () => (win = null));
+  // Back at the window: a chat socket that died meanwhile is found now.
+  win.on("focus", () => bridge.wake());
 }
 
 app.whenReady().then(async () => {
+  // After a sleep or a lock the chat socket may be half-open: probe it.
+  powerMonitor.on("resume", () => bridge.wake());
+  powerMonitor.on("unlock-screen", () => bridge.wake());
   const userData = app.getPath("userData");
   drafts = new DraftStore(join(userData, "drafts.json"));
   // AXE_SERVER (development, the Electron end-to-end test): one profile

@@ -2,7 +2,8 @@
  * Server data in TanStack Query: the chat list and each open chat's
  * messages, loaded over HTTP once and then kept current by the chat
  * socket's events (`applyEvent`). A message is never listed twice (ids
- * are global); a `resync` refetches everything shown.
+ * are global); a `resync` refetches everything shown. Our own sends are
+ * also applied from the send reply (`putSent`).
  */
 import { QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
@@ -282,6 +283,15 @@ export function applyEvent(qc: QueryClient, e: BridgeEvent, me: string, viewing:
       void qc.invalidateQueries({ queryKey: keys.chats });
       return;
   }
+}
+
+/** The server's reply to our own send, applied as its socket event would
+ * be: the lane shows it even when the socket is down (half-open after a
+ * sleep), and the socket's copy, when it comes, changes nothing. */
+export function putSent(qc: QueryClient, m: ChatMessage) {
+  const c = qc.getQueryData<Chat[]>(keys.chats)?.find((x) => x.id === m.chat_id);
+  const tag = c?.parent_chat_id != null && c.root_message_id != null ? { parent_chat_id: c.parent_chat_id, root_message_id: c.root_message_id } : {};
+  applyEvent(qc, { type: "message", chat_id: m.chat_id, message: m, ...tag }, m.sender, [m.chat_id]);
 }
 
 /** Opens (or finds) the thread of message `m`: its chat. */

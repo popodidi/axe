@@ -183,7 +183,11 @@ export class MockApi implements AxeApi {
     for (const cb of this.stateCbs) cb(this.state);
   }
 
+  /** The chat socket is half-open: no event reaches the renderer. */
+  deaf = false;
+
   emit(e: BridgeEvent) {
+    if (this.deaf) return;
     for (const cb of this.eventCbs) cb(e);
   }
 

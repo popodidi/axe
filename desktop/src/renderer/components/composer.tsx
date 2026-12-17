@@ -8,13 +8,16 @@
  * user sends it as typed text; Cancel or Esc drops it. A recording under a
  * second, or with no sound, is dropped before transcription. A thread's
  * composer is this same one (its files go into the thread). A failed send
- * keeps the text and its idempotency key, so a retry never posts twice. An
+ * keeps the text and its idempotency key, so a retry never posts twice. A
+ * sent message shows from the send reply, not only from the chat socket. An
  * attached image shows a small local preview in its chip (an object URL,
  * released on remove, send and leave); other files show their name.
  */
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { Attachment } from "../../shared/api-types";
+import { useQueryClient } from "@tanstack/react-query";
 import { newKey, unwrap, useAxe } from "../api";
+import { putSent } from "../chat-data";
 import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";
 import { voicePrefs } from "../voice-prefs";
@@ -61,6 +64,7 @@ export function AttachmentChip({ file, onRemove }: { file: Pending; onRemove: ()
 
 export function Composer({ chatId, variant, placeholder }: { chatId: number; variant: "primary" | "thread"; placeholder: string }) {
   const api = useAxe();
+  const qc = useQueryClient();
   const recorder = useRecorder();
   const hud = useHudStore();
   const cancelled = useHud((s) => s.cancelRecording);
@@ -168,7 +172,7 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
     setSending(true);
     setError("");
     try {
-      await unwrap(api.sendMessage({ chatId, text, attachments, idempotencyKey: key.current.key }));
+      putSent(qc, await unwrap(api.sendMessage({ chatId, text, attachments, idempotencyKey: key.current.key })));
       key.current = null;
       touched.current = true;
       setText("");

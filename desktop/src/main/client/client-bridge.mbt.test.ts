@@ -5,7 +5,8 @@
  * virtual clock. The server's behavior is a generated dimension: version
  * skew (compatible, partial capabilities, 426, client too old, server too
  * old, 401), the server going down and up, socket drops with 1006, 4000 and
- * 4004, duplicate and out-of-order frames, and writes that fail with 5xx or
+ * 4004, a half-open socket (silent, never closed: found by the heartbeat or
+ * by a wake), duplicate and out-of-order frames, and writes that fail with 5xx or
  * a lost connection before they succeed. After every step:
  *
  * - every request and the socket upgrade carry `x-axe-protocol: 2`;
@@ -22,7 +23,7 @@ import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
 import type { BridgeEvent } from "../../shared/frames";
 import { CAP, DESKTOP_PROTOCOL } from "../../shared/protocol";
-import { ClientBridge, type Timers, type WsLike } from "./client-bridge";
+import { ClientBridge, DEAD_MS, WAKE_MS, type Timers, type WsLike } from "./client-bridge";
 
 const config = mbtConfig({ cases: 150, seed: 20261215 });
 const COMMAND = "npm -w axe-desktop test";
@@ -64,6 +65,8 @@ const flush = async () => {
 class FakeWs implements WsLike {
   handlers: Record<string, ((...a: unknown[]) => void)[]> = {};
   closed = false;
+  /** Half-open: open on both ends, but nothing crosses either way. */
+  dead = false;
   constructor(
     readonly url: string,
     readonly headers: Record<string, string>,
@@ -76,7 +79,15 @@ class FakeWs implements WsLike {
     for (const h of this.handlers[ev] ?? []) h(...a);
   }
   send(v: unknown) {
-    if (!this.closed) this.fire("message", JSON.stringify(v));
+    if (!this.closed && !this.dead) this.fire("message", JSON.stringify(v));
+  }
+  ping() {
+    queueMicrotask(() => {
+      if (!this.closed && !this.dead) this.fire("pong");
+    });
+  }
+  terminate() {
+    this.closed = true;
   }
   serverClose(code: number) {
     if (this.closed) return;
@@ -190,10 +201,10 @@ type Real = {
 
 const cov = new Coverage("client-bridge", {
   states: ["connected", "offline", "unauthorized", "client_too_old", "server_too_old", "reconnecting"],
-  transitions: ["post", "drop", "send", "switch", "version", "down", "up", "stale", "retry"],
+  transitions: ["post", "drop", "half_open", "wake", "send", "switch", "version", "down", "up", "stale", "retry"],
   guards: ["capabilities:threads"],
   invariants: ["protocol_header", "one_socket", "ordered_no_dups", "no_gaps", "no_stale_profile", "idempotent_writes", "state"],
-  faults: ["drop_1006", "resync_4000", "revoked_4004", "server_down", "write_500", "write_lost", "dup_frame", "426", "401", "client_too_old", "server_too_old", "partial"],
+  faults: ["half_open_heartbeat", "half_open_wake", "drop_1006", "resync_4000", "revoked_4004", "server_down", "write_500", "write_lost", "dup_frame", "426", "401", "client_too_old", "server_too_old", "partial"],
 });
 
 function expectedStatus(m: Model) {
@@ -323,6 +334,45 @@ class Drop extends Cmd {
   toString = () => `drop(${this.code})`;
 }
 
+class HalfOpen extends Cmd {
+  name = "half_open";
+  constructor(readonly wake: boolean) {
+    super();
+  }
+  check = (m: Readonly<Model>) => m.status === "connected";
+  async apply(m: Model, r: Real) {
+    const s = r.servers[m.server];
+    const live = s.sockets.find((w) => !w.closed);
+    if (!live) return;
+    live.dead = true;
+    s.post(1);
+    if (this.wake) {
+      // A wake finds it well before the heartbeat would.
+      r.bridge.wake();
+      await r.clock.advance(WAKE_MS + 2_000);
+    } else {
+      // Pings go unanswered: still "connected" until the deadline.
+      await r.clock.advance(DEAD_MS - 1_000);
+      expect(r.bridge.state.status).toBe("connected");
+      await r.clock.advance(3_000);
+    }
+    expect(live.closed).toBe(true);
+    cov.fault(this.wake ? "half_open_wake" : "half_open_heartbeat", r.bridge.state.status === "connected");
+  }
+  toString = () => `half_open(${this.wake ? "wake" : "heartbeat"})`;
+}
+
+class Wake extends Cmd {
+  name = "wake";
+  async apply(m: Model, r: Real) {
+    const before = r.servers[m.server].sockets.length;
+    r.bridge.wake();
+    await r.clock.advance(WAKE_MS + 2_000);
+    // A live socket answers the probe: no reconnect.
+    if (m.status === "connected") expect(r.servers[m.server].sockets.length).toBe(before);
+  }
+}
+
 class Down extends Cmd {
   name = "down";
   check = (m: Readonly<Model>) => m.up[m.server];
@@ -415,6 +465,8 @@ const commands = [
   fc.integer({ min: 1, max: 4 }).map((n) => new Post(n)),
   fc.constant(new Stale()),
   fc.constantFrom(1006 as const, 4000 as const, 4004 as const).map((c) => new Drop(c)),
+  fc.boolean().map((w) => new HalfOpen(w)),
+  fc.constant(new Wake()),
   fc.constant(new Down()),
   fc.constant(new Up()),
   fc.constantFrom<Version>("ok", "ok", "partial", "426", "client_too_old", "server_too_old", "401").map((v) => new SetVersion(v)),

@@ -211,7 +211,10 @@ newest message. Message ids are global, so messages come once each, in id
 order, with no gaps. A client that falls behind is closed with code
 `4000`: reconnect with `after=` the last id you got and reload the chat
 list. One whose credential stops working (revoked, expired) is closed with
-`4004`. `?chat=<id>` (the protocol 1 per-chat socket) is a 400. Same pings
+`4004`. A socket can also die with no close at all (a laptop sleep, a
+network change): ping it and reconnect with `after=` when nothing (no frame,
+ping or pong) arrives for a while (Desktop: a ping every 15 s, dead after
+45 s). `?chat=<id>` (the protocol 1 per-chat socket) is a 400. Same pings
 and limits as the change stream ([API](../reference/api.md)); the hub is
 `crates/axe-server/src/server/chat_hub.rs`, the cursor `Feed` in
 `messaging.rs`.

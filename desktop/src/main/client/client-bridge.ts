@@ -8,7 +8,12 @@
  * `GET /healthz` (offline vs alive), `GET /api/version` (protocol overlap and
  * capabilities), then the single user-scoped chat socket `GET /api/chat/ws`,
  * which opens with `hello`. A drop reconnects with backoff and `after=` the
- * newest message id seen, so no message is lost or repeated; a `4000` close
+ * newest message id seen, so no message is lost or repeated. A socket can
+ * also die without a close (a laptop sleep, a network change: half-open),
+ * so the bridge pings every [`HEARTBEAT_MS`] and drops a socket that has
+ * sent nothing (no frame, ping or pong) for [`DEAD_MS`]; `wake()` (resume,
+ * unlock, window focus) probes it at once with a [`WAKE_MS`] deadline, or
+ * reconnects now when it is waiting out a backoff. A `4000` close
  * (the client fell behind) reconnects at once and tells the renderer to
  * refetch; `4004` (credential revoked) stops. A new config (a profile switch)
  * bumps the epoch: anything the old socket or old requests still deliver is
@@ -49,7 +54,12 @@ export type WsLike = {
   on(ev: "message", cb: (data: unknown) => void): void;
   on(ev: "close", cb: (code: number, reason: unknown) => void): void;
   on(ev: "error", cb: (err: unknown) => void): void;
+  on(ev: "ping" | "pong", cb: () => void): void;
   close(code?: number): void;
+  /** A WebSocket ping (the server answers with a pong). */
+  ping?(): void;
+  /** Drops the connection at once, with no closing handshake. */
+  terminate?(): void;
 };
 
 export type Timers = {
@@ -63,12 +73,23 @@ export type BridgeDeps = {
   timers?: Timers;
   /** Request timeout. */
   timeoutMs?: number;
+  /** How often the bridge pings the chat socket. */
+  heartbeatMs?: number;
+  /** A socket silent this long is dead: dropped and reconnected. */
+  deadMs?: number;
+  /** After `wake()`, a socket silent this long is dead. */
+  wakeMs?: number;
 };
 
 export const RESYNC = 4000;
 export const REVOKED = 4004;
 export const BACKOFF_MS = [500, 1000, 2000, 4000, 8000, 15000];
 export const SEND_RETRY_MS = [300, 900];
+/** The server pings every 30 s too, so a live socket is never silent for
+ * [`DEAD_MS`] even when it carries no chat traffic. */
+export const HEARTBEAT_MS = 15_000;
+export const DEAD_MS = 45_000;
+export const WAKE_MS = 5_000;
 
 const realTimers: Timers = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -95,6 +116,9 @@ export class ClientBridge {
   private epoch = 0;
   private ws: WsLike | null = null;
   private timer: unknown = null;
+  /** The live socket's heartbeat and deadline timers. */
+  private beat: unknown = null;
+  private deadline: unknown = null;
   private attempt = 0;
   private dropped = false;
   private stopped = true;
@@ -107,7 +131,7 @@ export class ClientBridge {
 
   constructor(cfg: BridgeConfig, deps: BridgeDeps) {
     this.cfg = cfg;
-    this.deps = { timers: realTimers, timeoutMs: 15_000, ...deps };
+    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, ...deps };
     this.state = this.blank("connecting");
   }
 
@@ -167,9 +191,7 @@ export class ClientBridge {
     this.stopped = true;
     this.epoch++;
     this.clearTimer();
-    const ws = this.ws;
-    this.ws = null;
-    ws?.close(1000);
+    this.closeWs();
   }
 
   /** A new server (a profile switch): nothing of the old one leaks through. */
@@ -188,12 +210,75 @@ export class ClientBridge {
   retry() {
     this.clearTimer();
     this.attempt = 0;
-    const ws = this.ws;
-    this.ws = null;
+    this.closeWs();
     this.epoch++;
-    ws?.close(1000);
     this.stopped = false;
     return this.connect(this.epoch);
+  }
+
+  /** The machine woke, the screen unlocked or the window took focus: a
+   * socket that died meanwhile may still look open. Probe it now (a ping
+   * that must be answered within [`WAKE_MS`]); a reconnect waiting out its
+   * backoff runs now. */
+  wake() {
+    if (this.stopped) return;
+    const ws = this.ws;
+    if (ws) {
+      this.arm(ws, this.epoch, this.deps.wakeMs);
+      try {
+        ws.ping?.();
+      } catch {
+        // Not open yet: the deadline still covers it.
+      }
+      return;
+    }
+    if (this.timer !== null && this.state.status !== "connected") {
+      this.clearTimer();
+      this.attempt = 0;
+      void this.connect(this.epoch);
+    }
+  }
+
+  /** Closes the socket (if any) and stops its heartbeat. */
+  private closeWs() {
+    this.clearBeat();
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close(1000);
+  }
+
+  private clearBeat() {
+    if (this.beat !== null) this.deps.timers.clearTimeout(this.beat);
+    if (this.deadline !== null) this.deps.timers.clearTimeout(this.deadline);
+    this.beat = null;
+    this.deadline = null;
+  }
+
+  /** (Re)starts `ws`'s deadline: dead unless it sends something within `ms`. */
+  private arm(ws: WsLike, epoch: number, ms = this.deps.deadMs) {
+    if (this.deadline !== null) this.deps.timers.clearTimeout(this.deadline);
+    this.deadline = this.deps.timers.setTimeout(() => {
+      this.deadline = null;
+      if (epoch !== this.epoch || this.ws !== ws) return;
+      // Half-open: no close will ever come, so end it here.
+      if (ws.terminate) ws.terminate();
+      else ws.close(1000);
+      this.lost(ws, epoch, 1006);
+    }, ms);
+  }
+
+  /** Pings `ws` every [`HEARTBEAT_MS`] while it is the live socket. */
+  private pulse(ws: WsLike, epoch: number) {
+    this.beat = this.deps.timers.setTimeout(() => {
+      this.beat = null;
+      if (epoch !== this.epoch || this.ws !== ws) return;
+      try {
+        ws.ping?.();
+      } catch {
+        // Not open: the deadline ends it.
+      }
+      this.pulse(ws, epoch);
+    }, this.deps.heartbeatMs);
   }
 
   private clearTimer() {
@@ -269,10 +354,8 @@ export class ClientBridge {
   private toState(status: ConnState["status"], detail?: string) {
     if (status === "unauthorized" || status === "client_too_old" || status === "server_too_old") {
       this.clearTimer();
-      const ws = this.ws;
-      this.ws = null;
+      this.closeWs();
       this.epoch++;
-      ws?.close(1000);
     }
     this.set({ status, detail });
   }
@@ -348,8 +431,18 @@ export class ClientBridge {
     }
     this.ws = ws;
     const resumed = this.dropped;
+    // Anything from the server proves the socket alive.
+    const heard = () => {
+      if (epoch === this.epoch && this.ws === ws) this.arm(ws, epoch);
+    };
+    this.clearBeat();
+    this.arm(ws, epoch);
+    this.pulse(ws, epoch);
+    ws.on("ping", heard);
+    ws.on("pong", heard);
     ws.on("message", (data) => {
       if (epoch !== this.epoch) return;
+      heard();
       const f = parseFrame(typeof data === "string" ? data : String(data));
       if (!f) return;
       switch (f.type) {
@@ -379,21 +472,25 @@ export class ClientBridge {
       }
     });
     ws.on("error", () => {});
-    ws.on("close", (code) => {
-      if (epoch !== this.epoch || this.ws !== ws) return;
-      this.ws = null;
-      if (code === REVOKED) return this.toState("unauthorized", "The server revoked this session");
-      if (this.stopped) return;
-      this.dropped = true;
-      if (code === RESYNC) {
-        this.attempt = 0;
-        this.set({ status: "reconnecting" });
-        void this.connect(epoch);
-        return;
-      }
+    ws.on("close", (code) => this.lost(ws, epoch, code));
+  }
+
+  /** `ws` closed (or was found dead): reconnect, unless it was revoked. */
+  private lost(ws: WsLike, epoch: number, code: number) {
+    if (epoch !== this.epoch || this.ws !== ws) return;
+    this.clearBeat();
+    this.ws = null;
+    if (code === REVOKED) return this.toState("unauthorized", "The server revoked this session");
+    if (this.stopped) return;
+    this.dropped = true;
+    if (code === RESYNC) {
+      this.attempt = 0;
       this.set({ status: "reconnecting" });
-      this.schedule(epoch);
-    });
+      void this.connect(epoch);
+      return;
+    }
+    this.set({ status: "reconnecting" });
+    this.schedule(epoch);
   }
 
   // ---- the chat API ------------------------------------------------------
