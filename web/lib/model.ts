@@ -64,6 +64,8 @@ export type Run = {
   started_at: string;
   ended_at: string | null;
   exit_code: number | null;
+  /** Why it ended (exit, signal, drain, kill, node_stopped, reconciled, spawn_failed); absent before schema v54. */
+  end_reason?: string | null;
   current_activity: string | null;
   last_activity_at: string | null;
   log_path: string;

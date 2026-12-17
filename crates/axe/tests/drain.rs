@@ -133,6 +133,7 @@ fn past_deadline_run_returns_pending_with_session_and_budget_and_resume_is_told(
     assert_eq!(task["runs"], 0, "a rollout abort spends no run budget");
     assert_eq!(kinds(&s, 1, "run_interrupted"), 1);
     assert_eq!(s.get("/api/runs?live=1&limit=10"), serde_json::json!([]));
+    assert_eq!(s.get("/api/runs?task=1")[0]["end_reason"], "drain");
 
     // The next dispatcher resumes the same session and says why.
     std::fs::remove_file(dir.join("started-1")).unwrap();

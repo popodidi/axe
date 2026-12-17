@@ -883,7 +883,18 @@ pub fn reconcile_node_to(
             Some(&claim),
         )?;
     }
-    db::end_node_runs(&tx, id)?;
+    for (run, task, claim) in db::end_node_runs(&tx, id)? {
+        let end = json!({"exit_code": null, "end_reason": "reconciled", "run": run, "note": note});
+        db::write_event(
+            &tx,
+            &actor,
+            task,
+            "run_end",
+            None,
+            Some(&claim),
+            Some(&end.to_string()),
+        )?;
+    }
     let mut events = Vec::new();
     let open: Vec<i64> = tx
         .prepare("SELECT id FROM bot_runs WHERE ended_at IS NULL AND dispatcher=?1")?

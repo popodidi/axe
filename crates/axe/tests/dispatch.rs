@@ -943,7 +943,7 @@ fn resetting_run_budget_never_overwrites_recorded_logs() {
 }
 
 #[test]
-fn interrupted_and_failed_runs_escalate() {
+fn interrupted_and_failed_runs_escalate_and_record_why_they_ended() {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("ws");
     std::fs::create_dir_all(ws.join("a")).unwrap();
@@ -956,7 +956,7 @@ fn interrupted_and_failed_runs_escalate() {
 workspace_root = "{ws}"
 log_dir = "{logs}"
 [pool]
-total = 2
+total = 4
 [defaults]
 agents = ["hang"]
 [agents.hang]
@@ -964,7 +964,12 @@ harness = "codex"
 cmd = ["sh", "-c", "sleep 30"]
 [agents.bad]
 cmd = ["sh", "-c", "exit 4"]
+[agents.sig]
+cmd = ["sh", "-c", "kill -KILL $$"]
+[agents.gone]
+cmd = ["{gone}"]
 "#,
+            gone = dir.path().join("no-such-agent").display(),
             ws = ws.display(),
             logs = dir.path().join("logs").display(),
         ),
@@ -974,16 +979,19 @@ cmd = ["sh", "-c", "exit 4"]
     let mut conn = db::open(&path).unwrap();
     let hang = add(&mut conn, "a");
     let bad = add(&mut conn, "b");
+    let sig = add_pinned(&mut conn, "s", Some("sig"));
+    let gone = add_pinned(&mut conn, "g", Some("gone"));
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     let mut worker = srv.dispatcher(&[], &[]);
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let h = db::get_task(&conn, hang).unwrap();
-        let b = db::get_task(&conn, bad).unwrap();
-        if h.state == "in_progress" && b.state == "escalated" {
+        let ended =
+            [bad, sig, gone].map(|id| db::get_task(&conn, id).unwrap().state == "escalated");
+        if h.state == "in_progress" && ended.iter().all(|e| *e) {
             break;
         }
-        assert!(Instant::now() < deadline, "{h:?} {b:?}");
+        assert!(Instant::now() < deadline, "{h:?} {ended:?}");
         std::thread::sleep(Duration::from_millis(100));
     }
     std::process::Command::new("kill")
@@ -1009,9 +1017,30 @@ cmd = ["sh", "-c", "exit 4"]
             "{note}"
         );
     }
+    // Each run records why it ended, in /api/runs and its run_end event
+    // (`axe task log`).
+    let runs: Vec<Value> = srv.get("/api/runs?limit=10").as_array().unwrap().clone();
+    for (id, reason, code) in [
+        (hang, "node_stopped", Value::Null),
+        (bad, "exit", Value::from(4)),
+        (sig, "signal", Value::Null),
+        (gone, "spawn_failed", Value::Null),
+    ] {
+        let run = runs.iter().find(|r| r["task_id"] == id).unwrap();
+        assert_eq!(
+            (&run["end_reason"], &run["exit_code"]),
+            (&Value::from(reason), &code),
+            "{run}"
+        );
+        let log = axe_log(&srv, id, &[]);
+        assert!(
+            log.contains(&format!("\"end_reason\":\"{reason}\"")),
+            "{log}"
+        );
+    }
     let ov = db::overview(&conn).unwrap();
     let q: Vec<i64> = ov.ops_queue.iter().map(|q| q.task.id).collect();
-    assert_eq!(q, [hang, bad]);
+    assert_eq!(q, [hang, bad, sig, gone]);
     assert!(ov
         .ops_queue
         .iter()

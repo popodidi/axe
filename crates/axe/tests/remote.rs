@@ -322,7 +322,11 @@ cmd=["sh","-c","sleep 3"]
     assert!(reconciled.status.success(), "{reconciled:?}");
     let task = s.get("/api/tasks/1");
     assert_eq!(task["state"], "escalated");
-    assert!(s.get("/api/runs")[0]["ended_at"].is_string());
+    let run = &s.get("/api/runs")[0];
+    assert!(run["ended_at"].is_string());
+    assert_eq!(run["end_reason"], "reconciled");
+    let log = s.ok(&["task", "log", "1"]);
+    assert!(log.contains(r#""end_reason":"reconciled""#), "{log}");
     let restarted = s.dispatcher(&["--once"], &[]).wait();
     assert!(restarted.status.success(), "{restarted:?}");
 }
