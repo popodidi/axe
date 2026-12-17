@@ -69,9 +69,9 @@ fn fixture(dir: &std::path::Path) -> (Connection, Store, i64) {
     for p in ["old", "keep"] {
         exec(
             &c,
-            "INSERT INTO bot_subscriptions (bot_id, target_kind, target_id, wake_events,
+            "INSERT INTO subscriptions (principal, bot_id, target_kind, target_id, wake_events,
              ride_events, batch_seconds, created_at, updated_at)
-             VALUES (?1, 'label', ?2, '[]', '[]', 300, ?3, ?3)",
+             VALUES ('bot:b', ?1, 'label', ?2, '[]', '[]', 300, ?3, ?3)",
             params![bot, p, NOW],
         );
     }
@@ -175,7 +175,7 @@ fn left(c: &Connection, name: &str) -> i64 {
         ));
     }
     total
-        + q("SELECT COUNT(*) FROM bot_subscriptions WHERE target_kind='label' AND target_id=?1")
+        + q("SELECT COUNT(*) FROM subscriptions WHERE target_kind='label' AND target_id=?1")
         + q("SELECT COUNT(*) FROM routines WHERE config LIKE '%\"' || ?1 || '\"%'")
         + q("SELECT COUNT(*) FROM routine_occurrences WHERE snapshot LIKE '%\"' || ?1 || '\"%'")
         + q("SELECT COUNT(*) FROM rules WHERE matcher LIKE '%\"' || ?1 || '\"%'")
@@ -191,7 +191,7 @@ fn rename_moves_every_list_and_the_docs() {
     assert!(plan.dry_run);
     let want: Value = json!({
         "tasks.labels": 3, "bots.labels": 1, "goals.labels": 1, "services.labels": 1,
-        "bot_feed.labels": 1, "bot_subscriptions": 1, "routines": 1,
+        "bot_feed.labels": 1, "subscriptions": 1, "routines": 1,
         "routine_occurrences": 1, "rules": 1,
     });
     assert_eq!(serde_json::to_value(&plan.tables).unwrap(), want);

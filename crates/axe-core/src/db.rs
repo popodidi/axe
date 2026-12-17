@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 53;
+const SCHEMA_VERSION: i64 = 54;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -464,7 +464,9 @@ pub fn default_path() -> Result<PathBuf> {
 /// going back means restoring the backup); v51 binds the bots on no node
 /// and drops the `bots.node` default (`node_bind::migrate_place_bots`); v52
 /// chat threads and two-member chats (`messaging::migrate`, rebuilds
-/// `chats`). The base schemas declare the v35 tables, the v37 indexes and the v38
+/// `chats`); v54 the notification tables (`notification::SCHEMA`) and
+/// the bot table of subscriptions keyed by principal
+/// (`bot::migrate_principals`, a one-way rebuild). The base schemas declare the v35 tables, the v37 indexes and the v38
 /// columns, so a fresh database skips every rebuild.
 fn migrate_chain(tx: &Transaction) -> Result<()> {
     tx.execute_batch(crate::routine::SCHEMA)?;
@@ -522,6 +524,11 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     // harvis/docs/decisions/axe-multi-node-ux.md).
     crate::node_bind::migrate_meta(tx)?;
     crate::node_metrics::migrate_per_node(tx)?;
+    // v54: principal-owned subscriptions and the notification log (store
+    // doc harvis/docs/decisions/axe-desktop-notifications-design.md). Last:
+    // every earlier step still names the old bot table.
+    tx.execute_batch(crate::notification::SCHEMA)?;
+    crate::bot::migrate_principals(tx)?;
     Ok(())
 }
 
@@ -690,7 +697,10 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// `node_join_codes` (additive) and rebuilds the node metrics tables keyed
 /// by node (`node_metrics::migrate_per_node`): a v52 binary still opens a
 /// v53 database lowered to 52, but its rollup writes fail (logged, node
-/// samples are best effort), so going back means restoring a backup.
+/// samples are best effort), so going back means restoring a backup. v54
+/// moves the bot table of subscriptions to one keyed by principal and adds
+/// the notification tables: a v53 binary would find no bot subscriptions,
+/// so going back means restoring the backup taken before the upgrade.
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }

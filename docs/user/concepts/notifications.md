@@ -1,0 +1,104 @@
+---
+title: "Subscriptions and notifications"
+description: "One subscription primitive for the owner and every bot: a bot's matches wake it, the owner's write notifications that Axe Desktop and other surfaces show once."
+---
+
+Paths in `crates/axe-core/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
+
+A subscription belongs to a principal: `owner` or `bot:<name>`
+(`subscriptions` table, `bot.rs` `SUBSCRIPTIONS`). One engine
+(`subscription.rs`) decides who hears each event; delivery differs only at
+the end:
+
+- A **bot's** match wakes it (`bot_feed`, `bot_wakes`), as
+  [`axe bot subscribe`](../primitives/bot.md) sets it up.
+- The **owner's** match writes one **notification** (`notification.rs`): a
+  durable record (`kind`, `source_ref`, `origin_channel`, `title`, `body`,
+  `severity`, `created_at`, `read_at`) that surfaces such as Axe Desktop
+  show. A notification is not a chat message and not a wake.
+
+## The owner's subscriptions
+
+Each names one target and the events that notify (an empty list mutes the
+target):
+
+| Target | Events | Default on creation |
+|---|---|---|
+| `--all`, `--label L` | task events (`new`, `pending`, `blocked`, `escalated`, `done`), plus service and routine events | `escalated` |
+| `--task ID` (dropped when the task is done) | task events | `done,escalated,blocked` |
+| `--service NAME`, `--all-services` | `started`, `stopped`, `failed`, `crash_loop`, `run_finished` | `failed,crash_loop` |
+| `--routine ID`, `--all-routines` | `fired`, `failed` | `failed` |
+| `--chat ID`, `--all-chats` | `message` (a bot's message in a chat you are in), `mention` (one that names `@owner` or replies to you), `observed` (a message between two bots you only read) | `message` |
+| `--bot NAME` | the same chat events, for that bot's messages | `message` |
+
+The most specific target decides, as for bots: a task watch, then a label,
+then all; one service or routine, then every one of its kind, then a label,
+then all; one chat (a thread, then its parent chat), then the sender bot,
+then every chat. So `--bot ci --events mention` keeps a chatty bot quiet
+unless it names you, under `--all-chats`.
+
+```sh
+axe subscription set --all                      # escalations
+axe subscription set --all-chats --events message,mention
+axe subscription set --bot ci --events mention
+axe subscription set --all-services             # failures
+axe subscription list
+axe subscription rm --bot ci
+```
+
+`axe subscription` acts on your own subscriptions; `--principal owner` or
+`--principal bot:<name>` names another. A bot's take the same events as
+`axe bot subscribe --wake` and need `--why`; chat and bot targets are the
+owner's only (a bot hears its chats as a member).
+
+Your own actions never notify you: acting on a task (as the owner) reads its
+notifications instead.
+
+## Reading, once for every surface
+
+Reading a notification on any surface sets its `read_at` once on the
+server, and every other surface hears it:
+
+- Desktop marks one read when you open it.
+- Reading a chat (your read cursor moves past the message) or replying in it
+  reads that chat's notifications up to there.
+- `POST /api/notifications/{id}/read`, or `POST /api/notifications/read`
+  with `ids`, `all: true` or a `source` (`task:12`, `chat:4`).
+
+A surface never echoes an event back to where it came from: each
+notification records its `origin_channel` (`axe_chat:<chat>`, empty for a
+task, service or routine event).
+
+## Access
+
+Subscriptions, notifications and delivery subscribers are owned work
+(store doc harvis/docs/decisions/axe-desktop-notifications-design.md §1):
+the owner reads and changes every principal's; a bot (or a task run, as its
+task's owner bot) only its own, or another bot's with `bot.control` on it,
+and never the owner's (403).
+
+## API
+
+| Route | What |
+|---|---|
+| `GET /api/subscriptions[?principal=]` | `{principal, subscriptions}` |
+| `POST /api/subscriptions` | `principal`, one target (`label`, `all`, `task`, `service`, `routine`, `chat`, `bot`), `wake`, `why` (a bot's) |
+| `POST /api/subscriptions/remove` | the same target fields |
+| `GET /api/notifications[?principal=&unread=1&after=ID&limit=N]` | `{principal, notifications, cursor: {last, read_seq, unread}}`, newest first (oldest first with `after`) |
+| `GET /api/notifications/{id}` | one |
+| `POST /api/notifications/{id}/read`, `POST /api/notifications/read` | `{read: [ids]}` |
+| `GET /api/notification-sinks`, `POST /api/notification-sinks` | the delivery subscribers: `desktop` (on unless turned off) and `telegram` (`config`: `bot`, `delay_seconds`) |
+
+The owner's chat stream (`GET /api/chat/ws`, `chat_hub.rs`) carries
+notifications too: `hello` names the log's cursor (`notifications: {last,
+read_seq, unread}`); `?after_notif=<id>` replays the unread ones after that
+id (`"replay": true`) after `ready`; then a `{"type":"notification",...}`
+frame for each new one and `{"type":"notification_read","ids":[...],
+"read_seq":N}` whenever any is read.
+
+## Upgrading
+
+Schema v54 moves every bot subscription to `subscriptions` with its bot,
+target, events, batch and context, so bots hear exactly what they heard
+before. It is one way: going back to a v53 binary means restoring the
+backup taken before the upgrade (`axe backup`).

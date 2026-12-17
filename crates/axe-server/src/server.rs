@@ -49,6 +49,7 @@ mod chat_hub;
 mod ingress;
 mod node_link;
 mod nodes_api;
+mod notify_api;
 mod tunnel_proxy;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
@@ -87,6 +88,9 @@ struct Signal {
     watch: tokio::sync::watch::Sender<u64>,
     /// The chat hub; every change goes to its `changes` topic.
     hub: Arc<chat_hub::ChatHub>,
+    /// The notification log's generation last told to the chat streams
+    /// (`notification::GENERATION`).
+    notified: std::sync::atomic::AtomicU64,
 }
 
 impl Default for Signal {
@@ -95,6 +99,7 @@ impl Default for Signal {
             notifier: Notifier::default(),
             watch: tokio::sync::watch::Sender::new(0),
             hub: Arc::default(),
+            notified: Default::default(),
         }
     }
 }
@@ -115,6 +120,17 @@ impl Signal {
             }
             newer
         });
+        self.nudge_notifications();
+    }
+    /// Tells the chat streams to look for notification frames when the log
+    /// moved since the last look ([`chat_hub::NOTIFICATIONS`]). After every
+    /// write, and from the node watch loop for writes no request made.
+    fn nudge_notifications(&self) {
+        let g = crate::notification::GENERATION.load(Ordering::Relaxed);
+        if self.notified.swap(g, Ordering::Relaxed) != g {
+            self.hub
+                .publish(chat_hub::CHATS, chat_hub::NOTIFICATIONS.into());
+        }
     }
     fn current(&self) -> u64 {
         self.notifier.current()
@@ -3875,6 +3891,9 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
     if let Some(r) = chat_api::route(st, req, &path)? {
         return Ok(r);
     }
+    if let Some(r) = notify_api::route(st, req, &path)? {
+        return Ok(r);
+    }
     if path.get(1) == Some(&"tokens") && path[0] == "api" {
         if let Some(r) = access::tokens_route(st, req, &path)? {
             return Ok(r);
@@ -7035,6 +7054,7 @@ fn node_watch_loop(st: &State) {
     let every = Duration::from_secs((st.cfg.server.node_silent_seconds / 4).clamp(1, 5));
     while !st.stop.load(Ordering::SeqCst) {
         node_watch_tick(st);
+        st.changes.nudge_notifications();
         std::thread::sleep(every);
     }
 }

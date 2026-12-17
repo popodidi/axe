@@ -32,14 +32,12 @@ type Typed = Vec<(i64, String, String, String)>;
 
 /// Every subscription row: (bot, kind, target, wake events), by id.
 fn typed(c: &Connection) -> Typed {
-    c.prepare(
-        "SELECT bot_id, target_kind, target_id, wake_events FROM bot_subscriptions ORDER BY id",
-    )
-    .unwrap()
-    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-    .unwrap()
-    .collect::<rusqlite::Result<_>>()
-    .unwrap()
+    c.prepare("SELECT bot_id, target_kind, target_id, wake_events FROM subscriptions ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
 }
 
 /// A v33 database (`fixtures/schema-v33.sql`, as a fresh v33 server creates
@@ -81,7 +79,7 @@ fn migrates_v33_subscription_keys_and_feed_rows_to_typed_targets() {
     drop(c);
 
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 53);
+    assert_eq!(user_version(&c), 54);
     let want: Vec<(i64, &str, &str, &str)> = vec![
         (1, "all", "*", "[\"escalated\"]"),
         (1, "task", "42", "[\"done\"]"),
@@ -141,7 +139,7 @@ fn migrates_v33_subscription_keys_and_feed_rows_to_typed_targets() {
     c.pragma_update(None, "user_version", 33).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 53);
+    assert_eq!(user_version(&c), 54);
     assert_eq!(typed(&c), before);
 }
 

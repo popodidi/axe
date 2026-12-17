@@ -163,6 +163,12 @@ task owner). `[server] owned_work = "enforce"` (default) refuses them and
 records an `iam_events` row of kind `deny` (target, owner, route);
 `"audit"` lets them through and records `would_deny` instead. Owner, node and ops credentials are not checked.
 
+Subscriptions, notifications and delivery subscribers
+(`/api/subscriptions`, `/api/notifications`, `/api/notification-sinks`) are
+owned by their principal: a write naming another `principal` is refused the
+same way, and a read of another's is a 403 ([Subscriptions and
+notifications](../concepts/notifications.md#access)).
+
 ### Security config
 
 Security config is the human's: a bot or task run credential reads it but

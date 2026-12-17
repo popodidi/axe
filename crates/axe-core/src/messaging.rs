@@ -210,6 +210,13 @@ pub trait EventSink: Send + Sync {
     fn emit(&self, ev: CoreEvent);
 }
 
+/// Hears each stored message (chat, message id) inside its transaction
+/// (`crate::MESSAGE_SINK`), so what it records commits with the message.
+pub type MessageSink = fn(&Connection, i64, i64) -> Result<()>;
+/// Hears a member's read cursor move (chat, principal, read seq) inside its
+/// transaction (`crate::READ_SINK`).
+pub type ReadSink = fn(&Connection, i64, &str, i64) -> Result<()>;
+
 /// Hears nothing: the server until the WebSocket hub lands.
 pub struct NoopSink;
 
@@ -1418,7 +1425,7 @@ pub fn press(
 }
 
 /// Whether `text` names bot `name` (`@name`, a whole word).
-fn mentions(text: &str, name: &str) -> bool {
+pub(crate) fn mentions(text: &str, name: &str) -> bool {
     let needle = format!("@{name}");
     text.match_indices(&needle).any(|(i, _)| {
         let after = text[i + needle.len()..].chars().next();
@@ -1726,6 +1733,7 @@ fn post_kind(
         "UPDATE chats SET updated_at=?2 WHERE id=?1",
         params![chat, ts(now)],
     )?;
+    crate::MESSAGE_SINK(&tx, chat, id)?;
     let m = message_in(&tx, chat, id)?;
     tx.commit()?;
     sink.emit(CoreEvent::MessagePosted { chat, id });
@@ -2133,6 +2141,7 @@ pub fn mark_read(
         params![chat, who],
         |r| r.get(0),
     )?;
+    crate::READ_SINK(&tx, chat, who, now)?;
     tx.commit()?;
     sink.emit(CoreEvent::ReadCursorUpdated {
         chat,

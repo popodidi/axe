@@ -80,14 +80,14 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
         let v: i64 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 53);
+        assert_eq!(v, 54);
         for t in ["tasks", "runs", "bots", "goals"] {
             let cols = columns(&c, t);
             assert!(!cols.contains(&"project".to_string()), "{t}: {cols:?}");
             assert!(cols.contains(&"labels".to_string()) || t == "runs", "{t}");
         }
         assert!(!columns(&c, "services").contains(&"bot_id".to_string()));
-        assert!(!columns(&c, "bot_subscriptions").contains(&"project".to_string()));
+        assert!(!columns(&c, "subscriptions").contains(&"project".to_string()));
         assert!(!columns(&c, "bot_feed").contains(&"project".to_string()));
         let fk: i64 = c
             .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
@@ -99,7 +99,15 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
         // `owner` event.
         let after: Vec<(&str, i64)> = TABLES
             .iter()
-            .map(|t| (*t, count(&c, t) - i64::from(*t == "events")))
+            // v54 moved the bot subscriptions to `subscriptions`.
+            .map(|t| {
+                let now = if *t == "bot_subscriptions" {
+                    "subscriptions"
+                } else {
+                    t
+                };
+                (*t, count(&c, now) - i64::from(*t == "events"))
+            })
             .collect();
         assert_eq!(after, before, "every row kept");
         let leftover: i64 = c
