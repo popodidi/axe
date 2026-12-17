@@ -5,7 +5,8 @@
  * the text comes back, while nothing reaches the server: the chat has no
  * new message. The audio is a public FLEURS clip from the repo's fixtures.
  *
- * The first run downloads the speech engine and model (~180 MB) into
+ * `axe transcribe` never downloads: the test installs SenseVoice-Small first
+ * through `window.axe.installLocalStt` (~180 MB on the first run) into
  * `$XDG_CACHE_HOME/axe/stt` (default `~/.cache/axe/stt`): pass the real one
  * to reuse it. Needs a display: under `xvfb-run -a` on headless Linux.
  */
@@ -44,7 +45,22 @@ test("a recording is transcribed on this machine and nothing is sent", async () 
   });
   const page = await app.firstWindow();
   await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible({ timeout: 30_000 });
-  type Api = { axe: { transcribe(a: unknown): Promise<{ ok: boolean; value?: { text: string; lang?: string }; status?: number }> } };
+  type Api = {
+    axe: {
+      transcribe(a: unknown): Promise<{ ok: boolean; value?: { text: string; lang?: string }; status?: number }>;
+      getLocalStt(): Promise<{ ok: boolean; value?: { voiceModel: string; models: { id: string; status: string }[] } }>;
+      installLocalStt(m: string): Promise<{ ok: boolean }>;
+    };
+  };
+  const status = () =>
+    page.evaluate(async () => {
+      const r = await (window as unknown as Api).axe.getLocalStt();
+      return r.value?.models.find((m) => m.id === r.value?.voiceModel)?.status;
+    });
+  if ((await status()) !== "installed") {
+    expect(await page.evaluate(() => (window as unknown as Api).axe.installLocalStt("sensevoice-small"))).toMatchObject({ ok: true });
+    await expect.poll(status, { timeout: 10 * 60_000, intervals: [1000] }).toBe("installed");
+  }
   const heard = await page.evaluate(
     (bytes) => (window as unknown as Api).axe.transcribe({ bytes: new Uint8Array(bytes), mime: "audio/ogg;codecs=opus", language: "auto" }),
     [...clip],

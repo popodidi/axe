@@ -5,7 +5,10 @@
  * input never sends: the microphone button (or
  * holding Alt+Space) records, Done (or releasing the keys) transcribes the
  * recording on this Mac and puts the text in the field to edit, and the
- * user sends it as typed text; Cancel or Esc drops it. A recording under a
+ * user sends it as typed text; Cancel or Esc drops it (a transcription in
+ * progress is killed). Before the first recording, voice input's speech
+ * model must be on this Mac: when it is not, the first-use picker asks
+ * which one to download (voice.tsx `FirstUsePicker`). A recording under a
  * second, or with no sound, is dropped before transcription. A thread's
  * composer is this same one (its files go into the thread). A failed send
  * keeps the text and its idempotency key, so a retry never posts twice. A
@@ -30,10 +33,13 @@ import { voicePrefs } from "../voice-prefs";
 import { AUTO_STOP_MS, MIN_VOICE_MS } from "../../shared/voice";
 import styles from "./composer.module.css";
 import { ReplyChip } from "./reply-quote";
-import { MicButton, VoiceMenu, VoiceStrip, type VoicePhase } from "./voice";
+import { FirstUsePicker, MicButton, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
+import { LOCAL_STT_KEY } from "../stt";
+import type { LocalStt } from "../../shared/stt";
 
 /** A recording whose loudest moment stays under this level heard nothing. */
 export const SILENT_LEVEL = 0.02;
+export const MODEL_READY = "The speech model is ready: click the microphone or hold ⌥Space to dictate";
 export const TOO_SHORT = "Too short to transcribe: hold for at least a second";
 export const NO_SOUND = "No sound from the microphone: check it in the voice options or in System Settings > Privacy & Security > Microphone";
 export const NO_SPEECH = "No speech heard: nothing was added";
@@ -83,6 +89,8 @@ export function Composer({ chatId, me, variant, placeholder }: { chatId: number;
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [voice, setVoiceState] = useState<VoicePhase | null>(null);
+  /** The first-use picker is open: voice input's model is not on this Mac yet. */
+  const [picking, setPicking] = useState(false);
   const voiceRef = useRef<VoicePhase | null>(null);
   const setVoice = (v: VoicePhase | null) => {
     voiceRef.current = v;
@@ -148,13 +156,14 @@ export function Composer({ chatId, me, variant, placeholder }: { chatId: number;
   // cleared its flag.
   useEffect(() => {
     if (!voiceRef.current) return;
+    if (voiceRef.current.phase === "transcribing") void api.cancelTranscribe();
     voiceRun.current++;
     rec.current?.cancel();
     rec.current = null;
     voiceRef.current = null;
     setVoiceState(null);
-    // Only on a new cancel count.
-  }, [cancelled]);
+    // Only on a new cancel count (the api never changes).
+  }, [cancelled, api]);
 
   const change = (t: string) => {
     touched.current = true;
@@ -203,11 +212,26 @@ export function Composer({ chatId, me, variant, placeholder }: { chatId: number;
     }
   };
 
+  /** Whether voice input's model is on this Mac (asks Main when not known
+   * to be; `null`: it cannot tell, so record and let Main answer). */
+  const modelReady = async () => {
+    if (voiceReady(qc.getQueryData<LocalStt>(LOCAL_STT_KEY))) return true;
+    const r = await api.getLocalStt();
+    if (!r.ok) return null;
+    qc.setQueryData(LOCAL_STT_KEY, r.value);
+    return voiceReady(r.value);
+  };
+
   const startVoice = async (hold = false) => {
-    if (voiceRef.current) return;
-    held.current = hold;
+    if (voiceRef.current || picking) return;
     setError("");
     setNote("");
+    if ((await modelReady()) === false) {
+      held.current = false;
+      return setPicking(true);
+    }
+    if (voiceRef.current) return;
+    held.current = hold;
     peak.current = 0;
     const run = ++voiceRun.current;
     setVoice({ phase: "starting" });
@@ -230,6 +254,8 @@ export function Composer({ chatId, me, variant, placeholder }: { chatId: number;
   };
 
   const cancelVoice = () => {
+    // A transcription in progress is killed, not just ignored.
+    if (voiceRef.current?.phase === "transcribing") void api.cancelTranscribe();
     voiceRun.current++;
     rec.current?.cancel();
     rec.current = null;
@@ -367,6 +393,15 @@ export function Composer({ chatId, me, variant, placeholder }: { chatId: number;
             />
           ))}
         </ul>
+      )}
+      {picking && (
+        <FirstUsePicker
+          onClose={(ready) => {
+            setPicking(false);
+            refocus.current = true;
+            if (ready) setNote(MODEL_READY);
+          }}
+        />
       )}
       <div className={styles.row} data-voice={voice?.phase}>
         {voice && <VoiceStrip voice={voice} now={now} onCancel={cancelVoice} onDone={() => void stopVoice()} />}
