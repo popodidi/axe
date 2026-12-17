@@ -28,11 +28,13 @@
   flex-direction: column;
 }
 /* One height, empty or typed in: fixed box and line, never shrunk by the
-   list. */
+   list. The text sits midway between the panel's top edge and the first
+   row: the top padding matches the list's, so the faint divider does not
+   leave it looking high. */
 .input {
   flex: none;
-  height: var(--space-6);
-  padding: 0 var(--space-2);
+  height: var(--cmdk-input-height);
+  padding: var(--space-6px) var(--space-2) 0;
   border: 0;
   border-bottom: var(--border-subtle);
   background: transparent;

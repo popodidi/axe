@@ -44,3 +44,48 @@ test("⌘K with 240+ chats: one line per row, newest first, the next page on scr
   await expect(options).toHaveCount(1);
   await expect(options.first()).toContainText("#240");
 });
+
+test("⌘K: a click outside the panel closes it, focus back where it was; a click inside keeps it", async ({ page }) => {
+  await page.goto("/");
+  const composer = page.getByLabel("Message", { exact: true });
+  await composer.focus();
+  await page.keyboard.press(`${mod}+K`);
+  const panel = page.getByTestId("cmdk-panel");
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await page.getByTestId("cmdk").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  // Inside: the panel's padding and the search row keep it open.
+  const box = (await panel.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 3);
+  await page.getByRole("combobox").click();
+  await expect(panel).toBeVisible();
+  // Outside: a click on the scrim, beside the panel, closes it.
+  await page.mouse.click(box.x / 2, box.y + box.height / 2);
+  await expect(page.getByTestId("cmdk")).toHaveCount(0);
+  await expect(composer).toBeFocused();
+  // Esc still closes it.
+  await page.keyboard.press(`${mod}+K`);
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("cmdk")).toHaveCount(0);
+});
+
+test("⌘K: the search text sits midway between the panel's top and the first row", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Message", { exact: true }).focus();
+  await page.keyboard.press(`${mod}+K`);
+  await expect(page.getByRole("option").first()).toBeVisible();
+  // After the panel's entrance and height easing settle.
+  await page.getByTestId("cmdk").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  const g = await page.getByRole("combobox").evaluate((input) => {
+    const panel = input.closest('[data-testid="cmdk-panel"]')!.getBoundingClientRect();
+    const row = document.querySelector('[role="option"]')!.getBoundingClientRect();
+    const r = input.getBoundingClientRect();
+    const cs = getComputedStyle(input);
+    const top = r.top + parseFloat(cs.paddingTop);
+    // Chromium centres an input's line in its content box.
+    const text = (top + r.bottom - parseFloat(cs.paddingBottom)) / 2;
+    return { text, mid: (panel.top + row.top) / 2, width: panel.width };
+  });
+  expect(Math.abs(g.text - g.mid)).toBeLessThanOrEqual(1);
+  expect(g.width).toBe(600);
+});

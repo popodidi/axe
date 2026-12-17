@@ -16,10 +16,10 @@ import { CMDK_DEBOUNCE_MS, CMDK_PAGE, Cmdk, type CmdkItem } from "./components/c
 
 const at = (min: number) => new Date(Date.parse("2026-12-15T00:00:00Z") + min * 60_000).toISOString().replace(".000Z", "Z");
 
-function mount(api: Pick<AxeApi, "pageChats">, fresh = [botOf("newbie")], onPick: (i: CmdkItem) => void = () => {}) {
+function mount(api: Pick<AxeApi, "pageChats">, fresh = [botOf("newbie")], onPick: (i: CmdkItem) => void = () => {}, onClose: () => void = () => {}) {
   return render(
     <AxeContext.Provider value={api as AxeApi}>
-      <Cmdk me="owner" fresh={fresh} onPick={onPick} />
+      <Cmdk me="owner" fresh={fresh} onPick={onPick} onClose={onClose} />
     </AxeContext.Provider>,
   );
 }
@@ -49,6 +49,22 @@ describe("⌘K rows", () => {
     const row = screen.getByRole("option", { name: new RegExp(`^${long}`) });
     expect(row.getAttribute("title")).toBe(`${long} · Thread · cos`);
     expect(row.children).toHaveLength(2);
+  });
+});
+
+describe("⌘K close", () => {
+  it("closes on a press outside the panel, not on one inside it", async () => {
+    const api = new MockApi(new Map(), false);
+    api.chats = [chatOf(1, ["owner", "bot:cos"])];
+    const onClose = vi.fn();
+    mount(api, [], () => {}, onClose);
+    await flush();
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.mouseDown(screen.getByRole("option"));
+    fireEvent.mouseDown(screen.getByTestId("cmdk-panel"));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.mouseDown(screen.getByTestId("cmdk"));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

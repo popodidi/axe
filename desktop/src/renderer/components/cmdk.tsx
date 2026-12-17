@@ -7,7 +7,7 @@
  * (`GET /api/chats?q=&cursor=&limit=`): the first page on open, the next
  * as the list nears its end, and a new search ~200 ms after typing stops
  * (a reply to an older query is dropped). ↑/↓ and Enter jump, Esc closes
- * (the HUD's layer stack). Closing gives focus back to where it was; a
+ * (the HUD's layer stack), and so does a press outside the panel. Closing gives focus back to where it was; a
  * pick then moves it to the picked chat's composer (hud.tsx). Each row is one
  * line (label and hint end in an ellipsis) and shows the bot's activity
  * there: the working glyph while it runs, unread messages and the time of
@@ -174,7 +174,7 @@ function useFitHeight() {
   return { panel, content };
 }
 
-export function Cmdk({ me, fresh = [], onPick }: { me: string; fresh?: BotSummary[]; onPick: (i: CmdkItem) => void }) {
+export function Cmdk({ me, fresh = [], onPick, onClose }: { me: string; fresh?: BotSummary[]; onPick: (i: CmdkItem) => void; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -210,7 +210,19 @@ export function Cmdk({ me, fresh = [], onPick }: { me: string; fresh?: BotSummar
   }, [active]);
   const pick = (i: CmdkItem | undefined) => i && onPick(i);
   return (
-    <div className={styles.scrim} data-axe-layer="" data-hud-layer="" data-testid="cmdk">
+    <div
+      className={styles.scrim}
+      data-axe-layer=""
+      data-hud-layer=""
+      data-testid="cmdk"
+      onMouseDown={(e) => {
+        // A press on the scrim, not one that started in the panel: focus
+        // stays put until the close gives it back.
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        onClose();
+      }}
+    >
       <div ref={panel} className={styles.modal} role="dialog" aria-modal="true" aria-label="Go to chat" data-testid="cmdk-panel">
         <div ref={content} className={styles.content}>
           <input

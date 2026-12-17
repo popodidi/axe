@@ -369,6 +369,7 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
         <Cmdk
           me={me}
           fresh={fresh}
+          onClose={() => store.getState().setCmdk(false)}
           onPick={(i) => {
             const s = store.getState();
             s.setCmdk(false);
