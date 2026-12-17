@@ -123,11 +123,10 @@ fn stt_supported(st: &State, n: &node_bind::Node, model: &str) -> Result<()> {
         return Err(HttpError(
             400,
             format!(
-                "node {} does not support speech model {model} ({}/{}); `axe stt list --node {}` lists its models",
+                "node {} does not support speech model {model} ({}/{})",
                 n.name,
                 n.os.as_deref().unwrap_or("?"),
                 n.arch.as_deref().unwrap_or("?"),
-                n.name
             ),
         )
         .into());
@@ -135,9 +134,25 @@ fn stt_supported(st: &State, n: &node_bind::Node, model: &str) -> Result<()> {
     Ok(())
 }
 
+/// Node `name`'s speech-to-text view ([`stt_view`]); 404 for an unknown node.
+pub(super) fn node_stt(st: &State, name: &str) -> Result<serde_json::Value> {
+    let n = super::reading(|| node_bind::get(&st.conn(), &named(name)?))?;
+    Ok(stt_view(st, &n))
+}
+
+/// [`stt_supported`] for node `name`.
+pub(super) fn node_stt_supports(st: &State, name: &str, model: &str) -> Result<()> {
+    let n = super::reading(|| node_bind::get(&st.conn(), &named(name)?))?;
+    stt_supported(st, &n, model)
+}
+
 /// Relays speech job `job` to connected node `name` and returns its
 /// answer; a node's refusal is 409, a node too old to know it 501.
-fn stt_relay(st: &State, name: &str, job: serde_json::Value) -> Result<serde_json::Value> {
+pub(super) fn stt_relay(
+    st: &State,
+    name: &str,
+    job: serde_json::Value,
+) -> Result<serde_json::Value> {
     if !node_link::is_connected(st, name) {
         return Err(HttpError(503, format!("node {name} is not connected")).into());
     }
@@ -368,119 +383,6 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 .into());
             }
             ok(200, &json!({"node": name, "lines": v["lines"]}))
-        }
-        // The node's speech-to-text model (store doc
-        // harvis/docs/decisions/axe-stt-model-choice.md §2.2-2.3): `model`
-        // one it supports, or null for the built-in default. Saved even
-        // while the node is away; a connected node starts downloading a
-        // model it has not installed (it also does on its next report).
-        ("PATCH", ["api", "nodes", name, "stt"]) => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Set {
-                model: Option<String>,
-            }
-            let b: Set = req.json()?;
-            let name = named(name)?;
-            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
-            if let Some(m) = &b.model {
-                stt_supported(st, &n, m)?;
-            }
-            let by = request_by(st, req);
-            let from = {
-                let mut conn = st.conn();
-                let tx =
-                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                let from = node_bind::set_stt_model(&tx, &name, b.model.as_deref())
-                    .map_err(|e| HttpError(409, format!("{e:#}")))?;
-                if from != b.model {
-                    iam::record(
-                        &tx,
-                        &by,
-                        "node_stt",
-                        &node_bind::of_dispatcher(&name),
-                        &json!({"from_model": from, "to_model": b.model}),
-                        None,
-                        now,
-                    )?;
-                }
-                tx.commit()?;
-                from
-            };
-            axe_core::info!(
-                "axe server: node {name}: speech model {} -> {}",
-                from.as_deref().unwrap_or("default"),
-                b.model.as_deref().unwrap_or("default")
-            );
-            // Download on pick: now when it is connected (best effort; its
-            // next admission report brings the setting too).
-            let mut install = serde_json::Value::Null;
-            if let Some(m) = &b.model {
-                if node_link::is_connected(st, &name) {
-                    install = match stt_relay(st, &name, json!({"kind": "stt_install", "model": m}))
-                    {
-                        Ok(v) => v,
-                        Err(e) => json!({"error": format!("{e:#}")}),
-                    };
-                }
-            }
-            st.changes.bump(&super::Topics::all());
-            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
-            ok(
-                200,
-                &json!({"node": name, "stt": stt_view(st, &n), "install": install}),
-            )
-        }
-        // Download a model without switching to it, or stop a download.
-        ("POST", ["api", "nodes", name, "stt", action @ ("install" | "cancel")]) => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Pick {
-                model: String,
-            }
-            let b: Pick = req.json()?;
-            let name = named(name)?;
-            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
-            stt_supported(st, &n, &b.model)?;
-            let v = stt_relay(
-                st,
-                &name,
-                json!({"kind": format!("stt_{action}"), "model": b.model}),
-            )?;
-            iam::record(
-                &st.conn(),
-                &request_by(st, req),
-                &format!("node_stt_{action}"),
-                &node_bind::of_dispatcher(&name),
-                &json!({"model": b.model}),
-                None,
-                now,
-            )?;
-            st.changes.bump(&super::Topics::all());
-            ok(200, &json!({"node": name, "result": v}))
-        }
-        // Remove a cached model (`?force=1`: even the active one).
-        ("DELETE", ["api", "nodes", name, "stt", model]) => {
-            let name = named(name)?;
-            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
-            stt_supported(st, &n, model)?;
-            let force = req.flag("force");
-            let v = stt_relay(
-                st,
-                &name,
-                json!({"kind": "stt_rm", "model": model, "force": force}),
-            )?;
-            iam::record(
-                &st.conn(),
-                &request_by(st, req),
-                "node_stt_rm",
-                &node_bind::of_dispatcher(&name),
-                &json!({"model": model, "force": force}),
-                None,
-                now,
-            )?;
-            st.changes.bump(&super::Topics::all());
-            ok(200, &json!({"node": name, "result": v}))
         }
         ("POST", ["api", "nodes", name, action @ ("drain" | "undrain")]) => {
             #[derive(Deserialize, Default)]
