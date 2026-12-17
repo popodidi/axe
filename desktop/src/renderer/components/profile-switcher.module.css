@@ -1,29 +1,27 @@
-/* The profile pill, top right, clear of the macOS traffic lights. */
+/* The profile control in the chrome strip: quiet text, a surface on hover. */
 .anchor {
-  position: fixed;
   -webkit-app-region: no-drag;
-  top: var(--space-12px);
-  right: var(--hud-edge);
-  z-index: var(--z-popover);
+  min-width: 0;
 }
 .pill {
   display: flex;
   align-items: center;
   gap: var(--space-6px);
   max-width: var(--profile-pill-max);
-  height: var(--profile-pill-height);
-  padding: 0 var(--space-12px);
-  border: var(--border-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--surface-overlay);
-  box-shadow: var(--shadow-pill);
-  color: var(--text-primary);
+  height: var(--chrome-button);
+  padding: 0 var(--space-10px);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
   font: inherit;
   font-size: var(--text-control);
   cursor: pointer;
 }
-.pill:hover {
+.pill:hover,
+.pill[aria-expanded="true"] {
   background: var(--surface-hover);
+  color: var(--text-primary);
 }
 .row {
   display: flex;

@@ -6,6 +6,10 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ## Unreleased
 
+### Features
+
+- **axe Desktop has a new window shell.** A chrome strip holds search, the profile, the Portal, Settings and a dock toggle; the canvas is now a workspace card inset under it; and the chat is one companion surface in four forms, Pill, Card, Focus and Side, that glide into each other. ⌘B docks the chat beside the workspace (left or right, set in Settings → General per profile; drag its edge for 320-560 px) and floats it back; ⌘K always opens centered on the workspace. (task 3797)
+
 ### Fixes
 
 - **Picking a chat or thread in axe Desktop no longer scrolls through it.** A ⌘K pick of a thread in another chat, or of another thread in the open chat, could glide the lane through its whole history to the end, because the list kept the last chat's position and took your own newer messages there as just sent. Now each chat and thread opens at its latest message at once, and the chat beside an open thread stays where it was. (task 3790)

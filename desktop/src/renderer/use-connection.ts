@@ -32,8 +32,8 @@ export function useConnection(): ConnState {
     void api.getState().then((s) => live && setState(s));
     const offState = api.onState((s) => setState(s));
     const offEvent = api.onChatEvent((e) => {
-      const { chatId, threadId, mode } = hud.getState();
-      const viewing = mode === "collapsed" ? [] : [chatId, threadId].filter((x): x is number => x !== null);
+      const { chatId, threadId, form } = hud.getState();
+      const viewing = form === "pill" ? [] : [chatId, threadId].filter((x): x is number => x !== null);
       applyEvent(qc, e, me.current, viewing);
       if (e.type === "chat_removed") {
         const s = hud.getState();

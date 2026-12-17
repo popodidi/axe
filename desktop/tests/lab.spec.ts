@@ -34,7 +34,7 @@ test("wide: primary left and thread right, side by side; the switch keeps thread
   await openThread(page);
   await page.getByRole("textbox", { name: "Reply in thread" }).fill("half-written reply");
   await page.keyboard.press(`${mod}+Shift+F`);
-  await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-mode", "expanded");
+  await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "focus");
   await expect(page.locator('[data-pane="primary"]')).toBeVisible();
   await expect
     .poll(async () => (await box(page, '[data-testid="chat-surface"]')).width)
@@ -91,29 +91,37 @@ test("⌘K opens over everything and gives focus back on Esc", async ({ page }) 
   await expect(composer).toBeFocused();
   // Esc again collapses to the pill, which then has focus.
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("hud")).toHaveAttribute("data-mode", "collapsed");
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "pill");
   await expect(page.getByTestId("hud-pill")).toBeFocused();
 });
 
 test.describe("reduced motion", () => {
   test.use({ reducedMotion: "reduce" });
-  test("HUD transitions take 0 ms and the canvas is static", async ({ page }) => {
+  test("companion transitions take 0 ms and the canvas is static", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("hud-card").waitFor();
-    const d = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="hud-card"]')!).transitionDuration);
-    expect(d.split(",").every((x) => parseFloat(x) === 0)).toBe(true);
+    for (const sel of ['[data-testid="companion"]', '[data-testid="hud-card"]']) {
+      const d = await page.evaluate((s) => getComputedStyle(document.querySelector(s)!).transitionDuration, sel);
+      expect(d.split(",").every((x) => parseFloat(x) === 0)).toBe(true);
+    }
     await expect(page.getByTestId("dot-canvas")).toHaveAttribute("data-motion", "static");
   });
 });
 
-test("with motion, the HUD glides for 250 ms and the canvas animates", async ({ page }) => {
+test("with motion, the companion glides for 275 ms, its faces fade in 160 ms, and the canvas animates", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("hud-card").waitFor();
-  const d = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="hud-card"]')!).transitionDuration);
-  expect(d.split(",").map((x) => parseFloat(x))).toContain(0.25);
+  const style = (sel: string) =>
+    page.evaluate((s) => {
+      const cs = getComputedStyle(document.querySelector(s)!);
+      return { d: cs.transitionDuration, ease: cs.transitionTimingFunction, radius: cs.borderTopLeftRadius };
+    }, sel);
+  const frame = await style('[data-testid="companion"]');
+  expect(new Set(frame.d.split(",").map((x) => parseFloat(x)))).toEqual(new Set([0.275]));
+  expect(frame.ease).toContain("cubic-bezier(0.2, 0.8, 0.2, 1)");
+  expect(frame.radius).toBe("24px");
+  expect((await style('[data-testid="hud-card"]')).d.split(",").map((x) => parseFloat(x))).toContain(0.16);
   await expect(page.getByTestId("dot-canvas")).toHaveAttribute("data-motion", "animated");
-  const radius = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="hud-card"]')!).borderTopLeftRadius);
-  expect(radius).toBe("24px");
 });
 
 test("State (d): the Bot Picker sits in the HUD card and opens a chat with the composer focused", async ({ page }) => {
@@ -389,7 +397,7 @@ for (const scheme of ["dark", "light"] as const) {
       for (const t of ["Can you check the deploy?", "Looking now. The rollout finished; all pods are ready and the smoke check passed."]) api.say(1, t.startsWith("Can") ? "owner" : "bot:cos", t);
     });
     await page.keyboard.press(`${mod}+Shift+F`);
-    await expect(page.getByTestId("hud")).toHaveAttribute("data-mode", "expanded");
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
     await page.waitForTimeout(400);
 
     // The lane spans the card: the column is as wide as the stream minus its padding.
@@ -451,14 +459,23 @@ for (const scheme of ["dark", "light"] as const) {
     const thumb = page.getByTestId("attachment-thumb");
     await expect(thumb).toBeVisible();
     await expect.poll(() => thumb.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(64);
-    // The expanded composer has the Collapsed Pill's shape, and no focus ring.
+    // The expanded composer has the Pill's shape (the companion's surface
+    // in its Pill form), and no focus ring.
     const shape = (sel: string) =>
       page.locator(sel).evaluate((el) => {
         const cs = getComputedStyle(el);
         return { radius: cs.borderTopLeftRadius, bg: cs.backgroundColor, border: cs.borderTopWidth, outline: cs.outlineStyle };
       });
     const rowShape = await shape('[data-pane="primary"] textarea[data-composer="primary"] >> xpath=..');
-    const pillShape = await shape('[data-testid="hud-pill"]');
+    const pillShape = await page.getByTestId("companion").evaluate((el) => {
+      const probe = document.createElement("div");
+      probe.style.cssText = "background: var(--surface-overlay); border-radius: var(--companion-radius-pill)";
+      document.body.append(probe);
+      const cs = getComputedStyle(probe);
+      const v = { radius: cs.borderTopLeftRadius, bg: cs.backgroundColor, border: getComputedStyle(el).borderTopWidth };
+      probe.remove();
+      return v;
+    });
     expect(rowShape.radius).toBe(pillShape.radius);
     expect(rowShape.bg).toBe(pillShape.bg);
     expect(rowShape.border).toBe(pillShape.border);
@@ -727,7 +744,7 @@ for (const scheme of ["dark", "light"] as const) {
     if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
     await expect(page.locator('[data-pane="primary"] textarea[data-composer="primary"]')).toBeVisible();
     await page.keyboard.press(`${mod}+Shift+F`);
-    await expect(page.getByTestId("hud")).toHaveAttribute("data-mode", "expanded");
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
     const shot = (name: string) => page.screenshot({ path: info.outputPath(`${scheme}-refs-${name}.png`) });
     const say = (text: string, refs: string[]) =>
       page.evaluate(

@@ -31,7 +31,7 @@ import { dirname, join } from "node:path";
 import {
   DEFAULT_LISTEN,
   PROFILE_ID,
-  type HudMode,
+  type ClientSettings,
   type NodeEnrollment,
   type NewProfile,
   type ProfilePatch,
@@ -49,7 +49,7 @@ export interface Profile {
   node:
     | { enabled: false; dir?: string; tokenRef?: string; enrollment?: Enrollment }
     | { enabled: true; dir: string; tokenRef?: string; enrollment?: Enrollment };
-  client: { lastChatId?: string; hudMode?: HudMode };
+  client: { lastChatId?: string } & ClientSettings;
 }
 
 /** A node enrolled with its own key: what the server knows it as, and
@@ -246,6 +246,8 @@ export class ProfileStore {
     if (patch.nodeEnabled === false && p.node.enabled) p.node = { enabled: false, dir: p.node.dir, tokenRef: p.node.tokenRef, enrollment: p.node.enrollment };
     if (!p.node.enrollment) delete p.node.enrollment;
     if (patch.nodeKey !== undefined) p.node.tokenRef = this.seal(d, patch.nodeKey, p.node.tokenRef);
+    if (patch.companionSide !== undefined) p.client.companionSide = patch.companionSide;
+    if (patch.sideWidth !== undefined) p.client.sideWidth = patch.sideWidth;
     this.save(d);
     return structuredClone(p);
   }
@@ -310,8 +312,16 @@ export function view(p: Profile, has: (ref: string | undefined) => boolean): Pro
       ...(p.node.enabled ? { enabled: true, dir: p.node.dir, hasKey: has(p.node.tokenRef) } : { enabled: false }),
       ...(p.node.enrollment ? { enrollment: enrollmentView(p.node.enrollment) } : {}),
     } as ProfileView["node"],
-    client: p.client.hudMode ? { hudMode: p.client.hudMode } : {},
+    client: clientView(p.client),
   };
+}
+
+/** The client settings the renderer reads (unknown keys from older builds dropped). */
+function clientView(c: Profile["client"]): ClientSettings {
+  const v: ClientSettings = {};
+  if (c.companionSide === "left" || c.companionSide === "right") v.companionSide = c.companionSide;
+  if (typeof c.sideWidth === "number") v.sideWidth = c.sideWidth;
+  return v;
 }
 
 const enrollmentView = (e: Enrollment): NodeEnrollment => ({ name: e.name, requested: e.requested, pubkey: e.pubkey, server: e.server });
