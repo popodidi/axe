@@ -8032,13 +8032,13 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
     wait_for("the codex card", 30, || {
         rig.sent_to(OWNER).iter().any(|p| {
             p["text"]
-                == "Codex 1 is ready for all bots and tasks.\nNot used yet. To use it, tell me (e.g. \"give aux \
-                    Codex 1 as backup\"); Routing shows the result."
+                == "Codex 1 is ready for all bots and tasks.\nNot used yet. Tap Routing → to assign it to aux, \
+                    or ask your bot for task routing."
         })
     });
 
-    // Routing (R1): what each bot and the tasks run on, read only. The only
-    // button goes back; routing is changed by telling the bot.
+    // Routing (R1): what each bot and the tasks run on, plus the current bot's
+    // in-place recovery entry.
     let n = rig.sent_to(OWNER).len();
     rig.stub
         .push_to(AUX_TOKEN, text_msg(110, 203, OWNER, OWNER, "/runtimes"));
@@ -8054,14 +8054,17 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
         "All tasks   Claude · then waits",
         "! If Claude 1 runs out, everything waits.",
         "  Codex 1 is idle.",
-        "\"give aux Codex 1 as backup\".",
+        "Tap Change aux… to switch this bot's runtime here (works even when blocked). Task routing and other bots are unchanged.",
     ] {
         assert!(text.contains(line), "{line:?} in:\n{text}");
     }
     assert!(text.starts_with("Routing\nBots\naux "), "{text}");
     assert_eq!(
         keyboard_of(&view),
-        kb(&[&[("← Runtimes", "runtimes"), ("Done", "rtdone")]])
+        kb(&[
+            &[("Change aux…", "rtbot")],
+            &[("← Runtimes", "runtimes"), ("Done", "rtdone")]
+        ])
     );
 
     // The change the bot makes from free text (`axe bot set`) shows on the
@@ -8985,4 +8988,810 @@ fn owner_notifications_reach_telegram_after_their_delay_unless_read_first() {
     assert!(!rig.sent_to(OWNER).iter().any(|p| p["text"]
         .as_str()
         .is_some_and(|t| t.starts_with(&late_head))));
+}
+
+/// Helper: create a synthetic runtime registry directory with `(name, harness, state_json)`
+/// entries and return the server config string for `Rig::with`.
+fn recovery_runtimes_cfg(
+    dir: &Path,
+    entries: &[(&str, &str, &str)],
+    cmd_claude: &str,
+    cmd_codex: &str,
+) -> String {
+    let reg = dir.join("runtimes");
+    for (name, harness, state_json) in entries {
+        let rt = reg.join(name);
+        std::fs::create_dir_all(rt.join("home")).unwrap();
+        let agent = if *harness == "codex" {
+            "codex"
+        } else {
+            "claude"
+        };
+        std::fs::write(
+            rt.join("runtime.toml"),
+            format!(
+                "harness = \"{harness}\"\nagent = \"{agent}\"\nlogin_dir = \"{}\"\nprobe = []\n",
+                rt.join("home").display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(rt.join("state.json"), state_json).unwrap();
+    }
+    format!(
+        "[runtimes]\ndir = \"{}\"\n\
+         [agents.claude]\ncmd = [\"{cmd_claude}\"]\nharness = \"claude-code\"\nbot_args = []\n\
+         [agents.codex]\ncmd = [\"{cmd_codex}\"]\nharness = \"codex\"\nsession = \"none\"\nbot_args = []\n",
+        reg.display()
+    )
+}
+
+/// Helper: open `/runtimes` on `cos` and return its Telegram message id.
+fn open_runtimes_list(tg: &Rig, update: i64, msg_id: i64) -> i64 {
+    let before = tg.sent_to(OWNER).len();
+    tg.stub
+        .push(text_msg(update, msg_id, OWNER, OWNER, "/runtimes"));
+    wait_for("the /runtimes list", 20, || {
+        tg.sent_to(OWNER).len() > before
+    });
+    wait_for("the /runtimes list recorded", 20, || {
+        tg.messages().iter().any(|m| m.2.starts_with("Runtimes"))
+    });
+    tg.messages()
+        .iter()
+        .rev()
+        .find(|m| m.2.starts_with("Runtimes"))
+        .unwrap()
+        .3
+}
+
+/// Helper: latest `answerCallbackQuery` toast text for a given callback query id.
+fn toast_for(tg: &Rig, qid: &str) -> String {
+    wait_for(&format!("toast for {qid}"), 20, || {
+        tg.stub
+            .calls("answerCallbackQuery")
+            .iter()
+            .any(|c| c.params["callback_query_id"] == qid)
+    });
+    tg.stub
+        .calls("answerCallbackQuery")
+        .into_iter()
+        .find(|c| c.params["callback_query_id"] == qid)
+        .and_then(|c| c.params["text"].as_str().map(String::from))
+        .unwrap_or_default()
+}
+
+/// Test plan #1: When every runtime on the node is unavailable, R3p and R3b
+/// offer no switch targets (only unavailable summary + ← Runtimes) and a
+/// forged `rtset!:p:<unhealthy>` callback is refused with a toast and no DB write.
+#[test]
+fn telegram_recovery_all_unavailable_and_forged_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = recovery_runtimes_cfg(
+        dir.path(),
+        &[
+            (
+                "claude-1",
+                "claude-code",
+                r#"{"state":"limited","until":4102444800}"#,
+            ),
+            ("codex-1", "codex", r#"{"state":"needs_login"}"#),
+        ],
+        "true",
+        "true",
+    );
+    let tg = Rig::with(&cfg);
+    tg.srv().ok(&["bot", "pause", "cos"]);
+    let _node = tg.srv().dispatcher(&[], &[]);
+    wait_for("unhealthy runtimes reported", 30, || {
+        let out = tg.srv().ok(&["runtimes", "list"]);
+        out.contains("claude-1") && out.contains("codex-1")
+    });
+    let list_tg = open_runtimes_list(&tg, 400, 1400);
+    let before = tg.srv().get("/api/bots/cos");
+    let from = last_event(&tg);
+
+    // Routing -> Change cos… -> Change primary (R3p)
+    tg.stub.push(press(401, list_tg, "rtroute"));
+    edit_of(&tg, list_tg, 1);
+    tg.stub.push(press(402, list_tg, "rtbot"));
+    edit_of(&tg, list_tg, 2);
+    tg.stub.push(press(403, list_tg, "rtbotp"));
+    let r3p = edit_of(&tg, list_tg, 3);
+    let t3p = r3p["text"].as_str().unwrap();
+    assert!(
+        t3p.contains("No ready runtime available on this node."),
+        "{t3p}"
+    );
+    assert!(t3p.contains("Unavailable:"), "{t3p}");
+    assert_eq!(
+        keyboard_of(&r3p),
+        kb(&[&[
+            ("← Runtimes", "runtimes"),
+            ("← Back", "rtbot"),
+            ("Done", "rtdone")
+        ]])
+    );
+
+    // Back -> Change backup (R3b)
+    tg.stub.push(press(404, list_tg, "rtbot"));
+    edit_of(&tg, list_tg, 4);
+    tg.stub.push(press(405, list_tg, "rtbotb"));
+    let r3b = edit_of(&tg, list_tg, 5);
+    assert!(r3b["text"]
+        .as_str()
+        .unwrap()
+        .contains("No ready runtime available on this node."));
+    assert_eq!(
+        keyboard_of(&r3b),
+        kb(&[&[
+            ("← Runtimes", "runtimes"),
+            ("← Back", "rtbot"),
+            ("Done", "rtdone")
+        ]])
+    );
+
+    // Forged apply for unhealthy runtime is refused with toast and no bot_edit.
+    tg.stub.push(press(406, list_tg, "rtset!:p:codex-1"));
+    let toast = toast_for(&tg, "q406");
+    assert!(toast.contains("not ready"), "unexpected toast: {toast}");
+    tg.stub.push(press(407, list_tg, "rtset!:b:codex-1"));
+    let toast_b = toast_for(&tg, "q407");
+    assert!(toast_b.contains("not ready"), "unexpected toast: {toast_b}");
+
+    let after = tg.srv().get("/api/bots/cos");
+    assert_eq!(
+        (&before["agent"], &before["backup"]),
+        (&after["agent"], &after["backup"])
+    );
+    let events: Vec<_> = owner_trace(&tg, from)
+        .into_iter()
+        .filter(|(k, _)| k == "agent" || k == "backup")
+        .collect();
+    assert!(events.is_empty(), "expected no bot_events, got {events:?}");
+}
+
+/// Test plan #2 + repeated confirmation + runtime status change between
+/// selection and confirm + paused bot preservation (zero AI calls).
+#[test]
+fn telegram_recovery_ready_flow_repeated_confirm_and_status_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = recovery_runtimes_cfg(
+        dir.path(),
+        &[
+            (
+                "claude-1",
+                "claude-code",
+                r#"{"state":"limited","until":4102444800}"#,
+            ),
+            ("codex-1", "codex", r#"{"state":"ok"}"#),
+            ("codex-2", "codex", r#"{"state":"ok"}"#),
+        ],
+        "true",
+        "true",
+    );
+    let tg = Rig::with(&cfg);
+    tg.srv().ok(&["bot", "pause", "cos"]);
+    let mut node = tg.srv().dispatcher(&[], &[]);
+    wait_for("runtimes reported", 30, || {
+        let out = tg.srv().ok(&["runtimes", "list"]);
+        out.contains("codex-1 (codex): ok") && out.contains("codex-2 (codex): ok")
+    });
+
+    let list_tg = open_runtimes_list(&tg, 410, 1410);
+    // R1 -> R2 -> R3p -> R4p -> Confirm primary switch to codex-1
+    tg.stub.push(press(411, list_tg, "rtroute"));
+    edit_of(&tg, list_tg, 1);
+    tg.stub.push(press(412, list_tg, "rtbot"));
+    let r2 = edit_of(&tg, list_tg, 2);
+    assert!(r2["text"].as_str().unwrap().contains("Status: paused"));
+    tg.stub.push(press(413, list_tg, "rtbotp"));
+    edit_of(&tg, list_tg, 3);
+    tg.stub.push(press(414, list_tg, "rtset:p:codex-1"));
+    let r4p = edit_of(&tg, list_tg, 4);
+    assert!(r4p["text"]
+        .as_str()
+        .unwrap()
+        .contains("Confirm primary switch for cos"));
+    tg.stub.push(press(415, list_tg, "rtset!:p:codex-1"));
+    let toast = toast_for(&tg, "q415");
+    assert!(toast.contains("Primary set to Codex 1"), "{toast}");
+    let done_r1 = edit_of(&tg, list_tg, 5);
+    let done_text = done_r1["text"].as_str().unwrap();
+    assert!(
+        done_text.contains("Updated cos: primary is now Codex 1."),
+        "{done_text}"
+    );
+    assert!(done_text.contains("(cos is paused.)"), "{done_text}");
+    assert!(done_text.contains("Codex 1"), "{done_text}");
+
+    // Verify DB state, audit trail, paused preservation, and zero bot runs.
+    let bot = tg.srv().get("/api/bots/cos");
+    assert_eq!(bot["agent"], "codex-1");
+    assert_eq!(bot["state"], "paused");
+    let (actor, session, kind): (String, Option<String>, String) = tg
+        .db()
+        .query_row(
+            "SELECT actor, session, kind FROM bot_events WHERE kind='agent' ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(actor, "owner");
+    assert_eq!(session.as_deref(), Some(&*format!("tg:{OWNER}")));
+    assert_eq!(kind, "agent");
+    let agent_events_before: i64 = tg
+        .db()
+        .query_row(
+            "SELECT COUNT(*) FROM bot_events WHERE kind='agent'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let runs_count: i64 = tg
+        .db()
+        .query_row("SELECT COUNT(*) FROM bot_runs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(runs_count, 0, "zero AI runs during recovery");
+
+    // Repeated confirmation must not apply again or write a second audit row.
+    tg.stub.push(press(416, list_tg, "rtset!:p:codex-1"));
+    let dup_toast = toast_for(&tg, "q416");
+    assert!(
+        dup_toast.contains("already uses Codex 1 as primary"),
+        "{dup_toast}"
+    );
+    let agent_events_after: i64 = tg
+        .db()
+        .query_row(
+            "SELECT COUNT(*) FROM bot_events WHERE kind='agent'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(agent_events_before, agent_events_after);
+
+    // Backup set and clear via Telegram callbacks.
+    tg.stub.push(press(417, list_tg, "rtset!:b:codex-2"));
+    assert!(toast_for(&tg, "q417").contains("Backup set to Codex 2"));
+    assert_eq!(tg.srv().get("/api/bots/cos")["backup"], "codex-2");
+    tg.stub.push(press(418, list_tg, "rtset!:b:none"));
+    assert!(toast_for(&tg, "q418").contains("Backup cleared"));
+    assert!(tg.srv().get("/api/bots/cos")["backup"].is_null());
+
+    // Runtime status change between selection (R4p) and confirm (BotApply):
+    // select codex-2 while ok, then mark codex-2 limited and restart node so it reports limited.
+    tg.stub.push(press(419, list_tg, "rtset:p:codex-2"));
+    let _ = toast_for(&tg, "q419");
+    drop(node);
+    std::fs::write(
+        dir.path().join("runtimes/codex-2/state.json"),
+        r#"{"state":"limited","until":4102444800}"#,
+    )
+    .unwrap();
+    node = tg.srv().dispatcher(&[], &[]);
+    wait_for("codex-2 reported limited", 30, || {
+        tg.srv()
+            .ok(&["runtimes", "list"])
+            .contains("codex-2 (codex): limited")
+    });
+    let _ = &node;
+    tg.stub.push(press(420, list_tg, "rtset!:p:codex-2"));
+    let stale_confirm_toast = toast_for(&tg, "q420");
+    assert!(
+        stale_confirm_toast.contains("not ready"),
+        "expected not ready toast, got: {stale_confirm_toast}"
+    );
+    assert_eq!(
+        tg.srv().get("/api/bots/cos")["agent"],
+        "codex-1",
+        "primary must not change when runtime became unhealthy before confirm"
+    );
+}
+
+/// Test plan #3: Unauthorized users, non-allowlisted chats, non-`/runtimes`
+/// messages, stale node reports, and removed runtimes are all denied.
+#[test]
+fn telegram_recovery_unauthorized_non_screen_stale_and_removed_denied() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = recovery_runtimes_cfg(
+        dir.path(),
+        &[
+            (
+                "claude-1",
+                "claude-code",
+                r#"{"state":"limited","until":4102444800}"#,
+            ),
+            ("codex-1", "codex", r#"{"state":"ok"}"#),
+        ],
+        "true",
+        "true",
+    );
+    // Start WITHOUT a node first so the node report is stale (`r.stale == true`).
+    let tg = Rig::with(&cfg);
+    tg.srv().ok(&["bot", "pause", "cos"]);
+    let before = tg.srv().get("/api/bots/cos");
+
+    // Open /runtimes while node report is stale -> R2 and R3p block switch and offer Refresh.
+    let list_tg = open_runtimes_list(&tg, 430, 1430);
+    tg.stub.push(press(431, list_tg, "rtbot"));
+    let sr2 = edit_of(&tg, list_tg, 1);
+    assert_eq!(
+        keyboard_of(&sr2),
+        kb(&[
+            &[("Refresh", "rtbot")],
+            &[("← Routing", "rtroute"), ("Done", "rtdone")]
+        ])
+    );
+    tg.stub.push(press(432, list_tg, "rtset!:p:codex-1"));
+    let stale_toast = toast_for(&tg, "q432");
+    assert!(stale_toast.contains("stale"), "{stale_toast}");
+    assert_eq!(tg.srv().get("/api/bots/cos")["agent"], before["agent"]);
+
+    // Now start the node so runtimes are fresh.
+    let _node = tg.srv().dispatcher(&[], &[]);
+    wait_for("codex-1 reported", 30, || {
+        tg.srv()
+            .ok(&["runtimes", "list"])
+            .contains("codex-1 (codex): ok")
+    });
+
+    // Unauthorized user (from.id != OWNER) and non-allowlisted chat are dropped.
+    let unauth_user = json!({"update_id": 433, "callback_query": {"id": "q433",
+        "from": user(OWNER + 99), "chat_instance": "ci", "data": "rtset!:p:codex-1",
+        "message": {"message_id": list_tg, "date": 0, "chat": {"id": OWNER, "type": "private"}}}});
+    let unauth_chat = json!({"update_id": 434, "callback_query": {"id": "q434",
+        "from": user(OWNER), "chat_instance": "ci", "data": "rtset!:p:codex-1",
+        "message": {"message_id": list_tg, "date": 0, "chat": {"id": OWNER + 99, "type": "private"}}}});
+    tg.stub.push(unauth_user);
+    tg.stub.wait_confirmed(433);
+    tg.stub.push(unauth_chat);
+    tg.stub.wait_confirmed(434);
+    assert_eq!(tg.srv().get("/api/bots/cos")["agent"], before["agent"]);
+
+    // Callback on a non-`/runtimes` message (a normal bot message without runtimes_list flag) is ignored.
+    tg.srv()
+        .ok(&["bot", "tg", "send", "--bot", "cos", "plain chat message"]);
+    wait_for("plain message recorded", 20, || {
+        tg.messages().iter().any(|m| m.2 == "plain chat message")
+    });
+    let plain_tg = tg
+        .messages()
+        .iter()
+        .rev()
+        .find(|m| m.2 == "plain chat message")
+        .unwrap()
+        .3;
+    tg.stub.push(press(435, plain_tg, "rtset!:p:codex-1"));
+    tg.stub.wait_confirmed(435);
+    assert_eq!(tg.srv().get("/api/bots/cos")["agent"], before["agent"]);
+
+    // Stale confirm referencing a removed/unknown runtime is refused with toast.
+    tg.stub.push(press(436, list_tg, "rtset!:p:ghost-1"));
+    let ghost_toast = toast_for(&tg, "q436");
+    assert!(
+        ghost_toast.contains("no longer available"),
+        "expected unavailable toast, got: {ghost_toast}"
+    );
+    assert_eq!(tg.srv().get("/api/bots/cos")["agent"], before["agent"]);
+}
+
+/// Test plan #4: Active bot run blocks primary switch (toast points to /cancel
+/// or wait, primary and session unchanged) while backup switch succeeds.
+#[test]
+fn telegram_recovery_active_run_blocks_primary_allows_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = recovery_runtimes_cfg(
+        dir.path(),
+        &[
+            ("claude-1", "claude-code", r#"{"state":"ok"}"#),
+            ("codex-1", "codex", r#"{"state":"ok"}"#),
+        ],
+        "true",
+        "true",
+    );
+    let tg = Rig::with(&cfg);
+    tg.srv().ok(&["bot", "pause", "cos"]);
+    let _node = tg.srv().dispatcher(&[], &[]);
+    wait_for("runtimes reported", 30, || {
+        tg.srv()
+            .ok(&["runtimes", "list"])
+            .contains("codex-1 (codex): ok")
+    });
+
+    // Seed an active session and an open bot_runs row (`ended_at IS NULL`).
+    let bot_id: i64 = tg
+        .db()
+        .query_row("SELECT id FROM bots WHERE name='cos'", [], |r| r.get(0))
+        .unwrap();
+    tg.db()
+        .execute(
+            "UPDATE bots SET agent='claude-1', session_agent='claude-1', session_id='sess-live' WHERE id=?1",
+            [bot_id],
+        )
+        .unwrap();
+    tg.db()
+        .execute(
+            "INSERT INTO bot_runs (bot_id, agent, mode, claim, dispatcher, generation, started_at) \
+             VALUES (?1, 'claude-1', 'fresh', 'c1', 'd1', 'g1', '2026-12-17T00:00:00Z')",
+            [bot_id],
+        )
+        .unwrap();
+
+    let list_tg = open_runtimes_list(&tg, 440, 1440);
+    tg.stub.push(press(441, list_tg, "rtbot"));
+    let r2 = edit_of(&tg, list_tg, 1);
+    assert!(
+        r2["text"]
+            .as_str()
+            .unwrap()
+            .contains("Active run in progress: wait or send /cancel"),
+        "{}",
+        r2["text"]
+    );
+
+    // Primary switch refused while run is active.
+    tg.stub.push(press(442, list_tg, "rtset!:p:codex-1"));
+    let toast = toast_for(&tg, "q442");
+    assert!(
+        toast.contains("/cancel") && toast.contains("wait"),
+        "expected /cancel/wait toast, got: {toast}"
+    );
+    let after_pri = tg.srv().get("/api/bots/cos");
+    assert_eq!(after_pri["agent"], "claude-1");
+    let sess_pri: Option<String> = tg
+        .db()
+        .query_row("SELECT session_id FROM bots WHERE id=?1", [bot_id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(sess_pri.as_deref(), Some("sess-live"));
+
+    // Backup switch succeeds while run is active.
+    tg.stub.push(press(443, list_tg, "rtset!:b:codex-1"));
+    let bak_toast = toast_for(&tg, "q443");
+    assert!(bak_toast.contains("Backup set to Codex 1"), "{bak_toast}");
+    let after_bak = tg.srv().get("/api/bots/cos");
+    assert_eq!(after_bak["agent"], "claude-1");
+    assert_eq!(after_bak["backup"], "codex-1");
+    let sess_bak: Option<String> = tg
+        .db()
+        .query_row("SELECT session_id FROM bots WHERE id=?1", [bot_id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(sess_bak.as_deref(), Some("sess-live"));
+}
+
+/// Test plan #5: Rule precedence and scope isolation — `bot=<me>` rule,
+/// task `label=` rule, and other bots remain untouched; no Claude model flag
+/// leaks onto Codex; explicit wake `--use` still overrides bot pin.
+#[test]
+fn telegram_recovery_rule_precedence_and_isolation() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = recovery_runtimes_cfg(
+        dir.path(),
+        &[
+            (
+                "claude-1",
+                "claude-code",
+                r#"{"state":"limited","until":4102444800}"#,
+            ),
+            ("codex-1", "codex", r#"{"state":"ok"}"#),
+        ],
+        "true",
+        "true",
+    );
+    let tg = Rig::with(&cfg);
+    tg.srv().ok(&["bot", "pause", "cos"]);
+    tg.srv().ok(&["bot", "add", "other"]);
+    tg.srv().ok(&["bot", "pause", "other"]);
+    tg.srv().ok(&[
+        "rule",
+        "add",
+        "--match",
+        "bot=cos",
+        "--use",
+        "claude-code:opus:high",
+    ]);
+    tg.srv().ok(&[
+        "rule",
+        "add",
+        "--match",
+        "label=writing",
+        "--use",
+        "claude-code:sonnet:medium",
+    ]);
+    let _node = tg.srv().dispatcher(&[], &[]);
+    wait_for("runtimes reported", 30, || {
+        tg.srv()
+            .ok(&["runtimes", "list"])
+            .contains("codex-1 (codex): ok")
+    });
+
+    let rules_before: String = tg.srv().ok(&["rule", "list"]);
+    let other_before = tg.srv().get("/api/bots/other");
+
+    let list_tg = open_runtimes_list(&tg, 450, 1450);
+    tg.stub.push(press(451, list_tg, "rtset:p:codex-1"));
+    let r4p = edit_of(&tg, list_tg, 1);
+    assert!(
+        r4p["text"]
+            .as_str()
+            .unwrap()
+            .contains("bot=cos model rule targets Claude and stays intact"),
+        "{}",
+        r4p["text"]
+    );
+    tg.stub.push(press(452, list_tg, "rtset!:p:codex-1"));
+    assert!(toast_for(&tg, "q452").contains("Primary set to Codex 1"));
+
+    // Both rules and the other bot are untouched.
+    assert_eq!(tg.srv().ok(&["rule", "list"]), rules_before);
+    let other_after = tg.srv().get("/api/bots/other");
+    assert_eq!(
+        (&other_before["agent"], &other_before["backup"]),
+        (&other_after["agent"], &other_after["backup"])
+    );
+
+    // RuntimeConfig::with("codex", &[]) yields None (no Claude model leakage).
+    let layers = axe_core::runtime_config::Layers::of_bot(&tg.db(), "cos").unwrap();
+    let limits = axe_core::runtime_config::Limits {
+        max_runs: 1,
+        max_resumes: None,
+    };
+    let bot_cfg = axe_core::runtime_config::RuntimeConfig::resolve(&layers, limits);
+    assert_eq!(bot_cfg.runtime.as_deref(), Some("codex-1"));
+    assert_eq!(bot_cfg.with("codex", &[]), None);
+
+    // Explicit wake `--use` still overrides bot pin.
+    let mut override_layers = layers;
+    override_layers.uses = Some(axe_core::runtime_config::UseLayer {
+        source: "wake".into(),
+        uses: vec!["claude-code:opus:high".parse().unwrap()],
+    });
+    let override_cfg = axe_core::runtime_config::RuntimeConfig::resolve(&override_layers, limits);
+    assert!(override_cfg.runtime.is_none());
+    assert_eq!(override_cfg.uses[0].harness, "claude-code");
+    assert_eq!(override_cfg.uses[0].model.as_deref(), Some("opus"));
+}
+
+/// Test plan #6 & #7: Queued owner message resumes exactly once after recovery
+/// (no duplicate or synthetic wake); primary switch clears sessions immediately
+/// and preserves notes; backup switch preserves primary session, runs fresh on
+/// backup, and runs fresh again when returning to primary.
+#[test]
+fn telegram_recovery_queued_message_resumes_once_and_sessions_reset() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let log_file = dir.path().join("runs.log");
+    let claude_script = dir.path().join("fake-claude.sh");
+    let codex_script = dir.path().join("fake-codex.sh");
+    for (script, tag) in [(&claude_script, "claude"), (&codex_script, "codex")] {
+        std::fs::write(
+            script,
+            format!(
+                "#!/bin/sh\nprintf '%s:%s\\n' '{tag}' \"$*\" >> '{}'\n\
+                 printf '{{\"type\":\"result\",\"session_id\":\"sess-{tag}-new\",\"result\":\"ok\"}}\\n'\n",
+                log_file.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let cfg = recovery_runtimes_cfg(
+        dir.path(),
+        &[
+            (
+                "claude-1",
+                "claude-code",
+                r#"{"state":"limited","until":4102444800}"#,
+            ),
+            ("codex-1", "codex", r#"{"state":"ok"}"#),
+        ],
+        claude_script.to_str().unwrap(),
+        codex_script.to_str().unwrap(),
+    );
+    let tg = Rig::with(&cfg);
+    // Pin cos to claude-1 (currently limited) with existing session and notes.
+    let bot_id: i64 = tg
+        .db()
+        .query_row("SELECT id FROM bots WHERE name='cos'", [], |r| r.get(0))
+        .unwrap();
+    tg.db()
+        .execute(
+            "UPDATE bots SET agent='claude-1', backup=NULL, session_agent='claude-1', \
+             session_id='sess-old', notes='keep these notes' WHERE id=?1",
+            [bot_id],
+        )
+        .unwrap();
+    tg.db()
+        .execute("DELETE FROM bot_wakes WHERE bot_id=?1", [bot_id])
+        .unwrap();
+    tg.db()
+        .execute(
+            "INSERT INTO bot_contexts (bot_id, context_key, channel, tg_chat_id, session_agent, session_id, resume_count, failures, created_at) \
+             VALUES (?1, ?2, 'telegram', ?3, 'claude-1', 'sess-ctx-old', 2, 0, '2026-12-17T00:00:00Z')",
+            rusqlite::params![bot_id, format!("tg:{OWNER}"), OWNER],
+        )
+        .unwrap();
+
+    let mut node = tg.srv().dispatcher(&[], &[]);
+    wait_for("runtimes reported", 30, || {
+        let out = tg.srv().ok(&["runtimes", "list"]);
+        out.contains("claude-1 (claude-code): limited") && out.contains("codex-1 (codex): ok")
+    });
+
+    // Owner sends a chat message while cos is blocked on limited claude-1.
+    tg.stub
+        .push(text_msg(460, 1460, OWNER, OWNER, "hello while blocked"));
+    wait_for("queued wake exists", 20, || {
+        let n: i64 = tg
+            .db()
+            .query_row(
+                "SELECT COUNT(*) FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL",
+                [bot_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        n == 1
+    });
+    // Give the node a couple ticks to confirm it holds the wake without running.
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let runs_before: i64 = tg
+        .db()
+        .query_row(
+            "SELECT COUNT(*) FROM bot_runs WHERE bot_id=?1",
+            [bot_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(runs_before, 0, "blocked bot must not run before recovery");
+
+    // Recover primary via Telegram callback -> sessions cleared immediately, notes preserved,
+    // and the single queued message runs exactly once on codex-1 in fresh mode.
+    let list_tg = open_runtimes_list(&tg, 461, 1461);
+    tg.stub.push(press(462, list_tg, "rtset!:p:codex-1"));
+    assert!(toast_for(&tg, "q462").contains("Primary set to Codex 1"));
+
+    // Session cleared and session_ended audited; notes preserved.
+    let (sess_ended,): (String,) = tg
+        .db()
+        .query_row(
+            "SELECT body FROM bot_events WHERE bot_id=?1 AND kind='agent' ORDER BY id DESC LIMIT 1",
+            [bot_id],
+            |r| Ok((r.get(0)?,)),
+        )
+        .unwrap();
+    assert!(sess_ended.contains("sess-ctx-old"), "{sess_ended}");
+    assert_eq!(tg.srv().get("/api/bots/cos")["notes"], "keep these notes");
+
+    wait_for("queued message ran on codex-1", 30, || {
+        let done: i64 = tg
+            .db()
+            .query_row(
+                "SELECT COUNT(*) FROM bot_runs WHERE bot_id=?1 AND ended_at IS NOT NULL",
+                [bot_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        done == 1
+    });
+    // Exactly one wake, one run, fresh mode on codex-1.
+    let (total_wakes, total_runs): (i64, i64) = tg
+        .db()
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM bot_wakes WHERE bot_id=?1), \
+                    (SELECT COUNT(*) FROM bot_runs WHERE bot_id=?1)",
+            [bot_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(total_wakes, 1, "no synthetic or duplicate wake");
+    assert_eq!(total_runs, 1, "queued message runs exactly once");
+    let (run_agent, run_mode): (String, String) = tg
+        .db()
+        .query_row(
+            "SELECT agent, mode FROM bot_runs WHERE bot_id=?1 ORDER BY id DESC LIMIT 1",
+            [bot_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(run_agent, "codex-1");
+    assert_eq!(run_mode, "fresh");
+
+    // --- Backup switch + recovery fresh-session semantics ---
+    // Put cos back on limited claude-1 with a stored primary session on bot_contexts.
+    tg.db()
+        .execute(
+            "UPDATE bots SET agent='claude-1', backup=NULL, session_agent='claude-1', \
+             session_id='sess-pri', notes='still kept' WHERE id=?1",
+            [bot_id],
+        )
+        .unwrap();
+    tg.db()
+        .execute(
+            "UPDATE bot_contexts SET session_agent='claude-1', session_id='sess-ctx-pri' WHERE bot_id=?1",
+            [bot_id],
+        )
+        .unwrap();
+
+    tg.stub
+        .push(text_msg(463, 1463, OWNER, OWNER, "msg during failover"));
+    wait_for("failover wake queued", 20, || {
+        let n: i64 = tg
+            .db()
+            .query_row(
+                "SELECT COUNT(*) FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL",
+                [bot_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        n == 1
+    });
+    // Set backup to codex-1 via Telegram callback.
+    tg.stub.push(press(464, list_tg, "rtset!:b:codex-1"));
+    assert!(toast_for(&tg, "q464").contains("Backup set to Codex 1"));
+
+    // Wait for backup run to finish: must be on codex-1 in fresh mode.
+    wait_for("backup run finished", 30, || {
+        let done: i64 = tg
+            .db()
+            .query_row(
+                "SELECT COUNT(*) FROM bot_runs WHERE bot_id=?1 AND ended_at IS NOT NULL",
+                [bot_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        done == 2
+    });
+    let (bak_agent, bak_mode): (String, String) = tg
+        .db()
+        .query_row(
+            "SELECT agent, mode FROM bot_runs WHERE bot_id=?1 ORDER BY id DESC LIMIT 1",
+            [bot_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(bak_agent, "codex-1");
+    assert_eq!(bak_mode, "fresh");
+
+    // Primary claude-1 recovers -> next message runs on claude-1 in fresh mode; notes preserved.
+    drop(node);
+    std::fs::write(
+        dir.path().join("runtimes/claude-1/state.json"),
+        r#"{"state":"ok"}"#,
+    )
+    .unwrap();
+    node = tg.srv().dispatcher(&[], &[]);
+    wait_for("claude-1 recovered", 30, || {
+        tg.srv()
+            .ok(&["runtimes", "list"])
+            .contains("claude-1 (claude-code): ok")
+    });
+    let _ = &node;
+    tg.stub
+        .push(text_msg(465, 1465, OWNER, OWNER, "msg after recovery"));
+    wait_for("recovery run finished", 30, || {
+        let done: i64 = tg
+            .db()
+            .query_row(
+                "SELECT COUNT(*) FROM bot_runs WHERE bot_id=?1 AND ended_at IS NOT NULL",
+                [bot_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        done == 3
+    });
+    let (rec_agent, rec_mode): (String, String) = tg
+        .db()
+        .query_row(
+            "SELECT agent, mode FROM bot_runs WHERE bot_id=?1 ORDER BY id DESC LIMIT 1",
+            [bot_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(rec_agent, "claude-1");
+    assert_eq!(rec_mode, "fresh");
+    assert_eq!(tg.srv().get("/api/bots/cos")["notes"], "still kept");
 }

@@ -180,6 +180,8 @@ pub struct BotRoute {
     pub primary: String,
     pub backup: Option<String>,
     pub paused: bool,
+    /// Whether the bot currently has an active run (`live_run.is_some()`).
+    pub busy: bool,
     /// Model and effort of the bot's `bot=<name>` rule, if one is set.
     pub with: Option<Use>,
 }
@@ -353,6 +355,7 @@ impl Routing {
                 },
                 backup: b.backup.clone().filter(|b| !b.is_empty() && b != "none"),
                 paused: b.state == "paused",
+                busy: b.live_run.is_some(),
                 with: winner(&|r: &Rule| {
                     only_bot(r) && r.matcher.bot.as_deref() == Some(b.name.as_str())
                 })
@@ -380,6 +383,35 @@ impl Routing {
 
     pub fn account(&self, name: &str) -> Option<&Account> {
         self.accounts.iter().find(|a| a.name == name)
+    }
+
+    pub fn bot(&self, name: &str) -> Option<&BotRoute> {
+        self.bots.iter().find(|b| b.name == name)
+    }
+
+    /// Ready (healthy) runtimes that can be picked as `me`'s primary (`!backup`)
+    /// or backup (`backup`) in Telegram recovery. Returns empty when the node
+    /// report is stale.
+    pub fn recovery_candidates(&self, me: &str, backup: bool) -> Vec<&Account> {
+        if self.stale {
+            return vec![];
+        }
+        let Some(b) = self.bot(me) else {
+            return vec![];
+        };
+        let resolved_primary = self.resolve(&b.primary).map(|a| a.name.as_str());
+        self.accounts
+            .iter()
+            .filter(|a| a.healthy)
+            .filter(|a| {
+                let is_primary = a.name == b.primary || resolved_primary == Some(a.name.as_str());
+                if backup {
+                    !is_primary && b.backup.as_deref() != Some(a.name.as_str())
+                } else {
+                    !is_primary
+                }
+            })
+            .collect()
     }
 
     /// The runtime a bot's primary or backup `name` runs on, as
@@ -714,5 +746,40 @@ mod tests {
         assert_eq!(r.primary_of("claude-1"), ["a", "b"]);
         assert!(r.used("codex-1", "codex"));
         assert!(r.used("claude-9", "claude-code"), "tasks run on Claude");
+    }
+
+    #[test]
+    fn bot_busy_and_recovery_candidates_filter_by_health_and_staleness() {
+        let mut busy_bot = bot("cos", "claude-1", Some("codex-1"));
+        busy_bot.live_run = Some(42);
+        let idle_bot = bot("other", "claude-1", None);
+        let v = view(&[
+            ("claude-1", "claude", "limited"),
+            ("codex-1", "codex", "ok"),
+            ("codex-2", "codex", "ok"),
+            ("agy-1", "antigravity", "needs_login"),
+        ]);
+        let r = Routing::build(&v, &[busy_bot, idle_bot], &[]);
+        assert!(r.bot("cos").unwrap().busy);
+        assert!(!r.bot("other").unwrap().busy);
+        // Primary candidates: all healthy runtimes != primary (codex-1 and codex-2).
+        let pri: Vec<&str> = r
+            .recovery_candidates("cos", false)
+            .into_iter()
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(pri, ["codex-1", "codex-2"]);
+        // Backup candidates: excludes primary AND current backup (codex-1) AND unhealthy (agy-1).
+        let bak: Vec<&str> = r
+            .recovery_candidates("cos", true)
+            .into_iter()
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(bak, ["codex-2"]);
+        // Stale report blocks all recovery candidates.
+        let mut stale = r.clone();
+        stale.stale = true;
+        assert!(stale.recovery_candidates("cos", false).is_empty());
+        assert!(stale.recovery_candidates("cos", true).is_empty());
     }
 }

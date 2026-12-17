@@ -1,6 +1,6 @@
 ---
 title: "Runtimes from Telegram"
-description: "Runtimes, their logins and a read-only routing view from the Telegram owner command /runtimes; routing changes by free text."
+description: "Runtimes, their logins, routing view and in-place current-bot runtime recovery from the Telegram owner command /runtimes."
 ---
 
 Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
@@ -31,8 +31,9 @@ install finishes: *Log in* on success, or the reason and *Install* to try
 again (see [Runtimes](../concepts/runtimes.md), Installed). A sign-in that
 could not start is never offered. Every button edits
 the same message in place (`Gateway::runtimes_press`); *Done* on the list,
-a runtime or routing takes the keyboard away. Runtime screens never change
-what a bot or task runs on.
+a runtime or routing takes the keyboard away. Runtime screens themselves never
+change what a bot or task runs on; *Routing →* lets the owner switch the
+current chat's bot when recovering from an exhausted runtime.
 
 - **A runtime** shows its state, its week or spend and live runs (and, on
   a runtime that holds several provider keys, one line per provider), with
@@ -78,20 +79,42 @@ The node applies Add and Remove between picks, and they persist: the
 registry directory is the state, so hand-written runtimes keep working
 beside them.
 
-**Routing, view only.** *Routing →* shows, in one read-only message, what
+**Routing and current-bot recovery.** *Routing →* shows, in one message, what
 each bot runs on (primary → backup, the model and effort of its `bot=` rule,
 and live: on its backup or waiting), what tasks run on per label (the
 default rule and each `label=` rule, as their ordered `use` lists; the
 rules bots added for their own work, each with its owner (`#7 bot:axe-os
 label=writing,owner=bot:axe-os · ...`); other rules are counted), and what would wait if a working runtime ran out
-(`routing::Routing`, `runtime_views::routing_text`). Its buttons are *←
-Runtimes* and *Done*. To change routing, tell the bot in free text ("give tn-cos Codex
-1 as backup"): for its own work it adds or removes its own rule (`axe rule
-add --match owner=bot:<itself> ...`); anything else it maps to the
-`axe bot set` or `axe rule add` / `axe rule rm` calls the owner runs, and
-replies with them (the bot protocol's "Routing (free text)",
-`crates/axe-core/src/bot_protocol.md`). Older `/runtimes` messages' Primary
-and Backup buttons only answer that they are retired.
+(`routing::Routing`, `runtime_views::routing_text`).
+
+To recover the current chat's bot when its runtime is exhausted—without
+invoking any model—tap *Change `<bot>`…* on the Routing screen (or reach it in
+five taps from a login-ready card: *Routing →* → *Change `<bot>`…* →
+*Change primary* / *Change backup* → runtime → *Confirm switch*). The server
+handles every callback directly via the owner-authenticated `Axe::bot_edit`
+path (`Gateway::runtimes_press`):
+
+- **Scope:** changes only the current chat's bot (`primary` or `backup`, or
+  *Clear backup*). Task routing rules, other bots, and any `bot=<name>` model
+  rule stay intact (a model rule targeting another harness is ignored on the
+  new runtime, which uses its default model).
+- **Ready runtimes and fresh node health:** pickers list only healthy runtimes
+  on the bot's node. When the node report is stale (> 60 s old), switching is
+  blocked with a *Refresh* button until a fresh report arrives. Confirmation
+  re-validates runtime health before applying.
+- **Active runs and sessions:** changing primary is refused while the bot has
+  an active run (wait or send `/cancel` first); changing backup is allowed
+  while a run is active. Switching primary clears the bot's sessions so the
+  next run starts fresh (bot notes carry over); queued messages resume
+  automatically once a ready runtime is available. Switching backup keeps
+  stored primary sessions intact; failover to backup (and later return to
+  primary) each start a fresh session with notes preserved. Switching does not
+  unpause a paused bot.
+- **Other routing changes:** to change task routing or other bots, tell a live
+  bot in free text ("give tn-cos Codex 1 as backup") or use `axe bot set` /
+  `axe rule add` / `axe rule rm` (see the bot protocol's "Routing (free text)",
+  `crates/axe-core/src/bot_protocol.md`). Older `/runtimes` messages' retired
+  `rtpri:` / `rtbak:` / `rtbak-` buttons still only answer that they are retired.
 
 **Cards.** The ops bot (`axe bot channel telegram set BOT --ops`, default
 the oldest connected channel; see [Telegram](telegram.md)) sends

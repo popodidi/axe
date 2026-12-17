@@ -198,6 +198,11 @@ const LOGIN_CANCEL: &str = "rtx:";
 const REMOVE_BUTTON: &str = "rtrm:";
 const REMOVE_CONFIRM: &str = "rtrm!:";
 const ROUTING_BUTTON: &str = "rtroute";
+const BOT_ROUTING_BUTTON: &str = "rtbot";
+const BOT_PRIMARY_BUTTON: &str = "rtbotp";
+const BOT_BACKUP_BUTTON: &str = "rtbotb";
+const BOT_CONFIRM_PREFIX: &str = "rtset:";
+const BOT_APPLY_PREFIX: &str = "rtset!:";
 const DONE_BUTTON: &str = "rtdone";
 const CHECK_BUTTON: &str = "rtcheck:";
 const RETRY_BUTTON: &str = "rtretry:";
@@ -247,6 +252,22 @@ enum RuntimePress<'a> {
     /// Install a runtime's CLI on the node.
     Install(&'a str),
     Routing,
+    /// Current chat bot's runtime recovery screen (R2).
+    BotRouting,
+    /// Pick primary runtime for current chat bot (R3p).
+    BotPickPrimary,
+    /// Pick backup runtime for current chat bot (R3b).
+    BotPickBackup,
+    /// Confirmation screen for switching current chat bot's primary or backup (R4p/R4b).
+    BotConfirm {
+        backup: bool,
+        runtime: &'a str,
+    },
+    /// Execute confirmed primary or backup switch for current chat bot.
+    BotApply {
+        backup: bool,
+        runtime: &'a str,
+    },
     Done,
     Retired,
 }
@@ -257,11 +278,38 @@ impl<'a> RuntimePress<'a> {
             RUNTIMES_BUTTON => return Some(RuntimePress::List),
             NEW_BUTTON => return Some(RuntimePress::New),
             ROUTING_BUTTON => return Some(RuntimePress::Routing),
+            BOT_ROUTING_BUTTON => return Some(RuntimePress::BotRouting),
+            BOT_PRIMARY_BUTTON => return Some(RuntimePress::BotPickPrimary),
+            BOT_BACKUP_BUTTON => return Some(RuntimePress::BotPickBackup),
             DONE_BUTTON => return Some(RuntimePress::Done),
             _ => {}
         }
         if RETIRED_BUTTONS.iter().any(|r| data.starts_with(r)) {
             return Some(RuntimePress::Retired);
+        }
+        if let Some(rest) = data.strip_prefix(BOT_APPLY_PREFIX) {
+            let (kind, runtime) = rest.split_once(':')?;
+            if runtime.is_empty() {
+                return None;
+            }
+            let backup = match kind {
+                "p" => false,
+                "b" => true,
+                _ => return None,
+            };
+            return Some(RuntimePress::BotApply { backup, runtime });
+        }
+        if let Some(rest) = data.strip_prefix(BOT_CONFIRM_PREFIX) {
+            let (kind, runtime) = rest.split_once(':')?;
+            if runtime.is_empty() {
+                return None;
+            }
+            let backup = match kind {
+                "p" => false,
+                "b" => true,
+                _ => return None,
+            };
+            return Some(RuntimePress::BotConfirm { backup, runtime });
         }
         if let Some(n) = data.strip_prefix(ACCOUNT_BUTTON) {
             return Some(RuntimePress::Account(n));
@@ -583,15 +631,194 @@ fn remove_screen(r: &Routing, a: &Account) -> Screen {
     (text, fit(rows))
 }
 
-/// The routing view (R1): read only, one button back, and Done.
+/// The routing view (R1): shows all bots and tasks, with an in-place
+/// recovery entry for the current chat's bot (`me`).
 fn routing_screen(r: &Routing, me: &str, c: &Clock) -> Screen {
+    let mut rows = vec![];
+    if r.bot(me).is_some() {
+        rows.push(vec![button(format!("Change {me}…"), BOT_ROUTING_BUTTON)]);
+    }
+    rows.push(vec![
+        button("← Runtimes", RUNTIMES_BUTTON),
+        button("Done", DONE_BUTTON),
+    ]);
     (
         crate::runtime_views::routing_text(r, Some(me), c),
-        vec![vec![
-            button("← Runtimes", RUNTIMES_BUTTON),
-            button("Done", DONE_BUTTON),
-        ]],
+        fit(rows),
     )
+}
+
+/// Current chat bot's runtime recovery screen (R2).
+fn bot_routing_screen(r: &Routing, me: &str, c: &Clock) -> Screen {
+    let mut rows = vec![];
+    if r.bot(me).is_some() {
+        if r.stale {
+            rows.push(vec![button("Refresh", BOT_ROUTING_BUTTON)]);
+        } else {
+            rows.push(vec![
+                button("Change primary", BOT_PRIMARY_BUTTON),
+                button("Change backup", BOT_BACKUP_BUTTON),
+            ]);
+        }
+    }
+    rows.push(vec![
+        button("← Routing", ROUTING_BUTTON),
+        button("Done", DONE_BUTTON),
+    ]);
+    (crate::runtime_views::bot_routing_text(r, me, c), fit(rows))
+}
+
+/// Primary or backup runtime picker screen for the current chat bot (R3p/R3b).
+fn bot_pick_screen(r: &Routing, me: &str, backup: bool, c: &Clock) -> Screen {
+    let mut rows = vec![];
+    if r.stale {
+        let refresh = if backup {
+            BOT_BACKUP_BUTTON
+        } else {
+            BOT_PRIMARY_BUTTON
+        };
+        rows.push(vec![button("Refresh", refresh)]);
+        rows.push(vec![
+            button("← Back", BOT_ROUTING_BUTTON),
+            button("Done", DONE_BUTTON),
+        ]);
+        return (
+            crate::runtime_views::bot_pick_text(r, me, backup, c),
+            fit(rows),
+        );
+    }
+    let kind = if backup { "b" } else { "p" };
+    let candidates = r.recovery_candidates(me, backup);
+    let buttons: Vec<(String, String)> = candidates
+        .iter()
+        .map(|a| {
+            button(
+                routing::display(&a.name),
+                format!("{BOT_CONFIRM_PREFIX}{kind}:{}", a.name),
+            )
+        })
+        .collect();
+    for pair in buttons.chunks(2) {
+        rows.push(pair.to_vec());
+    }
+    if backup && r.bot(me).is_some_and(|b| b.backup.is_some()) {
+        rows.push(vec![button(
+            "Clear backup",
+            format!("{BOT_CONFIRM_PREFIX}b:none"),
+        )]);
+    }
+    if candidates.is_empty() {
+        rows.push(vec![
+            button("← Runtimes", RUNTIMES_BUTTON),
+            button("← Back", BOT_ROUTING_BUTTON),
+            button("Done", DONE_BUTTON),
+        ]);
+    } else {
+        rows.push(vec![
+            button("← Back", BOT_ROUTING_BUTTON),
+            button("Done", DONE_BUTTON),
+        ]);
+    }
+    (
+        crate::runtime_views::bot_pick_text(r, me, backup, c),
+        fit(rows),
+    )
+}
+
+/// Confirmation screen for switching the current chat bot's primary or backup (R4p/R4b).
+fn bot_confirm_screen(r: &Routing, me: &str, backup: bool, target: Option<&str>) -> Screen {
+    let kind = if backup { "b" } else { "p" };
+    let rt = target.unwrap_or("none");
+    let rows = vec![vec![
+        button("Confirm switch", format!("{BOT_APPLY_PREFIX}{kind}:{rt}")),
+        button("Cancel", BOT_ROUTING_BUTTON),
+    ]];
+    (
+        crate::runtime_views::bot_confirm_text(r, me, backup, target),
+        fit(rows),
+    )
+}
+
+/// Validate a Telegram recovery target against fresh routing `r`.
+/// Returns `Ok(target)` (`None` means clear backup) or `Err((toast, fallback_screen))`.
+fn validate_bot_recovery_target<'a>(
+    r: &Routing,
+    me: &str,
+    backup: bool,
+    runtime: &'a str,
+    c: &Clock,
+) -> std::result::Result<Option<&'a str>, (String, Screen)> {
+    if r.stale {
+        return Err((
+            "Node report is stale; tap Refresh before switching.".into(),
+            bot_pick_screen(r, me, backup, c),
+        ));
+    }
+    let Some(b) = r.bot(me) else {
+        return Err((
+            format!("Bot {me} was not found on this node."),
+            routing_screen(r, me, c),
+        ));
+    };
+    if backup && runtime == "none" {
+        if b.backup.is_none() {
+            return Err((
+                format!("{me} already has no backup."),
+                routing_screen(r, me, c),
+            ));
+        }
+        return Ok(None);
+    }
+    if runtime.is_empty() || runtime == "none" {
+        return Err((
+            "Invalid runtime selection.".into(),
+            bot_pick_screen(r, me, backup, c),
+        ));
+    }
+    let Some(a) = r.account(runtime) else {
+        return Err((
+            format!(
+                "{} is no longer available on this node.",
+                routing::display(runtime)
+            ),
+            bot_pick_screen(r, me, backup, c),
+        ));
+    };
+    if !a.healthy {
+        return Err((
+            format!("{} is not ready ({}).", routing::display(runtime), a.state),
+            bot_pick_screen(r, me, backup, c),
+        ));
+    }
+    let resolved_primary = r.resolve(&b.primary).map(|p| p.name.as_str());
+    if !backup {
+        if b.primary == runtime || resolved_primary == Some(runtime) {
+            return Err((
+                format!(
+                    "{me} already uses {} as primary.",
+                    routing::display(runtime)
+                ),
+                routing_screen(r, me, c),
+            ));
+        }
+    } else {
+        if b.primary == runtime || resolved_primary == Some(runtime) {
+            return Err((
+                format!(
+                    "{} is already {me}'s primary runtime.",
+                    routing::display(runtime)
+                ),
+                bot_pick_screen(r, me, backup, c),
+            ));
+        }
+        if b.backup.as_deref() == Some(runtime) {
+            return Err((
+                format!("{me} already uses {} as backup.", routing::display(runtime)),
+                routing_screen(r, me, c),
+            ));
+        }
+    }
+    Ok(Some(runtime))
 }
 
 /// A runtime card's buttons (A5, A7), and whether it is a state card that
@@ -2370,7 +2597,22 @@ impl Gateway {
             }
             return Ok(true);
         }
+        let answer = |toast: Option<&str>| {
+            if let Some(qid) = query {
+                let mut p = json!({"callback_query_id": qid});
+                if let Some(t) = toast {
+                    p["text"] = json!(t);
+                }
+                if let Err(e) = b.api.call("answerCallbackQuery", &p) {
+                    axe_core::warn!("telegram: bot {}: {e}", b.name());
+                }
+            }
+        };
         let mut retried = false;
+        let deferred_answer = matches!(
+            press,
+            RuntimePress::BotConfirm { .. } | RuntimePress::BotApply { .. }
+        );
         // A check answers with a toast; its outcome comes back as a card
         // (a passing one closes the out-of-credit card in place).
         let toast = match press {
@@ -2401,14 +2643,8 @@ impl Gateway {
             }),
             _ => None,
         };
-        if let Some(qid) = query {
-            let mut p = json!({"callback_query_id": qid});
-            if let Some(t) = &toast {
-                p["text"] = json!(t);
-            }
-            if let Err(e) = b.api.call("answerCallbackQuery", &p) {
-                axe_core::warn!("telegram: bot {}: {e}", b.name());
-            }
+        if !deferred_answer {
+            answer(toast.as_deref());
         }
         let me = b.name();
         let clock = Clock::new(&store.bot_timezone(&me).unwrap_or_default(), now());
@@ -2440,6 +2676,78 @@ impl Gateway {
             }
             RuntimePress::List => runtimes_screen(&r, &clock),
             RuntimePress::Routing => routing_screen(&r, &me, &clock),
+            RuntimePress::BotRouting => bot_routing_screen(&r, &me, &clock),
+            RuntimePress::BotPickPrimary => bot_pick_screen(&r, &me, false, &clock),
+            RuntimePress::BotPickBackup => bot_pick_screen(&r, &me, true, &clock),
+            RuntimePress::BotConfirm { backup, runtime } => {
+                match validate_bot_recovery_target(&r, &me, backup, runtime, &clock) {
+                    Ok(target) => {
+                        answer(None);
+                        bot_confirm_screen(&r, &me, backup, target)
+                    }
+                    Err((msg, fallback)) => {
+                        answer(Some(&msg));
+                        fallback
+                    }
+                }
+            }
+            RuntimePress::BotApply { backup, runtime } => {
+                match validate_bot_recovery_target(&r, &me, backup, runtime, &clock) {
+                    Ok(target) => {
+                        let edit = if backup {
+                            crate::bot::Edit {
+                                backup: Some(target.unwrap_or("none").to_string()),
+                                ..Default::default()
+                            }
+                        } else {
+                            crate::bot::Edit {
+                                agent: Some(runtime.to_string()),
+                                ..Default::default()
+                            }
+                        };
+                        match store.bot_edit(actor, &me, &edit, "telegram /runtimes recovery") {
+                            Ok(updated) => {
+                                let fresh = store.routing()?;
+                                let toast_msg = match (backup, target) {
+                                    (false, Some(rt)) => {
+                                        format!("Primary set to {}.", routing::display(rt))
+                                    }
+                                    (true, Some(rt)) => {
+                                        format!("Backup set to {}.", routing::display(rt))
+                                    }
+                                    (true, None) => "Backup cleared.".into(),
+                                    (false, None) => "Updated.".into(),
+                                };
+                                answer(Some(&toast_msg));
+                                let head = crate::runtime_views::bot_switched_text(
+                                    &me,
+                                    backup,
+                                    target,
+                                    updated.state == "paused",
+                                );
+                                let (text, rows) = routing_screen(&fresh, &me, &clock);
+                                (format!("{head}\n\n{text}"), rows)
+                            }
+                            Err(e) => {
+                                let raw_err = format!("{e:#}");
+                                let toast_msg: String = if raw_err.contains("has a live run") {
+                                    "Active run in progress: send /cancel or wait before changing primary."
+                                        .into()
+                                } else {
+                                    raw_err.chars().take(190).collect()
+                                };
+                                answer(Some(&toast_msg));
+                                let fresh = store.routing().unwrap_or(r);
+                                bot_routing_screen(&fresh, &me, &clock)
+                            }
+                        }
+                    }
+                    Err((msg, fallback)) => {
+                        answer(Some(&msg));
+                        fallback
+                    }
+                }
+            }
             RuntimePress::Account(name) | RuntimePress::Retry(name) => account(name),
             RuntimePress::New => add_screen(&r),
             // A bot with no runtime yet starts on its first login (the action).
@@ -5450,6 +5758,153 @@ mod tests {
         }
 
         #[test]
+        fn r2_r3_r4_bot_recovery_screens_and_callbacks() {
+            // Callback parsing and retirement compatibility.
+            assert_eq!(RuntimePress::parse("rtbot"), Some(RuntimePress::BotRouting));
+            assert_eq!(
+                RuntimePress::parse("rtbotp"),
+                Some(RuntimePress::BotPickPrimary)
+            );
+            assert_eq!(
+                RuntimePress::parse("rtbotb"),
+                Some(RuntimePress::BotPickBackup)
+            );
+            assert_eq!(
+                RuntimePress::parse("rtset:p:codex-1"),
+                Some(RuntimePress::BotConfirm {
+                    backup: false,
+                    runtime: "codex-1"
+                })
+            );
+            assert_eq!(
+                RuntimePress::parse("rtset:b:none"),
+                Some(RuntimePress::BotConfirm {
+                    backup: true,
+                    runtime: "none"
+                })
+            );
+            assert_eq!(
+                RuntimePress::parse("rtset!:p:codex-1"),
+                Some(RuntimePress::BotApply {
+                    backup: false,
+                    runtime: "codex-1"
+                })
+            );
+            assert_eq!(
+                RuntimePress::parse("rtset!:b:codex-1"),
+                Some(RuntimePress::BotApply {
+                    backup: true,
+                    runtime: "codex-1"
+                })
+            );
+            assert_eq!(RuntimePress::parse("rtset:x:codex-1"), None);
+            assert_eq!(RuntimePress::parse("rtset:p:"), None);
+            assert_eq!(RuntimePress::parse("rtset!:b:"), None);
+            for retired in [
+                "rtpri:codex-1",
+                "rtbak:codex-1",
+                "rtbak-",
+                "rtrm-",
+                "rtmodel:x",
+                "rtmpage:1",
+            ] {
+                assert_eq!(
+                    RuntimePress::parse(retired),
+                    Some(RuntimePress::Retired),
+                    "{retired}"
+                );
+            }
+
+            let c = clock();
+            let bots = [bot("cos", "claude-1", Some("codex-1"), "active")];
+            let r = routing(
+                vec![
+                    rt("claude-1", "limited", Some(1.0), 0),
+                    rt("codex-1", "ok", None, 0),
+                    rt("codex-2", "ok", None, 0),
+                ],
+                &bots,
+                &[],
+            );
+            let r2 = bot_routing_screen(&r, "cos", &c);
+            let t2 = check(&r2);
+            assert!(t2.contains("cos runtime"), "{t2}");
+            assert!(t2.contains("Scope: changes cos only."), "{t2}");
+            assert_eq!(
+                labels(&r2.1),
+                [
+                    vec!["Change primary", "Change backup"],
+                    vec!["← Routing", "Done"]
+                ]
+            );
+            let r3p = bot_pick_screen(&r, "cos", false, &c);
+            assert!(check(&r3p).contains("Change primary for cos"));
+            assert_eq!(
+                data(&r3p.1),
+                ["rtset:p:codex-1", "rtset:p:codex-2", "rtbot", "rtdone"]
+            );
+            let r3b = bot_pick_screen(&r, "cos", true, &c);
+            assert!(check(&r3b).contains("Change backup for cos"));
+            assert_eq!(
+                data(&r3b.1),
+                ["rtset:b:codex-2", "rtset:b:none", "rtbot", "rtdone"]
+            );
+            let r4p = bot_confirm_screen(&r, "cos", false, Some("codex-1"));
+            assert!(check(&r4p).contains("Confirm primary switch for cos"));
+            assert_eq!(data(&r4p.1), ["rtset!:p:codex-1", "rtbot"]);
+            let r4b = bot_confirm_screen(&r, "cos", true, None);
+            assert!(check(&r4b).contains("Confirm clearing backup for cos"));
+            assert_eq!(data(&r4b.1), ["rtset!:b:none", "rtbot"]);
+            for (_, d) in
+                r2.1.iter()
+                    .chain(&r3p.1)
+                    .chain(&r3b.1)
+                    .chain(&r4p.1)
+                    .chain(&r4b.1)
+                    .flatten()
+            {
+                assert!(d.len() <= CALLBACK_DATA_LIMIT, "callback too long: {d}");
+            }
+
+            // Stale report blocks switch and shows Refresh.
+            let mut stale = r.clone();
+            stale.stale = true;
+            stale.report_age = Some(120);
+            let sr2 = bot_routing_screen(&stale, "cos", &c);
+            assert_eq!(labels(&sr2.1), [vec!["Refresh"], vec!["← Routing", "Done"]]);
+            let sr3 = bot_pick_screen(&stale, "cos", false, &c);
+            assert_eq!(labels(&sr3.1), [vec!["Refresh"], vec!["← Back", "Done"]]);
+            assert!(validate_bot_recovery_target(&stale, "cos", false, "codex-1", &c).is_err());
+
+            // Validation rejects unhealthy, missing, already-primary, already-backup.
+            assert!(validate_bot_recovery_target(&r, "cos", false, "claude-1", &c).is_err());
+            assert!(validate_bot_recovery_target(&r, "cos", false, "ghost-1", &c).is_err());
+            assert!(validate_bot_recovery_target(&r, "cos", true, "codex-1", &c).is_err());
+            assert!(validate_bot_recovery_target(&r, "cos", false, "none", &c).is_err());
+            assert_eq!(
+                validate_bot_recovery_target(&r, "cos", false, "codex-1", &c).unwrap(),
+                Some("codex-1")
+            );
+            assert_eq!(
+                validate_bot_recovery_target(&r, "cos", true, "none", &c).unwrap(),
+                None
+            );
+
+            // All runtimes unavailable offers ← Runtimes.
+            let down = routing(
+                vec![
+                    rt("claude-1", "limited", Some(1.0), 0),
+                    rt("codex-1", "needs_login", None, 0),
+                ],
+                &[bot("cos", "claude-1", None, "active")],
+                &[],
+            );
+            let dr3 = bot_pick_screen(&down, "cos", false, &c);
+            assert!(check(&dr3).contains("No ready runtime available on this node."));
+            assert_eq!(labels(&dr3.1), [vec!["← Runtimes", "← Back", "Done"]]);
+        }
+
+        #[test]
         fn a3_add_and_a4_login() {
             let s = add_screen(&routing(vec![], &[], &[]));
             assert_eq!(check(&s), "Add a runtime\nWhich one?");
@@ -5510,7 +5965,7 @@ mod tests {
         }
 
         #[test]
-        fn r1_routing_view_is_read_only() {
+        fn r1_routing_view_and_recovery_entry() {
             let c = clock();
             let s = routing_screen(&live("ok", 0.2), "tn-cos", &c);
             assert_eq!(
@@ -5529,16 +5984,16 @@ mod tests {
                  ! If Claude 1 runs out, everything waits.\n\
                  \x20 Codex 1 is idle.\n\
                  \n\
-                 To change any of this, just tell me, e.g.\n\
-                 \"give tn-cos Codex 1 as backup\"."
+                 Tap Change tn-cos… to switch this bot's runtime here (works even when blocked). \
+                 Task routing and other bots are unchanged."
             );
-            // The only button goes back; nothing on it changes routing.
+            // Current-bot recovery entry plus Back and Done.
             assert_eq!(
                 s.1,
-                vec![vec![
-                    button("← Runtimes", "runtimes"),
-                    button("Done", "rtdone")
-                ]]
+                vec![
+                    vec![button("Change tn-cos…", "rtbot")],
+                    vec![button("← Runtimes", "runtimes"), button("Done", "rtdone")]
+                ]
             );
             // Backups, a bot's model, a label route and other rules.
             let bots = [
@@ -5578,8 +6033,8 @@ mod tests {
                  tiktape     Claude · opus high · then waits\n\
                  + 2 more rules (by repo or workload): axe rule list\n\
                  \n\
-                 To change any of this, just tell me, e.g.\n\
-                 \"give tn-cos Codex 1 as backup\"."
+                 Tap Change tn-cos… to switch this bot's runtime here (works even when blocked). \
+                 Task routing and other bots are unchanged."
             );
             // Failover active: who is on a backup and who waits.
             let text = check(&routing_screen(&set("limited"), "tn-cos", &c));
@@ -5710,8 +6165,8 @@ mod tests {
             let s = card(&r, "claude-2", "login_ok", "ok", "");
             assert_eq!(
                 check(&s),
-                "Claude 2 is ready for all bots and tasks.\nNot used yet. To use it, tell me (e.g. \"give tn-cos \
-                 Claude 2 as backup\"); Routing shows the result."
+                "Claude 2 is ready for all bots and tasks.\nNot used yet. Tap Routing → to assign it to tn-cos, \
+                 or ask your bot for task routing."
             );
             assert_eq!(labels(&s.1), [vec!["Routing →", "Done"]]);
             // Picked up at once: tasks run on Claude.

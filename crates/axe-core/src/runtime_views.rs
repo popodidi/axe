@@ -756,23 +756,288 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
         }
     }
     out.push(String::new());
-    let example = me.and_then(|me| {
-        let b = r.bots.iter().find(|b| b.name == me)?;
-        let p = r.resolve(&b.primary).map(|a| a.name.clone());
-        let other = r
-            .accounts
-            .iter()
-            .find(|a| Some(&a.name) != p.as_ref() && a.healthy)?;
-        Some(format!("\"give {me} {} as backup\"", display(&other.name)))
-    });
-    out.push(match example {
-        Some(e) => format!("To change any of this, just tell me, e.g.\n{e}."),
-        None => "To change any of this, just tell me.".into(),
-    });
+    if let Some(me) = me.filter(|m| r.bot(m).is_some()) {
+        out.push(format!(
+            "Tap Change {me}… to switch this bot's runtime here (works even when blocked). \
+             Task routing and other bots are unchanged."
+        ));
+    } else {
+        out.push("To change any of this, just tell me.".into());
+    }
     if r.stale {
         out.push(stale_line(r, "live state unknown"));
     }
     out.join("\n")
+}
+
+/// Format a runtime name with its short status when live data is available.
+fn runtime_status_label(r: &Routing, raw: &str, c: &Clock) -> String {
+    let Some(a) = r.resolve(raw) else {
+        return format!("{raw} (missing)");
+    };
+    let label = display(&a.name);
+    if r.stale {
+        return label;
+    }
+    if a.healthy {
+        format!("{label} (working)")
+    } else if a.state == LIMITED && !a.out_of_credit {
+        match a.until {
+            Some(t) => format!("{label} (out until {})", c.at(t)),
+            None => format!("{label} (out)"),
+        }
+    } else {
+        format!("{label} ({})", short_down(a))
+    }
+}
+
+/// Format a `bot=<me>` rule's model and effort (e.g. `Claude · opus high`).
+fn rule_use_label(u: &crate::rule::Use) -> String {
+    let mut s = tool_name(&u.harness);
+    let with: Vec<&str> = [u.model.as_deref(), u.effort.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    if !with.is_empty() {
+        s.push_str(&format!(" · {}", with.join(" ")));
+    }
+    s
+}
+
+/// Scope boundary line shown on every Telegram bot-recovery screen (R2–R4).
+fn recovery_scope_line(me: &str) -> String {
+    format!("Scope: changes {me} only. Does not change task routing or other bots.")
+}
+
+/// Current bot's runtime recovery screen (R2): shows primary, backup, live
+/// state, any `bot=` model rule, active-run/paused notices, and scope.
+pub fn bot_routing_text(r: &Routing, me: &str, c: &Clock) -> String {
+    let Some(b) = r.bot(me) else {
+        return format!("{me} runtime\nBot not found on this node.");
+    };
+    let mut out = vec![format!("{me} runtime")];
+    out.push(format!(
+        "Primary: {}",
+        runtime_status_label(r, &b.primary, c)
+    ));
+    out.push(match &b.backup {
+        Some(k) => format!("Backup: {}", runtime_status_label(r, k, c)),
+        None => "Backup: none".into(),
+    });
+    if !r.stale {
+        let now_line = match r.live(b) {
+            Live::Primary(p) => format!("Now: on {} (primary)", display(&p.name)),
+            Live::Backup(p, k) => format!(
+                "Now: on {} (backup; {} {})",
+                display(&k.name),
+                display(&p.name),
+                short_down(p)
+            ),
+            Live::Waiting(Some(p)) => {
+                format!("Now: waiting ({} {})", display(&p.name), short_down(p))
+            }
+            Live::Waiting(None) => "Now: waiting (no runtime)".into(),
+        };
+        out.push(now_line);
+    }
+    if let Some(u) = &b.with {
+        out.push(format!("Model rule (bot={me}): {}", rule_use_label(u)));
+        if let Some(p) = r.resolve(&b.primary) {
+            if p.harness != u.harness {
+                out.push(format!(
+                    "Note: bot={me} rule targets {} and is ignored on {}.",
+                    tool_name(&u.harness),
+                    tool_name(&p.harness)
+                ));
+            }
+        }
+    }
+    if b.paused {
+        out.push(format!(
+            "Status: paused (switching runtime does not unpause {me})."
+        ));
+    }
+    if b.busy {
+        out.push(
+            "Active run in progress: wait or send /cancel before changing primary; \
+             backup can still be changed."
+                .into(),
+        );
+    }
+    if r.stale {
+        out.push(stale_line(
+            r,
+            "live state unknown; tap Refresh before switching",
+        ));
+    }
+    out.push(String::new());
+    out.push(recovery_scope_line(me));
+    out.join("\n")
+}
+
+/// Primary or backup runtime picker screen (R3p / R3b).
+pub fn bot_pick_text(r: &Routing, me: &str, backup: bool, c: &Clock) -> String {
+    let Some(b) = r.bot(me) else {
+        return format!("{me} runtime\nBot not found on this node.");
+    };
+    let mut out = vec![if backup {
+        format!("Change backup for {me}")
+    } else {
+        format!("Change primary for {me}")
+    }];
+    out.push(format!(
+        "Current primary: {}",
+        runtime_status_label(r, &b.primary, c)
+    ));
+    if backup {
+        out.push(match &b.backup {
+            Some(k) => format!("Current backup: {}", runtime_status_label(r, k, c)),
+            None => "Current backup: none".into(),
+        });
+    }
+    if r.stale {
+        out.push(String::new());
+        out.push(stale_line(r, "live runtime health is unknown"));
+        out.push(
+            "Switching is blocked until a fresh node report arrives. Tap Refresh to check again."
+                .into(),
+        );
+        out.push(String::new());
+        out.push(recovery_scope_line(me));
+        return out.join("\n");
+    }
+    if !backup && b.busy {
+        out.push("Active run in progress: wait or send /cancel before changing primary.".into());
+    }
+    let candidates = r.recovery_candidates(me, backup);
+    let unavailable: Vec<String> = r
+        .accounts
+        .iter()
+        .filter(|a| !a.healthy)
+        .map(|a| {
+            let reason = if a.state == LIMITED && !a.out_of_credit {
+                match a.until {
+                    Some(t) => format!("out until {}", c.at(t)),
+                    None => "out".into(),
+                }
+            } else {
+                short_down(a).into()
+            };
+            format!("{} ({reason})", display(&a.name))
+        })
+        .collect();
+    out.push(String::new());
+    if candidates.is_empty() {
+        out.push("No ready runtime available on this node.".into());
+        if !unavailable.is_empty() {
+            out.push(format!("Unavailable: {}.", unavailable.join(", ")));
+        }
+        out.push("Use ← Runtimes to add, log in, or retry a runtime.".into());
+    } else {
+        out.push(if backup && b.backup.is_some() {
+            "Pick a ready runtime, or clear backup:".into()
+        } else {
+            "Pick a ready runtime:".into()
+        });
+        if !unavailable.is_empty() {
+            out.push(format!("Unavailable: {}.", unavailable.join(", ")));
+        }
+    }
+    out.push(String::new());
+    out.push(recovery_scope_line(me));
+    out.join("\n")
+}
+
+/// Confirmation screen for switching `me`'s primary or backup (R4p / R4b).
+/// `target == None` clears backup (`backup == true`).
+pub fn bot_confirm_text(r: &Routing, me: &str, backup: bool, target: Option<&str>) -> String {
+    let Some(b) = r.bot(me) else {
+        return format!("{me} runtime\nBot not found on this node.");
+    };
+    let name_of = |n: &str| r.resolve(n).map_or(n.to_string(), |a| display(&a.name));
+    let mut out = vec![match (backup, target) {
+        (false, _) => format!("Confirm primary switch for {me}"),
+        (true, Some(_)) => format!("Confirm backup switch for {me}"),
+        (true, None) => format!("Confirm clearing backup for {me}"),
+    }];
+    match (backup, target) {
+        (false, Some(rt)) => {
+            out.push(format!(
+                "Primary: {} → {}",
+                name_of(&b.primary),
+                display(rt)
+            ));
+            if b.backup.as_deref() == Some(rt) {
+                out.push(format!(
+                    "Backup ({}) will be cleared because it becomes primary.",
+                    display(rt)
+                ));
+            }
+            out.push(format!(
+                "Starts a fresh session for {me} (existing sessions are cleared; \
+                 bot notes carry over). Queued messages resume automatically."
+            ));
+        }
+        (true, Some(rt)) => {
+            let old = b.backup.as_deref().map_or("none".into(), name_of);
+            out.push(format!("Backup: {old} → {}", display(rt)));
+            out.push(format!(
+                "Primary sessions stay intact. If {me} fails over to backup (or returns \
+                 to primary later), that run starts a fresh session (bot notes carry over). \
+                 Queued messages resume automatically if primary is unavailable."
+            ));
+        }
+        (true, None) => {
+            let old = b.backup.as_deref().map_or("none".into(), name_of);
+            out.push(format!("Backup: {old} → none"));
+            out.push(format!(
+                "Primary sessions stay intact. If primary becomes unavailable, {me} will wait."
+            ));
+        }
+        (false, None) => {}
+    }
+    if let (Some(u), Some(rt)) = (&b.with, target) {
+        if let Some(a) = r.account(rt) {
+            if a.harness != u.harness {
+                out.push(format!(
+                    "Note: bot={me} model rule targets {} and stays intact \
+                     (ignored on {}; default model will be used).",
+                    tool_name(&u.harness),
+                    tool_name(&a.harness)
+                ));
+            }
+        }
+    }
+    if !backup && b.busy {
+        out.push(
+            "Active run in progress: wait or send /cancel before confirming primary switch.".into(),
+        );
+    }
+    if b.paused {
+        out.push(format!(
+            "Note: {me} is paused; switching runtime does not unpause it."
+        ));
+    }
+    out.push(String::new());
+    out.push(recovery_scope_line(me));
+    out.join("\n")
+}
+
+/// Short header shown above R1 after a Telegram bot-recovery switch succeeds.
+pub fn bot_switched_text(me: &str, backup: bool, target: Option<&str>, paused: bool) -> String {
+    let mut msg = match (backup, target) {
+        (false, Some(rt)) => format!(
+            "Updated {me}: primary is now {}. Fresh session on next run; queued messages will resume.",
+            display(rt)
+        ),
+        (true, Some(rt)) => format!("Updated {me}: backup is now {}.", display(rt)),
+        (true, None) => format!("Updated {me}: backup cleared."),
+        (false, None) => format!("Updated {me}."),
+    };
+    if paused {
+        msg.push_str(&format!(" ({me} is paused.)"));
+    }
+    msg
 }
 
 fn ordinal(n: usize) -> String {
@@ -857,16 +1122,15 @@ pub fn alert_text(a: &Value, r: &Routing, me: Option<&str>, c: &Clock) -> String
                 tool_name(harness)
             ),
             false => {
-                let example = r
+                let target = r
                     .bots
                     .iter()
                     .find(|b| Some(b.name.as_str()) == me)
                     .or(r.bots.first())
-                    .map(|b| format!(" (e.g. \"give {} {n} as backup\")", b.name))
-                    .unwrap_or_default();
+                    .map(|b| b.name.as_str())
+                    .unwrap_or("your bot");
                 format!(
-                    "{n} is ready for all bots and tasks.\nNot used yet. To use it, tell me{example}; Routing shows \
-                     the result."
+                    "{n} is ready for all bots and tasks.\nNot used yet. Tap Routing → to assign it to {target}, or ask your bot for task routing."
                 )
             }
         },
@@ -1084,5 +1348,100 @@ mod tests {
         assert_eq!(other_provider("pi"), None);
         assert_eq!(other_provider("antigravity"), None);
         assert_eq!(other_provider("nope"), None);
+    }
+
+    #[test]
+    fn bot_recovery_views_cover_busy_paused_stale_unavailable_and_rules() {
+        let c = Clock::new("UTC", 0);
+        let mut b: crate::bot::Bot = serde_json::from_value(json!({
+            "id": 1, "name": "cos", "agent": "claude-1", "identity": "",
+            "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
+            "state": "paused", "session_agent": null, "session_id": null, "resume_count": 0,
+            "failures": 0, "created_at": "", "updated_at": ""
+        }))
+        .unwrap();
+        b.live_run = Some(7);
+        let v = json!({"runtimes": [
+            {"name":"claude-1","agent":"claude","harness":"claude-code","state":"limited","healthy":false,"until":3600},
+            {"name":"codex-1","agent":"codex","harness":"codex","state":"ok","healthy":true}
+        ]});
+        let mut matcher = crate::rule::Match::default();
+        matcher.set("bot=cos").unwrap();
+        let rule = crate::rule::Rule {
+            id: 1,
+            matcher,
+            uses: vec!["claude-code:opus:high".parse().unwrap()],
+            priority: 0,
+            owner: None,
+            created_at: String::new(),
+        };
+        let r = Routing::build(&v, std::slice::from_ref(&b), &[rule]);
+        let r2 = bot_routing_text(&r, "cos", &c);
+        assert!(r2.contains("cos runtime"), "{r2}");
+        assert!(r2.contains("Primary: Claude 1 (out until"), "{r2}");
+        assert!(r2.contains("Backup: none"), "{r2}");
+        assert!(r2.contains("Now: waiting (Claude 1 out)"), "{r2}");
+        assert!(
+            r2.contains("Model rule (bot=cos): Claude · opus high"),
+            "{r2}"
+        );
+        assert!(r2.contains("Status: paused"), "{r2}");
+        assert!(
+            r2.contains("Active run in progress: wait or send /cancel"),
+            "{r2}"
+        );
+        assert!(
+            r2.contains("Scope: changes cos only. Does not change task routing or other bots."),
+            "{r2}"
+        );
+
+        let r3p = bot_pick_text(&r, "cos", false, &c);
+        assert!(r3p.contains("Change primary for cos"), "{r3p}");
+        assert!(r3p.contains("Pick a ready runtime:"), "{r3p}");
+        assert!(r3p.contains("Unavailable: Claude 1"), "{r3p}");
+
+        let r4p = bot_confirm_text(&r, "cos", false, Some("codex-1"));
+        assert!(r4p.contains("Primary: Claude 1 → Codex 1"), "{r4p}");
+        assert!(r4p.contains("Starts a fresh session for cos"), "{r4p}");
+        assert!(
+            r4p.contains("bot=cos model rule targets Claude and stays intact"),
+            "{r4p}"
+        );
+        assert!(r4p.contains("paused"), "{r4p}");
+
+        let r4b = bot_confirm_text(&r, "cos", true, Some("codex-1"));
+        assert!(r4b.contains("Primary sessions stay intact"), "{r4b}");
+
+        // Stale report blocks switching.
+        let mut stale = r.clone();
+        stale.stale = true;
+        stale.report_age = Some(180);
+        let stale_pick = bot_pick_text(&stale, "cos", false, &c);
+        assert!(stale_pick.contains("Switching is blocked"), "{stale_pick}");
+        assert!(stale_pick.contains("Refresh"), "{stale_pick}");
+
+        // All runtimes unavailable.
+        b.state = "active".into();
+        b.live_run = None;
+        let down = json!({"runtimes": [
+            {"name":"claude-1","agent":"claude","harness":"claude-code","state":"limited","healthy":false},
+            {"name":"codex-1","agent":"codex","harness":"codex","state":"needs_login","healthy":false}
+        ]});
+        let r_down = Routing::build(&down, &[b], &[]);
+        let none_pick = bot_pick_text(&r_down, "cos", false, &c);
+        assert!(
+            none_pick.contains("No ready runtime available on this node."),
+            "{none_pick}"
+        );
+        assert!(
+            none_pick.contains("Unavailable: Claude 1 (out), Codex 1 (needs login)."),
+            "{none_pick}"
+        );
+
+        assert!(bot_switched_text("cos", false, Some("codex-1"), true).contains("(cos is paused.)"));
+        assert_eq!(
+            bot_switched_text("cos", true, None, false),
+            "Updated cos: backup cleared."
+        );
     }
 }
