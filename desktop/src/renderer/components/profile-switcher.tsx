@@ -6,7 +6,6 @@
  * (Main runs the whole stop-then-start sequence).
  */
 import { ActionMenu, type ActionItem } from "@axe-os/ui";
-import { useLayoutEffect, useRef } from "react";
 import type { Activation, ProfilesState } from "../../shared/profiles";
 import { useAxe } from "../api";
 import styles from "./profile-switcher.module.css";
@@ -15,26 +14,6 @@ export function phaseText(a: Activation, name: (id: string) => string) {
   if (a.phase === "switching") return `Switching to ${name(a.target ?? a.activeId ?? "")}…`;
   if (a.phase === "failed") return "Needs attention";
   return null;
-}
-
-/** The pill's width as `--profile-pill-width` on the root: the banners
- * in the title bar row keep clear of it (activation-banner.module.css). */
-function usePillWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const root = document.documentElement.style;
-    const set = () => root.setProperty("--profile-pill-width", `${Math.ceil(el.getBoundingClientRect().width)}px`);
-    set();
-    const ro = new ResizeObserver(set);
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-      root.removeProperty("--profile-pill-width");
-    };
-  }, []);
-  return ref;
 }
 
 export function ProfileSwitcher({ state, onNew, onSettings }: { state: ProfilesState; onNew: () => void; onSettings: () => void }) {
@@ -60,9 +39,8 @@ export function ProfileSwitcher({ state, onNew, onSettings }: { state: ProfilesS
     { label: "Settings", onSelect: onSettings },
   ];
   const note = phaseText(a, name);
-  const anchor = usePillWidth();
   return (
-    <div className={styles.anchor} ref={anchor}>
+    <div className={styles.anchor}>
       <ActionMenu
         label={`Profile: ${active}`}
         items={items}

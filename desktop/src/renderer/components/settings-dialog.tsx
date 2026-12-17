@@ -16,7 +16,8 @@
  *     stays enrolled unless "Also remove" is checked; deleting the profile
  *     asks the same.
  *   The header holds the profile's tools: Copy Shell Env and Open Portal.
- * - Axe Desktop (this Mac): General (theme), CLI (the `axe` command in
+ * - Axe Desktop (this Mac): General (theme, and the active profile's
+ *   companion side: where the companion docks, saved with that profile), CLI (the `axe` command in
  *   PATH, cli-path.tsx) and Updates (update-settings.tsx).
  *
  * Profile fields save together from a bar that appears once one is edited
@@ -27,7 +28,7 @@
  */
 import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
 import { useState } from "react";
-import { shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type Theme } from "../../shared/profiles";
+import { shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type Theme, type CompanionSide } from "../../shared/profiles";
 import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
 import { keyStoreText } from "../profiles";
@@ -362,6 +363,7 @@ export function SettingsDialog({
     </Panel>
   );
 
+  const activeProfile = state.profiles.find((x) => x.id === state.activation.activeId);
   const general = (
     <Panel aria-label="Appearance">
       <PanelHead label="Appearance" />
@@ -377,6 +379,19 @@ export function SettingsDialog({
           onChange={(theme) => void api.setAppSettings({ theme })}
         />
       </Row>
+      {activeProfile && (
+        <Row label="Companion side" hint={`Where the companion docks (⌘B), for ${activeProfile.name}`}>
+          <Segmented<CompanionSide>
+            name="Companion side"
+            value={activeProfile.client.companionSide ?? "right"}
+            options={[
+              ["left", "Left"],
+              ["right", "Right"],
+            ]}
+            onChange={(companionSide) => void api.updateProfile(activeProfile.id, { companionSide })}
+          />
+        </Row>
+      )}
     </Panel>
   );
 

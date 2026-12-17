@@ -411,8 +411,8 @@ operation; the CLI builds its requests from the same operations. A kind fixes
 the canonical method: `Read` is `GET`, `Write` is `POST`, `PATCH` or `PUT`,
 `Destructive` is `DELETE`. A legacy route is an older alias kept for older
 clients and served the same way. Errors from these routes add a `code`
-(`bad_request`, `forbidden`, `not_found`, `conflict`, `internal`) beside
-`error`. `crates/axe/tests/service_ops.rs` checks this table, the routes, the
+(`bad_request`, `forbidden`, `not_found`, `conflict`, `unavailable`,
+`internal`) beside `error`. `crates/axe/tests/service_ops.rs` checks this table, the routes, the
 CLI and the registry against each other.
 
 | Operation | Kind | Route | Legacy route | CLI | Permission | Class |
@@ -430,11 +430,65 @@ CLI and the registry against each other.
 | `stt.install` | Write | `POST /api/nodes/{node}/stt/install` | | | `node.manage` | Security |
 | `stt.cancel` | Write | `POST /api/nodes/{node}/stt/cancel` | | | `node.manage` | Security |
 | `stt.rm` | Destructive | `DELETE /api/nodes/{node}/stt/{model}` | | | `node.manage` | Security |
+| `task.list` | Read | `GET /api/tasks` | | `axe task list` | `task.rw` | |
+| `task.show` | Read | `GET /api/tasks/{id}` | | `axe task show` | `task.rw` | |
+| `task.log` | Read | `GET /api/tasks/{id}/events` | | `axe task log` | `task.rw` | |
+| `task.routine` | Read | `GET /api/tasks/{id}/routine` | | | `task.rw` | |
+| `task.add` | Write | `POST /api/tasks` | | `axe task add` | `task.rw` | Work |
+| `task.set` | Write | `PATCH /api/tasks/{id}` | | `axe task set` | `task.rw` | Work |
+| `task.done` | Write | `POST /api/tasks/{id}/done` | | `axe task done` | `task.rw` | Work |
+| `task.note` | Write | `POST /api/tasks/{id}/notes` | | `axe task note` | `task.rw` | Work |
+| `task.artifact` | Write | `POST /api/tasks/{id}/artifacts` | | `axe task artifact` | `task.rw` | Work |
+| `task.classify` | Write | `POST /api/tasks/{id}/classify` | | `axe task classify` | `task.rw` | Work |
+| `task.protect` | Write | `POST /api/tasks/{id}/protect` | | `axe task protect` | `task.rw` | Work |
+| `task.wait` | Write | `POST /api/tasks/{id}/wait` | | `axe task wait` | `task.rw` | Work |
+| `task.escalate` | Write | `POST /api/tasks/{id}/escalate` | | `axe task escalate` | `task.rw` | Work |
+| `task.deps` | Write | `POST /api/tasks/{id}/deps` | | `axe task deps` | `task.rw` | Work |
+| `task.approve` | Write | `POST /api/tasks/{id}/approve` | | `axe task approve` | `task.rw` | Work |
+| `task.abort` | Write | `POST /api/tasks/{id}/abort` | | `axe task abort` | `task.rw` | Work |
+| `goal.list` | Read | `GET /api/goals` | | `axe goal list` | `goal.rw` | |
+| `goal.show` | Read | `GET /api/goals/{name}` | | `axe goal show` | `goal.rw` | |
+| `goal.log` | Read | `GET /api/goals/{name}/events` | | `axe goal log` | `goal.rw` | |
+| `goal.add` | Write | `POST /api/goals` | | `axe goal add` | `goal.rw` | Work |
+| `goal.set` | Write | `PATCH /api/goals/{name}` | | `axe goal set` | `goal.rw` | Work |
+| `goal.activate` | Write | `POST /api/goals/{name}/activate` | | `axe goal activate` | `goal.rw` | Work |
+| `goal.pause` | Write | `POST /api/goals/{name}/pause` | | `axe goal pause` | `goal.rw` | Work |
+| `goal.resume` | Write | `POST /api/goals/{name}/resume` | | `axe goal resume` | `goal.rw` | Work |
+| `goal.done` | Write | `POST /api/goals/{name}/done` | | `axe goal done` | `goal.rw` | Work |
+| `goal.rm` | Destructive | `DELETE /api/goals/{name}` | `POST /api/goals/{name}/drop` | `axe goal rm` | `goal.rw` | Work |
+| `goal.join` | Write | `POST /api/goals/{name}/join` | | `axe goal join` | `goal.rw` | Work |
+| `goal.leave` | Write | `POST /api/goals/{name}/leave` | | `axe goal leave` | `goal.rw` | Work |
+| `goal.rename` | Write | `POST /api/goals/{name}/rename` | | `axe goal rename` | `goal.rw` | Work |
+| `goal.record` | Write | `POST /api/goals/{name}/events` | | `axe goal record` | `goal.rw` | Work |
+| `routine.list` | Read | `GET /api/routines` | | `axe routine list` | `routine.rw` | |
+| `routine.show` | Read | `GET /api/routines/{id}` | | `axe routine show` | `routine.rw` | |
+| `routine.tasks` | Read | `GET /api/routines/{id}/tasks` | `GET /api/routines/{id}/history` | `axe routine tasks` | `routine.rw` | |
+| `routine.log` | Read | `GET /api/routines/{id}/events` | | `axe routine log` | `routine.rw` | |
+| `routine.add` | Write | `POST /api/routines` | | `axe routine add` | `routine.rw` | Work |
+| `routine.set` | Write | `PUT /api/routines/{id}` | | `axe routine set` | `routine.rw` | Work |
+| `routine.pause` | Write | `POST /api/routines/{id}/pause` | | `axe routine pause` | `routine.rw` | Work |
+| `routine.resume` | Write | `POST /api/routines/{id}/resume` | | `axe routine resume` | `routine.rw` | Work |
+| `routine.trigger` | Write | `POST /api/routines/{id}/trigger` | | `axe routine trigger` | `routine.rw` | Work |
+| `routine.rm` | Destructive | `DELETE /api/routines/{id}` | `POST /api/routines/{id}/archive` | `axe routine rm` | `routine.rw` | Work |
 
 `rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
 `?before=<event id>` (100 per page, newest first); `rule.explain` takes
 `?task=<id>` or `?bot=<name>`; `repo.set` takes `{"url", "default_branch"}`.
 Each write returns the rule or repo it wrote or removed.
+
+The task, goal and routine bodies are the typed requests in
+`axe_service::ops::{task,goal,routine}` (`crates/axe-service/src/task_ops.rs`,
+`goal_ops.rs`, `routine_ops.rs`), which the CLI sends. `task.done` takes
+`{"note"}` and does what `PATCH /api/tasks/{id}` with `{"state": "done",
+"note"}` does; both return `{"changed", "task"}`. `task.add` answers 201
+with `{"id", "task"}`, `task.note` and `task.artifact` 201 with `{"task"}`,
+`task.abort` 200 once the run's end is confirmed, else 202. A goal's state
+changes, `goal.rm` included, take `{"why", "owner_ref"}` and return the
+goal; `goal.join` and `goal.leave` add `bot`. `routine.rm` archives the
+routine (it creates no more tasks, its history stays) and returns it;
+`routine.tasks` and `routine.log` page with `?before=`. A node credential
+may not call `task.approve` (403); the owned-work gate covers every task,
+goal and routine write.
 
 ## Task list
 

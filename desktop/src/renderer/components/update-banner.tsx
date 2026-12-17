@@ -1,5 +1,5 @@
 /**
- * Desktop's own update, above the HUD (axe-desktop-app.md §3.7):
+ * Desktop's own update, a pill in the chrome strip (axe-desktop-app.md §3.7):
  *
  * - unsigned build: "Update available (vX) — Download DMG ↗" (Main opens
  *   the `.dmg` in the browser; the user drags the new app over the old);
@@ -37,7 +37,7 @@ export function useUpdates(): UpdateState | null {
 export function UpdateBanner({ state }: { state: UpdateState | null }) {
   const api = useAxe();
   const [error, setError] = useState<string | null>(null);
-  if (state?.nodeSkew) return <SkewBanner state={state} />;
+  if (state?.nodeSkew) return null; // UpdateRequired says it
   const r = state?.release;
   if (!state || !r || (state.phase !== "available" && state.phase !== "ready")) return null;
   const ready = state.phase === "ready";
@@ -48,16 +48,20 @@ export function UpdateBanner({ state }: { state: UpdateState | null }) {
       {error ? (
         <span title={error}>{error}</span>
       ) : (
-        // One line in the title bar row: the version is cut first (whole on hover).
+        // One line in the chrome strip: the version is cut first (whole on
+        // hover); a narrow window drops the words to "Update vX".
         <span className={styles.release} title={`v${r.version}`}>
-          <span>{ready ? "Update ready (" : "Update available ("}</span>
+          <span>Update</span>
+          <span className={styles.wide}>{ready ? " ready (" : " available ("}</span>
           <span className={styles.version} data-testid="update-version">
             v{r.version}
           </span>
-          <span>)</span>
+          <span className={styles.wide}>)</span>
         </span>
       )}
-      <span aria-hidden="true">—</span>
+      <span className={styles.wide} aria-hidden="true">
+        —
+      </span>
       <button type="button" className={styles.action} onClick={act}>
         {ready ? "Restart to install" : "Download DMG ↗"}
       </button>
@@ -65,7 +69,12 @@ export function UpdateBanner({ state }: { state: UpdateState | null }) {
   );
 }
 
-/** The local node paused by its server's protocol (426): update Desktop. */
+/** The local node paused by its server's protocol (426): update Desktop.
+ * A card in the workspace, not a pill in the chrome strip. */
+export function UpdateRequired({ state }: { state: UpdateState | null }) {
+  return state?.nodeSkew ? <SkewBanner state={state} /> : null;
+}
+
 function SkewBanner({ state }: { state: UpdateState }) {
   const api = useAxe();
   const [note, setNote] = useState<string | null>(null);

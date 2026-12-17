@@ -1,13 +1,17 @@
 /**
- * The floating Chat HUD over the canvas: the Collapsed Pill, the Compact
- * HUD (default) and the Expanded HUD, one card that glides between them
- * (250 ms, 0 under reduced motion). ⌘K opens the hot search from anywhere;
+ * The companion: one surface above or beside the workspace in four forms
+ * (hud-store.ts), the Pill, the Card (default), Focus and Side (docked on
+ * the profile's companion side, the workspace yielding), gliding between
+ * them on the layout clock (companion-motion.ts; 0 under reduced motion).
+ * Floating forms center on the workspace, never on the window. Docked, the
+ * inner edge drags the width (320-560 px), saved to the profile on release.
+ * ⌘K opens the global search from anywhere, centered on the workspace;
  * picking a chat you can write in lands in it with its composer focused
  * (a thread: the thread's), once that composer renders (hud-store.ts
  * `composerFocus`), wherever focus was when ⌘K opened. A read-only pick
  * gives focus back to where it was.
- * ⌘⇧F toggles Expanded, Esc closes only the topmost layer
- * (hud-store.ts). Connection trouble shows inside the card; a reconnect
+ * ⌘⇧F toggles Card and Focus, ⌘B docks and floats, ⌘. takes control back
+ * from an agent, Esc closes only the topmost layer (hud-store.ts). Connection trouble shows inside the card; a reconnect
  * keeps what is on screen readable.
  *
  * With no chat yet but bots on the server (onboarding State d), the card
@@ -26,10 +30,14 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCompanionLayout } from "../companion-motion";
+import { clampWidth } from "../hud-store";
 import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
 import { keys, putChat, useBots, useBotsRefresh, useChats, useRuntimes } from "../chat-data";
 import { runtimeReady } from "../../shared/api-types";
+import { SIDE_WIDTH } from "../../shared/profiles";
+import { FRAME as FRAME_PX } from "../companion-geometry";
 import { useHud, useHudStore } from "../hud-store";
 import { useConnection } from "../use-connection";
 import { BotPicker } from "./bot-picker";
@@ -38,6 +46,7 @@ import { chatTitle, ChatSurface } from "./chat-surface";
 import { Cmdk } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
 import { Lightbox } from "./lightbox";
+import { DockGlyph, FloatGlyph } from "./title-bar";
 import { Onboarding } from "./onboarding";
 import styles from "./hud.module.css";
 
@@ -68,13 +77,24 @@ function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
   );
 }
 
-export function Hud({ onSettings, local = false, nodeRunning = false }: { onSettings?: () => void; local?: boolean; nodeRunning?: boolean } = {}) {
+/** Arrow keys move the docked width this much. */
+const WIDTH_STEP = 16;
+
+export function Hud({
+  onSettings,
+  onWidth,
+  local = false,
+  nodeRunning = false,
+}: { onSettings?: () => void; onWidth?: (w: number) => void; local?: boolean; nodeRunning?: boolean } = {}) {
   const api = useAxe();
   const qc = useQueryClient();
   const conn = useConnection();
   const me = conn.principal;
   const store = useHudStore();
-  const mode = useHud((s) => s.mode);
+  const form = useHud((s) => s.form);
+  const side = useHud((s) => s.side);
+  const width = useHud((s) => s.width);
+  const resizing = useHud((s) => s.resizing);
   const chatId = useHud((s) => s.chatId);
   const threadId = useHud((s) => s.threadId);
   const cmdk = useHud((s) => s.cmdk);
@@ -87,6 +107,10 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
   const opener = useRef<HTMLElement | null>(null);
   const pill = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const [refs] = useState(() => ({ frame, content, pill, chat: card }));
+  useCompanionLayout(refs, form, side, width);
   const unread = list.filter((c) => !isReadOnly(c, me)).reduce((n, c) => n + c.unread, 0);
   /** State (d): chats loaded, none to show. */
   const noChat = !!chats.data && pickDefault(list, me) === null;
@@ -162,8 +186,8 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
   // Main keeps notification banners quiet for what the window shows; the
   // collapsed pill shows no chat.
   useEffect(() => {
-    api.setViewing(mode === "collapsed" ? [] : [chatId, threadId].filter((v): v is number => v !== null));
-  }, [api, mode, chatId, threadId]);
+    api.setViewing(form === "pill" ? [] : [chatId, threadId].filter((v): v is number => v !== null));
+  }, [api, form, chatId, threadId]);
   // A notification clicked: its chat (a thread over its parent).
   useEffect(
     () =>
@@ -208,9 +232,13 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
         s.setCmdk(!s.cmdk);
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        const s = store.getState();
-        if (s.mode === "collapsed") store.setState({ mode: "expanded" });
-        else s.toggleExpand();
+        store.getState().toggleFocus();
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        store.getState().toggleDock();
+      } else if (mod && e.key === ".") {
+        e.preventDefault();
+        store.getState().takeOver();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         const before = store.getState();
         const closed = before.escape();
@@ -219,7 +247,7 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
           const o = opener.current;
           requestAnimationFrame(() => (o?.isConnected ? o.focus() : focusComposer()));
         }
-        if (closed === "compact") requestAnimationFrame(() => pill.current?.focus());
+        if (closed === "card") requestAnimationFrame(() => pill.current?.focus());
       }
     };
     addEventListener("keydown", onKey);
@@ -248,21 +276,33 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
     ) : null;
   const state = botState(chat?.status);
 
+  const docked = form === "side";
   const actions = (
     <>
       <button
         type="button"
         className={styles.icon}
-        aria-label={mode === "expanded" ? "Compact (⌘⇧F)" : "Expand (⌘⇧F)"}
-        aria-pressed={mode === "expanded"}
-        onClick={() => store.getState().toggleExpand()}
+        aria-label={docked ? "Float (⌘B)" : `Dock ${side} (⌘B)`}
+        onClick={() => store.getState().toggleDock()}
+        data-testid="companion-dock"
       >
-        {mode === "expanded" ? "⤡" : "⤢"}
+        {docked ? <FloatGlyph /> : <DockGlyph side={side} />}
       </button>
+      {!docked && (
+        <button
+          type="button"
+          className={styles.icon}
+          aria-label={form === "focus" ? "Card (⌘⇧F)" : "Focus (⌘⇧F)"}
+          aria-pressed={form === "focus"}
+          onClick={() => store.getState().toggleFocus()}
+        >
+          {form === "focus" ? "⤡" : "⤢"}
+        </button>
+      )}
       <button
         type="button"
         className={styles.icon}
-        aria-label="Collapse (Esc)"
+        aria-label={docked ? "Collapse" : "Collapse (Esc)"}
         onClick={() => {
           store.getState().collapse();
           requestAnimationFrame(() => pill.current?.focus());
@@ -272,6 +312,40 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
       </button>
     </>
   );
+
+  /** The docked side's inner edge: drag (pointer-exact) or arrow keys. */
+  const resize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setPointerCapture?.(e.pointerId);
+    const s = store.getState();
+    s.setResizing(true);
+    const move = (ev: PointerEvent) => {
+      const st = store.getState();
+      st.setWidth(st.side === "right" ? innerWidth - FRAME_PX - ev.clientX : ev.clientX - FRAME_PX);
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      const st = store.getState();
+      st.setResizing(false);
+      onWidth?.(st.width);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+  const resizeKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const grow = side === "right" ? "ArrowLeft" : "ArrowRight";
+    const shrink = side === "right" ? "ArrowRight" : "ArrowLeft";
+    if (e.key !== grow && e.key !== shrink) return;
+    e.preventDefault();
+    const w = clampWidth(width + (e.key === grow ? WIDTH_STEP : -WIDTH_STEP));
+    store.getState().setWidth(w);
+    onWidth?.(w);
+  };
 
   let body;
   let showsChat = false;
@@ -324,46 +398,67 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
     );
   }
 
+  const isPill = form === "pill";
   return (
-    <div className={styles.stage} data-mode={mode} data-testid="hud">
-      <button
-        ref={pill}
-        type="button"
-        className={styles.pill}
-        aria-hidden={mode !== "collapsed"}
-        tabIndex={mode === "collapsed" ? 0 : -1}
-        onClick={openFromPill}
-        onKeyDown={(e) => {
-          if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) openFromPill();
-        }}
-        data-testid="hud-pill"
-      >
-        <StateDot state={state} />
-        <span className={styles.pillBot}>{bot}</span>
-        <span className={styles.pillPlaceholder}>Message {bot}…</span>
-        {chat && (
-          <span className={styles.pillStatus} data-state={state} data-testid="pill-status">
-            {STATE_LABEL[state]}
-            {state === "working" && <WorkingGlyph />}
-          </span>
+    <div className={styles.stage} data-form={form} data-side={side} data-resizing={resizing || undefined} data-testid="hud">
+      <div ref={frame} className={styles.frame} data-testid="companion" aria-hidden />
+      <div ref={content} className={styles.content}>
+        <button
+          ref={pill}
+          type="button"
+          className={styles.pill}
+          data-on={isPill || undefined}
+          aria-hidden={!isPill}
+          tabIndex={isPill ? 0 : -1}
+          onClick={openFromPill}
+          onKeyDown={(e) => {
+            if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) openFromPill();
+          }}
+          data-testid="hud-pill"
+        >
+          <StateDot state={state} />
+          <span className={styles.pillBot}>{bot}</span>
+          <span className={styles.pillPlaceholder}>Message {bot}…</span>
+          {chat && (
+            <span className={styles.pillStatus} data-state={state} data-testid="pill-status">
+              {STATE_LABEL[state]}
+              {state === "working" && <WorkingGlyph />}
+            </span>
+          )}
+          {unread > 0 && (
+            <span className={styles.unread} aria-label={`${unread} unread`}>
+              {unread}
+            </span>
+          )}
+        </button>
+        <div
+          ref={card}
+          className={styles.card}
+          data-on={!isPill || undefined}
+          data-testid="hud-card"
+          aria-hidden={isPill}
+          inert={isPill}
+          role="region"
+          aria-label="Chat"
+        >
+          {noRuntime && showsChat && <RuntimeBanner nodeRunning={nodeRunning} />}
+          {body}
+        </div>
+        {docked && (
+          <div
+            className={styles.resizer}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Companion width"
+            aria-valuemin={SIDE_WIDTH.min}
+            aria-valuemax={SIDE_WIDTH.max}
+            aria-valuenow={width}
+            tabIndex={0}
+            onPointerDown={resize}
+            onKeyDown={resizeKey}
+            data-testid="companion-resizer"
+          />
         )}
-        {unread > 0 && (
-          <span className={styles.unread} aria-label={`${unread} unread`}>
-            {unread}
-          </span>
-        )}
-      </button>
-      <div
-        ref={card}
-        className={styles.card}
-        data-testid="hud-card"
-        aria-hidden={mode === "collapsed"}
-        inert={mode === "collapsed"}
-        role="region"
-        aria-label="Chat"
-      >
-        {noRuntime && showsChat && <RuntimeBanner nodeRunning={nodeRunning} />}
-        {body}
       </div>
       {cmdk && (
         <Cmdk

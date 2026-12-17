@@ -74,6 +74,11 @@ owned_work` is `enforce` by default; `audit` only records them
 States: `pending` (ready), `in_progress`, `escalated` (waits on you),
 `blocked` (an external wait), `done` (the outcome holds; dependents start).
 
+Over HTTP each `axe task` command is one operation (`task.<verb>`, listed
+in the [API reference](../reference/api.md#service-operations)): `axe task
+done` is `POST /api/tasks/{id}/done`, and `PATCH /api/tasks/{id}` with
+`state: done` still works.
+
 ## Example
 
 ```sh

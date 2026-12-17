@@ -685,9 +685,7 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         // approval is a task write like any other: the owned-work gate
         // decides (harvis/docs/decisions/axe-channel-approvals.md).
         ["api", "bots"] if !read => "iam.admin",
-        ["api", "tasks", ..] | ["api", "claim"] | ["api", "runs", ..] | ["api", "sessions", ..] => {
-            "task.rw"
-        }
+        ["api", "claim"] | ["api", "runs", ..] | ["api", "sessions", ..] => "task.rw",
         ["api", "docs" | "store", ..] => "doc.rw",
         ["api", "blobs", ..] => "blob.rw",
         ["api", "bots", _, "services", ..] | ["api", "services", ..] => "service.manage",
@@ -706,8 +704,6 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
             "bot.self"
         }
         ["api", "runtimes", ..] => "runtime.manage",
-        ["api", "goals", ..] => "goal.rw",
-        ["api", "routines", ..] => "routine.rw",
         ["api", "routing"] => "rule.rw",
         ["api", "forms", ..] => "form.rw",
         ["api", "asks", ..] => "ask.rw",
@@ -751,15 +747,8 @@ pub use axe_service::Class;
 /// The owned item a work route changes ([`work_of`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Work<'a> {
-    /// An existing task, by id.
-    Task(&'a str),
-    NewTask,
     /// The legacy `POST /api/claim`: whichever task is next.
     AnyTask,
-    Goal(&'a str),
-    NewGoal,
-    Routine(&'a str),
-    NewRoutine,
     /// A service by name, or under a bot's route.
     Service {
         bot: Option<&'a str>,
@@ -783,13 +772,7 @@ pub fn work_of<'a>(method: &str, path: &[&'a str]) -> Option<Work<'a>> {
         return None;
     }
     Some(match *path {
-        ["api", "tasks"] => Work::NewTask,
-        ["api", "tasks", id, ..] => Work::Task(id),
         ["api", "claim"] => Work::AnyTask,
-        ["api", "goals"] => Work::NewGoal,
-        ["api", "goals", name, ..] => Work::Goal(name),
-        ["api", "routines"] => Work::NewRoutine,
-        ["api", "routines", id, ..] => Work::Routine(id),
         ["api", "services", name, ..] => Work::Service { bot: None, name },
         ["api", "bots", bot, "services", name, ..] => Work::Service {
             bot: Some(bot),
@@ -842,7 +825,7 @@ fn work_self(conn: &rusqlite::Connection, ctx: &iam::Ctx) -> Result<Option<Strin
     let Some(task) = ctx.task.filter(|_| ctx.principal == iam::AGENT) else {
         return Ok(None);
     };
-    task_owner(conn, task)
+    axe_core::db::task_owner(conn, task)
 }
 
 /// The owner a bot or task run credential's new work gets when the request
@@ -859,21 +842,10 @@ pub(super) fn own_work_owner(st: &State, req: &Request) -> Option<String> {
         .flatten()
 }
 
-fn task_owner(conn: &rusqlite::Connection, id: i64) -> Result<Option<String>> {
-    use rusqlite::OptionalExtension as _;
-    Ok(conn
-        .query_row("SELECT owner FROM tasks WHERE id=?1", [id], |r| {
-            r.get::<_, Option<String>>(0)
-        })
-        .optional()?
-        .flatten()
-        .filter(|o| !o.is_empty()))
-}
-
 /// A tunnel owner as a work owner: `task:<N>` is that task's owner.
 fn tunnel_owner(conn: &rusqlite::Connection, owner: &str) -> Result<Option<String>> {
     match owner.strip_prefix("task:").map(str::parse::<i64>) {
-        Some(Ok(id)) => task_owner(conn, id),
+        Some(Ok(id)) => axe_core::db::task_owner(conn, id),
         Some(Err(_)) => Ok(None),
         None => Ok(Some(owner.to_string())),
     }
@@ -973,100 +945,11 @@ pub(super) fn work_denial(
                 _ => None,
             }
         }
-        Work::NewTask => give(field(body, "owner"), "create a task")?,
         Work::AnyTask => Some(refuse(
             "the node".into(),
             "the next task".into(),
             "claim a task (the node claims tasks)".into(),
         )),
-        Work::Task(id) => {
-            let Ok(n) = id.parse::<i64>() else {
-                return Ok(None);
-            };
-            let Some(owner) = task_owner(conn, n)? else {
-                return Ok(None);
-            };
-            if !may(&owner)? {
-                let what = match action {
-                    "notes" => format!("post notes on task {n}"),
-                    "artifacts" => format!("add artifacts to task {n}"),
-                    "change" => format!("change task {n}"),
-                    a => format!("{a} task {n}"),
-                };
-                Some(refuse(owner, format!("task {n}"), what))
-            } else if method == "PATCH" {
-                give(
-                    field(body, "owner").filter(|o| *o != owner),
-                    &format!("move task {n}"),
-                )?
-            } else {
-                None
-            }
-        }
-        Work::NewGoal => give(
-            body.get("goal").and_then(|g| field(g, "owner")),
-            "propose a goal",
-        )?,
-        Work::Goal(name) => {
-            use rusqlite::OptionalExtension as _;
-            let Some((id, owner)) = conn
-                .query_row("SELECT id, owner FROM goals WHERE name=?1", [name], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-                })
-                .optional()?
-            else {
-                return Ok(None);
-            };
-            let mine = me.as_deref().and_then(|m| m.strip_prefix("bot:"));
-            // Linked bots record progress; a bot joins or leaves itself.
-            let linked = || -> Result<bool> {
-                Ok(conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM goal_bots gb JOIN bots b ON b.id=gb.bot_id
-                      WHERE gb.goal_id=?1 AND b.name=?2)",
-                    rusqlite::params![id, mine.unwrap_or("")],
-                    |r| r.get(0),
-                )?)
-            };
-            let shared = match action {
-                "events" => mine.is_some() && linked()?,
-                "join" | "leave" => mine.is_some() && field(body, "bot").as_deref() == mine,
-                _ => false,
-            };
-            (!shared && !may(&owner)?).then(|| {
-                refuse(
-                    owner,
-                    format!("goal {name}"),
-                    format!("{action} goal {name}"),
-                )
-            })
-        }
-        Work::NewRoutine => give(
-            body.get("template").and_then(|t| field(t, "owner")),
-            "create a routine",
-        )?,
-        Work::Routine(id) => {
-            let Ok(n) = id.parse::<i64>() else {
-                return Ok(None);
-            };
-            let Ok(r) = axe_core::routine::get(conn, n) else {
-                return Ok(None);
-            };
-            let owner = axe_core::routine::owner(conn, &r)?;
-            if !may(&owner)? {
-                Some(refuse(
-                    owner,
-                    format!("routine {n}"),
-                    format!("{action} routine {n}"),
-                ))
-            } else {
-                give(
-                    body.get("template")
-                        .and_then(|t| field(t, "owner"))
-                        .filter(|o| *o != owner),
-                    &format!("move routine {n}"),
-                )?
-            }
-        }
         Work::Service { bot, name } => match axe_core::service::get(conn, name) {
             Ok(s) => {
                 let owner = s.owner().unwrap_or_else(|| "human".into());
@@ -1259,7 +1142,8 @@ pub(super) fn security_denial(
                 Target::Bot { bot } => mine(format!("bot:{bot}")),
                 Target::Task { task } => {
                     ctx.task == Some(*task)
-                        || task_owner(conn, *task)?.is_some_and(|o| me.as_deref() == Some(&o))
+                        || axe_core::db::task_owner(conn, *task)?
+                            .is_some_and(|o| me.as_deref() == Some(&o))
                 }
                 Target::Reply => true,
                 Target::Git { .. } | Target::Runtime { .. } => false,
@@ -1770,6 +1654,7 @@ pub(super) fn caller_of(st: &State, req: &Request) -> axe_service::Caller {
         bot,
         by: auth.by(),
         actor_of: actor_name,
+        node: node_caller(req, st),
     }
 }
 
@@ -2131,11 +2016,8 @@ mod tests {
             missing.join("\n")
         );
         // Reads have none; the owned items resolve as the gate needs.
-        assert_eq!(route_class("GET", &["api", "tasks", "1"]), None);
-        assert_eq!(
-            work_of("POST", &["api", "tasks", "7", "notes"]),
-            Some(Work::Task("7"))
-        );
+        assert_eq!(route_class("GET", &["api", "services", "s"]), None);
+        assert_eq!(work_of("POST", &["api", "claim"]), Some(Work::AnyTask));
         assert_eq!(
             work_of("PUT", &["api", "bots", "x", "services", "s"]),
             Some(Work::Service {
@@ -2226,7 +2108,6 @@ mod tests {
         }
         assert!(reached > 0, "no /api/stats route found");
         for (m, p) in [
-            ("GET", &["api", "tasks"][..]),
             ("GET", &["api", "docs", "x"][..]),
             ("GET", &["api", "tokens"][..]),
             ("GET", &["api", "backup"][..]),

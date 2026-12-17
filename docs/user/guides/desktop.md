@@ -4,7 +4,7 @@ description: "Install, verify, operate, update and cleanly remove Axe Desktop on
 ---
 
 Axe Desktop is a macOS (Apple Silicon, macOS 13.0+) Electron app that wraps the
-chat HUD, manages saved server profiles, bundles `axe` inside the app bundle,
+chat companion, manages saved server profiles, bundles `axe` inside the app bundle,
 and runs a profile's local `axe server` and `axe node` as per-user `launchd`
 agents (`desktop/`). The web Portal stays the control plane in your browser.
 
@@ -69,9 +69,9 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
 (or **Connect** for a remote server; Desktop probes the server before saving).
 
 **What you should see:**
-- The picker closes and the top-right profile switcher pill shows the active
+- The picker closes and the profile menu in the top-right of the chrome strip shows the active
   profile name with an active indicator (`desktop/src/renderer/components/profile-switcher.tsx`).
-- For **This Mac (Local)**, opening **Settings** from the top-right pill shows
+- For **This Mac (Local)**, opening **Settings** from the chrome strip shows
   **Connection** → **Server** → **Status**: **Running** (or **Running (started
   outside Desktop, which never stops it)** if attached to an external server),
   and **Local Node** → **Status**: **Running**.
@@ -112,21 +112,52 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   at the top of **Settings** → **Connection**) opens the portal in your
   browser, the other route to [What to set up next](progressive-setup.md).
 
+### The window: chrome, workspace and companion
+
+The window has three layers (`desktop/src/renderer/app.tsx`):
+
+- **Chrome:** the strip across the top (it drags the window) with **Search
+  (⌘K)** after the traffic lights and, on the right, the profile menu,
+  **Open Portal**, **Settings** and the companion's **Dock** toggle.
+- **Workspace:** the card inset under the strip, the dot canvas today.
+- **Companion:** the chat, one surface above or beside the workspace in four
+  forms that glide into each other (`desktop/src/renderer/hud-store.ts`,
+  `companion-motion.ts`):
+
+| Form | What it is | Get there |
+|---|---|---|
+| **Pill** | a bar at the bottom of the workspace: the bot, its status and unread count | **Esc** from the Card |
+| **Card** | the chat, centered on the workspace (the default) | click or type on the Pill; **Esc** from Focus |
+| **Focus** | the chat, large, centered on the workspace | **⌘⇧F** from the Card or the Pill (again: back to the Card) |
+| **Side** | the chat docked full height on the companion side; the workspace makes room | **⌘B** or **Dock** from any other form; **⌘B** again floats it back to the Card (or Focus, if it was in Focus) |
+
+- Floating forms center on the workspace, not the window. Docked, drag the
+  side's inner edge (or focus it and use the arrow keys) to set its width
+  from 320 to 560 px; the width is saved with the profile.
+- **Esc** closes only the topmost thing: an image, ⌘K, a voice recording,
+  the thread, then Focus (to the Card) and the Card (to the Pill). Docked,
+  Esc closes only the thread.
+- **⌘K** opens search, always centered on the workspace (docked or not)
+  over a scrim; the companion stays as it is underneath.
+- **⌘.** will take control back from a bot driving the window; it does
+  nothing until remote control ships.
+- With **Reduce motion** on in macOS, forms change at once.
+
 ### Settings
 
-Open the top-right profile pill → **Settings**
+Open **Settings** in the chrome strip (or the profile menu → **Settings**)
 (`desktop/src/renderer/components/settings-dialog.tsx`). The left rail has two
 groups:
 
 | Group | Sections | Saves |
 |---|---|---|
 | **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node** | Together: once you edit a field, a bar shows **Discard** and **Save** (**Save & Reconnect** when the change restarts the active profile) |
-| **Axe Desktop** (this Mac) | **General** (theme), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
+| **Axe Desktop** (this Mac) | **General** (theme, and **Companion side**, left or right, saved with the active profile), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
 for the profile shown. Picking another profile in the rail only shows its
 settings: it stays **Idle** until you click **Switch to this profile** (or
-switch from the pill or the menu bar), and **Open Portal ↗** works for the
+switch from the profile menu or the menu bar), and **Open Portal ↗** works for the
 active profile only. Picking another profile or closing Settings with unsaved
 edits asks **Discard unsaved changes?** first.
 
@@ -141,7 +172,7 @@ if `~/.local/bin` is not on your login shell's `PATH`, it displays the
 - **During first run:** leave **Install `axe` command in PATH** checked. If an
   existing `axe` is already on your `PATH`, the checkbox starts unchecked
   (**(your own axe stays first)**) so Desktop does not overwrite it.
-- **After first run:** open the top-right profile pill → **Settings** →
+- **After first run:** open **Settings** in the chrome strip →
   **CLI** (`desktop/src/renderer/components/cli-path.tsx`):
   - Click **Install axe in PATH** when no link is installed.
   - If your own `axe` is active, click **Use Desktop's axe…** and confirm
@@ -316,7 +347,7 @@ stops at **⌘Q**. Which ones exist is decided on the server by the owner's
 subscriptions ([Notifications](../concepts/notifications.md)); Desktop only
 presents them (`desktop/src/main/notify/notification-center.ts`).
 
-1. Once you are connected and have a chat, a card above the HUD offers
+1. Once you are connected and have a chat, a card above the companion offers
    **Turn on notifications**. **Enable notifications** subscribes the owner
    to escalated tasks, bot replies and mentions, and failed services and
    routines (`desktop/src/main/notify/offer.ts`), then shows one banner, which
@@ -359,7 +390,7 @@ Update settings live in `~/Library/Application Support/Axe Desktop/settings.json
 `desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
 overrides the channel for a single launch.
 
-1. Open the top-right profile pill → **Settings** → **Updates**
+1. Open **Settings** in the chrome strip → **Updates**
    (`desktop/src/renderer/components/update-settings.tsx`).
 2. Under **Channel**, choose **Beta** (`v*` releases) or **Edge** (releases
    plus every `main` build).
@@ -372,7 +403,7 @@ overrides the channel for a single launch.
   - **Up to date (v…)** when you are on the newest build for that channel.
   - **v… is available: download the DMG and drag Axe Desktop into Applications**
     on an unsigned build, with a **Download DMG ↗** button in Settings, an
-    **Update available (v…)** — **Download DMG ↗** banner above the HUD, a `•`
+    **Update available (v…)** — **Download DMG ↗** banner at the top of the workspace, a `•`
     badge beside the menu bar icon, and **Update Available (v…) — Download DMG ↗**
     in the menu bar. Clicking it opens the `.dmg` download in your browser.
   - **v… is ready: restart to install** on a signed build, with
