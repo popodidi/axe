@@ -1,12 +1,44 @@
-//! `chat`: the owner's upkeep of `axe_chat` (the rest of chat is still the
-//! server's own routes, `crates/axe-server/src/server/chat_api.rs`). Threads
-//! nobody wrote in, opened by Desktop before task 3826 made the first
-//! message create the thread: list them, and delete them
-//! (`messaging::prune_empty_threads`).
-use axe_core::messaging;
+//! Chat operations (`chat.*`): list, create, pair, show, edit, messages,
+//! send, threads, button presses, read cursors, members, and empty-thread
+//! upkeep.
+use axe_core::messaging::{self, ChatEdit, MessageEdit, NewChat, Post};
+use axe_core::remote;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::op::{Call, Reply};
 use crate::{Class, Op, OpKind, Route, ServiceError};
+
+/// `POST /api/chats/pair` request body.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Pair {
+    pub with: String,
+}
+
+/// `POST /api/chats/{id}/read` request body.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadCursor {
+    pub seq: i64,
+}
+
+/// `POST /api/chats/{id}/members` request body.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemberAdd {
+    pub member: String,
+}
+
+/// `POST /api/chats/{id}/messages/{msg}/press` request body.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Press {
+    pub data: String,
+    #[serde(default)]
+    pub client: String,
+    #[serde(default)]
+    pub client_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+}
 
 pub static EMPTY: Op = Op {
     id: "chat.empty",
@@ -19,8 +51,10 @@ pub static EMPTY: Op = Op {
     legacy: &[],
     cli: None,
     perm: "iam.admin",
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: empty,
 };
 
@@ -35,14 +69,325 @@ pub static PRUNE: Op = Op {
     legacy: &[],
     cli: Some(["chat", "prune"]),
     perm: "iam.admin",
+    resource_of: None,
     class: Some(Class::Security),
     work_of: None,
+    security_check: None,
     handler: prune,
 };
 
+pub static LIST: Op = Op {
+    id: "chat.list",
+    kind: OpKind::Read,
+    summary: "List or paginate chats visible to the caller",
+    http: Route {
+        method: "GET",
+        path: "/api/chats",
+    },
+    legacy: &[],
+    cli: Some(["chat", "list"]),
+    perm: "chat.member",
+    resource_of: None,
+    class: None,
+    work_of: None,
+    security_check: None,
+    handler: list,
+};
+
+pub static NEW: Op = Op {
+    id: "chat.new",
+    kind: OpKind::Write,
+    summary: "Create a new chat",
+    http: Route {
+        method: "POST",
+        path: "/api/chats",
+    },
+    legacy: &[],
+    cli: Some(["chat", "new"]),
+    perm: "chat.member",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: create,
+};
+
+pub static PAIR: Op = Op {
+    id: "chat.pair",
+    kind: OpKind::Write,
+    summary: "Get or create the caller's direct chat with a bot",
+    http: Route {
+        method: "POST",
+        path: "/api/chats/pair",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "chat.member",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: pair,
+};
+
+pub static SHOW: Op = Op {
+    id: "chat.show",
+    kind: OpKind::Read,
+    summary: "Show one chat and its members",
+    http: Route {
+        method: "GET",
+        path: "/api/chats/{id}",
+    },
+    legacy: &[],
+    cli: Some(["chat", "show"]),
+    perm: "chat.member",
+    resource_of: None,
+    class: None,
+    work_of: None,
+    security_check: None,
+    handler: show,
+};
+
+pub static SET: Op = Op {
+    id: "chat.set",
+    kind: OpKind::Write,
+    summary: "Edit a chat's title, archive state or settings",
+    http: Route {
+        method: "PATCH",
+        path: "/api/chats/{id}",
+    },
+    legacy: &[],
+    cli: Some(["chat", "set"]),
+    perm: "chat.member",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: set,
+};
+
+pub static LOG: Op = Op {
+    id: "chat.log",
+    kind: OpKind::Read,
+    summary: "Read messages in a chat",
+    http: Route {
+        method: "GET",
+        path: "/api/chats/{id}/messages",
+    },
+    legacy: &[],
+    cli: Some(["chat", "log"]),
+    perm: "chat.member",
+    resource_of: None,
+    class: None,
+    work_of: None,
+    security_check: None,
+    handler: log,
+};
+
+pub static MESSAGE: Op = Op {
+    id: "chat.message",
+    kind: OpKind::Read,
+    summary: "Read one message in a chat",
+    http: Route {
+        method: "GET",
+        path: "/api/chats/{id}/messages/{msg}",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "chat.member",
+    resource_of: None,
+    class: None,
+    work_of: None,
+    security_check: None,
+    handler: message,
+};
+
+pub static SEND: Op = Op {
+    id: "chat.send",
+    kind: OpKind::Write,
+    summary: "Post a message in a chat",
+    http: Route {
+        method: "POST",
+        path: "/api/chats/{id}/messages",
+    },
+    legacy: &[],
+    cli: Some(["chat", "send"]),
+    perm: "chat.member",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: send,
+};
+
+pub static THREAD: Op = Op {
+    id: "chat.thread",
+    kind: OpKind::Write,
+    summary: "Open or get the thread on a chat message",
+    http: Route {
+        method: "POST",
+        path: "/api/chats/{id}/messages/{msg}/thread",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "chat.member",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: thread,
+};
+
+pub static PRESS: Op = Op {
+    id: "chat.press",
+    kind: OpKind::Write,
+    summary: "Press an interactive button on a chat message",
+    http: Route {
+        method: "POST",
+        path: "/api/chats/{id}/messages/{msg}/press",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "chat.member",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: press,
+};
+
+pub static EDIT: Op = Op {
+    id: "chat.edit",
+    kind: OpKind::Write,
+    summary: "Edit, react to or delete a chat message",
+    http: Route {
+        method: "PATCH",
+        path: "/api/chats/{id}/messages/{msg}",
+    },
+    legacy: &[],
+    cli: Some(["chat", "edit"]),
+    perm: "chat.member",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: edit,
+};
+
+pub static READ: Op = Op {
+    id: "chat.read",
+    kind: OpKind::Write,
+    summary: "Advance the caller's read cursor in a chat",
+    http: Route {
+        method: "POST",
+        path: "/api/chats/{id}/read",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "chat.member",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: mark_read,
+};
+
+pub static MEMBERS: Op = Op {
+    id: "chat.members",
+    kind: OpKind::Read,
+    summary: "List members of a chat",
+    http: Route {
+        method: "GET",
+        path: "/api/chats/{id}/members",
+    },
+    legacy: &[],
+    cli: Some(["chat", "members"]),
+    perm: "chat.member",
+    resource_of: None,
+    class: None,
+    work_of: None,
+    security_check: None,
+    handler: members,
+};
+
+pub static MEMBER_ADD: Op = Op {
+    id: "chat.member_add",
+    kind: OpKind::Write,
+    summary: "Add a member to a chat",
+    http: Route {
+        method: "POST",
+        path: "/api/chats/{id}/members",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "chat.member",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: member_add,
+};
+
+pub static MEMBER_RM: Op = Op {
+    id: "chat.member_rm",
+    kind: OpKind::Destructive,
+    summary: "Remove a member from a chat",
+    http: Route {
+        method: "DELETE",
+        path: "/api/chats/{id}/members/{member}",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "chat.member",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: member_rm,
+};
+
+fn parse_id(s: &str) -> Result<i64, ServiceError> {
+    s.parse()
+        .map_err(|_| ServiceError::not_found(format!("chat {s:?} not found")))
+}
+
+fn query_num(c: &Call, k: &str) -> Result<Option<i64>, ServiceError> {
+    c.req
+        .query(k)
+        .map(|v| {
+            v.trim_start_matches('#')
+                .parse()
+                .map_err(|_| ServiceError::bad_request(format!("invalid {k} {v:?}")))
+        })
+        .transpose()
+}
+
+fn body_without_who<T: serde::de::DeserializeOwned>(
+    c: &Call,
+) -> Result<(T, Option<String>), ServiceError> {
+    #[derive(Deserialize)]
+    struct WhoActor {
+        #[serde(default)]
+        actor: Option<String>,
+    }
+    let mut v = c.req.body.clone();
+    let who: WhoActor = serde_json::from_value(v.clone()).unwrap_or(WhoActor { actor: None });
+    if let Some(o) = v.as_object_mut() {
+        o.remove("actor");
+        o.remove("session");
+    }
+    let t: T = serde_json::from_value(v).map_err(|e| ServiceError::bad_request(format!("{e}")))?;
+    Ok((t, who.actor))
+}
+
+fn principal(c: &Call, actor: Option<&str>) -> Result<String, ServiceError> {
+    let conn = c.host.conn(true);
+    c.caller.chat_principal(&conn, actor, c.req.query("as"))
+}
+
 fn empty(c: &Call) -> Result<Reply, ServiceError> {
     let threads = messaging::prune_empty_threads(&mut c.host.conn(true), false)?;
-    Reply::ok(serde_json::json!({ "threads": threads }))
+    Reply::ok(json!({ "threads": threads }))
 }
 
 fn prune(c: &Call) -> Result<Reply, ServiceError> {
@@ -51,5 +396,228 @@ fn prune(c: &Call) -> Result<Reply, ServiceError> {
         c.host.chat_changed(t.id);
     }
     c.host.changed();
-    Reply::ok(serde_json::json!({ "threads": threads }))
+    Reply::ok(json!({ "threads": threads }))
+}
+
+fn list(c: &Call) -> Result<Reply, ServiceError> {
+    let who = principal(c, None)?;
+    let archived = matches!(c.req.query("archived"), Some("1" | "true"));
+    let (q, cursor, limit) = (
+        c.req.query("q"),
+        c.req.query("cursor"),
+        query_num(c, "limit")?,
+    );
+    let conn = c.host.conn(true);
+    if q.is_none() && cursor.is_none() && limit.is_none() {
+        let all = messaging::list(&conn, &who, c.req.query("bot"), archived)?;
+        return Reply::ok(json!({ "chats": all }));
+    }
+    let after = cursor
+        .map(|cur| {
+            messaging::Cursor::decode(cur)
+                .ok_or_else(|| ServiceError::bad_request(format!("invalid cursor {cur:?}")))
+        })
+        .transpose()?;
+    let limit = limit.unwrap_or(50);
+    if !(1..=messaging::PAGE_MAX).contains(&limit) {
+        return Err(ServiceError::bad_request(format!(
+            "limit: 1 to {} (got {limit})",
+            messaging::PAGE_MAX
+        )));
+    }
+    let out = messaging::page(
+        &conn,
+        &who,
+        c.req.query("bot"),
+        archived,
+        q.unwrap_or(""),
+        after.as_ref(),
+        limit,
+    )?;
+    Reply::ok(out)
+}
+
+fn create(c: &Call) -> Result<Reply, ServiceError> {
+    let now = remote::epoch();
+    let (n, actor): (NewChat, _) = body_without_who(c)?;
+    let who = principal(c, actor.as_deref())?;
+    let sink = c.host.chat_sink();
+    let out = messaging::create(&mut c.host.conn(false), sink.as_ref(), &who, &n, now)?;
+    Reply::with(201, out)
+}
+
+fn pair(c: &Call) -> Result<Reply, ServiceError> {
+    let now = remote::epoch();
+    let (b, actor): (Pair, _) = body_without_who(c)?;
+    let who = principal(c, actor.as_deref())?;
+    let sink = c.host.chat_sink();
+    let out = messaging::pair(&mut c.host.conn(false), sink.as_ref(), &who, &b.with, now)?;
+    Reply::ok(out)
+}
+
+fn show(c: &Call) -> Result<Reply, ServiceError> {
+    let who = principal(c, None)?;
+    let id = parse_id(c.req.param("id"))?;
+    let conn = c.host.conn(true);
+    Reply::ok(messaging::get(&conn, &who, id)?)
+}
+
+fn set(c: &Call) -> Result<Reply, ServiceError> {
+    let now = remote::epoch();
+    let id = parse_id(c.req.param("id"))?;
+    let (e, actor): (ChatEdit, _) = body_without_who(c)?;
+    let who = principal(c, actor.as_deref())?;
+    let sink = c.host.chat_sink();
+    let out = messaging::set(&mut c.host.conn(false), sink.as_ref(), &who, id, &e, now)?;
+    Reply::ok(out)
+}
+
+fn log(c: &Call) -> Result<Reply, ServiceError> {
+    let who = principal(c, None)?;
+    let id = parse_id(c.req.param("id"))?;
+    let limit = query_num(c, "limit")?.unwrap_or(50);
+    let after = query_num(c, "after")?;
+    let before = query_num(c, "before")?;
+    let conn = c.host.conn(true);
+    let messages = messaging::read(&conn, &who, id, after, before, limit)?;
+    Reply::ok(json!({ "messages": messages }))
+}
+
+fn message(c: &Call) -> Result<Reply, ServiceError> {
+    let who = principal(c, None)?;
+    let id = parse_id(c.req.param("id"))?;
+    let msg = parse_id(c.req.param("msg"))?;
+    let conn = c.host.conn(true);
+    Reply::ok(messaging::message(&conn, &who, id, msg)?)
+}
+
+fn send(c: &Call) -> Result<Reply, ServiceError> {
+    let id = parse_id(c.req.param("id"))?;
+    let (p, actor): (Post, _) = body_without_who(c)?;
+    let who = principal(c, actor.as_deref())?;
+    for a in &p.attachments {
+        if c.host.blobs().stat(&a.sha256)?.is_none() {
+            return Err(ServiceError::bad_request(format!(
+                "attachment {}: no such blob (upload it first)",
+                a.sha256
+            )));
+        }
+    }
+    let sink = c.host.chat_sink();
+    let m = messaging::post_from(
+        &mut c.host.conn(false),
+        sink.as_ref(),
+        &who,
+        id,
+        &p,
+        remote::epoch_ms(),
+        c.caller.chat_chain(),
+    )?;
+    c.host.changed();
+    Reply::with(201, m)
+}
+
+fn thread(c: &Call) -> Result<Reply, ServiceError> {
+    let now = remote::epoch();
+    let id = parse_id(c.req.param("id"))?;
+    let msg = parse_id(c.req.param("msg"))?;
+    let (_, actor): (Value, _) = body_without_who(c)?;
+    let who = principal(c, actor.as_deref())?;
+    let sink = c.host.chat_sink();
+    let (chat, new) =
+        messaging::thread(&mut c.host.conn(false), sink.as_ref(), &who, id, msg, now)?;
+    Reply::with(if new { 201 } else { 200 }, chat)
+}
+
+fn press(c: &Call) -> Result<Reply, ServiceError> {
+    let id = parse_id(c.req.param("id"))?;
+    let msg = parse_id(c.req.param("msg"))?;
+    let (b, actor): (Press, _) = body_without_who(c)?;
+    let who = principal(c, actor.as_deref())?;
+    let sink = c.host.chat_sink();
+    let m = messaging::press(
+        &mut c.host.conn(false),
+        sink.as_ref(),
+        &who,
+        id,
+        msg,
+        &b.data,
+        &b.client,
+        &b.client_version,
+        b.idempotency_key,
+        remote::epoch_ms(),
+        c.caller.chat_chain(),
+    )?;
+    c.host.changed();
+    Reply::with(201, m)
+}
+
+fn edit(c: &Call) -> Result<Reply, ServiceError> {
+    let now = remote::epoch();
+    let id = parse_id(c.req.param("id"))?;
+    let msg = parse_id(c.req.param("msg"))?;
+    let (e, actor): (MessageEdit, _) = body_without_who(c)?;
+    let who = principal(c, actor.as_deref())?;
+    let sink = c.host.chat_sink();
+    let out = messaging::change(
+        &mut c.host.conn(false),
+        sink.as_ref(),
+        &who,
+        id,
+        msg,
+        &e,
+        now,
+    )?;
+    Reply::ok(out)
+}
+
+fn mark_read(c: &Call) -> Result<Reply, ServiceError> {
+    let id = parse_id(c.req.param("id"))?;
+    let (b, actor): (ReadCursor, _) = body_without_who(c)?;
+    let who = principal(c, actor.as_deref())?;
+    let sink = c.host.chat_sink();
+    let seq = messaging::mark_read(&mut c.host.conn(false), sink.as_ref(), &who, id, b.seq)?;
+    Reply::ok(json!({ "read_seq": seq }))
+}
+
+fn members(c: &Call) -> Result<Reply, ServiceError> {
+    let who = principal(c, None)?;
+    let id = parse_id(c.req.param("id"))?;
+    let conn = c.host.conn(true);
+    let members = messaging::get(&conn, &who, id)?.members;
+    Reply::ok(json!({ "members": members }))
+}
+
+fn member_add(c: &Call) -> Result<Reply, ServiceError> {
+    let now = remote::epoch();
+    let id = parse_id(c.req.param("id"))?;
+    let (b, actor): (MemberAdd, _) = body_without_who(c)?;
+    let who = principal(c, actor.as_deref())?;
+    let sink = c.host.chat_sink();
+    let out = messaging::add_member(
+        &mut c.host.conn(false),
+        sink.as_ref(),
+        &who,
+        id,
+        &b.member,
+        now,
+    )?;
+    Reply::ok(out)
+}
+
+fn member_rm(c: &Call) -> Result<Reply, ServiceError> {
+    let now = remote::epoch();
+    let id = parse_id(c.req.param("id"))?;
+    let member = c.req.param("member");
+    let who = principal(c, None)?;
+    let sink = c.host.chat_sink();
+    let out = messaging::remove_member(
+        &mut c.host.conn(false),
+        sink.as_ref(),
+        &who,
+        id,
+        member,
+        now,
+    )?;
+    Reply::ok(out)
 }

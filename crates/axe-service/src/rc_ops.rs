@@ -25,8 +25,10 @@ pub static LIST: Op = Op {
     legacy: &[],
     cli: Some(["rc", "list"]),
     perm: "rc.read",
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: list,
 };
 
@@ -41,8 +43,10 @@ pub static SHOW: Op = Op {
     legacy: &[],
     cli: Some(["rc", "show"]),
     perm: "rc.read",
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: show,
 };
 
@@ -57,8 +61,10 @@ pub static SET: Op = Op {
     legacy: &[],
     cli: Some(["rc", "set"]),
     perm: "rc.drive",
+    resource_of: None,
     class: Some(Class::Collaboration),
     work_of: None,
+    security_check: None,
     handler: set,
 };
 
@@ -73,8 +79,10 @@ pub static DO: Op = Op {
     legacy: &[],
     cli: Some(["rc", "do"]),
     perm: "rc.drive",
+    resource_of: None,
     class: Some(Class::Collaboration),
     work_of: None,
+    security_check: None,
     handler: act,
 };
 

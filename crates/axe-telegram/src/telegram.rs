@@ -1062,6 +1062,8 @@ pub struct Gateway {
     bots: std::sync::RwLock<std::collections::BTreeMap<i64, Arc<TgBot>>>,
     /// The store the channel threads use, set by [`Gateway::start`].
     store: std::sync::OnceLock<Arc<dyn Axe>>,
+    /// The service layer host for migrated operations, set by [`Gateway::start`].
+    service: std::sync::OnceLock<Arc<dyn axe_service::Host>>,
     /// Logins the owner started from a bot's chat (Add runtime, or a login
     /// method), by runtime. That login's result card goes there instead of
     /// through the ops bot ([`Gateway::runtime_alert`]).
@@ -1203,6 +1205,42 @@ fn now() -> i64 {
     crate::remote::epoch()
 }
 
+fn service_dispatch(
+    host: &dyn axe_service::Host,
+    op: &axe_service::Op,
+    params: &[(&str, &str)],
+    query: &[(&str, &str)],
+    body: Value,
+) -> Result<Value> {
+    let req = axe_service::Request {
+        method: op.http.method.to_string(),
+        path: op.http.segments().map(String::from).collect(),
+        params: params
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        query: query
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        body,
+    };
+    let reply = axe_service::Service::new(host)
+        .dispatch(op, &axe_service::Caller::unchecked(), &req)
+        .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+    Ok(reply.json())
+}
+
+fn actor_body(actor: &Actor, mut body: Value) -> Value {
+    if let Some(o) = body.as_object_mut() {
+        o.insert("actor".into(), json!(actor.name));
+        if let Some(s) = &actor.session {
+            o.insert("session".into(), json!(s));
+        }
+    }
+    body
+}
+
 /// Bounds a `getUpdates` outage: one log line, plus a `poll_recovered` bot
 /// event when it outlasted two long-poll windows (`min_secs`), long enough for
 /// the owner to notice. Updates sent meanwhile arrive now: the offset never
@@ -1236,6 +1274,7 @@ impl Gateway {
             web,
             bots: Default::default(),
             store: std::sync::OnceLock::new(),
+            service: std::sync::OnceLock::new(),
             logins: Mutex::new(HashMap::new()),
         }
     }
@@ -1310,12 +1349,21 @@ impl Gateway {
     }
 
     fn spawn(self: &Arc<Self>, b: &Arc<TgBot>, store: Arc<dyn Axe>) {
+        let svc = self
+            .service
+            .get()
+            .cloned()
+            .expect("gateway started with service");
         let (gw, b2, store2) = (Arc::clone(self), Arc::clone(b), Arc::clone(&store));
         spawn_named("tg-poll", move || gw.poll(&b2, store2.as_ref()));
-        let (b2, store2) = (Arc::clone(b), Arc::clone(&store));
-        spawn_named("tg-board", move || board_loop(&b2, store2.as_ref()));
+        let (b2, store2, svc2) = (Arc::clone(b), Arc::clone(&store), Arc::clone(&svc));
+        spawn_named("tg-board", move || {
+            board_loop(&b2, store2.as_ref(), svc2.as_ref())
+        });
         let (b, store) = (Arc::clone(b), Arc::clone(&store));
-        spawn_named("tg-typing", move || typing_loop(&b, store.as_ref()));
+        spawn_named("tg-typing", move || {
+            typing_loop(&b, store.as_ref(), svc.as_ref())
+        });
     }
 
     /// Stops channel `id` if it runs: its threads end at their next check,
@@ -1433,10 +1481,11 @@ impl Gateway {
 
     /// Starts the threads of every channel started so far, and of each one
     /// started from now on, plus the retro loop. Call once.
-    pub fn start(self: &Arc<Self>, store: Arc<dyn Axe>) {
+    pub fn start(self: &Arc<Self>, store: Arc<dyn Axe>, service: Arc<dyn axe_service::Host>) {
         if self.store.set(Arc::clone(&store)).is_err() {
             return;
         }
+        let _ = self.service.set(service);
         for b in self.running() {
             self.spawn(&b, Arc::clone(&store));
         }
@@ -1444,6 +1493,25 @@ impl Gateway {
         spawn_named("tg-retro", move || gw.retro_loop(retro.as_ref()));
         let (gw, store) = (Arc::clone(self), Arc::clone(&store));
         spawn_named("tg-notify", move || gw.notify_loop(store.as_ref()));
+    }
+
+    /// The service layer host (`axe_service::Host`).
+    fn service(&self) -> Result<&dyn axe_service::Host> {
+        self.service
+            .get()
+            .map(|s| s.as_ref())
+            .ok_or_else(|| anyhow::anyhow!("telegram gateway not started with service host"))
+    }
+
+    /// Dispatches a migrated operation through [`axe_service::Service::dispatch`].
+    fn dispatch(
+        &self,
+        op: &axe_service::Op,
+        params: &[(&str, &str)],
+        query: &[(&str, &str)],
+        body: Value,
+    ) -> Result<Value> {
+        service_dispatch(self.service()?, op, params, query, body)
     }
 
     /// The Telegram delivery subscriber of the owner's notifications
@@ -1537,10 +1605,20 @@ impl Gateway {
 
     fn retro_tick(&self, store: &dyn Axe, name: &str, tried: &mut Option<i64>) -> Result<()> {
         // The bot exists once it was created; until then, try again.
-        let Some(cfg) = store.get_bot(name).ok().map(|b| b.retro) else {
+        let Some(bot_val) = self
+            .dispatch(
+                &axe_service::ops::bot::SHOW,
+                &[("name", name)],
+                &[],
+                json!({}),
+            )
+            .ok()
+        else {
             return Ok(());
         };
-        let cfg = cfg.unwrap_or_default();
+        let cfg: ask::RetroConfig = serde_json::from_value(bot_val["retro"].clone())
+            .ok()
+            .unwrap_or_default();
         if !cfg.on {
             return Ok(());
         }
@@ -1834,7 +1912,12 @@ impl Gateway {
         if m.flags["attention"] != true {
             return Ok(false);
         }
-        match store.bot_change(actor, &b.name(), "resume") {
+        match self.dispatch(
+            &axe_service::ops::bot::RESUME,
+            &[("name", &b.name())],
+            &[],
+            actor_body(actor, json!({})),
+        ) {
             Ok(_) => {
                 self.toast(b, query, "Resumed");
                 let p = json!({"chat_id": m.chat_id, "message_id": m.message_id,
@@ -2232,13 +2315,29 @@ impl Gateway {
             }
             _ => return Ok(board_usage()),
         };
-        let v = if changed.is_none() {
-            store
-                .board_views(&name)?
+        let v: Option<board::View> = if changed.is_none() {
+            let views: Vec<board::View> = serde_json::from_value(self.dispatch(
+                &axe_service::ops::bot::BOARD_VIEWS,
+                &[("name", &name)],
+                &[],
+                json!({}),
+            )?)?;
+            views
                 .into_iter()
                 .find(|v| v.channel == "telegram" && v.chat_id == chat && v.thread_id == th)
         } else {
-            Some(store.board_view_set(actor, &name, "telegram", chat, th, &e)?)
+            let mut body = serde_json::to_value(&e)?;
+            if let Some(o) = body.as_object_mut() {
+                o.insert("thread".into(), json!(th));
+            }
+            let chat_s = chat.to_string();
+            let out = self.dispatch(
+                &axe_service::ops::bot::BOARD_VIEW_SET,
+                &[("name", &name), ("channel", "telegram"), ("chat", &chat_s)],
+                &[],
+                actor_body(actor, body),
+            )?;
+            Some(serde_json::from_value(out)?)
         };
         let tz = store.bot_timezone(&name)?;
         Ok(match v {
@@ -2669,7 +2768,19 @@ impl Gateway {
         tg_id: i64,
         data: Result<String>,
     ) -> Result<()> {
-        let outcome = data.and_then(|d| store.form_submit(&d));
+        let outcome = data.and_then(|d| {
+            let parsed = crate::sealed::Sealed::parse(&d)?;
+            let _ = self.dispatch(
+                &axe_service::ops::form::SUBMIT,
+                &[("id", &parsed.form)],
+                &[],
+                json!({"sealed": d}),
+            )?;
+            self.service()?
+                .forms()
+                .get(&parsed.form, now())
+                .ok_or_else(|| anyhow::anyhow!("form {} not found after submit", parsed.form))
+        });
         let (text, open) = match &outcome {
             Ok(f) => (
                 crate::form::outcome_text(f),
@@ -2989,13 +3100,25 @@ impl Gateway {
                 axe_core::warn!("telegram: bot {}: retro card: {e:#}", b.name());
             }
             store.set_flag(stored.id, "$.dismissed", json!(true))?;
-            retro_closed(store, &b.name(), &stored, every, rated.len(), false)?;
+            retro_closed(
+                self.service()?,
+                &b.name(),
+                &stored,
+                every,
+                rated.len(),
+                false,
+            )?;
             self.toast(b, query, "Dismissed; unrated asks stay unrated");
             return Ok(true);
         }
         let (toast, page) = match press {
             Some(ask::Press::Item(a, rating)) if ids.contains(&a) => {
-                match store.rate(actor, &a, rating) {
+                match self.dispatch(
+                    &axe_service::ops::ask::RATE,
+                    &[("id", &a)],
+                    &[],
+                    actor_body(actor, json!({"rating": rating})),
+                ) {
                     Ok(_) => (format!("Rated: {rating}"), Some(ask::page_of(&items, &a))),
                     // An ask gone since the card was sent (a card its bot
                     // settled): nothing to rate.
@@ -3005,7 +3128,17 @@ impl Gateway {
             Some(ask::Press::Page(p)) => (format!("Page {}", p + 1), Some(p)),
             // Accept the shown recommendations of the page's unrated asks.
             Some(ask::Press::Accept(p)) => {
-                let n = store.accept_recs(actor, ask::page_items(&items, p))?;
+                let ask_ids: Vec<String> = ask::page_items(&items, p)
+                    .iter()
+                    .map(|i| i.ask.clone())
+                    .collect();
+                let out = self.dispatch(
+                    &axe_service::ops::ask::ACCEPT,
+                    &[],
+                    &[],
+                    actor_body(actor, json!({"asks": ask_ids})),
+                )?;
+                let n = out["accepted"].as_u64().unwrap_or(0) as usize;
                 let toast = match n {
                     0 => "Nothing left to accept on this page".to_string(),
                     1 => "Accepted 1 rec".to_string(),
@@ -3021,7 +3154,14 @@ impl Gateway {
             let rated = store.ratings(&ids)?;
             // The last item rated closes the card: its bot reads the ratings.
             if !items.is_empty() && items.iter().all(|i| rated.contains_key(&i.ask)) {
-                retro_closed(store, &b.name(), &stored, every, rated.len(), false)?;
+                retro_closed(
+                    self.service()?,
+                    &b.name(),
+                    &stored,
+                    every,
+                    rated.len(),
+                    false,
+                )?;
             }
             let r = ask::render_retro(&items, more, &rated, page, Some(&b.name()), every);
             if let Err(e) = self.edit(
@@ -3068,18 +3208,31 @@ impl Gateway {
         let rated = store.ratings(&ids)?.len();
         let stored = store.message(name, id)?;
         let every = ask::card_every(&stored.flags["retro"]);
-        retro_closed(store, name, &stored, every, rated, rated < items.len())
+        retro_closed(
+            self.service()?,
+            name,
+            &stored,
+            every,
+            rated,
+            rated < items.len(),
+        )
     }
 
     /// Bot `name`'s retro card (`ask::bot_retro`): the asks it raised in its
     /// interval, at most `limit` of them (`None`: its retro size).
     pub fn retro_of(
         &self,
-        store: &dyn Axe,
+        _store: &dyn Axe,
         name: &str,
         limit: Option<usize>,
     ) -> Result<ask::Retro> {
-        store.bot_retro(name, limit)
+        let mut q = vec![("bot", name.to_string())];
+        if let Some(l) = limit {
+            q.push(("limit", l.to_string()));
+        }
+        let q_ref: Vec<(&str, &str)> = q.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let out = self.dispatch(&axe_service::ops::ask::RETRO, &[], &q_ref, json!({}))?;
+        Ok(serde_json::from_value(out)?)
     }
 
     /// Sends bot `name`'s retro card (`retro_of`): one message, paged in
@@ -3093,10 +3246,15 @@ impl Gateway {
         limit: Option<usize>,
     ) -> Result<Value> {
         self.bot(name)?;
-        let every = store
-            .get_bot(name)
+        let every = self
+            .dispatch(
+                &axe_service::ops::bot::SHOW,
+                &[("name", name)],
+                &[],
+                json!({}),
+            )
             .ok()
-            .and_then(|b| b.retro)
+            .and_then(|v| serde_json::from_value::<ask::RetroConfig>(v["retro"].clone()).ok())
             .unwrap_or_default()
             .period();
         let r = self.retro_of(store, name, limit)?;
@@ -3270,16 +3428,31 @@ impl Gateway {
                 // `/stop` is the hidden alias (typed by habit).
                 // This chat's run (its context); with none live there, every
                 // live run of the bot, as before contexts.
-                "cancel" | "stop" => match store.get_bot(&b.name()) {
-                    Ok(bot) if bot.live_run.is_none() => Ok("Nothing is running".to_string()),
-                    Ok(_) => store
-                        .bot_change_in(
-                            actor,
-                            &b.name(),
-                            "stop",
-                            Some(&axe_core::bot_context::telegram_key(chat)),
+                "cancel" | "stop" => match self.dispatch(
+                    &axe_service::ops::bot::SHOW,
+                    &[("name", &b.name())],
+                    &[],
+                    json!({}),
+                ) {
+                    Ok(bot) if bot["live_run"].is_null() => Ok("Nothing is running".to_string()),
+                    Ok(_) => self
+                        .dispatch(
+                            &axe_service::ops::bot::STOP,
+                            &[("name", &b.name())],
+                            &[],
+                            actor_body(
+                                actor,
+                                json!({"context": axe_core::bot_context::telegram_key(chat)}),
+                            ),
                         )
-                        .or_else(|_| store.bot_change(actor, &b.name(), "stop"))
+                        .or_else(|_| {
+                            self.dispatch(
+                                &axe_service::ops::bot::STOP,
+                                &[("name", &b.name())],
+                                &[],
+                                actor_body(actor, json!({})),
+                            )
+                        })
                         .map(|_| "Cancelled the current run; queued messages run next".to_string()),
                     Err(e) => Err(e),
                 },
@@ -3356,9 +3529,13 @@ impl Gateway {
         } else if chat != self.owner() {
             (WEB_GROUP.to_string(), WEB_GROUP.to_string())
         } else {
-            match store.login_link() {
-                Ok((url, exp)) => {
-                    let until = crate::sealed::format_time(exp);
+            match self.dispatch(&axe_service::ops::iam::WEB_LOGIN_LINK, &[], &[], json!({})) {
+                Ok(v) => {
+                    let url = v["url"]
+                        .as_str()
+                        .or_else(|| v["path"].as_str())
+                        .unwrap_or_default();
+                    let until = v["expires_at"].as_str().unwrap_or_default();
                     (
                         format!(
                             "Sign in to the axe web portal (works once, until {until}):\n{url}"
@@ -3775,7 +3952,7 @@ impl Gateway {
 /// run ends; runs without a chat wake (schedules, self-wakes) show nothing.
 /// The [`thinking_line`] shows in each private chat whose live run has not
 /// answered yet ([`thinking_pass`]).
-fn typing_loop(b: &TgBot, store: &dyn Axe) {
+fn typing_loop(b: &TgBot, store: &dyn Axe, service: &dyn axe_service::Host) {
     let mut last: HashMap<(i64, Option<i64>), Instant> = HashMap::new();
     let mut lines: HashMap<(i64, Option<i64>), Line> = HashMap::new();
     while !store.stopping() && !b.stopped() {
@@ -3795,7 +3972,7 @@ fn typing_loop(b: &TgBot, store: &dyn Axe) {
             }
         }
         let live = last.keys().copied().collect::<Vec<_>>();
-        let spinning = thinking_pass(b, store, &live, &mut lines);
+        let spinning = thinking_pass(b, store, service, &live, &mut lines);
         let tick = if spinning { 100 } else { 500 };
         std::thread::sleep(Duration::from_millis(tick));
     }
@@ -3933,6 +4110,7 @@ impl Line {
 fn thinking_pass(
     b: &TgBot,
     store: &dyn Axe,
+    service: &dyn axe_service::Host,
     live: &[(i64, Option<i64>)],
     lines: &mut HashMap<(i64, Option<i64>), Line>,
 ) -> bool {
@@ -3952,7 +4130,17 @@ fn thinking_pass(
     });
     let restarting = !waiting.is_empty() && store.node_restarting();
     let activity = if b.thinking_activity && !waiting.is_empty() && !live.is_empty() {
-        let runs = store.bot_runs(&b.name(), true, 1).unwrap_or_default();
+        let name = b.name();
+        let runs: Vec<bot::BotRun> = service_dispatch(
+            service,
+            &axe_service::ops::bot::RUNS,
+            &[],
+            &[("bot", &name), ("live", "1"), ("limit", "1")],
+            json!({}),
+        )
+        .ok()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
         runs.into_iter()
             .next()
             .and_then(|r| r.current_activity)
@@ -4082,7 +4270,7 @@ fn thinking_pass(
 /// not run activity or other bots' messages), paced by [`board_pause`], and
 /// at least every [`BOARD_RESYNC`]. A failed pass is logged (stderr and a
 /// `board_error` bot event) and retried with backoff.
-fn board_loop(b: &TgBot, store: &dyn Axe) {
+fn board_loop(b: &TgBot, store: &dyn Axe, service: &dyn axe_service::Host) {
     let mut backoff: Option<Duration> = None;
     while !store.stopping() && !b.stopped() {
         let seen = store.seq();
@@ -4091,7 +4279,7 @@ fn board_loop(b: &TgBot, store: &dyn Axe) {
             true => Ok(()),
             false => {
                 store.board_passed(&b.name());
-                board_pass(b, store)
+                board_pass(b, store, service)
             }
         };
         let took = started.elapsed();
@@ -4133,7 +4321,7 @@ fn board_loop(b: &TgBot, store: &dyn Axe) {
 /// keyboards of parked cards, then keeps one board pin per view
 /// ([`board_pins`]). Each step is recorded in
 /// message flags, so a retry or a restart repeats only what is left.
-fn board_pass(b: &TgBot, store: &dyn Axe) -> Result<()> {
+fn board_pass(b: &TgBot, store: &dyn Axe, service: &dyn axe_service::Host) -> Result<()> {
     if store.bot_id(&b.name()).is_err() {
         return Ok(());
     }
@@ -4144,7 +4332,7 @@ fn board_pass(b: &TgBot, store: &dyn Axe) -> Result<()> {
         task_cards(b, store)?;
     }
     parked_cards(b, store)?;
-    board_pins(b, store)?;
+    board_pins(b, store, service)?;
     Ok(())
 }
 
@@ -4217,7 +4405,7 @@ fn skip_refused(b: &TgBot, store: &dyn Axe, step: &str, msg: i64, e: ApiError) -
 /// the bot's next slot with the card still open. No ratings, no wake; a
 /// repeat (another press, a restart, the next slot) adds none.
 fn retro_closed(
-    store: &dyn Axe,
+    service: &dyn axe_service::Host,
     name: &str,
     card: &StoredMessage,
     every: i64,
@@ -4229,12 +4417,20 @@ fn retro_closed(
     }
     let t = now();
     let sent = bot::epoch_of(&card.at).unwrap_or(t);
-    store.add_wake(
+    let body = actor_body(
         &Actor::new("telegram"),
-        name,
-        t,
-        &ask::retro_wake(card.id, name, sent, every, rated, open),
-        Some(&ask::retro_wake_key(card.id)),
+        json!({
+            "now": true,
+            "note": ask::retro_wake(card.id, name, sent, every, rated, open),
+            "key": ask::retro_wake_key(card.id),
+        }),
+    );
+    service_dispatch(
+        service,
+        &axe_service::ops::bot::WAKE,
+        &[("name", name)],
+        &[],
+        body,
     )?;
     Ok(())
 }
@@ -4441,13 +4637,18 @@ fn board_body(text: &str) -> &str {
 
 /// One board pin per Telegram view with the pin on; a view with the pin
 /// off (or a chat no longer allowed) has none. See [`view_pin`].
-fn board_pins(b: &TgBot, store: &dyn Axe) -> Result<()> {
+fn board_pins(b: &TgBot, store: &dyn Axe, service: &dyn axe_service::Host) -> Result<()> {
     let name = b.name();
-    let views: Vec<board::View> = store
-        .board_views(&name)?
-        .into_iter()
-        .filter(|v| v.channel == "telegram")
-        .collect();
+    let views: Vec<board::View> = serde_json::from_value::<Vec<board::View>>(service_dispatch(
+        service,
+        &axe_service::ops::bot::BOARD_VIEWS,
+        &[("name", &name)],
+        &[],
+        json!({}),
+    )?)?
+    .into_iter()
+    .filter(|v| v.channel == "telegram")
+    .collect();
     let tz = store.bot_timezone(&name)?;
     let t = now();
     let pins = store.board_pins(&name)?;
@@ -4474,7 +4675,7 @@ fn board_pins(b: &TgBot, store: &dyn Axe) -> Result<()> {
             }
             continue;
         }
-        view_pin(b, store, v, cur, &tz, t)?;
+        view_pin(b, store, service, v, cur, &tz, t)?;
     }
     Ok(())
 }
@@ -4488,13 +4689,13 @@ fn board_pins(b: &TgBot, store: &dyn Axe) -> Result<()> {
 fn view_pin(
     b: &TgBot,
     store: &dyn Axe,
+    service: &dyn axe_service::Host,
     v: &board::View,
     cur: Option<&StoredMessage>,
     tz: &str,
     t: i64,
 ) -> Result<()> {
     let name = b.name();
-    let web = b.web.as_deref();
     let day = board::day_start(tz, t);
     let posted = cur.and_then(|m| bot::epoch_of(&m.at));
     // Done items stay until the next repost, or the day's end without one.
@@ -4502,7 +4703,14 @@ fn view_pin(
         (Some(_), Some(p)) => p.min(day),
         _ => day,
     };
-    let model = store.board(&name, Some(since), web)?;
+    let since_s = since.to_string();
+    let model: board::Board = serde_json::from_value(service_dispatch(
+        service,
+        &axe_service::ops::bot::BOARD,
+        &[("name", &name)],
+        &[("since", &since_s)],
+        json!({}),
+    )?)?;
     let text = tg_board::render(&model, t, tz);
     // No buttons: an edit with an empty keyboard clears those of a pin
     // sent before they were removed (its key changes).

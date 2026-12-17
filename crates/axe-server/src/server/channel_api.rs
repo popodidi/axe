@@ -58,8 +58,28 @@ fn view(st: &State, c: &Channel) -> Value {
     v
 }
 
-fn running(st: &State, id: i64) -> bool {
+pub(super) fn running(st: &State, id: i64) -> bool {
     st.telegram.as_ref().is_some_and(|g| g.is_running(id))
+}
+
+pub(super) fn connect_json(st: &State, name: &str, body: Value, actor: Actor) -> Result<Response> {
+    let b: Connect =
+        serde_json::from_value(body).map_err(|e| bad(format!("invalid JSON body: {e}")))?;
+    connect(st, name, b, actor)
+}
+
+pub(super) fn patch_json(st: &State, name: &str, body: Value, actor: Actor) -> Result<Response> {
+    let b: Patch =
+        serde_json::from_value(body).map_err(|e| bad(format!("invalid JSON body: {e}")))?;
+    patch(st, name, b, actor)
+}
+
+pub(super) fn pair_bot(st: &State, name: &str, actor: Actor) -> Result<Response> {
+    repair(st, name, actor)
+}
+
+pub(super) fn remove_bot(st: &State, name: &str, actor: Actor) -> Result<Response> {
+    remove(st, name, actor)
 }
 
 // ---------------------------------------------------------------------------
@@ -86,7 +106,10 @@ pub(super) fn startup(st: &Arc<State>) {
         start(st, &gw, c);
     }
     axe_core::info!("axe server: telegram gateway for bots {:?}", gw.names());
-    gw.start(Arc::clone(st) as Arc<dyn crate::core::Axe>);
+    gw.start(
+        Arc::clone(st) as Arc<dyn crate::core::Axe>,
+        Arc::clone(st) as Arc<dyn axe_service::Host>,
+    );
 }
 
 /// Starts channel `c` in the gateway; a token that cannot be unsealed
@@ -200,56 +223,10 @@ struct Patch {
     take_over: bool,
 }
 
-/// The channel and owner identity routes; `None` when the path is not one.
+/// The owner identity routes (bot channel routes live in `axe_service`);
+/// `None` when the path is not one.
 pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
     let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "channels"]) => {
-            let list = channels::list(&st.conn())?;
-            let out: Vec<Value> = list.iter().map(|c| view(st, c)).collect();
-            ok(200, &json!({"channels": out}))
-        }
-        ("GET", ["api", "bots", name, "channels"]) => {
-            crate::bot::get(&st.conn(), name).map_err(|e| HttpError(404, format!("{e:#}")))?;
-            let list = channels::list(&st.conn())?;
-            let out: Vec<Value> = list
-                .iter()
-                .filter(|c| c.bot == *name)
-                .map(|c| view(st, c))
-                .collect();
-            ok(200, &json!({"channels": out}))
-        }
-        ("GET", ["api", "bots", name, "channels", kind, "events"]) => {
-            channels::check_kind(kind).map_err(|e| bad(format!("{e:#}")))?;
-            let c = channel_of(st, name, kind)?;
-            let limit = req
-                .query("limit")
-                .and_then(|l| l.parse().ok())
-                .unwrap_or(50);
-            ok(
-                200,
-                &json!({"events": channels::events(&st.conn(), c.id, limit)?}),
-            )
-        }
-        ("PUT", ["api", "bots", name, "channels", kind]) => {
-            channels::check_kind(kind).map_err(|e| bad(format!("{e:#}")))?;
-            let actor = writer(st, req, req.json()?);
-            connect(st, name, req.json()?, actor)
-        }
-        ("PATCH", ["api", "bots", name, "channels", kind]) => {
-            channels::check_kind(kind).map_err(|e| bad(format!("{e:#}")))?;
-            let actor = writer(st, req, req.json()?);
-            patch(st, name, req.json()?, actor)
-        }
-        ("POST", ["api", "bots", name, "channels", kind, "pair"]) => {
-            channels::check_kind(kind).map_err(|e| bad(format!("{e:#}")))?;
-            let actor = writer(st, req, req.json()?);
-            repair(st, name, actor)
-        }
-        ("DELETE", ["api", "bots", name, "channels", kind]) => {
-            channels::check_kind(kind).map_err(|e| bad(format!("{e:#}")))?;
-            let actor = writer(st, req, req.json()?);
-            remove(st, name, actor)
-        }
         ("GET", ["api", "owner", "identities"]) => ok(
             200,
             &json!({"identities": channels::identities(&st.conn())?}),

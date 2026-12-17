@@ -34,7 +34,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe subscription list --principal bot:NAME` (and `set`, `rm`) | The same subscriptions through the principal-keyed API the owner's notifications use ([Subscriptions and notifications](../concepts/notifications.md)) |
 | `axe bot show NAME` / `axe bot log NAME` / `axe bot show NAME --notes` | State, history, notebook |
 | `axe bot board show` | What the owner should see (`--bot NAME`) |
-| `axe bot set NAME --notes-file F --notes-rev N --why …` | Replace its notebook (12 KiB cap; over it is refused; `--notes-file -` reads stdin); with `--notes-rev`, refused when another run wrote it since revision N (`axe bot show` prints the revision) |
+| `axe bot set NAME --notes-file F --notes-rev N --why …` | Replace its notebook via unified `bot.set` (`PATCH /api/bots/{name}`; 12 KiB cap; over it is refused; `--notes-file -` reads stdin; legacy `PUT /api/bots/{name}/notes` kept as an alias); with `--notes-rev`, refused when another run wrote it since revision N (`axe bot show` prints the revision) |
 | `axe bot notes append --bot NAME --text T` | Add lines to the end of its notebook without a revision (`--file F`) |
 | `axe bot notes archive --bot NAME --file F` | Append done history to its notes archive, the store doc `bots/NAME/notes-archive.md` |
 | `axe bot set NAME …` | Change identity, conduct, repos, labels (`--label`, `--unlabel`), runtime or session rotation (with `--why`). Runtime, backup runtime, repos, labels and node are the owner's: a bot or task run gets 403 for them, on itself too ([Security config](../reference/api.md#security-config)) |

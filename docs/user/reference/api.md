@@ -419,12 +419,19 @@ of every chat the caller sees, protocol 2
 
 The nouns below are served by the service layer (`crates/axe-service`): one
 registry of operations (`OPS` in `crates/axe-service/src/lib.rs`), each with
-its kind, HTTP route, CLI command, permission and class. The server mounts
-every route of every operation and hands the call to `Service::dispatch`
-(`crates/axe-service/src/host.rs`), which checks the permission (on `*`),
-then the class (the [owned-work](#owned-work) gate for `Work`; for
-`Security` the permission is the gate, held by no bot role), then runs the
-operation; the CLI builds its requests from the same operations. A kind fixes
+its kind, HTTP route, CLI command, permission, resource scope and class. The
+server mounts every route of every operation and hands the call to
+`Service::dispatch` (`crates/axe-service/src/host.rs`), which runs any
+pre-check (cross-bot wake refusal for `bot.wake`), checks the permission (on
+`*`, `bot:<name>` or `wake:<id>`), checks the class (the
+[owned-work](#owned-work) gate for `Work`; for `Security` either the
+permission is held by no bot role or an explicit `security_check` guards
+bot/task-run callers), then runs the operation; the CLI and `axe-telegram`
+dispatch migrated operations through the same layer. Binary and streaming
+adapters (`POST /api/blobs`, `GET /api/blobs/{sha}`,
+`POST /api/bots/{name}/tg/send-file`, `GET /api/bots/{name}/wakes/{id}/voice`,
+`/api/stream`, `/api/chat/ws`) and unauthenticated pairing redemption
+(`POST /api/tokens/pairing/redeem`) stay explicit HTTP adapters. A kind fixes
 the canonical method: `Read` is `GET`, `Write` is `POST`, `PATCH` or `PUT`,
 `Destructive` is `DELETE`. A legacy route is an older alias kept for older
 clients and served the same way. Errors from these routes add a `code`
@@ -524,6 +531,110 @@ CLI and the registry against each other.
 | `tunnel.add` | Write | `POST /api/tunnels` | | `axe tunnel add` | `tunnel.rw` | Work |
 | `tunnel.extend` | Write | `POST /api/tunnels/{id}/extend` | | `axe tunnel extend` | `tunnel.rw` | Work |
 | `tunnel.rm` | Destructive | `DELETE /api/tunnels/{id}` | | `axe tunnel rm` | `tunnel.rw` | Work |
+| `chat.list` | Read | `GET /api/chats` | | `axe chat list` | `chat.member` | |
+| `chat.new` | Write | `POST /api/chats` | | `axe chat new` | `chat.member` | Collaboration |
+| `chat.pair` | Write | `POST /api/chats/pair` | | | `chat.member` | Collaboration |
+| `chat.show` | Read | `GET /api/chats/{id}` | | `axe chat show` | `chat.member` | |
+| `chat.set` | Write | `PATCH /api/chats/{id}` | | `axe chat set` | `chat.member` | Collaboration |
+| `chat.log` | Read | `GET /api/chats/{id}/messages` | | `axe chat log` | `chat.member` | |
+| `chat.message` | Read | `GET /api/chats/{id}/messages/{msg}` | | | `chat.member` | |
+| `chat.send` | Write | `POST /api/chats/{id}/messages` | | `axe chat send` | `chat.member` | Collaboration |
+| `chat.thread` | Write | `POST /api/chats/{id}/messages/{msg}/thread` | | | `chat.member` | Collaboration |
+| `chat.press` | Write | `POST /api/chats/{id}/messages/{msg}/press` | | | `chat.member` | Collaboration |
+| `chat.edit` | Write | `PATCH /api/chats/{id}/messages/{msg}` | | `axe chat edit` | `chat.member` | Collaboration |
+| `chat.read` | Write | `POST /api/chats/{id}/read` | | | `chat.member` | Collaboration |
+| `chat.members` | Read | `GET /api/chats/{id}/members` | | `axe chat members` | `chat.member` | |
+| `chat.member_add` | Write | `POST /api/chats/{id}/members` | | | `chat.member` | Collaboration |
+| `chat.member_rm` | Destructive | `DELETE /api/chats/{id}/members/{member}` | | | `chat.member` | Collaboration |
+| `admission.show` | Read | `GET /api/admission` | | `axe admission show` | `stats.read` | |
+| `admission.hold` | Write | `POST /api/admission/hold` | | `axe admission hold` | `admission.manage` | Security |
+| `admission.release` | Destructive | `DELETE /api/admission/hold` | | `axe admission release` | `admission.manage` | Security |
+| `admission.lapsed` | Write | `POST /api/admission/lapsed` | | | `dispatcher.report` | Security |
+| `ask.list` | Read | `GET /api/asks` | | `axe ask list` | `ask.rw` | |
+| `ask.stats` | Read | `GET /api/asks/stats` | | `axe ask stats` | `ask.rw` | |
+| `ask.retro` | Read | `GET /api/asks/retro` | | `axe ask retro` | `ask.rw` | |
+| `ask.show` | Read | `GET /api/asks/{id}` | | | `ask.rw` | |
+| `ask.rate` | Write | `POST /api/asks/{id}/rate` | | `axe ask rate` | `ask.rw` | Collaboration |
+| `ask.rec` | Write | `POST /api/asks/{id}/rec` | | `axe ask rec` | `ask.rw` | Collaboration |
+| `ask.recs` | Write | `POST /api/asks/recs` | | | `ask.rw` | Collaboration |
+| `ask.accept` | Write | `POST /api/asks/accept` | | `axe ask accept` | `ask.rw` | Collaboration |
+| `form.list` | Read | `GET /api/forms` | | `axe form list` | `form.rw` | |
+| `form.show` | Read | `GET /api/forms/{id}` | | `axe form show` | `form.rw` | |
+| `form.ask` | Write | `POST /api/forms` | | `axe form ask` | `form.rw` | Security |
+| `form.submit` | Write | `POST /api/forms/{id}/submit` | | `axe form submit` | `form.rw` | Collaboration |
+| `iam.list` | Read | `GET /api/iam/bindings` | | `axe iam list` | `iam.admin` | |
+| `iam.grant` | Write | `POST /api/iam/bindings` | | `axe iam grant` | `iam.admin` | Security |
+| `iam.revoke` | Destructive | `DELETE /api/iam/bindings` | | `axe iam revoke` | `iam.admin` | Security |
+| `iam.audit_wakes` | Read | `GET /api/iam/audit-wakes` | | | `iam.admin` | |
+| `token.list` | Read | `GET /api/tokens` | | `axe token list` | `iam.admin` | |
+| `token.create` | Write | `POST /api/tokens` | | `axe token create` | `iam.admin` | Security |
+| `token.pair` | Write | `POST /api/tokens/pairing` | | `axe token pair` | `iam.admin` | Security |
+| `token.revoke` | Destructive | `DELETE /api/tokens/{id}` | | `axe token revoke` | `iam.admin` | Security |
+| `web.login-link` | Write | `POST /api/login-links` | | `axe web login-link` | `login_link.create` | Security |
+| `bot.access` | Read | `GET /api/bots/{name}/access` | | `axe bot access` | `bot.read` | |
+| `bot.access_allow` | Write | `POST /api/bots/{name}/access` | | | `iam.admin` | Security |
+| `bot.access_deny` | Destructive | `DELETE /api/bots/{name}/access` | | | `iam.admin` | Security |
+| `bot.list` | Read | `GET /api/bots` | | `axe bot list` | `bot.read` | |
+| `bot.add` | Write | `POST /api/bots` | | `axe bot add` | `iam.admin` | Security |
+| `bot.show` | Read | `GET /api/bots/{name}` | | `axe bot show` | `bot.read` | |
+| `bot.set` | Write | `PATCH /api/bots/{name}` | `PUT /api/bots/{name}/notes` | `axe bot set` | `bot.self` | Work |
+| `bot.notes_append` | Write | `POST /api/bots/{name}/notes/append` | | | `bot.self` | Work |
+| `bot.notes_archive` | Write | `POST /api/bots/{name}/notes/archive` | | | `bot.self` | Work |
+| `bot.contexts` | Read | `GET /api/bots/{name}/contexts` | | `axe bot contexts` | `bot.read` | |
+| `bot.log` | Read | `GET /api/bots/{name}/events` | | `axe bot log` | `bot.read` | |
+| `bot.activity` | Read | `GET /api/bots/{name}/activity` | | | `bot.read` | |
+| `bot.rename` | Write | `POST /api/bots/{name}/rename` | | `axe bot rename` | `bot.self` | Work |
+| `bot.archive` | Write | `POST /api/bots/{name}/archive` | | `axe bot archive` | `bot.self` | Work |
+| `bot.unarchive` | Write | `POST /api/bots/{name}/unarchive` | | `axe bot unarchive` | `bot.self` | Work |
+| `bot.pause` | Write | `POST /api/bots/{name}/pause` | | `axe bot pause` | `bot.self` | Work |
+| `bot.resume` | Write | `POST /api/bots/{name}/resume` | | `axe bot resume` | `bot.self` | Work |
+| `bot.stop` | Write | `POST /api/bots/{name}/stop` | | `axe bot stop` | `bot.self` | Work |
+| `bot.reset` | Write | `POST /api/bots/{name}/reset` | | `axe bot reset` | `bot.self` | Work |
+| `bot.inbox` | Write | `POST /api/bots/{name}/inbox` | | `axe bot inbox` | `bot.self` | Work |
+| `bot.wakes` | Read | `GET /api/bots/{name}/wakes` | | | `bot.read` | |
+| `bot.wake` | Write | `POST /api/bots/{name}/wakes` | | `axe bot wake` | `bot.reach` | Collaboration |
+| `bot.wake_set` | Write | `PATCH /api/bot-wakes/{id}` | | | `bot.self` | Work |
+| `bot.wake_rm` | Destructive | `DELETE /api/bot-wakes/{id}` | | | `bot.self` | Work |
+| `bot.runs` | Read | `GET /api/bot-runs` | | | `bot.read` | |
+| `bot.run_show` | Read | `GET /api/bot-runs/{id}` | | | `bot.read` | |
+| `bot.run_log` | Read | `GET /api/bot-runs/{id}/log` | | | `bot.read` | |
+| `bot.run_meta` | Read | `GET /api/bot-runs/{id}/meta` | | | `bot.read` | |
+| `bot.schedules` | Read | `GET /api/bots/{name}/schedules` | | | `bot.read` | |
+| `bot.schedule_add` | Write | `POST /api/bots/{name}/schedules` | | | `bot.self` | Work |
+| `bot.schedule_set` | Write | `PATCH /api/bots/{name}/schedules/{sched}` | | | `bot.self` | Work |
+| `bot.schedule_pause` | Write | `POST /api/bots/{name}/schedules/{sched}/pause` | | | `bot.self` | Work |
+| `bot.schedule_resume` | Write | `POST /api/bots/{name}/schedules/{sched}/resume` | | | `bot.self` | Work |
+| `bot.schedule_rm` | Destructive | `DELETE /api/bots/{name}/schedules/{sched}` | `POST /api/bots/{name}/schedules/{sched}/remove` | | `bot.self` | Work |
+| `bot.subscriptions` | Read | `GET /api/bots/{name}/subscriptions` | | | `bot.read` | |
+| `bot.subscribe` | Write | `POST /api/bots/{name}/subscriptions` | | `axe bot subscribe` | `bot.self` | Work |
+| `bot.unsubscribe` | Destructive | `DELETE /api/bots/{name}/subscriptions` | `POST /api/bots/{name}/subscriptions/remove` | `axe bot unsubscribe` | `bot.self` | Work |
+| `bot.board` | Read | `GET /api/bots/{name}/board` | | | `bot.read` | |
+| `bot.board_items` | Read | `GET /api/bots/{name}/board/items` | | | `bot.read` | |
+| `bot.board_add` | Write | `POST /api/bots/{name}/board/items` | | | `bot.self` | Work |
+| `bot.board_set` | Write | `PATCH /api/bots/{name}/board/items/{id}` | | | `bot.self` | Work |
+| `bot.board_done` | Write | `POST /api/bots/{name}/board/items/{id}/done` | | | `bot.self` | Work |
+| `bot.board_reopen` | Write | `POST /api/bots/{name}/board/items/{id}/reopen` | | | `bot.self` | Work |
+| `bot.board_drop` | Destructive | `DELETE /api/bots/{name}/board/items/{id}` | `POST /api/bots/{name}/board/items/{id}/drop` | | `bot.self` | Work |
+| `bot.board_park` | Write | `POST /api/bots/{name}/board/park` | | | `bot.self` | Work |
+| `bot.board_views` | Read | `GET /api/bots/{name}/board/views` | | | `bot.read` | |
+| `bot.board_view_set` | Write | `PUT /api/bots/{name}/board/views/{channel}/{chat}` | | | `bot.self` | Work |
+| `bot.channels` | Read | `GET /api/channels` | | | `bot.read` | |
+| `bot.channel_list` | Read | `GET /api/bots/{name}/channels` | | | `bot.read` | |
+| `bot.channel_events` | Read | `GET /api/bots/{name}/channels/{kind}/events` | | | `bot.read` | |
+| `bot.channel_connect` | Write | `PUT /api/bots/{name}/channels/{kind}` | | | `bot.self` | Security |
+| `bot.channel_set` | Write | `PATCH /api/bots/{name}/channels/{kind}` | | | `bot.self` | Security |
+| `bot.channel_pair` | Write | `POST /api/bots/{name}/channels/{kind}/pair` | | | `bot.self` | Security |
+| `bot.channel_rm` | Destructive | `DELETE /api/bots/{name}/channels/{kind}` | | | `bot.self` | Security |
+| `bot.tg_history` | Read | `GET /api/bots/{name}/tg/history` | | | `bot.self` | |
+| `bot.tg_send` | Write | `POST /api/bots/{name}/tg/send` | | | `bot.self` | Work |
+| `bot.tg_send_sealed` | Write | `POST /api/bots/{name}/tg/send-sealed` | | | `bot.self` | Work |
+| `bot.tg_edit` | Write | `POST /api/bots/{name}/tg/edit` | | | `bot.self` | Work |
+| `bot.tg_retro` | Write | `POST /api/bots/{name}/tg/retro` | | | `bot.self` | Work |
+| `bot.tg_pin` | Write | `POST /api/bots/{name}/tg/pin` | | | `bot.self` | Work |
+| `bot.tg_unpin` | Write | `POST /api/bots/{name}/tg/unpin` | | | `bot.self` | Work |
+| `bot.tg_react` | Write | `POST /api/bots/{name}/tg/react` | | | `bot.self` | Work |
+| `bot.tg_delete` | Write | `POST /api/bots/{name}/tg/delete` | | | `bot.self` | Work |
+| `bot.tg_typing` | Write | `POST /api/bots/{name}/tg/typing` | | | `bot.self` | Work |
 
 `rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
 `?before=<event id>` (100 per page, newest first); `rule.explain` takes

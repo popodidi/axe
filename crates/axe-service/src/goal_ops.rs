@@ -30,8 +30,10 @@ const fn read(
         legacy: &[],
         cli: Some(cli),
         perm: PERM,
+        resource_of: None,
         class: None,
         work_of: None,
+        security_check: None,
         handler,
     }
 }
@@ -55,8 +57,10 @@ const fn action(
         legacy: &[],
         cli: Some(cli),
         perm: PERM,
+        resource_of: None,
         class: Some(Class::Work),
         work_of: Some(goal_work),
+        security_check: None,
         handler,
     }
 }
@@ -96,8 +100,10 @@ pub static ADD: Op = Op {
     legacy: &[],
     cli: Some(["goal", "add"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(|_| Work::NewGoal),
+    security_check: None,
     handler: add,
 };
 
@@ -112,8 +118,10 @@ pub static SET: Op = Op {
     legacy: &[],
     cli: Some(["goal", "set"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(goal_work),
+    security_check: None,
     handler: set,
 };
 
@@ -163,8 +171,10 @@ pub static RM: Op = Op {
     }],
     cli: Some(["goal", "rm"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(goal_work),
+    security_check: None,
     handler: |c| state(c, "drop"),
 };
 
@@ -203,8 +213,10 @@ pub static RECORD: Op = Op {
     legacy: &[],
     cli: Some(["goal", "record"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(goal_work),
+    security_check: None,
     handler: record,
 };
 

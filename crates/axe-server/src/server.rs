@@ -21,7 +21,7 @@ use crate::blob;
 use crate::bot;
 use crate::channel;
 use crate::config::Config;
-use crate::db::{self, Actor, Changes, Claim, RunFilter};
+use crate::db::{self, Actor, Claim, RunFilter};
 use crate::doc;
 use crate::form;
 use crate::goal;
@@ -33,7 +33,6 @@ use crate::node_metrics;
 use crate::remote;
 use crate::routine;
 use crate::schedule;
-use crate::subscription;
 use crate::telegram;
 use crate::telegram::Gateway;
 use crate::topic::{Notifier, Topic, Topics};
@@ -1048,6 +1047,347 @@ impl axe_service::Host for State {
     ) -> Result<serde_json::Value, axe_service::ServiceError> {
         self.rc.request(client, req, timeout)
     }
+
+    fn admission_view(&self) -> serde_json::Value {
+        self.admission()
+    }
+
+    fn admission_job(
+        &self,
+        job: serde_json::Value,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        node_admission_job(self, job).map_err(service_error)
+    }
+
+    fn accept_recs(
+        &self,
+        actor: &Actor,
+        items: &[crate::ask::RetroItem],
+    ) -> Result<usize, axe_service::ServiceError> {
+        crate::core::Axe::accept_recs(self, actor, items)
+            .map_err(|e| axe_service::ServiceError::bad_request(format!("{e:#}")))
+    }
+
+    fn forms(&self) -> &form::Forms {
+        &self.forms
+    }
+
+    fn form_page(&self) -> &str {
+        &self.form_page
+    }
+
+    fn form_sender_ok(&self, bot: &str) -> Result<(), axe_service::ServiceError> {
+        form_sender(self, bot).map_err(|e| axe_service::ServiceError::bad_request(format!("{e:#}")))
+    }
+
+    fn form_sign(
+        &self,
+        req: &crate::sealed::Request,
+        now: i64,
+    ) -> Result<form::Form, axe_service::ServiceError> {
+        sign_form(self, req, now).map_err(service_error)
+    }
+
+    fn form_prompt(&self, form: &form::Form, bot: &str) -> serde_json::Value {
+        form_prompt(self, form, bot)
+    }
+
+    fn form_post(
+        &self,
+        form: &form::Form,
+        chat: i64,
+        who: &str,
+        chain: crate::messaging::Chain,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        form_post(self, form, chat, who, chain).map_err(service_error)
+    }
+
+    fn form_event(&self, form: &form::Form, body: &str) {
+        form_event(self, form, body);
+    }
+
+    fn form_submit(&self, sealed: &str) -> Result<form::Form, axe_service::ServiceError> {
+        crate::core::Axe::form_submit(self, sealed)
+            .map_err(|e| axe_service::ServiceError::new(409, format!("{e:#}")))
+    }
+
+    fn portal_url(&self) -> Option<String> {
+        self.links().portal()
+    }
+
+    fn page_url(&self, path: &str) -> Option<String> {
+        self.links().page(path)
+    }
+
+    fn login_link(
+        &self,
+        ttl: i64,
+        next: Option<&str>,
+        role: Option<&str>,
+        by: &iam::By,
+    ) -> Result<(String, i64), axe_service::ServiceError> {
+        login_path(self, ttl, next, role, by).map_err(service_error)
+    }
+
+    fn owner_alert(&self, bot: &str, text: &str) -> serde_json::Value {
+        owner_alert(self, bot, text)
+    }
+
+    fn on_cross_bot_denial(
+        &self,
+        principal: &str,
+        bot: &str,
+        perm: &str,
+        policy: Option<&str>,
+        method: &str,
+        path: &[String],
+    ) {
+        access::cross_bot_denial(self, principal, bot, Some(perm), policy, method, path);
+    }
+
+    fn chat_sink(&self) -> Box<dyn crate::messaging::EventSink + '_> {
+        Box::new(self.chat_sink())
+    }
+
+    fn bot_runtime_ok(&self, node: &str, agent: &str) -> Result<(), axe_service::ServiceError> {
+        bot_runtime_ok(self, node, agent).map_err(service_error)
+    }
+
+    fn bot_wake_hold(&self, bot: &bot::Bot) -> serde_json::Value {
+        wake_hold(self, bot)
+    }
+
+    fn bot_edit(
+        &self,
+        actor: &Actor,
+        name: &str,
+        edit: &bot::Edit,
+        why: &str,
+    ) -> Result<bot::Bot, axe_service::ServiceError> {
+        crate::core::Axe::bot_edit(self, actor, name, edit, why).map_err(service_error)
+    }
+
+    fn bot_change_in(
+        &self,
+        actor: &Actor,
+        name: &str,
+        action: &str,
+        context: Option<&str>,
+    ) -> Result<bot::Bot, axe_service::ServiceError> {
+        crate::core::Axe::bot_change_in(self, actor, name, action, context).map_err(service_error)
+    }
+
+    fn bot_archive_notes(
+        &self,
+        bot: &bot::Bot,
+        actor: &str,
+        text: &str,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        archive_notes(self, bot, actor, text).map_err(service_error)
+    }
+
+    fn bot_renamed(&self, actor: &Actor, bot: bot::Bot, moved: bot::Renamed) -> serde_json::Value {
+        bot_renamed(self, actor, bot, moved)
+    }
+
+    fn bot_archived(&self, bot: &str) {
+        channel_api::bot_archived(self, bot);
+    }
+
+    fn bot_run_log(
+        &self,
+        run_id: i64,
+        query: &[(String, String)],
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let q = |k: &str| {
+            query
+                .iter()
+                .find(|(key, _)| key == k)
+                .map(|(_, v)| v.as_str())
+        };
+        let after = q("after")
+            .map(|v| {
+                v.parse::<u64>().map_err(|_| {
+                    axe_service::ServiceError::bad_request(format!("invalid after {v:?}"))
+                })
+            })
+            .transpose()?;
+        let before = q("before")
+            .map(|v| {
+                v.parse::<u64>().map_err(|_| {
+                    axe_service::ServiceError::bad_request(format!("invalid before {v:?}"))
+                })
+            })
+            .transpose()?;
+        let run = bot::get_run(&self.conn(), run_id).map_err(service_error)?;
+        let owner = Some(run.dispatcher.clone());
+        let mut relay_q = json!({"kind":"bot_log","run":run.id});
+        relay_q["after"] = json!(after);
+        relay_q["before"] = json!(before);
+        relay_q["generation"] = json!(q("generation"));
+        let mut response = relay(self, owner, relay_q);
+        response["run"] = serde_json::to_value(run).map_err(|e| service_error(e.into()))?;
+        Ok(response)
+    }
+
+    fn bot_run_meta(&self, run_id: i64) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let mut meta = crate::run_meta::bot_run(&self.conn(), run_id).map_err(service_error)?;
+        let owner = meta["run"]["dispatcher"].as_str().map(String::from);
+        meta["files"] = relay(
+            self,
+            owner,
+            json!({"kind":"bot_log_meta","run":meta["run"]["id"]}),
+        );
+        Ok(meta)
+    }
+
+    fn bot_board(
+        &self,
+        name: &str,
+        since: Option<i64>,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let b = crate::core::Axe::board(self, name, since, self.links().portal().as_deref())
+            .map_err(service_error)?;
+        serde_json::to_value(b).map_err(|e| service_error(e.into()))
+    }
+
+    fn bot_board_items(&self, name: &str) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let items = crate::core::Axe::board_items(self, name).map_err(service_error)?;
+        serde_json::to_value(items).map_err(|e| service_error(e.into()))
+    }
+
+    fn bot_board_add(
+        &self,
+        actor: &Actor,
+        name: &str,
+        item: &crate::board::NewItem,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let out = crate::core::Axe::board_add(self, actor, name, item).map_err(service_error)?;
+        serde_json::to_value(out).map_err(|e| service_error(e.into()))
+    }
+
+    fn bot_board_edit(
+        &self,
+        actor: &Actor,
+        name: &str,
+        id: i64,
+        edit: &crate::board::ItemEdit,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let out =
+            crate::core::Axe::board_edit(self, actor, name, id, edit).map_err(service_error)?;
+        serde_json::to_value(out).map_err(|e| service_error(e.into()))
+    }
+
+    fn bot_board_state(
+        &self,
+        actor: &Actor,
+        name: &str,
+        id: i64,
+        state: &str,
+        why: &str,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let out = crate::core::Axe::board_state(self, actor, name, id, state, why)
+            .map_err(service_error)?;
+        serde_json::to_value(out).map_err(|e| service_error(e.into()))
+    }
+
+    fn bot_board_park(
+        &self,
+        actor: &Actor,
+        name: &str,
+        park: &crate::board::Park,
+        wake: bool,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let out =
+            crate::core::Axe::board_park(self, actor, name, park, wake).map_err(service_error)?;
+        serde_json::to_value(out).map_err(|e| service_error(e.into()))
+    }
+
+    fn bot_board_views(&self, name: &str) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let out = crate::core::Axe::board_views(self, name).map_err(service_error)?;
+        serde_json::to_value(out).map_err(|e| service_error(e.into()))
+    }
+
+    fn bot_board_view_set(
+        &self,
+        actor: &Actor,
+        name: &str,
+        channel: &str,
+        chat: i64,
+        thread: i64,
+        edit: &crate::board::ViewEdit,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let out = crate::core::Axe::board_view_set(self, actor, name, channel, chat, thread, edit)
+            .map_err(service_error)?;
+        serde_json::to_value(out).map_err(|e| service_error(e.into()))
+    }
+
+    fn bot_channel_running(&self, id: i64) -> bool {
+        channel_api::running(self, id)
+    }
+
+    fn bot_channel_connect(
+        &self,
+        name: &str,
+        _kind: &str,
+        body: serde_json::Value,
+        actor: Actor,
+    ) -> Result<axe_service::Reply, axe_service::ServiceError> {
+        let r = channel_api::connect_json(self, name, body, actor).map_err(service_error)?;
+        Ok(axe_service::Reply {
+            status: r.status,
+            body: axe_service::Body::Encoded(r.body),
+        })
+    }
+
+    fn bot_channel_set(
+        &self,
+        name: &str,
+        _kind: &str,
+        body: serde_json::Value,
+        actor: Actor,
+    ) -> Result<axe_service::Reply, axe_service::ServiceError> {
+        let r = channel_api::patch_json(self, name, body, actor).map_err(service_error)?;
+        Ok(axe_service::Reply {
+            status: r.status,
+            body: axe_service::Body::Encoded(r.body),
+        })
+    }
+
+    fn bot_channel_pair(
+        &self,
+        name: &str,
+        _kind: &str,
+        actor: Actor,
+    ) -> Result<axe_service::Reply, axe_service::ServiceError> {
+        let r = channel_api::pair_bot(self, name, actor).map_err(service_error)?;
+        Ok(axe_service::Reply {
+            status: r.status,
+            body: axe_service::Body::Encoded(r.body),
+        })
+    }
+
+    fn bot_channel_rm(
+        &self,
+        name: &str,
+        _kind: &str,
+        actor: Actor,
+    ) -> Result<axe_service::Reply, axe_service::ServiceError> {
+        let r = channel_api::remove_bot(self, name, actor).map_err(service_error)?;
+        Ok(axe_service::Reply {
+            status: r.status,
+            body: axe_service::Body::Encoded(r.body),
+        })
+    }
+
+    fn bot_tg_action(
+        &self,
+        name: &str,
+        action: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        tg_json_action(self, name, action, body).map_err(service_error)
+    }
 }
 
 /// A server error as the service layer carries it: its status as
@@ -1440,23 +1780,6 @@ impl Request {
         serde_json::from_slice(body)
             .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")).into())
     }
-
-    /// [`json`](Self::json) for a body a client before v35 may send: its
-    /// `project` (in the object at key `at`, else at the top) joins its
-    /// labels ([`db::fold_project`]).
-    fn json_folded<T: DeserializeOwned>(&self, at: Option<&str>) -> Result<T> {
-        let mut v: serde_json::Value = self.json()?;
-        match at {
-            Some(k) => {
-                if let Some(inner) = v.get_mut(k) {
-                    db::fold_project(inner);
-                }
-            }
-            None => db::fold_project(&mut v),
-        }
-        serde_json::from_value(v)
-            .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")).into())
-    }
 }
 
 struct Response {
@@ -1713,7 +2036,7 @@ fn store_read(req: &Request) -> bool {
 /// revoked from Settings (task 3275). Nothing else a session sends writes.
 fn portal_write(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
-    if let ("PATCH", ["api", "bots", _]) = (req.method.as_str(), p.as_slice()) {
+    if req.method == "PATCH" && matches!(p.as_slice(), ["api", "bots", _]) {
         return runtime_only_edit(&req.body) || move_only_edit(&req.body);
     }
     // The Nodes view's one per-node setting, the speech-to-text model (store
@@ -1762,8 +2085,7 @@ fn portal_write(req: &Request) -> bool {
                     "reply" | "resolve" | "reopen" | "rm"
                 ]
                 | ["api", "bots", _, "wakes"]
-        ) | ("PATCH", ["api", "bots", _, "channels", _])
-            | ("PUT", ["api", "bots", _, "channels", _])
+        ) | ("PATCH" | "PUT", ["api", "bots", _, "channels", _])
             | (
                 "DELETE",
                 ["api", "runtimes", _]
@@ -2648,13 +2970,6 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     }
     let read = req.method == "GET";
     let gated = gate(st, req);
-    // A wake naming another bot is refused with the chat hint, before (and instead of) any permission denial.
-    if !matches!(gated, access::Gate::Unauthorized) {
-        if let Some(r) = access::wake_gate(st, req) {
-            observe(r.status);
-            return Ok(write_response(w, &r, None)?);
-        }
-    }
     match gated {
         access::Gate::Ok => {}
         access::Gate::Forbidden(d) => {
@@ -2675,6 +2990,32 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
             return Ok(write_response(w, &error(401, "unauthorized"), None)?);
         }
     }
+    // A cross-bot wake is refused with the chat hint before actor_mismatch.
+    let p_ref: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    if let Some((op, params)) = axe_service::route(&req.method, &p_ref) {
+        if op.id == "bot.wake" {
+            let body = serde_json::from_slice(&req.body).unwrap_or_default();
+            let call = axe_service::Request {
+                method: req.method.clone(),
+                path: req.path.clone(),
+                params: params
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+                query: Vec::new(),
+                body,
+            };
+            let caller = access::caller_of(st, req);
+            if let Err(e) = axe_service::Service::new(st).wake_gate(&caller, &call) {
+                observe(e.status);
+                let resp = Response {
+                    status: e.status,
+                    body: serde_json::to_vec(&e.body())?,
+                };
+                return Ok(write_response(w, &resp, None)?);
+            }
+        }
+    }
     // A `tokens` credential is its principal: a write naming another
     // actor is refused, and an omitted one is filled in (`access.rs`).
     if let Some(why) = access::actor_mismatch(req.auth(st), req) {
@@ -2688,12 +3029,6 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     }
     // Owned work: a bot or task run changes only its own (or audits it).
     if let Some(r) = access::work_gate(st, req) {
-        observe(r.status);
-        return Ok(write_response(w, &r, None)?);
-    }
-    // Security config: a bot's executable settings and channels, and forms
-    // beyond its own bot, are the human's.
-    if let Some(r) = access::security_gate(st, req) {
         observe(r.status);
         return Ok(write_response(w, &r, None)?);
     }
@@ -3400,17 +3735,6 @@ fn doc_url(st: &State, mut v: serde_json::Value, path: &str) -> serde_json::Valu
     v
 }
 
-/// The principal a portal wake records: the owner for a portal session (no
-/// credential, a session cookie), else the body's actor under the request's
-/// credential ([`Who::actor`]).
-fn author(st: &State, req: &Request, who: Who) -> Actor {
-    if matches!(req.auth(st).cred, access::Cred::None) && session(st, req).is_some() {
-        Actor::new(iam::OWNER)
-    } else {
-        who.actor()
-    }
-}
-
 /// Actor fields every write carries.
 #[derive(Deserialize)]
 struct Who {
@@ -3452,20 +3776,6 @@ struct RuntimeLoginBody {
     /// code, and nothing goes to Telegram (the portal, task 2993).
     #[serde(default)]
     via: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct HoldBody {
-    until: String,
-    reason: Option<String>,
-    /// Allows a hold past `admission::HOLD_MAX` (needs a reason).
-    #[serde(default)]
-    long: bool,
-    /// The task whose session sets the hold; told when it lapses.
-    #[serde(default)]
-    task: Option<i64>,
-    #[serde(flatten)]
-    who: Who,
 }
 
 /// A stretch of time task admission has been paused or held, as the server
@@ -3591,62 +3901,6 @@ fn watch_pause(st: &State, node: &str) -> Result<()> {
 }
 
 #[derive(Deserialize)]
-struct LapsedBody {
-    hold: admission::Hold,
-    #[serde(default)]
-    live_tasks: u64,
-}
-
-/// Tells a lapsed hold's holder: a note on its task (a waiting task is woken
-/// to read it) and a wake for its bot (keyed by the hold's start and end, so
-/// a repeated report wakes it once). The node reports each lapse once.
-fn hold_lapsed(st: &State, b: LapsedBody) -> Result<serde_json::Value> {
-    let h = &b.hold;
-    let note = admission::lapse_note(h, b.live_tasks);
-    axe_core::info!("axe server: {note}");
-    let key = format!(
-        "admission-lapsed:{}:{}",
-        h.set_at.as_deref().unwrap_or(""),
-        h.until
-    );
-    let actor = Actor::new("dispatcher");
-    let mut told = Vec::new();
-    // A holder that is gone is logged, never an error: the node reports once.
-    if let Some(id) = h.task {
-        let tell = || -> Result<()> {
-            let mut conn = st.conn();
-            let t = db::get_task(&conn, id)?;
-            if t.state == "pending" && t.not_before.is_some() {
-                // A timed wait (the holder waiting for its drain) wakes now.
-                let c = Changes {
-                    state: Some("pending".into()),
-                    note: Some(note.clone()),
-                    not_before: Some("2000-01-01T00:00:00Z".into()),
-                    ..Default::default()
-                };
-                db::set_task(&mut conn, &actor, id, &c)?;
-            } else {
-                db::append(&mut conn, &actor, id, "note", &note)?;
-            }
-            Ok(())
-        };
-        match tell() {
-            Ok(()) => told.push(format!("task {id}")),
-            Err(e) => axe_core::warn!("axe server: lapsed hold: task {id}: {e:#}"),
-        }
-    }
-    if let Some(bot) = h.set_by.as_deref().and_then(|a| a.strip_prefix("bot:")) {
-        let now = remote::epoch();
-        match bot::add_wake(&mut st.conn(), &actor, bot, now, &note, Some(&key), now) {
-            Ok(_) => told.push(format!("bot:{bot}")),
-            Err(e) => axe_core::warn!("axe server: lapsed hold: bot {bot}: {e:#}"),
-        }
-    }
-    st.changes.bump(&Topics::all());
-    Ok(json!({"ok": true, "told": told}))
-}
-
-#[derive(Deserialize)]
 struct ClaimBody {
     by: String,
     #[serde(flatten)]
@@ -3695,9 +3949,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
     if let Some(r) = channel_api::route(st, req, &path)? {
         return Ok(r);
     }
-    if let Some(r) = chat_api::route(st, req, &path)? {
-        return Ok(r);
-    }
     if let Some(r) = notify_api::route(st, req, &path)? {
         return Ok(r);
     }
@@ -3706,21 +3957,11 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             return Ok(r);
         }
     }
-    if let Some(r) = access::iam_route(st, req, &path)? {
-        return Ok(r);
-    }
-    if matches!(path.get(1), Some(&("bots" | "bot-runs" | "bot-wakes"))) && path[0] == "api" {
-        if let Some(r) = bot_route(st, req, &path)? {
-            return Ok(r);
-        }
-    }
     if req.method == "GET" && path == ["api", "store", "stats"] {
         return store_stats(st);
     }
-    if path.get(1) == Some(&"forms") && path[0] == "api" {
-        return form_route(st, req, &path);
-    }
     match (req.method.as_str(), path.as_slice()) {
+        ("POST", ["api", "bots", name, "tg", "send-file"]) => tg_send_file(st, req, name),
         ("GET", ["api", "refs"]) => refs_route(st, req),
         ("GET", ["healthz"]) => ok(200, &json!({ "ok": true })),
         ("GET", ["api", "version"]) => ok(
@@ -3732,45 +3973,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             let id = st.report_node();
             let nodes = st.node.lock().unwrap_or_else(|e| e.into_inner());
             ok(200, &id.and_then(|i| nodes.get(&i).cloned()))
-        }
-        ("POST", ["api", "login-links"]) => {
-            #[derive(Deserialize)]
-            struct B {
-                ttl: Option<i64>,
-                /// The page the link lands on after signing in (a path on
-                /// this server, e.g. `/bots/cos?tab=board`); `/` without.
-                next: Option<String>,
-                /// The session's role (`roles/owner` when omitted): a
-                /// narrower built-in role scopes what the browser may do.
-                role: Option<String>,
-            }
-            let b: B = req.json()?;
-            let next = match b.next.as_deref() {
-                None => None,
-                Some(n) if crate::login::next_or_root(Some(n)) == n => Some(n),
-                Some(_) => {
-                    return Err(HttpError(400, "next must be a path on this server".into()).into())
-                }
-            };
-            let ttl = b.ttl.unwrap_or(crate::login::DEFAULT_TTL);
-            if !(crate::login::MIN_TTL..=crate::login::MAX_TTL).contains(&ttl) {
-                return Err(HttpError(400, "a login link lives 1m to 1h".into()).into());
-            }
-            // Without `[server] domain` there is no portal address to
-            // name: only the path (`url` null), for whoever reaches the
-            // server some other way.
-            if let Some(r) = b.role.as_deref() {
-                if iam::role_perms(r).is_none() {
-                    return Err(HttpError(400, format!("unknown role {r:?}")).into());
-                }
-            }
-            let by = request_by(st, req);
-            let (path, expires) = login_path(st, ttl, next, b.role.as_deref(), &by)?;
-            ok(
-                201,
-                &json!({"url": st.links().page(&path), "path": path,
-                    "expires_at": crate::sealed::format_time(expires)}),
-            )
         }
         ("GET", ["api", "stats", "history"]) => ok(200, &db::stats_history(&st.conn())?),
         ("GET", ["api", "stats", "cost"]) => {
@@ -3886,114 +4088,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             let changed = crate::usage::ingest(&mut st.conn(), &batch.items)
                 .map_err(|e| HttpError(400, format!("{e:#}")))?;
             ok(200, &serde_json::json!({ "changed": changed }))
-        }
-        ("GET", ["api", "asks"]) => {
-            let now = crate::routine::now();
-            let bound = |name, default: &str| {
-                let s = req.query(name).unwrap_or(default);
-                crate::flow::parse_bound(s, now).map_err(|e| HttpError(400, format!("{e:#}")))
-            };
-            let f = crate::ask::Filter {
-                since: bound("since", "7d")?,
-                until: asks_until(req, now)?,
-                // `project` is the deprecated name of `label`.
-                label: req.query("label").or_else(|| req.query("project")),
-                bot: req.query("bot"),
-                kind: req.query("kind"),
-                unrated: req
-                    .query("unrated")
-                    .is_some_and(|v| v == "true" || v == "1"),
-            };
-            ok(200, &crate::ask::list(&st.conn(), &f)?)
-        }
-        ("GET", ["api", "asks", "stats"]) => {
-            let now = crate::routine::now();
-            let bound = |name, default: &str| {
-                let s = req.query(name).unwrap_or(default);
-                crate::flow::parse_bound(s, now).map_err(|e| HttpError(400, format!("{e:#}")))
-            };
-            let (since, until) = (bound("since", "28d")?, asks_until(req, now)?);
-            if since >= until {
-                return Err(HttpError(400, "since must be before until".into()).into());
-            }
-            ok(
-                200,
-                &crate::ask::stats(
-                    &st.conn(),
-                    req.query("label").or_else(|| req.query("project")),
-                    since,
-                    until,
-                )?,
-            )
-        }
-        ("GET", ["api", "asks", "retro"]) => {
-            let limit = retro_limit(req.query("limit"))?;
-            ok(200, &retro_preview(st, req.query("bot"), limit)?)
-        }
-        ("GET", ["api", "asks", id]) => ok(
-            200,
-            &crate::ask::find(&st.conn(), id).map_err(|e| HttpError(404, format!("{e:#}")))?,
-        ),
-        ("POST", ["api", "asks", id, "rate"]) => {
-            #[derive(Deserialize)]
-            struct Rate {
-                rating: String,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Rate = req.json()?;
-            let mut conn = st.conn();
-            let a = crate::ask::rate(&mut conn, &b.who.actor(), id, &b.rating)
-                .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            ok(200, &a)
-        }
-        ("POST", ["api", "asks", id, "rec"]) => {
-            #[derive(Deserialize)]
-            struct One {
-                rating: String,
-                why: Option<String>,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: One = req.json()?;
-            let rec = crate::ask::Rec {
-                ask: id.to_string(),
-                rating: b.rating,
-                why: b.why,
-            };
-            let mut conn = st.conn();
-            let mut a = crate::ask::recommend(&mut conn, &b.who.actor(), &[rec])
-                .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            ok(200, &a.pop())
-        }
-        ("POST", ["api", "asks", "recs"]) => {
-            #[derive(Deserialize)]
-            struct Many {
-                recs: Vec<crate::ask::Rec>,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Many = req.json()?;
-            let mut conn = st.conn();
-            let a = crate::ask::recommend(&mut conn, &b.who.actor(), &b.recs)
-                .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            ok(200, &a)
-        }
-        // The retro card's accept button: the owner takes the current
-        // recommendation of each unrated ask named (`Axe::accept_recs`).
-        ("POST", ["api", "asks", "accept"]) => {
-            #[derive(Deserialize)]
-            struct Accept {
-                asks: Vec<String>,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Accept = req.json()?;
-            let items = crate::ask::recs_of(&st.conn(), &b.asks)
-                .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            let n = crate::core::Axe::accept_recs(st, &b.who.actor(), &items)
-                .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            ok(200, &serde_json::json!({ "accepted": n }))
         }
         ("GET", ["api", "stats", "flow"]) => {
             let now = crate::routine::now();
@@ -4335,7 +4429,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 .collect::<Vec<_>>());
             ok(200, &v)
         }
-        ("GET", ["api", "admission"]) => ok(200, &st.admission()),
         // The owner views Telegram's /status, /tasks, ... show (HTML).
         ("GET", ["api", "views", view]) => {
             let text = crate::core::Axe::view(
@@ -4347,37 +4440,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             )?;
             ok(200, &json!({"view": view, "text": text}))
         }
-        ("POST", ["api", "admission", "hold"]) => {
-            let b: HoldBody = req.json()?;
-            let until = db::parse_wake(&b.until)?;
-            let at = time::OffsetDateTime::parse(
-                &until,
-                &time::format_description::well_known::Rfc3339,
-            )?;
-            let reason = b.reason.filter(|r| !r.trim().is_empty());
-            admission::check_window(
-                time::OffsetDateTime::now_utc(),
-                at,
-                b.long,
-                reason.as_deref(),
-            )?;
-            let hold = admission::Hold {
-                until,
-                reason,
-                set_at: Some(db::now()),
-                set_by: Some(b.who.actor().name),
-                task: b.task,
-            };
-            ok(
-                200,
-                &node_admission_job(st, json!({"kind": "admission_hold", "hold": hold}))?,
-            )
-        }
-        ("POST", ["api", "admission", "lapsed"]) => ok(200, &hold_lapsed(st, req.json()?)?),
-        ("DELETE", ["api", "admission", "hold"]) => ok(
-            200,
-            &node_admission_job(st, json!({"kind": "admission_release"}))?,
-        ),
         // One node's series: `?node=`, else the primary node.
         ("GET", ["api", "node", "metrics"]) => {
             let node = st.report_node().unwrap_or_default();
@@ -5003,43 +5065,6 @@ fn owner_alert(st: &State, bot: &str, text: &str) -> serde_json::Value {
     }
 }
 
-/// The `client` the portal's own wakes name (`web/lib/doc-comments.ts`).
-const PORTAL_CLIENT: &str = "axe_control_plane";
-
-/// Public wake view: message text, attachments and owner wake notes (from
-/// the retired Telegram `/wake`) need the token. Kept: an owner wake made in
-/// the portal (`client` `axe_control_plane`, e.g. a doc comment's Ask a
-/// bot, which the portal shows anyway) and a button press's data (the
-/// callback the bot put on its own button, not the owner's words).
-fn redact(mut wakes: Vec<bot::Wake>) -> Vec<bot::Wake> {
-    for w in &mut wakes {
-        if w.actor == "owner" && w.client.as_deref() != Some(PORTAL_CLIENT) {
-            w.body = String::new();
-        }
-        if let Some(m) = &mut w.message {
-            if m.kind != "button" {
-                m.text = String::new();
-            }
-            m.attachments = json!([]);
-            // A voice message's transcript is its text.
-            if let Some(f) = m.flags.as_object_mut() {
-                f.remove("transcript");
-            }
-        }
-    }
-    wakes
-}
-
-fn limit(req: &Request, default: i64) -> Result<i64> {
-    Ok(match req.query("limit") {
-        Some(l) => l
-            .parse::<i64>()
-            .map_err(|_| HttpError(400, format!("invalid limit {l:?}")))?,
-        None => default,
-    }
-    .clamp(1, MAX_RUNS_LIMIT))
-}
-
 /// `/api/bots` and `/api/bot-runs` routes; `None` when the path is not a bot route.
 /// After a bot rename is stored: moves the docs attached to `owner:bot:<old>`
 /// and re-binds the Telegram gateway. Neither is part of the database
@@ -5101,596 +5126,6 @@ fn archive_notes(st: &State, b: &bot::Bot, actor: &str, text: &str) -> Result<se
     }
 }
 
-fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
-    use crate::core::Axe as _;
-    #[derive(Deserialize)]
-    struct Create {
-        bot: bot::NewBot,
-        /// Leave the bot owner-only: no `group:local_bots` reach binding.
-        #[serde(default)]
-        owner_only: bool,
-        /// The node it lives on from birth (`axe bot add --node`).
-        #[serde(default)]
-        node: Option<String>,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct EditBody {
-        #[serde(flatten)]
-        edit: bot::Edit,
-        why: String,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct NotesBody {
-        notes: String,
-        why: String,
-        /// The revision the writer read: refused (409) when the notes moved.
-        notes_rev: Option<i64>,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct ArchiveBody {
-        text: String,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct WakeBody {
-        #[serde(flatten)]
-        wake: bot::WakeRequest,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct WakeEditBody {
-        #[serde(flatten)]
-        edit: bot::WakeEdit,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct InboxBody {
-        run: Option<i64>,
-        #[serde(default)]
-        take: bool,
-        hook: Option<String>,
-        stop_hook_active: Option<bool>,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct SubscribeBody {
-        #[serde(flatten)]
-        change: subscription::Change,
-        why: String,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct UnsubscribeBody {
-        /// `project` is its deprecated name.
-        #[serde(alias = "project")]
-        label: Option<String>,
-        #[serde(default)]
-        all: bool,
-        task: Option<i64>,
-        service: Option<String>,
-        routine: Option<String>,
-        why: String,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct ScheduleAdd {
-        #[serde(flatten)]
-        schedule: schedule::NewSchedule,
-        goal: Option<String>,
-        context: Option<String>,
-        why: String,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct ScheduleChange {
-        why: String,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct RenameBody {
-        to: String,
-        why: String,
-        owner_ref: Option<String>,
-        #[serde(flatten)]
-        who: Who,
-    }
-    let now = remote::epoch();
-    let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "bots", name, "schedules"]) => ok(200, &schedule::list(&st.conn(), name)?),
-        ("POST", ["api", "bots", name, "schedules"]) => {
-            let b: ScheduleAdd = req.json()?;
-            ok(
-                201,
-                &schedule::add_in(
-                    &mut st.conn(),
-                    &b.who.actor(),
-                    name,
-                    &b.schedule,
-                    b.goal.as_deref(),
-                    b.context.as_deref(),
-                    &b.why,
-                    now,
-                )?,
-            )
-        }
-        ("PATCH", ["api", "bots", name, "schedules", sched]) => {
-            #[derive(Deserialize)]
-            struct ScheduleEdit {
-                goal: Option<String>,
-                /// Replaces the `use` list; `[]` clears it.
-                #[serde(rename = "use")]
-                uses: Option<Vec<String>>,
-                why: String,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: ScheduleEdit = req.json()?;
-            let actor = b.who.actor();
-            if b.goal.is_none() && b.uses.is_none() {
-                bail!("nothing to change: give goal or use");
-            }
-            let mut s = None;
-            if let Some(goal) = &b.goal {
-                s = Some(schedule::set_goal(
-                    &mut st.conn(),
-                    &actor,
-                    name,
-                    sched,
-                    goal,
-                    &b.why,
-                    now,
-                )?);
-            }
-            if let Some(uses) = &b.uses {
-                s = Some(schedule::set_uses(
-                    &mut st.conn(),
-                    &actor,
-                    name,
-                    sched,
-                    uses,
-                    &b.why,
-                    now,
-                )?);
-            }
-            ok(200, &s)
-        }
-        (
-            "POST",
-            ["api", "bots", name, "schedules", sched, action @ ("pause" | "resume" | "remove")],
-        ) => {
-            let b: ScheduleChange = req.json()?;
-            schedule::change(
-                &mut st.conn(),
-                &b.who.actor(),
-                name,
-                sched,
-                action,
-                &b.why,
-                now,
-            )?;
-            ok(200, &json!({"schedule": sched, "action": action}))
-        }
-        ("GET", ["api", "bots", name, "subscriptions"]) => {
-            ok(200, &subscription::list(&st.conn(), name)?)
-        }
-        ("POST", ["api", "bots", name, "subscriptions"]) => {
-            let b: SubscribeBody = req.json()?;
-            ok(
-                200,
-                &subscription::subscribe(
-                    &mut st.conn(),
-                    &b.who.actor(),
-                    name,
-                    &b.change,
-                    &b.why,
-                    now,
-                )?,
-            )
-        }
-        ("POST", ["api", "bots", name, "subscriptions", "remove"]) => {
-            let b: UnsubscribeBody = req.json()?;
-            let target = match (&b.service, &b.routine) {
-                (Some(s), _) => subscription::Target::Service(s),
-                (_, Some(r)) => subscription::Target::Routine(r),
-                _ if b.all => subscription::Target::All,
-                _ => subscription::Target::Label(b.label.as_deref()),
-            };
-            match b.task {
-                Some(task) => {
-                    subscription::unwatch(&mut st.conn(), &b.who.actor(), name, task, &b.why)?
-                }
-                None => subscription::unsubscribe_from(
-                    &mut st.conn(),
-                    &b.who.actor(),
-                    name,
-                    &target,
-                    &b.why,
-                )?,
-            }
-            ok(200, &json!({"removed": true}))
-        }
-        ("GET", ["api", "bots"]) => {
-            let labels = db::label_filter(req.query("label"))?;
-            let (mut list, channels) = {
-                let conn = st.conn();
-                (bot::list(&conn)?, crate::channels::list(&conn)?)
-            };
-            list.retain(|b| bot::matches(b, &labels, req.query("repo")));
-            // Each bot's Telegram channel for the list's badge (task 2995).
-            let bots: Vec<_> = list
-                .iter()
-                .map(|b| {
-                    let mut v = bot::summary(b);
-                    v["wake_hold"] = wake_hold(st, b);
-                    v["telegram"] = channels
-                        .iter()
-                        .find(|c| c.bot == b.name && c.kind == crate::channels::TELEGRAM)
-                        .map_or(
-                            json!(null),
-                            |c| json!({"state": c.state, "username": c.username, "ops": c.ops}),
-                        );
-                    v
-                })
-                .collect();
-            ok(200, &bots)
-        }
-        ("GET", ["api", "bots", name]) => {
-            let b = bot::get(&st.conn(), name)?;
-            let mut v = serde_json::to_value(&b)?;
-            v["wake_hold"] = wake_hold(st, &b);
-            ok(200, &v)
-        }
-        ("GET", ["api", "bots", name, "wakes"]) => ok(
-            200,
-            &redact(bot::wakes_in(
-                &st.conn(),
-                name,
-                req.flag("undelivered"),
-                req.query("context").filter(|c| !c.is_empty()),
-                limit(req, DEFAULT_RUNS_LIMIT)?,
-            )?),
-        ),
-        ("GET", ["api", "bots", name, "events"]) => ok(
-            200,
-            &bot::events(&st.conn(), name, limit(req, DEFAULT_RUNS_LIMIT)?)?,
-        ),
-        ("GET", ["api", "bots", name, "activity"]) => ok(
-            200,
-            &bot::activity(&st.conn(), name, limit(req, MAX_RUNS_LIMIT)?)?,
-        ),
-        ("GET", ["api", "bot-runs"]) => ok(
-            200,
-            &bot::runs_in(
-                &st.conn(),
-                req.query("bot"),
-                req.flag("live"),
-                req.query("context").filter(|c| !c.is_empty()),
-                limit(req, DEFAULT_RUNS_LIMIT)?,
-            )?,
-        ),
-        ("GET", ["api", "bot-runs", id]) => ok(200, &bot::get_run(&st.conn(), task_id(id)?)?),
-        ("DELETE", ["api", "bot-wakes", id]) => {
-            let b: Who = req.json()?;
-            ok(
-                200,
-                &bot::cancel_wake(&mut st.conn(), &b.actor(), task_id(id)?)?,
-            )
-        }
-        ("PATCH", ["api", "bot-wakes", id]) => {
-            let b: WakeEditBody = req.json()?;
-            ok(
-                200,
-                &bot::edit_wake(&mut st.conn(), &b.who.actor(), task_id(id)?, &b.edit, now)?,
-            )
-        }
-        ("GET", ["api", "bot-runs", id, "log"]) => {
-            log_cursor(req)?;
-            let run = bot::get_run(&st.conn(), task_id(id)?)?;
-            let owner = Some(run.dispatcher.clone());
-            relay_log(
-                st,
-                req,
-                owner,
-                json!({"kind":"bot_log","run":run.id}),
-                serde_json::to_value(run)?,
-            )
-        }
-        ("GET", ["api", "bot-runs", id, "meta"]) => {
-            let mut meta = crate::run_meta::bot_run(&st.conn(), task_id(id)?)?;
-            let owner = meta["run"]["dispatcher"].as_str().map(String::from);
-            meta["files"] = relay(
-                st,
-                owner,
-                json!({"kind":"bot_log_meta","run":meta["run"]["id"]}),
-            );
-            ok(200, &meta)
-        }
-        ("POST", ["api", "bots"]) => {
-            let b: Create = req.json_folded(Some("bot"))?;
-            // Its node first: the named one, else the only one
-            // (`node_bind::place`); its runtime must be one that node has.
-            let node = node_bind::place(&st.conn(), b.node.as_deref())?;
-            let agent = b
-                .bot
-                .agent
-                .as_deref()
-                .unwrap_or(crate::harness::DEFAULT_AGENT);
-            bot_runtime_ok(st, &node, agent)
-                .map_err(|e| anyhow::anyhow!("bot {}: {e:#}", b.bot.name))?;
-            let actor = writer(st, req, b.who);
-            let created = bot::create_on(&mut st.conn(), &actor, &b.bot, b.node.as_deref(), now)?;
-            // Bots reach each other by default (store doc
-            // harvis/docs/decisions/axe-principal-isolation.md §3.1): a
-            // per-bot binding, so `--owner-only` or a later `axe bot access
-            // deny <bot> local_bots` still locks one bot down.
-            if !b.owner_only {
-                access::open_to_local_bots(st, req, &created.name, now)?;
-            }
-            ok(201, &created)
-        }
-        ("PATCH", ["api", "bots", name]) => {
-            let b: EditBody = req.json()?;
-            let actor = writer(st, req, b.who);
-            ok(
-                200,
-                &crate::core::Axe::bot_edit(st, &actor, name, &b.edit, &b.why)?,
-            )
-        }
-        ("PUT", ["api", "bots", name, "notes"]) => {
-            let b: NotesBody = req.json()?;
-            ok(
-                200,
-                &bot::set_notes_at(
-                    &mut st.conn(),
-                    &b.who.actor(),
-                    name,
-                    &b.notes,
-                    &b.why,
-                    b.notes_rev,
-                )?,
-            )
-        }
-        ("POST", ["api", "bots", name, "notes", "append"]) => {
-            let b: ArchiveBody = req.json()?;
-            ok(
-                200,
-                &bot::append_notes(&mut st.conn(), &b.who.actor(), name, &b.text)?,
-            )
-        }
-        ("GET", ["api", "bots", name, "contexts"]) => {
-            ok(200, &crate::bot_context::list(&st.conn(), name)?)
-        }
-        ("POST", ["api", "bots", name, "notes", "archive"]) => {
-            let b: ArchiveBody = req.json()?;
-            let bot = bot::get(&st.conn(), name)?;
-            ok(201, &archive_notes(st, &bot, &b.who.actor().name, &b.text)?)
-        }
-        ("POST", ["api", "bots", name, "wakes"]) => {
-            let b: WakeBody = req.json()?;
-            // A portal session (the doc page's Ask a bot) wakes as the owner.
-            let actor = author(st, req, b.who);
-            let (id, due_at) = bot::request_wake(&mut st.conn(), &actor, name, &b.wake, now)?;
-            ok(201, &json!({"wake":id,"due_at":due_at}))
-        }
-        ("POST", ["api", "bots", name, "inbox"]) => {
-            let b: InboxBody = req.json()?;
-            if let Some(h) = &b.hook {
-                if !bot::HOOKS.contains(&h.as_str()) {
-                    bail!("hook must be pre-tool, post-tool or stop");
-                }
-            }
-            let take = b.take || b.hook.is_some();
-            if take {
-                access::take_ok(req.auth(st), name, b.run).map_err(|why| HttpError(403, why))?;
-            }
-            ok(
-                200,
-                &bot::inbox(
-                    &mut st.conn(),
-                    &b.who.actor(),
-                    name,
-                    b.run,
-                    take,
-                    b.hook.as_deref(),
-                    b.stop_hook_active,
-                    now,
-                )?,
-            )
-        }
-        ("POST", ["api", "bots", name, "rename"]) => {
-            let b: RenameBody = req.json()?;
-            let actor = b.who.actor();
-            let (renamed, moved) = bot::rename(
-                &mut st.conn(),
-                &actor,
-                name,
-                b.to.trim(),
-                &b.why,
-                b.owner_ref.as_deref(),
-            )?;
-            ok(200, &bot_renamed(st, &actor, renamed, moved))
-        }
-        ("POST", ["api", "bots", name, action @ ("archive" | "unarchive")]) => {
-            #[derive(Deserialize)]
-            struct Archive {
-                /// `bot:<other>`: who takes the bot's open work (archive).
-                #[serde(default)]
-                transfer_to: Option<String>,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Archive = req.json()?;
-            let tunnels = service_tunnels(st);
-            let actor = b.who.actor();
-            let change = if *action == "archive" {
-                crate::bot_archive::archive(
-                    &mut st.conn(),
-                    &actor,
-                    name,
-                    b.transfer_to.as_deref(),
-                    tunnels.as_ref(),
-                )?
-            } else {
-                if b.transfer_to.is_some() {
-                    return Err(HttpError(400, "transfer_to is for archive only".into()).into());
-                }
-                crate::bot_archive::unarchive(&mut st.conn(), &actor, name, tunnels.as_ref())?
-            };
-            channel_api::bot_archived(st, &change.bot);
-            crate::core::Axe::changed(st);
-            ok(200, &change)
-        }
-        ("POST", ["api", "bots", name, action @ ("pause" | "resume" | "stop" | "reset")]) => {
-            #[derive(Deserialize)]
-            struct Change {
-                /// `stop` and `reset` on one context (a key); none: all.
-                context: Option<String>,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Change = req.json()?;
-            ok(
-                200,
-                &crate::core::Axe::bot_change_in(
-                    st,
-                    &b.who.actor(),
-                    name,
-                    action,
-                    b.context.as_deref(),
-                )?,
-            )
-        }
-        ("GET", ["api", "bots", name, "tg", "history"]) => {
-            let before = req.query("before").map(task_id).transpose()?;
-            ok(
-                200,
-                &channel::history(
-                    &st.conn(),
-                    name,
-                    limit(req, DEFAULT_RUNS_LIMIT)?,
-                    before,
-                    req.query("search"),
-                )?,
-            )
-        }
-        ("GET", ["api", "bots", name, "board"]) => {
-            let since = req.query("since").map(task_id).transpose()?;
-            let b = st.board(name, since, st.links().portal().as_deref())?;
-            ok(200, &b)
-        }
-        ("GET", ["api", "bots", name, "board", "items"]) => ok(200, &st.board_items(name)?),
-        ("POST", ["api", "bots", name, "board", "items"]) => {
-            #[derive(Deserialize)]
-            struct Body {
-                #[serde(flatten)]
-                who: Who,
-                #[serde(flatten)]
-                item: crate::board::NewItem,
-            }
-            let b: Body = req.json()?;
-            ok(201, &st.board_add(&b.who.actor(), name, &b.item)?)
-        }
-        ("PATCH", ["api", "bots", name, "board", "items", id]) => {
-            #[derive(Deserialize)]
-            struct Body {
-                #[serde(flatten)]
-                who: Who,
-                #[serde(flatten)]
-                edit: crate::board::ItemEdit,
-            }
-            let b: Body = req.json()?;
-            ok(
-                200,
-                &st.board_edit(&b.who.actor(), name, task_id(id)?, &b.edit)?,
-            )
-        }
-        (
-            "POST",
-            ["api", "bots", name, "board", "items", id, action @ ("done" | "drop" | "reopen")],
-        ) => {
-            #[derive(Deserialize)]
-            struct Body {
-                #[serde(flatten)]
-                who: Who,
-                #[serde(default)]
-                why: String,
-            }
-            let b: Body = req.json()?;
-            let actor = writer(st, req, b.who);
-            ok(
-                200,
-                &st.board_state(&actor, name, task_id(id)?, action, &b.why)?,
-            )
-        }
-        ("POST", ["api", "bots", name, "board", "park"]) => {
-            #[derive(Deserialize)]
-            struct Body {
-                #[serde(flatten)]
-                who: Who,
-                #[serde(flatten)]
-                park: crate::board::Park,
-                /// Ask the bot for the doc (the owner parked it).
-                #[serde(default)]
-                wake: bool,
-            }
-            let b: Body = req.json()?;
-            // The owner parking from the web asks the bot for its doc.
-            let wake = b.wake || !authorized(st, req);
-            let actor = writer(st, req, b.who);
-            ok(201, &st.board_park(&actor, name, &b.park, wake)?)
-        }
-        ("GET", ["api", "bots", name, "board", "views"]) => ok(200, &st.board_views(name)?),
-        ("PUT", ["api", "bots", name, "board", "views", channel, chat]) => {
-            #[derive(Deserialize)]
-            struct Body {
-                #[serde(flatten)]
-                who: Who,
-                #[serde(default)]
-                thread: i64,
-                #[serde(flatten)]
-                edit: crate::board::ViewEdit,
-            }
-            let b: Body = req.json()?;
-            let chat: i64 = chat
-                .parse()
-                .map_err(|_| HttpError(400, format!("chat {chat:?} is not a chat id")))?;
-            let actor = b.who.actor();
-            ok(
-                200,
-                &st.board_view_set(&actor, name, channel, chat, b.thread, &b.edit)?,
-            )
-        }
-        ("POST", ["api", "bots", name, "tg", action]) => tg_route(st, req, name, action),
-        _ => return Ok(None),
-    };
-    r.map(Some)
-}
-
-/// The `until` bound of an asks read; without one, through the current
-/// second (asks made this second included).
-fn asks_until(req: &Request, now: i64) -> Result<i64> {
-    match req.query("until") {
-        Some(s) => {
-            Ok(crate::flow::parse_bound(s, now).map_err(|e| HttpError(400, format!("{e:#}")))?)
-        }
-        None => Ok(now + 1),
-    }
-}
-
 /// A retro card's `limit` (query or body): a positive count, at most
 /// `ask::RETRO_ITEMS`; none is the default.
 fn retro_limit(s: Option<&str>) -> Result<Option<usize>> {
@@ -5708,21 +5143,6 @@ fn retro_limit(s: Option<&str>) -> Result<Option<usize>> {
         )
         .into()),
     }
-}
-
-/// `GET /api/asks/retro[?bot=&limit=]`: the retro card bot `bot` would send
-/// now (its own asks of its interval, its size unless `limit`), or every
-/// unrated ask of the last 7 days.
-fn retro_preview(st: &State, bot: Option<&str>, limit: Option<usize>) -> Result<crate::ask::Retro> {
-    let now = crate::routine::now();
-    if let Some(b) = bot {
-        return crate::ask::bot_retro(&st.conn(), now, b, limit);
-    }
-    let scope = crate::ask::RetroScope {
-        limit,
-        ..Default::default()
-    };
-    crate::ask::retro(&st.conn(), now, &scope)
 }
 
 /// Sends a runtime card through the gateway, when one is configured.
@@ -5770,8 +5190,51 @@ fn refs_route(st: &State, req: &Request) -> Result<Response> {
     ok(200, &json!({"refs": crate::refs::resolve(&src, &ids)?}))
 }
 
-/// `POST /api/bots/<name>/tg/<action>`: outbound Telegram calls.
-fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Response> {
+/// `POST /api/bots/<name>/tg/send-file`: raw binary Telegram upload (explicit
+/// transport adapter; JSON Telegram actions live in `axe_service`).
+fn tg_send_file(st: &State, req: &Request, name: &str) -> Result<Response> {
+    let gw = st
+        .telegram
+        .as_ref()
+        .ok_or_else(|| HttpError(409, "telegram is not configured on this server".into()))?;
+    let num = |k: &str| -> Result<Option<i64>> {
+        req.query(k)
+            .map(|v| {
+                v.parse()
+                    .map_err(|_| HttpError(400, format!("invalid {k} {v:?}")).into())
+            })
+            .transpose()
+    };
+    let opts = telegram::SendOpts {
+        chat: num("chat")?,
+        reply_to: num("reply_to")?,
+        thread: num("thread")?,
+        ..Default::default()
+    };
+    let kind = req.query("as").unwrap_or("document");
+    telegram::check_upload(kind, req.body.len() as u64)
+        .map_err(|e| HttpError(413, format!("{e:#}")))?;
+    ok(
+        200,
+        &gw.send_file(
+            st,
+            name,
+            kind,
+            req.query("name").unwrap_or("file"),
+            &req.body,
+            req.query("caption"),
+            &opts,
+        )?,
+    )
+}
+
+/// JSON outbound Telegram actions (`Host::bot_tg_action`).
+fn tg_json_action(
+    st: &State,
+    name: &str,
+    action: &str,
+    body: serde_json::Value,
+) -> Result<serde_json::Value> {
     #[derive(Deserialize)]
     struct Send {
         text: String,
@@ -5790,10 +5253,7 @@ fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Respo
         text: Option<String>,
         #[serde(default)]
         html: bool,
-        /// Replaces the keyboard; `[]` removes it; absent keeps the old
-        /// behavior (no `reply_markup` sent).
         buttons: Option<Vec<(String, String)>>,
-        /// Buttons per row; absent or `[]` is one row.
         #[serde(default)]
         rows: Vec<usize>,
     }
@@ -5807,19 +5267,22 @@ fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Respo
     struct Typing {
         chat: Option<i64>,
     }
+    let parse = |v: serde_json::Value| -> Result<serde_json::Value> { Ok(v) };
+    let _ = &parse;
     let gw = st
         .telegram
         .as_ref()
         .ok_or_else(|| HttpError(409, "telegram is not configured on this server".into()))?;
-    // Sends, edits, reactions and deletes enter the core, which delivers
-    // through the gateway (`messaging::ChannelSink`, §7.2).
     let sink = telegram::TgSink {
         gateway: gw,
         store: st,
     };
+    let from = |v: serde_json::Value| -> Result<serde_json::Value> { Ok(v) };
+    let _ = from;
     match action {
         "send" => {
-            let b: Send = req.json()?;
+            let b: Send = serde_json::from_value(body)
+                .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")))?;
             let refs = crate::refs::collect("", &b.opts.refs)
                 .map_err(|e| HttpError(400, format!("{e:#}")))?;
             let text = crate::refs::with_links(
@@ -5831,10 +5294,9 @@ fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Respo
                 b.opts.html,
                 crate::remote::epoch(),
             );
-            ok(
-                200,
-                &crate::messaging::send_tg_message(&sink, name, &text, &b.opts)?,
-            )
+            Ok(serde_json::to_value(crate::messaging::send_tg_message(
+                &sink, name, &text, &b.opts,
+            )?)?)
         }
         "send-sealed" => {
             #[derive(Deserialize)]
@@ -5842,9 +5304,8 @@ fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Respo
                 text: String,
                 message: String,
             }
-            let b: Sealed = req.json()?;
-            // The button opens only the form page's message mode, and the
-            // link carries only the ciphertext (`sealed::seal_message`).
+            let b: Sealed = serde_json::from_value(body)
+                .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")))?;
             let link = crate::sealed::message_link(&st.form_page, &b.message);
             let sealed_chars = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.');
             if b.message.is_empty()
@@ -5859,83 +5320,61 @@ fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Respo
                 )
                 .into());
             }
-            ok(200, &gw.send_sealed(st, name, &b.text, &link)?)
-        }
-        "send-file" => {
-            let num = |k: &str| -> Result<Option<i64>> {
-                req.query(k)
-                    .map(|v| {
-                        v.parse()
-                            .map_err(|_| HttpError(400, format!("invalid {k} {v:?}")).into())
-                    })
-                    .transpose()
-            };
-            let opts = telegram::SendOpts {
-                chat: num("chat")?,
-                reply_to: num("reply_to")?,
-                thread: num("thread")?,
-                ..Default::default()
-            };
-            let kind = req.query("as").unwrap_or("document");
-            telegram::check_upload(kind, req.body.len() as u64)
-                .map_err(|e| HttpError(413, format!("{e:#}")))?;
-            ok(
-                200,
-                &gw.send_file(
-                    st,
-                    name,
-                    kind,
-                    req.query("name").unwrap_or("file"),
-                    &req.body,
-                    req.query("caption"),
-                    &opts,
-                )?,
-            )
+            Ok(serde_json::to_value(
+                gw.send_sealed(st, name, &b.text, &link)?,
+            )?)
         }
         "edit" => {
-            let b: Edit = req.json()?;
+            let b: Edit = serde_json::from_value(body)
+                .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")))?;
             let e = crate::messaging::TgEdit {
                 text: b.text,
                 html: b.html,
                 buttons: b.buttons,
                 rows: b.rows,
             };
-            ok(
-                200,
-                &crate::messaging::ChannelSink::tg_edit(&sink, name, b.msg, &e)?,
-            )
+            Ok(serde_json::to_value(
+                crate::messaging::ChannelSink::tg_edit(&sink, name, b.msg, &e)?,
+            )?)
         }
         "retro" => {
-            let v: serde_json::Value = req.json()?;
-            let limit = match &v["limit"] {
+            let limit = match &body["limit"] {
                 serde_json::Value::Null => None,
                 l => retro_limit(Some(&l.to_string()))?,
             };
-            let o: telegram::SendOpts = serde_json::from_value(v)
+            let o: telegram::SendOpts = serde_json::from_value(body)
                 .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")))?;
-            ok(200, &gw.send_retro(st, name, &o, limit)?)
+            Ok(serde_json::to_value(gw.send_retro(st, name, &o, limit)?)?)
         }
         "pin" | "unpin" => {
-            let b: Pin = req.json()?;
-            ok(200, &gw.pin(st, name, b.msg, action == "pin", b.silent)?)
+            let b: Pin = serde_json::from_value(body)
+                .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")))?;
+            Ok(serde_json::to_value(gw.pin(
+                st,
+                name,
+                b.msg,
+                action == "pin",
+                b.silent,
+            )?)?)
         }
         "react" => {
-            let b: Msg = req.json()?;
-            ok(
-                200,
-                &crate::messaging::ChannelSink::tg_react(&sink, name, b.msg, &b.emoji)?,
-            )
+            let b: Msg = serde_json::from_value(body)
+                .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")))?;
+            Ok(serde_json::to_value(
+                crate::messaging::ChannelSink::tg_react(&sink, name, b.msg, &b.emoji)?,
+            )?)
         }
         "delete" => {
-            let b: Msg = req.json()?;
-            ok(
-                200,
-                &crate::messaging::ChannelSink::tg_rm(&sink, name, b.msg)?,
-            )
+            let b: Msg = serde_json::from_value(body)
+                .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")))?;
+            Ok(serde_json::to_value(crate::messaging::ChannelSink::tg_rm(
+                &sink, name, b.msg,
+            )?)?)
         }
         "typing" => {
-            let b: Typing = req.json()?;
-            ok(200, &gw.typing(st, name, b.chat)?)
+            let b: Typing = serde_json::from_value(body)
+                .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")))?;
+            Ok(serde_json::to_value(gw.typing(st, name, b.chat)?)?)
         }
         _ => Err(HttpError(404, format!("no telegram action {action:?}")).into()),
     }
@@ -5968,8 +5407,6 @@ fn relay_job(
 
 /// How long the server waits for the node to sign or deliver a form.
 const FORM_RELAY_TIMEOUT: Duration = Duration::from_secs(8);
-/// Longest `GET /api/forms/<id>?wait=` hold.
-const FORM_WAIT_MAX: u64 = 60;
 
 /// Delivers a submitted form through the node and records the outcome
 /// (a task event for a task target). `None` when it is not submitted.
@@ -6262,162 +5699,6 @@ fn form_loop(st: &State) {
 fn form_notify(st: &State, f: &form::Form, open: Option<&[(String, String)]>) {
     if let (Some(gw), Some(p)) = (&st.telegram, &f.prompt) {
         gw.form_outcome(st, &p.bot, p.chat, f, open);
-    }
-}
-
-/// `/api/forms` routes (the token was checked: forms are private reads).
-fn form_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
-    #[derive(Deserialize)]
-    struct Ask {
-        request: crate::sealed::Request,
-        /// Where the owner answers: `chat` (a card in an axe chat) or `tg`
-        /// (a Telegram prompt). Clients before `channel` send `telegram`.
-        channel: Option<String>,
-        /// Before `channel`: send a Telegram prompt (default true).
-        telegram: Option<bool>,
-        /// With `tg`: the Telegram bot that sends the prompt.
-        bot: Option<String>,
-        /// With `chat`: the chat that gets the card.
-        chat: Option<i64>,
-        /// The body actor (an open server's chat sender).
-        actor: Option<String>,
-    }
-    enum Channel {
-        Chat(i64, String),
-        Tg(String),
-        /// An older client's `telegram: false`: only the link.
-        Link,
-    }
-    #[derive(Deserialize)]
-    struct Submit {
-        sealed: String,
-    }
-    let now = remote::epoch();
-    let page = &st.form_page;
-    match (req.method.as_str(), path) {
-        ("POST", ["api", "forms"]) => {
-            let b: Ask = req.json()?;
-            if matches!(b.request.target, crate::sealed::Target::Runtime { .. }) {
-                return Err(HttpError(
-                    400,
-                    "runtime logins go through POST /api/runtimes/<name>/login (axe runtimes login)"
-                        .into(),
-                )
-                .into());
-            }
-            let tg = |bot: Option<String>| -> Result<Channel> {
-                let bot = bot.ok_or_else(|| {
-                    HttpError(
-                        400,
-                        "name the Telegram bot that sends the prompt (bot)".into(),
-                    )
-                })?;
-                form_sender(st, &bot).map_err(|e| HttpError(400, format!("{e:#}")))?;
-                Ok(Channel::Tg(bot))
-            };
-            let channel = match (b.channel.as_deref(), b.telegram) {
-                (Some("chat"), _) => {
-                    let chat = b.chat.ok_or_else(|| {
-                        HttpError(400, "name the chat that gets the form (chat)".into())
-                    })?;
-                    let who = chat_api::principal(st, req, b.actor.as_deref())?;
-                    // Refused before the node signs: the sender must be able
-                    // to post there.
-                    let c = messaging::get(&st.conn(), &who, chat)?;
-                    if !c.members.iter().any(|m| m.principal == who) {
-                        return Err(HttpError(
-                            403,
-                            format!("{who} is not a member of chat {chat}: a form goes only to a chat its sender is in"),
-                        )
-                        .into());
-                    }
-                    Channel::Chat(chat, who)
-                }
-                (Some("tg"), _) => tg(b.bot)?,
-                (Some(c), _) => {
-                    return Err(HttpError(400, format!("channel {c:?}: use chat or tg")).into())
-                }
-                (None, Some(false)) => Channel::Link,
-                (None, _) => tg(b.bot)?,
-            };
-            let f = sign_form(st, &b.request, now)?;
-            let mut out = f.view(page);
-            out["telegram"] = match &channel {
-                Channel::Tg(bot) => form_prompt(st, &f, bot),
-                _ => json!({"sent": false, "reason": "not asked"}),
-            };
-            if let Channel::Chat(chat, who) = &channel {
-                out["chat"] = form_post(st, req, &f, *chat, who)?;
-            }
-            let fields: Vec<String> = f
-                .spec
-                .fields
-                .iter()
-                .map(|x| format!("{} ({})", x.name, x.kind.as_str()))
-                .collect();
-            form_event(
-                st,
-                &f,
-                &format!(
-                    "asked: {}; fields {}; expires {}",
-                    f.spec.purpose,
-                    fields.join(", "),
-                    f.spec.expires
-                ),
-            );
-            axe_core::info!(
-                "axe server: form {}: asked for {}",
-                f.spec.form,
-                f.spec.target.describe()
-            );
-            ok(201, &out)
-        }
-        ("GET", ["api", "forms"]) => ok(
-            200,
-            &st.forms
-                .list(now)
-                .iter()
-                .map(|f| f.view(page))
-                .collect::<Vec<_>>(),
-        ),
-        ("GET", ["api", "forms", id]) => {
-            let wait = match req.query("wait") {
-                Some(w) => w
-                    .parse::<u64>()
-                    .map_err(|_| HttpError(400, format!("invalid wait {w:?}")))?
-                    .min(FORM_WAIT_MAX),
-                None => 0,
-            };
-            let f = if wait > 0 {
-                st.forms.wait(id, Duration::from_secs(wait), remote::epoch)
-            } else {
-                st.forms.get(id, now)
-            };
-            match f {
-                Some(f) => ok(200, &f.view(page)),
-                None => Err(HttpError(
-                    404,
-                    format!("no form {id} (unknown, or finished over an hour ago)"),
-                )
-                .into()),
-            }
-        }
-        ("POST", ["api", "forms", id, "submit"]) => {
-            let b: Submit = req.json()?;
-            let parsed = crate::sealed::Sealed::parse(&b.sealed)
-                .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            if parsed.form != *id {
-                return Err(HttpError(400, "the sealed reply is for another form".into()).into());
-            }
-            let f = crate::core::Axe::form_submit(st, &b.sealed)
-                .map_err(|e| HttpError(409, format!("{e:#}")))?;
-            ok(200, &f.view(page))
-        }
-        _ => Err(HttpError(
-            404,
-            format!("no route for {} /{}", req.method, path.join("/")),
-        )
-        .into()),
     }
 }
 
@@ -6744,10 +6025,10 @@ fn login_form(
 /// chat message, as `{chat, message}`.
 fn form_post(
     st: &State,
-    req: &Request,
     f: &form::Form,
     chat: i64,
     who: &str,
+    chain: crate::messaging::Chain,
 ) -> Result<serde_json::Value> {
     let n = f.spec.fields.len();
     let p = messaging::Post {
@@ -6766,7 +6047,7 @@ fn form_post(
         chat,
         &p,
         remote::epoch_ms(),
-        chat_api::chain(&req.auth(st).cred),
+        chain,
         f.card(&st.form_page),
     )?;
     let at = form::ChatPost {
@@ -7158,7 +6439,7 @@ mod tests {
             }))
             .unwrap()
         };
-        let out = super::redact(vec![
+        let out = axe_service::ops::bot::redact_wakes(vec![
             wake("wake", "owner", None, None),
             wake("wake", "owner", Some("axe_control_plane"), None),
             wake("wake", "bot:x", None, None),

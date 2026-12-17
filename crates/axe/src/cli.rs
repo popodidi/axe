@@ -7371,16 +7371,13 @@ fn run_board(c: &Client, bot: &str, command: &BoardCmd) -> Result<()> {
             item(&v, "moved");
         }
         BoardCmd::Done { id, why } | BoardCmd::Rm { id, why } | BoardCmd::Reopen { id, why } => {
-            let (action, verb) = match command {
-                BoardCmd::Done { .. } => ("done", "ticked"),
-                BoardCmd::Rm { .. } => ("drop", "dropped"),
-                _ => ("reopen", "reopened"),
+            let id_s = id.to_string();
+            let (op, verb) = match command {
+                BoardCmd::Done { .. } => (&axe_service::ops::bot::BOARD_DONE, "ticked"),
+                BoardCmd::Rm { .. } => (&axe_service::ops::bot::BOARD_DROP, "dropped"),
+                _ => (&axe_service::ops::bot::BOARD_REOPEN, "reopened"),
             };
-            let v: Value = c.send(
-                "POST",
-                &format!("{base}/items/{id}/{action}"),
-                json!({"why": why}),
-            )?;
+            let v: Value = c.send(op.method(), &op.url(&[bot, &id_s]), json!({"why": why}))?;
             item(&v, verb);
         }
         BoardCmd::Park {
@@ -7942,7 +7939,12 @@ fn run_schedule(c: &Client, bot: &str, command: &ScheduleCmd) -> Result<()> {
         }
         ScheduleCmd::Pause { name, why } => (name, "pause", why),
         ScheduleCmd::Resume { name, why } => (name, "resume", why),
-        ScheduleCmd::Rm { name, why } => (name, "remove", why),
+        ScheduleCmd::Rm { name, why } => {
+            let op = &axe_service::ops::bot::SCHEDULE_RM;
+            let _: Value = c.send(op.method(), &op.url(&[bot, name]), json!({ "why": why }))?;
+            println!("{name}: remove");
+            return Ok(());
+        }
     };
     let _: Value = c.send(
         "POST",
@@ -8369,33 +8371,13 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 json!({"shrink_at": shrink_at,
                     "inline_notes": inline_notes.as_deref().map(|r| r == "on")})
             });
-            if let Some(f) = notes_file {
-                let _: Bot = c.send(
-                    "PUT",
-                    &format!("/api/bots/{name}/notes"),
-                    json!({"notes":read_file(f)?,"why":why,"notes_rev":notes_rev}),
-                )?;
-                let other = agent.is_some()
-                    || max_concurrent_runs.is_some()
-                    || home_context.is_some()
-                    || node.is_some()
-                    || backup.is_some()
-                    || identity_file.is_some()
-                    || conduct_file.is_some()
-                    || nudge_after.is_some()
-                    || repos.is_some()
-                    || !label.is_empty()
-                    || !unlabel.is_empty()
-                    || retro_edit.is_some()
-                    || rotation_edit.is_some();
-                if !other {
-                    return Ok(());
-                }
-            }
+            let notes = read(notes_file)?;
+            let op = &axe_service::ops::bot::SET;
             let b: Bot = c.send(
-                "PATCH",
-                &format!("/api/bots/{name}"),
+                op.method(),
+                &op.url(&[name]),
                 json!({"identity":read(identity_file)?,"conduct":read(conduct_file)?,
+                    "notes":notes,"notes_rev":notes_rev,
                     "nudge_after":nudge_after,"repos":repos,
                     "add_labels":label,"remove_labels":unlabel,
                     "retro":retro_edit,"owner_ref":owner_ref,"rotation":rotation_edit,
@@ -8639,9 +8621,10 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             all_routines,
             why,
         } => {
+            let op = &axe_service::ops::bot::UNSUBSCRIBE;
             let _: Value = c.send(
-                "POST",
-                &format!("/api/bots/{name}/subscriptions/remove"),
+                op.method(),
+                &op.url(&[name]),
                 json!({"label": label,
                     "all": *all,
                     "service": all_or(service, *all_services),
@@ -8675,9 +8658,10 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             println!("{}", format_subscription(&s));
         }
         BotCmd::Unwatch { task, bot, why } => {
+            let op = &axe_service::ops::bot::UNSUBSCRIBE;
             let _: Value = c.send(
-                "POST",
-                &format!("/api/bots/{bot}/subscriptions/remove"),
+                op.method(),
+                &op.url(&[bot]),
                 json!({"task": task, "why": why}),
             )?;
             println!("unwatched");

@@ -104,6 +104,41 @@ fn telegram_calls_core_actions_not_the_database_hooks() {
     );
 }
 
+/// Migrated S4 operations in `axe-telegram` must go through
+/// `axe_service::Service::dispatch`, never bypassing it via `core::Axe`.
+const TELEGRAM_MIGRATED_BYPASS: &[&str] = &[
+    ".bot_change(",
+    ".bot_change_in(",
+    ".bot_edit(",
+    ".board_view_set(",
+    ".board_views(",
+    ".board(",
+    ".bot_runs(",
+    ".get_bot(",
+    ".rate(",
+    ".accept_recs(",
+    ".bot_retro(",
+    ".form_submit(",
+    ".login_link(",
+    ".add_wake(",
+];
+
+#[test]
+fn telegram_dispatches_migrated_ops_through_service() {
+    let text = src("telegram.rs");
+    assert!(
+        text.contains("axe_service::Service::new("),
+        "telegram.rs must dispatch migrated operations through axe_service::Service::dispatch"
+    );
+    let (n, hits) = count("telegram.rs", TELEGRAM_MIGRATED_BYPASS);
+    assert_eq!(
+        n,
+        0,
+        "telegram.rs bypasses axe_service::Service::dispatch for migrated ops:\n  {}",
+        hits.join("\n  ")
+    );
+}
+
 fn count(file: &str, pats: &[&str]) -> (usize, Vec<String>) {
     let hits: Vec<String> = code_lines(file)
         .into_iter()
@@ -386,17 +421,7 @@ fn telegram_axe_calls() -> std::collections::BTreeSet<String> {
 /// can do it too (store doc harvis/research/20261128-axe-core-interface-review.md,
 /// step P1).
 const TWINS: &[(&str, &str)] = &[
-    ("accept_recs", r#"("POST", ["api", "asks", "accept"])"#),
-    ("rate", r#"("POST", ["api", "asks", id, "rate"])"#),
     ("ratings", r#"("GET", ["api", "asks"])"#),
-    ("bot_retro", r#"("GET", ["api", "asks", "retro"])"#),
-    ("get_bot", r#"("GET", ["api", "bots", name])"#),
-    (
-        "bot_change",
-        r#"("POST", ["api", "bots", name, action @ ("pause" | "resume" | "stop" | "reset")])"#,
-    ),
-    ("bot_runs", r#"("GET", ["api", "bot-runs"])"#),
-    ("add_wake", r#"("POST", ["api", "bots", name, "wakes"])"#),
     ("runtimes", r#"("GET", ["api", "runtimes"])"#),
     // A bot's node as the runtime routes' target: their `?node=`.
     (
@@ -429,14 +454,7 @@ const TWINS: &[(&str, &str)] = &[
         r#"("POST", ["api", "runtimes", name, "retry"])"#,
     ),
     ("view", r#"("GET", ["api", "views", view])"#),
-    ("form_submit", r#"("POST", ["api", "forms", id, "submit"])"#),
     ("task_exists", r#"("GET", ["api", "tasks", id])"#),
-    ("board", r#"("GET", ["api", "bots", name, "board"])"#),
-    ("login_link", r#"("POST", ["api", "login-links"])"#),
-    (
-        "board_view_set",
-        r#"("PUT", ["api", "bots", name, "board", "views", channel, chat])"#,
-    ),
 ];
 
 /// `core::Axe` methods Telegram calls that are the channel's own

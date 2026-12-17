@@ -4729,6 +4729,17 @@ DROP TABLE bot_subscriptions;",
     Ok(())
 }
 
+/// The bot name a queued wake belongs to (`None`: no such wake).
+pub fn wake_bot_name(conn: &Connection, id: i64) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT b.name FROM bot_wakes w JOIN bots b ON b.id = w.bot_id WHERE w.id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 #[cfg(test)]
 mod wake_line_tests {
     use super::*;

@@ -30,8 +30,10 @@ pub static LIST: Op = Op {
     legacy: &[],
     cli: Some(["blob", "list"]),
     perm: PERM,
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: list,
 };
 
@@ -46,8 +48,10 @@ pub static RESOLVE: Op = Op {
     legacy: &[],
     cli: None,
     perm: PERM,
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: resolve,
 };
 
@@ -62,8 +66,10 @@ pub static LINK: Op = Op {
     legacy: &[],
     cli: Some(["blob", "link"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Collaboration),
     work_of: None,
+    security_check: None,
     handler: link,
 };
 

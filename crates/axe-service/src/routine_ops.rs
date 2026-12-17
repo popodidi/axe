@@ -27,8 +27,10 @@ const fn read(
         legacy,
         cli: Some(cli),
         perm: PERM,
+        resource_of: None,
         class: None,
         work_of: None,
+        security_check: None,
         handler,
     }
 }
@@ -52,8 +54,10 @@ const fn action(
         legacy: &[],
         cli: Some(cli),
         perm: PERM,
+        resource_of: None,
         class: Some(Class::Work),
         work_of: Some(routine_work),
+        security_check: None,
         handler,
     }
 }
@@ -108,8 +112,10 @@ pub static ADD: Op = Op {
     legacy: &[],
     cli: Some(["routine", "add"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(|_| Work::NewRoutine),
+    security_check: None,
     handler: save,
 };
 
@@ -124,8 +130,10 @@ pub static SET: Op = Op {
     legacy: &[],
     cli: Some(["routine", "set"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(routine_work),
+    security_check: None,
     handler: save,
 };
 
@@ -167,8 +175,10 @@ pub static RM: Op = Op {
     }],
     cli: Some(["routine", "rm"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(routine_work),
+    security_check: None,
     handler: |c| change(c, "archive"),
 };
 

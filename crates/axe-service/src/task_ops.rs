@@ -30,8 +30,10 @@ const fn read(
         legacy: &[],
         cli,
         perm: PERM,
+        resource_of: None,
         class: None,
         work_of: None,
+        security_check: None,
         handler,
     }
 }
@@ -55,8 +57,10 @@ const fn action(
         legacy: &[],
         cli: Some(cli),
         perm: PERM,
+        resource_of: None,
         class: Some(Class::Work),
         work_of: Some(task_work),
+        security_check: None,
         handler,
     }
 }
@@ -104,8 +108,10 @@ pub static ADD: Op = Op {
     legacy: &[],
     cli: Some(["task", "add"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(|_| Work::NewTask),
+    security_check: None,
     handler: add,
 };
 
@@ -120,8 +126,10 @@ pub static SET: Op = Op {
     legacy: &[],
     cli: Some(["task", "set"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(task_work),
+    security_check: None,
     handler: set,
 };
 

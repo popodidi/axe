@@ -153,6 +153,13 @@ impl Call<'_> {
         let w: Who = self.req.json()?;
         Ok(self.caller.actor(w.actor, w.session))
     }
+
+    /// The writer for a portal-writable op: `owner` from a browser session,
+    /// else [`Call::actor`].
+    pub fn writer(&self) -> Result<Actor, ServiceError> {
+        let w: Who = self.req.json()?;
+        Ok(self.caller.writer(w.actor, w.session))
+    }
 }
 
 /// A write's `actor` and `session` (the client fills them in).
@@ -218,6 +225,13 @@ impl Reply {
     }
 }
 
+/// Extra security-config check for bot/task-run callers.
+pub type SecurityCheck = fn(
+    &axe_core::Connection,
+    &axe_core::iam::Ctx,
+    &Request,
+) -> anyhow::Result<Option<(String, String)>>;
+
 /// One operation of the service layer.
 pub struct Op {
     /// `<noun>.<verb>`, unique.
@@ -232,12 +246,20 @@ pub struct Op {
     pub legacy: &'static [Route],
     /// The CLI command it backs (`["rule", "add"]`), if any.
     pub cli: Option<[&'static str; 2]>,
-    /// The permission it needs, on `*` (`iam::PERMS`).
+    /// The permission it needs (`iam::PERMS`), checked on [`Op::resource_of`]
+    /// (default `*`).
     pub perm: &'static str,
+    /// The resource [`Op::perm`] is checked on (`bot:<name>`, `wake:<id>`);
+    /// `None` checks `*`.
+    pub resource_of: Option<fn(&Request) -> String>,
     /// The class of a write; `None` for a read.
     pub class: Option<Class>,
     /// The owned item a [`Class::Work`] call changes.
     pub work_of: Option<fn(&Request) -> Work>,
+    /// Extra security-config check for bot/task-run callers (e.g. executable
+    /// bot fields, bot channels, sealed form target/sender). Returns
+    /// `Some((why, target))` to refuse with 403 (`missing_perm: "iam.admin"`).
+    pub security_check: Option<SecurityCheck>,
     pub handler: fn(&Call) -> Result<Reply, ServiceError>,
 }
 

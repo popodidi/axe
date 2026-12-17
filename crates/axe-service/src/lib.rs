@@ -18,13 +18,18 @@
 //! (`crates/axe-server/src/server.rs`, `access.rs`) still serves the rest.
 //! `crates/axe/tests/service_ops.rs` keeps the registry, the server, the CLI
 //! and `docs/user/reference/api.md` in step.
+mod admission_ops;
+mod ask_ops;
 mod blob_ops;
+mod bot_ops;
 mod caller;
 mod chat_ops;
 mod doc_ops;
 mod error;
+mod form_ops;
 mod goal_ops;
 mod host;
+mod iam_ops;
 mod op;
 mod rc_ops;
 mod repo_ops;
@@ -97,6 +102,21 @@ pub static OPS: &[&Op] = &[
     &routine_ops::RM,
     &chat_ops::EMPTY,
     &chat_ops::PRUNE,
+    &chat_ops::LIST,
+    &chat_ops::NEW,
+    &chat_ops::PAIR,
+    &chat_ops::SHOW,
+    &chat_ops::SET,
+    &chat_ops::LOG,
+    &chat_ops::MESSAGE,
+    &chat_ops::SEND,
+    &chat_ops::THREAD,
+    &chat_ops::PRESS,
+    &chat_ops::EDIT,
+    &chat_ops::READ,
+    &chat_ops::MEMBERS,
+    &chat_ops::MEMBER_ADD,
+    &chat_ops::MEMBER_RM,
     &rc_ops::LIST,
     &rc_ops::SHOW,
     &rc_ops::SET,
@@ -132,6 +152,95 @@ pub static OPS: &[&Op] = &[
     &tunnel_ops::ADD,
     &tunnel_ops::EXTEND,
     &tunnel_ops::RM,
+    &admission_ops::SHOW,
+    &admission_ops::HOLD,
+    &admission_ops::RELEASE,
+    &admission_ops::LAPSED,
+    &ask_ops::LIST,
+    &ask_ops::STATS,
+    &ask_ops::RETRO,
+    &ask_ops::SHOW,
+    &ask_ops::RATE,
+    &ask_ops::REC,
+    &ask_ops::RECS,
+    &ask_ops::ACCEPT,
+    &form_ops::LIST,
+    &form_ops::SHOW,
+    &form_ops::ASK,
+    &form_ops::SUBMIT,
+    &iam_ops::IAM_LIST,
+    &iam_ops::IAM_GRANT,
+    &iam_ops::IAM_REVOKE,
+    &iam_ops::IAM_AUDIT_WAKES,
+    &iam_ops::TOKEN_LIST,
+    &iam_ops::TOKEN_CREATE,
+    &iam_ops::TOKEN_PAIR,
+    &iam_ops::TOKEN_REVOKE,
+    &iam_ops::WEB_LOGIN_LINK,
+    &iam_ops::BOT_ACCESS_LIST,
+    &iam_ops::BOT_ACCESS_ALLOW,
+    &iam_ops::BOT_ACCESS_DENY,
+    &bot_ops::LIST,
+    &bot_ops::ADD,
+    &bot_ops::SHOW,
+    &bot_ops::SET,
+    &bot_ops::NOTES_APPEND,
+    &bot_ops::NOTES_ARCHIVE,
+    &bot_ops::CONTEXTS,
+    &bot_ops::LOG,
+    &bot_ops::ACTIVITY,
+    &bot_ops::RENAME,
+    &bot_ops::ARCHIVE,
+    &bot_ops::UNARCHIVE,
+    &bot_ops::PAUSE,
+    &bot_ops::RESUME,
+    &bot_ops::STOP,
+    &bot_ops::RESET,
+    &bot_ops::INBOX,
+    &bot_ops::WAKES,
+    &bot_ops::WAKE,
+    &bot_ops::WAKE_SET,
+    &bot_ops::WAKE_RM,
+    &bot_ops::RUNS,
+    &bot_ops::RUN_SHOW,
+    &bot_ops::RUN_LOG,
+    &bot_ops::RUN_META,
+    &bot_ops::SCHEDULES,
+    &bot_ops::SCHEDULE_ADD,
+    &bot_ops::SCHEDULE_SET,
+    &bot_ops::SCHEDULE_PAUSE,
+    &bot_ops::SCHEDULE_RESUME,
+    &bot_ops::SCHEDULE_RM,
+    &bot_ops::SUBSCRIPTIONS,
+    &bot_ops::SUBSCRIBE,
+    &bot_ops::UNSUBSCRIBE,
+    &bot_ops::BOARD,
+    &bot_ops::BOARD_ITEMS,
+    &bot_ops::BOARD_ADD,
+    &bot_ops::BOARD_SET,
+    &bot_ops::BOARD_DONE,
+    &bot_ops::BOARD_REOPEN,
+    &bot_ops::BOARD_DROP,
+    &bot_ops::BOARD_PARK,
+    &bot_ops::BOARD_VIEWS,
+    &bot_ops::BOARD_VIEW_SET,
+    &bot_ops::CHANNELS,
+    &bot_ops::CHANNEL_LIST,
+    &bot_ops::CHANNEL_EVENTS,
+    &bot_ops::CHANNEL_CONNECT,
+    &bot_ops::CHANNEL_SET,
+    &bot_ops::CHANNEL_PAIR,
+    &bot_ops::CHANNEL_RM,
+    &bot_ops::TG_HISTORY,
+    &bot_ops::TG_SEND,
+    &bot_ops::TG_SEND_SEALED,
+    &bot_ops::TG_EDIT,
+    &bot_ops::TG_RETRO,
+    &bot_ops::TG_PIN,
+    &bot_ops::TG_UNPIN,
+    &bot_ops::TG_REACT,
+    &bot_ops::TG_DELETE,
+    &bot_ops::TG_TYPING,
 ];
 
 /// The operations by noun, for the CLI: `ops::rule::ADD.url(&[])`, with
@@ -160,7 +269,10 @@ pub mod ops {
         };
     }
     pub mod chat {
-        pub use crate::chat_ops::{EMPTY, PRUNE};
+        pub use crate::chat_ops::{
+            MemberAdd, Pair, Press, ReadCursor, EDIT, EMPTY, LIST, LOG, MEMBERS, MEMBER_ADD,
+            MEMBER_RM, MESSAGE, NEW, PAIR, PRESS, PRUNE, READ, SEND, SET, SHOW, THREAD,
+        };
     }
     pub mod rc {
         pub use crate::rc_ops::{
@@ -187,6 +299,38 @@ pub mod ops {
     }
     pub mod tunnel {
         pub use crate::tunnel_ops::{Extend, ADD, EXTEND, LIST, RM, SHOW};
+    }
+    pub mod admission {
+        pub use crate::admission_ops::{Hold, Lapsed, HOLD, LAPSED, RELEASE, SHOW};
+    }
+    pub mod ask {
+        pub use crate::ask_ops::{
+            Accept, Rate, RecMany, RecOne, ACCEPT, LIST, RATE, REC, RECS, RETRO, SHOW, STATS,
+        };
+    }
+    pub mod form {
+        pub use crate::form_ops::{Ask, Submit, ASK, LIST, SHOW, SUBMIT};
+    }
+    pub mod iam {
+        pub use crate::iam_ops::{
+            Binding, BotAccess, LoginLink, TokenCreate, TokenRevoke, BOT_ACCESS_ALLOW,
+            BOT_ACCESS_DENY, BOT_ACCESS_LIST, IAM_AUDIT_WAKES, IAM_GRANT, IAM_LIST, IAM_REVOKE,
+            TOKEN_CREATE, TOKEN_LIST, TOKEN_PAIR, TOKEN_REVOKE, WEB_LOGIN_LINK,
+        };
+    }
+    pub mod bot {
+        pub use crate::bot_ops::{
+            redact_wakes, Add, Archive, BoardState, Inbox, NotesText, Rename, ScheduleAdd,
+            ScheduleChange, ScheduleSet, Set, StateChange, Subscribe, Unsubscribe, ACTIVITY, ADD,
+            ARCHIVE, BOARD, BOARD_ADD, BOARD_DONE, BOARD_DROP, BOARD_ITEMS, BOARD_PARK,
+            BOARD_REOPEN, BOARD_SET, BOARD_VIEWS, BOARD_VIEW_SET, CHANNELS, CHANNEL_CONNECT,
+            CHANNEL_EVENTS, CHANNEL_LIST, CHANNEL_PAIR, CHANNEL_RM, CHANNEL_SET, CONTEXTS,
+            EXEC_BOT_FIELDS, INBOX, LIST, LOG, NOTES_APPEND, NOTES_ARCHIVE, PAUSE, RENAME, RESET,
+            RESUME, RUNS, RUN_LOG, RUN_META, RUN_SHOW, SCHEDULES, SCHEDULE_ADD, SCHEDULE_PAUSE,
+            SCHEDULE_RESUME, SCHEDULE_RM, SCHEDULE_SET, SET, SHOW, STOP, SUBSCRIBE, SUBSCRIPTIONS,
+            TG_DELETE, TG_EDIT, TG_HISTORY, TG_PIN, TG_REACT, TG_RETRO, TG_SEND, TG_SEND_SEALED,
+            TG_TYPING, TG_UNPIN, UNARCHIVE, UNSUBSCRIBE, WAKE, WAKES, WAKE_RM, WAKE_SET,
+        };
     }
 }
 

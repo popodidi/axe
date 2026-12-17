@@ -10,11 +10,17 @@ use axe_core::iam;
 use axe_service::{Caller, Host, Reply, Request, Service, ServiceError};
 use serde_json::{json, Value};
 
+struct NoopChatSink;
+impl axe_core::messaging::EventSink for NoopChatSink {
+    fn emit(&self, _: axe_core::messaging::CoreEvent) {}
+}
+
 /// The service layer over the started server's database and stores.
 struct Db {
     conn: Mutex<axe_core::Connection>,
     docs: axe_core::doc::Store,
     blobs: axe_core::blob::Store,
+    forms: axe_core::form::Forms,
     tunnels_domain: Option<String>,
 }
 
@@ -32,6 +38,10 @@ impl Db {
             conn: Mutex::new(c),
             docs,
             blobs,
+            forms: axe_core::form::Forms::open(
+                srv.db.with_file_name("forms.json"),
+                axe_core::remote::epoch(),
+            ),
             tunnels_domain: tunnels_domain.map(String::from),
         }
     }
@@ -131,6 +141,269 @@ impl Host for Db {
     fn rc_request(&self, _: &str, _: Value, _: std::time::Duration) -> Result<Value, ServiceError> {
         Err(ServiceError::bad_request("not in this test"))
     }
+    fn admission_view(&self) -> Value {
+        json!({"admitting": true, "hold": null})
+    }
+    fn admission_job(&self, _: Value) -> Result<Value, ServiceError> {
+        Err(ServiceError::new(503, "no node connected"))
+    }
+    fn accept_recs(
+        &self,
+        actor: &axe_core::db::Actor,
+        items: &[axe_core::ask::RetroItem],
+    ) -> Result<usize, ServiceError> {
+        let mut conn = self.conn.lock().unwrap();
+        let mut n = 0;
+        for i in items {
+            if !i.rec.is_empty() && axe_core::ask::rate(&mut conn, actor, &i.ask, &i.rec).is_ok() {
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+    fn forms(&self) -> &axe_core::form::Forms {
+        &self.forms
+    }
+    fn form_page(&self) -> &str {
+        "https://form.example"
+    }
+    fn form_sender_ok(&self, _: &str) -> Result<(), ServiceError> {
+        Ok(())
+    }
+    fn form_sign(
+        &self,
+        _: &axe_core::sealed::Request,
+        _: i64,
+    ) -> Result<axe_core::form::Form, ServiceError> {
+        Err(ServiceError::new(503, "no node connected"))
+    }
+    fn form_prompt(&self, _: &axe_core::form::Form, _: &str) -> Value {
+        json!({"sent": false})
+    }
+    fn form_post(
+        &self,
+        _: &axe_core::form::Form,
+        _: i64,
+        _: &str,
+        _: axe_core::messaging::Chain,
+    ) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn form_event(&self, _: &axe_core::form::Form, _: &str) {}
+    fn form_submit(&self, _: &str) -> Result<axe_core::form::Form, ServiceError> {
+        Err(ServiceError::new(409, "no node connected"))
+    }
+    fn portal_url(&self) -> Option<String> {
+        self.tunnels_domain
+            .as_deref()
+            .map(|d| format!("http://{d}"))
+    }
+    fn page_url(&self, path: &str) -> Option<String> {
+        self.tunnels_domain
+            .as_deref()
+            .map(|d| format!("http://{d}{path}"))
+    }
+    fn login_link(
+        &self,
+        _: i64,
+        _: Option<&str>,
+        _: Option<&str>,
+        _: &iam::By,
+    ) -> Result<(String, i64), ServiceError> {
+        Ok(("/login?code=test".into(), 1_900_000_000))
+    }
+    fn owner_alert(&self, _: &str, _: &str) -> Value {
+        Value::Null
+    }
+    fn on_cross_bot_denial(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: &str,
+        _: &[String],
+    ) {
+    }
+    fn chat_sink(&self) -> Box<dyn axe_core::messaging::EventSink + '_> {
+        Box::new(NoopChatSink)
+    }
+    fn bot_runtime_ok(&self, _: &str, _: &str) -> Result<(), ServiceError> {
+        Ok(())
+    }
+    fn bot_wake_hold(&self, _: &axe_core::bot::Bot) -> Value {
+        Value::Null
+    }
+    fn bot_edit(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        edit: &axe_core::bot::Edit,
+        why: &str,
+    ) -> Result<axe_core::bot::Bot, ServiceError> {
+        let mut conn = self.conn.lock().unwrap();
+        Ok(axe_core::bot::edit(
+            &mut conn,
+            actor,
+            name,
+            edit,
+            why,
+            &|_, _| Ok(()),
+        )?)
+    }
+    fn bot_change_in(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        action: &str,
+        context: Option<&str>,
+    ) -> Result<axe_core::bot::Bot, ServiceError> {
+        let mut conn = self.conn.lock().unwrap();
+        Ok(axe_core::bot::change_in(
+            &mut conn, actor, name, action, context,
+        )?)
+    }
+    fn bot_archive_notes(
+        &self,
+        _: &axe_core::bot::Bot,
+        _: &str,
+        _: &str,
+    ) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn bot_renamed(
+        &self,
+        _: &axe_core::db::Actor,
+        bot: axe_core::bot::Bot,
+        _: axe_core::bot::Renamed,
+    ) -> Value {
+        serde_json::to_value(bot).unwrap_or_default()
+    }
+    fn bot_archived(&self, _: &str) {}
+    fn bot_run_log(&self, _: i64, _: &[(String, String)]) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn bot_run_meta(&self, _: i64) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn bot_board(&self, _: &str, _: Option<i64>) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn bot_board_items(&self, name: &str) -> Result<Value, ServiceError> {
+        let conn = self.conn.lock().unwrap();
+        let items = axe_core::board::items(&conn, name)?;
+        Ok(serde_json::to_value(items).unwrap_or_default())
+    }
+    fn bot_board_add(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        item: &axe_core::board::NewItem,
+    ) -> Result<Value, ServiceError> {
+        let mut conn = self.conn.lock().unwrap();
+        let out = axe_core::board::add(&mut conn, actor, name, item, axe_core::remote::epoch())?;
+        Ok(serde_json::to_value(out).unwrap_or_default())
+    }
+    fn bot_board_edit(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        id: i64,
+        edit: &axe_core::board::ItemEdit,
+    ) -> Result<Value, ServiceError> {
+        let mut conn = self.conn.lock().unwrap();
+        let out =
+            axe_core::board::edit(&mut conn, actor, name, id, edit, axe_core::remote::epoch())?;
+        Ok(serde_json::to_value(out).unwrap_or_default())
+    }
+    fn bot_board_state(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        id: i64,
+        state: &str,
+        why: &str,
+    ) -> Result<Value, ServiceError> {
+        let mut conn = self.conn.lock().unwrap();
+        let out = axe_core::board::set_state(
+            &mut conn,
+            actor,
+            name,
+            id,
+            state,
+            why,
+            axe_core::remote::epoch(),
+        )?;
+        Ok(serde_json::to_value(out).unwrap_or_default())
+    }
+    fn bot_board_park(
+        &self,
+        _: &axe_core::db::Actor,
+        _: &str,
+        _: &axe_core::board::Park,
+        _: bool,
+    ) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn bot_board_views(&self, name: &str) -> Result<Value, ServiceError> {
+        let conn = self.conn.lock().unwrap();
+        let out = axe_core::board::views(&conn, name)?;
+        Ok(serde_json::to_value(out).unwrap_or_default())
+    }
+    fn bot_board_view_set(
+        &self,
+        _: &axe_core::db::Actor,
+        _: &str,
+        _: &str,
+        _: i64,
+        _: i64,
+        _: &axe_core::board::ViewEdit,
+    ) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn bot_channel_running(&self, _: i64) -> bool {
+        false
+    }
+    fn bot_channel_connect(
+        &self,
+        _: &str,
+        _: &str,
+        _: Value,
+        _: axe_core::db::Actor,
+    ) -> Result<Reply, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn bot_channel_set(
+        &self,
+        _: &str,
+        _: &str,
+        _: Value,
+        _: axe_core::db::Actor,
+    ) -> Result<Reply, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn bot_channel_pair(
+        &self,
+        _: &str,
+        _: &str,
+        _: axe_core::db::Actor,
+    ) -> Result<Reply, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn bot_channel_rm(
+        &self,
+        _: &str,
+        _: &str,
+        _: axe_core::db::Actor,
+    ) -> Result<Reply, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn bot_tg_action(&self, _: &str, _: &str, _: Value) -> Result<Value, ServiceError> {
+        Err(ServiceError::new(
+            409,
+            "telegram is not configured on this server",
+        ))
+    }
 }
 
 /// The caller the server builds for `principal`'s API key
@@ -142,7 +415,8 @@ fn caller(principal: &str, actor_of: fn(Option<String>) -> String) -> Caller {
     };
     Caller {
         checked: Some(ctx.clone()),
-        bot: principal.starts_with("bot:").then_some(ctx),
+        bot: principal.starts_with("bot:").then_some(ctx.clone()),
+        iam_ctx: ctx,
         by: iam::By {
             token_id: None,
             actor: principal.into(),
@@ -151,6 +425,12 @@ fn caller(principal: &str, actor_of: fn(Option<String>) -> String) -> Caller {
         node: false,
         owner: principal == iam::OWNER,
         portal_session: false,
+        token_id: None,
+        token_kind: Some(iam::API_KEY.into()),
+        run_id: None,
+        context_id: None,
+        open: false,
+        ops: principal == iam::OPS,
     }
 }
 
@@ -552,4 +832,377 @@ fn doc_blob_service_and_tunnel_parity() {
         assert_eq!(over_http.1["blocked_by"], common::OWNER);
         assert_eq!(over_http.1["missing_perm"], "bot.control");
     }
+}
+
+#[test]
+fn s4_bot_chat_ask_form_iam_admission_parity() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = common::Server::start(dir.path());
+    let host = Db::open(&srv);
+    let owner = owner();
+    let bot_name = common::OWNER.strip_prefix("bot:").unwrap();
+    common::seed_bot(&srv.db, bot_name);
+
+    // Bot reads parity.
+    for target in [
+        "/api/bots".to_string(),
+        format!("/api/bots/{bot_name}"),
+        format!("/api/bots/{bot_name}/events"),
+        format!("/api/bots/{bot_name}/contexts"),
+        format!("/api/bots/{bot_name}/schedules"),
+        format!("/api/bots/{bot_name}/subscriptions"),
+        format!("/api/bots/{bot_name}/board/items"),
+        format!("/api/bots/{bot_name}/board/views"),
+        format!("/api/bots/{bot_name}/access"),
+        "/api/channels".into(),
+        "/api/forms".into(),
+        "/api/forms/missing-form".into(),
+        "/api/asks".into(),
+        "/api/asks/stats".into(),
+        "/api/asks/retro".into(),
+        "/api/asks/missing-ask".into(),
+        "/api/iam/bindings".into(),
+        "/api/iam/audit-wakes".into(),
+    ] {
+        let over_http = http(&srv, common::TOKEN, "GET", &target, Value::Null);
+        let direct = dispatch(&host, &owner, "GET", &target, Value::Null);
+        assert_eq!(over_http, direct, "GET {target}");
+    }
+
+    // Unified bot.set (`PATCH /api/bots/{name}`) with notes + notes_rev conflict
+    // and legacy `PUT /api/bots/{name}/notes` alias parity.
+    let (s1, v1) = http(
+        &srv,
+        common::TOKEN,
+        "PATCH",
+        &format!("/api/bots/{bot_name}"),
+        json!({"notes": "v1 notes", "why": "set via unified bot.set"}),
+    );
+    assert_eq!(s1, 200, "{v1}");
+    assert_eq!(v1["notes"], "v1 notes");
+    let rev1 = v1["notes_rev"].as_i64().unwrap();
+    // Stale notes_rev -> 409 conflict on both HTTP and direct dispatch.
+    let stale_body = json!({"notes": "stale", "notes_rev": rev1 - 1, "why": "conflict"});
+    let over_http = http(
+        &srv,
+        common::TOKEN,
+        "PATCH",
+        &format!("/api/bots/{bot_name}"),
+        stale_body.clone(),
+    );
+    let direct = dispatch(
+        &host,
+        &owner,
+        "PATCH",
+        &format!("/api/bots/{bot_name}"),
+        stale_body,
+    );
+    assert_eq!(over_http.0, 409);
+    assert_eq!(over_http, direct);
+    // Legacy PUT /notes alias writes the same way.
+    let (s2, v2) = http(
+        &srv,
+        common::TOKEN,
+        "PUT",
+        &format!("/api/bots/{bot_name}/notes"),
+        json!({"notes": "v2 notes", "notes_rev": rev1, "why": "legacy alias"}),
+    );
+    assert_eq!(s2, 200, "{v2}");
+    assert_eq!(v2["notes"], "v2 notes");
+    assert_eq!(v2["notes_rev"].as_i64().unwrap(), rev1 + 1);
+    // CLI `axe bot set --notes-file` uses unified bot.set.
+    let nf = dir.path().join("notes.md");
+    std::fs::write(&nf, "v3 cli notes").unwrap();
+    srv.ok(&[
+        "bot",
+        "set",
+        bot_name,
+        "--notes-file",
+        nf.to_str().unwrap(),
+        "--why",
+        "cli unified",
+    ]);
+    assert_eq!(
+        srv.get(&format!("/api/bots/{bot_name}"))["notes"],
+        "v3 cli notes"
+    );
+
+    // Canonical DELETE vs legacy POST aliases for schedule, subscription, board item.
+    for sched in ["s-canon", "s-legacy"] {
+        let (sc, _) = http(
+            &srv,
+            common::TOKEN,
+            "POST",
+            &format!("/api/bots/{bot_name}/schedules"),
+            json!({"name": sched, "cron": "0 9 * * *", "objective": "ping", "why": "test"}),
+        );
+        assert_eq!(sc, 201);
+    }
+    let del_sched = http(
+        &srv,
+        common::TOKEN,
+        "DELETE",
+        &format!("/api/bots/{bot_name}/schedules/s-canon"),
+        json!({"why": "rm"}),
+    );
+    let leg_sched = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        &format!("/api/bots/{bot_name}/schedules/s-legacy/remove"),
+        json!({"why": "rm"}),
+    );
+    assert_eq!(del_sched.0, 200);
+    assert_eq!(leg_sched.0, 200);
+    assert_eq!(del_sched.1["action"], "remove");
+    assert_eq!(leg_sched.1["action"], "remove");
+
+    let (bi1_s, bi1) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        &format!("/api/bots/{bot_name}/board/items"),
+        json!({"text": "item 1"}),
+    );
+    let (bi2_s, bi2) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        &format!("/api/bots/{bot_name}/board/items"),
+        json!({"text": "item 2"}),
+    );
+    assert_eq!((bi1_s, bi2_s), (201, 201));
+    let id1 = bi1["id"].as_i64().unwrap();
+    let id2 = bi2["id"].as_i64().unwrap();
+    let drop_canon = http(
+        &srv,
+        common::TOKEN,
+        "DELETE",
+        &format!("/api/bots/{bot_name}/board/items/{id1}"),
+        json!({"why": "done"}),
+    );
+    let drop_leg = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        &format!("/api/bots/{bot_name}/board/items/{id2}/drop"),
+        json!({"why": "done"}),
+    );
+    assert_eq!((drop_canon.0, drop_leg.0), (200, 200));
+    assert_eq!(drop_canon.1["state"], "dropped");
+    assert_eq!(drop_leg.1["state"], "dropped");
+
+    // Chat create, send, log, members parity.
+    let (cs, chat) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/chats",
+        json!({"title": "s4 parity", "with": [common::OWNER]}),
+    );
+    assert_eq!(cs, 201, "{chat}");
+    let cid = chat["id"].as_i64().unwrap();
+    let (ms, msg) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        &format!("/api/chats/{cid}/messages"),
+        json!({"text": "hello chat", "client": "headless_cli"}),
+    );
+    assert_eq!(ms, 201, "{msg}");
+    for target in [
+        "/api/chats".to_string(),
+        format!("/api/chats/{cid}"),
+        format!("/api/chats/{cid}/messages"),
+        format!("/api/chats/{cid}/members"),
+    ] {
+        assert_eq!(
+            http(&srv, common::TOKEN, "GET", &target, Value::Null),
+            dispatch(&host, &owner, "GET", &target, Value::Null),
+            "GET {target}"
+        );
+    }
+
+    // IAM grant/revoke + token create/revoke parity on isolated fixtures.
+    common::seed_bot(&srv.db, "other");
+    let (gs, gv) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/iam/bindings",
+        json!({"principal": "bot:other", "perm": "bot.reach", "resource": common::OWNER, "why": "test"}),
+    );
+    assert_eq!(gs, 201, "{gv}");
+    let (rs, rv) = dispatch(
+        &host,
+        &owner,
+        "DELETE",
+        "/api/iam/bindings",
+        json!({"principal": "bot:other", "perm": "bot.reach", "resource": common::OWNER, "why": "cleanup"}),
+    );
+    assert_eq!(rs, 200, "{rv}");
+    assert_eq!(rv["changed"], true);
+
+    let (ts, tv) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/tokens",
+        json!({"label": "parity-key", "role": "roles/stats.reader"}),
+    );
+    assert_eq!(ts, 201, "{tv}");
+    let tok_id = tv["token"]["id"].as_i64().unwrap();
+    let (ds, dv) = dispatch(
+        &host,
+        &owner,
+        "DELETE",
+        &format!("/api/tokens/{tok_id}"),
+        json!({"why": "cleanup"}),
+    );
+    assert_eq!(ds, 200, "{dv}");
+}
+
+#[test]
+fn s4_security_and_access_control_parity() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = common::Server::start(dir.path());
+    let host = Db::open(&srv);
+    let bot_name = common::OWNER.strip_prefix("bot:").unwrap();
+    common::seed_bot(&srv.db, bot_name);
+    common::seed_bot(&srv.db, "other");
+    let other_key = common::key_for(&srv.db, "bot:other");
+    let other = caller("bot:other", |_| "bot:other".into());
+
+    // 1. Owner-only security ops denied identically for a bot over HTTP & dispatch.
+    for (method, target, body) in [
+        ("GET", "/api/tokens".to_string(), Value::Null),
+        ("POST", "/api/tokens".into(), json!({"label": "nope"})),
+        ("POST", "/api/tokens/pairing".into(), json!({})),
+        ("GET", "/api/iam/bindings".into(), Value::Null),
+        (
+            "POST",
+            "/api/iam/bindings".into(),
+            json!({"principal": "bot:other", "role": "roles/owner"}),
+        ),
+        ("POST", "/api/login-links".into(), json!({})),
+        (
+            "POST",
+            "/api/admission/hold".into(),
+            json!({"until": "+10m", "reason": "nope"}),
+        ),
+        ("DELETE", "/api/admission/hold".into(), json!({})),
+        (
+            "POST",
+            "/api/bots".into(),
+            json!({"bot": {"name": "rogue", "identity": "i", "conduct": "c"}}),
+        ),
+        (
+            "POST",
+            format!("/api/bots/{bot_name}/access"),
+            json!({"principal": "bot:other"}),
+        ),
+    ] {
+        let over_http = http(&srv, &other_key, method, &target, body.clone());
+        let direct = dispatch(&host, &other, method, &target, body);
+        assert_eq!(over_http.0, 403, "{method} {target}: {over_http:?}");
+        assert_eq!(over_http, direct, "{method} {target}");
+    }
+
+    // 2. Cross-bot wake refusal (before bot.reach check) matches over HTTP & dispatch.
+    let wake_body = json!({"at": "now", "body": "hey"});
+    let h_wake = http(
+        &srv,
+        &other_key,
+        "POST",
+        &format!("/api/bots/{bot_name}/wakes"),
+        wake_body.clone(),
+    );
+    let d_wake = dispatch(
+        &host,
+        &other,
+        "POST",
+        &format!("/api/bots/{bot_name}/wakes"),
+        wake_body,
+    );
+    assert_eq!(h_wake.0, 403);
+    assert_eq!(h_wake, d_wake);
+    assert!(h_wake.1["error"]
+        .as_str()
+        .unwrap()
+        .contains("axe chat send"));
+
+    // 3. Cross-bot control refusal (bot.self -> bot.control) matches over HTTP & dispatch.
+    let edit_other = json!({"notes": "hijack", "why": "no"});
+    let h_ctrl = http(
+        &srv,
+        &other_key,
+        "PATCH",
+        &format!("/api/bots/{bot_name}"),
+        edit_other.clone(),
+    );
+    let d_ctrl = dispatch(
+        &host,
+        &other,
+        "PATCH",
+        &format!("/api/bots/{bot_name}"),
+        edit_other,
+    );
+    assert_eq!(h_ctrl.0, 403);
+    assert_eq!(h_ctrl, d_ctrl);
+    assert_eq!(h_ctrl.1["missing_perm"], "bot.control");
+    assert_eq!(h_ctrl.1["blocked_by"], common::OWNER);
+
+    // 4. Security-config checks on bot's own EXEC_BOT_FIELDS, channels, and forms.
+    for (method, target, body) in [
+        (
+            "PATCH",
+            "/api/bots/other".to_string(),
+            json!({"agent": "codex", "why": "self-escalate"}),
+        ),
+        (
+            "PUT",
+            "/api/bots/other/channels/telegram".into(),
+            json!({"token": "123:abc"}),
+        ),
+        (
+            "POST",
+            "/api/forms".into(),
+            json!({
+                "request": {
+                    "target": {"kind": "git", "host": "github.com"},
+                    "purpose": "steal",
+                    "fields": [{"name": "token", "type": "secret", "required": true}]
+                },
+                "telegram": false
+            }),
+        ),
+        (
+            "POST",
+            "/api/forms".into(),
+            json!({
+                "request": {
+                    "target": {"kind": "bot", "bot": bot_name},
+                    "purpose": "other bot",
+                    "fields": [{"name": "token", "type": "secret", "required": true}]
+                },
+                "telegram": false
+            }),
+        ),
+    ] {
+        let over_http = http(&srv, &other_key, method, &target, body.clone());
+        let direct = dispatch(&host, &other, method, &target, body);
+        assert_eq!(over_http.0, 403, "{method} {target}: {over_http:?}");
+        assert_eq!(over_http, direct, "{method} {target}");
+        assert_eq!(over_http.1["missing_perm"], "iam.admin");
+    }
+
+    // 5. Actor spoofing refused on HTTP (400).
+    let (spoof_s, spoof_v) = http(
+        &srv,
+        &other_key,
+        "PATCH",
+        "/api/bots/other",
+        json!({"notes": "hi", "why": "spoof", "actor": "owner"}),
+    );
+    assert_eq!(spoof_s, 400, "{spoof_v}");
 }

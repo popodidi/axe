@@ -208,26 +208,6 @@ pub(super) fn cite_mismatch(st: &State, auth: &Auth, req: &Request) -> Option<St
 /// Whether a credential may take bot `bot`'s inbox (`inbox --take`, the
 /// hooks): only that bot's own live run token, for its own run. An open
 /// server takes as before.
-pub(super) fn take_ok(auth: &Auth, bot: &str, run: Option<i64>) -> Result<(), String> {
-    let Cred::Token { t, enforce: true } = &auth.cred else {
-        return Ok(());
-    };
-    let own = t.principal.strip_prefix("bot:") == Some(bot);
-    if !own || t.kind != iam::RUN {
-        return Err(format!(
-            "{} may not take bot {bot}'s inbox: only {bot}'s own run token takes it",
-            t.principal
-        ));
-    }
-    match run {
-        Some(r) if t.run_id != Some(r) => Err(format!(
-            "this run token is run {}'s, not run {r}'s",
-            t.run_id.unwrap_or_default()
-        )),
-        _ => Ok(()),
-    }
-}
-
 /// The `Authorization: Bearer` secret, if any.
 fn bearer(req: &Request) -> Option<&str> {
     req.headers
@@ -460,44 +440,65 @@ impl Denial {
 /// (caller, bot) pair.
 const DROP_ALERT_SECS: u64 = 600;
 
+/// Side-effects of a refused cross-bot call (`security_drop` event and
+/// rate-limited owner alert), shared by `access::denied` and
+/// `axe_service::Host::on_cross_bot_denial`.
+pub(super) fn cross_bot_denial(
+    st: &State,
+    principal: &str,
+    bot: &str,
+    perm: Option<&str>,
+    policy: Option<&str>,
+    method: &str,
+    path: &[String],
+) {
+    let route = crate::metrics::route(path);
+    let body = json!({"principal": principal, "perm": perm, "method": method,
+        "route": route, "reason": "iam"});
+    let actor = axe_core::db::Actor::new("server");
+    if let Err(e) = crate::core::Axe::bot_event(st, bot, &actor, "security_drop", &body) {
+        axe_core::warn!("axe server: security_drop on {bot}: {e:#}");
+    }
+    if drop_alert_due(principal, bot) {
+        let perm = perm.unwrap_or("bot.reach");
+        let tail = match (perm, policy) {
+            ("bot.reach", Some(pol @ ("owner_only" | "allowlist"))) => format!(
+                " {bot} is {}. To allow it: axe bot access allow {bot} {principal}",
+                if pol == "owner_only" {
+                    "owner-only"
+                } else {
+                    "allowlist-only"
+                }
+            ),
+            ("bot.control", _) => {
+                " Control of another bot stays with the owner whatever its reach policy."
+                    .to_string()
+            }
+            _ => String::new(),
+        };
+        let text = format!(
+            "axe: {principal} was refused on bot {bot}: {principal} lacks {perm} ({method} {route}).{tail}"
+        );
+        let told = super::owner_alert(st, alert_bot(st, principal, bot), &text);
+        axe_core::info!("axe server: security_drop alert: {text} ({told})");
+    }
+}
+
 /// The 403 for `d`. A refused call on another bot also writes a
 /// metadata-only `security_drop` on that bot (who, what permission, which
 /// route: no body) and alerts the owner, rate-limited per caller and bot:
 /// in the calling bot's chat ([`alert_bot`]), where the call came from.
 pub(super) fn denied(st: &State, req: &Request, d: &Denial) -> Response {
     if let Some(bot) = d.target_bot() {
-        let route = crate::metrics::route(&req.path);
-        let body = json!({"principal": d.principal, "perm": d.perm, "method": req.method,
-            "route": route, "reason": "iam"});
-        let actor = axe_core::db::Actor::new("server");
-        if let Err(e) = crate::core::Axe::bot_event(st, bot, &actor, "security_drop", &body) {
-            axe_core::warn!("axe server: security_drop on {bot}: {e:#}");
-        }
-        if drop_alert_due(&d.principal, bot) {
-            let perm = d.perm.unwrap_or("bot.reach");
-            let p = &d.principal;
-            let tail = match (perm, d.policy) {
-                ("bot.reach", Some(pol @ ("owner_only" | "allowlist"))) => format!(
-                    " {bot} is {}. To allow it: axe bot access allow {bot} {p}",
-                    if pol == "owner_only" {
-                        "owner-only"
-                    } else {
-                        "allowlist-only"
-                    }
-                ),
-                ("bot.control", _) => {
-                    " Control of another bot stays with the owner whatever its reach policy."
-                        .to_string()
-                }
-                _ => String::new(),
-            };
-            let text = format!(
-                "axe: {p} was refused on bot {bot}: {p} lacks {perm} ({} {route}).{tail}",
-                req.method
-            );
-            let told = super::owner_alert(st, alert_bot(st, p, bot), &text);
-            axe_core::info!("axe server: security_drop alert: {text} ({told})");
-        }
+        cross_bot_denial(
+            st,
+            &d.principal,
+            bot,
+            d.perm,
+            d.policy,
+            &req.method,
+            &req.path,
+        );
     }
     Response {
         status: 403,
@@ -557,12 +558,6 @@ pub(super) fn permits(st: &State, ctx: &iam::Ctx, method: &str, path: &[String])
     type Checked = (bool, String, Option<String>, Option<&'static str>);
     let checked = super::reading(|| -> Result<Checked> {
         let conn = st.conn();
-        let resource = match resource.strip_prefix("wake:") {
-            Some(id) => {
-                wake_bot(&conn, id)?.map_or_else(|| "*".to_string(), |b| format!("bot:{b}"))
-            }
-            None => resource,
-        };
         let own = iam::acts_as(&conn, ctx)?;
         let ok = iam::check(&conn, ctx, perm, &resource)?;
         let policy = match resource.strip_prefix("bot:") {
@@ -601,21 +596,6 @@ pub(super) fn permits(st: &State, ctx: &iam::Ctx, method: &str, path: &[String])
     }
 }
 
-/// The bot a queued wake belongs to.
-fn wake_bot(conn: &rusqlite::Connection, id: &str) -> Result<Option<String>> {
-    let Ok(id) = id.parse::<i64>() else {
-        return Ok(None);
-    };
-    use rusqlite::OptionalExtension as _;
-    Ok(conn
-        .query_row(
-            "SELECT b.name FROM bot_wakes w JOIN bots b ON b.id = w.bot_id WHERE w.id = ?1",
-            [id],
-            |r| r.get(0),
-        )
-        .optional()?)
-}
-
 /// The boot ops token's context: the `ops` principal's bindings, with no
 /// role override, so a permission bound to `ops` (`axe iam grant ops --perm
 /// node.manage`) applies. Its seeded binding is `roles/ops.login_minter`, so
@@ -640,22 +620,15 @@ pub(super) fn bearer_gate(st: &State, req: &Request) -> Gate {
     }
 }
 
-/// The permission a route needs and the resource it acts on (`*`,
-/// `bot:<name>` under `/api/bots/<name>`, or `wake:<id>` for a queued
-/// wake, checked as its bot's). `None`: a route the table does not know,
-/// the owner's alone; the unit test below fails for any route arm in the
-/// server that is missing here.
-///
-/// On a bot (store doc harvis/docs/decisions/axe-chat-channel.md §3.2):
-/// reads need `bot.read`; a wake `bot.reach`; Telegram (sends, history,
-/// files), control, notes, board, schedules, subscriptions and the inbox
-/// `bot.self`, which on another bot means `bot.control`
-/// (`iam::effective_perm`); its access list `iam.admin` to change.
+/// The permission a route needs and the resource it acts on (`*`, or
+/// `bot:<name>` for explicit bot transport adapters). `None`: a route the
+/// table does not know, the owner's alone; the unit test below fails for any
+/// unmigrated route arm in the server that is missing here. Migrated
+/// operations declare their permission and resource in `axe_service::OPS`.
 pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)> {
     let read = method == "GET";
     let resource = match path {
         ["api", "bots", name, ..] => format!("bot:{name}"),
-        ["api", "bot-wakes", id, ..] if !read => format!("wake:{id}"),
         _ => "*".to_string(),
     };
     let perm = match path {
@@ -664,8 +637,8 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         [] => "meta.read",
         ["api", "version"] | ["api", "session" | "session-end"] => "meta.read",
         ["api", "rc", "clients", _, "watch"] if read => "rc.read",
-        ["api", "login-links"] => "login_link.create",
-        ["api", "tokens", ..] | ["api", "iam", ..] => "iam.admin",
+        // Unauthenticated Desktop pairing redeem stays an explicit adapter.
+        ["api", "tokens", "pairing", "redeem"] => "iam.admin",
         // Node lifecycle is the human's (store doc
         // harvis/docs/decisions/axe-principal-isolation.md §3.6): its own
         // permission, so an orchestrator may hold it without `iam.admin`.
@@ -675,43 +648,19 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "dispatcher", "admission" | "services" | "log-catalog" | "upgrade" | "runtime-alert"
         | "service-notice" | "adopt-logs"] => "dispatcher.report",
         ["api", "dispatcher", ..] => "dispatcher.claim",
-        ["api", "admission", "lapsed"] => "dispatcher.report",
-        // Security config (store doc
-        // harvis/docs/decisions/axe-principal-isolation.md §3.5): any
-        // signed-in principal reads it; only the human changes it.
-        ["api", "admission" | "runtimes" | "routing" | "setup", ..] if read => "stats.read",
-        ["api", "admission", ..] => "admission.manage",
-        // Bot creation is the human's alone (store doc
-        // harvis/docs/decisions/axe-principal-isolation.md §3.5). An
-        // approval is a task write like any other: the owned-work gate
-        // decides (harvis/docs/decisions/axe-channel-approvals.md).
-        ["api", "bots"] if !read => "iam.admin",
+        // Security config reads: any signed-in principal reads; only the human changes.
+        ["api", "runtimes" | "routing" | "setup", ..] if read => "stats.read",
         ["api", "claim"] | ["api", "runs", ..] | ["api", "sessions", ..] => "task.rw",
         ["api", "store", ..] => "doc.rw",
         ["api", "blobs", ..] => "blob.rw",
-        ["api", "bots", _, "access"] if read => "bot.read",
-        ["api", "bots", _, "access"] => "iam.admin",
-        ["api", "bots", _, "wakes"] if !read => "bot.reach",
-        ["api", "bots", _, "tg", ..] => "bot.self",
-        // A voice input's audio, as a Telegram file is.
+        // Explicit binary bot transport adapters (JSON bot ops are in axe_service).
+        ["api", "bots", _, "tg", "send-file"] => "bot.self",
         ["api", "bots", _, "wakes", _, "voice"] => "bot.self",
-        ["api", "bots", ..] | ["api", "bot-runs" | "bot-wakes", ..] | ["api", "channels"]
-            if read =>
-        {
-            "bot.read"
-        }
-        ["api", "bots", ..] | ["api", "bot-runs" | "bot-wakes", ..] | ["api", "channels"] => {
-            "bot.self"
-        }
         ["api", "runtimes", ..] => "runtime.manage",
         ["api", "routing"] => "rule.rw",
-        ["api", "forms", ..] => "form.rw",
-        ["api", "asks", ..] => "ask.rw",
         ["api", "node", "tunnels"] => "tunnel.rw",
         ["api", "labels", _, "rename"] => "label.rename",
         ["api", "setup", ..] => "setup.rw",
-        // Membership is checked per chat (`messaging`).
-        ["api", "chats", ..] => "chat.member",
         // A principal's own subscriptions and notifications (store doc
         // harvis/docs/decisions/axe-desktop-notifications-design.md §1):
         // the principal is checked per request (`notify_api`) and, on a
@@ -744,22 +693,21 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
 /// route skips the owner check.
 pub use axe_service::Class;
 
-/// The owned item a work route changes ([`work_of`]).
+/// The owned item an unmigrated work route changes ([`work_of`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Work {
     /// The legacy `POST /api/claim`: whichever task is next.
     AnyTask,
-    /// A bot's own configuration, notes, board, schedules, subscriptions
-    /// and wakes: [`route_perm`]'s `bot:<name>` resource is its owner check
-    /// (`bot.self`, which on another bot needs `bot.control`).
-    Bot,
+    /// Explicit binary Telegram upload (`POST /api/bots/{name}/tg/send-file`):
+    /// `route_perm`'s `bot:<name>` resource is its owner check.
+    BotUpload,
     /// A principal's subscriptions, notifications and delivery
     /// subscribers: the body's `principal` (none: the caller's own).
     Principal,
 }
 
-/// The owned item a write changes; `None` for reads and for routes that
-/// change no owned work.
+/// The owned item an unmigrated write changes; `None` for reads and for
+/// routes that change no owned work.
 pub fn work_of(method: &str, path: &[&str]) -> Option<Work> {
     if method == "GET" {
         return None;
@@ -767,15 +715,14 @@ pub fn work_of(method: &str, path: &[&str]) -> Option<Work> {
     Some(match *path {
         ["api", "claim"] => Work::AnyTask,
         ["api", "subscriptions" | "notifications" | "notification-sinks", ..] => Work::Principal,
-        ["api", "bots", _, "access" | "channels" | "wakes", ..] => return None,
-        ["api", "bots", _, ..] | ["api", "bot-wakes", ..] | ["api", "bot-runs", ..] => Work::Bot,
+        ["api", "bots", _, "tg", "send-file"] => Work::BotUpload,
         _ => return None,
     })
 }
 
-/// The class of a write ([`Class`]); `None` for a read or a route this
-/// table does not know (the route coverage test fails for any write route
-/// missing here).
+/// The class of an unmigrated write ([`Class`]); `None` for a read or a route
+/// this table does not know (the route coverage test fails for any unmigrated
+/// write route missing here).
 pub fn route_class(method: &str, path: &[&str]) -> Option<Class> {
     if method == "GET" {
         return None;
@@ -784,19 +731,13 @@ pub fn route_class(method: &str, path: &[&str]) -> Option<Class> {
         return Some(Class::Work);
     }
     Some(match path {
-        // Shared content and talking to other bots.
-        ["api", "store" | "blobs" | "chats" | "asks", ..]
-        | ["api", "refs"]
-        | ["api", "bots", _, "wakes"] => Class::Collaboration,
-        // The human's: credentials, nodes, routing, a bot's channels and
-        // secrets, bot creation (`iam::BOT_PERMS` holds none of their
-        // permissions; forms take only the caller's own bot or task,
-        // [`security_gate`]).
-        ["api", "login-links" | "tokens" | "iam" | "dispatcher" | "admission" | "nodes", ..]
-        | ["api", "runtimes" | "routing", ..]
-        | ["api", "labels" | "setup" | "owner" | "usage" | "forms", ..]
-        | ["api", "backup" | "session-end" | "bots" | "channels"]
-        | ["api", "bots", _, "access" | "channels", ..] => Class::Security,
+        // Shared content (binary blobs, store, refs).
+        ["api", "store" | "blobs", ..] | ["api", "refs"] => Class::Collaboration,
+        // Unmigrated security config & transport endpoints.
+        ["api", "tokens", "pairing", "redeem"]
+        | ["api", "dispatcher" | "nodes" | "runtimes" | "routing", ..]
+        | ["api", "labels" | "setup" | "owner" | "usage", ..]
+        | ["api", "backup" | "session-end"] => Class::Security,
         _ => return None,
     })
 }
@@ -868,7 +809,7 @@ pub(super) fn work_denial(
             .map(String::from)
     };
     Ok(match *work {
-        Work::Bot => None,
+        Work::BotUpload => None,
         Work::Principal => {
             let target = field(body, "principal").map(|p| match p.as_str() {
                 "human" => iam::OWNER.to_string(),
@@ -909,7 +850,7 @@ pub(super) fn work_gate(st: &State, req: &Request) -> Option<Response> {
         return None;
     }
     let work = work_of(&req.method, &path)?;
-    if work == Work::Bot {
+    if work == Work::BotUpload {
         return None;
     }
     let body: serde_json::Value = if req.body.is_empty() {
@@ -960,270 +901,6 @@ pub(super) fn work_gate(st: &State, req: &Request) -> Option<Response> {
     if no.owner.starts_with("bot:") {
         body["blocked_by"] = json!(no.owner);
     }
-    Some(Response {
-        status: 403,
-        body: serde_json::to_vec(&body).unwrap_or_default(),
-    })
-}
-
-/// The bot settings that change what a bot executes or with what: its
-/// runtime and backup runtime, the repos cloned into its runs, its labels
-/// (which pick rules, skills and docs) and its node. Only the human sets them
-/// (store doc harvis/docs/decisions/axe-principal-isolation.md §2, §3.5).
-pub const EXEC_BOT_FIELDS: [&str; 6] = [
-    "agent",
-    "backup",
-    "repos",
-    "add_labels",
-    "remove_labels",
-    "node",
-];
-
-/// Why a bot or task run credential may not make a security-config write
-/// the route table leaves open to it (store doc
-/// harvis/docs/decisions/axe-principal-isolation.md §3.5): a bot's
-/// executable settings ([`EXEC_BOT_FIELDS`]) and channels, and a form for
-/// anything but its own bot or task (or the owner's reply key), sent from
-/// any bot but its own. `None`: allowed. The second value is what it
-/// targets, for the audit record.
-pub(super) fn security_denial(
-    conn: &rusqlite::Connection,
-    ctx: &iam::Ctx,
-    method: &str,
-    path: &[&str],
-    body: &serde_json::Value,
-) -> Result<Option<(String, String)>> {
-    let who = &ctx.principal;
-    let owner_sets = "only the owner changes it (the portal, or the owner's own CLI)";
-    match (method, path) {
-        ("PATCH", ["api", "bots", name]) => {
-            let fields: Vec<&str> = EXEC_BOT_FIELDS
-                .into_iter()
-                .filter(|f| match body.get(*f) {
-                    None | Some(serde_json::Value::Null) => false,
-                    // An empty label change changes nothing; an empty
-                    // `repos` clears them.
-                    Some(serde_json::Value::Array(a)) => !a.is_empty() || *f == "repos",
-                    Some(_) => true,
-                })
-                .collect();
-            if fields.is_empty() {
-                return Ok(None);
-            }
-            let why = format!(
-                "{who} may not change bot {name}'s {}: a bot's runtime, repos and labels are security settings; {owner_sets}",
-                fields.join(", ")
-            );
-            Ok(Some((why, format!("bot:{name}"))))
-        }
-        (m, ["api", "bots", name, "channels", ..]) if m != "GET" => {
-            let why = format!(
-                "{who} may not change bot {name}'s channels: a bot's channels are security settings; {owner_sets}"
-            );
-            Ok(Some((why, format!("bot:{name}"))))
-        }
-        ("POST", ["api", "forms"]) => {
-            use crate::sealed::Target;
-            #[derive(Deserialize)]
-            struct Ask {
-                request: crate::sealed::Request,
-                bot: Option<String>,
-            }
-            // A body that does not parse is the handler's 400.
-            let Ok(ask) = serde_json::from_value::<Ask>(body.clone()) else {
-                return Ok(None);
-            };
-            let me = work_self(conn, ctx)?;
-            let mine = |p: String| me.as_deref() == Some(p.as_str());
-            let target = ask.request.target.describe();
-            let allowed = match &ask.request.target {
-                Target::Bot { bot } => mine(format!("bot:{bot}")),
-                Target::Task { task } => {
-                    ctx.task == Some(*task)
-                        || axe_core::db::task_owner(conn, *task)?
-                            .is_some_and(|o| me.as_deref() == Some(&o))
-                }
-                Target::Reply => true,
-                Target::Git { .. } | Target::Runtime { .. } => false,
-            };
-            if !allowed {
-                let why = format!(
-                    "{who} may not ask for a form for {target}: a bot asks only for its own bot's or task's secrets; {owner_sets}"
-                );
-                return Ok(Some((why, "form".into())));
-            }
-            let own_bot = me.as_deref().and_then(|m| m.strip_prefix("bot:"));
-            match (own_bot, ask.bot.as_deref()) {
-                (Some(own), Some(sender)) if own != sender => {
-                    let why = format!(
-                        "{who} may not send a form from bot {sender}: a bot's forms go from its own bot ({own})"
-                    );
-                    Ok(Some((why, format!("bot:{sender}"))))
-                }
-                _ => Ok(None),
-            }
-        }
-        _ => Ok(None),
-    }
-}
-
-/// Refuses a bot or task run credential's write to security config the
-/// route table leaves open to it ([`security_denial`]): a 403, recorded as
-/// an `iam_events` `deny`. No owner alert: the caller learns why at once.
-pub(super) fn security_gate(st: &State, req: &Request) -> Option<Response> {
-    let Cred::Token { t, enforce: true } = &req.auth(st).cred else {
-        return None;
-    };
-    if iam::kind_of(&t.principal) != "bot" || req.method == "GET" {
-        return None;
-    }
-    let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
-    if route_class(&req.method, &path) != Some(Class::Security)
-        && !matches!(path.as_slice(), ["api", "bots", _])
-    {
-        return None;
-    }
-    let body: serde_json::Value = if req.body.is_empty() {
-        serde_json::Value::Null
-    } else {
-        serde_json::from_slice(&req.body).unwrap_or_default()
-    };
-    let ctx = t.ctx();
-    let found = super::reading(|| security_denial(&st.conn(), &ctx, &req.method, &path, &body));
-    let (why, target) = match found {
-        Ok(None) => return None,
-        Ok(Some(d)) => d,
-        Err(e) => (
-            format!("checking security config access: {e:#}"),
-            "*".into(),
-        ),
-    };
-    let detail = json!({"principal": t.principal, "method": req.method,
-        "route": crate::metrics::route(&req.path), "path": format!("/{}", path.join("/")),
-        "class": "security"});
-    let by = req.auth(st).by();
-    let now = crate::remote::epoch();
-    if let Err(e) = iam::record(&st.conn(), &by, "deny", &target, &detail, Some(&why), now) {
-        axe_core::warn!("axe server: security deny: {e:#}");
-    }
-    let body = json!({"error": why, "missing_perm": "iam.admin"});
-    Some(Response {
-        status: 403,
-        body: serde_json::to_vec(&body).unwrap_or_default(),
-    })
-}
-
-/// Who queues a wake, as far as the cross-bot rule cares ([`wake_gate`]).
-/// A task run is its task's owner bot's work (`iam::acts_as`).
-#[derive(Debug, PartialEq, Eq)]
-enum Waker {
-    /// The owner, the node or an operator: wakes any bot.
-    Anyone,
-    /// A bot (`bot:<name>`).
-    Bot(String),
-    /// A task run of a task this bot owns (`bot:<name>`).
-    Task(String),
-    /// A task run whose task no bot owns.
-    Agent,
-}
-
-/// The [`Waker`] of a wake request: a `tokens` credential's principal (a
-/// task run as its task's owner bot, `iam::acts_as`); on an open server
-/// (`--no-auth`), the body's self-declared actor (a task run's session
-/// names its task); a browser session is the owner.
-fn waker(conn: &rusqlite::Connection, cred: &Cred, body: &serde_json::Value) -> Result<Waker> {
-    use rusqlite::OptionalExtension as _;
-    let principal = match cred {
-        Cred::Token { t, .. } => {
-            if t.principal == iam::AGENT {
-                return Ok(match iam::acts_as(conn, &t.ctx())? {
-                    Some(bot) => Waker::Task(bot),
-                    None => Waker::Agent,
-                });
-            }
-            t.principal.clone()
-        }
-        Cred::Open => body["actor"].as_str().unwrap_or_default().to_string(),
-        Cred::Ops | Cred::None => return Ok(Waker::Anyone),
-    };
-    if principal.starts_with("bot:") {
-        return Ok(Waker::Bot(principal));
-    }
-    if principal != iam::AGENT {
-        return Ok(Waker::Anyone);
-    }
-    let session = body["session"].as_str().filter(|s| !s.is_empty());
-    let owner: Option<String> = match session {
-        Some(s) => conn
-            .query_row(
-                "SELECT t.owner FROM runs r JOIN tasks t ON t.id = r.task_id
-                 WHERE r.session_id = ?1 ORDER BY r.id DESC LIMIT 1",
-                [s],
-                |r| r.get(0),
-            )
-            .optional()?
-            .flatten(),
-        None => None,
-    };
-    Ok(match owner.filter(|o| o.starts_with("bot:")) {
-        Some(bot) => Waker::Task(bot),
-        None => Waker::Agent,
-    })
-}
-
-/// Why `waker` may not wake bot `target` (store doc
-/// harvis/docs/decisions/axe-chat-model.md §3, changes 1 and 4): a bot
-/// wakes only itself, a task run only its task's owner bot; bots ask each
-/// other in chat. `None`: allowed.
-fn wake_refusal(waker: &Waker, target: &str) -> Option<String> {
-    let ask = format!("ask it in chat: `axe chat send {target} '<request>'`");
-    match waker {
-        Waker::Anyone => None,
-        Waker::Bot(me) | Waker::Task(me) if me.strip_prefix("bot:") == Some(target) => None,
-        Waker::Bot(me) => Some(format!(
-            "{me} may not wake bot {target}: bots cannot wake other bots; {ask} \
-             (`axe bot wake` schedules only your own follow-ups)"
-        )),
-        Waker::Task(owner) => Some(format!(
-            "this task run may not wake bot {target}: a task run wakes only the bot that owns \
-             its task ({owner}); {ask}"
-        )),
-        Waker::Agent => Some(format!(
-            "this task run may not wake bot {target}: a task run wakes only the bot that owns \
-             its task, and no bot owns this one; {ask}"
-        )),
-    }
-}
-
-/// Refuses a wake naming another bot
-/// ([`wake_refusal`]): a plain 403 with the `axe chat send` hint, recorded
-/// as an `iam_events` `deny` and logged, with no owner alert. It runs before
-/// the route's permission check, so a caller without `bot.reach` learns the
-/// same thing.
-pub(super) fn wake_gate(st: &State, req: &Request) -> Option<Response> {
-    if req.method != "POST" {
-        return None;
-    }
-    let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
-    let ["api", "bots", target, "wakes"] = path.as_slice() else {
-        return None;
-    };
-    let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
-    let cred = &req.auth(st).cred;
-    let why = match super::reading(|| waker(&st.conn(), cred, &body)) {
-        Ok(w) => wake_refusal(&w, target)?,
-        Err(e) => format!("checking who wakes bot {target}: {e:#}"),
-    };
-    axe_core::info!("axe server: wake refused: {why}");
-    let by = req.auth(st).by();
-    let detail = json!({"method": req.method, "path": format!("/{}", req.path.join("/")),
-        "class": "cross_bot_wake"});
-    let now = crate::remote::epoch();
-    let target = format!("bot:{target}");
-    if let Err(e) = iam::record(&st.conn(), &by, "deny", &target, &detail, Some(&why), now) {
-        axe_core::warn!("axe server: wake deny: {e:#}");
-    }
-    let body = json!({"error": why, "blocked_by": target});
     Some(Response {
         status: 403,
         body: serde_json::to_vec(&body).unwrap_or_default(),
@@ -1338,122 +1015,12 @@ pub(super) fn node_caller(req: &Request, st: &State) -> bool {
     matches!(&req.auth(st).cred, Cred::Token { t, .. } if iam::kind_of(&t.principal) == "node")
 }
 
-/// `/api/tokens`: list, mint and revoke tokens (`iam.admin`, the owner's).
-/// A minted secret is in the reply once and never again.
+/// Unauthenticated Desktop pairing redeem (`POST /api/tokens/pairing/redeem`):
+/// the pairing code is its own credential; all other `/api/tokens` and
+/// `/api/iam` routes live in `axe_service`.
 pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
     let now = crate::remote::epoch();
     match (req.method.as_str(), path) {
-        ("GET", ["api", "tokens"]) => {
-            let all = req.flag("all");
-            let kind = req.query("kind");
-            if let Some(k) = kind {
-                if !iam::KINDS.contains(&k) {
-                    return Err(HttpError(400, format!("unknown token kind {k:?}")).into());
-                }
-            }
-            let mut list = iam::list(&st.conn(), all, kind, now)?;
-            // Run tokens are the node's, one per live run, and one-time
-            // codes are not keys: listed only by kind.
-            if kind.is_none() {
-                list.retain(|t| {
-                    ![iam::RUN, iam::LOGIN_LINK, iam::PAIRING].contains(&t.kind.as_str())
-                });
-            }
-            // The caller's own credential, so a page can mark "this session".
-            let current = match &req.auth(st).cred {
-                Cred::Token { t, .. } => Some(t.id),
-                _ => super::session_token(st, req).map(|t| t.id),
-            };
-            // Each token's effective access (task 3371), as `iam::check` decides.
-            let conn = st.conn();
-            let access = list
-                .iter()
-                .map(|t| iam::key_access(&conn, t))
-                .collect::<Result<Vec<_>>>()?;
-            drop(conn);
-            ok(
-                200,
-                &json!({"tokens": list, "current": current, "access": access}),
-            )
-        }
-        ("POST", ["api", "tokens"]) => {
-            #[derive(Deserialize)]
-            struct New {
-                label: Option<String>,
-                role: Option<String>,
-                /// Seconds; omitted: no expiry.
-                ttl: Option<i64>,
-                /// A node key: the node it speaks for (`node_bind.rs`).
-                node: Option<String>,
-                #[serde(flatten)]
-                _who: super::Who,
-            }
-            let b: New = req.json()?;
-            let node = match b.node.as_deref().filter(|n| !n.trim().is_empty()) {
-                Some(n) => Some(node_bind::parse(n).map_err(|e| HttpError(400, format!("{e:#}")))?),
-                None => None,
-            };
-            if node.as_deref() == Some(node_bind::DEFAULT) {
-                return Err(
-                    HttpError(400, "a node key names its node's id, not default".into()).into(),
-                );
-            }
-            let label = b
-                .label
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty());
-            let role = b.role.filter(|r| r != iam::ROLE_OWNER);
-            // A key for a node enrolls it (as `axe node add` does).
-            if let Some(n) = node.as_deref().and_then(node_bind::dispatcher_of) {
-                node_bind::enroll(&st.conn(), n).map_err(|e| HttpError(409, format!("{e:#}")))?;
-            }
-            let new = iam::NewToken {
-                principal: node.clone().unwrap_or_else(|| iam::OWNER.into()),
-                kind: iam::API_KEY.into(),
-                label,
-                role_override: if node.is_some() { None } else { role },
-                ttl: b.ttl,
-                node,
-                ..Default::default()
-            };
-            let by = super::request_by(st, req);
-            let (token, secret) = iam::mint(&st.conn(), &new, &by, now)
-                .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            ok(201, &json!({"token": token, "secret": secret}))
-        }
-        // Connect Axe Desktop (task 3715): the owner's 10-minute,
-        // single-use pairing code, as a code and an `axe-desktop://` link.
-        // Only the owner pairs: an operator or a bot holding `iam.admin`
-        // still gets 403.
-        ("POST", ["api", "tokens", "pairing"]) => {
-            let owner = match &req.auth(st).cred {
-                Cred::Open => true,
-                Cred::Token { t, .. } => t.principal == iam::OWNER,
-                Cred::Ops => false,
-                Cred::None => {
-                    super::session_token(st, req).is_none_or(|t| t.principal == iam::OWNER)
-                }
-            };
-            if !owner {
-                return Err(HttpError(403, "only the owner mints a pairing code".into()).into());
-            }
-            let by = super::request_by(st, req);
-            let (code, secret) = iam::mint_pairing(&st.conn(), &by, now)?;
-            let server = st.links().portal();
-            let link = server.as_deref().map(|s| {
-                format!(
-                    "axe-desktop://connect?server={}&pair={secret}",
-                    crate::channel::pct_encode(s)
-                )
-            });
-            ok(
-                201,
-                &json!({"id": code.id, "code": secret, "expires_at": code.expires_at,
-                    "server": server, "link": link}),
-            )
-        }
-        // No credential: the code is one (`server::gate`). Every refusal
-        // says the same; failures are rate-limited server-wide.
         ("POST", ["api", "tokens", "pairing", "redeem"]) => {
             #[derive(Deserialize)]
             struct Redeem {
@@ -1475,8 +1042,6 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
                     return Err(HttpError(400, "a pairing code is needed".into()).into());
                 }
             };
-            // Bound first: the connection guard must not outlive this line
-            // (the refusal below writes its audit row on the same one).
             let redeemed = iam::redeem_pairing(&st.conn(), b.code.trim(), b.label.as_deref(), now)?;
             match redeemed {
                 Some((token, secret)) => {
@@ -1502,26 +1067,6 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
                 }
             }
         }
-        ("DELETE", ["api", "tokens", id]) => {
-            #[derive(Deserialize, Default)]
-            struct Why {
-                why: Option<String>,
-            }
-            let id: i64 = id
-                .parse()
-                .map_err(|_| HttpError(400, format!("invalid token id {id:?}")))?;
-            let b: Why = if req.body.is_empty() {
-                Why::default()
-            } else {
-                serde_json::from_slice(&req.body).unwrap_or_default()
-            };
-            let by = super::request_by(st, req);
-            let conn = st.conn();
-            if iam::get(&conn, id)?.is_none() {
-                return Err(HttpError(404, format!("no token {id}")).into());
-            }
-            ok(200, &iam::revoke(&conn, id, &by, b.why.as_deref(), now)?)
-        }
         _ => return Ok(None),
     }
     .map(Some)
@@ -1533,40 +1078,42 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
 /// only attributes, or the owner's own session), and its actor rule.
 pub(super) fn caller_of(st: &State, req: &Request) -> axe_service::Caller {
     let auth = req.auth(st);
-    let (checked, bot) = match &auth.cred {
-        Cred::Open => (None, None),
-        Cred::Ops => (Some(ops_ctx()), None),
+    let session_tok = matches!(auth.cred, Cred::None)
+        .then(|| super::session_token(st, req))
+        .flatten();
+    let (checked, bot, token_id, token_kind, run_id, context_id) = match &auth.cred {
+        Cred::Open => (None, None, None, None, None, None),
+        Cred::Ops => (Some(ops_ctx()), None, None, None, None, None),
         Cred::Token { t, enforce } => {
             let bot = (iam::kind_of(&t.principal) == "bot").then(|| t.ctx());
-            (enforce.then(|| t.ctx()), bot)
+            (
+                enforce.then(|| t.ctx()),
+                bot,
+                Some(t.id),
+                Some(t.kind.clone()),
+                t.run_id,
+                t.context_id.clone(),
+            )
         }
-        Cred::None => match super::session_token(st, req) {
-            Some(t) if t.principal != iam::OWNER || t.role_override.is_some() => {
-                (Some(t.ctx()), None)
-            }
-            _ => (None, None),
+        Cred::None => match &session_tok {
+            Some(t) if t.principal != iam::OWNER || t.role_override.is_some() => (
+                Some(t.ctx()),
+                None,
+                Some(t.id),
+                Some(t.kind.clone()),
+                None,
+                None,
+            ),
+            Some(t) => (None, None, Some(t.id), Some(t.kind.clone()), None, None),
+            None => (None, None, None, None, None, None),
         },
     };
     let portal_session = matches!(auth.cred, Cred::None) && super::session(st, req).is_some();
     let owner = super::bearer_owner(st, req).is_some() || portal_session;
-    axe_service::Caller {
-        checked,
-        bot,
-        by: auth.by(),
-        actor_of: actor_name,
-        node: node_caller(req, st),
-        owner,
-        portal_session,
-    }
-}
-
-/// Who a request is, for an IAM write: its credential's principal (a
-/// portal session's, or the owner's on an open server).
-fn caller(st: &State, req: &Request) -> iam::Ctx {
-    match &req.auth(st).cred {
+    let iam_ctx = match &auth.cred {
         Cred::Token { t, .. } => t.ctx(),
         Cred::Ops => ops_ctx(),
-        Cred::None => match super::session_token(st, req) {
+        Cred::None => match &session_tok {
             Some(t) => t.ctx(),
             None => iam::Ctx {
                 principal: iam::OWNER.into(),
@@ -1577,191 +1124,23 @@ fn caller(st: &State, req: &Request) -> iam::Ctx {
             principal: iam::OWNER.into(),
             ..iam::Ctx::default()
         },
-    }
-}
-
-/// Lets every local bot reach (wake, message) the new bot `name`: the
-/// `group:local_bots` `bot.reach` binding on `bot:<name>` that `bot add`
-/// adds unless asked for an owner-only bot. No owner notice: the owner is
-/// the one adding the bot.
-pub(super) fn open_to_local_bots(st: &State, req: &Request, name: &str, now: i64) -> Result<()> {
-    iam::grant(
-        &st.conn(),
-        &caller(st, req),
-        &super::request_by(st, req),
-        iam::LOCAL_BOTS,
-        false,
-        "bot.reach",
-        &format!("bot:{name}"),
-        Some("bot add: local bots reach it by default"),
-        now,
-    )?;
-    Ok(())
-}
-
-/// A binding change's body: a role or a single permission for `principal`
-/// on `resource` (default `*`).
-#[derive(Deserialize)]
-struct BindingBody {
-    principal: String,
-    role: Option<String>,
-    perm: Option<String>,
-    resource: Option<String>,
-    why: Option<String>,
-    #[serde(flatten)]
-    _who: super::Who,
-}
-
-/// `principal` as the access sugar takes it: `local_bots` is the group, a
-/// bare name a bot.
-fn access_principal(p: &str) -> String {
-    match p.trim() {
-        "local_bots" => iam::LOCAL_BOTS.into(),
-        p if p.contains(':') || p == iam::AGENT => p.into(),
-        p => format!("bot:{p}"),
-    }
-}
-
-/// Adds or removes one binding (`iam.admin`, checked again by `iam`) and,
-/// when it changed something, tells the owner once on the bot's channel (a
-/// binding on `bot:<name>`), else on the ops bot's.
-#[allow(clippy::too_many_arguments)]
-fn change_binding(
-    st: &State,
-    req: &Request,
-    add: bool,
-    principal: &str,
-    role: bool,
-    name: &str,
-    resource: &str,
-    why: Option<&str>,
-) -> Result<Response> {
-    let now = crate::remote::epoch();
-    let ctx = caller(st, req);
-    let by = super::request_by(st, req);
-    let f = if add { iam::grant } else { iam::ungrant };
-    let changed = f(
-        &st.conn(),
-        &ctx,
-        &by,
-        principal,
-        role,
-        name,
-        resource,
-        why,
-        now,
-    )
-    .map_err(|e| {
-        let status = if format!("{e}").contains("lacks iam.admin") {
-            403
-        } else {
-            400
-        };
-        HttpError(status, format!("{e:#}"))
-    })?;
-    let mut notice = serde_json::Value::Null;
-    if changed {
-        let kind = if role { "role" } else { "permission" };
-        let text = format!(
-            "axe IAM: {} {} {kind} {name} {} {resource}{} (by {})",
-            if add { "granted" } else { "revoked" },
-            principal,
-            if add { "on" } else { "from" },
-            why.map(|w| format!(": {w}")).unwrap_or_default(),
-            by.actor
-        );
-        let bot = resource.strip_prefix("bot:").unwrap_or("");
-        notice = super::owner_alert(st, bot, &text);
-        axe_core::info!("axe server: {text} ({notice})");
-    }
-    ok(
-        if add && changed { 201 } else { 200 },
-        &json!({"changed": changed, "principal": principal,
-            "grant_kind": if role { "role" } else { "perm" }, "grant": name,
-            "resource": resource, "notice": notice}),
-    )
-}
-
-/// `/api/iam/*` and `/api/bots/<name>/access`: list, grant and revoke
-/// bindings (`iam.admin` to change; store doc
-/// harvis/docs/decisions/axe-chat-channel.md §3.3), and the cross-bot wake
-/// audit a migration starts from.
-pub(super) fn iam_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
-    let one = |b: &BindingBody| -> Result<(bool, String)> {
-        match (&b.role, &b.perm) {
-            (Some(r), None) => Ok((true, r.clone())),
-            (None, Some(p)) => Ok((false, p.clone())),
-            _ => Err(HttpError(400, "give exactly one of role or perm".into()).into()),
-        }
     };
-    let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "iam", "bindings"]) => {
-            let list = iam::bindings(&st.conn(), req.query("principal"), req.query("resource"))?;
-            ok(200, &json!({"bindings": list}))
-        }
-        ("POST" | "DELETE", ["api", "iam", "bindings"]) => {
-            let b: BindingBody = req.json()?;
-            let (role, name) = one(&b)?;
-            let resource = b.resource.as_deref().unwrap_or("*");
-            change_binding(
-                st,
-                req,
-                req.method == "POST",
-                b.principal.trim(),
-                role,
-                &name,
-                resource,
-                b.why.as_deref(),
-            )
-        }
-        ("GET", ["api", "iam", "audit-wakes"]) => {
-            let days = match req.query("days") {
-                Some(d) => d
-                    .parse()
-                    .map_err(|_| HttpError(400, format!("invalid days {d:?}")))?,
-                None => 30,
-            };
-            let now = crate::remote::epoch();
-            let links = iam::audit_wakes(&st.conn(), days, now)
-                .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            ok(200, &json!({"days": days, "links": links}))
-        }
-        ("GET", ["api", "bots", name, "access"]) => {
-            axe_core::bot::get(&st.conn(), name)?;
-            let reach = iam::reach_of(&st.conn(), name)?;
-            let policy = iam::reach_policy(&st.conn(), name)?;
-            ok(200, &json!({"bot": name, "policy": policy, "reach": reach}))
-        }
-        ("POST" | "DELETE", ["api", "bots", name, "access"]) => {
-            #[derive(Deserialize)]
-            struct Body {
-                principal: String,
-                why: Option<String>,
-                #[serde(flatten)]
-                _who: super::Who,
-            }
-            let b: Body = req.json()?;
-            if req.method == "POST" {
-                axe_core::bot::get(&st.conn(), name)?;
-            }
-            let principal = access_principal(&b.principal);
-            if principal == format!("bot:{name}") {
-                return Err(HttpError(400, format!("bot {name} always reaches itself")).into());
-            }
-            change_binding(
-                st,
-                req,
-                req.method == "POST",
-                &principal,
-                false,
-                "bot.reach",
-                &format!("bot:{name}"),
-                b.why.as_deref(),
-            )
-        }
-        _ => return Ok(None),
-    };
-    r.map(Some)
+    axe_service::Caller {
+        checked,
+        bot,
+        iam_ctx,
+        by: auth.by(),
+        actor_of: actor_name,
+        node: node_caller(req, st),
+        owner,
+        portal_session,
+        token_id,
+        token_kind,
+        run_id,
+        context_id,
+        open: matches!(auth.cred, Cred::Open),
+        ops: matches!(auth.cred, Cred::Ops),
+    }
 }
 
 #[cfg(test)]
@@ -1809,7 +1188,7 @@ mod tests {
                 rest = &body[end..];
             }
         }
-        assert!(arms.len() > 100, "found only {} route arms", arms.len());
+        assert!(arms.len() > 40, "found only {} route arms", arms.len());
         arms
     }
 
@@ -1892,7 +1271,7 @@ mod tests {
             writes.push((m.to_string(), p.iter().map(|s| s.to_string()).collect()));
         }
         assert!(
-            writes.len() > 50,
+            writes.len() > 20,
             "found only {} write routes",
             writes.len()
         );
@@ -1902,10 +1281,10 @@ mod tests {
             let route = format!("{m} /{}", p.join("/"));
             match route_class(m, &p) {
                 None => missing.push(route),
-                Some(Class::Work) if work_of(m, &p) == Some(Work::Bot) => {
+                Some(Class::Work) if work_of(m, &p) == Some(Work::BotUpload) => {
                     let (_, resource) = route_perm(m, &p).unwrap();
                     assert!(
-                        resource.starts_with("bot:") || resource.starts_with("wake:"),
+                        resource.starts_with("bot:"),
                         "{route}: a bot's own work must name its bot, not {resource}"
                     );
                 }
@@ -1918,14 +1297,21 @@ mod tests {
             missing.join("\n")
         );
         // Reads have none; the owned items resolve as the gate needs.
-        assert_eq!(route_class("GET", &["api", "bots", "x"]), None);
+        assert_eq!(route_class("GET", &["api", "nodes"]), None);
         assert_eq!(work_of("POST", &["api", "claim"]), Some(Work::AnyTask));
-        assert_eq!(work_of("PATCH", &["api", "bots", "x"]), Some(Work::Bot));
         assert_eq!(
-            route_class("POST", &["api", "bots", "x", "wakes"]),
-            Some(Class::Collaboration)
+            work_of("POST", &["api", "bots", "x", "tg", "send-file"]),
+            Some(Work::BotUpload)
         );
-        assert_eq!(route_class("POST", &["api", "bots"]), Some(Class::Security));
+        // Retired S4 matchers are served by axe_service, not access.rs.
+        assert_eq!(route_perm("PATCH", &["api", "bots", "x"]), None);
+        assert_eq!(route_class("PATCH", &["api", "bots", "x"]), None);
+        assert_eq!(route_perm("POST", &["api", "chats"]), None);
+        assert_eq!(route_perm("POST", &["api", "forms"]), None);
+        assert_eq!(route_perm("GET", &["api", "asks"]), None);
+        assert_eq!(route_perm("GET", &["api", "admission"]), None);
+        assert_eq!(route_perm("GET", &["api", "iam", "bindings"]), None);
+        assert_eq!(route_perm("GET", &["api", "tokens"]), None);
         // Node lifecycle is the human's (§3.6); reading it is not.
         for (m, p) in [
             ("POST", &["api", "nodes"][..]),
@@ -1973,6 +1359,11 @@ mod tests {
                 assert_eq!(perm, "iam.admin");
             }
         }
+        for op in axe_service::OPS {
+            if ops.contains(&op.perm) {
+                ops_routes.insert(format!("{} {}", op.http.method, op.http.path));
+            }
+        }
         assert_eq!(
             ops_routes.into_iter().collect::<Vec<_>>(),
             ["GET /api/version", "POST /api/login-links"]
@@ -2005,7 +1396,6 @@ mod tests {
         assert!(reached > 0, "no /api/stats route found");
         for (m, p) in [
             ("GET", &["api", "blobs", "x"][..]),
-            ("GET", &["api", "tokens"][..]),
             ("GET", &["api", "backup"][..]),
         ] {
             let (perm, _) = route_perm(m, p).unwrap();

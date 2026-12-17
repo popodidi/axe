@@ -17,8 +17,10 @@ pub static LIST: Op = Op {
     legacy: &[],
     cli: Some(["rule", "list"]),
     perm: "stats.read",
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: list,
 };
 
@@ -33,8 +35,10 @@ pub static ADD: Op = Op {
     legacy: &[],
     cli: Some(["rule", "add"]),
     perm: "rule.rw",
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(new_rule),
+    security_check: None,
     handler: add,
 };
 
@@ -52,8 +56,10 @@ pub static RM: Op = Op {
     }],
     cli: Some(["rule", "rm"]),
     perm: "rule.rw",
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(|req| Work::Rule(req.param("id").to_string())),
+    security_check: None,
     handler: rm,
 };
 
@@ -68,8 +74,10 @@ pub static LOG: Op = Op {
     legacy: &[],
     cli: Some(["rule", "log"]),
     perm: "stats.read",
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: log,
 };
 
@@ -84,8 +92,10 @@ pub static EXPLAIN: Op = Op {
     legacy: &[],
     cli: Some(["rule", "explain"]),
     perm: "stats.read",
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: explain,
 };
 

@@ -53,8 +53,10 @@ pub static LIST: Op = Op {
     legacy: &[],
     cli: Some(["tunnel", "list"]),
     perm: PERM,
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: list,
 };
 
@@ -69,8 +71,10 @@ pub static SHOW: Op = Op {
     legacy: &[],
     cli: Some(["tunnel", "show"]),
     perm: PERM,
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: show,
 };
 
@@ -85,8 +89,10 @@ pub static ADD: Op = Op {
     legacy: &[],
     cli: Some(["tunnel", "add"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(|_| Work::NewTunnel),
+    security_check: None,
     handler: add,
 };
 
@@ -101,8 +107,10 @@ pub static EXTEND: Op = Op {
     legacy: &[],
     cli: Some(["tunnel", "extend"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(tunnel_work),
+    security_check: None,
     handler: extend,
 };
 
@@ -117,8 +125,10 @@ pub static RM: Op = Op {
     legacy: &[],
     cli: Some(["tunnel", "rm"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(tunnel_work),
+    security_check: None,
     handler: rm,
 };
 
