@@ -642,11 +642,12 @@ export class ClientBridge {
     return r.ok ? { ok: true, value: Array.isArray(r.value?.messages) ? r.value.messages : [] } : r;
   }
 
-  sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string }) {
+  sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }) {
     return this.retried<ChatMessage>("POST", `/api/chats/${m.chatId}/messages`, {
       text: m.text,
       attachments: m.attachments,
       idempotency_key: m.idempotencyKey,
+      ...(m.replyTo ? { reply_to: m.replyTo } : {}),
       client: CLIENT,
     });
   }

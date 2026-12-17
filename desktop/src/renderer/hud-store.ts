@@ -8,8 +8,9 @@
  * `lastFloat` (Card, or Focus if it was Focus); ⌘⇧F toggles Card and
  * Focus (from the Pill: Focus; docked: nothing); ⌘. takes control back
  * from an agent (`takeOver`). Esc closes only the topmost layer, in this
- * order: lightbox, ⌘K, a voice recording, the thread, Focus (back to
- * Card), Card (back to the Pill). Docked, Esc closes only the thread. Each
+ * order: lightbox, ⌘K, a voice recording, a reply being written (its
+ * quote chip), the thread, Focus (back to Card), Card (back to the Pill).
+ * Docked, Esc closes only the reply and the thread. Each
  * open layer also marks itself in the DOM with `data-axe-layer`.
  *
  * `composerFocus` is a chat (or thread) whose composer takes focus the
@@ -18,14 +19,19 @@
  * the chat's composer is on screen, however long the chat takes to show,
  * and after ⌘K has closed (its focus return runs first). Opening another
  * chat drops it.
+ *
+ * `reply` is the message a chat's (or thread's) composer is replying to,
+ * from a message's Reply action: one at a time, dropped on send, on Esc or
+ * ×, on opening another chat, and with its thread when that closes.
  */
 import { createContext, useContext } from "react";
+import type { ChatMessage } from "../shared/api-types";
 import { createStore, useStore, type StoreApi } from "zustand";
 import { SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
 
 export type Form = "pill" | "card" | "focus" | "side";
 export type FloatForm = "card" | "focus";
-export type Layer = "lightbox" | "cmdk" | "recording" | "thread" | "focus" | "card";
+export type Layer = "lightbox" | "cmdk" | "recording" | "reply" | "thread" | "focus" | "card";
 
 export const clampWidth = (w: number) => Math.round(Math.min(SIDE_WIDTH.max, Math.max(SIDE_WIDTH.min, w)));
 
@@ -43,6 +49,8 @@ export type HudState = {
   composerFocus: number | null;
   lightbox: { src: string; name: string } | null;
   recording: boolean;
+  /** The message chat `chat`'s composer replies to. */
+  reply: { chat: number; message: ChatMessage } | null;
   /** Bumped when Esc cancels a recording. */
   cancelRecording: number;
   /** From the Pill: the Card. Other forms stay. */
@@ -67,6 +75,8 @@ export type HudState = {
   setCmdk(open: boolean): void;
   setLightbox(l: { src: string; name: string } | null): void;
   setRecording(on: boolean): void;
+  /** Replies to `message` in its chat `chat` (and focuses that composer); null cancels. */
+  replyTo(chat: number, message: ChatMessage | null): void;
   /** Closes the topmost layer; which one, or null when there is none. */
   escape(): Layer | null;
 };
@@ -84,6 +94,7 @@ export function createHud(init: Partial<Pick<HudState, "form" | "lastFloat" | "s
     composerFocus: null,
     lightbox: null,
     recording: false,
+    reply: null,
     cancelRecording: 0,
     ...init,
     open: () => set((s) => (s.form === "pill" ? { form: "card" } : {})),
@@ -100,20 +111,25 @@ export function createHud(init: Partial<Pick<HudState, "form" | "lastFloat" | "s
     setWidth: (width) => set({ width: clampWidth(width) }),
     setResizing: (resizing) => set({ resizing }),
     takeOver: () => false,
-    setChat: (id) => set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, composerFocus: null })),
+    setChat: (id) => set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, composerFocus: null, reply: null })),
     openThread: (id) => set({ threadId: id }),
-    closeThread: () => set({ threadId: null }),
+    closeThread: () => set((s) => ({ threadId: null, ...(s.reply && s.reply.chat === s.threadId ? { reply: null } : {}) })),
     focusComposer: (composerFocus) => set({ composerFocus }),
     setCmdk: (open) => set({ cmdk: open }),
     setLightbox: (lightbox) => set({ lightbox }),
     setRecording: (recording) => set({ recording }),
+    replyTo: (chat, message) => {
+      if (message) set({ reply: { chat, message }, composerFocus: chat });
+      else set((s) => (s.reply?.chat === chat ? { reply: null } : {}));
+    },
     escape: () => {
       const s = get();
       if (s.lightbox) return set({ lightbox: null }), "lightbox";
       if (s.cmdk) return set({ cmdk: false }), "cmdk";
       if (s.recording) return set({ recording: false, cancelRecording: s.cancelRecording + 1 }), "recording";
       if (s.form === "pill") return null;
-      if (s.threadId !== null) return set({ threadId: null }), "thread";
+      if (s.reply) return set({ reply: null }), "reply";
+      if (s.threadId !== null) return s.closeThread(), "thread";
       if (s.form === "side") return null;
       if (s.form === "focus") return set({ form: "card", lastFloat: "card" }), "focus";
       return set({ form: "pill" }), "card";

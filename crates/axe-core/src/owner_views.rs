@@ -884,6 +884,35 @@ pub fn node(conn: &Connection, web: Option<&str>, now: i64) -> Result<String> {
     Ok(out)
 }
 
+/// `/stt`, read only: each node's speech-to-text model, the one set for
+/// it (`nodes.stt_model`) or the default. Setting one is the server API
+/// (`PATCH /api/nodes/<id>/stt`), from the CLI, Axe Desktop or the portal.
+pub fn stt(conn: &Connection, web: Option<&str>) -> Result<String> {
+    let nodes = crate::node_bind::list(conn, false)?;
+    let link = view_link(web, "nodes", "Open nodes");
+    let lines = nodes
+        .iter()
+        .map(|n| match &n.stt_model {
+            Some(m) => format!("{} · <code>{}</code>", escape(&n.name), escape(m)),
+            None => format!(
+                "{} · <code>{}</code> (default)",
+                escape(&n.name),
+                crate::transcribe::DEFAULT_MODEL
+            ),
+        })
+        .collect::<Vec<_>>();
+    let head = match lines.len() {
+        0 => "<b>Speech-to-text · no nodes</b>".to_string(),
+        1 => "<b>Speech-to-text · 1 node</b>".to_string(),
+        n => format!("<b>Speech-to-text · {n} nodes</b>"),
+    };
+    Ok(fit(
+        head,
+        lines,
+        (!link.is_empty()).then(|| link.trim_start().to_string()),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

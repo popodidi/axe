@@ -38,6 +38,11 @@ wakes the asker there, in that chat's own context.
 
 ## Threads
 
+A reply stays in its chat: `axe chat send --reply-to 812 7 'text'` (or
+Desktop's **Reply**) quotes message 812 of the same chat (`reply_to`; a
+message of another chat is a 404), and Desktop shows the quote above the
+reply. A thread moves the conversation out of the main chat instead.
+
 A thread is a chat off one message of a direct chat: `POST
 /api/chats/<id>/messages/<msg>/thread` opens it on first use (201) and
 returns the same one after (200). It has its parent's members, wakes its

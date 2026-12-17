@@ -1,0 +1,92 @@
+/* A reply's quote: one compact line, a straight accent bar on its left. */
+.quote,
+.chip {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.quote::before,
+.chip::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--space-4px);
+  left: var(--space-4px);
+  width: var(--space-2px);
+  border-radius: var(--radius-pill);
+  background: var(--border-control-color);
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+.quote {
+  align-items: baseline;
+  gap: var(--space-6px);
+  max-width: 100%;
+  padding: var(--space-2px) var(--space-1) var(--space-2px) var(--space-12px);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.quote:hover,
+.quote:focus-visible {
+  color: var(--text-primary);
+}
+.quote:hover::before,
+.quote:focus-visible::before {
+  background: var(--text-secondary);
+}
+.quote[data-missing] .text {
+  font-style: italic;
+}
+.name {
+  flex-shrink: 0;
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The composer's chip, above the field: "Replying to <name>", the
+   original's first line below, × on the right. */
+.chip {
+  align-items: center;
+  gap: var(--space-1);
+  margin-inline: var(--space-1);
+  padding: var(--space-4px) var(--space-4px) var(--space-4px) var(--space-12px);
+  color: var(--text-secondary);
+}
+.chip::before {
+  inset-block: var(--space-6px);
+}
+.chipBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.label {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.cancel {
+  flex-shrink: 0;
+  width: var(--icon-button);
+  height: var(--icon-button);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.cancel:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
