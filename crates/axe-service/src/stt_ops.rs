@@ -20,7 +20,11 @@ pub static USE: Op = Op {
         path: "/api/nodes/{node}/stt",
     },
     legacy: &[],
+<<<<<<< HEAD
     cli: Some(["stt", "use"]),
+=======
+    cli: None,
+>>>>>>> origin/main
     perm: "node.manage",
     class: Some(Class::Security),
     work_of: None,
@@ -36,7 +40,11 @@ pub static INSTALL: Op = Op {
         path: "/api/nodes/{node}/stt/install",
     },
     legacy: &[],
+<<<<<<< HEAD
     cli: Some(["stt", "install"]),
+=======
+    cli: None,
+>>>>>>> origin/main
     perm: "node.manage",
     class: Some(Class::Security),
     work_of: None,
@@ -53,7 +61,11 @@ pub static CANCEL: Op = Op {
         path: "/api/nodes/{node}/stt/cancel",
     },
     legacy: &[],
+<<<<<<< HEAD
     cli: Some(["stt", "cancel"]),
+=======
+    cli: None,
+>>>>>>> origin/main
     perm: "node.manage",
     class: Some(Class::Security),
     work_of: None,
@@ -69,7 +81,11 @@ pub static RM: Op = Op {
         path: "/api/nodes/{node}/stt/{model}",
     },
     legacy: &[],
+<<<<<<< HEAD
     cli: Some(["stt", "rm"]),
+=======
+    cli: None,
+>>>>>>> origin/main
     perm: "node.manage",
     class: Some(Class::Security),
     work_of: None,
