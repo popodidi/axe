@@ -289,9 +289,13 @@ export function SettingsDialog({
       <Panel aria-label="Danger zone">
         <PanelHead label="Danger zone" />
         <Row label="Delete this profile" hint="Forgets its keys; its folders on this Mac stay.">
-          <Button variant="danger" onClick={() =>
+          <Button
+            variant="secondary"
+            className={styles.dangerAction}
+            onClick={() =>
               setConfirmDelete({ id: p.id, name: p.name, active: isActive, node: enrolled ? { name: enrolled.name, server: enrolled.server } : undefined })
-            }>
+            }
+          >
             Delete Profile…
           </Button>
         </Row>

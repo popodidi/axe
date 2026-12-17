@@ -108,11 +108,13 @@ test("an unsigned build finds a newer release, prompts, and opens its DMG", asyn
 
   // Settings → Updates: Edge sees the newer edge build.
   const dialog = await settings(page);
-  await expect(dialog.getByTestId("update-status")).toHaveText("v0.13.0 is available: download the DMG and drag Axe Desktop into Applications");
+  await expect(dialog.getByTestId("update-status")).toHaveText("Update available");
+  await expect(dialog.getByTestId("update-detail")).toContainText("v0.13.0 — download the DMG and drag Axe Desktop into Applications");
   if (shots) await page.screenshot({ path: join(shots, "settings-updates.png") });
   const channel = (name: string) => dialog.getByRole("radiogroup", { name: "Update channel" }).getByText(name, { exact: true }).click();
   await channel("Edge");
-  await expect(dialog.getByTestId("update-status")).toHaveText(/^v0\.14\.0-edge\.12\.c0ffee1 is available/);
+  await expect(dialog.getByTestId("update-status")).toHaveText("Update available");
+  await expect(dialog.getByTestId("update-detail")).toContainText("v0.14.0-edge.12.c0ffee1");
   await expect(banner).toHaveText("Update available (v0.14.0-edge.12.c0ffee1)—Download DMG ↗");
   expect((await tray(app)).items.find((i) => i.id === "updates")?.label).toBe("Check for Updates (Edge)…");
 
@@ -125,7 +127,8 @@ test("an unsigned build finds a newer release, prompts, and opens its DMG", asyn
   // Nothing newer (every release pulled, back on Beta): the prompt goes.
   for (const v of ["0.14.0-edge.12.c0ffee1", "0.13.0", "0.11.0"]) gh.unpublish(v);
   await channel("Beta");
-  await expect(dialog.getByTestId("update-status")).toHaveText("Up to date (v0.1.0)");
+  await expect(dialog.getByTestId("update-status")).toHaveText("Up to date");
+  await expect(dialog.getByTestId("update-detail")).toContainText("v0.1.0");
   await expect(banner).toHaveCount(0);
   await expect.poll(async () => (await tray(app)).badged).toBe(false);
   await app.close();

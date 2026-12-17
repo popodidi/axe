@@ -246,8 +246,11 @@
 .row[data-wide] .value {
   flex: 1;
 }
-/* Row buttons are values too: same size as the text beside them. */
-:is(.value, .actionsRow) button {
+/* Row buttons are values too: same size and radius family as adjacent controls. */
+:is(.value, .actionsRow) button:not([role="combobox"]) {
+  min-height: var(--control-height-compact);
+  padding: var(--space-4px) var(--space-12px);
+  border-radius: var(--settings-control-radius);
   font-size: var(--text-control);
   line-height: var(--lh-control);
 }
@@ -255,12 +258,103 @@
   flex: none;
   width: var(--settings-label-width);
 }
+/* Unified Settings form-control family (inputs and selects): calm inset
+   surface, hairline border at rest, crisp state feedback, shared radius. */
 .input {
   width: var(--settings-input-width);
   max-width: 100%;
+  height: var(--control-height-default);
+  min-height: var(--control-height-default);
+  padding: 0 var(--space-10px);
+  background: var(--surface-2);
+  border: var(--border-subtle);
+  border-radius: var(--settings-control-radius);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  transition:
+    background-color var(--transition-hover),
+    border-color var(--transition-hover);
+}
+.input:hover:not(:disabled, :focus) {
+  border-color: var(--border-control-color);
+}
+.input:focus {
+  background: var(--surface-1);
+  border-color: var(--text-secondary);
+}
+.input:disabled {
+  color: var(--text-disabled);
+  background: var(--surface-2);
+  border-color: var(--border-color);
+  cursor: not-allowed;
+}
+.input[aria-invalid="true"] {
+  border-color: var(--status-danger);
 }
 .key {
   font-family: var(--font-mono);
+}
+.key::placeholder {
+  font-family: var(--font-body);
+}
+.value [data-select] {
+  width: var(--settings-select-width);
+  max-width: 100%;
+}
+.sheet [data-select] [role="combobox"] {
+  width: 100%;
+  height: var(--control-height-default);
+  min-height: var(--control-height-default);
+  padding: 0 var(--space-10px);
+  gap: var(--space-1);
+  background: var(--surface-2);
+  border: var(--border-subtle);
+  border-radius: var(--settings-control-radius);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  transition:
+    background-color var(--transition-hover),
+    border-color var(--transition-hover);
+}
+.sheet [data-select] [role="combobox"]:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--surface-selected);
+  border-color: var(--border-control-color);
+}
+.sheet [data-select] [role="combobox"][aria-expanded="true"] {
+  background: var(--surface-selected);
+  border-color: var(--text-secondary);
+}
+.sheet [data-select] [role="combobox"]:disabled {
+  color: var(--text-disabled);
+  background: var(--surface-2);
+  border-color: var(--border-color);
+  cursor: not-allowed;
+}
+.sheet [data-select] [role="combobox"] svg {
+  color: var(--text-tertiary);
+  stroke-width: 1.5;
+}
+.sheet [data-select] [role="combobox"]:is(:hover, :focus-visible, [aria-expanded="true"]) svg {
+  color: var(--text-secondary);
+}
+.sheet [data-select] [role="listbox"] {
+  border-radius: var(--radius-md);
+}
+/* Quiet destructive trigger at rest: solid danger belongs in the confirm dialog. */
+.dangerAction {
+  background: var(--surface-2);
+  color: var(--status-danger);
+  box-shadow: inset 0 0 0 1px var(--border-color);
+}
+.dangerAction:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+  box-shadow: inset 0 0 0 1px var(--status-danger);
+}
+.dangerAction:disabled {
+  background: var(--surface-2);
+  color: var(--text-disabled);
+  box-shadow: inset 0 0 0 1px var(--border-color);
 }
 .hint,
 .saved {
@@ -284,17 +378,48 @@
 }
 /* A version is a value like any other: same size, not monospace. */
 .version {
+  min-width: 0;
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+/* Two-tier status stack: concise headline above secondary version/time metadata. */
+.statusStack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2px);
+  min-width: 0;
+  text-align: right;
+}
+.statusMeta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2px) var(--space-6px);
+  min-width: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.statusSep {
+  color: var(--text-disabled);
 }
 .probe {
   margin: 0;
+  font-weight: var(--weight-medium);
   color: var(--text-secondary);
 }
 .probe[data-status="connected"] {
   color: var(--status-success);
 }
-.probe:not([data-status="connected"]) {
+.probe[data-status="warning"] {
   color: var(--status-warning);
+}
+.probe[data-status="error"] {
+  color: var(--status-danger);
 }
 .toggle {
   display: flex;
@@ -483,11 +608,20 @@
   .row[data-wide] .labelCell {
     width: auto;
   }
-  .input {
+  .input,
+  .value [data-select] {
     width: 100%;
   }
-  .value {
+  .value,
+  .row[data-wide] .value {
     flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+  .statusStack {
+    align-items: flex-start;
+    text-align: left;
+  }
+  .statusMeta {
     justify-content: flex-start;
   }
   .path {

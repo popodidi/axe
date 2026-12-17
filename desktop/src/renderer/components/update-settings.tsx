@@ -16,27 +16,54 @@ import styles from "./settings-dialog.module.css";
 
 const time = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "");
 
-/** One sentence for where updates stand. */
+/** Concise primary status line for where updates stand. */
 export function updateText(s: UpdateState): string {
-  const r = s.release;
   switch (s.phase) {
     case "idle":
       return s.mode === "off" ? "Updates are checked in the installed app" : "Not checked yet";
     case "checking":
       return "Checking…";
     case "up_to_date":
-      return `Up to date (v${s.current})`;
+      return "Up to date";
     case "available":
-      return `v${r?.version} is available${s.mode === "unsigned" ? ": download the DMG and drag Axe Desktop into Applications" : ""}`;
+      return "Update available";
     case "downloading":
-      return `Downloading v${r?.version}…`;
+      return "Downloading update…";
     case "ready":
-      return `v${r?.version} is ready: restart to install`;
+      return "Update ready";
+    case "held":
+      return "Update held";
+    case "error":
+      return "Update check failed";
+  }
+}
+
+/** Secondary version/build or guidance line beneath the concise status. */
+export function updateDetail(s: UpdateState): string | null {
+  const r = s.release;
+  switch (s.phase) {
+    case "up_to_date":
+      return `v${s.current}`;
+    case "available":
+      return `v${r?.version}${s.mode === "unsigned" ? " — download the DMG and drag Axe Desktop into Applications" : ""}`;
+    case "downloading":
+      return `v${r?.version}`;
+    case "ready":
+      return `v${r?.version} — restart to install`;
     case "held":
       return `v${r?.version} is not offered: its database schema (${s.held?.remote}) is older than this Mac's (${s.held?.local}), and axe databases only migrate forward. This build stays until a newer one ships.`;
     case "error":
-      return `The last check failed: ${s.error}`;
+      return s.error;
+    default:
+      return null;
   }
+}
+
+function statusTone(s: UpdateState): "connected" | "warning" | "error" | "neutral" {
+  if (s.phase === "error") return "error";
+  if (s.phase === "held") return "warning";
+  if (s.phase === "up_to_date" || s.phase === "available" || s.phase === "ready") return "connected";
+  return "neutral";
 }
 
 export function UpdateSettings({ state, channel }: { state: UpdateState | null; channel: UpdateChannel }) {
@@ -45,6 +72,9 @@ export function UpdateSettings({ state, channel }: { state: UpdateState | null; 
   const locked = state?.channelFrom === "env";
   const off = !state || state.mode === "off";
   const run = (p: Promise<{ ok: boolean; error?: string }>) => void p.then((r) => setError(r.ok ? null : (r.error ?? "failed")));
+  const detail = state ? updateDetail(state) : null;
+  const checked = state?.checkedAt ? `Checked ${time(state.checkedAt)}` : null;
+  const lastErr = state?.error && state.phase !== "error" ? `Last check: ${state.error}` : null;
   return (
     <>
       <Row label="Channel" hint={locked ? "Set by AXE_DESKTOP_CHANNEL for this launch" : "Beta: releases. Edge: every main build too."}>
@@ -61,11 +91,27 @@ export function UpdateSettings({ state, channel }: { state: UpdateState | null; 
       </Row>
       {state && (
         <Row label="Status" wide>
-          <span className={styles.probe} data-status={state.phase === "error" || state.phase === "held" ? "warning" : "connected"} data-testid="update-status">
-            {updateText(state)}
-          </span>
-          {state.error && state.phase !== "error" && <span className={styles.hint}>Last check: {state.error}</span>}
-          {state.checkedAt && <span className={styles.hint}>Checked {time(state.checkedAt)}</span>}
+          <div className={styles.statusStack}>
+            <span className={styles.probe} data-status={statusTone(state)} data-testid="update-status">
+              {updateText(state)}
+            </span>
+            {(detail || checked) && (
+              <div className={styles.statusMeta} data-testid="update-detail">
+                {detail && <span>{detail}</span>}
+                {detail && checked && (
+                  <span className={styles.statusSep} aria-hidden="true">
+                    ·
+                  </span>
+                )}
+                {checked && <span>{checked}</span>}
+              </div>
+            )}
+            {lastErr && (
+              <div className={styles.statusMeta} data-testid="update-last-error">
+                <span>{lastErr}</span>
+              </div>
+            )}
+          </div>
         </Row>
       )}
       <Row label="Version">

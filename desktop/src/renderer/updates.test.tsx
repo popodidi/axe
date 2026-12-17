@@ -64,15 +64,17 @@ describe("Settings → Updates", () => {
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user, "Updates");
-    expect(within(dialog).getByTestId("update-status").textContent).toBe("Up to date (v0.12.0)");
+    expect(within(dialog).getByTestId("update-status").textContent).toBe("Up to date");
+    expect(within(dialog).getByTestId("update-detail").textContent).toContain("v0.12.0");
     await user.click(within(dialog).getByRole("radio", { name: "Edge" }));
     expect(api.profiles.app.updateChannel).toBe("edge");
     await eventually(() => expect(api.updates.channel).toBe("edge"));
     api.nextRelease = { version: "0.13.0-edge.42.ab12cd3", channel: "edge", page: "https://github.com/popodidi/axe/releases/tag/edge", schema: 53 };
     await user.click(within(dialog).getByRole("button", { name: "Check Now" }));
-    await eventually(() =>
-      expect(within(dialog).getByTestId("update-status").textContent).toBe("v0.13.0-edge.42.ab12cd3 is available: download the DMG and drag Axe Desktop into Applications"),
-    );
+    await eventually(() => {
+      expect(within(dialog).getByTestId("update-status").textContent).toBe("Update available");
+      expect(within(dialog).getByTestId("update-detail").textContent).toContain("v0.13.0-edge.42.ab12cd3 — download the DMG and drag Axe Desktop into Applications");
+    });
     await user.click(within(dialog).getByRole("button", { name: "Download DMG ↗" }));
     expect(api.calls.filter((c) => c.method === "downloadUpdate")).toHaveLength(1);
   });
@@ -86,7 +88,8 @@ describe("Settings → Updates", () => {
     expect((within(dialog).getByRole("radio", { name: "Edge" }) as HTMLInputElement).checked).toBe(true);
     expect((within(dialog).getByRole("radio", { name: "Beta" }) as HTMLInputElement).disabled).toBe(true);
     expect(within(dialog).getByText("Set by AXE_DESKTOP_CHANNEL for this launch")).toBeTruthy();
-    expect(within(dialog).getByTestId("update-status").textContent).toMatch(/^v0.13.0 is not offered: its database schema \(53\) is older than this Mac's \(55\)/);
+    expect(within(dialog).getByTestId("update-status").textContent).toBe("Update held");
+    expect(within(dialog).getByTestId("update-detail").textContent).toMatch(/^v0.13.0 is not offered: its database schema \(53\) is older than this Mac's \(55\)/);
     expect(screen.queryByTestId("update-banner")).toBeNull();
   });
 
