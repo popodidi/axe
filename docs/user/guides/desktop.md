@@ -103,6 +103,11 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   for it (valid one hour, the same signature as `axe blob add --link`), so
   no portal sign-in is needed. A `chat:` ref switches to that chat in
   Desktop (`desktop/src/main/ipc.ts`).
+- The chat stays live after the Mac sleeps, the screen locks or the network
+  changes: Desktop pings the server every 15 s and reconnects when nothing
+  comes back for 45 s, at once on wake, unlock or window focus, then fetches
+  what it missed (`desktop/src/main/client/client-bridge.ts`). A message you
+  send shows as soon as the server accepts it, even before the reconnect.
 - Clicking **Open Portal in Browser ↗** from the menu bar (or **Open Portal ↗**
   at the top of **Settings** → **Connection**) opens the portal in your
   browser, the other route to [What to set up next](progressive-setup.md).

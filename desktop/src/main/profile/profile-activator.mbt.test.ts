@@ -114,6 +114,12 @@ class FakeWs implements WsLike {
   close() {
     this.closed = true;
   }
+  /** A live server answers the bridge's heartbeat. */
+  ping() {
+    queueMicrotask(() => {
+      if (!this.closed) this.fire("pong");
+    });
+  }
 }
 
 /** One axe server: a remote one, or a local one a daemon brings up. */

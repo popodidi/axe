@@ -14,6 +14,10 @@ Upgrading: `axe form ask` now needs `--channel chat` or `--channel tg`, and `--n
 - **Refs in axe Desktop chat show what they point at.** A `task:42` in a message is a chip with its state and title; other refs sit under the text as compact cards (one or two) or chips (the first four, then **+N more**), and hovering one shows its owner, state, labels and description. Routines are refs too: `routine:N` or a `/routines/N` link, resolved by `GET /api/refs` with their schedule and next run. (#535)
 - **The portal manages nodes.** A **Nodes** page lists every node's state, release (an old protocol flagged), labels, bots, runs and last seen, with an alert for an offline or outdated node, and per node its metrics, runtimes and own log. Add node gives the 10-minute `axe node join` line to copy; Drain, Undrain, Rotate key, Reconcile and Remove are buttons. With several nodes, Settings → Runtimes is a nodes-by-tools matrix, Settings → Rules shows each rule's bot, node and whether a runtime is ready there, Bots and Tasks show and filter by node, and a bot's Settings → Placement moves it to another node after a runtime check. (#519)
 
+### Fixes
+
+- **A node restart no longer runs finished services again.** A long-running service that exited and was not restarted by its policy (`--restart never`, or `on-failure` after a clean exit) stays `exited` across a node restart, upgrade or drain; only `--restart always` starts it again. Before, the node started it again as it came back. To run one again: `axe service stop NAME`, then `axe service start NAME`. (#544)
+
 ## v0.12.0
 
 Upgrading from v0.11.0 needs new keys and a backup first: follow

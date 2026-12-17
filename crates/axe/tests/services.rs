@@ -607,6 +607,85 @@ fn services_start_with_the_dispatcher_stop_with_sigterm_and_start_again() {
 }
 
 #[test]
+fn a_node_restart_does_not_rerun_a_service_that_exited_unless_its_policy_is_always() {
+    // A long restart delay: an `always` service that exits waits in backoff.
+    let r = Rig::new("restart_delay_seconds = 30");
+    let cases = [
+        ("never0", "never", 0),
+        ("never2", "never", 2),
+        ("onfail0", "on-failure", 0),
+        ("always0", "always", 0),
+    ];
+    for (name, restart, code) in cases {
+        let cmd = format!("echo run >> {}; exit {code}", r.path(name).display());
+        r.srv.ok(&[
+            "service",
+            "set",
+            name,
+            "--owner",
+            "bot:b",
+            "--command",
+            &cmd,
+            "--restart",
+            restart,
+        ]);
+    }
+    let state = |name: &str| r.srv.get(&format!("/api/bots/b/services/{name}"))["status"].clone();
+    let settled = |name: &str| {
+        if name == "always0" {
+            "backoff"
+        } else {
+            "exited"
+        }
+    };
+    let mut d = r.dispatcher();
+    for (name, ..) in cases {
+        wait_for(name, 20, || state(name)["state"] == settled(name));
+        assert_eq!(lines(&r.path(name)).len(), 1, "{name}");
+    }
+    // The node restarts (an upgrade, a reboot).
+    signal(&d, libc::SIGTERM);
+    assert!(d.0.wait().unwrap().success());
+    for (name, _, code) in cases {
+        let st = state(name);
+        let want = if name == "always0" {
+            "stopped"
+        } else {
+            "exited"
+        };
+        assert_eq!(st["state"], want, "{name}: {st}");
+        assert_eq!(st["last_exit"], format!("exit {code}"), "{name}");
+    }
+    let before = state("never0")["reported_at"].clone();
+    let mut d = r.dispatcher();
+    wait_for("report after restart", 20, || {
+        state("never0")["reported_at"] != before
+    });
+    // `always` runs again by its policy; the others stay exited.
+    wait_for("always0 runs again", 20, || {
+        lines(&r.path("always0")).len() == 2
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    for (name, _, code) in cases.into_iter().filter(|c| c.0 != "always0") {
+        assert_eq!(lines(&r.path(name)).len(), 1, "{name} ran again");
+        let st = state(name);
+        assert_eq!(st["state"], "exited", "{name}: {st}");
+        assert_eq!(st["last_exit"], format!("exit {code}"), "{name}");
+    }
+    // Stop and start runs one again.
+    r.srv.ok(&["service", "stop", "never0"]);
+    wait_for("never0 stopped", 10, || {
+        state("never0")["state"] == "stopped"
+    });
+    r.srv.ok(&["service", "start", "never0"]);
+    wait_for("never0 runs again", 20, || {
+        lines(&r.path("never0")).len() == 2
+    });
+    signal(&d, libc::SIGTERM);
+    assert!(d.0.wait().unwrap().success());
+}
+
+#[test]
 fn a_service_ignoring_sigterm_is_killed_after_the_grace_period() {
     let r = Rig::new("stop_grace_seconds = 2");
     let ready = r.path("ready");

@@ -1,0 +1,73 @@
+/*
+ * The two proposals task 3755 did not ship, as overrides of the live bot
+ * buttons (message-view.tsx `Buttons`, option A) in the browser lab only:
+ * `?state=buttons&variant=b|c` sets `data-buttons` on <html>. Same markup,
+ * states and handlers; only the look differs. Not loaded by the app.
+ */
+
+/* B: a full-width segmented action bar on the bubble's foot. */
+:root[data-buttons="b"] [data-bot-actions] {
+  flex-wrap: nowrap;
+  gap: 0;
+  margin: var(--space-1) calc(var(--space-12px) * -1) calc(var(--space-12px) * -1);
+  border-top: var(--border-subtle);
+  border-radius: 0 0 var(--message-radius) var(--message-radius);
+  overflow: hidden;
+}
+:root[data-buttons="b"] [data-bot-actions] > button {
+  flex: 1 1 0;
+  justify-content: center;
+  text-align: center;
+  min-height: calc(var(--control-height-default) + var(--space-4px));
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+}
+:root[data-buttons="b"] [data-bot-actions] > button + button {
+  border-left: var(--border-subtle);
+}
+:root[data-buttons="b"] [data-bot-actions] > button[data-primary] {
+  font-weight: var(--weight-semibold);
+}
+:root[data-buttons="b"] [data-bot-actions] > button:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--surface-3);
+}
+:root[data-buttons="b"] [data-bot-actions] > button:disabled {
+  color: var(--text-disabled);
+}
+:root[data-buttons="b"] [data-bot-actions] > button[aria-pressed="true"] {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+/* C: quiet text actions with a hover fill, under a hairline. */
+:root[data-buttons="c"] [data-bot-actions] {
+  gap: var(--space-2px);
+  margin-left: calc(var(--space-1) * -1);
+  padding-top: var(--space-4px);
+  border-top: var(--border-subtle);
+}
+:root[data-buttons="c"] [data-bot-actions] > button {
+  min-height: var(--control-height-compact);
+  padding: var(--space-2px) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+}
+:root[data-buttons="c"] [data-bot-actions] > button[data-primary] {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+:root[data-buttons="c"] [data-bot-actions] > button:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+:root[data-buttons="c"] [data-bot-actions] > button:disabled {
+  color: var(--text-disabled);
+}
+:root[data-buttons="c"] [data-bot-actions] > button[aria-pressed="true"] {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}

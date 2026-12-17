@@ -20,6 +20,7 @@ import "@axe-os/ui/styles/brand-tokens.css";
 import "@axe-os/ui/styles/accent-tokens.css";
 import "@axe-os/ui/styles/app-tokens.css";
 import "../../src/renderer/styles/desktop-tokens.css";
+import "./button-variants.css";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/renderer/app";
 import { createHud } from "../../src/renderer/hud-store";
@@ -94,6 +95,33 @@ if (state === "history") {
   api.say(t.id, "owner", "What is task:42 waiting on?");
   api.say(t.id, "bot:cos", "Review of the chat refs build.");
   for (let i = 0; i < 240; i++) api.say(1, i % 3 ? "bot:cos" : "owner", `Status note ${i}: the nightly build and its checks.`);
+}
+// `?state=buttons`: bot buttons (task 3755) in cos's chat: the owner's
+// example (text, OK/Changes, a task card and a doc card), 3 and 5 buttons
+// with long labels, a message whose press the server already recorded
+// (decided), and buttons in the read-only bot-to-bot chat. `&variant=b|c`
+// shows a proposal that did not ship (button-variants.css).
+if (state === "buttons") {
+  const variant = new URLSearchParams(location.search).get("variant");
+  if (variant) document.documentElement.dataset.buttons = variant;
+  api.messages.set(1, []);
+  api.messages.set(3, []);
+  const DOC = "doc:team/design/data-hub.md";
+  api.refs.set("task:3730", { ref: "task:3730", kind: "task", id: "3730", found: true, title: "Design: axe data hub for Desktop presence and portal", state: "escalated", owner: "bot:axe-os" });
+  api.refs.set(DOC, { ref: DOC, kind: "doc", id: DOC.slice(4), found: true, title: "Axe Data Hub for Desktop (and Web Portal)", version: "0e0f9b6", description: "Rev 2: centralized client-side store for chats, presence and refs" });
+  api.say(1, "bot:cos", "The design is ready: two options, A keeps the hub in Main, B moves it to the renderer.\n\nOK means A, and I queue the build PRs (chats first).", {
+    refs: ["task:3730", DOC],
+    buttons: [["OK", "ok:3730"], ["Changes", "changes:3730"]],
+  });
+  api.say(1, "bot:cos", "Deploy window for the staging cluster tonight?", {
+    buttons: [["Ship tonight at 22:00", "ship"], ["Wait for the database migration review and the rollback checklist", "wait"], ["Skip", "skip"]],
+  });
+  api.say(1, "bot:cos", "Pick the release channel for this Mac.", {
+    buttons: [["Edge", "edge"], ["Beta", "beta"], ["Stable", "stable"], ["Pin current", "pin"], ["Ask me later", "later"]],
+  });
+  const asked = api.say(1, "bot:cos", "Merge PR 512 now that CI is green? See task:42.", { refs: ["task:42"], buttons: [["Merge", "merge"], ["Hold", "hold"]] });
+  api.say(1, "owner", "hold", { kind: "button", flags: { press: { message: asked.id, data: "hold", label: "Hold" } } });
+  api.say(3, "bot:cos", "ops, restart the runner?", { buttons: [["Restart", "restart"], ["Leave it", "leave"]] });
 }
 // A voice-like level, so the recording meter moves as it does on a Mac.
 setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);

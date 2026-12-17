@@ -1,7 +1,8 @@
 /**
  * One message, Telegram parity: Markdown text, images (Quiet lightbox),
  * files, voice notes with their transcript, audio, video (never
- * autoplays), bot buttons (locked on the first press: no double submit),
+ * autoplays), bot buttons at the bubble's foot, after the refs (locked on
+ * the first press: no double submit; see `Buttons`),
  * reactions, edits and deletes of one's own messages (a tombstone keeps
  * the place), typed refs (Direction A, `@axe-os/ui` RefChip/RefDock: a ref
  * the text names is an inline chip with a hover preview; the others dock
@@ -101,16 +102,29 @@ function Attachments({ list, text }: { list: Attachment[]; text: ReactNode }) {
   );
 }
 
-function Buttons({ chat, m, readOnly }: { chat: Chat; m: ChatMessage; readOnly: boolean }) {
+/** The press a message's buttons got: from this view, or the server's record of it (a `button` message). */
+export type Decision = { data: string };
+
+/**
+ * A bot's buttons, the message's actions (option A of task 3755): a row of
+ * control-height buttons at the bubble's foot, after any ref cards and apart from
+ * them, the first one solid (the action color), the rest outlined with the
+ * control edge, so they read as actions and never as the pill-shaped ref
+ * chips. One press per message: the pressed button spins, then shows a check
+ * and the others turn disabled ("decided"); a press the server already
+ * recorded (`decided`) shows the same after a reload.
+ */
+function Buttons({ chat, m, readOnly, decided }: { chat: Chat; m: ChatMessage; readOnly: boolean; decided?: Decision }) {
   const api = useAxe();
   const buttons = flagsOf(m).buttons ?? [];
   const [state, setState] = useState<{ data: string; status: "pending" | "done" } | null>(null);
   const [error, setError] = useState("");
   if (!buttons.length) return null;
+  const chosen = state ?? (decided && buttons.some(([, d]) => d === decided.data) ? { data: decided.data, status: "done" as const } : null);
   const press = async (data: string) => {
     // One press per message: a second click while one is in flight or done
     // sends nothing.
-    if (state || readOnly) return;
+    if (chosen || readOnly) return;
     setState({ data, status: "pending" });
     setError("");
     try {
@@ -122,21 +136,26 @@ function Buttons({ chat, m, readOnly }: { chat: Chat; m: ChatMessage; readOnly: 
     }
   };
   return (
-    <div className={styles.buttons} role="group" aria-label="Bot actions">
-      {buttons.map(([label, data]) => (
-        <button
-          key={data}
-          type="button"
-          className={styles.botButton}
-          disabled={!!state || readOnly}
-          aria-pressed={state?.data === data}
-          data-status={state?.data === data ? state.status : undefined}
-          onClick={() => void press(data)}
-        >
-          {label}
-          {state?.data === data && state.status === "pending" ? " …" : ""}
-        </button>
-      ))}
+    <div className={styles.buttons} role="group" aria-label="Bot actions" data-bot-actions data-decided={chosen?.status === "done" || undefined}>
+      {buttons.map(([label, data], i) => {
+        const mine = chosen?.data === data;
+        return (
+          <button
+            key={data}
+            type="button"
+            className={styles.botButton}
+            disabled={!!chosen || readOnly}
+            aria-pressed={mine}
+            aria-busy={(mine && chosen.status === "pending") || undefined}
+            data-primary={(i === 0 && !chosen) || undefined}
+            data-status={mine ? chosen.status : undefined}
+            onClick={() => void press(data)}
+          >
+            {mine && (chosen.status === "done" ? <Icon name="check" /> : <span className={styles.spinner} aria-hidden="true" />)}
+            <span className={styles.botLabel}>{label}</span>
+          </button>
+        );
+      })}
       {error && (
         <span role="alert" className={styles.error}>
           {error}
@@ -281,6 +300,8 @@ export type MessageViewProps = {
   follows?: boolean;
   /** Briefly marked: a jump from its thread landed here. */
   flash?: boolean;
+  /** The press its buttons already got (chat-surface.tsx reads it from the `button` messages). */
+  decided?: Decision;
   /** A thread's root in the thread pane: Show in chat scrolls the main chat to it. */
   onShowInChat?: () => void;
   onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
@@ -297,6 +318,7 @@ export function MessageView({
   entering = false,
   follows = false,
   flash = false,
+  decided,
   onShowInChat,
   onOpenThread,
   onChat,
@@ -341,7 +363,7 @@ export function MessageView({
   else if (m.kind === "button")
     body = (
       <p className={styles.press}>
-        Pressed <strong>{m.text}</strong>
+        Pressed <strong>{f.press?.label ?? m.text}</strong>
       </p>
     );
   else if (editing !== null)
@@ -414,9 +436,9 @@ export function MessageView({
         {f.throttled && <span className={styles.guard}>{f.throttled.replace(/_/g, " ")}</span>}
       </header>
       <div className={styles.body}>{body}</div>
-      {!f.deleted && <Buttons chat={chat} m={m} readOnly={readOnly} />}
-      {!f.deleted && <Reactions chat={chat} m={m} me={me} readOnly={readOnly} />}
       {!f.deleted && refs.hasDock && refs.dock}
+      {!f.deleted && <Buttons chat={chat} m={m} readOnly={readOnly} decided={decided} />}
+      {!f.deleted && <Reactions chat={chat} m={m} me={me} readOnly={readOnly} />}
       {!inThread && m.thread && m.thread.reply_count >= 0 && (
         <button type="button" className={styles.threadPill} onClick={(e) => onOpenThread(m, e.currentTarget)}>
           ↳ {m.thread.reply_count} {m.thread.reply_count === 1 ? "reply" : "replies"}

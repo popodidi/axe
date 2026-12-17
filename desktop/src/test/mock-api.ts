@@ -183,7 +183,11 @@ export class MockApi implements AxeApi {
     for (const cb of this.stateCbs) cb(this.state);
   }
 
+  /** The chat socket is half-open: no event reaches the renderer. */
+  deaf = false;
+
   emit(e: BridgeEvent) {
+    if (this.deaf) return;
     for (const cb of this.eventCbs) cb(e);
   }
 
@@ -534,7 +538,8 @@ export class MockApi implements AxeApi {
       const m = this.messages.get(chatId)?.find((x) => x.id === msgId);
       const b = ((m?.flags as { buttons?: [string, string][] }).buttons ?? []).find((x) => x[1] === data);
       if (!b) return { ok: false as const, status: 400, error: "no such button" };
-      const press = this.say(chatId, this.state.principal, b[0], { kind: "button" });
+      // As the server (messaging.rs `press`): the text is the data, the flags name the message and label.
+      const press = this.say(chatId, this.state.principal, data, { kind: "button", flags: { press: { message: msgId, data, label: b[0] } } });
       return { ok: true as const, value: structuredClone(press) };
     });
   }
