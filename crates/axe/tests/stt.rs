@@ -168,7 +168,6 @@ fn a_node_reports_its_models_and_the_owner_sets_one() {
         "{v}"
     );
 
-<<<<<<< HEAD
     // The CLI reads and sets the same.
     let out = srv.ok(&["stt", "list", "--node", &name]);
     assert!(
@@ -209,18 +208,6 @@ fn a_node_reports_its_models_and_the_owner_sets_one() {
         "{text}"
     );
     srv.ok(&["stt", "rm", "whisper-small", "--node", &name]);
-=======
-    // Back to the default; then the model is removed, engine and all.
-    let (s, v) = set(json!({"model": null}));
-    assert_eq!(s, 200, "{v}");
-    assert_eq!(v["stt"]["configured"], Value::Null);
-    assert_eq!(v["stt"]["active"], "sensevoice-small");
-    wait("the node back on the default", 30, || {
-        call(&srv, "GET", "/api/admission", None).1["stt"]["configured"].is_null()
-    });
-    let (s, v) = call(&srv, "DELETE", &format!("{path}/stt/whisper-small"), None);
-    assert_eq!(s, 200, "{v}");
->>>>>>> origin/main
     assert!(!stt_dir.join("models/whisper-small-q5_1").exists());
     assert!(!stt_dir.join("engines/whisper-cli-v1.9.6").exists());
     wait("the removal in the report", 30, || {
@@ -239,10 +226,7 @@ fn a_node_reports_its_models_and_the_owner_sets_one() {
         .unwrap();
     let kinds: Vec<_> = events.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(kinds, ["node_stt", "node_stt", "node_stt_rm"], "{events:?}");
-<<<<<<< HEAD
     // (`stt use` of the model already set changes nothing, so no event.)
-=======
->>>>>>> origin/main
     let first: Value = serde_json::from_str(&events[0].1).unwrap();
     assert_eq!(
         first,
