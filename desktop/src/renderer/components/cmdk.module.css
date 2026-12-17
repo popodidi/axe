@@ -43,10 +43,10 @@
   display: flex;
   flex-direction: column;
 }
-/* One height, empty or typed in: fixed box and line, never shrunk by the
-   list. The text sits midway between the panel's top edge and the first
-   row: the top padding matches the list's, so the faint divider does not
-   leave it looking high. */
+/* One compact row (48px, a standard palette input), empty or typed in:
+   fixed box and line, never shrunk by the list. The text sits midway
+   between the panel's top edge and the first row: the top padding matches
+   the list's, so the faint divider does not leave it looking high. */
 .input {
   flex: none;
   height: var(--cmdk-input-height);

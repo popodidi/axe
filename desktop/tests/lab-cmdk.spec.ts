@@ -71,7 +71,7 @@ test("⌘K: a click outside the panel closes it, focus back where it was; a clic
   await expect(page.getByTestId("cmdk")).toHaveCount(0);
 });
 
-test("⌘K: the search text sits midway between the panel's top and the first row", async ({ page }) => {
+test("⌘K: a compact 48px search row, its text centred and midway between the panel's top and the first row", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Message", { exact: true }).focus();
   await page.keyboard.press(`${mod}+K`);
@@ -86,8 +86,13 @@ test("⌘K: the search text sits midway between the panel's top and the first ro
     const top = r.top + parseFloat(cs.paddingTop);
     // Chromium centres an input's line in its content box.
     const text = (top + r.bottom - parseFloat(cs.paddingBottom)) / 2;
-    return { text, mid: (panel.top + row.top) / 2, width: panel.width };
+    return { text, mid: (panel.top + row.top) / 2, centre: (r.top + r.bottom) / 2, height: r.height, width: panel.width };
   });
+  // Task 3827: compact, like a standard command palette input.
+  expect(g.height).toBe(48);
+  // Centred in its row (the 6px top padding that balances the list's own
+  // top padding moves it at most 3px down) and midway to the first row.
+  expect(Math.abs(g.text - g.centre)).toBeLessThanOrEqual(3);
   expect(Math.abs(g.text - g.mid)).toBeLessThanOrEqual(1);
   expect(g.width).toBe(600);
 });
