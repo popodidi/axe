@@ -5,8 +5,8 @@ description: "A long-running or scheduled process the node keeps running, owned 
 
 A service is a process the node keeps running: a name, an owner, a shell
 command, a working directory, environment and a restart policy. The server
-stores the declaration; a long-running `axe node` runs it as its own process
-group, restarts it by its policy with backoff, wakes the owning bot on a
+stores the declaration; the long-running `axe node` its owner bot lives on
+runs it as its own process group, restarts it by its policy with backoff, wakes the owning bot on a
 crash loop and messages you if it keeps crashing. With `--cron` it is a
 scheduled service instead: the node runs it at each cron time, one run at a
 time.

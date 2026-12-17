@@ -19,6 +19,7 @@ Upgrading: `axe form ask` now needs `--channel chat` or `--channel tg`, and `--n
 ### Fixes
 
 - **Every task run records why it ended.** `GET /api/runs`, the `run_end` event in `axe task log` and the portal's run views show `end_reason`: `exit`, `signal`, `drain`, `kill`, `node_stopped`, `reconciled` or `spawn_failed`, so a run cut by a rollout no longer looks like a crash. Schema v55 (additive). (#552)
+- **The axe Desktop thread pane slides in without squeezing the chat.** With the chat card wide (Expanded), opening a thread showed the pane at once and squeezed the chat to nothing for a moment, then snapped back. Now the pane slides in and the chat narrows with it in one smooth motion; closing reverses it. (#553)
 - **A node restart no longer runs finished services again.** A long-running service that exited and was not restarted by its policy (`--restart never`, or `on-failure` after a clean exit) stays `exited` across a node restart, upgrade or drain; only `--restart always` starts it again. Before, the node started it again as it came back. To run one again: `axe service stop NAME`, then `axe service start NAME`. (#544)
 
 ## v0.12.0

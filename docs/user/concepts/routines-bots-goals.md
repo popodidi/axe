@@ -38,14 +38,10 @@ code gains no branches for them.
 - **Services** (`axe service`, `service.rs`, `dispatch/services.rs`) are
   long-running or scheduled processes the node runs, each owned by an active
   bot; commands, owners, API tokens and tunnels are on
-  [Service](../primitives/service.md). The server stores the declarations; a
-  long-running `axe node` runs every enabled one as its own process group
-  (`sh -c`, with `AXE_SERVICE`, `AXE_SERVER`, `AXE_BOT`, `AXE_ACTOR`
-  `bot:<bot>`, the bot's sealed values and `AXE_TUNNEL_URL` for a service
-  with a tunnel). Restarts back off per quick crash; a crash loop wakes the
-  bot and later messages the owner. Stopping the node stops every service;
-  a drain (SIGUSR1) first warns each owning bot. `[services]` in `config.rs`
-  lists every knob and default. Routines stay server-side and create tasks.
+  [Service](../primitives/service.md). The server stores the declarations;
+  the node the owning bot lives on runs them (`service::on_node`).
+  `[services]` in `config.rs` lists every knob and default. Routines stay
+  server-side and create tasks.
 - **Goals** (`axe goal`, `goal.rs`, `goal_board.rs`) are durable outcomes
   bots share, with weekly budgets and an append-only trajectory. Design:
   [docs/design/goals.md](../../../docs/design/goals.md).

@@ -204,8 +204,8 @@ the transaction that writes the task event, so nothing lags or replays.
 Following single tasks (2026-11-13) extends the same path: events on tasks a
 bot owns (`--owned-wake`) or watches (`axe bot watch`) wake it on a 1m batch,
 so it need not subscribe to a whole project's `done` or poll with self-wakes.
-A watch is a `bot_subscriptions` row with target `task <id>`
-(`subscription.rs`). Service and routine events (2026-11-25, owner msgs
+A watch is a `subscriptions` row (principal `bot:<name>`, since v54:
+`bot::SUBSCRIPTIONS`) with target `task <id>` (`subscription.rs`). Service and routine events (2026-11-25, owner msgs
 #4022/#4028) take the same path on rows with target `service <name>` /
 `routine <id>` (or `*`), wake events only:
 a service's from the change between two node reports

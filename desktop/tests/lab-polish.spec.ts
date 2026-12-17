@@ -1,9 +1,9 @@
 /**
  * Chat polish of task 3716 in real Chromium: bubble width at narrow and
  * wide panes, a long ref chip on one line inside its bubble, the action bar
- * reached from the bubble without a gap, the thread pane's slide (paused
- * clock), Show in chat from a thread root past the latest page, and ⌘K's
- * search row and panel heights. Screenshots go to the test output folder.
+ * reached from the bubble without a gap, the thread pane's slide (every
+ * frame, wide and narrow), Show in chat from a thread root past the latest
+ * page, and ⌘K's search row and panel heights. Screenshots go to the test output folder.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
@@ -145,35 +145,91 @@ test("the action bar stays while the pointer moves from the bubble onto it, and 
   await expect.poll(() => message(page, "First of two").getByRole("toolbar").evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
 });
 
-test("the thread pane slides in and out (paused clock)", async ({ page }) => {
-  await page.clock.install();
-  await page.goto("/");
-  await expand(page);
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
-  const hello = page.locator('[data-pane="primary"] article').filter({ hasText: "Hello, I am" });
-  await hello.hover();
-  await hello.getByRole("button", { name: "Reply in thread" }).click();
-  const pane = page.locator('[data-pane="thread"]');
-  await expect(pane).toBeAttached();
-  const width = async () => (await pane.boundingBox())?.width ?? 0;
-  expect(await width()).toBeLessThan(2);
-  await page.clock.runFor(20);
-  await page.clock.runFor(120);
-  const mid = await width();
-  expect(mid).toBeGreaterThan(10);
-  expect(mid).toBeLessThan(390);
-  await page.clock.runFor(300);
-  expect(Math.round(await width())).toBe(400);
-  await expect(pane).not.toHaveAttribute("data-phase");
+// Every frame's pane and primary widths while `act` runs and the motion
+// settles (task 3775: a leaked narrow `width: auto` made the wide pane open
+// at its content width, squeezing the chat, then snap to its own width).
+type Frame = { phase: string | null; pane: number; primary: number; paneX: number };
+async function frames(page: Page, act: () => Promise<void>): Promise<Frame[]> {
+  await page.evaluate(() => {
+    const w = window as unknown as { motionFrames: Frame[]; motionStop: boolean };
+    w.motionFrames = [];
+    w.motionStop = false;
+    const tick = () => {
+      const pane = document.querySelector<HTMLElement>('[data-pane="thread"]');
+      const primary = document.querySelector<HTMLElement>('[data-pane="primary"]')!.getBoundingClientRect();
+      const r = pane?.getBoundingClientRect();
+      w.motionFrames.push({ phase: pane?.dataset.phase ?? null, pane: r?.width ?? 0, primary: primary.width, paneX: r?.x ?? 0 });
+      if (!w.motionStop) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await act();
+  await page.waitForTimeout(600);
+  return page.evaluate(() => {
+    const w = window as unknown as { motionFrames: Frame[]; motionStop: boolean };
+    w.motionStop = true;
+    return w.motionFrames;
+  });
+}
+const monotonic = (xs: number[], dir: 1 | -1) => xs.every((x, i) => i === 0 || (x - xs[i - 1]!) * dir >= -0.5);
+const openThread = async (page: Page) => {
+  await message(page, "Status: the gallery").hover();
+  await message(page, "Status: the gallery").getByRole("button", { name: "Reply in thread" }).click();
+};
 
-  await page.getByRole("button", { name: "Close thread" }).click();
-  await expect(pane).toHaveAttribute("data-phase", "closing");
-  await page.clock.runFor(120);
-  const closing = await width();
-  expect(closing).toBeGreaterThan(10);
-  expect(closing).toBeLessThan(390);
-  await page.clock.runFor(300);
+test("wide: the thread pane slides in and out; the chat shrinks and grows with it, never past its rest width", async ({ page }) => {
+  await page.goto("/");
+  // A long root: its content width is far wider than the pane.
+  await say(page, "bot:cos", LONG);
+  await expand(page);
+  const full = (await rect(page.locator('[data-pane="primary"]'))).width;
+
+  const open = await frames(page, () => openThread(page));
+  const pane = page.locator('[data-pane="thread"]');
+  await expect(pane).not.toHaveAttribute("data-phase");
+  expect(Math.round((await rect(pane)).width)).toBe(400);
+  const rest = (await rect(page.locator('[data-pane="primary"]'))).width;
+  const moving = open.filter((f) => f.phase);
+  expect(moving.length).toBeGreaterThan(0);
+  // The boundary moves: in-between widths, never a jump to the content width.
+  expect(moving.filter((f) => f.pane > 2 && f.pane < 398).length).toBeGreaterThan(0);
+  expect(monotonic(open.map((f) => f.pane), 1)).toBe(true);
+  expect(monotonic(open.map((f) => f.primary), -1)).toBe(true);
+  for (const f of open) {
+    expect(f.pane).toBeLessThanOrEqual(400.5);
+    expect(f.primary).toBeGreaterThanOrEqual(rest - 0.5);
+  }
+
+  const close = await frames(page, () => page.getByRole("button", { name: "Close thread" }).click());
   await expect(pane).toHaveCount(0);
+  expect(close.filter((f) => f.phase === "closing" && f.pane > 2 && f.pane < 398).length).toBeGreaterThan(0);
+  expect(monotonic(close.map((f) => f.pane), -1)).toBe(true);
+  expect(monotonic(close.map((f) => f.primary), 1)).toBe(true);
+  for (const f of close) expect(f.primary).toBeLessThanOrEqual(full + 0.5);
+  expect((await rect(page.locator('[data-pane="primary"]'))).width).toBeCloseTo(full, 0);
+});
+
+test("narrow: the thread pane slides over the chat from the right and back; the chat keeps its width", async ({ page }) => {
+  await page.goto("/");
+  await say(page, "bot:cos", LONG);
+  const surface = await rect(page.getByTestId("chat-surface"));
+  const full = (await rect(page.locator('[data-pane="primary"]'))).width;
+
+  const open = await frames(page, () => openThread(page));
+  const pane = page.locator('[data-pane="thread"]');
+  await expect(pane).not.toHaveAttribute("data-phase");
+  const moving = open.filter((f) => f.phase);
+  expect(moving.filter((f) => f.paneX > surface.x + 2 && f.paneX < surface.x + surface.width - 2).length).toBeGreaterThan(0);
+  expect(monotonic(moving.map((f) => f.paneX), -1)).toBe(true);
+  for (const f of open) expect(f.primary).toBeCloseTo(full, 0);
+  for (const f of moving) expect(f.pane).toBeCloseTo(surface.width, 0);
+
+  const close = await frames(page, () => page.getByRole("button", { name: /^Back to/ }).click());
+  await expect(pane).toHaveCount(0);
+  const closing = close.filter((f) => f.phase === "closing");
+  expect(closing.filter((f) => f.paneX > surface.x + 2 && f.paneX < surface.x + surface.width - 2).length).toBeGreaterThan(0);
+  expect(monotonic(closing.map((f) => f.paneX), 1)).toBe(true);
+  for (const f of close) expect(f.primary).toBeCloseTo(full, 0);
 });
 
 test.describe("reduced motion", () => {

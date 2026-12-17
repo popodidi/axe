@@ -1,0 +1,214 @@
+name: stt-engines
+
+# The speech-to-text engine binaries axe downloads when a node or Axe Desktop
+# picks a model that needs one (crates/axe-core/src/transcribe.rs `ENGINES`;
+# store doc harvis/docs/decisions/axe-stt-model-choice.md §4). Upstream
+# whisper.cpp ships no Linux or macOS binaries, so this builds them:
+# - whisper-cli-<whisper>-linux-x86_64.tar.bz2 (AVX2, glibc 2.36+)
+# - whisper-cli-<whisper>-linux-aarch64.tar.bz2 (NEON, glibc 2.36+)
+# - whisper-cli-<whisper>-macos-aarch64.tar.bz2 (Metal, embedded shaders)
+# - axe-apple-speech-<tag>-macos-aarch64.tar.bz2 (tools/apple-speech, macOS 26+)
+# each a `<name>/bin/<binary>` folder with its license, smoke-tested on its
+# runner, plus SHA256SUMS. The release is a prerelease that is never latest
+# and holds no Axe Desktop assets, so neither `axe upgrade`, install.sh nor
+# the Desktop update feed sees it. Run by hand with a new tag; a tag is never
+# reused. transcribe.rs pins each asset's URL and sha256. A pull request that
+# changes this file or the helper builds and tests everything, unpublished.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/stt-engines.yml
+      - tools/apple-speech/**
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (stt-engines-<n>, never reused)
+        required: true
+        type: string
+      publish:
+        description: Publish the release (off builds and tests only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  WHISPER_VERSION: v1.9.6
+  WHISPER_COMMIT: 96ec4d9823e9d0211944172da35f9f29134af990
+
+jobs:
+  whisper-linux:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            # x86-64-v3 (AVX2/FMA/F16C): every server CPU since 2015.
+            cpu: -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            cpu: ''
+    runs-on: ${{ matrix.runner }}
+    # Debian 12 (glibc 2.36): runs on it and anything newer.
+    container: debian:bookworm
+    timeout-minutes: 45
+    steps:
+      - name: Tools
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential cmake git ca-certificates curl bzip2 file >/dev/null
+      - name: Build
+        env:
+          CPU: ${{ matrix.cpu }}
+        run: |
+          set -eu
+          git clone -q --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp src
+          test "$(git -C src rev-parse HEAD)" = "$WHISPER_COMMIT"
+          cmake -S src -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DWHISPER_SDL2=OFF -DWHISPER_BUILD_TESTS=OFF \
+            -DWHISPER_BUILD_SERVER=OFF -DWHISPER_CURL=OFF \
+            -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" $CPU
+          cmake --build build -j"$(nproc)" --target whisper-cli
+      - name: Smoke test (tiny.en on the sample)
+        run: |
+          set -eu
+          sh src/models/download-ggml-model.sh tiny.en build >/dev/null
+          build/bin/whisper-cli -m build/ggml-tiny.en.bin -f src/samples/jfk.wav -mc 0 -np -oj -of out
+          grep -qi "ask not what your country" out.json
+          ldd build/bin/whisper-cli
+      - name: Package
+        run: |
+          set -eu
+          name="whisper-cli-$WHISPER_VERSION-linux-${{ matrix.arch }}"
+          mkdir -p "dist/$name/bin"
+          install -m 755 build/bin/whisper-cli "dist/$name/bin/whisper-cli"
+          cp src/LICENSE "dist/$name/LICENSE"
+          tar -C dist -cjf "$name.tar.bz2" "$name"
+          sha256sum "$name.tar.bz2"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whisper-linux-${{ matrix.arch }}
+          path: whisper-cli-*.tar.bz2
+          if-no-files-found: error
+          retention-days: 7
+
+  whisper-macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Build
+        run: |
+          set -eu
+          git clone -q --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp src
+          test "$(git -C src rev-parse HEAD)" = "$WHISPER_COMMIT"
+          cmake -S src -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_NATIVE=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON \
+            -DWHISPER_SDL2=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
+            -DWHISPER_CURL=OFF -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
+          cmake --build build -j"$(sysctl -n hw.ncpu)" --target whisper-cli
+      - name: Smoke test (tiny.en on the sample)
+        run: |
+          set -eu
+          sh src/models/download-ggml-model.sh tiny.en build >/dev/null
+          build/bin/whisper-cli -m build/ggml-tiny.en.bin -f src/samples/jfk.wav -mc 0 -np -oj -of out
+          grep -qi "ask not what your country" out.json
+          otool -L build/bin/whisper-cli
+      - name: Package
+        run: |
+          set -eu
+          name="whisper-cli-$WHISPER_VERSION-macos-aarch64"
+          mkdir -p "dist/$name/bin"
+          install -m 755 build/bin/whisper-cli "dist/$name/bin/whisper-cli"
+          cp src/LICENSE "dist/$name/LICENSE"
+          tar -C dist -cjf "$name.tar.bz2" "$name"
+          shasum -a 256 "$name.tar.bz2"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whisper-macos-aarch64
+          path: whisper-cli-*.tar.bz2
+          if-no-files-found: error
+          retention-days: 7
+
+  apple-speech:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          set -eu
+          swiftc -O -target arm64-apple-macos26.0 tools/apple-speech/main.swift -o axe-apple-speech
+          file axe-apple-speech | grep -q arm64
+      - name: Smoke test (a spoken sentence)
+        run: |
+          set -eu
+          # The binary loads its frameworks: no file is a usage error (2).
+          rc=0; ./axe-apple-speech >/dev/null 2>&1 || rc=$?
+          test "$rc" = 2
+          # Hosted runners are VMs, where SpeechTranscriber is usually not
+          # available: transcribe only where it is.
+          if ./axe-apple-speech --check; then
+            say -o hello.aiff "Hello world, this is a test."
+            afconvert -f WAVE -d LEI16@16000 -c 1 hello.aiff hello.wav
+            out=$(./axe-apple-speech hello.wav --language en)
+            echo "$out"
+            echo "$out" | grep -qi "hello"
+          else
+            echo "::notice::SpeechTranscriber is not available on this runner: transcription not tested"
+          fi
+      - name: Package
+        env:
+          TAG: ${{ inputs.tag || 'pr' }}
+        run: |
+          set -eu
+          name="axe-apple-speech-$TAG-macos-aarch64"
+          mkdir -p "dist/$name/bin"
+          install -m 755 axe-apple-speech "dist/$name/bin/axe-apple-speech"
+          cp LICENSE-MIT "dist/$name/LICENSE"
+          tar -C dist -cjf "$name.tar.bz2" "$name"
+          shasum -a 256 "$name.tar.bz2"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apple-speech-macos-aarch64
+          path: axe-apple-speech-*.tar.bz2
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [whisper-linux, whisper-macos, apple-speech]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.repository == 'popodidi/axe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/assets
+          merge-multiple: true
+      - name: Release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^stt-engines-[0-9]+$ ]] || { echo "::error::tag must be stt-engines-<n>"; exit 1; }
+          cd "$RUNNER_TEMP/assets"
+          sha256sum *.tar.bz2 > SHA256SUMS
+          cat SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Speech-to-text engine binaries for axe (built by stt-engines.yml at $GITHUB_SHA):"
+            echo "whisper.cpp $WHISPER_VERSION ($WHISPER_COMMIT) whisper-cli and the apple-speech helper."
+            echo "axe pins each by sha256 (crates/axe-core/src/transcribe.rs); nothing installs them by itself."
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } > notes.md
+          python3 "$GITHUB_WORKSPACE/scripts/github_release.py" --repo "$GITHUB_REPOSITORY" \
+            --tag "$TAG" --title "STT engines ($TAG)" --notes-file notes.md --prerelease \
+            --target "$GITHUB_SHA" *.tar.bz2 SHA256SUMS

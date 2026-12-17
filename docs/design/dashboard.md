@@ -113,13 +113,10 @@ it to normal with the usual note or error.
 ## Boundaries
 
 The portal is read-only (owner, task 2094) except the control plane: no
-other button changes state. Settings ›
-Runtimes manages each node's runtimes without Telegram (add, install, log in,
-check, retry, remove; store doc
-`harvis/docs/decisions/axe-channels-and-cloud-login.md` §3.3, task 2993);
-the Bots view creates bots and a bot's Settings tab edits its basics and
-manages its Telegram channel, and Settings resets the owner (§3.4.1,
-§3.4.8, task 2995).
+other button changes state. The control plane is the allowlist in
+`portal_write` (`crates/axe-server/src/server.rs`); the user guides cover
+each write (store doc `harvis/docs/decisions/axe-channels-and-cloud-login.md`
+§3.3, §3.4, tasks 2993 and 2995).
 The doc page (`/d/<path>`) takes comments (store doc
 `harvis/docs/decisions/axe-doc-comments.md`, option A, rev 2.2). With the
 side rails the metadata rail switches between **Info** and **Comments N**
