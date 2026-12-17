@@ -12,22 +12,26 @@
 //! before the operation's handler touches axe-core. The CLI builds its
 //! requests from the same [`Op`]s.
 //!
-//! Nouns move here one at a time; the server's own route table
+//! Nouns move here one at a time (`rule`, `repo`, `stt`, `task`, `goal`,
+//! `routine` so far); the server's own route table
 //! (`crates/axe-server/src/server.rs`, `access.rs`) still serves the rest.
 //! `crates/axe/tests/service_ops.rs` keeps the registry, the server, the CLI
 //! and `docs/user/reference/api.md` in step.
 mod caller;
 mod error;
+mod goal_ops;
 mod host;
 mod op;
 mod repo_ops;
+mod routine_ops;
 mod rule_ops;
 mod stt_ops;
+mod task_ops;
 
 pub use caller::{Caller, Class, Work};
 pub use error::ServiceError;
 pub use host::{Host, Service};
-pub use op::{Op, OpKind, Request, Route};
+pub use op::{Body, Op, OpKind, Reply, Request, Route};
 
 /// Every operation the service layer serves, grouped by noun.
 pub static OPS: &[&Op] = &[
@@ -44,9 +48,50 @@ pub static OPS: &[&Op] = &[
     &stt_ops::INSTALL,
     &stt_ops::CANCEL,
     &stt_ops::RM,
+    &task_ops::LIST,
+    &task_ops::SHOW,
+    &task_ops::LOG,
+    &task_ops::ROUTINE,
+    &task_ops::ADD,
+    &task_ops::SET,
+    &task_ops::DONE,
+    &task_ops::NOTE,
+    &task_ops::ARTIFACT,
+    &task_ops::CLASSIFY,
+    &task_ops::PROTECT,
+    &task_ops::WAIT,
+    &task_ops::ESCALATE,
+    &task_ops::DEPS,
+    &task_ops::APPROVE,
+    &task_ops::ABORT,
+    &goal_ops::LIST,
+    &goal_ops::SHOW,
+    &goal_ops::LOG,
+    &goal_ops::ADD,
+    &goal_ops::SET,
+    &goal_ops::ACTIVATE,
+    &goal_ops::PAUSE,
+    &goal_ops::RESUME,
+    &goal_ops::DONE,
+    &goal_ops::RM,
+    &goal_ops::JOIN,
+    &goal_ops::LEAVE,
+    &goal_ops::RENAME,
+    &goal_ops::RECORD,
+    &routine_ops::LIST,
+    &routine_ops::SHOW,
+    &routine_ops::TASKS,
+    &routine_ops::LOG,
+    &routine_ops::ADD,
+    &routine_ops::SET,
+    &routine_ops::PAUSE,
+    &routine_ops::RESUME,
+    &routine_ops::TRIGGER,
+    &routine_ops::RM,
 ];
 
-/// The operations by noun, for the CLI: `ops::rule::ADD.url(&[])`.
+/// The operations by noun, for the CLI: `ops::rule::ADD.url(&[])`, with
+/// the request bodies they take (`ops::task::Done`).
 pub mod ops {
     pub mod rule {
         pub use crate::rule_ops::{ADD, EXPLAIN, LIST, LOG, RM};
@@ -56,6 +101,24 @@ pub mod ops {
     }
     pub mod stt {
         pub use crate::stt_ops::{CANCEL, INSTALL, RM, USE};
+    }
+    pub mod task {
+        pub use crate::task_ops::{
+            Abort, Add, Approve, Artifact, Classify, Deps, Done, Escalate, Note, Protect, Set,
+            Wait, ABORT, ADD, APPROVE, ARTIFACT, CLASSIFY, DEPS, DONE, ESCALATE, LIST, LOG, NOTE,
+            PROTECT, ROUTINE, SET, SHOW, WAIT,
+        };
+    }
+    pub mod goal {
+        pub use crate::goal_ops::{
+            Add, Change, Record, Rename, Set, ACTIVATE, ADD, DONE, JOIN, LEAVE, LIST, LOG, PAUSE,
+            RECORD, RENAME, RESUME, RM, SET, SHOW,
+        };
+    }
+    pub mod routine {
+        pub use crate::routine_ops::{
+            Save, Trigger, ADD, LIST, LOG, PAUSE, RESUME, RM, SET, SHOW, TASKS, TRIGGER,
+        };
     }
 }
 

@@ -21,6 +21,20 @@ pub enum Work {
     /// A new selection rule (the body's `rule`, when it parses): a bot adds
     /// one only for its own work (`rule::check_bot_rule`).
     NewRule(Option<axe_core::rule::NewRule>),
+    /// A task by id (an id that does not parse, or no such task: the
+    /// handler's 400 or 404).
+    Task(String),
+    /// A new task: its body's `owner`.
+    NewTask,
+    /// A goal by name; linked bots record progress on it and a bot joins
+    /// or leaves it itself.
+    Goal(String),
+    /// A new goal: its body's `goal.owner`.
+    NewGoal,
+    /// A routine by id.
+    Routine(String),
+    /// A new routine: its body's `template.owner`.
+    NewRoutine,
 }
 
 /// Who calls, as the adapter resolved its credential.
@@ -39,6 +53,8 @@ pub struct Caller {
     /// The actor a write records when its body names `given` (the
     /// credential's principal for a `tokens` credential).
     pub actor_of: fn(Option<String>) -> String,
+    /// A node's own credential: it runs work and never approves it.
+    pub node: bool,
 }
 
 impl Caller {
@@ -56,6 +72,7 @@ impl Caller {
                     .filter(|a| !a.is_empty())
                     .unwrap_or_else(|| "human".into())
             },
+            node: false,
         }
     }
 

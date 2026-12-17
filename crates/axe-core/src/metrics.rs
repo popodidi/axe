@@ -281,10 +281,10 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "tasks"] => "/api/tasks",
         ["api", "tasks", _] => "/api/tasks/:id",
         ["api", "tasks", _, "events" | "notes" | "artifacts" | "deps" | "approve" | "abort" | "protect" | "routine"
-        | "classify"] => "/api/tasks/:id/action",
+        | "classify" | "done"] => "/api/tasks/:id/action",
         ["api", "routines"] => "/api/routines",
         ["api", "routines", _] => "/api/routines/:id",
-        ["api", "routines", _, "history" | "events" | "pause" | "resume" | "archive" | "trigger"] => {
+        ["api", "routines", _, "history" | "tasks" | "events" | "pause" | "resume" | "archive" | "trigger"] => {
             "/api/routines/:id/action"
         }
         ["api", "bots"] => "/api/bots",

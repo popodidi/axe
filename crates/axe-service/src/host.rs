@@ -8,7 +8,7 @@ use axe_core::Connection;
 use serde_json::{json, Value};
 
 use crate::op::Call;
-use crate::{Caller, Class, Op, Request, ServiceError, Work};
+use crate::{Caller, Class, Op, Reply, Request, ServiceError, Work};
 
 /// What the adapter serving the service layer (the server) provides: its
 /// database and the state only it holds.
@@ -24,6 +24,9 @@ pub trait Host {
     /// The runtime config a task or bot resolves to, and what its node has
     /// of it (`axe rule explain`).
     fn runtime_config(&self, task: Option<i64>, bot: Option<&str>) -> Result<Value, ServiceError>;
+    /// Whether agent `agent` (a task's or routine's `agent`) is one the
+    /// config names (400 otherwise); `None` is the default.
+    fn check_agent(&self, agent: Option<&str>) -> Result<(), ServiceError>;
     /// Node `node`'s speech-to-text view (`GET /api/nodes/<id>`'s `stt`);
     /// 404 for an unknown node.
     fn node_stt(&self, node: &str) -> Result<Value, ServiceError>;
@@ -53,7 +56,7 @@ impl<'h> Service<'h> {
     /// on `*`), then its class (the owned-work gate for [`Class::Work`]),
     /// then its handler. A refusal is a 403 [`ServiceError`] and nothing
     /// changes.
-    pub fn dispatch(&self, op: &Op, caller: &Caller, req: &Request) -> Result<Value, ServiceError> {
+    pub fn dispatch(&self, op: &Op, caller: &Caller, req: &Request) -> Result<Reply, ServiceError> {
         self.check_perm(op, caller)?;
         match op.class {
             None | Some(Class::Collaboration) => {}
@@ -177,6 +180,9 @@ fn work_denial(
     req: &Request,
     work: &Work,
 ) -> anyhow::Result<Option<NotYours>> {
+    if !matches!(work, Work::Rule(_) | Work::NewRule(_)) {
+        return item_denial(conn, ctx, req, work);
+    }
     let me = iam::acts_as(conn, ctx)?;
     let who = &ctx.principal;
     let action = req
@@ -235,6 +241,166 @@ fn work_denial(
                 target: format!("rule {n}"),
                 why,
             })
+        }
+        // `item_denial`'s.
+        _ => None,
+    })
+}
+
+/// The principal whose work a bot or task run credential changes freely:
+/// a bot's own `bot:<name>`; a task run's task owner (the run acts for
+/// it). `None`: no work of its own.
+fn work_self(conn: &Connection, ctx: &iam::Ctx) -> anyhow::Result<Option<String>> {
+    if ctx.principal.starts_with("bot:") {
+        return Ok(Some(ctx.principal.clone()));
+    }
+    let Some(task) = ctx.task.filter(|_| ctx.principal == iam::AGENT) else {
+        return Ok(None);
+    };
+    axe_core::db::task_owner(conn, task)
+}
+
+/// A body field as an owner: trimmed, `None` when absent or empty.
+fn field(v: &Value, k: &str) -> Option<String> {
+    v.get(k)
+        .and_then(|o| o.as_str())
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+        .map(String::from)
+}
+
+/// [`work_denial`] for tasks, goals and routines: `ctx` changes its own,
+/// or another bot's with `bot.control` on that bot; work it makes for (or
+/// moves to) another bot is that bot's call. `None` for the other items.
+fn item_denial(
+    conn: &Connection,
+    ctx: &iam::Ctx,
+    req: &Request,
+    work: &Work,
+) -> anyhow::Result<Option<NotYours>> {
+    let me = work_self(conn, ctx)?;
+    let may = |owner: &str| -> anyhow::Result<bool> {
+        if me.as_deref() == Some(owner) {
+            return Ok(true);
+        }
+        if owner.starts_with("bot:") {
+            return iam::check(conn, ctx, "bot.control", owner);
+        }
+        Ok(false)
+    };
+    let who = &ctx.principal;
+    let refuse = |owner: String, target: String, what: String| {
+        let why = format!(
+            "{who} may not {what}: {target} is {owner}'s; {}",
+            ask_hint(&owner)
+        );
+        NotYours { owner, target, why }
+    };
+    // Work made for (or moved to) another principal: the new owner's call.
+    let give = |owner: Option<String>, what: &str| -> anyhow::Result<Option<NotYours>> {
+        // Not a bot (`human`, `none`, a bare name): no one's work, so the
+        // write's own owner check refuses it with what to pass instead.
+        let Some(o) = owner.filter(|o| o.starts_with("bot:")) else {
+            return Ok(None);
+        };
+        Ok((!may(&o)?).then(|| {
+            let why = format!(
+                "{who} may not {what} for {o}: a bot makes only its own work; {}",
+                ask_hint(&o)
+            );
+            NotYours {
+                owner: o.clone(),
+                target: o,
+                why,
+            }
+        }))
+    };
+    let body = &req.body;
+    let action = req
+        .path
+        .get(3)
+        .map(String::as_str)
+        .unwrap_or(match req.method.as_str() {
+            "DELETE" => "remove",
+            _ => "change",
+        });
+    Ok(match work {
+        Work::Rule(_) | Work::NewRule(_) => None,
+        Work::NewTask => give(field(body, "owner"), "create a task")?,
+        Work::Task(id) => {
+            let Ok(n) = id.parse::<i64>() else {
+                return Ok(None);
+            };
+            let Some(owner) = axe_core::db::task_owner(conn, n)? else {
+                return Ok(None);
+            };
+            if !may(&owner)? {
+                let what = match action {
+                    "notes" => format!("post notes on task {n}"),
+                    "artifacts" => format!("add artifacts to task {n}"),
+                    "change" => format!("change task {n}"),
+                    "done" => format!("mark task {n} done"),
+                    a => format!("{a} task {n}"),
+                };
+                Some(refuse(owner, format!("task {n}"), what))
+            } else if req.method == "PATCH" {
+                give(
+                    field(body, "owner").filter(|o| *o != owner),
+                    &format!("move task {n}"),
+                )?
+            } else {
+                None
+            }
+        }
+        Work::NewGoal => give(
+            body.get("goal").and_then(|g| field(g, "owner")),
+            "propose a goal",
+        )?,
+        Work::Goal(name) => {
+            let Some((id, owner)) = axe_core::goal::owner_of(conn, name)? else {
+                return Ok(None);
+            };
+            let mine = me.as_deref().and_then(|m| m.strip_prefix("bot:"));
+            let shared = match (action, mine) {
+                // Linked bots record progress; a bot joins or leaves itself.
+                ("events", Some(m)) => axe_core::goal::linked(conn, id, m)?,
+                ("join" | "leave", Some(m)) => field(body, "bot").as_deref() == Some(m),
+                _ => false,
+            };
+            (!shared && !may(&owner)?).then(|| {
+                refuse(
+                    owner,
+                    format!("goal {name}"),
+                    format!("{action} goal {name}"),
+                )
+            })
+        }
+        Work::NewRoutine => give(
+            body.get("template").and_then(|t| field(t, "owner")),
+            "create a routine",
+        )?,
+        Work::Routine(id) => {
+            let Ok(n) = id.parse::<i64>() else {
+                return Ok(None);
+            };
+            let Ok(r) = axe_core::routine::get(conn, n) else {
+                return Ok(None);
+            };
+            let owner = axe_core::routine::owner(conn, &r)?;
+            if !may(&owner)? {
+                Some(refuse(
+                    owner,
+                    format!("routine {n}"),
+                    format!("{action} routine {n}"),
+                ))
+            } else {
+                give(
+                    body.get("template")
+                        .and_then(|t| field(t, "owner"))
+                        .filter(|o| *o != owner),
+                    &format!("move routine {n}"),
+                )?
+            }
         }
     })
 }

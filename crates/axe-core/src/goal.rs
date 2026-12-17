@@ -1196,6 +1196,25 @@ pub fn name_of(conn: &Connection, id: i64) -> Result<Option<String>> {
         .optional()?)
 }
 
+/// Goal `name`'s id and owner, for the owned-work gate (`None`: no goal).
+pub fn owner_of(conn: &Connection, name: &str) -> Result<Option<(i64, String)>> {
+    Ok(conn
+        .query_row("SELECT id, owner FROM goals WHERE name=?1", [name], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .optional()?)
+}
+
+/// Whether bot `bot` (its bare name) is linked to goal `id`.
+pub fn linked(conn: &Connection, id: i64, bot: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM goal_bots gb JOIN bots b ON b.id=gb.bot_id
+          WHERE gb.goal_id=?1 AND b.name=?2)",
+        params![id, bot],
+        |r| r.get(0),
+    )?)
+}
+
 /// The goal id for a link: `None` for `"none"`, else the goal, which must exist.
 pub fn resolve(conn: &Connection, name: &str) -> Result<Option<Goal>> {
     if name.trim() == NONE {
