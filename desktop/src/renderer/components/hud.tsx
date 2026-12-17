@@ -1,7 +1,11 @@
 /**
  * The floating Chat HUD over the canvas: the Collapsed Pill, the Compact
  * HUD (default) and the Expanded HUD, one card that glides between them
- * (250 ms, 0 under reduced motion). ⌘K opens the hot search from anywhere,
+ * (250 ms, 0 under reduced motion). ⌘K opens the hot search from anywhere;
+ * picking a chat you can write in lands in it with its composer focused
+ * (a thread: the thread's), once that composer renders (hud-store.ts
+ * `composerFocus`), wherever focus was when ⌘K opened. A read-only pick
+ * gives focus back to where it was.
  * ⌘⇧F toggles Expanded, Esc closes only the topmost layer
  * (hud-store.ts). Connection trouble shows inside the card; a reconnect
  * keeps what is on screen readable.
@@ -96,7 +100,6 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
   /** Onboarding Step 2 is creating the first bot: neither the picker nor
    * the auto-pair takes over while it does. */
   const [creating, setCreating] = useState(false);
-  const focusNext = useRef(false);
   // A local profile in a chat: is there a runtime to run its bots?
   const runtimes = useRuntimes(local && conn.status === "connected" && !!chat, RUNTIME_BANNER_POLL_MS);
   const noRuntime = local && !!chat && !!runtimes.data && !runtimes.data.runtimes.some(runtimeReady);
@@ -112,10 +115,10 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
       try {
         const c = await unwrap(api.pairChat(name));
         putChat(qc, c);
-        focusNext.current = true;
         const s = store.getState();
         s.open();
         s.setChat(c.id);
+        s.focusComposer(c.id);
       } catch (e) {
         setPairError(`Could not open a chat with ${name}: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
@@ -151,12 +154,6 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
     autoPaired.current = only;
     void openBot(only);
   }, [noChat, creating, conn.status, active, openBot]);
-
-  useEffect(() => {
-    if (!focusNext.current || !chat) return;
-    focusNext.current = false;
-    requestAnimationFrame(focusComposer);
-  }, [chat]);
 
   useEffect(() => {
     if (chatId === null && list.length) store.getState().setChat(pickDefault(list, me));
@@ -362,6 +359,8 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
             if (i.bot !== null) return void openBot(i.bot);
             s.setChat(i.chat);
             if (i.thread !== null) s.openThread(i.thread);
+            // Read-only items have no composer: focus goes back where it was.
+            if (i.rank === 0) s.focusComposer(i.thread ?? i.chat);
           }}
         />
       )}
