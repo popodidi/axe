@@ -2,21 +2,18 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-4px) var(--lane-pad) var(--space-2);
-}
-.composer[data-variant="thread"] {
-  padding-inline: var(--space-2);
+  padding: var(--space-4px) var(--composer-inset) var(--composer-inset);
 }
 .row {
-  /* The Collapsed Pill's shape (hud.module.css .pill), only taller as the
-     text grows: same radius, border, padding and surface; no focus ring. */
+  /* Concentric with the enclosing companion panel (panel radius - inset),
+     growing vertically with multiline text; no focus ring. */
   display: flex;
   align-items: center;
   gap: var(--space-6px);
   min-height: var(--pill-height);
   padding: var(--space-4px) var(--space-12px) var(--space-4px) var(--space-1);
   border: var(--border-subtle);
-  border-radius: var(--hud-radius);
+  border-radius: var(--composer-radius);
   background: var(--surface-overlay);
   box-shadow: var(--shadow-composer);
   transition: border-color var(--duration-fast) var(--ease-standard);

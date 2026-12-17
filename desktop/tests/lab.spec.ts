@@ -581,26 +581,32 @@ for (const scheme of ["dark", "light"] as const) {
     const thumb = page.getByTestId("attachment-thumb");
     await expect(thumb).toBeVisible();
     await expect.poll(() => thumb.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(64);
-    // The expanded composer has the Pill's shape (the companion's surface
-    // in its Pill form), and no focus ring.
+    // The composer nests concentrically inside the companion panel (panel
+    // radius minus inset), with balanced side/bottom insets and no focus ring.
     const shape = (sel: string) =>
       page.locator(sel).evaluate((el) => {
         const cs = getComputedStyle(el);
-        return { radius: cs.borderTopLeftRadius, bg: cs.backgroundColor, border: cs.borderTopWidth, outline: cs.outlineStyle };
+        const parentCs = getComputedStyle(el.parentElement!);
+        return {
+          radius: parseFloat(cs.borderBottomLeftRadius),
+          bg: cs.backgroundColor,
+          border: cs.borderTopWidth,
+          outline: cs.outlineStyle,
+          padLeft: parseFloat(parentCs.paddingLeft),
+          padRight: parseFloat(parentCs.paddingRight),
+          padBottom: parseFloat(parentCs.paddingBottom),
+        };
       });
     const rowShape = await shape('[data-pane="primary"] textarea[data-composer="primary"] >> xpath=..');
-    const pillShape = await page.getByTestId("companion").evaluate((el) => {
-      const probe = document.createElement("div");
-      probe.style.cssText = "background: var(--surface-overlay); border-radius: var(--companion-radius-pill)";
-      document.body.append(probe);
-      const cs = getComputedStyle(probe);
-      const v = { radius: cs.borderTopLeftRadius, bg: cs.backgroundColor, border: getComputedStyle(el).borderTopWidth };
-      probe.remove();
-      return v;
+    const panelShape = await page.getByTestId("companion").evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { radius: parseFloat(cs.borderBottomLeftRadius), bg: cs.backgroundColor, border: cs.borderTopWidth };
     });
-    expect(rowShape.radius).toBe(pillShape.radius);
-    expect(rowShape.bg).toBe(pillShape.bg);
-    expect(rowShape.border).toBe(pillShape.border);
+    expect(rowShape.padLeft).toBe(rowShape.padBottom);
+    expect(rowShape.padRight).toBe(rowShape.padBottom);
+    expect(rowShape.radius).toBe(panelShape.radius - rowShape.padBottom);
+    expect(rowShape.bg).toBe(panelShape.bg);
+    expect(rowShape.border).toBe(panelShape.border);
     expect(rowShape.outline).toBe("none");
     const chips = await box(page, '[aria-label="Attachments"]');
     const row = (await input.locator("..").boundingBox())!;

@@ -85,7 +85,11 @@
   --send-rise: 10px;
   --arrive-rise: 4px;
   --send-duration: 220ms;
-  --composer-radius: 16px;
+  /* The composer sits inset from the enclosing panel with balanced side/bottom
+     padding and a concentric corner radius (panel radius - inset). */
+  --composer-inset: var(--space-12px);
+  --composer-inset-side: var(--space-1);
+  --composer-radius: calc(var(--companion-radius-card) - var(--composer-inset));
   --composer-max-height: 132px;
   --message-radius: 12px;
   --media-max-height: 320px;
