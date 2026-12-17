@@ -38,7 +38,7 @@ import {
 } from "../../shared/api-types";
 import { parseRef, refWords } from "../../shared/refs";
 import { newKey, unwrap, useAxe } from "../api";
-import { useRefs } from "../chat-data";
+import { useHubRefs as useRefs } from "../hub-client";
 import { useHud } from "../hud-store";
 import { Markdown as MarkdownText } from "./markdown";
 import { ReplyQuote, who } from "./reply-quote";

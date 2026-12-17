@@ -30,7 +30,6 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { Attachment } from "../../shared/api-types";
-import { useQueryClient } from "@tanstack/react-query";
 import { newKey, unwrap, useAxe } from "../api";
 import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";
@@ -39,8 +38,7 @@ import { AUTO_STOP_MS, MIN_VOICE_MS } from "../../shared/voice";
 import styles from "./composer.module.css";
 import { ReplyChip } from "./reply-quote";
 import { FirstUsePicker, MicButton, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
-import { LOCAL_STT_KEY } from "../stt";
-import type { LocalStt } from "../../shared/stt";
+import { getLocalSttCached, setLocalSttCached } from "../stt";
 
 /** A recording whose loudest moment stays under this level heard nothing. */
 export const SILENT_LEVEL = 0.02;
@@ -129,7 +127,6 @@ export function Composer({
   placeholder: string;
 }) {
   const api = useAxe();
-  const qc = useQueryClient();
   const recorder = useRecorder();
   const hud = useHudStore();
   const cancelled = useHud((s) => s.cancelRecording);
@@ -295,10 +292,10 @@ export function Composer({
   /** Whether voice input's model is on this Mac (asks Main when not known
    * to be; `null`: it cannot tell, so record and let Main answer). */
   const modelReady = async () => {
-    if (voiceReady(qc.getQueryData<LocalStt>(LOCAL_STT_KEY))) return true;
+    if (voiceReady(getLocalSttCached(api))) return true;
     const r = await api.getLocalStt();
     if (!r.ok) return null;
-    qc.setQueryData(LOCAL_STT_KEY, r.value);
+    setLocalSttCached(api, r.value);
     return voiceReady(r.value);
   };
 

@@ -12,12 +12,11 @@
 import { Menu } from "@base-ui/react/menu";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert, Button, Panel, PanelHead, Select, Spinner } from "@axe-os/ui";
-import { useQueryClient } from "@tanstack/react-query";
 import { megabytes, type LocalStt } from "../../shared/stt";
 import { VOICE_LANGUAGES, type VoiceLanguage } from "../../shared/voice";
 import { unwrap, useAxe } from "../api";
 import { useRecorder, type Microphone } from "../recorder";
-import { LOCAL_STT_KEY, requestVoiceSettings, useLocalStt } from "../stt";
+import { refreshLocalStt, requestVoiceSettings, useLocalStt } from "../stt";
 import { setVoicePrefs, useVoicePrefs } from "../voice-prefs";
 import { Progress } from "./speech-models";
 import { Row } from "./settings-parts";
@@ -252,7 +251,6 @@ export const voiceReady = (s: LocalStt | undefined | null) => (s ? s.models.some
  */
 export function FirstUsePicker({ onClose }: { onClose: (ready: boolean) => void }) {
   const api = useAxe();
-  const qc = useQueryClient();
   const stt = useLocalStt();
   const [choice, setChoice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -281,12 +279,12 @@ export function FirstUsePicker({ onClose }: { onClose: (ready: boolean) => void 
       setBusy(false);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      void qc.invalidateQueries({ queryKey: LOCAL_STT_KEY });
+      void refreshLocalStt(api);
     }
   };
   const cancel = async () => {
     if (m?.status === "downloading") await api.cancelLocalStt(m.id);
-    void qc.invalidateQueries({ queryKey: LOCAL_STT_KEY });
+    void refreshLocalStt(api);
     onClose(false);
   };
   const failed = m?.status === "error" ? (m.error ?? "The download failed") : null;

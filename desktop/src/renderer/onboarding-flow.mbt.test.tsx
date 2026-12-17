@@ -32,7 +32,7 @@ import { act, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
 import { botNameProblem } from "../shared/api-types";
-import { ONBOARDING_POLL_MS } from "./chat-data";
+import { ONBOARDING_POLL_MS } from "./hub-client";
 import { CLI_TEXT } from "../test/cli-text";
 import { botOf, HARNESSES, MockApi, runtimeOf } from "../test/mock-api";
 import { COMMAND, SEED, eventually, mountApp, settle } from "../test/render";

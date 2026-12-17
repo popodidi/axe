@@ -397,3 +397,30 @@ export type NotificationSink = {
   enabled: boolean;
   config: { bot?: string; delay_seconds?: number };
 };
+
+/** Speech-to-text model status (shared between local Mac STT and node STT). */
+export type SttStatus = "not_installed" | "downloading" | "installed" | "error";
+
+export type SttModel = {
+  id: string;
+  label: string;
+  /** One line on the tradeoff. */
+  blurb: string;
+  /** Download size in bytes (engine and weights not yet on disk count). */
+  sizeBytes: number;
+  status: SttStatus;
+  /** While downloading. */
+  downloaded?: number;
+  total?: number;
+  /** After a failed or cancelled download. */
+  error?: string;
+};
+
+export type SttView = {
+  /** The model set (`null`: the default). */
+  configured: string | null;
+  /** The model in use. */
+  active: string;
+  default: string;
+  models: SttModel[];
+};

@@ -1,13 +1,11 @@
 /**
  * The profiles as Main reports them (redacted: no keys), live, and the
- * app theme they carry. A switch (a new active id) clears the old server's
- * data and the HUD's route, so nothing of one profile shows under another.
+ * app theme they carry. Server data resets atomically in Main's
+ * `AxeDataHub` on profile switch (`ProfileActivator`).
  */
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { KeyStore, ProfilesState, Theme } from "../shared/profiles";
 import { useAxe } from "./api";
-import { useHudStore } from "./hud-store";
 
 export function useProfiles(): ProfilesState | null {
   const api = useAxe();
@@ -22,19 +20,6 @@ export function useProfiles(): ProfilesState | null {
     };
   }, [api]);
   return state;
-}
-
-/** Drops server data and the HUD route when the active profile changes. */
-export function useProfileReset(activeId: string | null | undefined) {
-  const qc = useQueryClient();
-  const hud = useHudStore();
-  const last = useRef(activeId);
-  useEffect(() => {
-    if (last.current === activeId) return;
-    last.current = activeId;
-    qc.clear();
-    hud.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, lightbox: null });
-  }, [activeId, qc, hud]);
 }
 
 export function useTheme(theme: Theme | undefined) {

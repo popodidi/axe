@@ -60,6 +60,7 @@ import { LaunchctlSupervisor } from "./supervisor/launchctl-supervisor";
 import { NotificationCenter, type ChatTarget } from "./notify/notification-center";
 import { enableDefaults, muteUntil, notificationOffer } from "./notify/offer";
 import { AppTray } from "./tray/app-tray";
+import { trayUnreadCount } from "./tray/tray-menu";
 import { readBuildInfo, updateMode } from "./updater/build-info";
 import { localSchema } from "./updater/local-schema";
 import { ReleaseFeed } from "./updater/release-feed";
@@ -96,6 +97,7 @@ let drafts: DraftStore;
 let activator: ProfileActivator;
 let hub: AxeDataHub;
 let hubBridge: HubIpcBridge;
+let trayHubUnsub: (() => void) | null = null;
 let win: BrowserWindow | null = null;
 let tray: AppTray | null = null;
 let localStt: LocalStt | undefined;
@@ -320,17 +322,32 @@ app.whenReady().then(async () => {
   if (hooks) hooks.updates = updates;
   let cli: CliStatus | null = null;
   const updateTray = () => {
-    const notifications = bridge.state.status === "connected" && bridge.state.principal === "owner" ? center.view() : undefined;
-    tray?.update({ profiles: store.views(), activation: activator.state, conn: bridge.state, cli, update: updates.state, home: homedir(), notifications });
+    const connected = bridge.state.status === "connected";
+    const notifications = connected && bridge.state.principal === "owner" ? center.view() : undefined;
+    const chatUnread = connected ? hub.getUnreadCount() : 0;
+    tray?.update({
+      profiles: store.views(),
+      activation: activator.state,
+      conn: bridge.state,
+      cli,
+      update: updates.state,
+      home: homedir(),
+      notifications,
+      chatUnread,
+      unreadBadge: settings.app.notifications.badge,
+    });
   };
   // The Dock's count (macOS; Linux launchers that show one).
   let badged = -1;
   notificationsChanged = () => {
     const v = center.view();
-    const n = v.badge ? v.unread : 0;
+    const chatUnread = bridge.state.status === "connected" ? hub.getUnreadCount() : 0;
+    const n = trayUnreadCount({ notifications: v, chatUnread, unreadBadge: settings.app.notifications.badge });
     if (n !== badged) badged = app.setBadgeCount(n) ? n : badged;
     updateTray();
   };
+  // Keep Main's chats.summary live even when the window is hidden so tray/Dock unread stays current.
+  trayHubUnsub = hub.subscribe({ kind: "chats.summary" }, () => notificationsChanged()).unsubscribe;
   const notify = () => {
     notificationsChanged();
     send(CH.profiles, profilesState(store, activator, settings));
@@ -407,6 +424,8 @@ app.whenReady().then(async () => {
     if (!p?.node.enabled) return null;
     if (p.node.enrollment) return p.node.enrollment.name;
     if (p.server.mode !== "local") return null;
+    const cached = hub.getNodes();
+    if (cached.length > 0) return cached.length === 1 ? cached[0].name : null;
     const nodes = await bridge.listNodes();
     return nodes.ok && nodes.value.length === 1 ? nodes.value[0].name : null;
   };
@@ -456,6 +475,7 @@ app.whenReady().then(async () => {
           state: () => bridge.state,
           dismissed: () => settings.app.notifications.offerDismissed,
           hasChat: async () => {
+            if (hub.getChats().length > 0) return true;
             const r = await bridge.listChats();
             return r.ok && r.value.length > 0;
           },
@@ -575,6 +595,8 @@ app.on("before-quit", () => {
   // A download in progress stops cleanly (no partial files).
   localStt?.stop();
   drafts?.flush();
+  trayHubUnsub?.();
+  trayHubUnsub = null;
   hubBridge?.dispose();
   hub?.dispose();
   // The active profile's daemons keep running (§3.5).

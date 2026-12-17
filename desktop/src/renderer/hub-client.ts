@@ -11,15 +11,22 @@
  */
 import {
   applyViewPatch,
+  DEFAULT_COALESCE_MS,
+  DEFAULT_FRESH_MS,
   DEFAULT_HISTORY_LIMIT,
   DEFAULT_SEARCH_LIMIT,
   viewKey,
+  type BotsListSnapshot,
   type ChatMessagesSnapshot,
   type ChatsSearchSnapshot,
   type ChatsSummarySnapshot,
+  type FormDetailSnapshot,
   type HubAction,
   type HubActionResult,
+  type NodesListSnapshot,
+  type NodeSttSnapshot,
   type RefsBatchSnapshot,
+  type RuntimesListSnapshot,
   type TouchScope,
   type ViewPatch,
   type ViewSnapshot,
@@ -27,9 +34,22 @@ import {
   type ViewSpec,
 } from "@axe-os/data-hub";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { Chat, ChatMessage, ResolvedRef } from "../shared/api-types";
+import type { BotSummary, Chat, ChatMessage, FormState, NodeSummary, ResolvedRef, RuntimesView, SttView } from "../shared/api-types";
 import type { AxeApi } from "../shared/ipc";
 import { unwrap, useAxe } from "./api";
+
+/** A bot list read within this long is not read again (task 3729). */
+export const BOTS_FRESH_MS = DEFAULT_FRESH_MS.bots;
+/** Coalescing window for burst refresh triggers (⌘K, focus, reconnect). */
+export const BOTS_REFRESH_DEBOUNCE_MS = DEFAULT_COALESCE_MS;
+/** How often onboarding rereads nodes and runtimes. */
+export const ONBOARDING_POLL_MS = 3000;
+/** Messages per page: the latest on open, then older history. */
+export const HISTORY_PAGE = DEFAULT_HISTORY_LIMIT;
+/** How long a resolved ref is shown before a chip that mounts reads it again. */
+export const REF_STALE_MS = DEFAULT_FRESH_MS.refs;
+/** Whether message `m` has a thread with messages in it. */
+export const hasReplies = (m: Pick<ChatMessage, "thread">) => (m.thread?.reply_count ?? 0) > 0;
 
 function emptySnapshot(spec: ViewSpec): ViewSnapshot {
   switch (spec.kind) {
@@ -46,6 +66,16 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
         refs: Object.fromEntries(spec.refs.map((r) => [r, undefined])),
         error: null,
       };
+    case "bots.list":
+      return { kind: "bots.list", status: "loading", bots: [], error: null };
+    case "nodes.list":
+      return { kind: "nodes.list", status: "loading", nodes: [], error: null };
+    case "runtimes.list":
+      return { kind: "runtimes.list", status: "loading", view: null, error: null };
+    case "form.detail":
+      return { kind: "form.detail", formId: spec.formId, status: "loading", form: undefined, error: null };
+    case "node.stt":
+      return { kind: "node.stt", node: spec.node, status: "loading", stt: null, error: null };
   }
 }
 
@@ -396,6 +426,117 @@ export function useHubTouch() {
     },
     [api],
   );
+}
+
+/** Subscribes to `bots.list` in the Main-hosted hub. When `poll` is true (empty server waiting for first bot), refreshes every 5 s. */
+export function useHubBots(enabled = true, poll = false) {
+  const api = useAxe();
+  const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "bots.list" } : null), [enabled]);
+  const snap = useHubView(spec) as BotsListSnapshot | null;
+  useEffect(() => {
+    if (!enabled || !poll) return;
+    const t = setInterval(() => api.hubTouch("bots", { force: true }), 5000);
+    return () => clearInterval(t);
+  }, [api, enabled, poll]);
+  const refetch = useCallback(() => {
+    api.hubTouch("bots", { force: true });
+  }, [api]);
+  const data: BotSummary[] | undefined = snap && (snap.status === "ready" || snap.bots.length > 0) ? snap.bots : undefined;
+  return {
+    data,
+    isPending: !snap ? false : snap.status === "idle" || (snap.status === "loading" && snap.bots.length === 0),
+    isError: snap?.status === "error",
+    error: snap?.error ? new Error(snap.error) : null,
+    refetch,
+  };
+}
+
+/** Subscribes to `nodes.list` in the Main-hosted hub. */
+export function useHubNodes(enabled = true, pollMs: number | false = ONBOARDING_POLL_MS) {
+  const api = useAxe();
+  const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "nodes.list" } : null), [enabled]);
+  const snap = useHubView(spec) as NodesListSnapshot | null;
+  useEffect(() => {
+    if (!enabled || !pollMs) return;
+    const t = setInterval(() => api.hubTouch("nodes", { force: true }), pollMs);
+    return () => clearInterval(t);
+  }, [api, enabled, pollMs]);
+  const refetch = useCallback(() => {
+    api.hubTouch("nodes", { force: true });
+  }, [api]);
+  const data: NodeSummary[] | undefined = snap && (snap.status === "ready" || snap.nodes.length > 0) ? snap.nodes : undefined;
+  return {
+    data,
+    isPending: !snap ? false : snap.status === "idle" || (snap.status === "loading" && snap.nodes.length === 0),
+    isError: snap?.status === "error",
+    error: snap?.error ? new Error(snap.error) : null,
+    refetch,
+  };
+}
+
+/** Subscribes to `runtimes.list` in the Main-hosted hub. */
+export function useHubRuntimes(enabled = true, pollMs: number | false = ONBOARDING_POLL_MS) {
+  const api = useAxe();
+  const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "runtimes.list" } : null), [enabled]);
+  const snap = useHubView(spec) as RuntimesListSnapshot | null;
+  useEffect(() => {
+    if (!enabled || !pollMs) return;
+    const t = setInterval(() => api.hubTouch("runtimes", { force: true }), pollMs);
+    return () => clearInterval(t);
+  }, [api, enabled, pollMs]);
+  const refetch = useCallback(() => {
+    api.hubTouch("runtimes", { force: true });
+  }, [api]);
+  const data: RuntimesView | undefined = snap?.view ?? undefined;
+  return {
+    data,
+    isPending: !snap ? false : snap.status === "idle" || (snap.status === "loading" && !snap.view),
+    isError: snap?.status === "error",
+    error: snap?.error ? new Error(snap.error) : null,
+    refetch,
+  };
+}
+
+/** Subscribes to `form.detail` in the Main-hosted hub (status metadata only; sealing stays in renderer). */
+export function useHubForm(formId: string | null) {
+  const api = useAxe();
+  const spec = useMemo<ViewSpec | null>(() => (formId ? { kind: "form.detail", formId } : null), [formId]);
+  const snap = useHubView(spec) as FormDetailSnapshot | null;
+  const refetch = useCallback(() => {
+    if (formId) api.hubTouch({ kind: "form.detail", formId }, { force: true });
+  }, [api, formId]);
+  const data: FormState | undefined = snap ? snap.form : undefined;
+  return {
+    data,
+    isPending: !snap ? false : snap.status === "idle" || snap.status === "loading",
+    isError: snap?.status === "error",
+    error: snap?.error ? new Error(snap.error) : null,
+    refetch,
+  };
+}
+
+/** Subscribes to `node.stt` in the Main-hosted hub, polling while a model is downloading. */
+export function useHubNodeStt(node: string | null, pollMs = 1000) {
+  const api = useAxe();
+  const spec = useMemo<ViewSpec | null>(() => (node ? { kind: "node.stt", node } : null), [node]);
+  const snap = useHubView(spec) as NodeSttSnapshot | null;
+  const downloading = !!snap?.stt?.models.some((m) => m.status === "downloading");
+  useEffect(() => {
+    if (!node || !downloading || !pollMs) return;
+    const t = setInterval(() => api.hubTouch({ kind: "node.stt", node }, { force: true }), pollMs);
+    return () => clearInterval(t);
+  }, [api, node, downloading, pollMs]);
+  const refetch = useCallback(() => {
+    if (node) api.hubTouch({ kind: "node.stt", node }, { force: true });
+  }, [api, node]);
+  const data: SttView | undefined = snap?.stt ?? undefined;
+  return {
+    data,
+    isPending: !snap ? false : snap.status === "idle" || (snap.status === "loading" && !snap.stt),
+    isError: snap?.status === "error",
+    error: snap?.error ? new Error(snap.error) : null,
+    refetch,
+  };
 }
 
 /** Executes a typed `hub:action` in Main. */

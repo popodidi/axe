@@ -108,19 +108,20 @@ function twoProfiles() {
 describe("Profile Switcher", () => {
   it("lists saved profiles, marks the active one and switches", async () => {
     const api = twoProfiles();
-    const { user, qc } = mountApp(api);
+    const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     await user.click(screen.getByRole("button", { name: "Profile: This Mac" }));
     const menu = await screen.findByRole("menu");
     const items = within(menu).getAllByRole("menuitem").map((i) => i.textContent);
     expect(items).toEqual(["This MacActive", "Home LabIdle", "+ New Profile", "Settings"]);
     await settle();
-    const cached = qc.getQueryCache().getAll().length;
-    expect(cached).toBeGreaterThan(0);
+    const epochBefore = api.hub.currentEpoch;
+    expect(api.hub.getBots().length).toBeGreaterThan(0);
     await user.click(within(menu).getByRole("menuitem", { name: /Home Lab/ }));
     await eventually(() => expect(screen.getByRole("button", { name: "Profile: Home Lab" })).toBeTruthy());
     expect(api.calls.filter((c) => c.method === "switchProfile").map((c) => c.args)).toEqual([["hlab"]]);
-    // The old server's data is gone: the HUD loads afresh for the new one.
+    // The old server's data is gone: Main hub bumped epoch and reloads afresh for the new one.
+    expect(api.hub.currentEpoch).toBeGreaterThan(epochBefore);
     await eventually(() => expect(api.calls.filter((c) => c.method === "listChats").length).toBeGreaterThan(1));
   });
 

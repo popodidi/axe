@@ -19,7 +19,7 @@
  * /api/chats/pair`) and lands in the chat with the composer focused; with
  * more it shows the Bot Picker. ⌘K also lists bots without a chat (the
  * bot list is reread when ⌘K opens or the window takes focus, at most
- * every 30 s: `useBotsRefresh`). With
+ * every 30 s through Main's `AxeDataHub`). With
  * no bot at all the card shows first-run onboarding (`Onboarding`): wait
  * for a node, sign in to a runtime, then create the first bot, which opens
  * its chat with the composer focused.
@@ -28,13 +28,12 @@
  * no runtime that can run work shows "No runtime connected on this Mac"
  * above the chat, with "Connect runtime ↗" to the Portal's Runtimes.
  */
-import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCompanionLayout } from "../companion-motion";
 import { clampWidth } from "../hud-store";
 import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
-import { keys, useBots, useBotsRefresh, useChats, useRuntimes } from "../chat-data";
+import { useHubBots, useHubChats, useHubRuntimes, useHubTouch } from "../hub-client";
 import { runtimeReady } from "../../shared/api-types";
 import { SIDE_WIDTH } from "../../shared/profiles";
 import { FRAME as FRAME_PX } from "../companion-geometry";
@@ -87,7 +86,7 @@ export function Hud({
   nodeRunning = false,
 }: { onSettings?: () => void; onWidth?: (w: number) => void; local?: boolean; nodeRunning?: boolean } = {}) {
   const api = useAxe();
-  const qc = useQueryClient();
+  const touch = useHubTouch();
   const conn = useConnection();
   const me = conn.principal;
   const store = useHudStore();
@@ -101,7 +100,7 @@ export function Hud({
   const cmdk = useHud((s) => s.cmdk);
   const lightbox = useHud((s) => s.lightbox);
   const connected = conn.status === "connected" || conn.status === "reconnecting";
-  const chats = useChats();
+  const chats = useHubChats();
   const list = useMemo(() => chats.data ?? [], [chats.data]);
   const chat = list.find((c) => c.id === chatId) ?? null;
   const thread = list.find((c) => c.id === threadId) ?? null;
@@ -115,8 +114,7 @@ export function Hud({
   const unread = list.filter((c) => !isReadOnly(c, me)).reduce((n, c) => n + c.unread, 0);
   /** State (d): chats loaded, none to show. */
   const noChat = !!chats.data && pickDefault(list, me) === null;
-  const bots = useBots(conn.status === "connected", noChat);
-  const refreshBots = useBotsRefresh(conn.status === "connected");
+  const bots = useHubBots(conn.status === "connected", noChat);
   const active = useMemo(() => (bots.data ?? []).filter((b) => !b.archived), [bots.data]);
   const fresh = useMemo(() => unchatted(bots.data ?? [], list, me), [bots.data, list, me]);
   const [pairing, setPairing] = useState<string | null>(null);
@@ -126,7 +124,7 @@ export function Hud({
    * the auto-pair takes over while it does. */
   const [creating, setCreating] = useState(false);
   // A local profile in a chat: is there a runtime to run its bots?
-  const runtimes = useRuntimes(local && conn.status === "connected" && !!chat, RUNTIME_BANNER_POLL_MS);
+  const runtimes = useHubRuntimes(local && conn.status === "connected" && !!chat, RUNTIME_BANNER_POLL_MS);
   const noRuntime = local && !!chat && !!runtimes.data && !runtimes.data.runtimes.some(runtimeReady);
 
   const focusComposer = () =>
@@ -174,15 +172,14 @@ export function Hud({
     async (b: NewBot) => {
       setCreating(true);
       try {
-        const made = await unwrap(api.createBot(b));
+        const made = await unwrap(api.hubAction({ type: "createBot", bot: b }));
         autoPaired.current = made.name;
         await openBot(made.name);
-        void qc.invalidateQueries({ queryKey: keys.bots });
       } finally {
         setCreating(false);
       }
     },
-    [api, qc, openBot],
+    [api, openBot],
   );
 
   // One bot and no chat: pair on our own, once per bot.
@@ -215,11 +212,11 @@ export function Hud({
     [api, store],
   );
 
-  // A data load after a (re)connect; the bot list through its refresh.
+  // A data load after a (re)connect; the bot list through the shared freshness gate.
   useEffect(() => {
     if (conn.status === "connected") {
       void chats.refetch();
-      refreshBots();
+      touch("bots");
     }
     // Only on the status change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -227,14 +224,17 @@ export function Hud({
 
   // A bot made elsewhere (the CLI, the Portal, another client) sends no
   // chat event: ⌘K opening and the window taking focus reread the bot
-  // list in the background, the cached one showing meanwhile.
+  // list in the background through Main's hub freshness/debounce gate.
   useEffect(() => {
-    if (cmdk) refreshBots();
-  }, [cmdk, refreshBots]);
+    if (cmdk && conn.status === "connected") touch("bots");
+  }, [cmdk, conn.status, touch]);
   useEffect(() => {
-    addEventListener("focus", refreshBots);
-    return () => removeEventListener("focus", refreshBots);
-  }, [refreshBots]);
+    const onFocus = () => {
+      if (conn.status === "connected") touch("subscribed");
+    };
+    addEventListener("focus", onFocus);
+    return () => removeEventListener("focus", onFocus);
+  }, [conn.status, touch]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

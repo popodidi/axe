@@ -418,4 +418,193 @@ describe("AxeDataHub", () => {
     expect(latest?.kind === "chats.search" ? latest.next : "nope").toBeNull();
     expect(latest?.kind === "chats.search" ? latest.error : null).toBe("bad cursor");
   });
+
+  it("refreshes bots on external create/rename/archive, enforces freshness+debounce, and keeps cache on error", async () => {
+    const clock = new FakeClock();
+    let serverBots = [
+      { name: "cos", agent: "claude-1", state: "active", archived: false, live_run: null },
+      { name: "ops", agent: "claude-1", state: "active", archived: false, live_run: null },
+    ];
+    let failNext = false;
+    const listBots = vi.fn(async () =>
+      failNext ? ({ ok: false as const, status: 503, error: "unavailable" }) : ({ ok: true as const, value: structuredClone(serverBots) }),
+    );
+    const hub = new AxeDataHub({ transport: makeTransport({ listBots }), clock, coalesceMs: 250 });
+
+    let latest: ViewSnapshot | null = null as ViewSnapshot | null;
+    hub.subscribe({ kind: "bots.list" }, (snap) => {
+      latest = snap;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listBots).toHaveBeenCalledTimes(1);
+    expect(hub.getBots().map((b) => b.name)).toEqual(["cos", "ops"]);
+
+    // Burst touches within freshness window skip fetch
+    hub.touch("bots");
+    hub.touch("bots");
+    clock.advance(250);
+    await Promise.resolve();
+    expect(listBots).toHaveBeenCalledTimes(1);
+
+    // External create + rename (ops -> sre) + archive (cos)
+    serverBots = [
+      { name: "cos", agent: "claude-1", state: "paused", archived: true, live_run: null },
+      { name: "sre", agent: "claude-1", state: "active", archived: false, live_run: null },
+      { name: "late", agent: "claude-1", state: "active", archived: false, live_run: null },
+    ];
+    clock.advance(30_001);
+    // Burst touches coalesce into ONE fetch
+    hub.touch("bots");
+    hub.touch("bots");
+    clock.advance(250);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listBots).toHaveBeenCalledTimes(2);
+    expect(hub.getBots().map((b) => [b.name, b.archived])).toEqual([
+      ["cos", true],
+      ["sre", false],
+      ["late", false],
+    ]);
+    expect(latest?.kind).toBe("bots.list");
+
+    // Diff roundtrip for bots.list
+    const prevBots: ViewSnapshot = {
+      kind: "bots.list",
+      status: "ready",
+      bots: [{ name: "cos", agent: "claude-1", state: "active", archived: false, live_run: null }],
+      error: null,
+    };
+    const nextBots = hub.snapshot({ kind: "bots.list" });
+    const patch = computePatch("b1", 1, 2, prevBots, nextBots);
+    expect(patch.kind).toBe("diff");
+    expect(applyViewPatch(prevBots, patch)).toEqual(nextBots);
+
+    // Background failure keeps cached list and retries on next touch
+    failNext = true;
+    clock.advance(30_001);
+    hub.touch("bots");
+    clock.advance(250);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(hub.getBots().map((b) => b.name)).toEqual(["cos", "sre", "late"]);
+
+    failNext = false;
+    serverBots.push({ name: "recovered", agent: "claude-1", state: "active", archived: false, live_run: null });
+    hub.touch("bots");
+    clock.advance(250);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(hub.getBots().map((b) => b.name)).toContain("recovered");
+  });
+
+  it("manages forms, nodes, runtimes, node.stt, stale REST vs WS form state, and profile reset isolation", async () => {
+    const clock = new FakeClock();
+    const formDef = deferred<{ ok: true; value: { state: string; error: string | null } | null }>();
+    const nodesDef = deferred<{ ok: true; value: { name: string; state: string; connected: boolean }[] }>();
+    const listNodes = vi
+      .fn()
+      .mockImplementationOnce(() => nodesDef.promise)
+      .mockResolvedValue({ ok: true as const, value: [{ name: "new-node", state: "active", connected: true }] });
+    const getRuntimes = vi.fn(async () => ({
+      ok: true as const,
+      value: { runtimes: [], harnesses: [{ harness: "claude", display: "Claude" }], not_installed: [], clis: {} },
+    }));
+    const getForm = vi.fn().mockImplementationOnce(() => formDef.promise).mockResolvedValue({ ok: true as const, value: null });
+    const submitForm = vi.fn(async () => ({ ok: true as const, value: { state: "delivered", error: null } }));
+    const getNodeStt = vi.fn(async () => ({
+      ok: true as const,
+      value: { configured: null, active: "sensevoice-small", default: "sensevoice-small", models: [] },
+    }));
+    const setNodeStt = vi.fn(async (_n: string, model: string | null) => ({
+      ok: true as const,
+      value: { configured: model, active: model ?? "sensevoice-small", default: "sensevoice-small", models: [] },
+    }));
+
+    const hub = new AxeDataHub({
+      transport: makeTransport({ listNodes, getRuntimes, getForm, submitForm, getNodeStt, setNodeStt }),
+      clock,
+      lingerMs: 5_000,
+    });
+
+    hub.subscribe({ kind: "form.detail", formId: "a".repeat(32) }, () => {});
+    const sttSub = hub.subscribe({ kind: "node.stt", node: "mac" }, () => {});
+    hub.subscribe({ kind: "nodes.list" }, () => {});
+    hub.subscribe({ kind: "runtimes.list" }, () => {});
+
+    // Newer WS message_updated marks form delivered before stale REST getForm resolves
+    hub.applyEvent({
+      type: "message_updated",
+      chat_id: 1,
+      message: makeMsg(10, 1, "", {
+        flags: { form: { id: "a".repeat(32), link: "https://x/#f=a.b", purpose: "p", expires: "2026-12-18T00:00:00Z", state: "delivered" } },
+      }),
+    });
+    expect(hub.getForm("a".repeat(32))).toEqual({ state: "delivered", error: null });
+
+    // Stale REST resolves with "open" -> MUST NOT overwrite newer WS "delivered"
+    formDef.resolve({ ok: true, value: { state: "open", error: null } });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(hub.getForm("a".repeat(32))).toEqual({ state: "delivered", error: null });
+
+    // Node STT mutation updates hub immediately
+    const sttRes = await hub.action({ type: "setNodeStt", node: "mac", model: "whisper-small" });
+    expect(sttRes.ok).toBe(true);
+    expect(hub.getNodeStt("mac")?.active).toBe("whisper-small");
+
+    // Unobserved node.stt evicts after lingerMs
+    sttSub.unsubscribe();
+    clock.advance(5_000);
+    expect(hub.getNodeStt("mac")).toBeNull();
+
+    // Profile reset drops late old-profile nodes response
+    hub.reset();
+    nodesDef.resolve({ ok: true, value: [{ name: "old-profile-node", state: "active", connected: true }] });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(hub.getNodes().map((n) => n.name)).toEqual(["new-node"]);
+    expect(hub.getNodes().map((n) => n.name)).not.toContain("old-profile-node");
+
+    // WS resync force-refreshes subscribed nodes & runtimes
+    const nodesBefore = listNodes.mock.calls.length;
+    const rtBefore = getRuntimes.mock.calls.length;
+    hub.applyEvent({ type: "resync" });
+    await Promise.resolve();
+    expect(listNodes.mock.calls.length).toBeGreaterThan(nodesBefore);
+    expect(getRuntimes.mock.calls.length).toBeGreaterThan(rtBefore);
+  });
+
+  it("computes Main unread count across writable chats only and resets cleanly", async () => {
+    const listChats = vi.fn(async () => ({
+      ok: true as const,
+      value: [
+        makeChat(1, { unread: 2 }),
+        makeChat(2, { unread: 5, members: [{ principal: "bot:cos", role: "member", joined_at: "", left_at: null, read_seq: 0 }] }),
+      ],
+    }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats }), principal: "owner" });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Chat 2 is read-only for owner -> excluded from unread count
+    expect(hub.getUnreadCount()).toBe(2);
+
+    // Incoming message while window is hidden increments unread
+    hub.setViewing([]);
+    hub.applyEvent({ type: "message", chat_id: 1, message: makeMsg(99, 1, "ping", { sender: "bot:cos" }) });
+    expect(hub.getUnreadCount()).toBe(3);
+
+    // Reading chat clears unread
+    hub.applyEvent({ type: "read_cursor_updated", chat_id: 1, principal: "owner", seq: 99 });
+    expect(hub.getUnreadCount()).toBe(0);
+
+    // Reset clears unread
+    hub.applyEvent({ type: "message", chat_id: 1, message: makeMsg(100, 1, "ping2", { sender: "bot:cos" }) });
+    expect(hub.getUnreadCount()).toBe(1);
+    hub.setConnected(false);
+    hub.reset();
+    expect(hub.getUnreadCount()).toBe(0);
+  });
 });

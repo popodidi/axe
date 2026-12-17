@@ -592,6 +592,20 @@ export const validate = {
         if (!Array.isArray(r.refs) || r.refs.length > RESOLVE_CAP) throw new InvalidPayload(`refs: at most ${RESOLVE_CAP} refs`);
         return [{ kind: "refs.batch", refs: r.refs.map((x) => text(x, "ref", 300)) }] as const;
       }
+      case "bots.list":
+        return [{ kind: "bots.list" }] as const;
+      case "nodes.list":
+        return [{ kind: "nodes.list" }] as const;
+      case "runtimes.list":
+        return [{ kind: "runtimes.list" }] as const;
+      case "form.detail": {
+        const [formId] = validate.form(r.formId);
+        return [{ kind: "form.detail", formId }] as const;
+      }
+      case "node.stt": {
+        const [node] = validate.nodeStt(r.node);
+        return [{ kind: "node.stt", node }] as const;
+      }
       default:
         throw new InvalidPayload("view.kind: unknown view");
     }
@@ -603,7 +617,7 @@ export const validate = {
   },
   hubTouch(scope: unknown, opts: unknown): readonly [TouchScope, { force?: boolean } | undefined] {
     let parsedScope: TouchScope;
-    if (scope === "subscribed" || scope === "chats" || scope === "refs") {
+    if (scope === "subscribed" || scope === "chats" || scope === "refs" || scope === "bots" || scope === "nodes" || scope === "runtimes") {
       parsedScope = scope;
     } else {
       const r = record(scope, "scope");
@@ -613,6 +627,12 @@ export const validate = {
         const limit = optId(r.limit, "limit");
         if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
         parsedScope = { kind: "chats.search", q: text(r.q, "q", 200), ...(limit !== undefined ? { limit } : {}) };
+      } else if (r.kind === "form.detail") {
+        const [formId] = validate.form(r.formId);
+        parsedScope = { kind: "form.detail", formId };
+      } else if (r.kind === "node.stt") {
+        const [node] = validate.nodeStt(r.node);
+        parsedScope = { kind: "node.stt", node };
       } else {
         throw new InvalidPayload("scope: unknown touch scope");
       }
@@ -667,6 +687,42 @@ export const validate = {
         const limit = optId(r.limit, "limit");
         if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
         return [{ type: "loadMoreChats", q, ...(limit !== undefined ? { limit } : {}) }] as const;
+      }
+      case "createBot": {
+        const [bot] = validate.createBot(r.bot);
+        return [{ type: "createBot", bot }] as const;
+      }
+      case "addRuntime": {
+        const [harness] = validate.harness(r.harness);
+        return [{ type: "addRuntime", harness }] as const;
+      }
+      case "installRuntime": {
+        const [harness] = validate.harness(r.harness);
+        return [{ type: "installRuntime", harness }] as const;
+      }
+      case "loginRuntime": {
+        const [rtName, how] = validate.loginRuntime(r.name, { method: r.method, ...(r.provider !== undefined ? { provider: r.provider } : {}) });
+        return [{ type: "loginRuntime", name: rtName, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}) }] as const;
+      }
+      case "submitForm": {
+        const [formId, sealed] = validate.submitForm(r.formId, r.sealed);
+        return [{ type: "submitForm", formId, sealed }] as const;
+      }
+      case "setNodeStt": {
+        const [node, model] = validate.setNodeStt(r.node, r.model);
+        return [{ type: "setNodeStt", node, model }] as const;
+      }
+      case "installNodeStt": {
+        const [node, model] = validate.nodeSttModel(r.node, r.model);
+        return [{ type: "installNodeStt", node, model }] as const;
+      }
+      case "cancelNodeStt": {
+        const [node, model] = validate.nodeSttModel(r.node, r.model);
+        return [{ type: "cancelNodeStt", node, model }] as const;
+      }
+      case "removeNodeStt": {
+        const [node, model] = validate.nodeSttModel(r.node, r.model);
+        return [{ type: "removeNodeStt", node, model }] as const;
       }
       default:
         throw new InvalidPayload("action.type: unknown hub action");
