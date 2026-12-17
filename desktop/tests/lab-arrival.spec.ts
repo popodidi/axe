@@ -172,12 +172,17 @@ test("reduced motion: no rise, no glide, the same top-anchoring at once", async 
 
 test("threads follow the same rules", async ({ page }) => {
   await open(page);
-  // Open a thread on the last visible message.
+  // Open a draft thread on the last visible message and send the first reply so
+  // the thread is created (lazy thread creation).
   const lastArticle = lane(page).locator("article").last();
   await lastArticle.hover();
   await lastArticle.getByRole("button", { name: "Reply in thread" }).click();
   const pane = page.locator('[data-pane="thread"] [role="log"]');
   await expect(pane).toBeVisible();
+  const box = page.locator('[data-pane="thread"] textarea[data-composer="thread"]');
+  await box.fill("Starting thread");
+  await box.press("Enter");
+  await expect(pane).toContainText("Starting thread");
   const thread = await page.evaluate(() => {
     const { api } = (window as unknown as { lab: Lab & { api: { chats: { id: number; kind: string }[] } } }).lab;
     const threads = api.chats.filter((c) => c.kind === "thread");

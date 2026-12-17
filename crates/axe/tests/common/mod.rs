@@ -278,6 +278,73 @@ pub struct Server {
     pub node_token_file: PathBuf,
 }
 
+/// Ask the kernel to kill the child if its parent test thread/process dies
+/// (e.g. `SIGTERM`/`SIGKILL` from `timeout`, `pkill`, or a rollout drain,
+/// where Rust `Drop` does not run).
+pub fn die_with_parent(cmd: &mut Command) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt as _;
+        let ppid = unsafe { libc::getpid() };
+        // Safety: only async-signal-safe syscalls (prctl, getppid, _exit) run
+        // between fork and exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // Close the fork-to-prctl race: if the parent died before
+                // prctl ran, getppid() is no longer `ppid`.
+                if libc::getppid() != ppid {
+                    libc::_exit(1);
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = cmd;
+    }
+}
+
+/// Kills and reaps a child process on drop so startup panics or mid-test
+/// assertion failures never leak fixture processes.
+pub struct ChildGuard(Option<Child>);
+
+impl ChildGuard {
+    pub fn new(child: Child) -> Self {
+        Self(Some(child))
+    }
+
+    pub fn into_inner(mut self) -> Child {
+        self.0.take().unwrap()
+    }
+}
+
+impl std::ops::Deref for ChildGuard {
+    type Target = Child;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().unwrap()
+    }
+}
+
+impl std::ops::DerefMut for ChildGuard {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut().unwrap()
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// Base server command with an isolated db, config, and token file.
 pub fn server_cmd(db: &Path, config: &Path, token_file: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(BIN);
@@ -297,6 +364,7 @@ pub fn server_cmd(db: &Path, config: &Path, token_file: &Path, args: &[&str]) ->
         .env_remove("AXE_SERVER")
         .env_remove("AXE_TOKEN")
         .env_remove("OTEL_RESOURCE_ATTRIBUTES");
+    die_with_parent(&mut c);
     c
 }
 
@@ -324,7 +392,7 @@ impl Server {
             .current_dir(dir)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = cmd.spawn().unwrap();
+        let mut child = ChildGuard::new(cmd.spawn().unwrap());
         let mut line = String::new();
         BufReader::new(child.stdout.as_mut().unwrap())
             .read_line(&mut line)
@@ -339,7 +407,7 @@ impl Server {
         std::fs::write(&node_token_file, format!("{NODE_TOKEN}\n")).unwrap();
         Server {
             url,
-            child,
+            child: child.into_inner(),
             db,
             config: config.to_path_buf(),
             token_file,
@@ -386,6 +454,7 @@ impl Server {
             .env("AXE_CLI_DIR", self.config.with_file_name("clis"))
             .envs(env.iter().copied())
             .env("PATH", self.harness_path(env));
+        die_with_parent(&mut c);
         c
     }
     /// The node's `PATH`: the test's own (`env`'s `PATH`, else the

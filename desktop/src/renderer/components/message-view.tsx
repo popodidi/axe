@@ -131,7 +131,7 @@ function Buttons({ chat, m, readOnly, decided }: { chat: Chat; m: ChatMessage; r
     setState({ data, status: "pending" });
     setError("");
     try {
-      await unwrap(api.pressButton(chat.id, m.id, data, newKey()));
+      await unwrap(api.hubAction({ type: "pressButton", chatId: chat.id, msgId: m.id, data, idempotencyKey: newKey() }));
       setState({ data, status: "done" });
     } catch (e) {
       setState(null);
@@ -184,7 +184,7 @@ function Reactions({ chat, m, me, readOnly }: { chat: Chat; m: ChatMessage; me: 
           className={styles.reaction}
           aria-pressed={mine === emoji}
           disabled={readOnly}
-          onClick={() => void api.editMessage(chat.id, m.id, { react: mine === emoji ? "" : emoji })}
+          onClick={() => void api.hubAction({ type: "editMessage", chatId: chat.id, msgId: m.id, body: { react: mine === emoji ? "" : emoji } })}
         >
           {emoji} <span className={styles.count}>{n}</span>
         </button>
@@ -361,7 +361,7 @@ export const MessageView = memo(function MessageView({
   };
   const saveEdit = () => {
     if (editing === null || !editing.trim()) return;
-    void act(unwrap(api.editMessage(chat.id, m.id, { text: editing }))).then(() => setEditing(null));
+    void act(unwrap(api.hubAction({ type: "editMessage", chatId: chat.id, msgId: m.id, body: { text: editing } }))).then(() => setEditing(null));
   };
   const onEditKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Escape") {
@@ -483,7 +483,7 @@ export const MessageView = memo(function MessageView({
                   aria-label={`React ${e}`}
                   onClick={() => {
                     setPicker(false);
-                    void act(unwrap(api.editMessage(chat.id, m.id, { react: e })));
+                    void act(unwrap(api.hubAction({ type: "editMessage", chatId: chat.id, msgId: m.id, body: { react: e } })));
                   }}
                 >
                   {e}
@@ -546,7 +546,7 @@ export const MessageView = memo(function MessageView({
         title="Delete this message?"
         description="It is replaced by “Message deleted” for everyone in the chat."
         confirmLabel="Delete"
-        onConfirm={() => unwrap(api.editMessage(chat.id, m.id, { delete: true }))}
+        onConfirm={() => unwrap(api.hubAction({ type: "editMessage", chatId: chat.id, msgId: m.id, body: { delete: true } }))}
       />
     </article>
   );

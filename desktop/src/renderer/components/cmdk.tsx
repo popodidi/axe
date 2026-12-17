@@ -16,9 +16,8 @@
  * lists (up to its cap), easing to a new height when the list changes.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { botsOf, isReadOnly, isThread, type BotSummary, type Chat, type ChatPage, type ChatQuery } from "../../shared/api-types";
-import type { AxeApi, Result } from "../../shared/ipc";
-import { useAxe } from "../api";
+import { botsOf, isReadOnly, isThread, type BotSummary, type Chat } from "../../shared/api-types";
+import { useHubChatSearch } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { chatTitle } from "./chat-surface";
 import styles from "./cmdk.module.css";
@@ -87,66 +86,12 @@ export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = []): 
   return out.sort((a, b) => a.rank - b.rank);
 }
 
-type Pages = {
-  /** The query these chats answer (trimmed). */
-  q: string;
-  chats: Chat[];
-  next: string | null;
-  /** The first page for `q` has arrived. */
-  loaded: boolean;
-  error: string | null;
-};
-
-/** One page; a rejected call reads as a failed result. */
-const ask = (api: AxeApi, q: ChatQuery): Promise<Result<ChatPage>> =>
-  api.pageChats(q).catch((e: unknown) => ({ ok: false as const, status: 0, error: e instanceof Error ? e.message : String(e) }));
-
-/** The server's chats for `query`, page by page: the first page at once
- * for an empty query, else after `CMDK_DEBOUNCE_MS` of no typing; `more()`
- * loads the next. A reply for anything but the latest query is dropped, and
- * the shown list stays until the new one arrives. A page that fails ends
- * the list with its error (no retry loop); reopening ⌘K starts over. */
+/** The server's chats for `query`, page by page, hosted in Main's data hub:
+ * the first page at once for an empty query, else after `CMDK_DEBOUNCE_MS` of
+ * no typing; `more()` loads the next. A reply for anything but the latest
+ * query is dropped, and the shown list stays until the new one arrives. */
 export function useChatPages(query: string) {
-  const api = useAxe();
-  const q = query.trim();
-  const [s, setS] = useState<Pages>({ q, chats: [], next: null, loaded: false, error: null });
-  /** The latest query's ticket; a reply holding an older one is stale. */
-  const ticket = useRef(0);
-  const busy = useRef(false);
-  useEffect(() => {
-    const mine = ++ticket.current;
-    const run = () => {
-      busy.current = true;
-      void ask(api, { q: q || undefined, limit: CMDK_PAGE }).then((r) => {
-        if (mine !== ticket.current) return;
-        busy.current = false;
-        setS(r.ok ? { q, chats: r.value.chats, next: r.value.next, loaded: true, error: null } : { q, chats: [], next: null, loaded: true, error: r.error });
-      });
-    };
-    if (!q) {
-      run();
-      return;
-    }
-    const t = setTimeout(run, CMDK_DEBOUNCE_MS);
-    return () => clearTimeout(t);
-  }, [api, q]);
-  const more = useCallback(() => {
-    // Not while a page is on its way, nor while a new query waits for its
-    // first page: the shown list answers an older query.
-    if (busy.current || !s.next || !s.loaded || s.q !== q) return;
-    const mine = ticket.current;
-    busy.current = true;
-    void ask(api, { q: s.q || undefined, cursor: s.next, limit: CMDK_PAGE }).then((r) => {
-      if (mine !== ticket.current) return;
-      busy.current = false;
-      setS((p) => {
-        if (!r.ok) return { ...p, next: null, error: r.error };
-        const seen = new Set(p.chats.map((c) => c.id));
-        return { ...p, chats: [...p.chats, ...r.value.chats.filter((c) => !seen.has(c.id))], next: r.value.next, error: null };
-      });
-    });
-  }, [api, s, q]);
-  return { ...s, more };
+  return useHubChatSearch(query, CMDK_DEBOUNCE_MS, CMDK_PAGE);
 }
 
 /** The panel follows its content's height: set it in px (so it can ease),

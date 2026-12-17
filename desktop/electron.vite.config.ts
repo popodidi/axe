@@ -8,7 +8,7 @@ export default defineConfig({
     build: {
       // Bundled, not left in node_modules: the packaged app ships only out/
       // (electron-builder.yml).
-      externalizeDeps: { exclude: ["ws", "electron-updater", "ajv"] },
+      externalizeDeps: { exclude: ["ws", "electron-updater", "ajv", "@axe-os/api-types", "@axe-os/data-hub"] },
       rollupOptions: { input: { index: resolve(import.meta.dirname, "src/main/index.ts") } },
     },
   },

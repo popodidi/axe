@@ -9,16 +9,16 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Chat, ChatPage, ChatQuery } from "../shared/api-types";
 import type { AxeApi, Result } from "../shared/ipc";
-import { botOf, chatOf, MockApi } from "../test/mock-api";
+import { botOf, chatOf, MockApi, withMockHub } from "../test/mock-api";
 import { eventually } from "../test/render";
 import { AxeContext } from "./api";
 import { CMDK_DEBOUNCE_MS, CMDK_PAGE, Cmdk, type CmdkItem } from "./components/cmdk";
 
 const at = (min: number) => new Date(Date.parse("2026-12-15T00:00:00Z") + min * 60_000).toISOString().replace(".000Z", "Z");
 
-function mount(api: Pick<AxeApi, "pageChats">, fresh = [botOf("newbie")], onPick: (i: CmdkItem) => void = () => {}, onClose: () => void = () => {}) {
+function mount(api: Pick<AxeApi, "pageChats"> & Partial<AxeApi>, fresh = [botOf("newbie")], onPick: (i: CmdkItem) => void = () => {}, onClose: () => void = () => {}) {
   return render(
-    <AxeContext.Provider value={api as AxeApi}>
+    <AxeContext.Provider value={withMockHub(api)}>
       <Cmdk me="owner" fresh={fresh} onPick={onPick} onClose={onClose} />
     </AxeContext.Provider>,
   );

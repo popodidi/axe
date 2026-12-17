@@ -1,16 +1,20 @@
 /**
- * Server data in TanStack Query: the chat list and each open chat's
- * messages, loaded over HTTP once and then kept current by the chat
- * socket's events (`applyEvent`). A message is never listed twice (ids
- * are global); a `resync` refetches everything shown. Our own sends are
- * also applied from the send reply (`putSent`).
+ * Server data hooks for Desktop.
+ *
+ * Chats, messages, threads, and refs are hosted in Electron Main's
+ * `AxeDataHub` and accessed via `hub-client.ts` (`useSyncExternalStore`).
+ * Bots, nodes, and runtimes remain on TanStack Query until PR 2 (#3851).
  */
-import { QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
-import { RESOLVE_CAP, type Chat, type ChatMessage, type ResolvedRef } from "../shared/api-types";
-import type { BridgeEvent } from "../shared/frames";
+import type { ChatMessage } from "../shared/api-types";
 import type { AxeApi } from "../shared/ipc";
 import { unwrap, useAxe } from "./api";
+export {
+  useHubChats as useChats,
+  useHubMessages as useMessages,
+  useHubRefs as useRefs,
+} from "./hub-client";
 
 export const keys = {
   chats: ["chats"] as const,
@@ -23,11 +27,6 @@ export const keys = {
 
 export const newQueryClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: Infinity, refetchOnWindowFocus: false } } });
-
-export function useChats() {
-  const api = useAxe();
-  return useQuery({ queryKey: keys.chats, queryFn: () => unwrap(api.listChats()) });
-}
 
 const botsQuery = (api: AxeApi) => ({ queryKey: keys.bots, queryFn: () => unwrap(api.listBots()) });
 
@@ -100,210 +99,9 @@ export function useRuntimes(enabled: boolean, pollMs = ONBOARDING_POLL_MS) {
 /** Messages per page: the latest on open, then older history. */
 export const HISTORY_PAGE = 100;
 
-export function useMessages(chat: number | null) {
-  const api = useAxe();
-  return useQuery({
-    queryKey: keys.messages(chat ?? 0),
-    queryFn: () => unwrap(api.listMessages(chat!, { limit: HISTORY_PAGE })),
-    enabled: chat !== null,
-  });
-}
-
-/**
- * Loads chat `chat`'s older history page by page (before the oldest
- * message shown) until message `id` is in its list or the history ends;
- * whether it is there now. Each page lands in the list as it arrives.
- */
-export async function loadUntil(api: AxeApi, qc: QueryClient, chat: number, id: number): Promise<boolean> {
-  const has = () => qc.getQueryData<ChatMessage[]>(keys.messages(chat))?.some((m) => m.id === id) ?? false;
-  for (;;) {
-    if (has()) return true;
-    const list = qc.getQueryData<ChatMessage[]>(keys.messages(chat));
-    if (!list) return false;
-    const before = list[0]?.id;
-    if (before === undefined || before < id) return false;
-    const older = await unwrap(api.listMessages(chat, { before, limit: HISTORY_PAGE }));
-    if (!older.length) return false;
-    qc.setQueryData<ChatMessage[]>(keys.messages(chat), (cur) => {
-      if (!cur) return cur;
-      const seen = new Set(cur.map((m) => m.id));
-      return [...older.filter((m) => !seen.has(m.id)), ...cur].sort((a, b) => a.id - b.id);
-    });
-  }
-}
-
 /** How long a resolved ref is shown before a chip that mounts reads it again. */
 export const REF_STALE_MS = 60_000;
-
-/**
- * Collects the refs every chip asks for in one tick into one
- * `GET /api/refs` (at most [`RESOLVE_CAP`] per call), so a chat of many
- * messages resolves in one or two requests, each ref cached on its own.
- */
-class RefLoader {
-  private wanted = new Map<string, { resolve: (r: ResolvedRef) => void; reject: (e: unknown) => void }[]>();
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  constructor(private api: AxeApi) {}
-  load(ref: string): Promise<ResolvedRef> {
-    return new Promise((resolve, reject) => {
-      const waiting = this.wanted.get(ref) ?? [];
-      waiting.push({ resolve, reject });
-      this.wanted.set(ref, waiting);
-      this.timer ??= setTimeout(() => void this.flush(), 0);
-    });
-  }
-  private async flush() {
-    this.timer = null;
-    const batch = this.wanted;
-    this.wanted = new Map();
-    const refs = [...batch.keys()];
-    for (let i = 0; i < refs.length; i += RESOLVE_CAP) {
-      const part = refs.slice(i, i + RESOLVE_CAP);
-      try {
-        const got = new Map((await unwrap(this.api.resolveRefs(part))).map((r) => [r.ref, r]));
-        // A ref the server named differently (`task:#7`) or skipped: not found.
-        for (const ref of part) for (const w of batch.get(ref) ?? []) w.resolve(got.get(ref) ?? { ref, found: false, error: "not resolved" });
-      } catch (e) {
-        for (const ref of part) for (const w of batch.get(ref) ?? []) w.reject(e);
-      }
-    }
-  }
-}
-const loaders = new WeakMap<AxeApi, RefLoader>();
-const loaderFor = (api: AxeApi) => {
-  let l = loaders.get(api);
-  if (!l) loaders.set(api, (l = new RefLoader(api)));
-  return l;
-};
-
-/** Each ref's `/api/refs` entry: undefined while it loads, null when the
- * request failed (an older server, offline). */
-export function useRefs(refs: string[]): Map<string, ResolvedRef | null | undefined> {
-  const api = useAxe();
-  const results = useQueries({
-    queries: refs.map((ref) => ({
-      queryKey: keys.ref(ref),
-      queryFn: () => loaderFor(api).load(ref),
-      staleTime: REF_STALE_MS,
-    })),
-  });
-  return new Map(refs.map((ref, i) => [ref, results[i]?.isError ? null : results[i]?.data]));
-}
-
-const upsert = <T extends { id: number }>(list: T[] | undefined, item: T): T[] | undefined => {
-  if (!list) return list;
-  const i = list.findIndex((x) => x.id === item.id);
-  if (i < 0) return [...list, item];
-  const next = list.slice();
-  next[i] = item;
-  return next;
-};
-
-/** Adds or replaces a message in its chat's list, in id order. */
-export function putMessage(qc: QueryClient, m: ChatMessage) {
-  qc.setQueryData<ChatMessage[]>(keys.messages(m.chat_id), (list) => {
-    if (!list) return list;
-    const i = list.findIndex((x) => x.id === m.id);
-    if (i >= 0) {
-      const next = list.slice();
-      // Keep a thread summary the event's copy may not carry.
-      next[i] = { ...m, thread: m.thread ?? list[i].thread };
-      return next;
-    }
-    return [...list, m].sort((a, b) => a.id - b.id);
-  });
-}
-
-export function putChat(qc: QueryClient, c: Chat) {
-  qc.setQueryData<Chat[]>(keys.chats, (list) => upsert(list, c));
-}
-
-function bumpThread(qc: QueryClient, parent: number, root: number, thread: number, m: ChatMessage | null) {
-  qc.setQueryData<ChatMessage[]>(keys.messages(parent), (list) =>
-    list?.map((x) =>
-      x.id !== root
-        ? x
-        : {
-            ...x,
-            thread: {
-              chat_id: thread,
-              reply_count: (x.thread?.reply_count ?? 0) + (m ? 1 : 0),
-              last_at: m?.at ?? x.thread?.last_at ?? null,
-              unread: x.thread?.unread ?? 0,
-            },
-          },
-    ),
-  );
-}
-
-export function applyEvent(qc: QueryClient, e: BridgeEvent, me: string, viewing: number[]) {
-  switch (e.type) {
-    case "resync":
-      void qc.invalidateQueries();
-      return;
-    case "message": {
-      const had = qc.getQueryData<ChatMessage[]>(keys.messages(e.chat_id))?.some((x) => x.id === e.message.id);
-      putMessage(qc, e.message);
-      if (had) return;
-      if (e.parent_chat_id !== undefined && e.root_message_id !== undefined)
-        bumpThread(qc, e.parent_chat_id, e.root_message_id, e.chat_id, e.message);
-      qc.setQueryData<Chat[]>(keys.chats, (list) =>
-        list?.map((c) =>
-          c.id !== e.chat_id
-            ? c
-            : {
-                ...c,
-                last_message: e.message.id,
-                unread: c.unread + (e.message.sender !== me && !viewing.includes(c.id) ? 1 : 0),
-              },
-        ),
-      );
-      return;
-    }
-    case "message_updated":
-    case "message_deleted":
-      putMessage(qc, e.message);
-      return;
-    case "chat_changed":
-      putChat(qc, e.chat);
-      return;
-    case "chat_removed":
-      qc.setQueryData<Chat[]>(keys.chats, (list) => list?.filter((c) => c.id !== e.chat_id));
-      qc.removeQueries({ queryKey: keys.messages(e.chat_id) });
-      return;
-    case "thread_created":
-      putChat(qc, e.thread);
-      bumpThread(qc, e.chat_id, e.root_message_id, e.thread.id, null);
-      return;
-    case "read_cursor_updated":
-      if (e.principal === me)
-        qc.setQueryData<Chat[]>(keys.chats, (list) => list?.map((c) => (c.id === e.chat_id ? { ...c, unread: 0 } : c)));
-      return;
-    case "context_state_changed":
-      void qc.invalidateQueries({ queryKey: keys.chats });
-      return;
-  }
-}
-
-/** The server's reply to our own send, applied as its socket event would
- * be: the lane shows it even when the socket is down (half-open after a
- * sleep), and the socket's copy, when it comes, changes nothing. */
-export function putSent(qc: QueryClient, m: ChatMessage) {
-  const c = qc.getQueryData<Chat[]>(keys.chats)?.find((x) => x.id === m.chat_id);
-  const tag = c?.parent_chat_id != null && c.root_message_id != null ? { parent_chat_id: c.parent_chat_id, root_message_id: c.root_message_id } : {};
-  applyEvent(qc, { type: "message", chat_id: m.chat_id, message: m, ...tag }, m.sender, [m.chat_id]);
-}
 
 /** Whether message `m` has a thread with messages in it: a thread opened
  * and never written in (before task 3826 opening one created it) is none. */
 export const hasReplies = (m: Pick<ChatMessage, "thread">) => (m.thread?.reply_count ?? 0) > 0;
-
-/** Opens (or finds) the thread of message `m`: its chat. */
-export async function threadOf(api: AxeApi, qc: QueryClient, chat: number, m: Pick<ChatMessage, "id" | "thread">): Promise<Chat> {
-  const known = m.thread ? qc.getQueryData<Chat[]>(keys.chats)?.find((c) => c.id === m.thread!.chat_id) : undefined;
-  if (known) return known;
-  const t = await unwrap(api.openThread(chat, m.id));
-  putChat(qc, t);
-  bumpThread(qc, chat, m.id, t.id, null);
-  return t;
-}

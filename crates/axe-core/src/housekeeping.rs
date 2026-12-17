@@ -502,9 +502,39 @@ fn run_folders(runs: &Path) -> Result<Vec<Candidate>> {
         .collect())
 }
 
+/// Ensures `path` is a real directory (not a symlink) whose canonical path
+/// lies strictly inside `root`.
+fn contained_dir(path: &Path, root: &Path) -> Result<PathBuf, String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| format!("stat failed: {e}"))?;
+    if !meta.is_dir() {
+        return Err("not a real directory".into());
+    }
+    let root_canon = root
+        .canonicalize()
+        .map_err(|e| format!("canonicalize root {}: {e}", root.display()))?;
+    let path_canon = path
+        .canonicalize()
+        .map_err(|e| format!("canonicalize {}: {e}", path.display()))?;
+    if path_canon == root_canon || !path_canon.starts_with(&root_canon) {
+        return Err(format!(
+            "path {} escapes managed root {}",
+            path.display(),
+            root.display()
+        ));
+    }
+    Ok(path_canon)
+}
+
 /// The repo worktrees of a run folder: every entry of `repos/`.
 fn run_repos(path: &Path) -> Result<Vec<PathBuf>, String> {
-    match sorted_entries(&path.join("repos")) {
+    let dir = path.join("repos");
+    match fs::symlink_metadata(&dir) {
+        Ok(meta) if !meta.is_dir() => return Err("repos is not a real directory".into()),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot stat repos: {e}")),
+    }
+    match sorted_entries(&dir) {
         Ok(entries) => Ok(entries.iter().map(|e| e.path()).collect()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(format!("cannot read repos: {e}")),
@@ -532,11 +562,12 @@ fn run_safety_check(path: &Path, events: &[Event]) -> Result<(), String> {
             "repos/{}",
             repo.file_name().unwrap_or_default().to_string_lossy()
         );
+        contained_dir(&repo, path).map_err(|e| format!("{label}: {e}"))?;
         if common_dir(&repo).is_none() {
             return Err(format!("{label} is not a registered git worktree"));
         }
         check_checkout(&repo, &label)?;
-        for nested in nested_checkouts(&repo) {
+        for nested in nested_checkouts(&repo)? {
             let name = nested.file_name().unwrap_or_default().to_string_lossy();
             check_checkout(&nested, &format!("{label}/_repo/{name}"))?;
         }
@@ -546,7 +577,8 @@ fn run_safety_check(path: &Path, events: &[Event]) -> Result<(), String> {
 
 /// Removes each repo worktree like a task worktree (git refuses a dirty
 /// one), then the generated rest of the folder.
-fn remove_run(path: &Path) -> Result<String> {
+fn remove_run(path: &Path, runs_root: &Path) -> Result<String> {
+    contained_dir(path, runs_root).map_err(anyhow::Error::msg)?;
     let mut done = Vec::new();
     for repo in run_repos(path).map_err(anyhow::Error::msg)? {
         let name = repo
@@ -554,7 +586,7 @@ fn remove_run(path: &Path) -> Result<String> {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        done.push(format!("repos/{name} {}", remove(&repo)?));
+        done.push(format!("repos/{name} {}", remove(&repo, path)?));
     }
     remove_tree(path)?;
     done.push("folder removed".into());
@@ -615,7 +647,40 @@ fn git_output(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Err when the checkout has uncommitted or untracked files or unpushed commits.
+/// Initialized submodules (mode 160000 gitlinks with a `.git` entry) under
+/// `dir`, verified not to escape `dir` via symlinks.
+fn initialized_submodules(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let out = git_output(dir, &["ls-files", "--stage", "-z"])?;
+    let mut subs = Vec::new();
+    for record in out.split('\0') {
+        if record.is_empty() {
+            continue;
+        }
+        let Some((meta, rel)) = record.split_once('\t') else {
+            continue;
+        };
+        if !meta.starts_with("160000 ") {
+            continue;
+        }
+        let sub_path = dir.join(rel);
+        match fs::symlink_metadata(&sub_path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("cannot stat submodule {rel}: {e}")),
+            Ok(m) if !m.is_dir() => {
+                return Err(format!("submodule {rel} is not a real directory"));
+            }
+            Ok(_) => {}
+        }
+        if fs::symlink_metadata(sub_path.join(".git")).is_ok() {
+            contained_dir(&sub_path, dir).map_err(|e| format!("submodule {rel}: {e}"))?;
+            subs.push((rel.to_string(), sub_path));
+        }
+    }
+    Ok(subs)
+}
+
+/// Err when the checkout (or any initialized submodule inside it) has
+/// uncommitted or untracked files or unpushed commits.
 fn check_checkout(dir: &Path, label: &str) -> Result<(), String> {
     let status = git_output(dir, &["status", "--porcelain", "--untracked-files=all"])?;
     let changed = status.lines().count();
@@ -629,17 +694,44 @@ fn check_checkout(dir: &Path, label: &str) -> Result<(), String> {
             count.trim()
         ));
     }
+    for (rel, sub_path) in initialized_submodules(dir)? {
+        check_checkout(&sub_path, &format!("{label}/{rel}"))?;
+    }
     Ok(())
 }
 
 /// Nested dependency checkouts: `_repo/<name>` entries with their own `.git`.
-fn nested_checkouts(path: &Path) -> Vec<PathBuf> {
-    sorted_entries(&path.join("_repo"))
-        .unwrap_or_default()
-        .iter()
-        .map(|e| e.path())
-        .filter(|p| fs::symlink_metadata(p.join(".git")).is_ok())
-        .collect()
+fn nested_checkouts(path: &Path) -> Result<Vec<PathBuf>, String> {
+    let dir = path.join("_repo");
+    match fs::symlink_metadata(&dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot stat _repo: {e}")),
+        Ok(m) if m.file_type().is_symlink() => return Err("_repo is a symlink".into()),
+        Ok(m) if !m.is_dir() => return Ok(Vec::new()),
+        Ok(_) => {}
+    }
+    let mut out = Vec::new();
+    for entry in sorted_entries(&dir).map_err(|e| format!("cannot read _repo: {e}"))? {
+        let p = entry.path();
+        let meta = fs::symlink_metadata(&p).map_err(|e| {
+            format!(
+                "cannot stat _repo/{}: {e}",
+                entry.file_name().to_string_lossy()
+            )
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "_repo/{} is a symlink",
+                entry.file_name().to_string_lossy()
+            ));
+        }
+        if meta.is_dir() && fs::symlink_metadata(p.join(".git")).is_ok() {
+            contained_dir(&p, path)
+                .map_err(|e| format!("_repo/{}: {e}", entry.file_name().to_string_lossy()))?;
+            out.push(p);
+        }
+    }
+    Ok(out)
 }
 
 /// The first path in the tree not owned by `uid`; these cannot be deleted.
@@ -889,7 +981,7 @@ fn safety_check(path: &Path, events: &[Event]) -> Result<(), String> {
         return Err("not a registered git worktree".into());
     }
     check_checkout(path, "worktree")?;
-    for nested in nested_checkouts(path) {
+    for nested in nested_checkouts(path)? {
         let name = nested.file_name().unwrap_or_default().to_string_lossy();
         check_checkout(&nested, &format!("_repo/{name}"))?;
     }
@@ -932,17 +1024,58 @@ fn git_in(common: &Path, args: &[&str], path: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-/// `git worktree remove` without force, so git itself refuses a dirty tree:
-/// nested dependency worktrees first, then the worktree, then prune each owner.
-fn remove(path: &Path) -> Result<String> {
+const SUBMODULE_REMOVE_ERR: &str = "working trees containing submodules cannot be moved or removed";
+
+/// Whether `worktree`'s gitdir has a `modules` directory (created when
+/// submodules were initialized, and kept even after `submodule deinit`).
+fn has_submodule_metadata(worktree: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(worktree.join(".git")) else {
+        return false;
+    };
+    let Some(gitdir) = text.trim().strip_prefix("gitdir:").map(str::trim) else {
+        return false;
+    };
+    fs::symlink_metadata(worktree.join(gitdir).join("modules")).is_ok_and(|m| m.is_dir())
+}
+
+/// Removes one worktree through its owning repository: tries `git worktree
+/// remove` without `--force` first, and only falls back to single `--force`
+/// (which still refuses locked worktrees) when Git refuses because of
+/// submodules and a fresh safety re-check passes.
+fn remove_worktree_git(worktree: &Path, common: &Path) -> Result<()> {
+    match git_in(common, &["worktree", "remove"], Some(worktree)) {
+        Ok(()) => Ok(()),
+        Err(err) if format!("{err:#}").contains(SUBMODULE_REMOVE_ERR) => {
+            let has_subs = has_submodule_metadata(worktree)
+                || !initialized_submodules(worktree)
+                    .map_err(anyhow::Error::msg)?
+                    .is_empty();
+            ensure!(has_subs, "{err:#}");
+            if let Some(pid) = process_inside(worktree) {
+                bail!("process {pid} is running inside");
+            }
+            check_checkout(worktree, "worktree").map_err(anyhow::Error::msg)?;
+            owned(worktree).map_err(anyhow::Error::msg)?;
+            git_in(common, &["worktree", "remove", "--force"], Some(worktree))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// `git worktree remove` without force (falling back to single `--force` only
+/// for clean submodule worktrees after re-checking): nested dependency
+/// worktrees first, then the worktree, then prune each owner.
+fn remove(path: &Path, root: &Path) -> Result<String> {
+    contained_dir(path, root).map_err(anyhow::Error::msg)?;
     let mut worktrees: Vec<(PathBuf, PathBuf)> = nested_checkouts(path)
+        .map_err(anyhow::Error::msg)?
         .into_iter()
         .filter_map(|p| common_dir(&p).map(|common| (p, common)))
         .collect();
     let own = common_dir(path).context("not a registered git worktree")?;
     worktrees.push((path.to_path_buf(), own));
     for (worktree, common) in &worktrees {
-        git_in(common, &["worktree", "remove"], Some(worktree))?;
+        remove_worktree_git(worktree, common)?;
     }
     let mut owners: Vec<PathBuf> = worktrees.into_iter().map(|(_, c)| c).collect();
     owners.sort();
@@ -1444,10 +1577,7 @@ impl Keeper {
     /// `Ok(reason)` when the worktree may be deleted, `Err(reason)` to retain it.
     /// Task ids are global, so the folder it sits under is not checked.
     fn evaluate(&self, c: &Candidate, retention: u64) -> Result<String, String> {
-        let meta = fs::symlink_metadata(&c.path).map_err(|e| format!("stat failed: {e}"))?;
-        if !meta.is_dir() {
-            return Err("not a real directory".into());
-        }
+        contained_dir(&c.path, &self.rules.worktrees)?;
         let task = self.task(c.task)?;
         let (events, age) = self.done_for(&task, retention)?;
         safety_check(&c.path, &events)?;
@@ -1475,10 +1605,7 @@ impl Keeper {
 
     /// `Ok(reason)` when the task's run folder may be deleted.
     fn evaluate_run(&self, c: &Candidate, retention: u64) -> Result<String, String> {
-        let meta = fs::symlink_metadata(&c.path).map_err(|e| format!("stat failed: {e}"))?;
-        if !meta.is_dir() {
-            return Err("not a real directory".into());
-        }
+        contained_dir(&c.path, &self.rules.runs)?;
         let task = self.task(c.task)?;
         let (events, age) = self.done_for(&task, retention)?;
         run_safety_check(&c.path, &events)?;
@@ -1491,7 +1618,7 @@ impl Keeper {
             Ok(reason) if !self.apply => ("would_delete", reason),
             Ok(_) => match self.evaluate_run(c, retention) {
                 Err(reason) => ("retain", format!("re-check: {reason}")),
-                Ok(reason) => match remove_run(&c.path) {
+                Ok(reason) => match remove_run(&c.path, &self.rules.runs) {
                     Ok(done) => ("deleted", format!("{reason}; {done}")),
                     Err(e) => ("error", format!("{e:#}")),
                 },
@@ -1594,7 +1721,7 @@ impl Keeper {
             // Re-check right before deleting.
             Ok(_) => match self.evaluate(c, retention) {
                 Err(reason) => ("retain", format!("re-check: {reason}")),
-                Ok(reason) => match remove(&c.path) {
+                Ok(reason) => match remove(&c.path, &self.rules.worktrees) {
                     Ok(done) => ("deleted", format!("{reason}; {done}")),
                     Err(e) => ("error", format!("{e:#}")),
                 },
@@ -2516,6 +2643,30 @@ mod tests {
         assert_eq!(common_dir(&wt), None);
         fs::remove_file(wt.join(".git")).unwrap();
         assert_eq!(common_dir(&wt), None);
+    }
+
+    #[test]
+    fn contained_dir_rejects_outside_root_and_symlinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path().canonicalize().unwrap();
+        let root = tmp.join("runs");
+        let child = root.join("task-1");
+        let outside = tmp.join("outside");
+        fs::create_dir_all(&child).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        assert_eq!(contained_dir(&child, &root).unwrap(), child);
+        assert!(contained_dir(&root, &root).is_err());
+        assert!(contained_dir(&outside, &root).is_err());
+
+        let link = root.join("task-2");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert!(contained_dir(&link, &root).is_err());
+
+        // Direct removal calls also refuse paths outside their managed root.
+        assert!(remove(&outside, &root).is_err());
+        assert!(remove_run(&outside, &root).is_err());
+        assert!(outside.is_dir());
     }
 
     #[test]

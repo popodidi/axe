@@ -12,7 +12,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../shared/api-types";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
-import { keys } from "./chat-data";
 import { snippetOf } from "./components/reply-quote";
 
 const messages = () => [...screen.getByRole("log", { name: "Messages" }).querySelectorAll<HTMLElement>("article")];
@@ -138,8 +137,8 @@ describe("Reply", () => {
     act(() => {
       for (let i = 0; i < 250; i++) api.say(1, i % 2 ? "bot:cos" : "owner", `later ${i}`);
       api.say(1, "bot:cos", "About your first question", { replyTo: helloId });
+      api.hub.reset();
     });
-    act(() => app.qc.setQueryData<ChatMessage[]>(keys.messages(1), (l) => l?.filter((m) => m.id > helloId + 150)));
     await eventually(() => expect(byText("About your first question")).toBeTruthy());
     expect(byText("Hello, I am")).toBeUndefined();
     const quote = within(byText("About your first question")!).getByTestId("reply-quote");
