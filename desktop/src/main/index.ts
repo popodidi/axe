@@ -62,7 +62,7 @@ import { localSchema } from "./updater/local-schema";
 import { ReleaseFeed } from "./updater/release-feed";
 import { electronSignedUpdater } from "./updater/signed-updater";
 import { UpdateService, type SignedUpdater } from "./updater/update-service";
-import { Transcriber } from "./voice/transcriber";
+import { LocalStt, Transcriber } from "./voice/transcriber";
 import type { CliStatus } from "../shared/cli";
 import { PAIRING_SCHEME, pairingLink, type PairingRequest } from "../shared/profiles";
 import { portalPath } from "../shared/refs";
@@ -93,6 +93,7 @@ let drafts: DraftStore;
 let activator: ProfileActivator;
 let win: BrowserWindow | null = null;
 let tray: AppTray | null = null;
+let localStt: LocalStt | undefined;
 /** Set once Desktop is really quitting: closing the window then closes it. */
 let quitting = false;
 
@@ -381,13 +382,35 @@ app.whenReady().then(async () => {
   };
   const rcHost = new RcHost({ ui: (call) => rcUi.call(call), info: rcInfo });
   bridge.setRc({ hello: () => ({ ...rcInfo(), rc: RC_LEVEL }), handle: (req) => rcHost.handle(req) });
+  // Voice input's model follows this Mac's node unless Settings picks one:
+  // the active profile's enrolled node, or a local server's only node.
+  const thisNode = async (): Promise<string | null> => {
+    const p = store.activeId ? store.get(store.activeId) : undefined;
+    if (!p?.node.enabled) return null;
+    if (p.node.enrollment) return p.node.enrollment.name;
+    if (p.server.mode !== "local") return null;
+    const nodes = await bridge.listNodes();
+    return nodes.ok && nodes.value.length === 1 ? nodes.value[0].name : null;
+  };
+  localStt = new LocalStt({
+    axe,
+    setting: () => settings.app.sttModel,
+    nodeModel: async () => {
+      const node = await thisNode();
+      if (!node) return null;
+      const r = await bridge.nodeStt(node);
+      return r.ok ? { node, model: r.value.active } : null;
+    },
+    changed: () => send(CH.localStt, null),
+  });
   registerIpc(ipcMain, {
     bridge,
     rc: rcUi,
     drafts,
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
     updates,
-    transcriber: new Transcriber({ axe }),
+    transcriber: new Transcriber({ axe, model: () => localStt!.voiceModel() }),
+    localStt,
     profiles: {
       store,
       activator,
@@ -511,6 +534,8 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   quitting = true;
+  // A download in progress stops cleanly (no partial files).
+  localStt?.stop();
   drafts?.flush();
   // The active profile's daemons keep running (§3.5).
   if (activator) activator.quit();

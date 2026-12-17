@@ -159,8 +159,8 @@ groups:
 
 | Group | Sections | Saves |
 |---|---|---|
-| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node** | Together: once you edit a field, a bar shows **Discard** and **Save** (**Save & Reconnect** when the change restarts the active profile) |
-| **Axe Desktop** (this Mac) | **General** (theme, and **Companion side**, left or right, saved with the active profile), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
+| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)) | Together: once you edit a field, a bar shows **Discard** and **Save** (**Save & Reconnect** when the change restarts the active profile) |
+| **Axe Desktop** (this Mac) | **General** (theme, and **Companion side**, left or right, saved with the active profile), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
 for the profile shown. Picking another profile in the rail only shows its
@@ -322,7 +322,10 @@ the text and send it like typed text
 (`desktop/src/renderer/components/composer.tsx`, `voice.tsx`).
 
 1. Click the microphone. The first time, macOS asks to allow the
-   microphone for Axe Desktop.
+   microphone for Axe Desktop. With no speech model on this Mac yet,
+   **Choose a speech model** opens instead: pick one and click
+   **Download & use** (progress and **Cancel**); nothing downloads before
+   that.
 2. While it records, the field is replaced by a strip: a red dot and red
    edge, a live level meter, the elapsed time, **✕** (cancel) and **✓**
    (stop and transcribe). **Esc** cancels too; releasing **⌥Space** stops.
@@ -331,21 +334,38 @@ the text and send it like typed text
    send.
 
 **What you should see:**
-- **Cancel** or **Esc** drops the recording: no text, no message.
+- **Cancel** or **Esc** drops the recording: no text, no message. During
+  **Transcribing…** it stops the transcription too.
 - A recording under one second shows **Too short to transcribe** and one
   with no sound shows **No sound from the microphone**; neither is
   transcribed. A recording with no speech adds nothing.
 - The chevron beside the microphone opens **Voice input options**: the
-  **Microphone** (System default or a connected input) and the
-  **Language** (Detect automatically, English, 中文, 粵語, 日本語, 한국어).
+  **Model** (the ones on this Mac; **Manage models…** opens Settings →
+  **Voice**), the **Microphone** (System default or a connected input) and
+  the **Language** (Detect automatically, English, 中文, 粵語, 日本語, 한국어).
   The choice is remembered. An unplugged microphone falls back to the
   system default, with a note.
 
-Transcription runs the bundled `axe transcribe` (SenseVoice-Small, the
-engine a node uses for voice messages; `desktop/src/main/voice/transcriber.ts`).
-The first use downloads the engine and model (about 180 MB) into
-`~/.cache/axe/stt`, so it takes longer once. The audio never leaves the Mac,
-and only the text you send is posted.
+Transcription runs the bundled `axe transcribe --model ID` on this Mac
+(`desktop/src/main/voice/transcriber.ts:103`). The audio never leaves the
+Mac, and only the text you send is posted.
+
+**Speech models.** Settings → **Voice** lists only the models this Mac
+supports (`axe stt list --local`; Apple's on-device speech on macOS 26 and
+later), each with its tradeoff and download size: **Download** fetches it
+with a progress bar and **Cancel**, the radio picks the one voice input
+uses, and **Remove** deletes one not in use
+(`desktop/src/renderer/components/speech-models.tsx:124`). Left on
+**Automatic**, voice input uses this Mac's node's model when that node
+runs it, else SenseVoice-Small. Models live in `~/.cache/axe/stt`, shared
+with a node on this Mac, so nothing downloads twice.
+
+Settings → Profile → **Speech-to-Text** sets the model a node transcribes
+its bots' voice messages with, on the active profile's server: it lists
+only what that node reported, picking one it lacks downloads it there
+(progress, **Cancel**), and **Use default** goes back to SenseVoice-Small
+(`speech-models.tsx:177`; the API is
+[Speech-to-text models](../reference/api.md#speech-to-text-models)).
 
 ## 5d. Notifications
 

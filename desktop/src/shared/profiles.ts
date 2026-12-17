@@ -8,6 +8,7 @@
  * typed it in, and Main encrypts it before it touches the disk.
  */
 import { InvalidPayload } from "./ipc";
+import { MODEL_ID } from "./stt";
 
 /** Where the docked companion sits, and how wide it is (per profile). */
 export type CompanionSide = "left" | "right";
@@ -31,10 +32,16 @@ export type NotificationPrefs = {
   offerDismissed: boolean;
 };
 export const DEFAULT_NOTIFICATIONS: NotificationPrefs = { sound: "silent", quietWhenViewing: true, preview: true, badge: true, mutedUntil: null, offerDismissed: false };
-export type AppSettings = { theme: Theme; updateChannel: UpdateChannel; notifications: NotificationPrefs };
+export type AppSettings = {
+  theme: Theme;
+  updateChannel: UpdateChannel;
+  notifications: NotificationPrefs;
+  /** Voice input's speech model on this Mac (`null`: this Mac's node's model, else the default; `shared/stt.ts`). */
+  sttModel: string | null;
+};
 /** A Settings change: `notifications` merges into the stored one. */
 export type AppSettingsPatch = Partial<Omit<AppSettings, "notifications">> & { notifications?: Partial<NotificationPrefs> };
-export const DEFAULT_APP: AppSettings = { theme: "system", updateChannel: "beta", notifications: DEFAULT_NOTIFICATIONS };
+export const DEFAULT_APP: AppSettings = { theme: "system", updateChannel: "beta", notifications: DEFAULT_NOTIFICATIONS, sttModel: null };
 
 /** The stored notification prefs, each bad or missing value its default. */
 export function notificationPrefs(v: unknown): NotificationPrefs {
@@ -369,8 +376,12 @@ export const validateProfile = {
   },
   app(v: unknown) {
     const r = record(v, "settings");
-    only(r, "settings", ["theme", "updateChannel", "notifications"]);
+    only(r, "settings", ["theme", "updateChannel", "notifications", "sttModel"]);
     const p: AppSettingsPatch = {};
+    if (r.sttModel !== undefined) {
+      if (r.sttModel !== null && (typeof r.sttModel !== "string" || !MODEL_ID.test(r.sttModel))) throw new InvalidPayload("sttModel: a speech model id or null");
+      p.sttModel = r.sttModel;
+    }
     if (r.theme !== undefined) {
       if (r.theme !== "system" && r.theme !== "dark" && r.theme !== "light") throw new InvalidPayload("theme: system, dark or light");
       p.theme = r.theme;
