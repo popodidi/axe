@@ -515,6 +515,54 @@ fn two_chats_and_telegram_are_three_contexts_of_one_brain() {
     assert_eq!(a.status, "working");
 }
 
+/// A post's client version follows its client on the bot's wake line; a
+/// post without one (an older client) keeps the bare client.
+#[test]
+fn a_wake_line_names_the_client_version() {
+    let (_d, mut c) = rig();
+    let ch = new_chat(&mut c, "owner", &["bot:a"], None);
+    let posted = |c: &mut Connection, text: &str, version: &str| {
+        chat::post(
+            c,
+            &chat::NoopSink,
+            "owner",
+            ch.id,
+            &Post {
+                text: text.into(),
+                client: "axe_desktop_app".into(),
+                client_version: version.into(),
+                ..Post::default()
+            },
+            T0 * 1000,
+        )
+        .unwrap()
+    };
+    let with = posted(&mut c, "with", "0.13.0-edge.166.d06044f");
+    let without = posted(&mut c, "without", "");
+    assert_eq!(with.client_version, "0.13.0-edge.166.d06044f");
+    assert_eq!(without.client_version, "");
+    let r = claim(
+        &mut c,
+        "a",
+        &format!("axe_chat:{}", ch.id),
+        T0 * 1000 + 60_000,
+    )
+    .unwrap();
+    let p = bot::render_prompt(&r, false);
+    assert!(
+        p.contains(&format!(
+            "[message #{} via axe_desktop_app 0.13.0-edge.166.d06044f ",
+            with.id
+        )),
+        "{p}"
+    );
+    // Without a version the clock follows the client: `HH:MMZ]`.
+    let head = format!("[message #{} via axe_desktop_app ", without.id);
+    let rest = &p[p.find(&head).expect(&p) + head.len()..];
+    assert_eq!(rest.find(']'), Some(6), "{p}");
+    assert_eq!(rest.as_bytes()[2], b':', "{p}");
+}
+
 /// 100 owner messages in one batch render as 20 lines and one summary line
 /// pointing at `axe chat log`; owner messages come before other wakes.
 #[test]
@@ -889,10 +937,12 @@ fn axe_chat_works_through_the_cli() {
     ]);
     assert_eq!(std::fs::read_to_string(got.trim()).unwrap(), "all green\n");
     let log = srv.ok(&["chat", "log", &gid]);
-    // `axe chat send` stamps `headless_cli`; the log shows it.
-    assert!(log.contains("owner via headless_cli: @b status?"), "{log}");
+    // `axe chat send` stamps `headless_cli` and its build version; the log
+    // shows both.
+    let cli = format!("via headless_cli {}", axe::version::VERSION);
+    assert!(log.contains(&format!("owner {cli}: @b status?")), "{log}");
     assert!(
-        log.contains("bot:b via headless_cli re #") && log.contains("[files: report.txt]"),
+        log.contains(&format!("bot:b {cli} re #")) && log.contains("[files: report.txt]"),
         "{log}"
     );
     assert!(log.contains("(edited): green (edited)"), "{log}");
@@ -1148,7 +1198,10 @@ fn two_axe_chat_threads_and_a_telegram_chat_run_at_once() {
     for (chat, k) in [(one, &k1), (two, &k2)] {
         let log = srv.ok(&["chat", "log", &chat.to_string()]);
         assert!(
-            log.contains(&format!("bot:b via headless_cli: reply from {k}")),
+            log.contains(&format!(
+                "bot:b via headless_cli {}: reply from {k}",
+                axe::version::VERSION
+            )),
             "{log}"
         );
         let other = if chat == one { &k2 } else { &k1 };
@@ -2042,6 +2095,27 @@ fn bots_are_rate_limited_and_retries_are_idempotent() {
     assert_eq!((s1, s2), (201, 201));
     assert_eq!(m1["id"], m2["id"]);
     assert_eq!(m1["client"], "test_api", "{m1}");
+    assert_eq!(m1["client_version"], "", "{m1}");
+    // `client_version` is optional: stored trimmed beside its client, and
+    // refused when not printable ASCII or too long.
+    let (s, v) = send(
+        &srv,
+        "POST",
+        "/api/chats/1/messages",
+        json!({"text": "versioned", "client": "axe_desktop_app",
+            "client_version": " 0.13.0-edge.166.d06044f "}),
+    );
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(v["client_version"], "0.13.0-edge.166.d06044f", "{v}");
+    for bad in ["0.13\n0", &"9".repeat(65)] {
+        let (s, v) = send(
+            &srv,
+            "POST",
+            "/api/chats/1/messages",
+            json!({"text": "bad version", "client": "axe_desktop_app", "client_version": bad}),
+        );
+        assert_eq!(s, 400, "{v}");
+    }
     // `client` is required: missing or blank is a verbose 400; it is stored
     // trimmed and lowercased; a non-identifier is refused.
     for body in [

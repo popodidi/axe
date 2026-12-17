@@ -390,6 +390,12 @@ pub struct ChatMessage {
     /// v48.
     #[serde(default)]
     pub client: String,
+    /// The build version of that client ([`Post::client_version`]); empty
+    /// when it sent none (Telegram, older clients, rows from before v57).
+    /// Optional on the wire: servers before v57 send none.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
+    pub client_version: String,
     /// The thread off this message, if any (reads of its chat only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -473,6 +479,11 @@ pub struct Post {
     /// `via <client>` so a bot can tell which channel reaches the sender.
     #[serde(default)]
     pub client: String,
+    /// Optional: the sending client's build version (`0.13.0`,
+    /// `0.13.0-edge.166.d06044f`, ...; [`client_version_of`]), shown after
+    /// the client (`via axe_desktop_app 0.13.0`). Empty: none shown.
+    #[serde(default)]
+    pub client_version: String,
 }
 
 /// The error of a post without a [`Post::client`].
@@ -481,6 +492,23 @@ pub const MISSING_CLIENT: &str = "missing required field \"client\": identify th
 
 /// Longest client identifier.
 pub const CLIENT_CAP: usize = 64;
+
+/// Longest client version.
+pub const CLIENT_VERSION_CAP: usize = 64;
+
+/// `version` trimmed: empty (none given) or printable ASCII of at most
+/// [`CLIENT_VERSION_CAP`] bytes, as `axe --version` prints it
+/// (`0.13.0 (4fadc8bc1234)`) or a Desktop build (`0.13.0-edge.166.d06044f`).
+pub fn client_version_of(version: &str) -> Result<String> {
+    let v = version.trim();
+    if v.len() > CLIENT_VERSION_CAP || !v.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+        bail!(
+            "client_version {version:?}: use printable ASCII of at most \
+             {CLIENT_VERSION_CAP} bytes, e.g. \"0.13.0\""
+        );
+    }
+    Ok(v.to_string())
+}
 
 /// `client` trimmed and lowercased: a non-empty identifier of ASCII letters,
 /// digits, `_` and `-`. Open by design: any new client works without a
@@ -581,6 +609,20 @@ fn has_column(tx: &Transaction, table: &str, col: &str) -> Result<bool> {
         params![table, col],
         |r| r.get(0),
     )?)
+}
+
+/// v57: the client's build version beside its client, on chat messages
+/// ([`Post::client_version`]) and operator wakes
+/// (`bot::WakeRequest::client_version`). Additive and idempotent.
+pub(crate) fn migrate_client_version(tx: &Transaction) -> Result<()> {
+    for table in ["chat_messages", "bot_wakes"] {
+        if !has_column(tx, table, "client_version")? {
+            tx.execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN client_version TEXT NOT NULL DEFAULT ''"
+            ))?;
+        }
+    }
+    Ok(())
 }
 
 /// v41: the chat tables and `bot_wakes.chat_message_ref`. Additive: a v41
@@ -1209,7 +1251,7 @@ pub fn remove_member(
 }
 
 const MSG_COLS: &str = "m.id, m.chat_id, m.sender, m.kind, m.text, m.refs, m.attachments,
-  m.reply_to, m.edit_of, m.cause, m.hops, m.flags, m.at, m.client";
+  m.reply_to, m.edit_of, m.cause, m.hops, m.flags, m.at, m.client, m.client_version";
 
 fn message_row(r: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
     let parse = |s: String, empty: Value| serde_json::from_str(&s).unwrap_or(empty);
@@ -1228,6 +1270,7 @@ fn message_row(r: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
         flags: parse(r.get(11)?, json!({})),
         at: r.get(12)?,
         client: r.get(13)?,
+        client_version: r.get(14)?,
         thread: None,
     })
 }
@@ -1384,6 +1427,7 @@ pub fn press(
     msg: i64,
     data: &str,
     client: &str,
+    client_version: &str,
     idempotency_key: Option<String>,
     now_ms: i64,
     chain: Chain,
@@ -1418,6 +1462,7 @@ pub fn press(
         reply_to: Some(msg),
         idempotency_key,
         client: client.to_string(),
+        client_version: client_version.to_string(),
         ..Post::default()
     };
     let extra = json!({"press": {"message": msg, "data": data, "label": label}});
@@ -1584,6 +1629,7 @@ fn post_kind(
         bail!("chat {chat} is archived: unarchive it to post");
     }
     let client = client_of(&p.client)?;
+    let client_version = client_version_of(&p.client_version)?;
     if let Some(k) = &p.idempotency_key {
         if k.is_empty() || k.len() > IDEMPOTENCY_KEY_CAP {
             bail!("idempotency_key: 1 to {IDEMPOTENCY_KEY_CAP} bytes");
@@ -1697,8 +1743,8 @@ fn post_kind(
     }
     tx.execute(
         "INSERT INTO chat_messages (chat_id, sender, kind, text, refs, attachments, reply_to,
-           cause, hops, flags, at, client)
-         VALUES (?1,?2,?12,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+           cause, hops, flags, at, client, client_version)
+         VALUES (?1,?2,?12,?3,?4,?5,?6,?7,?8,?9,?10,?11,?13)",
         params![
             chat,
             who,
@@ -1711,7 +1757,8 @@ fn post_kind(
             flags.to_string(),
             ts_ms(now_ms),
             client,
-            kind
+            kind,
+            client_version
         ],
     )?;
     let id = tx.last_insert_rowid();

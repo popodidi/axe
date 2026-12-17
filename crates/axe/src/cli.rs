@@ -1224,7 +1224,8 @@ fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
                 .send(
                     "POST",
                     &format!("/api/bots/{bot}/wakes"),
-                    json!({"now": true, "note": text, "client": "headless_cli"}),
+                    json!({"now": true, "note": text, "client": HEADLESS_CLI,
+                        "client_version": axe_core::version::VERSION}),
                 )
                 .with_context(|| format!("ask bot {bot} (`axe bot list` shows the bots)"))?;
             if *json {
@@ -10524,7 +10525,8 @@ fn chat_line(c: &Value) -> String {
 }
 
 /// The `client` `axe chat send` stamps on every message: a shell, which
-/// cannot receive a reply itself.
+/// cannot receive a reply itself. Its `client_version` is this build's
+/// (`axe --version`).
 const HEADLESS_CLI: &str = "headless_cli";
 
 fn chat_message_line(m: &Value) -> String {
@@ -10537,6 +10539,10 @@ fn chat_message_line(m: &Value) -> String {
     // The client that sent it; empty only on rows from before schema v48.
     if let Some(c) = m["client"].as_str().filter(|c| !c.is_empty()) {
         line.push_str(&format!(" via {c}"));
+        // Its build version, when it sent one (schema v57).
+        if let Some(v) = m["client_version"].as_str().filter(|v| !v.is_empty()) {
+            line.push_str(&format!(" {v}"));
+        }
     }
     if let Some(r) = m["reply_to"].as_i64() {
         line.push_str(&format!(" re #{r}"));
@@ -10662,7 +10668,8 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                 &format!("{}/messages", base(chat)),
                 json!({"text": text, "reply_to": reply_to, "refs": refs,
                     "attachments": attachments, "buttons": buttons, "idempotency_key": key,
-                    "client": HEADLESS_CLI}),
+                    "client": HEADLESS_CLI,
+                    "client_version": axe_core::version::VERSION}),
             )?;
             if *json {
                 return print_json(&v);

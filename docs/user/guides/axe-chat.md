@@ -87,10 +87,15 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 Every message names the client interface that sent it, an open lowercase
 identifier: `axe chat send` stamps `headless_cli`; other API callers must
 send their own `client` (`telegram`, `axe_desktop_app`, ...), or the post
-answers 400. `axe chat log` and a bot's wake lines show it as `via <client>`
-(`[message #812 via headless_cli 15:40Z] ...`; Telegram messages read
-`via telegram`), and one protocol line tells the bot to use it to pick the
-channel that reaches the sender. Nothing routes on it: the bot decides.
+answers 400. A client may also send its build version as `client_version`
+(optional, printable ASCII, at most 64 bytes): `axe chat send` sends its
+`axe --version`, Axe Desktop its app version, the portal the server's.
+`axe chat log` and a bot's wake lines show them as `via <client> [<version>]`
+(`[message #812 via axe_desktop_app 0.13.0-edge.166.d06044f 15:40Z] ...`;
+a client that sends no version, such as an older one, reads
+`via headless_cli`; Telegram messages read `via telegram`), and one protocol
+line tells the bot to use it to pick the channel that reaches the sender.
+Nothing routes on it: the bot decides.
 
 ## How bots wake
 
@@ -183,7 +188,8 @@ newest first), of at most `limit` chats (default
 `POST /api/chats/pair` (`with`: a bot) for the caller's chat with that
 bot, created on first use, `POST /api/chats/<id>/messages/<msg>/thread`
 ([Threads](#threads)) and `POST /api/chats/<id>/messages/<msg>/press`
-(`data`, `client`, `idempotency_key`): a press of one of the message's
+(`data`, `client`, `idempotency_key`, and `client_version` on servers
+naming the `client_version` capability): a press of one of the message's
 buttons, stored as a `button` message replying to it (text: the button's
 data, `flags.press`: `message`, `data`, `label`) that wakes the chat's bots
 like a Telegram button press; members only, 400 for a button the message

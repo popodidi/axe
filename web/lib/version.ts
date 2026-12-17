@@ -25,3 +25,23 @@ export function buildLine(
     href: full?.startsWith(short) ? COMMIT_BASE + full : null,
   };
 }
+
+const portalVersions = new Map<string, Promise<string | null>>();
+
+/**
+ * This portal's build version, sent as `client_version` beside its client
+ * (`axe_control_plane`): the server's `GET /api/version` string, since the
+ * server serves this bundle (and the dashboard reloads when its commit
+ * changes). Read once per server; `null` when the server does not say.
+ */
+export function portalVersion(base: string): Promise<string | null> {
+  let v = portalVersions.get(base);
+  if (!v) {
+    v = fetch(`${base}/api/version`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => (typeof b?.version === "string" && b.version ? b.version : null))
+      .catch(() => null);
+    portalVersions.set(base, v);
+  }
+  return v;
+}

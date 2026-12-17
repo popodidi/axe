@@ -107,6 +107,10 @@ struct PressBody {
     data: String,
     #[serde(default)]
     client: String,
+    /// Sent only to servers naming the `client_version` capability: older
+    /// ones refuse unknown fields here.
+    #[serde(default)]
+    client_version: String,
     #[serde(default)]
     idempotency_key: Option<String>,
 }
@@ -264,6 +268,7 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 id(m)?,
                 &b.data,
                 &b.client,
+                &b.client_version,
                 b.idempotency_key,
                 crate::remote::epoch_ms(),
                 chain(&req.auth(st).cred),
