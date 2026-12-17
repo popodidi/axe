@@ -57,6 +57,9 @@ pub struct Store {
     /// This process's id on the control socket: the server refuses a
     /// second process for the node while this one answers.
     pub instance: String,
+    /// Its speech-to-text models (`stt.rs`): reported on register and with
+    /// admission, installed on the server's relayed jobs.
+    pub stt: crate::stt::Stt,
 }
 
 /// A server-side drain ([`Store::server_drain`]).
@@ -270,6 +273,7 @@ impl Store {
             draining: Arc::new(AtomicBool::new(false)),
             server_drain: Arc::default(),
             instance: uuid::Uuid::new_v4().to_string(),
+            stt: crate::stt::Stt::new(crate::transcribe::default_dir()),
         })
     }
     pub fn request<T: serde::de::DeserializeOwned>(&self, op: &str, body: Value) -> Result<T> {
@@ -360,6 +364,7 @@ impl Store {
         let server_drain = Arc::clone(&self.server_drain);
         let instance = self.instance.clone();
         let node_jobs = Arc::clone(&self.runtime_jobs);
+        let stt = self.stt.clone();
         let auto_upgrade = cfg.node.auto_upgrade.as_str();
         // Tunnels: the node's own target policy, and how it dials back.
         let tunnel_policy = Arc::new(crate::tunnel::Policy::new(&cfg.tunnels.allow, &base));
@@ -424,9 +429,15 @@ impl Store {
                             // (held in memory, not on its row).
                             "host": axe_core::node_identity::host_name(),
                             "instance": instance,
+                            // Its speech-to-text models (`stt.rs`).
+                            "stt": stt.report(),
                         }),
                     )?;
                     set_drain(&server_drain, ServerDrain::of(&registered));
+                    // A server before per-node models says nothing.
+                    if let Some(m) = registered.get("stt_model") {
+                        stt.set_configured(m.as_str().map(String::from));
+                    }
                     let generation = field(&registered, "generation")?.to_owned();
                     *server.lock().unwrap() = crate::bot::ServerInfo::from_register(&registered);
                     {
@@ -585,6 +596,10 @@ impl Store {
                             // This process's own log (`GET /api/nodes/<name>/logs`).
                             let n = q["lines"].as_u64().unwrap_or(200) as usize;
                             json!({"lines": axe_core::log::recent(n.clamp(1, axe_core::log::RECENT_LINES))})
+                        } else if matches!(kind, "stt_install" | "stt_cancel" | "stt_rm") {
+                            // `/api/nodes/<name>/stt*`: a download starts on
+                            // its own thread; the answer is at once.
+                            stt.job(&q)
                         } else if q["kind"] == "tunnel_open" {
                             crate::tunnel::open(&tunnel_policy, &tunnel_server, &q)
                         } else if q["kind"] == "service_log" {

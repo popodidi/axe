@@ -286,7 +286,7 @@ no runtime, tasks and bot wakes wait ([Runtimes](../concepts/runtimes.md)).
 | Agent logs and node journal | `~/.local/state/axe/logs` | `log_dir` |
 | Process logs with `[log] output = "file"` | `~/.local/state/axe/log` | `[log] dir` |
 | Harness CLIs the node installs ([Runtimes](../concepts/runtimes.md), Installed) | `~/.local/state/axe/clis` | `cli_dir`; `$AXE_CLI_DIR` wins |
-| Speech engine and model (node, `axe transcribe`, Axe Desktop voice input) | `~/.cache/axe/stt`, fetched on first use | none: voice transcription is always on |
+| Speech engines and models (node, `axe transcribe`, Axe Desktop voice input) | `~/.cache/axe/stt`, each downloaded only when picked ([Speech-to-text models](api.md#speech-to-text-models)) | none: voice transcription is always on; a node's model is set on the server (`PATCH /api/nodes/<id>/stt`) |
 
 Where data goes: the database holds business data (tasks, events, chat,
 bot runs, usage, docs, blobs) and live state, plus two bounded operational

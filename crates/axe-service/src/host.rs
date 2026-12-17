@@ -27,6 +27,19 @@ pub trait Host {
     /// Whether agent `agent` (a task's or routine's `agent`) is one the
     /// config names (400 otherwise); `None` is the default.
     fn check_agent(&self, agent: Option<&str>) -> Result<(), ServiceError>;
+    /// Node `node`'s speech-to-text view (`GET /api/nodes/<id>`'s `stt`);
+    /// 404 for an unknown node.
+    fn node_stt(&self, node: &str) -> Result<Value, ServiceError>;
+    /// Whether node `node` supports speech model `model`: what it
+    /// reported, else the catalog for its OS and CPU (400 otherwise).
+    fn node_stt_supports(&self, node: &str, model: &str) -> Result<(), ServiceError>;
+    /// Whether node `node` holds its control link now.
+    fn node_connected(&self, node: &str) -> bool;
+    /// Relays job `job` to connected node `node` and returns its answer
+    /// (503 not connected, 409 the node refused, 501 too old to know it).
+    fn node_relay(&self, node: &str, job: Value) -> Result<Value, ServiceError>;
+    /// A committed change: wakes the clients watching for one.
+    fn changed(&self);
 }
 
 /// The service layer over one host.

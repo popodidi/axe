@@ -6,6 +6,10 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ## Unreleased
 
+### Highlights
+
+- **Each node picks its speech-to-text model.** Voice messages are transcribed with the model set for their bot's node: SenseVoice-Small (the default), Whisper Small or Whisper Large-v3-Turbo on any node, Apple's on-device speech on macOS 26+. A node reports the models it supports and their install status; `PATCH /api/nodes/<id>/stt` sets one (`null` for the default), which then downloads on the node with progress (`GET /api/nodes`), and `/stt/install`, `/stt/cancel` and `DELETE /stt/<model>` manage downloads. Nothing downloads until picked. Cancelling a download stops it and leaves no partial files, and each engine and model has its own lock, so two downloads of one model never race. Schema v56 (additive). See [Speech-to-text models](https://github.com/popodidi/axe/blob/main/docs/user/reference/api.md#speech-to-text-models).
+
 ### Fixes
 
 - **Picking a chat or thread in axe Desktop no longer scrolls through it.** A ⌘K pick of a thread in another chat, or of another thread in the open chat, could glide the lane through its whole history to the end, because the list kept the last chat's position and took your own newer messages there as just sent. Now each chat and thread opens at its latest message at once, and the chat beside an open thread stays where it was. (task 3790)

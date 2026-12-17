@@ -23,8 +23,10 @@ code gains no branches for them.
   (`subscription.rs`), the Telegram gateway (`telegram.rs`, `board.rs`) and
   [axe_chat](../guides/axe-chat.md).
   A voice message reaches the bot as a local transcript marked
-  `[voice message, auto-transcribed, may contain errors]`: the node runs
-  SenseVoice-Small (sherpa-onnx) in a child process before the run, or, while
+  `[voice message, auto-transcribed, may contain errors]`: the node runs its
+  speech model (SenseVoice-Small unless one is set for it:
+  [Speech-to-text models](../reference/api.md#speech-to-text-models)) in a
+  child process before the run, or, while
   a run is live, as soon as the message arrives so the run's hooks can take
   it mid-run like text (hooks skip it until then), with no API or key, and
   keeps the audio as the message's attachment

@@ -894,6 +894,30 @@ impl axe_service::Host for State {
     fn check_agent(&self, agent: Option<&str>) -> Result<(), axe_service::ServiceError> {
         State::check_agent(self, |c| c.validate_agent(agent)).map_err(service_error)
     }
+
+    fn node_stt(&self, node: &str) -> Result<serde_json::Value, axe_service::ServiceError> {
+        nodes_api::node_stt(self, node).map_err(service_error)
+    }
+
+    fn node_stt_supports(&self, node: &str, model: &str) -> Result<(), axe_service::ServiceError> {
+        nodes_api::node_stt_supports(self, node, model).map_err(service_error)
+    }
+
+    fn node_connected(&self, node: &str) -> bool {
+        node_link::is_connected(self, node)
+    }
+
+    fn node_relay(
+        &self,
+        node: &str,
+        job: serde_json::Value,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        nodes_api::stt_relay(self, node, job).map_err(service_error)
+    }
+
+    fn changed(&self) {
+        self.changes.bump(&Topics::all());
+    }
 }
 
 /// A server error as the service layer carries it: its status as
@@ -1531,6 +1555,12 @@ fn portal_write(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
     if let ("PATCH", ["api", "bots", _]) = (req.method.as_str(), p.as_slice()) {
         return runtime_only_edit(&req.body) || move_only_edit(&req.body);
+    }
+    // The Nodes view's one per-node setting, the speech-to-text model (store
+    // doc harvis/docs/decisions/axe-stt-model-choice.md §2.3, owner msgs
+    // #359, #369): pick it, and download, cancel or remove a model.
+    if axe_service::route(&req.method, &p).is_some_and(|(op, _)| op.id.starts_with("stt.")) {
+        return true;
     }
     matches!(
         (req.method.as_str(), p.as_slice()),
@@ -4347,9 +4377,15 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     axe_core::warn!("axe server: node sample: {e:#}");
                 }
             }
-            // The node's drain rides on the reply (`node_bind::drain_of`).
-            let drain = node_bind::drain_of(&st.conn(), remote::field(&b, "id")?)?;
-            ok(200, &json!({"ok":true, "drain": drain}))
+            // The node's drain rides on the reply (`node_bind::drain_of`),
+            // and its speech model (`nodes.stt_model`; null: the default).
+            let id = remote::field(&b, "id")?;
+            let drain = node_bind::drain_of(&st.conn(), id)?;
+            let stt_model = node_bind::stt_model(&st.conn(), id)?;
+            ok(
+                200,
+                &json!({"ok":true, "drain": drain, "stt_model": stt_model}),
+            )
         }
         ("POST", ["api", "dispatcher", "adopt-logs"]) => {
             let b: serde_json::Value = req.json()?;
@@ -4453,8 +4489,12 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     // Its host name (an older node sends none).
                     "host": b["host"].as_str().filter(|h| !h.is_empty()),
                     "registered_at": db::now(),
+                    // Its speech-to-text models (an older node sends none).
+                    "stt": b["stt"],
                 }),
             );
+            // The speech model the server set for it (`nodes.stt_model`).
+            v["stt_model"] = json!(node_bind::stt_model(&st.conn(), &id)?);
             // On the build it was upgrading to: that upgrade is over.
             let mut up = st.upgrade.lock().unwrap_or_else(|e| e.into_inner());
             if up.get(&id).is_some_and(|u| {
@@ -7371,6 +7411,11 @@ mod tests {
             ("POST", "/api/nodes/gpu-1/rotate-key"),
             ("POST", "/api/nodes/gpu-1/reconcile"),
             ("DELETE", "/api/nodes/gpu-1"),
+            // The per-node speech-to-text model (task 3780).
+            ("PATCH", "/api/nodes/gpu-1/stt"),
+            ("POST", "/api/nodes/gpu-1/stt/install"),
+            ("POST", "/api/nodes/gpu-1/stt/cancel"),
+            ("DELETE", "/api/nodes/gpu-1/stt/whisper-small"),
         ] {
             assert!(portal_write(&req(m, p)), "{m} {p}");
         }
@@ -7383,6 +7428,11 @@ mod tests {
             ("POST", "/api/nodes/join"),
             ("DELETE", "/api/nodes"),
             ("DELETE", "/api/runtimes"),
+            // No other node setting.
+            ("PATCH", "/api/nodes/gpu-1"),
+            ("PATCH", "/api/nodes/gpu-1/labels"),
+            ("POST", "/api/nodes/gpu-1/stt"),
+            ("DELETE", "/api/nodes/gpu-1/stt"),
             ("POST", "/api/forms"),
             ("POST", "/api/tasks"),
             ("POST", "/api/dispatcher/runtime-alert"),

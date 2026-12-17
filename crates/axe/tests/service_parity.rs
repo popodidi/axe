@@ -37,6 +37,19 @@ impl Host for Db {
     fn check_agent(&self, _: Option<&str>) -> Result<(), ServiceError> {
         Ok(())
     }
+    fn node_stt(&self, _: &str) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn node_stt_supports(&self, _: &str, _: &str) -> Result<(), ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn node_connected(&self, _: &str) -> bool {
+        false
+    }
+    fn node_relay(&self, _: &str, _: Value) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn changed(&self) {}
 }
 
 /// The caller the server builds for `principal`'s API key

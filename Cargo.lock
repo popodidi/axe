@@ -165,11 +165,13 @@ version = "0.13.0"
 dependencies = [
  "anyhow",
  "axe-core",
+ "bzip2",
  "dirs",
  "fs2",
  "libc",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "time",
  "tungstenite",

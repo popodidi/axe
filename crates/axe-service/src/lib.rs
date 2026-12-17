@@ -12,8 +12,8 @@
 //! before the operation's handler touches axe-core. The CLI builds its
 //! requests from the same [`Op`]s.
 //!
-//! Nouns move here one at a time (`rule`, `repo`, `task`, `goal`, `routine`
-//! so far); the server's own route table
+//! Nouns move here one at a time (`rule`, `repo`, `stt`, `task`, `goal`,
+//! `routine` so far); the server's own route table
 //! (`crates/axe-server/src/server.rs`, `access.rs`) still serves the rest.
 //! `crates/axe/tests/service_ops.rs` keeps the registry, the server, the CLI
 //! and `docs/user/reference/api.md` in step.
@@ -25,6 +25,7 @@ mod op;
 mod repo_ops;
 mod routine_ops;
 mod rule_ops;
+mod stt_ops;
 mod task_ops;
 
 pub use caller::{Caller, Class, Work};
@@ -43,6 +44,10 @@ pub static OPS: &[&Op] = &[
     &repo_ops::SHOW,
     &repo_ops::SET,
     &repo_ops::RM,
+    &stt_ops::USE,
+    &stt_ops::INSTALL,
+    &stt_ops::CANCEL,
+    &stt_ops::RM,
     &task_ops::LIST,
     &task_ops::SHOW,
     &task_ops::LOG,
@@ -93,6 +98,9 @@ pub mod ops {
     }
     pub mod repo {
         pub use crate::repo_ops::{LIST, RM, SET, SHOW};
+    }
+    pub mod stt {
+        pub use crate::stt_ops::{CANCEL, INSTALL, RM, USE};
     }
     pub mod task {
         pub use crate::task_ops::{
