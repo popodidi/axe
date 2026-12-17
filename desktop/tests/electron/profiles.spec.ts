@@ -139,12 +139,25 @@ test("first run over HTTPS, one active profile, switch and restart, no key leaks
   await expect.poll(() => proxy.upgrades.size).toBe(1);
   await expect(page.locator("article").filter({ hasText: "hello over https" })).toHaveCount(1);
 
-  // A restart comes back on the saved active profile, no first run.
+  // Toggle theme from the title bar and verify it persists across restart.
+  const themeBtn = page.getByTestId("chrome-theme");
+  const initialLabel = await themeBtn.getAttribute("aria-label");
+  const wantLight = initialLabel === "Switch to light theme";
+  await themeBtn.click();
+  if (wantLight) await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  else await expect(page.locator("html")).not.toHaveAttribute("data-theme", /./);
+  await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+
+  // A restart comes back on the saved active profile and saved theme, no first run.
   await app.close();
   await expect.poll(() => proxy.upgrades.size).toBe(0);
   ({ app, page } = await launch());
   await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "Welcome to Axe Desktop" })).toHaveCount(0);
+  if (wantLight) await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  else await expect(page.locator("html")).not.toHaveAttribute("data-theme", /./);
+  const savedSettings = JSON.parse(readFileSync(join(userData, "settings.json"), "utf8")) as { theme: string };
+  expect(savedSettings.theme).toBe(wantLight ? "light" : "dark");
   await expect.poll(() => proxy.upgrades.size).toBe(1);
   await noLeak(page);
   const saved = JSON.parse(readFileSync(join(userData, "profiles.json"), "utf8")) as { profiles: { name: string }[]; active: string };

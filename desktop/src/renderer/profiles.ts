@@ -4,7 +4,7 @@
  * data and the HUD's route, so nothing of one profile shows under another.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyStore, ProfilesState, Theme } from "../shared/profiles";
 import { useAxe } from "./api";
 import { useHudStore } from "./hud-store";
@@ -37,21 +37,33 @@ export function useProfileReset(activeId: string | null | undefined) {
   }, [activeId, qc, hud]);
 }
 
-export function useTheme(theme: Theme | undefined) {
+const LIGHT_MEDIA = "(prefers-color-scheme: light)";
+
+function subscribeSystemLight(onChange: () => void) {
+  if (typeof matchMedia !== "function") return () => {};
+  const media = matchMedia(LIGHT_MEDIA);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function getSystemLight() {
+  return typeof matchMedia === "function" && matchMedia(LIGHT_MEDIA).matches;
+}
+
+export function resolveTheme(theme: Theme | undefined, systemLight: boolean): "light" | "dark" {
+  return theme === "light" || (theme === "system" && systemLight) ? "light" : "dark";
+}
+
+export function useTheme(theme: Theme | undefined): "light" | "dark" {
+  const systemLight = useSyncExternalStore(subscribeSystemLight, getSystemLight, () => false);
+  const resolved = resolveTheme(theme, systemLight);
   useEffect(() => {
     if (!theme) return;
     const root = document.documentElement;
-    const media = matchMedia("(prefers-color-scheme: light)");
-    const apply = () => {
-      const light = theme === "light" || (theme === "system" && media.matches);
-      if (light) root.dataset.theme = "light";
-      else delete root.dataset.theme;
-    };
-    apply();
-    if (theme !== "system") return;
-    media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
-  }, [theme]);
+    if (resolved === "light") root.dataset.theme = "light";
+    else delete root.dataset.theme;
+  }, [theme, resolved]);
+  return resolved;
 }
 
 /** Where keys are kept, in the words the setup shows under a key field. */

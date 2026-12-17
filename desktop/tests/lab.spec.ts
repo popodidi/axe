@@ -367,7 +367,8 @@ const SCREENS: [string, (page: Page) => Promise<void>][] = [
   [
     "Settings",
     async (page) => {
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("button", { name: /^Profile: / }).click();
+      await page.getByRole("menuitem", { name: "Settings" }).click();
       await page.getByRole("dialog", { name: "Settings" }).waitFor();
       await settled(page);
     },

@@ -1,9 +1,9 @@
 /**
  * The chrome strip (title-bar.module.css): the window frame's top band,
  * level with the macOS traffic lights, that drags the window. It holds the
- * app's controls: ⌘K search at the start; the profile, the Portal, Settings
- * and the companion's dock toggle at the end; one-line banners in the
- * middle (activation-banner.module.css). On every screen, First-Run
+ * app's controls: ⌘K search at the start; the profile, the Portal, the
+ * theme toggle and the companion's dock toggle at the end; one-line banners
+ * in the middle (activation-banner.module.css). On every screen, First-Run
  * (no controls) and the main window alike.
  */
 import styles from "./title-bar.module.css";
@@ -67,10 +67,15 @@ export const PortalGlyph = () => (
     <path d="M6.5 3.5h-3v9h9v-3M9 2.5h4.5V7M13.5 2.5 7.5 8.5" />
   </Svg>
 );
-export const GearGlyph = () => (
+export const SunGlyph = () => (
   <Svg>
     <circle cx="8" cy="8" r="2.25" />
     <path d="M8 1.75v1.5M8 12.75v1.5M14.25 8h-1.5M3.25 8h-1.5M12.4 3.6l-1.06 1.06M4.66 11.34 3.6 12.4M12.4 12.4l-1.06-1.06M4.66 4.66 3.6 3.6" />
+  </Svg>
+);
+export const MoonGlyph = () => (
+  <Svg>
+    <path d="M12.75 9.85A5.25 5.25 0 0 1 6.15 3.25a5.25 5.25 0 1 0 6.6 6.6Z" />
   </Svg>
 );
 /** Docked on `side`: a window with a pane on that side. */
