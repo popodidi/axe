@@ -336,12 +336,24 @@ These routes take `node.manage`, are audited (`iam_events`: `node_stt`,
 one per-node setting (its Nodes view; a same-origin portal session may call
 them):
 
-| HTTP | What it does |
-|---|---|
-| `PATCH /api/nodes/<id>/stt` (`{"model": "whisper-small"}`, or `null` for the default) | Sets the node's model: 400 unless the node supports it (what it reported, else the catalog for the OS and CPU it last registered with). Saved while the node is away. A connected node starts downloading a model it has not installed (`install` in the reply); one that was away does on its next report. A cancelled or failed download is not retried until the setting changes or an install is asked for |
-| `POST /api/nodes/<id>/stt/install` (`{"model": ...}`) | Downloads a model without switching to it (503 when the node is not connected, 501 from a node too old to) |
-| `POST /api/nodes/<id>/stt/cancel` (`{"model": ...}`) | Stops a download; its partial files are removed |
-| `DELETE /api/nodes/<id>/stt/<model>` (`?force=1`) | Removes a cached model, and its engine when no other installed model uses it; refused for the active model without `force`, and while it downloads |
+| CLI | HTTP | What it does |
+|---|---|---|
+| `axe stt list --node ID` (`--json`; no `--node`: every node) | `GET /api/nodes`, `/api/nodes/<id>` | Each node's models: `*` marks the active one, with size, accelerator and status (download progress, an error) |
+| `axe stt use whisper-small --node ID`, `axe stt use --default --node ID` | `PATCH /api/nodes/<id>/stt` (`{"model": "whisper-small"}`, or `null` for the default) | Sets the node's model: 400 unless the node supports it (what it reported, else the catalog for the OS and CPU it last registered with). Saved while the node is away. A connected node starts downloading a model it has not installed (`install` in the reply); one that was away does on its next report. A cancelled or failed download is not retried until the setting changes or an install is asked for |
+| `axe stt install whisper-small --node ID` | `POST /api/nodes/<id>/stt/install` (`{"model": ...}`) | Downloads a model without switching to it (503 when the node is not connected, 501 from a node too old to) |
+| `axe stt cancel whisper-small --node ID` | `POST /api/nodes/<id>/stt/cancel` (`{"model": ...}`) | Stops a download; its partial files are removed |
+| `axe stt rm whisper-small --node ID` (`--force`) | `DELETE /api/nodes/<id>/stt/<model>` (`?force=1`) | Removes a cached model, and its engine when no other installed model uses it; refused for the active model without `force`, and while it downloads |
+
+`--node` defaults to the only enrolled node. `use` and `install` follow the
+node's download until it ends (`--no-wait` returns at once, `--json` prints
+progress as JSON lines); Ctrl-C stops watching, not the download.
+
+This machine's own models, for `axe transcribe --model ID` (Axe Desktop's
+voice input runs it), need no server: `axe stt list --local`, `axe stt
+install ID --local` (`--json`: one progress line a second; Ctrl-C or
+SIGTERM stops it and leaves no partial files) and `axe stt rm ID --local`.
+They share `~/.cache/axe/stt` with a node on the same machine, so nothing
+is downloaded twice.
 
 A bot never moves by itself: it waits on a drained or offline node. The
 owner moves it with `axe bot set NAME --node ID --why …` (to an active node

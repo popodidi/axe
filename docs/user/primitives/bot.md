@@ -247,9 +247,11 @@ message's attachment. On Telegram the server replies "Transcribing…" at once
 and edits that reply into the transcript. The bot's node transcribes it with
 that node's speech model (`sensevoice-small` unless one is set:
 [Speech-to-text models](../reference/api.md#speech-to-text-models)).
-`axe transcribe voice.ogg` runs the
-same engine on a file on your machine (`--language zh|en|ja|ko|yue`, default
-auto; `--json` for the language and length too); Axe Desktop's voice input
+`axe transcribe voice.ogg` runs an
+installed model on a file on your machine (`--model ID`, default
+`sensevoice-small`; `axe stt install ID --local` installs one;
+`--language zh|en|ja|ko|yue`, default auto; `--json` for the language and
+length too); Axe Desktop's voice input
 uses it to put dictated text in the composer before you send it.
 
 ## Example
