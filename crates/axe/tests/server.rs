@@ -1013,6 +1013,7 @@ fn session_lookup_returns_task_agent_and_latest_run() {
             "agent",
             "claim",
             "current_activity",
+            "end_reason",
             "ended_at",
             "exit_code",
             "id",
