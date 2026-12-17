@@ -4118,6 +4118,84 @@ fn press(update: i64, tg: i64, data: &str) -> Value {
         "message": {"message_id": tg, "date": 0, "chat": {"id": OWNER, "type": "private"}}}})
 }
 
+/// A task the bot owns (`--owned-wake escalated`) and watches in a Telegram
+/// context: its escalation wakes that context only, card nudge included, at
+/// one due time (one run takes both). An unwatched one still wakes
+/// `background`.
+#[test]
+fn a_watched_escalation_wakes_only_the_watch_context() {
+    let rig = Rig::new();
+    rig.srv().ok(&[
+        "bot",
+        "subscribe",
+        "cos",
+        "--all",
+        "--owned-wake",
+        "done,escalated",
+        "--why",
+        "test",
+    ]);
+    make_board(&rig);
+    for title in ["Watched", "Unwatched"] {
+        rig.srv().ok(&[
+            "task",
+            "add",
+            "--owner",
+            "bot:cos",
+            "--project",
+            "p",
+            "--title",
+            title,
+        ]);
+    }
+    let chat = OWNER.to_string();
+    rig.srv().ok(&[
+        "bot", "watch", "1", "--bot", "cos", "--tg", &chat, "--why", "test",
+    ]);
+    escalate(&rig, "1");
+    escalate(&rig, "2");
+    // (context, due) of each wake naming task `id`.
+    let wakes_of = |id: &str| -> Vec<(String, String)> {
+        let rows: Vec<(String, String, String)> = rig
+            .db()
+            .prepare(
+                "SELECT c.context_key, w.due_at, w.body FROM bot_wakes w
+                   JOIN bot_contexts c ON c.id=w.context_id WHERE w.kind='wake' ORDER BY w.id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows.into_iter()
+            .filter(|(.., body)| body.contains(&format!("#{id} ")))
+            .map(|(c, due, _)| (c, due))
+            .collect()
+    };
+    wait_for("card wakes", 20, || {
+        let db = rig.db();
+        let n: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM bot_wakes WHERE key LIKE 'wake:card-task-%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        n == 2
+    });
+    let watched = wakes_of("1");
+    assert_eq!(watched.len(), 2, "batch and card nudge: {watched:?}");
+    let ctx = format!("telegram:{OWNER}");
+    assert!(watched.iter().all(|w| *w == watched[0]), "{watched:?}");
+    assert_eq!(watched[0].0, ctx, "{watched:?}");
+    let unwatched = wakes_of("2");
+    assert!(!unwatched.is_empty(), "{unwatched:?}");
+    assert!(
+        unwatched.iter().all(|(c, _)| c == "background"),
+        "{unwatched:?}"
+    );
+}
+
 #[test]
 fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
     let mut rig = Rig::new();

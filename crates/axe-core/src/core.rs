@@ -567,6 +567,34 @@ pub trait Axe: Send + Sync + 'static {
         }
         Ok(r)
     }
+    /// The wake asking bot `name` to post the card of escalated task `n`
+    /// ([`board::card_wake_note`]), in `n`'s context at `n`'s due time (none:
+    /// `background`, now). Keyed by task and escalation: a repeat (a restart,
+    /// the next board pass) changes nothing.
+    fn card_wake(&self, actor: &Actor, name: &str, n: &board::CardNeed) -> Result<()> {
+        let key = format!("card-task-{}-{}", n.task, n.since);
+        let new = {
+            let mut conn = self.db();
+            let new = !bot::has_wake(&conn, name, &key)?;
+            let t = now();
+            bot::add_wake_in(
+                &mut conn,
+                actor,
+                name,
+                n.due.map_or(t, |d| d.max(t)),
+                &board::card_wake_note(n),
+                Some(&key),
+                None,
+                n.context.as_deref(),
+                t,
+            )?;
+            new
+        };
+        if new {
+            self.changed_bot(name);
+        }
+        Ok(())
+    }
     /// The owner rates ask `id` (`ask::rate`).
     fn rate(&self, actor: &Actor, id: &str, rating: &str) -> Result<ask::Ask> {
         let r = ask::rate(&mut self.db(), actor, id, rating);

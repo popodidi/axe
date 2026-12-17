@@ -4240,18 +4240,11 @@ fn retro_closed(
 
 /// Escalated tasks without a card since their escalation: the bot gets one
 /// wake (keyed by task and escalation, so a restart never repeats it) to post
-/// the card and add its Decide line ([`board::card_wake_note`]).
+/// the card and add its Decide line ([`board::card_wake_note`]), in the
+/// context of its watch on the task if it has one ([`board::CardNeed`]).
 fn task_cards(b: &TgBot, store: &dyn Axe) -> Result<()> {
-    let t = now();
     for n in store.card_needs(&b.name())? {
-        let key = format!("card-task-{}-{}", n.task, n.since);
-        store.add_wake(
-            &Actor::new("telegram"),
-            &b.name(),
-            t,
-            &board::card_wake_note(&n),
-            Some(&key),
-        )?;
+        store.card_wake(&Actor::new("telegram"), &b.name(), &n)?;
     }
     Ok(())
 }

@@ -1,0 +1,84 @@
+//! Who calls an operation, and what its change is.
+use axe_core::db::Actor;
+use axe_core::iam;
+
+/// What a write changes: shared content any bot may write, owned work that
+/// only its owner (or the human) changes, or security config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    Collaboration,
+    Work,
+    Security,
+}
+
+/// The owned item a [`Class::Work`] operation changes. Only the nouns the
+/// service layer serves; the server's `access::Work` holds the rest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Work {
+    /// A selection rule by id (`rules.owner`: a bot's, or the human's); an
+    /// id that does not parse is the handler's 400.
+    Rule(String),
+    /// A new selection rule (the body's `rule`, when it parses): a bot adds
+    /// one only for its own work (`rule::check_bot_rule`).
+    NewRule(Option<axe_core::rule::NewRule>),
+}
+
+/// Who calls, as the adapter resolved its credential.
+#[derive(Clone)]
+pub struct Caller {
+    /// Whose permissions the call is checked against; `None`: not checked
+    /// (an open server, the owner's own session or a credential an open
+    /// server only attributes).
+    pub checked: Option<iam::Ctx>,
+    /// A bot or task run credential's context: its new work is its own
+    /// ([`Caller::acts_as`]) and, when [`Caller::checked`], the owned-work
+    /// gate applies to it.
+    pub bot: Option<iam::Ctx>,
+    /// The credential, for audit records.
+    pub by: iam::By,
+    /// The actor a write records when its body names `given` (the
+    /// credential's principal for a `tokens` credential).
+    pub actor_of: fn(Option<String>) -> String,
+}
+
+impl Caller {
+    /// A caller no check applies to (tests, an open server).
+    pub fn unchecked() -> Caller {
+        Caller {
+            checked: None,
+            bot: None,
+            by: iam::By {
+                token_id: None,
+                actor: iam::OWNER.into(),
+            },
+            actor_of: |given| {
+                given
+                    .filter(|a| !a.is_empty())
+                    .unwrap_or_else(|| "human".into())
+            },
+        }
+    }
+
+    /// The writer a body's `actor` and `session` name, under this caller.
+    pub fn actor(&self, actor: Option<String>, session: Option<String>) -> Actor {
+        Actor {
+            name: (self.actor_of)(actor),
+            session: session.filter(|s| !s.is_empty()),
+        }
+    }
+
+    /// The bot a bot or task run credential acts for (`iam::acts_as`): the
+    /// owner its new work gets. `None` for any other caller.
+    pub fn acts_as(&self, conn: &axe_core::Connection) -> anyhow::Result<Option<String>> {
+        match &self.bot {
+            Some(ctx) => iam::acts_as(conn, ctx),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether the owned-work gate applies: a bot or task run credential
+    /// on a server that checks credentials.
+    pub fn owned_work_gated(&self) -> bool {
+        self.checked.is_some() && self.bot.is_some()
+    }
+}

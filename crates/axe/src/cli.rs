@@ -3390,6 +3390,7 @@ enum RuleCmd {
 }
 
 fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
+    use axe_service::ops::rule as rule_op;
     match command {
         RuleCmd::Add {
             matches,
@@ -3406,11 +3407,15 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                 uses: uses.iter().map(|u| u.parse()).collect::<Result<_>>()?,
                 priority,
             };
-            let r: crate::rule::Rule = c.send("POST", "/api/rules", json!({"rule":rule}))?;
+            let r: crate::rule::Rule = c.send(
+                rule_op::ADD.method(),
+                &rule_op::ADD.url(&[]),
+                json!({"rule":rule}),
+            )?;
             println!("rule {} added: {}", r.id, format_rule(&r));
         }
         RuleCmd::List { json } => {
-            let rules: Vec<crate::rule::Rule> = c.get("/api/rules", &[])?;
+            let rules: Vec<crate::rule::Rule> = c.get(&rule_op::LIST.url(&[]), &[])?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&rules)?);
             } else if rules.is_empty() {
@@ -3427,7 +3432,7 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                 (None, Some(b)) => ("bot", b.clone()),
                 (None, None) => unreachable!("clap requires --task or --bot"),
             };
-            let v: Value = c.get("/api/runtime-config", &[(q.0, &q.1)])?;
+            let v: Value = c.get(&rule_op::EXPLAIN.url(&[]), &[(q.0, &q.1)])?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&v)?);
             } else {
@@ -3483,13 +3488,14 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
             }
         }
         RuleCmd::Rm { id } => {
+            let id = id.to_string();
             let r: crate::rule::Rule =
-                c.send("POST", &format!("/api/rules/{id}/remove"), json!({}))?;
+                c.send(rule_op::RM.method(), &rule_op::RM.url(&[&id]), json!({}))?;
             println!("rule {} removed: {}", r.id, format_rule(&r));
         }
         RuleCmd::Log { before, json } => {
             let events: Vec<Value> = c.get(
-                "/api/rules/events",
+                &rule_op::LOG.url(&[]),
                 &[("before", &before.unwrap_or(i64::MAX).to_string())],
             )?;
             if json {
@@ -3590,6 +3596,7 @@ fn repo_sync(name: &str, dir: Option<PathBuf>) -> Result<()> {
 
 fn run_repo(c: &Client, command: RepoCmd) -> Result<()> {
     use crate::repo::{NewRepo, Repo};
+    use axe_service::ops::repo as repo_op;
     match command {
         RepoCmd::Set {
             name,
@@ -3601,11 +3608,15 @@ fn run_repo(c: &Client, command: RepoCmd) -> Result<()> {
                 url,
                 default_branch,
             };
-            let r: Repo = c.send("PUT", &format!("/api/repos/{name}"), json!(new))?;
+            let r: Repo = c.send(
+                repo_op::SET.method(),
+                &repo_op::SET.url(&[&name]),
+                json!(new),
+            )?;
             println!("repo {} -> {}", r.name, r.url);
         }
         RepoCmd::List { json } => {
-            let repos: Vec<Repo> = c.get("/api/repos", &[])?;
+            let repos: Vec<Repo> = c.get(&repo_op::LIST.url(&[]), &[])?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&repos)?);
             } else if repos.is_empty() {
@@ -3621,12 +3632,12 @@ fn run_repo(c: &Client, command: RepoCmd) -> Result<()> {
         }
         RepoCmd::Show { name } => {
             db::validate_name("repo", &name)?;
-            let r: Repo = c.get(&format!("/api/repos/{name}"), &[])?;
+            let r: Repo = c.get(&repo_op::SHOW.url(&[&name]), &[])?;
             println!("{}", serde_json::to_string_pretty(&r)?);
         }
         RepoCmd::Rm { name } => {
             db::validate_name("repo", &name)?;
-            let r: Repo = c.send("DELETE", &format!("/api/repos/{name}"), json!({}))?;
+            let r: Repo = c.send(repo_op::RM.method(), &repo_op::RM.url(&[&name]), json!({}))?;
             println!("repo {} removed (was {})", r.name, r.url);
         }
         RepoCmd::Sync { name, dir } => repo_sync(&name, dir)?,

@@ -13,12 +13,21 @@ use std::path::Path;
 /// may depend on.
 const LAYERS: &[(&str, &[&str])] = &[
     ("axe-core", &[]),
+    // The service layer: the operation registry the API and CLI are derived
+    // from, and their access checks (lib.rs in crates/axe-service).
+    ("axe-service", &["axe-core"]),
     ("axe-telegram", &["axe-core"]),
     ("axe-node", &["axe-core"]),
-    ("axe-server", &["axe-core", "axe-telegram"]),
+    ("axe-server", &["axe-core", "axe-service", "axe-telegram"]),
     (
         "axe-os",
-        &["axe-core", "axe-telegram", "axe-node", "axe-server"],
+        &[
+            "axe-core",
+            "axe-service",
+            "axe-telegram",
+            "axe-node",
+            "axe-server",
+        ],
     ),
 ];
 
@@ -129,7 +138,7 @@ fn each_crate_depends_only_on_the_layers_below_it() {
 fn only_the_server_depends_on_tokio() {
     const ASYNC: [&str; 5] = ["tokio", "hyper", "hyper-util", "axum", "tokio-tungstenite"];
     let mut errors = Vec::new();
-    for dir in ["axe-core", "axe-node", "axe-telegram"] {
+    for dir in ["axe-core", "axe-service", "axe-node", "axe-telegram"] {
         let manifest = toml_at(&workspace().join("crates").join(dir).join("Cargo.toml"));
         for table in ["dependencies", "dev-dependencies", "build-dependencies"] {
             for (dep, spec) in manifest

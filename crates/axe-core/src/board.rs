@@ -24,7 +24,10 @@
 //! An escalated task with no card since its escalation wakes one bot to post
 //! a card and add its Decide line ([`card_needs`], [`card_wake_note`]): its
 //! owner bot, else each bot following it (a subscription to one of its
-//! labels, to all, or a watch). [`convert`] turned what the server once derived into stored
+//! labels, to all, or a watch). A watch on the task that wakes on
+//! `escalated` routes it to the watch's context, at that context's pending
+//! subscription batch, so the escalation reaches the bot once
+//! ([`crate::subscription::watch_route`]). [`convert`] turned what the server once derived into stored
 //! lines, once per bot.
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -293,6 +296,11 @@ pub struct CardNeed {
     pub title: String,
     /// When it was escalated (epoch seconds).
     pub since: i64,
+    /// The context of the bot's watch on the task (none: `background`).
+    pub context: Option<String>,
+    /// When to wake (epoch seconds): the pending subscription batch of
+    /// `context`, so one run takes both; none: now.
+    pub due: Option<i64>,
 }
 
 /// Whether bot `bot` follows an escalated task: it subscribes to all, to
@@ -463,7 +471,17 @@ pub fn card_needs(conn: &Connection, name: &str) -> Result<Vec<CardNeed>> {
         {
             continue;
         }
-        out.push(CardNeed { task, title, since });
+        let (context, due) = match crate::subscription::watch_route(conn, b, task)? {
+            Some((c, due)) => (Some(c), due),
+            None => (None, None),
+        };
+        out.push(CardNeed {
+            task,
+            title,
+            since,
+            context,
+            due,
+        });
     }
     Ok(out)
 }

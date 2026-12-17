@@ -25,7 +25,8 @@ cargo install --locked --git https://github.com/popodidi/axe axe-os   # binary `
 The crate is `axe-os`; the binary and the library are `axe`. It sits on the
 workspace's lower layers (crate names, not products: the product Axe Core is
 the whole binary): `axe-core` (primitives, storage, actions),
-`axe-telegram` (the gateway), `axe-node` (the node) and `axe-server` (the
+`axe-service` (the operations the API and CLI are derived from, and their
+access checks), `axe-telegram` (the gateway), `axe-node` (the node) and `axe-server` (the
 HTTP server); `axe-os` itself is the CLI. `axe server` serves the dashboard
 built from `web/` at `/` when `web/out` exists at build time (build `web/`
 first, see [web/README.md](../../../web/README.md); without it `/` says the

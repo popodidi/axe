@@ -468,6 +468,7 @@ const CHANNEL_ONLY: &[&str] = &[
     "channel_report",
     // Cards and voice acks.
     "card_needs",
+    "card_wake",
     "claim_close",
     "parked_cards",
     "open_runtime_cards",
