@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CliStatus } from "../../shared/cli";
 import type { Activation, ProfileView } from "../../shared/profiles";
 import { trayPixels, trayPngs } from "./tray-icon";
-import { trayLook, trayMenu, type TrayActions, type TrayModel } from "./tray-menu";
+import { trayLook, trayMenu, trayUnreadCount, type TrayActions, type TrayModel } from "./tray-menu";
 
 const LOCAL: ProfileView = { id: "this-mac", name: "Local Mac", server: { mode: "local", dir: "/d/server", listen: "127.0.0.1:8790", auth: false, hasKey: false }, node: { enabled: true, dir: "/d/node", hasKey: false }, client: {} };
 const REMOTE: ProfileView = { id: "hlab", name: "Home Lab", server: { mode: "remote", url: "https://axe.hlab", hasKey: true }, node: { enabled: false }, client: {} };
@@ -60,6 +60,15 @@ describe("menu bar menu", () => {
     expect(act.mute).toHaveBeenCalledWith("off");
     // Not connected: no notification items.
     expect(byId(trayMenu(model(REMOTE, { server: "remote" }), act), "mute")).toBeUndefined();
+  });
+
+  it("trayUnreadCount reads Main hub chatUnread and respects badge preference", () => {
+    expect(trayUnreadCount({ chatUnread: 3, unreadBadge: true })).toBe(3);
+    expect(trayUnreadCount({ chatUnread: 3, unreadBadge: false })).toBe(0);
+    expect(trayUnreadCount({ notifications: { unread: 1, rows: [], mutedUntil: null, badge: true }, chatUnread: 4 })).toBe(4);
+    expect(trayUnreadCount({ notifications: { unread: 5, rows: [], mutedUntil: null, badge: true }, chatUnread: 2 })).toBe(5);
+    expect(trayUnreadCount({ notifications: { unread: 5, rows: [], mutedUntil: null, badge: false }, chatUnread: 2 })).toBe(0);
+    expect(trayUnreadCount({ chatUnread: 0, unreadBadge: true })).toBe(0);
   });
 
   it("Local Server + Local Node: the summary, the daemon items and both quits", () => {

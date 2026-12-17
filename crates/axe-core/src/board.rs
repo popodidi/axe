@@ -128,7 +128,7 @@ pub struct Item {
 }
 
 /// One line of the board, as every view renders it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardLine"))]
 pub struct BoardLine {
     /// `goal` or `item`.
@@ -163,7 +163,7 @@ pub struct BoardLine {
 }
 
 /// A goal line's status, weekly budgets (the last 7 days) and next task.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardGoal"))]
 pub struct LineGoal {
     /// `on track`, `at risk` or `off track`, else the goal's state.
@@ -182,7 +182,7 @@ pub struct LineGoal {
 }
 
 /// One section of the board.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardSection"))]
 pub struct Section {
     /// `decide`, `review`, `goals`, `items` (Items and named item sections)
@@ -193,7 +193,7 @@ pub struct Section {
 }
 
 /// A bot's board: its non-empty sections in order, and its views.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Board {
     pub bot: String,
@@ -208,7 +208,7 @@ pub struct Board {
 }
 
 /// Where a board is shown in a channel, with its settings.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardView"))]
 pub struct View {
     pub id: i64,
@@ -272,7 +272,7 @@ pub struct Park {
 
 /// A view change ([`set_view`]); absent fields stay. `repost` `off` turns
 /// reposts off.
-#[derive(Debug, Default, Clone, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ViewEdit {
     #[serde(default)]
     pub pin: Option<bool>,

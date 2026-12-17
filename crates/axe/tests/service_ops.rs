@@ -26,6 +26,9 @@ const LEGACY_ALIASES: &[&str] = &[
     "routine.rm POST /api/routines/{id}/archive",
     "doc.rm POST /api/docs/rm",
     "doc.comment_rm POST /api/docs/comments/{id}/rm",
+    "bot.schedule_rm POST /api/bots/{name}/schedules/{sched}/remove",
+    "bot.unsubscribe POST /api/bots/{name}/subscriptions/remove",
+    "bot.board_drop POST /api/bots/{name}/board/items/{id}/drop",
 ];
 
 fn workspace() -> &'static Path {
@@ -69,12 +72,13 @@ fn violations(op: &Op) -> Vec<String> {
             "{id}: work_of is given exactly when its class is Work"
         ));
     }
-    // A security op's permission is its gate (`Service::dispatch`): no bot
-    // role may hold it.
+    // A security op's gate (`Service::dispatch`): either no bot role holds
+    // its permission, or it declares an explicit `security_check` for bot/run
+    // callers (e.g. bot channels, sealed form target/sender).
     let bot = axe_core::iam::role_perms(axe_core::iam::ROLE_BOT).unwrap();
-    if op.class == Some(Class::Security) && bot.contains(&op.perm) {
+    if op.class == Some(Class::Security) && bot.contains(&op.perm) && op.security_check.is_none() {
         v.push(format!(
-            "{id}: a security op needs a permission bots do not hold, not {}",
+            "{id}: a security op needs a permission bots do not hold or an explicit security_check, not {}",
             op.perm
         ));
     }
@@ -148,8 +152,10 @@ fn fake(op: &Op) -> Op {
         legacy: op.legacy,
         cli: op.cli,
         perm: op.perm,
+        resource_of: op.resource_of,
         class: op.class,
         work_of: op.work_of,
+        security_check: op.security_check,
         handler: op.handler,
     }
 }
@@ -230,7 +236,7 @@ fn server_arms() -> BTreeSet<String> {
             }
         }
     }
-    assert!(arms.len() > 100, "found only {} route arms", arms.len());
+    assert!(arms.len() > 40, "found only {} route arms", arms.len());
     arms
 }
 
@@ -401,48 +407,13 @@ fn the_api_reference_lists_every_op() {
 
 /// The server's route arms that no operation serves yet. Only shrinks.
 const UNMIGRATED: &[&str] = &[
-    "DELETE /api/admission/hold",
-    "DELETE /api/bot-wakes/x",
-    "DELETE /api/bots/x/channels/x",
-    "DELETE /api/chats/x/members/x",
     "DELETE /api/nodes/x",
     "DELETE /api/owner/identities/x",
     "DELETE /api/runtimes/x",
     "DELETE /api/setup/dismissals/x",
-    "GET /api/admission",
-    "GET /api/asks",
-    "GET /api/asks/retro",
-    "GET /api/asks/stats",
-    "GET /api/asks/x",
     "GET /api/blobs/x",
-    "GET /api/bot-runs",
-    "GET /api/bot-runs/x",
-    "GET /api/bot-runs/x/log",
-    "GET /api/bot-runs/x/meta",
-    "GET /api/bots",
-    "GET /api/bots/x",
-    "GET /api/bots/x/activity",
-    "GET /api/bots/x/board",
-    "GET /api/bots/x/board/items",
-    "GET /api/bots/x/board/views",
-    "GET /api/bots/x/channels",
-    "GET /api/bots/x/channels/x/events",
-    "GET /api/bots/x/contexts",
-    "GET /api/bots/x/events",
-    "GET /api/bots/x/schedules",
-    "GET /api/bots/x/subscriptions",
-    "GET /api/bots/x/tg/history",
-    "GET /api/bots/x/wakes",
-    "GET /api/channels",
-    "GET /api/chats",
-    "GET /api/chats/x",
-    "GET /api/chats/x/members",
-    "GET /api/chats/x/messages",
-    "GET /api/chats/x/messages/x",
     "GET /api/config",
     "GET /api/dispatcher",
-    "GET /api/forms",
-    "GET /api/forms/x",
     "GET /api/node",
     "GET /api/node/identity",
     "GET /api/node/metrics",
@@ -473,44 +444,9 @@ const UNMIGRATED: &[&str] = &[
     "GET /api/version",
     "GET /api/views/x",
     "GET /healthz",
-    "PATCH /api/bot-wakes/x",
-    "PATCH /api/bots/x",
-    "PATCH /api/bots/x/board/items/x",
-    "PATCH /api/bots/x/channels/x",
-    "PATCH /api/bots/x/schedules/x",
-    "PATCH /api/chats/x",
-    "PATCH /api/chats/x/messages/x",
     "PATCH /api/nodes/x",
-    "POST /api/admission/hold",
-    "POST /api/admission/lapsed",
-    "POST /api/asks/accept",
-    "POST /api/asks/recs",
-    "POST /api/asks/x/rate",
-    "POST /api/asks/x/rec",
     "POST /api/blobs",
-    "POST /api/bots",
-    "POST /api/bots/x/archive",
-    "POST /api/bots/x/board/items",
-    "POST /api/bots/x/board/park",
-    "POST /api/bots/x/channels/x/pair",
-    "POST /api/bots/x/inbox",
-    "POST /api/bots/x/notes/append",
-    "POST /api/bots/x/notes/archive",
-    "POST /api/bots/x/pause",
-    "POST /api/bots/x/rename",
-    "POST /api/bots/x/schedules",
-    "POST /api/bots/x/subscriptions",
-    "POST /api/bots/x/subscriptions/remove",
     "POST /api/bots/x/tg/send-file",
-    "POST /api/bots/x/tg/x",
-    "POST /api/bots/x/wakes",
-    "POST /api/chats",
-    "POST /api/chats/pair",
-    "POST /api/chats/x/members",
-    "POST /api/chats/x/messages",
-    "POST /api/chats/x/messages/x/press",
-    "POST /api/chats/x/messages/x/thread",
-    "POST /api/chats/x/read",
     "POST /api/claim",
     "POST /api/dispatcher/admission",
     "POST /api/dispatcher/adopt-logs",
@@ -524,10 +460,7 @@ const UNMIGRATED: &[&str] = &[
     "POST /api/dispatcher/service-token",
     "POST /api/dispatcher/services",
     "POST /api/dispatcher/upgrade",
-    "POST /api/forms",
-    "POST /api/forms/x/submit",
     "POST /api/labels/x/rename",
-    "POST /api/login-links",
     "POST /api/nodes",
     "POST /api/nodes/join",
     "POST /api/nodes/join-codes",
@@ -548,7 +481,4 @@ const UNMIGRATED: &[&str] = &[
     "POST /api/subscriptions",
     "POST /api/subscriptions/remove",
     "POST /api/usage/ingest",
-    "PUT /api/bots/x/board/views/x/x",
-    "PUT /api/bots/x/channels/x",
-    "PUT /api/bots/x/notes",
 ];

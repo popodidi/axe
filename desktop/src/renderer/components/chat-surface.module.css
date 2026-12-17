@@ -179,10 +179,7 @@
   background: var(--surface-overlay);
 }
 .dock > [data-testid="bot-status"] {
-  margin: 0 var(--lane-pad);
-}
-.dock[data-variant="thread"] > [data-testid="bot-status"] {
-  margin: 0 var(--space-2);
+  margin: 0 var(--composer-inset);
 }
 /* Scrolled up: back to the latest, with a count of what arrived meanwhile. */
 .toEnd {

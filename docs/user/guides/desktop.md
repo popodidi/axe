@@ -71,7 +71,7 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
 **What you should see:**
 - The picker closes and the profile menu in the top-right of the chrome strip shows the active
   profile name with an active indicator (`desktop/src/renderer/components/profile-switcher.tsx`).
-- For **This Mac (Local)**, opening **Settings** from the chrome strip shows
+- For **This Mac (Local)**, opening **Settings** from the profile menu shows
   **Connection** → **Server** → **Status**: **Running** (or **Running (started
   outside Desktop, which never stops it)** if attached to an external server),
   and **Local Node** → **Status**: **Running**.
@@ -110,6 +110,14 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   nothing stored. Your first send creates the thread with that message;
   closing the draft leaves no thread. A thread opened earlier and never
   written in shows as none (`desktop/src/renderer/components/chat-surface.tsx`).
+- Attach files in the main chat or thread composer by pasting, dragging and
+  dropping, or clicking **+** (`desktop/src/renderer/components/composer.tsx`).
+  Image attachments appear as pills with a local thumbnail: click the thumbnail
+  or filename (or press **Enter**/**Space** while focused) to inspect a larger
+  preview in the in-app lightbox before sending. **Esc** or **Close** dismisses
+  the preview and returns focus to the pill while keeping your draft and
+  attachments intact; **×** removes the attachment without opening the preview.
+  Non-image attachments show their filename and remove button.
 - Clicking a ref opens it in your browser: a task, routine, doc, goal, bot
   or service opens its portal page; a blob opens a link the server signs
   for it (valid one hour, the same signature as `axe blob add --link`), so
@@ -130,7 +138,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 
 - **Chrome:** the strip across the top (it drags the window) with **Search
   (⌘K)** after the traffic lights and, on the right, the profile menu,
-  **Open Portal**, **Settings** and the companion's **Dock** toggle.
+  **Open Portal**, the **Theme** toggle (switches light/dark appearance
+  directly) and the companion's **Dock** toggle.
 - **Workspace:** the card inset under the strip, the dot canvas today.
 - **Companion:** the chat, one surface above or beside the workspace in four
   forms that glide into each other (`desktop/src/renderer/hud-store.ts`,
@@ -158,14 +167,14 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 
 ### Settings
 
-Open **Settings** in the chrome strip (or the profile menu → **Settings**)
-(`desktop/src/renderer/components/settings-dialog.tsx`). The left rail has two
-groups:
+Open **Settings** from the profile menu in the chrome strip (**Profile** →
+**Settings**) (`desktop/src/renderer/components/settings-dialog.tsx`). The left
+rail has two groups:
 
 | Group | Sections | Saves |
 |---|---|---|
 | **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)) | Together: once you edit a field, a bar shows **Discard** and **Save** (**Save & Reconnect** when the change restarts the active profile) |
-| **Axe Desktop** (this Mac) | **General** (theme, and **Companion side**, left or right, saved with the active profile), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
+| **Axe Desktop** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
 for the profile shown. Picking another profile in the rail only shows its
@@ -185,7 +194,7 @@ if `~/.local/bin` is not on your login shell's `PATH`, it displays the
 - **During first run:** leave **Install `axe` command in PATH** checked. If an
   existing `axe` is already on your `PATH`, the checkbox starts unchecked
   (**(your own axe stays first)**) so Desktop does not overwrite it.
-- **After first run:** open **Settings** in the chrome strip →
+- **After first run:** open **Settings** from the profile menu →
   **CLI** (`desktop/src/renderer/components/cli-path.tsx`):
   - Click **Install axe in PATH** when no link is installed.
   - If your own `axe` is active, click **Use Desktop's axe…** and confirm
@@ -431,6 +440,8 @@ axe rc list                                  # connected clients: name, id, vers
 axe rc show                                  # what it supports, with the current state
 axe rc set companion.form=side companion.width=420
 axe rc do search.open
+axe rc watch                                 # stream snapshot + coalesced state patches
+axe rc watch companion.form --json           # NDJSON stream for one path
 ```
 
 | Path or action | Values | What it does |
@@ -447,6 +458,10 @@ axe rc do search.open
 - Only the owner's own calls are applied; a bot's gets `rc_denied`.
 - Each call waits up to 5 s for Desktop (`--timeout`, at most 30 s); with
   the window closed it fails with `rc_unavailable`.
+- `axe rc watch [PATH…]` streams an initial `snapshot` followed by
+  revisioned `patch` events coalesced at 50 ms on Desktop (for both
+  `axe rc set` and local UI changes), ending with `offline` if Desktop
+  disconnects.
 
 ## 6. Update channel and Check for Updates
 
@@ -455,7 +470,7 @@ Update settings live in `~/Library/Application Support/Axe Desktop/settings.json
 `desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
 overrides the channel for a single launch.
 
-1. Open **Settings** in the chrome strip → **Updates**
+1. Open **Settings** from the profile menu → **Updates**
    (`desktop/src/renderer/components/update-settings.tsx`).
 2. Under **Channel**, choose **Beta** (`v*` releases) or **Edge** (releases
    plus every `main` build).

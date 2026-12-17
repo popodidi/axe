@@ -9,8 +9,9 @@
 //! Nothing here is written to the database: the list is who is connected
 //! now, and a restart forgets it.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axe_service::ops::rc::{rc_error, ONLY};
@@ -18,10 +19,17 @@ use axe_service::ServiceError;
 use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::TrySendError;
 use tokio_tungstenite::tungstenite::Utf8Bytes;
 
 /// Requests in flight to one client at once (`rc_busy` beyond).
 pub(super) const IN_FLIGHT: usize = 16;
+/// Watch streams open to one client at once (`rc_busy` beyond).
+pub(super) const WATCH_MAX: usize = 32;
+/// Events buffered for one watch subscriber before it is dropped as slow.
+pub(super) const WATCH_BUFFER: usize = 64;
+/// Outbound WebSocket queue capacity for one client (`rc_req`, `rc_watch`, `rc_unwatch`).
+pub(super) const OUTBOUND_CAP: usize = IN_FLIGHT + WATCH_MAX * 2;
 /// The longest client id and name a client may register.
 const MAX_ID: usize = 64;
 const MAX_NAME: usize = 128;
@@ -45,6 +53,11 @@ pub(super) struct ClientInfo {
     pub active_at: String,
 }
 
+struct Watch {
+    tx: mpsc::Sender<Value>,
+    lagged: Arc<AtomicBool>,
+}
+
 struct Client {
     info: ClientInfo,
     /// The connection that registered it: a session that ends removes only
@@ -52,6 +65,7 @@ struct Client {
     conn: u64,
     tx: mpsc::Sender<Utf8Bytes>,
     pending: HashMap<u64, SyncSender<Value>>,
+    watches: HashMap<u64, Watch>,
 }
 
 #[derive(Default)]
@@ -59,6 +73,46 @@ struct Inner {
     clients: HashMap<String, Client>,
     next_conn: u64,
     next_rid: u64,
+    next_sid: u64,
+}
+
+/// An open watch stream on one client connection. Dropping it removes the
+/// stream from the hub and sends `rc_unwatch` to the client.
+pub(super) struct RcWatch {
+    hub: Arc<RcHub>,
+    conn: u64,
+    sid: u64,
+    rx: mpsc::Receiver<Value>,
+    lagged: Arc<AtomicBool>,
+    active: bool,
+}
+
+impl RcWatch {
+    pub(super) async fn recv(&mut self) -> Option<Value> {
+        self.rx.recv().await
+    }
+
+    pub(super) fn was_lagged(&self) -> bool {
+        self.lagged.load(Ordering::Acquire)
+    }
+
+    /// Removes the watch from the hub without sending `rc_unwatch` (e.g.
+    /// when the client already ended the stream with an error).
+    pub(super) fn finish(&mut self) {
+        if self.active {
+            self.active = false;
+            self.hub.remove_watch(self.conn, self.sid, false);
+        }
+    }
+}
+
+impl Drop for RcWatch {
+    fn drop(&mut self) {
+        if self.active {
+            self.active = false;
+            self.hub.remove_watch(self.conn, self.sid, true);
+        }
+    }
 }
 
 /// The connected clients.
@@ -129,6 +183,7 @@ impl RcHub {
                 conn,
                 tx,
                 pending: HashMap::new(),
+                watches: HashMap::new(),
             },
         );
         Ok(info)
@@ -154,6 +209,104 @@ impl RcHub {
             .and_then(|c| c.pending.remove(&rid));
         if let Some(w) = waiter {
             let _ = w.try_send(res);
+        }
+    }
+
+    /// Connection `conn`'s watch event for stream `sid`. A slow or closed
+    /// subscriber is evicted immediately and the client is sent `rc_unwatch`.
+    pub(super) fn emit(&self, conn: u64, ev: Value) {
+        let Some(sid) = ev["sid"].as_u64() else {
+            return;
+        };
+        let body = ev.get("body").cloned().unwrap_or(Value::Null);
+        let mut g = self.lock();
+        let Some(c) = g.clients.values_mut().find(|c| c.conn == conn) else {
+            return;
+        };
+        let evict = match c.watches.get(&sid) {
+            Some(w) => match w.tx.try_send(body) {
+                Ok(()) => None,
+                Err(TrySendError::Full(_)) => {
+                    w.lagged.store(true, Ordering::Release);
+                    Some(true)
+                }
+                Err(TrySendError::Closed(_)) => Some(false),
+            },
+            None => None,
+        };
+        if evict.is_some() {
+            c.watches.remove(&sid);
+            let _ = c.tx.try_send(Utf8Bytes::from(
+                json!({"type": "rc_unwatch", "sid": sid}).to_string(),
+            ));
+        }
+    }
+
+    /// Opens a watch stream on the client `target` names, sending `rc_watch`
+    /// with `actor` and `paths`.
+    pub(super) fn watch(
+        self: &Arc<Self>,
+        target: &str,
+        actor: Value,
+        paths: Vec<String>,
+    ) -> Result<RcWatch, ServiceError> {
+        let (sid, rx, conn, lagged) = {
+            let mut g = self.lock();
+            g.next_sid += 1;
+            let sid = g.next_sid;
+            let c = Self::pick(&mut g.clients, target)?;
+            if c.watches.len() >= WATCH_MAX {
+                return Err(rc_error(
+                    429,
+                    "rc_busy".into(),
+                    &format!("{} has {WATCH_MAX} watch streams open", c.info.name),
+                    Some("close an existing watch stream, then retry"),
+                ));
+            }
+            let frame = json!({
+                "type": "rc_watch",
+                "sid": sid,
+                "actor": actor,
+                "paths": paths,
+            });
+            if c.tx.try_send(Utf8Bytes::from(frame.to_string())).is_err() {
+                return Err(rc_error(
+                    429,
+                    "rc_busy".into(),
+                    &format!("{} is not reading its requests", c.info.name),
+                    Some("retry shortly"),
+                ));
+            }
+            let (tx, rx) = mpsc::channel(WATCH_BUFFER);
+            let lagged = Arc::new(AtomicBool::new(false));
+            c.watches.insert(
+                sid,
+                Watch {
+                    tx,
+                    lagged: Arc::clone(&lagged),
+                },
+            );
+            c.info.active_at = axe_core::db::now();
+            (sid, rx, c.conn, lagged)
+        };
+        Ok(RcWatch {
+            hub: Arc::clone(self),
+            conn,
+            sid,
+            rx,
+            lagged,
+            active: true,
+        })
+    }
+
+    fn remove_watch(&self, conn: u64, sid: u64, send_unwatch: bool) {
+        let mut g = self.lock();
+        if let Some(c) = g.clients.values_mut().find(|c| c.conn == conn) {
+            if c.watches.remove(&sid).is_some() && send_unwatch {
+                let _ = c.tx.try_send(Utf8Bytes::from(
+                    json!({"type": "rc_unwatch", "sid": sid}).to_string(),
+                ));
+            }
         }
     }
 
@@ -282,17 +435,26 @@ impl RcHub {
         }
     }
 
-    /// Requests waiting on any client (`/metrics`).
+    /// Requests waiting on any client (tests).
+    #[cfg(test)]
     pub(super) fn in_flight(&self) -> usize {
         self.lock().clients.values().map(|c| c.pending.len()).sum()
     }
 
+    /// Active watch streams across all clients (tests).
+    #[cfg(test)]
+    pub(super) fn watches(&self) -> usize {
+        self.lock().clients.values().map(|c| c.watches.len()).sum()
+    }
+
     /// `axe_rc_*` for `/metrics`.
     pub(super) fn render(&self) -> String {
+        let g = self.lock();
+        let clients = g.clients.len();
+        let in_flight: usize = g.clients.values().map(|c| c.pending.len()).sum();
+        let watches: usize = g.clients.values().map(|c| c.watches.len()).sum();
         format!(
-            "# HELP axe_rc_clients Remote-control clients connected.\n# TYPE axe_rc_clients gauge\naxe_rc_clients {}\n# HELP axe_rc_in_flight Remote-control requests waiting on a client.\n# TYPE axe_rc_in_flight gauge\naxe_rc_in_flight {}\n",
-            self.lock().clients.len(),
-            self.in_flight()
+            "# HELP axe_rc_clients Remote-control clients connected.\n# TYPE axe_rc_clients gauge\naxe_rc_clients {clients}\n# HELP axe_rc_in_flight Remote-control requests waiting on a client.\n# TYPE axe_rc_in_flight gauge\naxe_rc_in_flight {in_flight}\n# HELP axe_rc_watches Remote-control watch streams open.\n# TYPE axe_rc_watches gauge\naxe_rc_watches {watches}\n",
         )
     }
 }
@@ -421,5 +583,135 @@ mod tests {
         // The old connection ending leaves the new registration alone.
         hub.unregister(c);
         assert_eq!(hub.list().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn watch_delivers_events_unwatches_on_drop_and_ends_on_disconnect() {
+        let hub = Arc::new(RcHub::default());
+        let (tx, mut rx) = mpsc::channel(OUTBOUND_CAP);
+        let conn = hub.connection();
+        hub.register(conn, &hello("id-a", "mac"), "axe_desktop_app", tx)
+            .unwrap();
+        let mut w = hub
+            .watch(
+                ONLY,
+                json!({"principal": "owner", "kind": "owner", "run": null}),
+                vec!["companion.form".into()],
+            )
+            .unwrap();
+        assert_eq!(hub.watches(), 1);
+        let frame: Value = serde_json::from_str(rx.recv().await.unwrap().as_str()).unwrap();
+        assert_eq!(frame["type"], "rc_watch");
+        assert_eq!(frame["paths"], json!(["companion.form"]));
+        let sid = frame["sid"].as_u64().unwrap();
+
+        hub.emit(
+            conn,
+            json!({"type": "rc_event", "sid": sid, "body": {"type": "snapshot", "rev": 0, "state": {"companion.form": "card"}}}),
+        );
+        let ev = w.recv().await.unwrap();
+        assert_eq!(ev["type"], "snapshot");
+        assert_eq!(ev["state"]["companion.form"], "card");
+
+        // Dropping the watch removes it and sends rc_unwatch.
+        drop(w);
+        assert_eq!(hub.watches(), 0);
+        let unwatch: Value = serde_json::from_str(rx.recv().await.unwrap().as_str()).unwrap();
+        assert_eq!(unwatch, json!({"type": "rc_unwatch", "sid": sid}));
+
+        // A second watch ends cleanly when the client disconnects.
+        let mut w2 = hub
+            .watch(ONLY, json!({"principal": "owner", "kind": "owner"}), vec![])
+            .unwrap();
+        let _ = rx.recv().await.unwrap();
+        hub.unregister(conn);
+        assert!(w2.recv().await.is_none());
+        assert!(!w2.was_lagged());
+        assert_eq!(hub.watches(), 0);
+    }
+
+    #[tokio::test]
+    async fn watch_reconnect_isolates_stale_events_and_slow_consumer_evicts() {
+        let hub = Arc::new(RcHub::default());
+        let (tx1, mut rx1) = mpsc::channel(OUTBOUND_CAP);
+        let c1 = hub.connection();
+        hub.register(c1, &hello("id-a", "mac"), "axe_desktop_app", tx1)
+            .unwrap();
+        let mut w1 = hub
+            .watch(
+                "id-a",
+                json!({"principal": "owner", "kind": "owner"}),
+                vec![],
+            )
+            .unwrap();
+        let f1: Value = serde_json::from_str(rx1.recv().await.unwrap().as_str()).unwrap();
+        let sid1 = f1["sid"].as_u64().unwrap();
+
+        // Reconnect with the same client_id replaces c1: w1 closes (offline).
+        let (tx2, mut rx2) = mpsc::channel(OUTBOUND_CAP);
+        let c2 = hub.connection();
+        hub.register(c2, &hello("id-a", "mac"), "axe_desktop_app", tx2)
+            .unwrap();
+        assert!(w1.recv().await.is_none());
+        assert!(!w1.was_lagged());
+
+        // Replacement watch on c2 gets a fresh sid; stale events from c1 are ignored.
+        let mut w2 = hub
+            .watch(
+                "id-a",
+                json!({"principal": "owner", "kind": "owner"}),
+                vec![],
+            )
+            .unwrap();
+        let f2: Value = serde_json::from_str(rx2.recv().await.unwrap().as_str()).unwrap();
+        let sid2 = f2["sid"].as_u64().unwrap();
+        assert_ne!(sid1, sid2);
+        hub.emit(
+            c1,
+            json!({"type": "rc_event", "sid": sid2, "body": {"type": "patch", "rev": 99}}),
+        );
+        hub.emit(c2, json!({"type": "rc_event", "sid": sid2, "body": {"type": "snapshot", "rev": 1, "state": {}}}));
+        assert_eq!(w2.recv().await.unwrap()["rev"], 1);
+
+        // Slow consumer: fill WATCH_BUFFER without reading, then one more evicts it.
+        for i in 0..=WATCH_BUFFER {
+            hub.emit(
+                c2,
+                json!({"type": "rc_event", "sid": sid2, "body": {"type": "patch", "rev": i}}),
+            );
+        }
+        assert_eq!(hub.watches(), 0);
+        assert!(w2.was_lagged());
+        let unwatch: Value = serde_json::from_str(rx2.recv().await.unwrap().as_str()).unwrap();
+        assert_eq!(unwatch, json!({"type": "rc_unwatch", "sid": sid2}));
+    }
+
+    #[test]
+    fn watch_cap_returns_rc_busy() {
+        let hub = Arc::new(RcHub::default());
+        let (tx, _rx) = mpsc::channel(OUTBOUND_CAP);
+        let conn = hub.connection();
+        hub.register(conn, &hello("id-a", "mac"), "axe_desktop_app", tx)
+            .unwrap();
+        let mut open = Vec::new();
+        for _ in 0..WATCH_MAX {
+            open.push(
+                hub.watch(
+                    "id-a",
+                    json!({"principal": "owner", "kind": "owner"}),
+                    vec![],
+                )
+                .unwrap(),
+            );
+        }
+        let err = hub
+            .watch(
+                "id-a",
+                json!({"principal": "owner", "kind": "owner"}),
+                vec![],
+            )
+            .err()
+            .unwrap();
+        assert_eq!((err.status, err.code.as_ref()), (429, "rc_busy"));
     }
 }

@@ -8,7 +8,7 @@
 import { Menu, Tray, nativeImage, type NativeImage } from "electron";
 import { updateBadge } from "../../shared/updates";
 import { trayPngs } from "./tray-icon";
-import { trayLook, trayMenu, type TrayActions, type TrayLook, type TrayModel } from "./tray-menu";
+import { trayLook, trayMenu, trayUnreadCount, type TrayActions, type TrayLook, type TrayModel } from "./tray-menu";
 
 function icon(look: TrayLook): NativeImage {
   const { x1, x2 } = trayPngs(look);
@@ -43,8 +43,8 @@ export class AppTray {
       this.look = look;
     }
     const badge = updateBadge(m.update);
-    const n = m.notifications;
-    const count = n?.unread && n.badge ? String(n.unread) : "";
+    const unread = trayUnreadCount(m);
+    const count = unread > 0 ? String(unread) : "";
     const title = [count, badge ? "•" : ""].filter(Boolean).join(" ");
     if (title !== this.title) {
       this.tray.setTitle(title);

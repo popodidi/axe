@@ -1,12 +1,12 @@
 /**
- * A reply's quote of the message it answers (`reply_to`): one compact line
- * with a hairline accent on its left, the original's sender and a one-line
- * snippet. In a message it sits above the text and is a button: a click
- * scrolls the list to the original (loading older history until it is
- * there) and marks it. A quoted message that is deleted, or not in the
- * loaded history, shows a placeholder in its place; a click still looks for
- * it. In the composer the same quote reads "Replying to <name>" with × (Esc
- * also cancels it, hud-store.ts).
+ * A reply's quote of the message it answers (`reply_to`): in a message, a
+ * smaller, subdued bubble sitting just above the main message bubble with a
+ * reply glyph, the original's sender and a one-line snippet; a click scrolls
+ * the list to the original (loading older history until it is there) and
+ * marks it. A quoted message that is deleted, or not in the loaded history,
+ * shows a placeholder in its place; a click still looks for it. In the
+ * composer the chip reads "Replying to <name>" with × (Esc also cancels it,
+ * hud-store.ts).
  */
 import { attachmentsOf, flagsOf, isVoice, type ChatMessage } from "../../shared/api-types";
 import styles from "./reply-quote.module.css";
@@ -45,7 +45,7 @@ function parts(original: ChatMessage | undefined, me: string) {
   return { name: who(original.sender, me), text: snippetOf(original), missing: deleted };
 }
 
-/** The quote above a reply's text: a click shows the original. */
+/** The compact subdued reply bubble above a message: a click shows the original. */
 export function ReplyQuote({ original, me, onShow }: { original: ChatMessage | undefined; me: string; onShow: () => void }) {
   const p = parts(original, me);
   return (
@@ -57,6 +57,9 @@ export function ReplyQuote({ original, me, onShow }: { original: ChatMessage | u
       aria-label={p.name ? `Reply to ${p.name}: ${p.text}. Show the original` : `Reply to an earlier message. Show the original`}
       onClick={onShow}
     >
+      <svg viewBox="0 0 16 16" aria-hidden="true" className={styles.icon}>
+        <path d="M6 4 2.5 7.5 6 11M2.5 7.5H9a4.5 4.5 0 0 1 4.5 4.5v1" />
+      </svg>
       {p.name && <span className={styles.name}>{p.name}</span>}
       <span className={styles.text}>{p.text}</span>
     </button>

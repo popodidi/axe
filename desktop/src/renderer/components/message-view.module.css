@@ -2,27 +2,43 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   align-self: flex-start;
-  gap: var(--space-4px);
+  gap: var(--reply-bubble-gap);
   min-width: 0;
   /* Narrow panes: all but a small gap on the empty side; wide ones: a
      reading width. */
   max-width: min(calc(100% - var(--bubble-gap)), var(--bubble-max));
+}
+.message[data-own] {
+  align-items: flex-end;
+  align-self: flex-end;
+}
+.bubble {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  min-width: 0;
+  max-width: 100%;
   padding: var(--space-1) var(--space-12px);
   border-radius: var(--message-radius);
   background: var(--bubble-bot);
 }
-.message[data-own] {
-  align-self: flex-end;
+.message[data-own] .bubble {
   background: var(--bubble-own);
 }
 /* The same sender again: closer to the message before (the column's gap
-   separates sender changes). */
+   separates sender changes). A reply keeps a clearer break above its quote
+   bubble so the quote stays unmistakably grouped with the bubble below it. */
 .message[data-follows] {
   margin-top: calc(var(--follow-gap) - var(--message-gap));
 }
-/* A jump from a thread landed here: the bubble glows once. */
-.message[data-flash] {
+.message[data-follows][data-reply] {
+  margin-top: calc(var(--space-1) - var(--message-gap));
+}
+/* A jump from a thread or reply quote landed here: the bubble glows once. */
+.message[data-flash] .bubble {
   animation: flash var(--flash-duration) var(--ease-standard);
 }
 @keyframes flash {
@@ -52,7 +68,7 @@
   }
   /* No glow that moves: a steady mark for the same time (chat-surface.tsx
      clears it). */
-  .message[data-flash] {
+  .message[data-flash] .bubble {
     animation: none;
     box-shadow: 0 0 0 var(--space-2px) var(--border-control-color);
   }
@@ -298,7 +314,7 @@
    the bottom edge as from the sides: text has its own leading, so 8px reads
    even under a line of text, but a card's edge needs the full side inset
    (task 3755, owner #288: 12px left vs 8px bottom before). */
-.message:has(> .refs, > .buttons):not(:has(> .reactions, > .threadPill, > .error)) {
+.bubble:has(> .refs, > .buttons):not(:has(> .reactions, > .threadPill, > .error)) {
   padding-bottom: var(--space-12px);
 }
 /* An inline ref chip sits in a line of prose: no taller than the line. */

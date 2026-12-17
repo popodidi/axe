@@ -16,7 +16,7 @@ const LAYERS: &[(&str, &[&str])] = &[
     // The service layer: the operation registry the API and CLI are derived
     // from, and their access checks (lib.rs in crates/axe-service).
     ("axe-service", &["axe-core"]),
-    ("axe-telegram", &["axe-core"]),
+    ("axe-telegram", &["axe-core", "axe-service"]),
     ("axe-node", &["axe-core"]),
     ("axe-server", &["axe-core", "axe-service", "axe-telegram"]),
     (

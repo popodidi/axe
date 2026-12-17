@@ -53,8 +53,11 @@ describe("Reply", () => {
     expect(sends(api).at(-1)).toMatchObject({ text: "Sounds good", replyTo: Number(hello.dataset.messageId) });
     expect(screen.queryByTestId("reply-chip")).toBeNull();
     const quote = within(byText("Sounds good")!).getByTestId("reply-quote");
+    const bubble = within(byText("Sounds good")!).getByTestId("message-bubble");
     expect(quote.textContent).toContain("cos");
     expect(quote.textContent).toContain("Hello, I am");
+    expect(bubble.contains(quote)).toBe(false);
+    expect(quote.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     // The next message is a plain one.
     await app.user.type(composer(), "And another{Enter}");

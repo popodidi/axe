@@ -41,6 +41,10 @@ pub enum Work {
     Tunnel(String),
     /// A new tunnel: its body's `owner`.
     NewTunnel,
+    /// A bot's own configuration, notes, board, schedules, subscriptions
+    /// and wakes: its `bot:<name>` or `wake:<id>` resource check
+    /// (`bot.self` -> `bot.control`) is its owner check.
+    Bot,
 }
 
 /// Who calls, as the adapter resolved its credential.
@@ -54,6 +58,9 @@ pub struct Caller {
     /// ([`Caller::acts_as`]) and, when [`Caller::checked`], the owned-work
     /// gate applies to it.
     pub bot: Option<iam::Ctx>,
+    /// The caller's IAM context for IAM writes and audit records (the
+    /// credential's principal, or `owner` on an open server / owner session).
+    pub iam_ctx: iam::Ctx,
     /// The credential, for audit records.
     pub by: iam::By,
     /// The actor a write records when its body names `given` (the
@@ -62,11 +69,28 @@ pub struct Caller {
     /// A node's own credential: it runs work and never approves it.
     pub node: bool,
     /// Whether the caller acts as the owner (an owner API key, a portal
-    /// session, or an open server): may remove any doc comment or reply.
+    /// session, or an open server): may remove any doc comment or reply and
+    /// mint Desktop pairing codes.
     pub owner: bool,
     /// A browser portal session (cookie, no bearer token): doc comments
-    /// record `owner` as their author.
+    /// record `owner` as their author and portal writes record `owner`.
     pub portal_session: bool,
+    /// The caller's own token id, if authenticated by a stored token or
+    /// session (`token.list` marks `"current"`).
+    pub token_id: Option<i64>,
+    /// The caller's token kind (`iam::RUN`, `iam::API_KEY`, etc.), when
+    /// authenticated by an enforced bearer token.
+    pub token_kind: Option<String>,
+    /// The caller's run id (`Token::run_id`), when authenticated by a run token.
+    pub run_id: Option<i64>,
+    /// The caller's context id (`Token::context_id`), when authenticated by a
+    /// run token.
+    pub context_id: Option<String>,
+    /// Whether the server is open (`--no-auth`): chat and wake callers may
+    /// self-declare their actor.
+    pub open: bool,
+    /// Whether the caller is the boot ops token (`ops` principal).
+    pub ops: bool,
 }
 
 impl Caller {
@@ -75,6 +99,10 @@ impl Caller {
         Caller {
             checked: None,
             bot: None,
+            iam_ctx: iam::Ctx {
+                principal: iam::OWNER.into(),
+                ..iam::Ctx::default()
+            },
             by: iam::By {
                 token_id: None,
                 actor: iam::OWNER.into(),
@@ -87,6 +115,12 @@ impl Caller {
             node: false,
             owner: true,
             portal_session: false,
+            token_id: None,
+            token_kind: None,
+            run_id: None,
+            context_id: None,
+            open: true,
+            ops: false,
         }
     }
 
@@ -95,6 +129,95 @@ impl Caller {
         Actor {
             name: (self.actor_of)(actor),
             session: session.filter(|s| !s.is_empty()),
+        }
+    }
+
+    /// The writer for a portal-writable op: `owner` from a browser session,
+    /// else [`Caller::actor`].
+    pub fn writer(&self, actor: Option<String>, session: Option<String>) -> Actor {
+        if self.portal_session {
+            Actor::new("owner")
+        } else {
+            self.actor(actor, session)
+        }
+    }
+
+    /// The chat principal of the caller: a token's own principal (a task run
+    /// acts as its task's owner bot); `owner` for a session; on an open server
+    /// the body's `actor` or query's `as`.
+    pub fn chat_principal(
+        &self,
+        conn: &axe_core::Connection,
+        actor: Option<&str>,
+        as_query: Option<&str>,
+    ) -> Result<String, crate::ServiceError> {
+        let given = actor
+            .map(str::to_string)
+            .or_else(|| as_query.map(str::to_string));
+        if self.ops {
+            return Err(crate::ServiceError::forbidden(
+                "the ops token may not use axe_chat",
+            ));
+        }
+        if self.open {
+            return Ok(axe_core::messaging::principal_of(&(self.actor_of)(given)));
+        }
+        if self.portal_session {
+            return Ok(iam::OWNER.into());
+        }
+        let p = &self.iam_ctx.principal;
+        if p == iam::OWNER || p.starts_with("bot:") {
+            return Ok(axe_core::messaging::principal_of(p));
+        }
+        if p == iam::AGENT {
+            if let Some(bot) = iam::acts_as(conn, &self.iam_ctx)? {
+                return Ok(bot);
+            }
+        }
+        Err(crate::ServiceError::forbidden(format!(
+            "{p} may not use axe_chat (owner and bots only)"
+        )))
+    }
+
+    /// The hop chain of a chat post by this caller.
+    pub fn chat_chain(&self) -> axe_core::messaging::Chain {
+        if self.open || self.portal_session || self.ops {
+            return axe_core::messaging::Chain::Latest;
+        }
+        match self.run_id {
+            Some(run)
+                if !self
+                    .context_id
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("task:")) =>
+            {
+                axe_core::messaging::Chain::Run(run)
+            }
+            _ => axe_core::messaging::Chain::Fresh,
+        }
+    }
+
+    /// Whether this caller may take bot `bot`'s inbox (`inbox --take`).
+    pub fn take_ok(&self, bot: &str, run: Option<i64>) -> Result<(), crate::ServiceError> {
+        let Some(ctx) = &self.checked else {
+            return Ok(());
+        };
+        if self.ops || self.portal_session {
+            return Ok(());
+        }
+        let own = ctx.principal.strip_prefix("bot:") == Some(bot);
+        if !own || self.token_kind.as_deref() != Some(iam::RUN) {
+            return Err(crate::ServiceError::forbidden(format!(
+                "{} may not take bot {bot}'s inbox: only {bot}'s own run token takes it",
+                ctx.principal
+            )));
+        }
+        match run {
+            Some(r) if self.run_id != Some(r) => Err(crate::ServiceError::forbidden(format!(
+                "this run token is run {}'s, not run {r}'s",
+                self.run_id.unwrap_or_default()
+            ))),
+            _ => Ok(()),
         }
     }
 

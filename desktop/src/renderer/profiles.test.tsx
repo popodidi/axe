@@ -108,19 +108,20 @@ function twoProfiles() {
 describe("Profile Switcher", () => {
   it("lists saved profiles, marks the active one and switches", async () => {
     const api = twoProfiles();
-    const { user, qc } = mountApp(api);
+    const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     await user.click(screen.getByRole("button", { name: "Profile: This Mac" }));
     const menu = await screen.findByRole("menu");
     const items = within(menu).getAllByRole("menuitem").map((i) => i.textContent);
     expect(items).toEqual(["This MacActive", "Home LabIdle", "+ New Profile", "Settings"]);
     await settle();
-    const cached = qc.getQueryCache().getAll().length;
-    expect(cached).toBeGreaterThan(0);
+    const epochBefore = api.hub.currentEpoch;
+    expect(api.hub.getBots().length).toBeGreaterThan(0);
     await user.click(within(menu).getByRole("menuitem", { name: /Home Lab/ }));
     await eventually(() => expect(screen.getByRole("button", { name: "Profile: Home Lab" })).toBeTruthy());
     expect(api.calls.filter((c) => c.method === "switchProfile").map((c) => c.args)).toEqual([["hlab"]]);
-    // The old server's data is gone: the HUD loads afresh for the new one.
+    // The old server's data is gone: Main hub bumped epoch and reloads afresh for the new one.
+    expect(api.hub.currentEpoch).toBeGreaterThan(epochBefore);
     await eventually(() => expect(api.calls.filter((c) => c.method === "listChats").length).toBeGreaterThan(1));
   });
 
@@ -218,6 +219,96 @@ describe("Settings", () => {
     await eventually(() => expect(api.profiles.profiles.map((p) => p.id)).toEqual(["this-mac"]));
     // Back on the remaining profile.
     await eventually(() => expect(within(rail(dialog)).getByTestId("settings-profile").textContent).toBe("This MacLocal · Active"));
+  });
+});
+
+function mockLightScheme(initial: boolean) {
+  let matches = initial;
+  const listeners = new Set<() => void>();
+  const orig = window.matchMedia;
+  window.matchMedia = ((query: string) =>
+    ({
+      matches: query === "(prefers-color-scheme: light)" ? matches : false,
+      media: query,
+      onchange: null,
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => true,
+    }) as unknown as MediaQueryList) as typeof window.matchMedia;
+  return {
+    set(next: boolean) {
+      matches = next;
+      for (const fn of listeners) fn();
+    },
+    restore() {
+      window.matchMedia = orig;
+    },
+  };
+}
+
+describe("Title-bar theme toggle", () => {
+  it("switches light/dark directly on click and keyboard without opening Settings, and picks the opposite when System", async () => {
+    const scheme = mockLightScheme(false);
+    try {
+      const api = new MockApi();
+      const { user } = mountApp(api);
+      await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+
+      // Starts on System + dark OS: resolved dark, button offers light theme.
+      const btn = screen.getByTestId("chrome-theme") as HTMLButtonElement;
+      expect(btn.getAttribute("aria-label")).toBe("Switch to light theme");
+      expect(btn.getAttribute("title")).toBe("Switch to light theme");
+      expect(document.documentElement.dataset.theme).toBeUndefined();
+
+      // Click toggles System (resolved dark) -> explicit light, never opens Settings.
+      await user.click(btn);
+      await eventually(() => expect(document.documentElement.dataset.theme).toBe("light"));
+      expect(api.profiles.app.theme).toBe("light");
+      expect(btn.getAttribute("aria-label")).toBe("Switch to dark theme");
+      expect(btn.getAttribute("title")).toBe("Switch to dark theme");
+      expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+
+      // Click toggles explicit light -> explicit dark.
+      await user.click(btn);
+      await eventually(() => expect(document.documentElement.dataset.theme).toBeUndefined());
+      expect(api.profiles.app.theme).toBe("dark");
+      expect(btn.getAttribute("aria-label")).toBe("Switch to light theme");
+      expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+
+      // Keyboard activation (Enter and Space) toggles theme without opening Settings.
+      btn.focus();
+      await user.keyboard("{Enter}");
+      await eventually(() => expect(api.profiles.app.theme).toBe("light"));
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+
+      await user.keyboard(" ");
+      await eventually(() => expect(api.profiles.app.theme).toBe("dark"));
+      expect(document.documentElement.dataset.theme).toBeUndefined();
+      expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+
+      // Settings remains reachable via Profile menu and still offers System.
+      const dialog = await openSettings(user, "General");
+      await user.click(within(dialog).getByRole("radio", { name: "System" }));
+      await eventually(() => expect(api.profiles.app.theme).toBe("system"));
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+      await eventually(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+
+      // OS switches to light while preference is System: resolved appearance and toggle target update.
+      act(() => scheme.set(true));
+      await eventually(() => expect(document.documentElement.dataset.theme).toBe("light"));
+      expect(btn.getAttribute("aria-label")).toBe("Switch to dark theme");
+
+      // Click toggles System (resolved light) -> explicit dark.
+      await user.click(btn);
+      await eventually(() => expect(api.profiles.app.theme).toBe("dark"));
+      expect(document.documentElement.dataset.theme).toBeUndefined();
+      expect(btn.getAttribute("aria-label")).toBe("Switch to light theme");
+    } finally {
+      scheme.restore();
+    }
   });
 });
 

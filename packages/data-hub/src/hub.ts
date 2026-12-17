@@ -12,23 +12,36 @@
  *   `refs.batch`) with monotonic per-subscription `rev`.
  */
 import {
+  flagsOf,
+  isReadOnly,
   RESOLVE_CAP,
+  type BotSummary,
   type Chat,
   type ChatMessage,
+  type FormState,
+  type FormSubmitted,
+  type NodeSummary,
   type ResolvedRef,
   type Result,
+  type RuntimesView,
+  type SttView,
 } from "@axe-os/api-types";
 import type {
   AxeTransport,
+  BotsListSnapshot,
   ChatMessagesSnapshot,
   ChatsSearchSnapshot,
   ChatsSummarySnapshot,
+  FormDetailSnapshot,
   HubAction,
   HubActionResult,
   HubClock,
   HubEvent,
   HubOptions,
+  NodesListSnapshot,
+  NodeSttSnapshot,
   RefsBatchSnapshot,
+  RuntimesListSnapshot,
   TouchScope,
   ViewSnapshot,
   ViewSnapshotFor,
@@ -41,6 +54,11 @@ export const DEFAULT_FRESH_MS = {
   messages: Infinity,
   refs: 60_000,
   search: 0,
+  bots: 30_000,
+  nodes: 15_000,
+  runtimes: 15_000,
+  forms: 15_000,
+  nodeStt: 15_000,
 } as const;
 
 export const DEFAULT_COALESCE_MS = 250;
@@ -118,6 +136,51 @@ type SearchSlice = {
   lastUnobservedAt: number | null;
 };
 
+type NamedListSlice = {
+  names: string[];
+  status: ViewStatus;
+  error: string | null;
+  updatedAt: number;
+  rev: number;
+  inFlight: InFlight | null;
+  refCount: number;
+};
+
+type SingleDocSlice<T> = {
+  data: T | null;
+  status: ViewStatus;
+  error: string | null;
+  updatedAt: number;
+  rev: number;
+  inFlight: InFlight | null;
+  refCount: number;
+};
+
+type FormRecord = {
+  formId: string;
+  data: FormState | undefined;
+  status: ViewStatus;
+  error: string | null;
+  updatedAt: number;
+  rev: number;
+  liveRev: number;
+  inFlight: InFlight | null;
+  refCount: number;
+  lastUnobservedAt: number | null;
+};
+
+type NodeSttSlice = {
+  node: string;
+  data: SttView | null;
+  status: ViewStatus;
+  error: string | null;
+  updatedAt: number;
+  rev: number;
+  inFlight: InFlight | null;
+  refCount: number;
+  lastUnobservedAt: number | null;
+};
+
 type SubscriptionRecord = {
   id: number;
   spec: ViewSpec;
@@ -133,12 +196,24 @@ function searchKey(q: string, limit: number): string {
 export class AxeDataHub {
   private readonly transport: AxeTransport;
   private readonly clock: HubClock;
-  private readonly freshMs: { chats: number; messages: number; refs: number; search: number };
+  private readonly freshMs: {
+    chats: number;
+    messages: number;
+    refs: number;
+    search: number;
+    bots: number;
+    nodes: number;
+    runtimes: number;
+    forms: number;
+    nodeStt: number;
+  };
   private readonly coalesceMs: number;
   private readonly lingerMs: number;
   private readonly maxUnobservedChats: number;
   private readonly maxUnobservedSearches: number;
   private readonly maxUnobservedRefs: number;
+  private readonly maxUnobservedForms: number;
+  private readonly maxUnobservedNodeStt: number;
 
   private epoch = 1;
   private liveSeq = 0;
@@ -152,11 +227,42 @@ export class AxeDataHub {
   private chats = new Map<number, EntityRecord<Chat>>();
   private messages = new Map<number, EntityRecord<ChatMessage>>();
   private refs = new Map<string, RefRecord>();
+  private bots = new Map<string, EntityRecord<BotSummary>>();
+  private nodes = new Map<string, EntityRecord<NodeSummary>>();
+  private forms = new Map<string, FormRecord>();
+  private nodeSttMap = new Map<string, NodeSttSlice>();
   private removedChats = new Map<number, number>(); // chatId -> liveSeq when removed
 
   // Collection indices
   private chatsList: ChatsListSlice = {
     ids: [],
+    status: "idle",
+    error: null,
+    updatedAt: 0,
+    rev: 0,
+    inFlight: null,
+    refCount: 0,
+  };
+  private botsList: NamedListSlice = {
+    names: [],
+    status: "idle",
+    error: null,
+    updatedAt: 0,
+    rev: 0,
+    inFlight: null,
+    refCount: 0,
+  };
+  private nodesList: NamedListSlice = {
+    names: [],
+    status: "idle",
+    error: null,
+    updatedAt: 0,
+    rev: 0,
+    inFlight: null,
+    refCount: 0,
+  };
+  private runtimesSlice: SingleDocSlice<RuntimesView> = {
+    data: null,
     status: "idle",
     error: null,
     updatedAt: 0,
@@ -190,6 +296,8 @@ export class AxeDataHub {
     this.maxUnobservedChats = opts.maxUnobservedChats ?? 20;
     this.maxUnobservedSearches = opts.maxUnobservedSearches ?? 10;
     this.maxUnobservedRefs = opts.maxUnobservedRefs ?? 500;
+    this.maxUnobservedForms = opts.maxUnobservedForms ?? 50;
+    this.maxUnobservedNodeStt = opts.maxUnobservedNodeStt ?? 10;
   }
 
   /** Current epoch (increments on `reset()` and WS `resync`). */
@@ -229,6 +337,51 @@ export class AxeDataHub {
     return out;
   }
 
+  /** Direct read of cached bots list (for Main consumers and tests). */
+  getBots(): BotSummary[] {
+    const out: BotSummary[] = [];
+    for (const name of this.botsList.names) {
+      const b = this.bots.get(name);
+      if (b) out.push(b.data);
+    }
+    return out;
+  }
+
+  /** Direct read of cached nodes list (for Main consumers and tests). */
+  getNodes(): NodeSummary[] {
+    const out: NodeSummary[] = [];
+    for (const name of this.nodesList.names) {
+      const n = this.nodes.get(name);
+      if (n) out.push(n.data);
+    }
+    return out;
+  }
+
+  /** Direct read of cached runtimes view (for Main consumers and tests). */
+  getRuntimes(): RuntimesView | null {
+    return this.runtimesSlice.data;
+  }
+
+  /** Direct read of a cached form state (for Main consumers and tests). */
+  getForm(formId: string): FormState | undefined {
+    return this.forms.get(formId)?.data;
+  }
+
+  /** Direct read of a cached node STT view (for Main consumers and tests). */
+  getNodeStt(node: string): SttView | null {
+    return this.nodeSttMap.get(node)?.data ?? null;
+  }
+
+  /** Total unread messages across writable chats for the current principal (used by AppTray). */
+  getUnreadCount(): number {
+    let total = 0;
+    for (const id of this.chatsList.ids) {
+      const c = this.chats.get(id)?.data;
+      if (c && !isReadOnly(c, this.principal)) total += c.unread;
+    }
+    return total;
+  }
+
   /** Direct read of cache sizes (for eviction & memory tests). */
   stats() {
     return {
@@ -238,6 +391,10 @@ export class AxeDataHub {
       messageSlices: this.messagesByChat.size,
       searchSlices: this.chatSearches.size,
       refs: this.refs.size,
+      bots: this.bots.size,
+      nodes: this.nodes.size,
+      forms: this.forms.size,
+      nodeStt: this.nodeSttMap.size,
       subscriptions: this.subs.size,
     };
   }
@@ -274,6 +431,8 @@ export class AxeDataHub {
     this.chats.clear();
     this.messages.clear();
     this.refs.clear();
+    this.bots.clear();
+    this.nodes.clear();
     this.removedChats.clear();
 
     const chatsRefCount = this.chatsList.refCount;
@@ -286,6 +445,76 @@ export class AxeDataHub {
       inFlight: null,
       refCount: chatsRefCount,
     };
+
+    const botsRefCount = this.botsList.refCount;
+    this.botsList = {
+      names: [],
+      status: "idle",
+      error: null,
+      updatedAt: 0,
+      rev: 0,
+      inFlight: null,
+      refCount: botsRefCount,
+    };
+
+    const nodesRefCount = this.nodesList.refCount;
+    this.nodesList = {
+      names: [],
+      status: "idle",
+      error: null,
+      updatedAt: 0,
+      rev: 0,
+      inFlight: null,
+      refCount: nodesRefCount,
+    };
+
+    const runtimesRefCount = this.runtimesSlice.refCount;
+    this.runtimesSlice = {
+      data: null,
+      status: "idle",
+      error: null,
+      updatedAt: 0,
+      rev: 0,
+      inFlight: null,
+      refCount: runtimesRefCount,
+    };
+
+    const nextForms = new Map<string, FormRecord>();
+    for (const [formId, rec] of this.forms) {
+      if (rec.refCount > 0) {
+        nextForms.set(formId, {
+          formId,
+          data: undefined,
+          status: "idle",
+          error: null,
+          updatedAt: 0,
+          rev: 0,
+          liveRev: 0,
+          inFlight: null,
+          refCount: rec.refCount,
+          lastUnobservedAt: null,
+        });
+      }
+    }
+    this.forms = nextForms;
+
+    const nextNodeStt = new Map<string, NodeSttSlice>();
+    for (const [node, slice] of this.nodeSttMap) {
+      if (slice.refCount > 0) {
+        nextNodeStt.set(node, {
+          node,
+          data: null,
+          status: "idle",
+          error: null,
+          updatedAt: 0,
+          rev: 0,
+          inFlight: null,
+          refCount: slice.refCount,
+          lastUnobservedAt: null,
+        });
+      }
+    }
+    this.nodeSttMap = nextNodeStt;
 
     // Preserve refCounts for currently subscribed slices so active views stay tracked.
     const nextMessages = new Map<number, MessagesSlice>();
@@ -463,6 +692,18 @@ export class AxeDataHub {
       if (wanted.length) this.queueRefs(wanted, force);
       return;
     }
+    if (scope === "bots") {
+      void this.fetchBotsList(force);
+      return;
+    }
+    if (scope === "nodes") {
+      void this.fetchNodesList(force);
+      return;
+    }
+    if (scope === "runtimes") {
+      void this.fetchRuntimes(force);
+      return;
+    }
     if (scope.kind === "chat.messages") {
       const slice = this.messagesByChat.get(scope.chatId);
       if (slice) void this.fetchMessages(scope.chatId, slice.limit, force);
@@ -470,6 +711,14 @@ export class AxeDataHub {
     }
     if (scope.kind === "chats.search") {
       void this.fetchSearch(scope.q, scope.limit ?? DEFAULT_SEARCH_LIMIT, force);
+      return;
+    }
+    if (scope.kind === "form.detail") {
+      void this.fetchForm(scope.formId, force);
+      return;
+    }
+    if (scope.kind === "node.stt") {
+      void this.fetchNodeStt(scope.node, force);
     }
   }
 
@@ -477,6 +726,25 @@ export class AxeDataHub {
     if (!this.connected) return;
     if (this.chatsList.refCount > 0) {
       void this.fetchChatsList(force);
+    }
+    if (this.botsList.refCount > 0) {
+      void this.fetchBotsList(force);
+    }
+    if (this.nodesList.refCount > 0) {
+      void this.fetchNodesList(force);
+    }
+    if (this.runtimesSlice.refCount > 0) {
+      void this.fetchRuntimes(force);
+    }
+    for (const rec of this.forms.values()) {
+      if (rec.refCount > 0) {
+        void this.fetchForm(rec.formId, force);
+      }
+    }
+    for (const slice of this.nodeSttMap.values()) {
+      if (slice.refCount > 0) {
+        void this.fetchNodeStt(slice.node, force);
+      }
     }
     for (const slice of this.messagesByChat.values()) {
       if (slice.refCount > 0) {
@@ -521,6 +789,19 @@ export class AxeDataHub {
         const seq = ++this.liveSeq;
         this.upsertMessage(e.message, seq);
         this.notifyMessages(e.chat_id);
+        const card = flagsOf(e.message).form;
+        if (card?.id && card.state) {
+          const rec = this.forms.get(card.id);
+          if (rec) {
+            rec.data = { state: card.state, error: rec.data?.error ?? null };
+            rec.status = "ready";
+            rec.error = null;
+            rec.updatedAt = this.clock.now();
+            rec.liveRev = Math.max(rec.liveRev, seq);
+            rec.rev++;
+            this.notifyForm(card.id);
+          }
+        }
         return;
       }
       case "chat_changed": {
@@ -723,6 +1004,97 @@ export class AxeDataHub {
       }
       case "loadMoreChats": {
         return (await this.loadMoreChats(a.q, a.limit ?? DEFAULT_SEARCH_LIMIT)) as HubActionResult<A>;
+      }
+      case "createBot": {
+        if (!this.transport.createBot) {
+          return { ok: false, status: 501, error: "createBot not supported" } as HubActionResult<A>;
+        }
+        const res = await this.transport.createBot(a.bot);
+        if (res.ok) {
+          const seq = ++this.liveSeq;
+          this.bots.set(res.value.name, { data: res.value, rev: ++this.entityRev, liveRev: seq });
+          if (!this.botsList.names.includes(res.value.name)) {
+            this.botsList.names = [...this.botsList.names, res.value.name];
+          }
+          this.botsList.status = "ready";
+          this.botsList.error = null;
+          this.botsList.rev++;
+          this.notifyBots();
+          void this.fetchBotsList(true);
+        }
+        return res as HubActionResult<A>;
+      }
+      case "addRuntime": {
+        if (!this.transport.addRuntime) {
+          return { ok: false, status: 501, error: "addRuntime not supported" } as HubActionResult<A>;
+        }
+        const res = await this.transport.addRuntime(a.harness);
+        if (res.ok) void this.fetchRuntimes(true);
+        return res as HubActionResult<A>;
+      }
+      case "installRuntime": {
+        if (!this.transport.installRuntime) {
+          return { ok: false, status: 501, error: "installRuntime not supported" } as HubActionResult<A>;
+        }
+        const res = await this.transport.installRuntime(a.harness);
+        if (res.ok) void this.fetchRuntimes(true);
+        return res as HubActionResult<A>;
+      }
+      case "loginRuntime": {
+        if (!this.transport.loginRuntime) {
+          return { ok: false, status: 501, error: "loginRuntime not supported" } as HubActionResult<A>;
+        }
+        return (await this.transport.loginRuntime(a.name, { method: a.method, provider: a.provider })) as HubActionResult<A>;
+      }
+      case "submitForm": {
+        if (!this.transport.submitForm) {
+          return { ok: false, status: 501, error: "submitForm not supported" } as HubActionResult<A>;
+        }
+        const res = await this.transport.submitForm(a.formId, a.sealed);
+        if (res.ok) {
+          const seq = ++this.liveSeq;
+          const rec = this.ensureFormRecord(a.formId);
+          rec.data = res.value;
+          rec.status = "ready";
+          rec.error = null;
+          rec.updatedAt = this.clock.now();
+          rec.liveRev = Math.max(rec.liveRev, seq);
+          rec.rev++;
+          this.notifyForm(a.formId);
+        }
+        return res as HubActionResult<A>;
+      }
+      case "setNodeStt": {
+        if (!this.transport.setNodeStt) {
+          return { ok: false, status: 501, error: "setNodeStt not supported" } as HubActionResult<A>;
+        }
+        const res = await this.transport.setNodeStt(a.node, a.model);
+        if (res.ok) this.applyNodeStt(a.node, res.value);
+        return res as HubActionResult<A>;
+      }
+      case "installNodeStt": {
+        if (!this.transport.installNodeStt) {
+          return { ok: false, status: 501, error: "installNodeStt not supported" } as HubActionResult<A>;
+        }
+        const res = await this.transport.installNodeStt(a.node, a.model);
+        if (res.ok) void this.fetchNodeStt(a.node, true);
+        return res as HubActionResult<A>;
+      }
+      case "cancelNodeStt": {
+        if (!this.transport.cancelNodeStt) {
+          return { ok: false, status: 501, error: "cancelNodeStt not supported" } as HubActionResult<A>;
+        }
+        const res = await this.transport.cancelNodeStt(a.node, a.model);
+        if (res.ok) void this.fetchNodeStt(a.node, true);
+        return res as HubActionResult<A>;
+      }
+      case "removeNodeStt": {
+        if (!this.transport.removeNodeStt) {
+          return { ok: false, status: 501, error: "removeNodeStt not supported" } as HubActionResult<A>;
+        }
+        const res = await this.transport.removeNodeStt(a.node, a.model);
+        if (res.ok) void this.fetchNodeStt(a.node, true);
+        return res as HubActionResult<A>;
       }
     }
   }
@@ -1148,6 +1520,314 @@ export class AxeDataHub {
     }
   }
 
+  // ---- Primitive Fetches (Bots, Nodes, Runtimes, Forms, Node STT) --------
+
+  private async fetchBotsList(force: boolean): Promise<void> {
+    if (!this.connected || this.disposed || !this.transport.listBots) return;
+    const now = this.clock.now();
+    const slice = this.botsList;
+    if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.bots) return;
+    if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      return slice.inFlight.promise;
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const controller = new AbortController();
+
+    if (slice.status === "idle") {
+      slice.status = "loading";
+      slice.error = null;
+      this.notifyBots();
+    }
+
+    const promise = (async () => {
+      let res: Result<BotSummary[]>;
+      try {
+        res = await this.transport.listBots!(controller.signal);
+      } catch (e) {
+        res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      }
+      if (this.disposed || reqEpoch !== this.epoch) return;
+      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+
+      if (!res.ok) {
+        // Keep cached list on background refresh failure; next trigger retries.
+        if (slice.updatedAt === 0) {
+          slice.status = "error";
+          slice.error = res.error;
+          slice.rev++;
+          this.notifyBots();
+        }
+        return;
+      }
+
+      const nextNames: string[] = [];
+      const seen = new Set<string>();
+      for (const b of res.value) {
+        if (!seen.has(b.name)) {
+          seen.add(b.name);
+          nextNames.push(b.name);
+        }
+        const existing = this.bots.get(b.name);
+        if (!existing || existing.liveRev <= startSeq) {
+          this.bots.set(b.name, { data: b, rev: ++this.entityRev, liveRev: existing?.liveRev ?? 0 });
+        }
+      }
+      // Preserve any bot created locally while REST was in flight.
+      for (const name of slice.names) {
+        if (seen.has(name)) continue;
+        const rec = this.bots.get(name);
+        if (rec && rec.liveRev > startSeq) {
+          seen.add(name);
+          nextNames.push(name);
+        }
+      }
+      // Remove bots no longer present (e.g. externally renamed/deleted).
+      for (const name of [...this.bots.keys()]) {
+        if (!seen.has(name)) this.bots.delete(name);
+      }
+
+      slice.names = nextNames;
+      slice.status = "ready";
+      slice.error = null;
+      slice.updatedAt = this.clock.now();
+      slice.rev++;
+      this.notifyBots();
+    })();
+
+    slice.inFlight = { epoch: reqEpoch, startSeq, controller, promise };
+    return promise;
+  }
+
+  private async fetchNodesList(force: boolean): Promise<void> {
+    if (!this.connected || this.disposed || !this.transport.listNodes) return;
+    const now = this.clock.now();
+    const slice = this.nodesList;
+    if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.nodes) return;
+    if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      return slice.inFlight.promise;
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const controller = new AbortController();
+
+    if (slice.status === "idle") {
+      slice.status = "loading";
+      slice.error = null;
+      this.notifyNodes();
+    }
+
+    const promise = (async () => {
+      let res: Result<NodeSummary[]>;
+      try {
+        res = await this.transport.listNodes!(controller.signal);
+      } catch (e) {
+        res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      }
+      if (this.disposed || reqEpoch !== this.epoch) return;
+      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+
+      if (!res.ok) {
+        if (slice.updatedAt === 0) {
+          slice.status = "error";
+          slice.error = res.error;
+          slice.rev++;
+          this.notifyNodes();
+        }
+        return;
+      }
+
+      const nextNames: string[] = [];
+      const seen = new Set<string>();
+      for (const n of res.value) {
+        if (!seen.has(n.name)) {
+          seen.add(n.name);
+          nextNames.push(n.name);
+        }
+        this.nodes.set(n.name, { data: n, rev: ++this.entityRev, liveRev: 0 });
+      }
+      for (const name of [...this.nodes.keys()]) {
+        if (!seen.has(name)) this.nodes.delete(name);
+      }
+
+      slice.names = nextNames;
+      slice.status = "ready";
+      slice.error = null;
+      slice.updatedAt = this.clock.now();
+      slice.rev++;
+      this.notifyNodes();
+    })();
+
+    slice.inFlight = { epoch: reqEpoch, startSeq, controller, promise };
+    return promise;
+  }
+
+  private async fetchRuntimes(force: boolean): Promise<void> {
+    if (!this.connected || this.disposed || !this.transport.getRuntimes) return;
+    const now = this.clock.now();
+    const slice = this.runtimesSlice;
+    if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.runtimes) return;
+    if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      return slice.inFlight.promise;
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const controller = new AbortController();
+
+    if (slice.status === "idle") {
+      slice.status = "loading";
+      slice.error = null;
+      this.notifyRuntimes();
+    }
+
+    const promise = (async () => {
+      let res: Result<RuntimesView>;
+      try {
+        res = await this.transport.getRuntimes!(controller.signal);
+      } catch (e) {
+        res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      }
+      if (this.disposed || reqEpoch !== this.epoch) return;
+      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+
+      if (!res.ok) {
+        if (slice.updatedAt === 0) {
+          slice.status = "error";
+          slice.error = res.error;
+          slice.rev++;
+          this.notifyRuntimes();
+        }
+        return;
+      }
+
+      slice.data = res.value;
+      slice.status = "ready";
+      slice.error = null;
+      slice.updatedAt = this.clock.now();
+      slice.rev++;
+      this.notifyRuntimes();
+    })();
+
+    slice.inFlight = { epoch: reqEpoch, startSeq, controller, promise };
+    return promise;
+  }
+
+  private async fetchForm(formId: string, force: boolean): Promise<void> {
+    if (!this.connected || this.disposed || !this.transport.getForm) return;
+    const rec = this.ensureFormRecord(formId);
+    const now = this.clock.now();
+    if (!force && rec.status === "ready" && now - rec.updatedAt < this.freshMs.forms) return;
+    if (rec.inFlight && rec.inFlight.epoch === this.epoch) {
+      return rec.inFlight.promise;
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const controller = new AbortController();
+
+    if (rec.status === "idle") {
+      rec.status = "loading";
+      rec.error = null;
+      this.notifyForm(formId);
+    }
+
+    const promise = (async () => {
+      let res: Result<FormState>;
+      try {
+        res = await this.transport.getForm!(formId, controller.signal);
+      } catch (e) {
+        res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      }
+      if (this.disposed || reqEpoch !== this.epoch) return;
+      if (rec.inFlight?.controller === controller) rec.inFlight = null;
+
+      if (!res.ok) {
+        if (rec.updatedAt === 0) {
+          rec.status = "error";
+          rec.error = res.error;
+          rec.rev++;
+          this.notifyForm(formId);
+        }
+        return;
+      }
+
+      // Never overwrite a newer WS/submitForm state with a stale REST read.
+      if (rec.liveRev <= startSeq) {
+        rec.data = res.value;
+      }
+      rec.status = "ready";
+      rec.error = null;
+      rec.updatedAt = this.clock.now();
+      rec.rev++;
+      this.notifyForm(formId);
+    })();
+
+    rec.inFlight = { epoch: reqEpoch, startSeq, controller, promise };
+    return promise;
+  }
+
+  private async fetchNodeStt(node: string, force: boolean): Promise<void> {
+    if (!this.connected || this.disposed || !this.transport.getNodeStt) return;
+    const slice = this.ensureNodeSttSlice(node);
+    const now = this.clock.now();
+    if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.nodeStt) return;
+    if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      return slice.inFlight.promise;
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const controller = new AbortController();
+
+    if (slice.status === "idle") {
+      slice.status = "loading";
+      slice.error = null;
+      this.notifyNodeStt(node);
+    }
+
+    const promise = (async () => {
+      let res: Result<SttView>;
+      try {
+        res = await this.transport.getNodeStt!(node, controller.signal);
+      } catch (e) {
+        res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      }
+      if (this.disposed || reqEpoch !== this.epoch) return;
+      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+
+      if (!res.ok) {
+        slice.status = "error";
+        slice.error = res.error;
+        slice.rev++;
+        this.notifyNodeStt(node);
+        return;
+      }
+
+      slice.data = res.value;
+      slice.status = "ready";
+      slice.error = null;
+      slice.updatedAt = this.clock.now();
+      slice.rev++;
+      this.notifyNodeStt(node);
+    })();
+
+    slice.inFlight = { epoch: reqEpoch, startSeq, controller, promise };
+    return promise;
+  }
+
+  private applyNodeStt(node: string, stt: SttView): void {
+    const slice = this.ensureNodeSttSlice(node);
+    slice.data = stt;
+    slice.status = "ready";
+    slice.error = null;
+    slice.updatedAt = this.clock.now();
+    slice.rev++;
+    this.notifyNodeStt(node);
+  }
+
   // ---- Normalized Entity Helpers -----------------------------------------
 
   private upsertChat(c: Chat, liveRev: number): void {
@@ -1289,6 +1969,45 @@ export class AxeDataHub {
     return rec;
   }
 
+  private ensureFormRecord(formId: string): FormRecord {
+    let rec = this.forms.get(formId);
+    if (!rec) {
+      rec = {
+        formId,
+        data: undefined,
+        status: "idle",
+        error: null,
+        updatedAt: 0,
+        rev: 0,
+        liveRev: 0,
+        inFlight: null,
+        refCount: 0,
+        lastUnobservedAt: null,
+      };
+      this.forms.set(formId, rec);
+    }
+    return rec;
+  }
+
+  private ensureNodeSttSlice(node: string): NodeSttSlice {
+    let slice = this.nodeSttMap.get(node);
+    if (!slice) {
+      slice = {
+        node,
+        data: null,
+        status: "idle",
+        error: null,
+        updatedAt: 0,
+        rev: 0,
+        inFlight: null,
+        refCount: 0,
+        lastUnobservedAt: null,
+      };
+      this.nodeSttMap.set(node, slice);
+    }
+    return slice;
+  }
+
   private retainSpec(spec: ViewSpec): void {
     switch (spec.kind) {
       case "chats.summary":
@@ -1312,6 +2031,27 @@ export class AxeDataHub {
           rec.refCount++;
           rec.lastUnobservedAt = null;
         }
+        return;
+      }
+      case "bots.list":
+        this.botsList.refCount++;
+        return;
+      case "nodes.list":
+        this.nodesList.refCount++;
+        return;
+      case "runtimes.list":
+        this.runtimesSlice.refCount++;
+        return;
+      case "form.detail": {
+        const rec = this.ensureFormRecord(spec.formId);
+        rec.refCount++;
+        rec.lastUnobservedAt = null;
+        return;
+      }
+      case "node.stt": {
+        const slice = this.ensureNodeSttSlice(spec.node);
+        slice.refCount++;
+        slice.lastUnobservedAt = null;
         return;
       }
     }
@@ -1358,6 +2098,37 @@ export class AxeDataHub {
         }
         return;
       }
+      case "bots.list":
+        this.botsList.refCount = Math.max(0, this.botsList.refCount - 1);
+        return;
+      case "nodes.list":
+        this.nodesList.refCount = Math.max(0, this.nodesList.refCount - 1);
+        return;
+      case "runtimes.list":
+        this.runtimesSlice.refCount = Math.max(0, this.runtimesSlice.refCount - 1);
+        return;
+      case "form.detail": {
+        const rec = this.forms.get(spec.formId);
+        if (rec) {
+          rec.refCount = Math.max(0, rec.refCount - 1);
+          if (rec.refCount === 0) {
+            rec.lastUnobservedAt = now;
+            this.schedulePrune();
+          }
+        }
+        return;
+      }
+      case "node.stt": {
+        const slice = this.nodeSttMap.get(spec.node);
+        if (slice) {
+          slice.refCount = Math.max(0, slice.refCount - 1);
+          if (slice.refCount === 0) {
+            slice.lastUnobservedAt = now;
+            this.schedulePrune();
+          }
+        }
+        return;
+      }
     }
   }
 
@@ -1374,6 +2145,21 @@ export class AxeDataHub {
         return;
       case "refs.batch":
         if (spec.refs.length > 0) this.queueRefs([...new Set(spec.refs)], force);
+        return;
+      case "bots.list":
+        void this.fetchBotsList(force);
+        return;
+      case "nodes.list":
+        void this.fetchNodesList(force);
+        return;
+      case "runtimes.list":
+        void this.fetchRuntimes(force);
+        return;
+      case "form.detail":
+        void this.fetchForm(spec.formId, force);
+        return;
+      case "node.stt":
+        void this.fetchNodeStt(spec.node, force);
         return;
     }
   }
@@ -1469,6 +2255,52 @@ export class AxeDataHub {
       hasUnobservedRemaining = true;
     }
 
+    // 4. Forms
+    const unobservedForms: FormRecord[] = [];
+    for (const rec of this.forms.values()) {
+      if (rec.refCount > 0) continue;
+      if (rec.lastUnobservedAt !== null && now - rec.lastUnobservedAt >= this.lingerMs) {
+        rec.inFlight?.controller.abort();
+        this.forms.delete(rec.formId);
+      } else {
+        unobservedForms.push(rec);
+      }
+    }
+    if (unobservedForms.length > this.maxUnobservedForms) {
+      unobservedForms.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
+      const excess = unobservedForms.length - this.maxUnobservedForms;
+      for (let i = 0; i < excess; i++) {
+        unobservedForms[i].inFlight?.controller.abort();
+        this.forms.delete(unobservedForms[i].formId);
+      }
+      if (unobservedForms.length > excess) hasUnobservedRemaining = true;
+    } else if (unobservedForms.length > 0) {
+      hasUnobservedRemaining = true;
+    }
+
+    // 5. Node STT
+    const unobservedNodeStt: NodeSttSlice[] = [];
+    for (const slice of this.nodeSttMap.values()) {
+      if (slice.refCount > 0) continue;
+      if (slice.lastUnobservedAt !== null && now - slice.lastUnobservedAt >= this.lingerMs) {
+        slice.inFlight?.controller.abort();
+        this.nodeSttMap.delete(slice.node);
+      } else {
+        unobservedNodeStt.push(slice);
+      }
+    }
+    if (unobservedNodeStt.length > this.maxUnobservedNodeStt) {
+      unobservedNodeStt.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
+      const excess = unobservedNodeStt.length - this.maxUnobservedNodeStt;
+      for (let i = 0; i < excess; i++) {
+        unobservedNodeStt[i].inFlight?.controller.abort();
+        this.nodeSttMap.delete(unobservedNodeStt[i].node);
+      }
+      if (unobservedNodeStt.length > excess) hasUnobservedRemaining = true;
+    } else if (unobservedNodeStt.length > 0) {
+      hasUnobservedRemaining = true;
+    }
+
     if (hasUnobservedRemaining) this.schedulePrune();
   }
 
@@ -1556,6 +2388,65 @@ export class AxeDataHub {
         };
         return snap;
       }
+      case "bots.list": {
+        const bots: BotSummary[] = [];
+        for (const name of this.botsList.names) {
+          const rec = this.bots.get(name);
+          if (rec) bots.push(rec.data);
+        }
+        const snap: BotsListSnapshot = {
+          kind: "bots.list",
+          status: this.botsList.status,
+          bots,
+          error: this.botsList.error,
+        };
+        return snap;
+      }
+      case "nodes.list": {
+        const nodes: NodeSummary[] = [];
+        for (const name of this.nodesList.names) {
+          const rec = this.nodes.get(name);
+          if (rec) nodes.push(rec.data);
+        }
+        const snap: NodesListSnapshot = {
+          kind: "nodes.list",
+          status: this.nodesList.status,
+          nodes,
+          error: this.nodesList.error,
+        };
+        return snap;
+      }
+      case "runtimes.list": {
+        const snap: RuntimesListSnapshot = {
+          kind: "runtimes.list",
+          status: this.runtimesSlice.status,
+          view: this.runtimesSlice.data,
+          error: this.runtimesSlice.error,
+        };
+        return snap;
+      }
+      case "form.detail": {
+        const rec = this.forms.get(spec.formId);
+        const snap: FormDetailSnapshot = {
+          kind: "form.detail",
+          formId: spec.formId,
+          status: rec?.status ?? "idle",
+          form: rec?.data,
+          error: rec?.error ?? null,
+        };
+        return snap;
+      }
+      case "node.stt": {
+        const slice = this.nodeSttMap.get(spec.node);
+        const snap: NodeSttSnapshot = {
+          kind: "node.stt",
+          node: spec.node,
+          status: slice?.status ?? "idle",
+          stt: slice?.data ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
     }
   }
 
@@ -1608,12 +2499,66 @@ export class AxeDataHub {
     }
   }
 
+  private notifyBots(): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "bots.list") this.emitSub(sub);
+    }
+  }
+
+  private notifyNodes(): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "nodes.list") this.emitSub(sub);
+    }
+  }
+
+  private notifyRuntimes(): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "runtimes.list") this.emitSub(sub);
+    }
+  }
+
+  private notifyForm(formId: string): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "form.detail" && sub.spec.formId === formId) this.emitSub(sub);
+    }
+  }
+
+  private notifyNodeStt(node: string): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "node.stt" && sub.spec.node === node) this.emitSub(sub);
+    }
+  }
+
   // ---- Cleanup Helpers ---------------------------------------------------
 
   private abortAllInFlight(): void {
     if (this.chatsList.inFlight) {
       this.chatsList.inFlight.controller.abort();
       this.chatsList.inFlight = null;
+    }
+    if (this.botsList.inFlight) {
+      this.botsList.inFlight.controller.abort();
+      this.botsList.inFlight = null;
+    }
+    if (this.nodesList.inFlight) {
+      this.nodesList.inFlight.controller.abort();
+      this.nodesList.inFlight = null;
+    }
+    if (this.runtimesSlice.inFlight) {
+      this.runtimesSlice.inFlight.controller.abort();
+      this.runtimesSlice.inFlight = null;
+    }
+    for (const rec of this.forms.values()) {
+      if (rec.inFlight) {
+        rec.inFlight.controller.abort();
+        rec.inFlight = null;
+      }
+    }
+    for (const slice of this.nodeSttMap.values()) {
+      if (slice.inFlight) {
+        slice.inFlight.controller.abort();
+        slice.inFlight = null;
+      }
     }
     for (const s of this.messagesByChat.values()) {
       if (s.inFlight) {
@@ -1667,5 +2612,7 @@ function insertSortedUnique(sorted: number[], id: number): number[] {
 function touchKey(scope: TouchScope): string {
   if (typeof scope === "string") return scope;
   if (scope.kind === "chat.messages") return `chat.messages:${scope.chatId}`;
+  if (scope.kind === "form.detail") return `form.detail:${scope.formId}`;
+  if (scope.kind === "node.stt") return `node.stt:${scope.node}`;
   return `chats.search:${scope.limit ?? DEFAULT_SEARCH_LIMIT}:${scope.q.trim()}`;
 }

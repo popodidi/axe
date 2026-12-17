@@ -10,7 +10,7 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { botOf, MockApi } from "../test/mock-api";
 import { eventually, mountApp, settle } from "../test/render";
-import { BOTS_FRESH_MS, BOTS_REFRESH_DEBOUNCE_MS } from "./chat-data";
+import { BOTS_FRESH_MS, BOTS_REFRESH_DEBOUNCE_MS } from "./hub-client";
 
 const composer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]');
 const toggleCmdk = () => fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
@@ -82,5 +82,27 @@ describe("bots made after load", () => {
     await debounce();
     toggleCmdk();
     await eventually(() => expect(startable()).toEqual(["late"]));
+  });
+
+  it("picks up externally renamed and archived bots on refresh", async () => {
+    const api = await loaded();
+    api.bots.push(botOf("alpha"), botOf("beta"));
+    later(BOTS_FRESH_MS + 1);
+    toggleCmdk();
+    await debounce();
+    await eventually(() => expect(startable()).toEqual(["alpha", "beta"]));
+    toggleCmdk();
+    await settle();
+
+    // Externally rename alpha -> alpha-renamed and archive beta
+    api.bots = [
+      ...api.bots.filter((b) => b.name !== "alpha" && b.name !== "beta"),
+      botOf("alpha-renamed"),
+      botOf("beta", { archived: true }),
+    ];
+    later(BOTS_FRESH_MS + 1);
+    toggleCmdk();
+    await debounce();
+    await eventually(() => expect(startable()).toEqual(["alpha-renamed"]));
   });
 });

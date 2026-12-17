@@ -20,6 +20,7 @@ import { Alert, Button } from "@axe-os/ui";
 import { useEffect, useState } from "react";
 import type { FormCard, FormState } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
+import { useHubForm } from "../hub-client";
 import { complete, keyTrust, openFormLink, sealForm, trustKey, type FormValue, type OpenedForm } from "../sealing";
 import styles from "./sealed-form-card.module.css";
 import { SealedFormFields } from "./sealed-form-fields";
@@ -71,7 +72,6 @@ export function SealedFormCard({ card, readOnly }: { card: FormCard; readOnly: b
   const api = useAxe();
   const [opened, setOpened] = useState<OpenedForm | null>(null);
   const [bad, setBad] = useState<string | null>(null);
-  const [server, setServer] = useState<FormState | undefined>(undefined);
   const [values, setValues] = useState<Record<string, FormValue>>({});
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState(false);
@@ -101,18 +101,10 @@ export function SealedFormCard({ card, readOnly }: { card: FormCard; readOnly: b
     };
   }, [card.id, card.link]);
 
-  // The server's state once (the card's own state stays live).
-  const form = opened?.spec.form;
-  useEffect(() => {
-    if (!form) return;
-    let live = true;
-    void api.getForm(form).then((r) => {
-      if (live && r.ok) setServer(r.value);
-    });
-    return () => {
-      live = false;
-    };
-  }, [api, form]);
+  // The server's state via Main's AxeDataHub (plaintext values never cross IPC).
+  const form = opened?.spec.form ?? null;
+  const formView = useHubForm(form);
+  const server = formView.data;
 
   // The countdown, and the expiry when it comes.
   useEffect(() => {
@@ -143,12 +135,12 @@ export function SealedFormCard({ card, readOnly }: { card: FormCard; readOnly: b
     setError(null);
     try {
       const sealed = await sealForm(opened, values);
-      const r = await unwrap(api.submitForm(opened.spec.form, sealed));
+      const r = await unwrap(api.hubAction({ type: "submitForm", formId: opened.spec.form, sealed }));
       if (r.error && r.state === "open") throw new Error(r.error);
       if (r.state === "delivered") {
         setDone(true);
         setValues({});
-      } else setServer(r);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

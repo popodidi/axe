@@ -12,7 +12,7 @@ use crate::{Caller, Class, Op, Reply, Request, ServiceError, Work};
 
 /// What the adapter serving the service layer (the server) provides: its
 /// database and the state only it holds.
-pub trait Host {
+pub trait Host: Send + Sync + 'static {
     /// A database connection: a read-only one for `read`, else the writer.
     fn conn(&self, read: bool) -> MutexGuard<'_, Connection>;
     /// Whether the owned-work gate refuses (`[server] owned_work =
@@ -88,6 +88,193 @@ pub trait Host {
         req: Value,
         timeout: std::time::Duration,
     ) -> Result<Value, ServiceError>;
+    /// Current admission state view (`GET /api/admission`).
+    fn admission_view(&self) -> Value;
+    /// Sends an admission control job (`admission_hold` or `admission_release`)
+    /// to the target node.
+    fn admission_job(&self, job: Value) -> Result<Value, ServiceError>;
+    /// Accepts ask recommendations (`core::Axe::accept_recs`).
+    fn accept_recs(
+        &self,
+        actor: &axe_core::db::Actor,
+        items: &[axe_core::ask::RetroItem],
+    ) -> Result<usize, ServiceError>;
+    /// The sealed form store (`st.forms`).
+    fn forms(&self) -> &axe_core::form::Forms;
+    /// The sealed form page URL base (`st.form_page`).
+    fn form_page(&self) -> &str;
+    /// Validates that `bot` can send a Telegram sealed-form prompt.
+    fn form_sender_ok(&self, bot: &str) -> Result<(), ServiceError>;
+    /// Validates, relays `form_sign` to the target node, and stores the form.
+    fn form_sign(
+        &self,
+        req: &axe_core::sealed::Request,
+        now: i64,
+    ) -> Result<axe_core::form::Form, ServiceError>;
+    /// Sends a Telegram prompt for `form` via `bot`.
+    fn form_prompt(&self, form: &axe_core::form::Form, bot: &str) -> Value;
+    /// Posts a sealed-form card for `form` in chat `chat` as `who`.
+    fn form_post(
+        &self,
+        form: &axe_core::form::Form,
+        chat: i64,
+        who: &str,
+        chain: axe_core::messaging::Chain,
+    ) -> Result<Value, ServiceError>;
+    /// Records an audit event on the form's target (task or bot).
+    fn form_event(&self, form: &axe_core::form::Form, body: &str);
+    /// Submits a sealed reply and delivers it to the node (`core::Axe::form_submit`).
+    fn form_submit(&self, sealed: &str) -> Result<axe_core::form::Form, ServiceError>;
+    /// The portal base URL (`st.links().portal()`), if configured.
+    fn portal_url(&self) -> Option<String>;
+    /// A full portal page URL for `path` (`st.links().page(path)`), if configured.
+    fn page_url(&self, path: &str) -> Option<String>;
+    /// Mints a one-time web login link (`(path, expires_epoch)`).
+    fn login_link(
+        &self,
+        ttl: i64,
+        next: Option<&str>,
+        role: Option<&str>,
+        by: &iam::By,
+    ) -> Result<(String, i64), ServiceError>;
+    /// Sends an owner alert on `bot`'s channel (or the ops bot's).
+    fn owner_alert(&self, bot: &str, text: &str) -> Value;
+    /// Side-effects of a cross-bot IAM denial: `security_drop` event and
+    /// rate-limited owner alert.
+    fn on_cross_bot_denial(
+        &self,
+        principal: &str,
+        bot: &str,
+        perm: &str,
+        policy: Option<&str>,
+        method: &str,
+        path: &[String],
+    );
+    /// Chat event sink (`messaging::EventSink`) for chat mutations.
+    fn chat_sink(&self) -> Box<dyn axe_core::messaging::EventSink + '_>;
+    /// Checks whether `agent` is an enabled bot runtime on `node`.
+    fn bot_runtime_ok(&self, node: &str, agent: &str) -> Result<(), ServiceError>;
+    /// Current wake-hold status for `bot` (`GET /api/bots`, `GET /api/bots/{name}`).
+    fn bot_wake_hold(&self, bot: &axe_core::bot::Bot) -> Value;
+    /// Edits bot `name` (`core::Axe::bot_edit`).
+    fn bot_edit(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        edit: &axe_core::bot::Edit,
+        why: &str,
+    ) -> Result<axe_core::bot::Bot, ServiceError>;
+    /// Changes bot `name`'s state (`pause`, `resume`, `stop`, `reset`).
+    fn bot_change_in(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        action: &str,
+        context: Option<&str>,
+    ) -> Result<axe_core::bot::Bot, ServiceError>;
+    /// Archives notes text into the bot's notes archive doc.
+    fn bot_archive_notes(
+        &self,
+        bot: &axe_core::bot::Bot,
+        actor: &str,
+        text: &str,
+    ) -> Result<Value, ServiceError>;
+    /// Completes a bot rename (updates gateway, returns API payload).
+    fn bot_renamed(
+        &self,
+        actor: &axe_core::db::Actor,
+        bot: axe_core::bot::Bot,
+        moved: axe_core::bot::Renamed,
+    ) -> Value;
+    /// Notifies channel supervisor after bot archive/unarchive.
+    fn bot_archived(&self, bot: &str);
+    /// Fetches a bot run's log slice.
+    fn bot_run_log(&self, run_id: i64, query: &[(String, String)]) -> Result<Value, ServiceError>;
+    /// Fetches a bot run's metadata.
+    fn bot_run_meta(&self, run_id: i64) -> Result<Value, ServiceError>;
+    /// Bot board view (`GET /api/bots/{name}/board`).
+    fn bot_board(&self, name: &str, since: Option<i64>) -> Result<Value, ServiceError>;
+    /// Bot board items (`GET /api/bots/{name}/board/items`).
+    fn bot_board_items(&self, name: &str) -> Result<Value, ServiceError>;
+    /// Adds a board item.
+    fn bot_board_add(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        item: &axe_core::board::NewItem,
+    ) -> Result<Value, ServiceError>;
+    /// Edits a board item.
+    fn bot_board_edit(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        id: i64,
+        edit: &axe_core::board::ItemEdit,
+    ) -> Result<Value, ServiceError>;
+    /// Changes a board item's state (`done`, `drop`, `reopen`).
+    fn bot_board_state(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        id: i64,
+        state: &str,
+        why: &str,
+    ) -> Result<Value, ServiceError>;
+    /// Parks a card onto the board.
+    fn bot_board_park(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        park: &axe_core::board::Park,
+        wake: bool,
+    ) -> Result<Value, ServiceError>;
+    /// Bot board views (`GET /api/bots/{name}/board/views`).
+    fn bot_board_views(&self, name: &str) -> Result<Value, ServiceError>;
+    /// Updates a board view.
+    fn bot_board_view_set(
+        &self,
+        actor: &axe_core::db::Actor,
+        name: &str,
+        channel: &str,
+        chat: i64,
+        thread: i64,
+        edit: &axe_core::board::ViewEdit,
+    ) -> Result<Value, ServiceError>;
+    /// Whether channel `id`'s gateway poller is running.
+    fn bot_channel_running(&self, id: i64) -> bool;
+    /// Connects a bot's channel (`PUT /api/bots/{name}/channels/{kind}`).
+    fn bot_channel_connect(
+        &self,
+        name: &str,
+        kind: &str,
+        body: Value,
+        actor: axe_core::db::Actor,
+    ) -> Result<Reply, ServiceError>;
+    /// Updates a bot's channel (`PATCH /api/bots/{name}/channels/{kind}`).
+    fn bot_channel_set(
+        &self,
+        name: &str,
+        kind: &str,
+        body: Value,
+        actor: axe_core::db::Actor,
+    ) -> Result<Reply, ServiceError>;
+    /// Restarts pairing for a bot's channel (`POST /api/bots/{name}/channels/{kind}/pair`).
+    fn bot_channel_pair(
+        &self,
+        name: &str,
+        kind: &str,
+        actor: axe_core::db::Actor,
+    ) -> Result<Reply, ServiceError>;
+    /// Removes a bot's channel (`DELETE /api/bots/{name}/channels/{kind}`).
+    fn bot_channel_rm(
+        &self,
+        name: &str,
+        kind: &str,
+        actor: axe_core::db::Actor,
+    ) -> Result<Reply, ServiceError>;
+    /// Dispatches a JSON Telegram gateway action (`send`, `send-sealed`,
+    /// `edit`, `retro`, `pin`, `unpin`, `react`, `delete`, `typing`).
+    fn bot_tg_action(&self, name: &str, action: &str, body: Value) -> Result<Value, ServiceError>;
 }
 
 /// The service layer over one host.
@@ -100,19 +287,25 @@ impl<'h> Service<'h> {
         Service { host }
     }
 
-    /// Runs `op` for `caller`: its permission ([`Op::perm`], `iam::check`
-    /// on `*`), then its class (the owned-work gate for [`Class::Work`]),
-    /// then its handler. A refusal is a 403 [`ServiceError`] and nothing
-    /// changes.
+    /// Runs `op` for `caller`: cross-bot wake gate (for `bot.wake`), its
+    /// permission ([`Op::perm`], `iam::check` on [`Op::resource_of`] or `*`),
+    /// its class (the owned-work gate for [`Class::Work`]), any op-level
+    /// security check ([`Op::security_check`]), then its handler. A refusal
+    /// is a 403 [`ServiceError`] and nothing changes.
     pub fn dispatch(&self, op: &Op, caller: &Caller, req: &Request) -> Result<Reply, ServiceError> {
-        self.check_perm(op, caller)?;
+        if op.id == "bot.wake" {
+            self.wake_gate(caller, req)?;
+        }
+        self.check_perm(op, caller, req)?;
         match op.class {
             None | Some(Class::Collaboration) => {}
             Some(Class::Work) => self.work_gate(op, caller, req)?,
-            // The permission is the gate: no bot role holds a security
-            // operation's (`tests/service_ops.rs`), so a bot or task run is
-            // refused above unless the owner bound it one.
+            // Security ops either require a permission bots do not hold or
+            // declare `op.security_check` (enforced by `tests/service_ops.rs`).
             Some(Class::Security) => {}
+        }
+        if let Some(check) = op.security_check {
+            self.security_gate(check, caller, req)?;
         }
         (op.handler)(&Call {
             host: self.host,
@@ -121,27 +314,153 @@ impl<'h> Service<'h> {
         })
     }
 
-    fn check_perm(&self, op: &Op, caller: &Caller) -> Result<(), ServiceError> {
+    fn check_perm(&self, op: &Op, caller: &Caller, req: &Request) -> Result<(), ServiceError> {
         let Some(ctx) = &caller.checked else {
             return Ok(());
         };
-        let ok = iam::check(&self.host.conn(true), ctx, op.perm, "*")
-            .map_err(|e| ServiceError::forbidden(format!("checking access: {e:#}")))?;
+        let raw_resource = match op.resource_of {
+            Some(f) => f(req),
+            None => "*".to_string(),
+        };
+        let (ok, resource, own, policy) = {
+            let conn = self.host.conn(true);
+            let resource = match raw_resource.strip_prefix("wake:") {
+                Some(id) => match id.parse::<i64>() {
+                    Ok(id) => axe_core::bot::wake_bot_name(&conn, id)
+                        .map_err(|e| ServiceError::forbidden(format!("checking access: {e:#}")))?
+                        .map_or_else(|| "*".to_string(), |b| format!("bot:{b}")),
+                    Err(_) => "*".to_string(),
+                },
+                None => raw_resource,
+            };
+            let own = iam::acts_as(&conn, ctx)
+                .map_err(|e| ServiceError::forbidden(format!("checking access: {e:#}")))?;
+            let ok = iam::check(&conn, ctx, op.perm, &resource)
+                .map_err(|e| ServiceError::forbidden(format!("checking access: {e:#}")))?;
+            let policy = match resource.strip_prefix("bot:") {
+                Some(bot) if !ok => Some(
+                    iam::reach_policy(&conn, bot)
+                        .map_err(|e| ServiceError::forbidden(format!("checking access: {e:#}")))?,
+                ),
+                _ => None,
+            };
+            (ok, resource, own, policy)
+        };
         if ok {
             return Ok(());
         }
-        let why = format!(
-            "{} lacks {} on *{}",
+        let need = iam::effective_perm(own.as_deref(), op.perm, &resource);
+        let mut why = format!(
+            "{} lacks {need} on {resource}{}",
             ctx.principal,
-            op.perm,
             ctx.role_override
                 .as_deref()
                 .map(|r| format!(" (this credential carries only {r})"))
                 .unwrap_or_default()
         );
-        Err(ServiceError::forbidden(why)
-            .with("missing_perm", op.perm)
-            .with("blocked_by", "*"))
+        if let Some(h) = denial_hint(
+            &resource,
+            need,
+            policy,
+            own.as_deref().unwrap_or(&ctx.principal),
+        ) {
+            why = format!("{why}; {h}");
+        }
+        if let Some(bot) = resource
+            .strip_prefix("bot:")
+            .filter(|_| resource != ctx.principal)
+        {
+            self.host.on_cross_bot_denial(
+                &ctx.principal,
+                bot,
+                need,
+                policy,
+                &req.method,
+                &req.path,
+            );
+        }
+        let mut err = ServiceError::forbidden(why)
+            .with("missing_perm", need)
+            .with("blocked_by", resource);
+        if let Some(p) = policy {
+            err = err.with("policy", p);
+        }
+        Err(err)
+    }
+
+    /// Refuses a cross-bot wake (`bot.wake`) before the permission check so a
+    /// caller without `bot.reach` learns the `axe chat send` hint.
+    pub fn wake_gate(&self, caller: &Caller, req: &Request) -> Result<(), ServiceError> {
+        let target = req.param("name");
+        if target.is_empty() {
+            return Ok(());
+        }
+        let w = {
+            let conn = self.host.conn(true);
+            resolve_waker(&conn, caller, &req.body)
+                .map_err(|e| ServiceError::forbidden(format!("checking wake access: {e:#}")))?
+        };
+        let Some(why) = wake_refusal(&w, target) else {
+            return Ok(());
+        };
+        let detail = json!({"principal": caller.by.actor, "target": format!("bot:{target}"),
+            "method": req.method, "route": axe_core::metrics::route(&req.path),
+            "path": format!("/{}", req.path.join("/")), "reason": "cross_bot_wake"});
+        let now = axe_core::remote::epoch();
+        if let Err(e) = iam::record(
+            &self.host.conn(false),
+            &caller.by,
+            "deny",
+            &format!("bot:{target}"),
+            &detail,
+            Some(&why),
+            now,
+        ) {
+            axe_core::warn!("axe server: cross-bot wake deny: {e:#}");
+        }
+        axe_core::info!("axe server: wake refused: {why}");
+        Err(ServiceError::forbidden(why).with("blocked_by", format!("bot:{target}")))
+    }
+
+    /// Runs an op-level security-config check for bot/task-run callers
+    /// (executable bot fields, bot channels, sealed form target/sender).
+    fn security_gate(
+        &self,
+        check: crate::op::SecurityCheck,
+        caller: &Caller,
+        req: &Request,
+    ) -> Result<(), ServiceError> {
+        let Some(ctx) = caller.bot.as_ref().filter(|_| caller.owned_work_gated()) else {
+            return Ok(());
+        };
+        let found = {
+            let conn = self.host.conn(true);
+            check(&conn, ctx, req)
+        };
+        let (why, target) = match found {
+            Ok(None) => return Ok(()),
+            Ok(Some(d)) => d,
+            Err(e) => (
+                format!("checking security config access: {e:#}"),
+                "*".into(),
+            ),
+        };
+        let detail = json!({"principal": ctx.principal, "method": req.method,
+            "route": axe_core::metrics::route(&req.path), "path": format!("/{}", req.path.join("/")),
+            "class": "security"});
+        let now = axe_core::remote::epoch();
+        if let Err(e) = iam::record(
+            &self.host.conn(false),
+            &caller.by,
+            "deny",
+            &target,
+            &detail,
+            Some(&why),
+            now,
+        ) {
+            axe_core::warn!("axe server: security deny: {e:#}");
+        }
+        Err(ServiceError::forbidden(why).with("missing_perm", "iam.admin"))
     }
 
     /// The owned-work gate (docs/user/reference/api.md, Owned work): a bot or
@@ -489,7 +808,89 @@ fn item_denial(
                 )
             })
         }
+        Work::Bot => None,
     })
+}
+
+/// Hint appended to a cross-bot IAM denial (`bot.reach` / `bot.control`).
+fn denial_hint(resource: &str, perm: &str, policy: Option<&str>, caller: &str) -> Option<String> {
+    let bot = resource.strip_prefix("bot:")?;
+    let policy = policy?;
+    match perm {
+        "bot.reach" if policy == "owner_only" || policy == "allowlist" => Some(format!(
+            "bot:{bot} is {} to other principals (the owner can run `axe bot access allow {bot} {caller}`)",
+            if policy == "owner_only" {
+                "owner-only"
+            } else {
+                "allowlist-only"
+            }
+        )),
+        "bot.control" => Some(format!(
+            "control of another bot (its inbox, notes, board, schedules, subscriptions, \
+             Telegram) stays with the owner whatever its reach policy (bot:{bot} is \
+             {policy}), unless the owner grants bot.control on it"
+        )),
+        _ => None,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Waker {
+    Anyone,
+    Bot(String),
+    Task(String),
+    Agent,
+}
+
+fn resolve_waker(conn: &Connection, caller: &Caller, body: &Value) -> anyhow::Result<Waker> {
+    if caller.ops || caller.portal_session {
+        return Ok(Waker::Anyone);
+    }
+    let principal = if caller.open {
+        body["actor"].as_str().unwrap_or_default().to_string()
+    } else if caller.iam_ctx.principal == iam::AGENT {
+        return Ok(match iam::acts_as(conn, &caller.iam_ctx)? {
+            Some(bot) => Waker::Task(bot),
+            None => Waker::Agent,
+        });
+    } else {
+        caller.iam_ctx.principal.clone()
+    };
+    if principal.starts_with("bot:") {
+        return Ok(Waker::Bot(principal));
+    }
+    if principal != iam::AGENT {
+        return Ok(Waker::Anyone);
+    }
+    let session = body["session"].as_str().filter(|s| !s.is_empty());
+    let owner = match session {
+        Some(s) => axe_core::db::session_task_owner(conn, s)?,
+        None => None,
+    };
+    Ok(match owner.filter(|o| o.starts_with("bot:")) {
+        Some(bot) => Waker::Task(bot),
+        None => Waker::Agent,
+    })
+}
+
+fn wake_refusal(waker: &Waker, target: &str) -> Option<String> {
+    let ask = format!("ask it in chat: `axe chat send {target} '<request>'`");
+    match waker {
+        Waker::Anyone => None,
+        Waker::Bot(me) | Waker::Task(me) if me.strip_prefix("bot:") == Some(target) => None,
+        Waker::Bot(me) => Some(format!(
+            "{me} may not wake bot {target}: bots cannot wake other bots; {ask} \
+             (`axe bot wake` schedules only your own follow-ups)"
+        )),
+        Waker::Task(owner) => Some(format!(
+            "this task run may not wake bot {target}: a task run wakes only the bot that owns \
+             its task ({owner}); {ask}"
+        )),
+        Waker::Agent => Some(format!(
+            "this task run may not wake bot {target}: a task run wakes only the bot that owns \
+             its task, and no bot owns this one; {ask}"
+        )),
+    }
 }
 
 /// A tunnel owner as a work owner: `task:<N>` is that task's owner.

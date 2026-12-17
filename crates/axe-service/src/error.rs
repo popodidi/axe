@@ -22,6 +22,7 @@ impl ServiceError {
             403 => "forbidden",
             404 => "not_found",
             409 => "conflict",
+            429 => "rate_limited",
             503 => "unavailable",
             _ => "internal",
         };
@@ -88,6 +89,16 @@ impl From<anyhow::Error> for ServiceError {
     fn from(e: anyhow::Error) -> ServiceError {
         if let Some(s) = e.downcast_ref::<ServiceError>() {
             return s.clone();
+        }
+        if let Some(n) = e.downcast_ref::<axe_core::messaging::NoReach>() {
+            return ServiceError::forbidden(n.to_string())
+                .with("principal", n.principal.clone())
+                .with("missing_perm", "bot.reach")
+                .with("blocked_by", n.resource.clone())
+                .with("policy", "owner_only");
+        }
+        if let Some(r) = e.downcast_ref::<axe_core::messaging::RateLimited>() {
+            return ServiceError::new(429, r.to_string()).with("retry_after", r.retry_after);
         }
         let msg = format!("{e:#}");
         let status = if e.to_string() == "dispatcher lease expired" {

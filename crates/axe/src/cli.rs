@@ -4079,6 +4079,14 @@ enum RcCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Stream state changes from the client (snapshot, then revisioned
+    /// patches coalesced at 50 ms; ends with offline on disconnect)
+    Watch {
+        #[arg(value_name = "PATH")]
+        paths: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// `PATH=VALUE` pairs as an object; a VALUE that parses as JSON is JSON,
@@ -4176,7 +4184,119 @@ fn run_rc(c: &Client, target: Option<&str>, timeout: Option<f64>, command: RcCmd
                 None => print(&v)?,
             }
         }
+        RcCmd::Watch { paths, json } => {
+            let joined = paths.join(",");
+            let mut query = vec![("timeout_ms", timeout_ms.as_str())];
+            if !joined.is_empty() {
+                query.push(("paths", joined.as_str()));
+            }
+            let url = format!("{}/watch", rc_op::SHOW.url(&[target]));
+            let reader = c.stream(&url, &query)?;
+            rc_watch_read(reader, json)?;
+        }
     }
+    Ok(())
+}
+
+/// Reads an SSE watch stream from `reader`, printing each event as NDJSON
+/// (`--json`) or human-readable lines and flushing after every event.
+fn rc_watch_read(reader: Box<dyn std::io::Read + Send + Sync>, json: bool) -> Result<()> {
+    use std::io::{BufRead, BufReader, Write};
+    let mut event_name: Option<String> = None;
+    let mut data_lines: Vec<String> = Vec::new();
+    let mut out = std::io::stdout();
+    let mut dispatch = |ev: &mut Option<String>, data: &mut Vec<String>| -> Result<bool> {
+        if data.is_empty() {
+            *ev = None;
+            return Ok(false);
+        }
+        let raw = data.join("\n");
+        data.clear();
+        let name = ev.take();
+        let mut v: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({"raw": raw}));
+        if v.get("type").is_none() {
+            if let (Some(obj), Some(n)) = (v.as_object_mut(), name.as_deref()) {
+                obj.insert("type".into(), json!(n));
+            }
+        }
+        let kind = v["type"]
+            .as_str()
+            .or(name.as_deref())
+            .unwrap_or("event")
+            .to_string();
+        if json {
+            writeln!(out, "{}", serde_json::to_string(&v)?)?;
+            out.flush()?;
+        } else {
+            match kind.as_str() {
+                "snapshot" => {
+                    let rev = v["rev"].as_u64().unwrap_or(0);
+                    writeln!(out, "snapshot rev={rev}")?;
+                    if let Some(st) = v["state"].as_object() {
+                        let mut keys: Vec<&String> = st.keys().collect();
+                        keys.sort();
+                        for k in keys {
+                            writeln!(out, "  {k} = {}", st[k])?;
+                        }
+                    }
+                    out.flush()?;
+                }
+                "patch" => {
+                    let rev = v["rev"].as_u64().unwrap_or(0);
+                    writeln!(out, "patch rev={rev}")?;
+                    if let Some(p) = v["patch"].as_object() {
+                        let mut keys: Vec<&String> = p.keys().collect();
+                        keys.sort();
+                        for k in keys {
+                            writeln!(out, "  {k} = {}", p[k])?;
+                        }
+                    }
+                    out.flush()?;
+                }
+                "offline" => {
+                    let msg = v["message"].as_str().unwrap_or("rc client disconnected");
+                    writeln!(out, "offline: {msg}")?;
+                    out.flush()?;
+                }
+                "error" => {
+                    let code = v["code"].as_str().unwrap_or("rc_error");
+                    let msg = v["message"].as_str().unwrap_or("watch failed");
+                    anyhow::bail!("{code}: {msg}");
+                }
+                _ => {
+                    writeln!(out, "{kind}: {}", serde_json::to_string(&v)?)?;
+                    out.flush()?;
+                }
+            }
+        }
+        if kind == "offline" {
+            return Ok(true);
+        }
+        if kind == "error" {
+            let code = v["code"].as_str().unwrap_or("rc_error");
+            let msg = v["message"].as_str().unwrap_or("watch failed");
+            anyhow::bail!("{code}: {msg}");
+        }
+        Ok(false)
+    };
+    for line in BufReader::new(reader).lines() {
+        let line = line?;
+        if line.is_empty() {
+            if dispatch(&mut event_name, &mut data_lines)? {
+                return Ok(());
+            }
+            continue;
+        }
+        if line.starts_with(':') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("event:") {
+            event_name = Some(rest.trim().to_string());
+        } else if let Some(rest) = line.strip_prefix("data:") {
+            data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+        }
+    }
+    let _ = dispatch(&mut event_name, &mut data_lines)?;
     Ok(())
 }
 
@@ -7251,16 +7371,13 @@ fn run_board(c: &Client, bot: &str, command: &BoardCmd) -> Result<()> {
             item(&v, "moved");
         }
         BoardCmd::Done { id, why } | BoardCmd::Rm { id, why } | BoardCmd::Reopen { id, why } => {
-            let (action, verb) = match command {
-                BoardCmd::Done { .. } => ("done", "ticked"),
-                BoardCmd::Rm { .. } => ("drop", "dropped"),
-                _ => ("reopen", "reopened"),
+            let id_s = id.to_string();
+            let (op, verb) = match command {
+                BoardCmd::Done { .. } => (&axe_service::ops::bot::BOARD_DONE, "ticked"),
+                BoardCmd::Rm { .. } => (&axe_service::ops::bot::BOARD_DROP, "dropped"),
+                _ => (&axe_service::ops::bot::BOARD_REOPEN, "reopened"),
             };
-            let v: Value = c.send(
-                "POST",
-                &format!("{base}/items/{id}/{action}"),
-                json!({"why": why}),
-            )?;
+            let v: Value = c.send(op.method(), &op.url(&[bot, &id_s]), json!({"why": why}))?;
             item(&v, verb);
         }
         BoardCmd::Park {
@@ -7822,7 +7939,12 @@ fn run_schedule(c: &Client, bot: &str, command: &ScheduleCmd) -> Result<()> {
         }
         ScheduleCmd::Pause { name, why } => (name, "pause", why),
         ScheduleCmd::Resume { name, why } => (name, "resume", why),
-        ScheduleCmd::Rm { name, why } => (name, "remove", why),
+        ScheduleCmd::Rm { name, why } => {
+            let op = &axe_service::ops::bot::SCHEDULE_RM;
+            let _: Value = c.send(op.method(), &op.url(&[bot, name]), json!({ "why": why }))?;
+            println!("{name}: remove");
+            return Ok(());
+        }
     };
     let _: Value = c.send(
         "POST",
@@ -8249,33 +8371,13 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 json!({"shrink_at": shrink_at,
                     "inline_notes": inline_notes.as_deref().map(|r| r == "on")})
             });
-            if let Some(f) = notes_file {
-                let _: Bot = c.send(
-                    "PUT",
-                    &format!("/api/bots/{name}/notes"),
-                    json!({"notes":read_file(f)?,"why":why,"notes_rev":notes_rev}),
-                )?;
-                let other = agent.is_some()
-                    || max_concurrent_runs.is_some()
-                    || home_context.is_some()
-                    || node.is_some()
-                    || backup.is_some()
-                    || identity_file.is_some()
-                    || conduct_file.is_some()
-                    || nudge_after.is_some()
-                    || repos.is_some()
-                    || !label.is_empty()
-                    || !unlabel.is_empty()
-                    || retro_edit.is_some()
-                    || rotation_edit.is_some();
-                if !other {
-                    return Ok(());
-                }
-            }
+            let notes = read(notes_file)?;
+            let op = &axe_service::ops::bot::SET;
             let b: Bot = c.send(
-                "PATCH",
-                &format!("/api/bots/{name}"),
+                op.method(),
+                &op.url(&[name]),
                 json!({"identity":read(identity_file)?,"conduct":read(conduct_file)?,
+                    "notes":notes,"notes_rev":notes_rev,
                     "nudge_after":nudge_after,"repos":repos,
                     "add_labels":label,"remove_labels":unlabel,
                     "retro":retro_edit,"owner_ref":owner_ref,"rotation":rotation_edit,
@@ -8519,9 +8621,10 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             all_routines,
             why,
         } => {
+            let op = &axe_service::ops::bot::UNSUBSCRIBE;
             let _: Value = c.send(
-                "POST",
-                &format!("/api/bots/{name}/subscriptions/remove"),
+                op.method(),
+                &op.url(&[name]),
                 json!({"label": label,
                     "all": *all,
                     "service": all_or(service, *all_services),
@@ -8555,9 +8658,10 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             println!("{}", format_subscription(&s));
         }
         BotCmd::Unwatch { task, bot, why } => {
+            let op = &axe_service::ops::bot::UNSUBSCRIBE;
             let _: Value = c.send(
-                "POST",
-                &format!("/api/bots/{bot}/subscriptions/remove"),
+                op.method(),
+                &op.url(&[bot]),
                 json!({"task": task, "why": why}),
             )?;
             println!("unwatched");

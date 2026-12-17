@@ -1,37 +1,103 @@
 /**
  * Speech models in the renderer: this Mac's (voice input; Main re-reads
- * them when a download moves on, `onLocalStt`) and a node's (polled while it
- * downloads), and the request to open Settings → Voice from the composer's
- * voice menu ("Manage models…").
+ * them when a download moves on, `onLocalStt`) and a node's (hosted in
+ * Main's `AxeDataHub` via `useHubNodeStt`, polled while it downloads),
+ * and the request to open Settings → Voice from the composer's voice menu
+ * ("Manage models…").
  */
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
-import type { SttView } from "../shared/stt";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import type { AxeApi } from "../shared/ipc";
+import type { LocalStt } from "../shared/stt";
 import { unwrap, useAxe } from "./api";
+import { useHubNodeStt } from "./hub-client";
 
-export const LOCAL_STT_KEY = ["stt", "local"] as const;
-export const nodeSttKey = (node: string) => ["stt", "node", node] as const;
 /** How often a node's download progress is read. */
 export const NODE_POLL_MS = 1000;
 
-export function useLocalStt() {
-  const api = useAxe();
-  const qc = useQueryClient();
-  useEffect(() => api.onLocalStt(() => void qc.invalidateQueries({ queryKey: LOCAL_STT_KEY })), [api, qc]);
-  return useQuery({ queryKey: LOCAL_STT_KEY, queryFn: () => unwrap(api.getLocalStt()), retry: false });
+type LocalSttSnapshot = {
+  data: LocalStt | undefined;
+  isError: boolean;
+  error: Error | null;
+};
+
+class LocalSttStore {
+  private snap: LocalSttSnapshot = { data: undefined, isError: false, error: null };
+  private listeners = new Set<() => void>();
+  private off: (() => void) | null = null;
+  private fetched = false;
+
+  constructor(private readonly api: AxeApi) {}
+
+  getSnapshot = (): LocalSttSnapshot => this.snap;
+
+  subscribe = (cb: () => void): (() => void) => {
+    if (this.listeners.size === 0) {
+      this.off = this.api.onLocalStt(() => void this.refresh());
+      if (!this.fetched) {
+        this.fetched = true;
+        void this.refresh();
+      }
+    }
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+      if (this.listeners.size === 0 && this.off) {
+        this.off();
+        this.off = null;
+      }
+    };
+  };
+
+  set(data: LocalStt): void {
+    this.fetched = true;
+    this.snap = { data, isError: false, error: null };
+    for (const cb of this.listeners) cb();
+  }
+
+  async refresh(): Promise<void> {
+    this.fetched = true;
+    try {
+      const data = await unwrap(this.api.getLocalStt());
+      this.snap = { data, isError: false, error: null };
+    } catch (e) {
+      this.snap = { data: this.snap.data, isError: true, error: e instanceof Error ? e : new Error(String(e)) };
+    }
+    for (const cb of this.listeners) cb();
+  }
 }
 
-const downloading = (v: SttView | undefined) => !!v?.models.some((m) => m.status === "downloading");
+const localStores = new WeakMap<AxeApi, LocalSttStore>();
+function storeFor(api: AxeApi): LocalSttStore {
+  let s = localStores.get(api);
+  if (!s) {
+    s = new LocalSttStore(api);
+    localStores.set(api, s);
+  }
+  return s;
+}
+
+export function getLocalSttCached(api: AxeApi): LocalStt | undefined {
+  return storeFor(api).getSnapshot().data;
+}
+
+export function setLocalSttCached(api: AxeApi, v: LocalStt): void {
+  storeFor(api).set(v);
+}
+
+export function refreshLocalStt(api: AxeApi): Promise<void> {
+  return storeFor(api).refresh();
+}
+
+export function useLocalStt() {
+  const api = useAxe();
+  const store = storeFor(api);
+  const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const refetch = useCallback(() => store.refresh(), [store]);
+  return { ...snap, refetch };
+}
 
 export function useNodeStt(node: string | null) {
-  const api = useAxe();
-  return useQuery({
-    queryKey: nodeSttKey(node ?? ""),
-    queryFn: () => unwrap(api.getNodeStt(node!)),
-    enabled: !!node,
-    retry: false,
-    refetchInterval: (q) => (downloading(q.state.data) ? NODE_POLL_MS : false),
-  });
+  return useHubNodeStt(node, NODE_POLL_MS);
 }
 
 // "Manage models…": the shell opens Settings on Voice.

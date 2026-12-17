@@ -4,7 +4,7 @@
  * never half-applied.
  */
 import type { Chat, ChatMessage, AxeNotification, NotifCursor } from "./api-types";
-import type { RcRequest } from "./rc";
+import type { RcRequest, RcUnwatch, RcWatchRequest } from "./rc";
 
 type Tagged = { chat_id: number; parent_chat_id?: number; root_message_id?: number };
 
@@ -29,16 +29,18 @@ export type Frame =
   | (Tagged & { type: "context_state_changed"; bot: string; context: string })
   | { type: "notification"; notification: AxeNotification; replay: boolean }
   | { type: "notification_read"; ids: number[]; read_seq: number }
-  /** Remote control (`?rc=1`): a relayed request, or a refused `rc_hello`.
-   * Main answers them; the renderer never sees them. */
+  /** Remote control (`?rc=1`): a relayed request, watch control, or a
+   * refused `rc_hello`. Main answers them; the renderer never sees them. */
   | ({ type: "rc_req" } & RcRequest)
+  | ({ type: "rc_watch" } & RcWatchRequest)
+  | ({ type: "rc_unwatch" } & RcUnwatch)
   | { type: "rc_error"; error: string };
 
 /** What the bridge tells the renderer besides frames. `notifications_sync`:
  * a (re)connect to a server with notifications, whose unread set to read
  * again over the API. */
 export type BridgeEvent =
-  | Exclude<Frame, { type: "hello" } | { type: "ready" } | { type: "rc_req" } | { type: "rc_error" }>
+  | Exclude<Frame, { type: "hello" } | { type: "ready" } | { type: "rc_req" } | { type: "rc_watch" } | { type: "rc_unwatch" } | { type: "rc_error" }>
   | { type: "resync" }
   | { type: "notifications_sync"; cursor: NotifCursor };
 
@@ -144,6 +146,19 @@ export function parseFrame(text: string): Frame | null {
         body: v.body ?? null,
       };
     }
+    case "rc_watch": {
+      const a = v.actor;
+      if (!num(v.sid) || !obj(a) || !str(a.principal) || !str(a.kind)) return null;
+      if (v.paths !== undefined && (!Array.isArray(v.paths) || !v.paths.every(str))) return null;
+      return {
+        type: "rc_watch",
+        sid: v.sid,
+        actor: { principal: a.principal, kind: a.kind as RcRequest["actor"]["kind"], run: num(a.run) ? a.run : null },
+        paths: Array.isArray(v.paths) ? (v.paths as string[]) : [],
+      };
+    }
+    case "rc_unwatch":
+      return num(v.sid) ? { type: "rc_unwatch", sid: v.sid } : null;
     case "rc_error":
       return str(v.error) ? { type: "rc_error", error: v.error } : null;
     default:

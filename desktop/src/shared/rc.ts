@@ -38,6 +38,12 @@ export type RcActor = { principal: string; kind: "owner" | "bot" | "task" | "oth
 
 export type RcVerb = "show" | "set" | "do";
 export type RcRequest = { rid: number; actor: RcActor; verb: RcVerb; path?: string; body: unknown };
+export type RcWatchRequest = { sid: number; actor: RcActor; paths: string[] };
+export type RcUnwatch = { sid: number };
+export type RcWatchEvent =
+  | { type: "snapshot"; rev: number; state: Record<string, unknown> }
+  | { type: "patch"; rev: number; patch: Record<string, unknown> }
+  | { type: "error"; error: RcError };
 
 /** A refusal: `status` 4xx, `code` an `rc_` name, a `hint` to act on. */
 export type RcError = { status: number; code: string; message: string; hint?: string };
@@ -55,6 +61,8 @@ export type RcUiReply = { ok: true; value: unknown } | { ok: false; error: RcErr
 export const RC_LEVEL = 1;
 /** How long the renderer has to apply a request (the server waits 5 s). */
 export const RC_UI_TIMEOUT_MS = 4000;
+/** Watch patch coalescing window in ms. */
+export const RC_WATCH_COALESCE_MS = 50;
 
 const registry = new Map<string, RcEntry>();
 

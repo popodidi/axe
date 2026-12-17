@@ -22,8 +22,10 @@ pub static USE: Op = Op {
     legacy: &[],
     cli: Some(["stt", "use"]),
     perm: "node.manage",
+    resource_of: None,
     class: Some(Class::Security),
     work_of: None,
+    security_check: None,
     handler: set,
 };
 
@@ -38,8 +40,10 @@ pub static INSTALL: Op = Op {
     legacy: &[],
     cli: Some(["stt", "install"]),
     perm: "node.manage",
+    resource_of: None,
     class: Some(Class::Security),
     work_of: None,
+    security_check: None,
     handler: install,
 };
 
@@ -55,8 +59,10 @@ pub static CANCEL: Op = Op {
     legacy: &[],
     cli: Some(["stt", "cancel"]),
     perm: "node.manage",
+    resource_of: None,
     class: Some(Class::Security),
     work_of: None,
+    security_check: None,
     handler: cancel,
 };
 
@@ -71,8 +77,10 @@ pub static RM: Op = Op {
     legacy: &[],
     cli: Some(["stt", "rm"]),
     perm: "node.manage",
+    resource_of: None,
     class: Some(Class::Security),
     work_of: None,
+    security_check: None,
     handler: rm,
 };
 

@@ -49,8 +49,10 @@ pub static LIST: Op = Op {
     }],
     cli: Some(["service", "list"]),
     perm: PERM,
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: list,
 };
 
@@ -68,8 +70,10 @@ pub static SHOW: Op = Op {
     }],
     cli: Some(["service", "show"]),
     perm: PERM,
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: show,
 };
 
@@ -87,8 +91,10 @@ pub static SET: Op = Op {
     }],
     cli: Some(["service", "set"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(service_work),
+    security_check: None,
     handler: set,
 };
 
@@ -106,8 +112,10 @@ pub static START: Op = Op {
     }],
     cli: Some(["service", "start"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(service_work),
+    security_check: None,
     handler: start,
 };
 
@@ -125,8 +133,10 @@ pub static STOP: Op = Op {
     }],
     cli: Some(["service", "stop"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(service_work),
+    security_check: None,
     handler: stop,
 };
 
@@ -144,8 +154,10 @@ pub static RM: Op = Op {
     }],
     cli: Some(["service", "rm"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Work),
     work_of: Some(service_work),
+    security_check: None,
     handler: rm,
 };
 
@@ -163,8 +175,10 @@ pub static LOG: Op = Op {
     }],
     cli: Some(["service", "log"]),
     perm: PERM,
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: log,
 };
 

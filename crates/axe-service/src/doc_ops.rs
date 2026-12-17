@@ -92,8 +92,10 @@ const fn read(
         legacy: &[],
         cli,
         perm: PERM,
+        resource_of: None,
         class: None,
         work_of: None,
+        security_check: None,
         handler,
     }
 }
@@ -116,8 +118,10 @@ const fn write(
         legacy: &[],
         cli,
         perm: PERM,
+        resource_of: None,
         class: Some(Class::Collaboration),
         work_of: None,
+        security_check: None,
         handler,
     }
 }
@@ -200,8 +204,10 @@ pub static RM: Op = Op {
     }],
     cli: Some(["doc", "rm"]),
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Collaboration),
     work_of: None,
+    security_check: None,
     handler: rm,
 };
 
@@ -267,8 +273,10 @@ pub static COMMENT_RM: Op = Op {
     }],
     cli: None,
     perm: PERM,
+    resource_of: None,
     class: Some(Class::Collaboration),
     work_of: None,
+    security_check: None,
     handler: comment_rm,
 };
 

@@ -38,6 +38,7 @@ import { SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
 export type Form = "pill" | "card" | "focus" | "side";
 export type FloatForm = "card" | "focus";
 export type Layer = "lightbox" | "cmdk" | "recording" | "reply" | "thread" | "focus" | "card";
+export type LightboxItem = { src: string; name: string; download?: boolean };
 
 export const clampWidth = (w: number) => Math.round(Math.min(SIDE_WIDTH.max, Math.max(SIDE_WIDTH.min, w)));
 
@@ -55,7 +56,7 @@ export type HudState = {
   threadDraft: number | null;
   cmdk: boolean;
   composerFocus: number | null;
-  lightbox: { src: string; name: string } | null;
+  lightbox: LightboxItem | null;
   recording: boolean;
   /** The message chat `chat`'s composer replies to. */
   reply: { chat: number; message: ChatMessage } | null;
@@ -87,7 +88,7 @@ export type HudState = {
   /** Focuses chat (or thread) `id`'s composer once it renders; null drops it. */
   focusComposer(id: number | null): void;
   setCmdk(open: boolean): void;
-  setLightbox(l: { src: string; name: string } | null): void;
+  setLightbox(l: LightboxItem | null): void;
   setRecording(on: boolean): void;
   /** Replies to `message` in its chat `chat` (and focuses that composer); null cancels. */
   replyTo(chat: number, message: ChatMessage | null): void;

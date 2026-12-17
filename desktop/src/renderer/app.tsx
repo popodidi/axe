@@ -10,11 +10,9 @@
  * (`end`, before the profile) and over the root, fed by the store's
  * `takeOver` seam. */
 import { Dialog, ToastProvider } from "@axe-os/ui";
-import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AxeApi } from "../shared/ipc";
 import { AxeContext } from "./api";
-import { newQueryClient } from "./chat-data";
 import { ActivationBanner } from "./components/activation-banner";
 import { CliBanner } from "./components/cli-path";
 import { DotCanvas } from "./components/dot-canvas";
@@ -24,7 +22,7 @@ import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
 import { SettingsDialog, type SettingsSection } from "./components/settings-dialog";
 import { useVoiceSettingsRequest } from "./stt";
-import { ChromeButton, DockGlyph, FloatGlyph, GearGlyph, PortalGlyph, SearchGlyph, TitleBar } from "./components/title-bar";
+import { ChromeButton, DockGlyph, FloatGlyph, MoonGlyph, PortalGlyph, SearchGlyph, SunGlyph, TitleBar } from "./components/title-bar";
 import shell from "./components/shell.module.css";
 import { workspaceInsets } from "./companion-geometry";
 import { NotifyOffer } from "./components/notify-offer";
@@ -33,34 +31,29 @@ import banners from "./components/activation-banner.module.css";
 import { clampWidth, createHud, HudContext, useHud, useHudStore, type HudStore } from "./hud-store";
 import { useAxe } from "./api";
 import { SIDE_WIDTH, type ProfileView } from "../shared/profiles";
-import { useProfileReset, useProfiles, useTheme } from "./profiles";
+import { useProfiles, useTheme } from "./profiles";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
 import { useRcUi } from "./rc-ui";
 
 export function Providers({
   api,
   hud,
-  qc,
   recorder = microphone,
   children,
 }: {
   api: AxeApi;
   hud?: HudStore;
-  qc?: QueryClient;
   recorder?: Recorder;
   children: React.ReactNode;
 }) {
   const [store] = useState(() => hud ?? createHud());
-  const [client] = useState(() => qc ?? newQueryClient());
   return (
     <AxeContext.Provider value={api}>
-      <QueryClientProvider client={client}>
-        <HudContext.Provider value={store}>
-          <RecorderContext.Provider value={recorder}>
-            <ToastProvider>{children}</ToastProvider>
-          </RecorderContext.Provider>
-        </HudContext.Provider>
-      </QueryClientProvider>
+      <HudContext.Provider value={store}>
+        <RecorderContext.Provider value={recorder}>
+          <ToastProvider>{children}</ToastProvider>
+        </RecorderContext.Provider>
+      </HudContext.Provider>
     </AxeContext.Provider>
   );
 }
@@ -119,8 +112,13 @@ function Shell() {
   const form = useHud((s) => s.form);
   const side = useHud((s) => s.side);
   const cmdk = useHud((s) => s.cmdk);
-  useTheme(state?.app.theme);
-  useProfileReset(activeId);
+  const lastActive = useRef(activeId);
+  useEffect(() => {
+    if (lastActive.current === activeId) return;
+    lastActive.current = activeId;
+    store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, lightbox: null });
+  }, [activeId, store]);
+  const resolvedTheme = useTheme(state?.app.theme);
   useClientSettings(active);
   useRcUi(api, store, activeId ?? undefined);
   if (!state) return <Frame>{null}</Frame>;
@@ -155,8 +153,12 @@ function Shell() {
           <ChromeButton label="Open Portal" disabled={!activeId} onClick={() => void api.openPortal()}>
             <PortalGlyph />
           </ChromeButton>
-          <ChromeButton label="Settings" onClick={openSettings} testId="chrome-settings">
-            <GearGlyph />
+          <ChromeButton
+            label={resolvedTheme === "light" ? "Switch to dark theme" : "Switch to light theme"}
+            onClick={() => void api.setAppSettings({ theme: resolvedTheme === "light" ? "dark" : "light" })}
+            testId="chrome-theme"
+          >
+            {resolvedTheme === "light" ? <MoonGlyph /> : <SunGlyph />}
           </ChromeButton>
           {activeId && (
             <ChromeButton label={docked ? "Float companion (⌘B)" : `Dock companion ${side} (⌘B)`} pressed={docked} onClick={() => store.getState().toggleDock()} testId="chrome-dock">
@@ -188,7 +190,7 @@ function Shell() {
   );
 }
 
-export function App(props: { api: AxeApi; hud?: HudStore; qc?: QueryClient; recorder?: Recorder }) {
+export function App(props: { api: AxeApi; hud?: HudStore; recorder?: Recorder }) {
   return (
     <Providers {...props}>
       <Shell />

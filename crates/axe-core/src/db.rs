@@ -1941,6 +1941,21 @@ pub fn task_owner(conn: &Connection, id: i64) -> Result<Option<String>> {
         .filter(|o| !o.is_empty()))
 }
 
+/// The owner of the task whose latest run has session `session` (`None` if
+/// unknown or unowned), for open-server wake checks.
+pub fn session_task_owner(conn: &Connection, session: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT t.owner FROM runs r JOIN tasks t ON t.id = r.task_id
+             WHERE r.session_id = ?1 ORDER BY r.id DESC LIMIT 1",
+            [session],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten()
+        .filter(|o| !o.is_empty()))
+}
+
 pub fn get_task(conn: &Connection, id: i64) -> Result<Task> {
     get_task_in(conn, id)?.with_context(|| format!("task {id} not found"))
 }

@@ -3,11 +3,13 @@
  * snapshot fallback past DIFF_THRESHOLD), and pure patch application for
  * renderer/consumer state.
  */
-import type { Chat, ChatMessage, ResolvedRef } from "@axe-os/api-types";
+import type { BotSummary, Chat, ChatMessage, NodeSummary, ResolvedRef } from "@axe-os/api-types";
 import type {
+  BotsListSnapshot,
   ChatMessagesSnapshot,
   ChatsSearchSnapshot,
   ChatsSummarySnapshot,
+  NodesListSnapshot,
   RefsBatchSnapshot,
   ViewPatch,
   ViewSnapshot,
@@ -30,6 +32,16 @@ export function viewKey(spec: ViewSpec): string {
       const sorted = [...new Set(spec.refs)].sort();
       return `refs.batch:${JSON.stringify(sorted)}`;
     }
+    case "bots.list":
+      return "bots.list";
+    case "nodes.list":
+      return "nodes.list";
+    case "runtimes.list":
+      return "runtimes.list";
+    case "form.detail":
+      return `form.detail:${spec.formId}`;
+    case "node.stt":
+      return `node.stt:${spec.node}`;
   }
 }
 
@@ -53,6 +65,23 @@ function diffById<T extends { id: number }>(prev: T[], next: T[]): { upsert: T[]
   const remove: number[] = [];
   for (const id of prevMap.keys()) {
     if (!nextIds.has(id)) remove.push(id);
+  }
+  return { upsert, remove };
+}
+
+function diffByName<T extends { name: string }>(prev: T[], next: T[]): { upsert: T[]; remove: string[] } {
+  const prevMap = new Map<string, T>();
+  for (const item of prev) prevMap.set(item.name, item);
+  const nextNames = new Set<string>();
+  const upsert: T[] = [];
+  for (const item of next) {
+    nextNames.add(item.name);
+    const old = prevMap.get(item.name);
+    if (!old || !sameEntity(old, item)) upsert.push(item);
+  }
+  const remove: string[] = [];
+  for (const name of prevMap.keys()) {
+    if (!nextNames.has(name)) remove.push(name);
   }
   return { upsert, remove };
 }
@@ -178,6 +207,52 @@ export function computePatch(
         },
       };
     }
+    case "bots.list": {
+      const p = prev as BotsListSnapshot;
+      const { upsert, remove } = diffByName(p.bots, next.bots);
+      if (upsert.length + remove.length > threshold) {
+        return { subId, prevRev, rev, kind: "snapshot", data: next };
+      }
+      return {
+        subId,
+        prevRev,
+        rev,
+        kind: "diff",
+        data: {
+          kind: "bots.list",
+          status: next.status,
+          error: next.error,
+          upsert,
+          remove,
+          order: next.bots.map((b) => b.name),
+        },
+      };
+    }
+    case "nodes.list": {
+      const p = prev as NodesListSnapshot;
+      const { upsert, remove } = diffByName(p.nodes, next.nodes);
+      if (upsert.length + remove.length > threshold) {
+        return { subId, prevRev, rev, kind: "snapshot", data: next };
+      }
+      return {
+        subId,
+        prevRev,
+        rev,
+        kind: "diff",
+        data: {
+          kind: "nodes.list",
+          status: next.status,
+          error: next.error,
+          upsert,
+          remove,
+          order: next.nodes.map((n) => n.name),
+        },
+      };
+    }
+    case "runtimes.list":
+    case "form.detail":
+    case "node.stt":
+      return { subId, prevRev, rev, kind: "snapshot", data: next };
   }
 }
 
@@ -246,6 +321,32 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
       for (const k of d.remove) delete refs[k];
       for (const [k, v] of Object.entries(d.upsert)) refs[k] = v;
       return { kind: "refs.batch", status: d.status, refs, error: d.error };
+    }
+    case "bots.list": {
+      const cur = current as BotsListSnapshot;
+      const byName = new Map<string, BotSummary>();
+      for (const b of cur.bots) byName.set(b.name, b);
+      for (const name of d.remove) byName.delete(name);
+      for (const b of d.upsert) byName.set(b.name, b);
+      const bots: BotSummary[] = [];
+      for (const name of d.order) {
+        const b = byName.get(name);
+        if (b) bots.push(b);
+      }
+      return { kind: "bots.list", status: d.status, bots, error: d.error };
+    }
+    case "nodes.list": {
+      const cur = current as NodesListSnapshot;
+      const byName = new Map<string, NodeSummary>();
+      for (const n of cur.nodes) byName.set(n.name, n);
+      for (const name of d.remove) byName.delete(name);
+      for (const n of d.upsert) byName.set(n.name, n);
+      const nodes: NodeSummary[] = [];
+      for (const name of d.order) {
+        const n = byName.get(name);
+        if (n) nodes.push(n);
+      }
+      return { kind: "nodes.list", status: d.status, nodes, error: d.error };
     }
   }
 }

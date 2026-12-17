@@ -15,8 +15,10 @@ pub static LIST: Op = Op {
     legacy: &[],
     cli: Some(["repo", "list"]),
     perm: "stats.read",
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: list,
 };
 
@@ -31,8 +33,10 @@ pub static SHOW: Op = Op {
     legacy: &[],
     cli: Some(["repo", "show"]),
     perm: "stats.read",
+    resource_of: None,
     class: None,
     work_of: None,
+    security_check: None,
     handler: show,
 };
 
@@ -47,8 +51,10 @@ pub static SET: Op = Op {
     legacy: &[],
     cli: Some(["repo", "set"]),
     perm: "repo.rw",
+    resource_of: None,
     class: Some(Class::Security),
     work_of: None,
+    security_check: None,
     handler: set,
 };
 
@@ -63,8 +69,10 @@ pub static RM: Op = Op {
     legacy: &[],
     cli: Some(["repo", "rm"]),
     perm: "repo.rw",
+    resource_of: None,
     class: Some(Class::Security),
     work_of: None,
+    security_check: None,
     handler: rm,
 };
 

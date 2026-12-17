@@ -48,7 +48,7 @@ import {
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import type { ConnState, MessageEditBody, Result } from "../../shared/ipc";
 import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
-import type { RcRequest, RcResult } from "../../shared/rc";
+import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
 import { sttFrom, type SttView } from "../../shared/stt";
 
 export type BridgeConfig = { serverUrl: string; bearerToken?: string };
@@ -69,11 +69,14 @@ export type WsLike = {
   send?(data: string): void;
 };
 
-/** Desktop's remote-control side (main/rc/rc-host.ts): its `rc_hello` and
- * the answer to each relayed request. */
+/** Desktop's remote-control side (main/rc/rc-host.ts): its `rc_hello`,
+ * the answer to each relayed request, and watch stream lifecycle. */
 export type RcEndpoint = {
   hello(): Record<string, unknown>;
   handle(req: RcRequest): Promise<RcResult>;
+  watch?(req: RcWatchRequest, emit: (ev: RcWatchEvent) => void): Promise<void>;
+  unwatch?(sid: number): void;
+  reset?(): void;
 };
 
 export type Timers = {
@@ -267,6 +270,7 @@ export class ClientBridge {
   /** Closes the socket (if any) and stops its heartbeat. */
   private closeWs() {
     this.clearBeat();
+    this.rc?.reset?.();
     const ws = this.ws;
     this.ws = null;
     ws?.close(1000);
@@ -464,6 +468,20 @@ export class ClientBridge {
     });
   }
 
+  /** Starts a relayed watch stream on `ws`; events for an older socket are dropped. */
+  private startRcWatch(ws: WsLike, epoch: number, req: RcWatchRequest) {
+    const rc = this.rc;
+    if (!rc?.watch) return;
+    void rc.watch(req, (body) => {
+      if (epoch !== this.epoch || this.ws !== ws) return;
+      try {
+        ws.send?.(JSON.stringify({ type: "rc_event", sid: req.sid, body }));
+      } catch {
+        rc.unwatch?.(req.sid);
+      }
+    });
+  }
+
   private openSocket(epoch: number) {
     const base = this.serverUrl.replace(/^http/, "ws");
     const q = new URLSearchParams();
@@ -535,6 +553,12 @@ export class ClientBridge {
         case "rc_req":
           this.answerRc(ws, epoch, f);
           return;
+        case "rc_watch":
+          this.startRcWatch(ws, epoch, f);
+          return;
+        case "rc_unwatch":
+          this.rc?.unwatch?.(f.sid);
+          return;
         case "rc_error":
           console.warn(`axe-desktop: remote control refused: ${f.error}`);
           return;
@@ -550,6 +574,7 @@ export class ClientBridge {
   private lost(ws: WsLike, epoch: number, code: number) {
     if (epoch !== this.epoch || this.ws !== ws) return;
     this.clearBeat();
+    this.rc?.reset?.();
     this.ws = null;
     if (code === REVOKED) return this.toState("unauthorized", "The server revoked this session");
     if (this.stopped) return;

@@ -35,7 +35,9 @@ test("the frame: a chrome strip, the workspace inset as a card with the canvas i
   expect(ws).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
   expect(await page.getByTestId("workspace").evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("12px");
   expect(await rect(page, '[data-testid="dot-canvas"]')).toEqual(ws);
-  for (const name of ["Search (⌘K)", "Open Portal", "Settings", "Dock companion right (⌘B)"]) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  for (const name of ["Search (⌘K)", "Open Portal", "Dock companion right (⌘B)"]) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  await expect(page.getByTestId("chrome-theme")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
   const card = await rect(page, '[data-testid="companion"]');
   expect(card.w).toBe(688);
   expect(card.h).toBeCloseTo((H - 48) * 0.68, 0);
@@ -80,7 +82,8 @@ test("forms: Esc to the Pill, ⌘⇧F to Focus, ⌘B docks right (the workspace 
 
 test("companion side left from Settings: docks below the strip on the left, ⌘K stays centered across the window", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: /^Profile: / }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
   await page.getByRole("button", { name: "General" }).click();
   await page.getByRole("radiogroup", { name: "Companion side" }).getByText("Left").click();
   await page.keyboard.press("Escape");
@@ -169,7 +172,8 @@ test("⌘K centers across the full window across floating, docked left/right, re
   expect(leftResized.x).toBe(cardPalette.x);
 
   // 5. Blocking app dialog stays above ⌘K
-  await page.getByRole("button", { name: "Settings", exact: true }).evaluate((el: HTMLButtonElement) => el.click());
+  await page.getByRole("button", { name: /^Profile: / }).evaluate((el: HTMLButtonElement) => el.click());
+  await page.getByRole("menuitem", { name: "Settings" }).evaluate((el: HTMLElement) => el.click());
   await expect(page.getByTestId("settings")).toBeVisible();
   const settingsTop = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid="settings"]') !== null, [W / 2, H / 2]);
   expect(settingsTop).toBe(true);
@@ -251,3 +255,39 @@ test.describe("reduced motion", () => {
     expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: W - 8 - 380, y: 40, w: 380, h: H - 48 });
   });
 });
+
+for (const scheme of ["dark", "light"] as const)
+  test(`title-bar theme toggle switches resolved appearance directly (${scheme} system scheme)`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await open(page);
+    const toggle = page.getByTestId("chrome-theme");
+    if (scheme === "light") {
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await expect(toggle).toHaveAttribute("aria-label", "Switch to dark theme");
+      await expect(toggle).toHaveAttribute("title", "Switch to dark theme");
+      await toggle.click();
+      await expect(page.locator("html")).not.toHaveAttribute("data-theme", /./);
+      await expect(toggle).toHaveAttribute("aria-label", "Switch to light theme");
+    } else {
+      await expect(page.locator("html")).not.toHaveAttribute("data-theme", /./);
+      await expect(toggle).toHaveAttribute("aria-label", "Switch to light theme");
+      await expect(toggle).toHaveAttribute("title", "Switch to light theme");
+      await toggle.click();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await expect(toggle).toHaveAttribute("aria-label", "Switch to dark theme");
+    }
+    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+    // Keyboard activation toggles back without opening Settings.
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    if (scheme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    else await expect(page.locator("html")).not.toHaveAttribute("data-theme", /./);
+    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+    // Settings stays reachable via the profile menu with System preserved.
+    await page.getByRole("button", { name: /^Profile: / }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings).toBeVisible();
+    await settings.getByRole("button", { name: "General" }).click();
+    await expect(settings.getByRole("radio", { name: "System" })).toBeVisible();
+  });

@@ -50,15 +50,25 @@ export async function applyRc(call: RcUiCall, store: HudStore, api: Pick<AxeApi,
   }
 }
 
-/** Answers Main's remote-control calls while the shell is mounted. */
+/** Answers Main's remote-control calls and reports companion state changes
+ * (from `axe rc set` or local UI interactions) while the shell is mounted. */
 export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefined) {
-  useEffect(
-    () =>
-      api.onRcCall((id, call) => {
-        void applyRc(call, store, api, profile)
-          .catch((e: unknown) => ({ ok: false as const, error: rcError(400, "rc_error", e instanceof Error ? e.message : "failed") }))
-          .then((reply) => api.rcReply(id, reply));
-      }),
-    [api, store, profile],
-  );
+  useEffect(() => {
+    const offCall = api.onRcCall((id, call) => {
+      void applyRc(call, store, api, profile)
+        .catch((e: unknown) => ({ ok: false as const, error: rcError(400, "rc_error", e instanceof Error ? e.message : "failed") }))
+        .then((reply) => api.rcReply(id, reply));
+    });
+    const offStore = store.subscribe((s, prev) => {
+      const patch: Record<string, unknown> = {};
+      if (s.form !== prev.form) patch["companion.form"] = s.form;
+      if (s.side !== prev.side) patch["companion.side"] = s.side;
+      if (s.width !== prev.width) patch["companion.width"] = s.width;
+      if (Object.keys(patch).length) api.rcState(patch);
+    });
+    return () => {
+      offCall();
+      offStore();
+    };
+  }, [api, store, profile]);
 }

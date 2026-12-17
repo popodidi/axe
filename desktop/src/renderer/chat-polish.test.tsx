@@ -67,6 +67,132 @@ describe("attachment chips", () => {
     await eventually(() => expect(chips()).toHaveLength(0));
     expect(revoked).toEqual(["blob:preview-0"]);
   });
+
+  it("clicking an image pill thumbnail or name previews it in the lightbox without losing draft or attachments; × removes only", async () => {
+    const api = new MockApi();
+    const app = mountApp(api);
+    await eventually(() => expect(composer()).toBeTruthy());
+    await app.user.type(composer(), "draft note before send");
+    paste([
+      new File([new Uint8Array([1, 2])], "first.png", { type: "image/png" }),
+      new File([new Uint8Array([3, 4])], "second.png", { type: "image/png" }),
+      new File(["notes"], "readme.txt", { type: "text/plain" }),
+    ]);
+    await eventually(() => expect(chips()).toHaveLength(3));
+    await eventually(() => expect(chips().every((c) => c.dataset.status === "ready")).toBe(true));
+
+    // Non-image chip has no preview button and clicking its name does not open the lightbox.
+    const [, secondChip, fileChip] = chips();
+    expect(within(fileChip).queryByRole("button", { name: /^Preview/ })).toBeNull();
+    await app.user.click(within(fileChip).getByText("readme.txt"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Clicking the second image's thumbnail opens the second image (no Download link for unsent preview).
+    await app.user.click(within(secondChip).getByTestId("attachment-thumb"));
+    const dialog = screen.getByRole("dialog", { name: "second.png" });
+    expect(within(dialog).getByRole("img", { name: "second.png" }).getAttribute("src")).toBe("blob:preview-1");
+    expect(within(dialog).queryByRole("link", { name: "Download" })).toBeNull();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
+
+    // Escape closes the lightbox and returns focus to the pill button; draft and order are intact.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const secondPreviewBtn = screen.getByRole("button", { name: "Preview second.png" });
+    expect(document.activeElement).toBe(secondPreviewBtn);
+    expect(composer().value).toBe("draft note before send");
+    expect(chips().map((c) => c.textContent)).toEqual([expect.stringContaining("first.png"), expect.stringContaining("second.png"), expect.stringContaining("readme.txt")]);
+
+    // Clicking the filename on the first image opens the first image; Close returns focus.
+    const firstChip = chips()[0]!;
+    await app.user.click(within(firstChip).getByText("first.png"));
+    const firstDialog = screen.getByRole("dialog", { name: "first.png" });
+    expect(within(firstDialog).getByRole("img", { name: "first.png" }).getAttribute("src")).toBe("blob:preview-0");
+    await app.user.click(within(firstDialog).getByRole("button", { name: "Close" }));
+    await eventually(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Preview first.png" }));
+
+    // Keyboard activation (Enter) opens the preview and Escape restores focus.
+    await app.user.keyboard("{Enter}");
+    expect(screen.getByRole("dialog", { name: "first.png" })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Preview first.png" }));
+
+    // Clicking × removes only the attachment and never opens the lightbox.
+    await app.user.click(screen.getByRole("button", { name: "Remove first.png" }));
+    await eventually(() => expect(chips()).toHaveLength(2));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(revoked).toEqual(["blob:preview-0"]);
+    expect(composer().value).toBe("draft note before send");
+  });
+
+  it("works in the thread composer and Escape closes only the lightbox", async () => {
+    const api = new MockApi();
+    const app = mountApp(api);
+    await eventually(() => expect(document.querySelector("article")).toBeTruthy());
+    const msg = [...document.querySelectorAll("article")].find((a) => a.textContent?.includes("Hello, I am"))!;
+    await app.user.click(within(msg).getByRole("button", { name: "Reply in thread" }));
+    await eventually(() => expect(document.querySelector('textarea[data-composer="thread"]')).toBeTruthy());
+
+    const threadBox = document.querySelector<HTMLTextAreaElement>('textarea[data-composer="thread"]')!;
+    await app.user.type(threadBox, "thread draft");
+    fireEvent.paste(threadBox, { clipboardData: { files: [new File([new Uint8Array([9])], "thread-img.png", { type: "image/png" })], types: ["Files"] } });
+    await eventually(() => expect(screen.getByRole("button", { name: "Preview thread-img.png" })).toBeTruthy());
+
+    await app.user.click(screen.getByRole("button", { name: "Preview thread-img.png" }));
+    expect(screen.getByRole("dialog", { name: "thread-img.png" })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Thread pane and draft remain open; focus returns to the pill.
+    expect(document.querySelector('[data-pane="thread"]')).toBeTruthy();
+    expect(threadBox.value).toBe("thread draft");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Preview thread-img.png" }));
+  });
+
+  it("handles uploading, failed upload, and unavailable preview without losing the attachment", async () => {
+    const api = new MockApi();
+    let resolveUpload!: () => void;
+    const origUpload = api.uploadBlob.bind(api);
+    api.uploadBlob = async (req) => {
+      await new Promise<void>((r) => (resolveUpload = r));
+      return origUpload(req);
+    };
+    const app = mountApp(api);
+    await eventually(() => expect(composer()).toBeTruthy());
+
+    // While uploading, clicking the pill previews locally without disturbing upload.
+    paste([new File([new Uint8Array([1, 2])], "pending.png", { type: "image/png" })]);
+    await eventually(() => expect(chips()[0]?.dataset.status).toBe("uploading"));
+    await app.user.click(screen.getByRole("button", { name: "Preview pending.png" }));
+    const uploadingDialog = screen.getByRole("dialog", { name: "pending.png" });
+    expect(within(uploadingDialog).getByRole("img", { name: "pending.png" }).getAttribute("src")).toBe("blob:preview-0");
+    // If the image fails to decode inside the lightbox, fallback is shown and attachment stays.
+    fireEvent.error(within(uploadingDialog).getByRole("img", { name: "pending.png" }));
+    expect(within(uploadingDialog).getByText("Preview unavailable")).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByRole("dialog")).toBeNull());
+    resolveUpload();
+    await eventually(() => expect(chips()[0]?.dataset.status).toBe("ready"));
+
+    // When URL.createObjectURL is unavailable, the image pill still opens a usable fallback preview.
+    const savedCreate = URL.createObjectURL;
+    (URL as { createObjectURL?: typeof URL.createObjectURL }).createObjectURL = undefined;
+    try {
+      paste([new File([new Uint8Array([5])], "no-url.png", { type: "image/png" })]);
+      await eventually(() => expect(chips()).toHaveLength(2));
+      const noUrlChip = chips()[1]!;
+      expect(noUrlChip.dataset.kind).toBe("image");
+      expect(within(noUrlChip).getByTestId("attachment-thumb-fallback")).toBeTruthy();
+      await app.user.click(screen.getByRole("button", { name: "Preview no-url.png" }));
+      const fallbackDialog = screen.getByRole("dialog", { name: "no-url.png" });
+      expect(within(fallbackDialog).getByText("Preview unavailable")).toBeTruthy();
+      await app.user.click(within(fallbackDialog).getByRole("button", { name: "Close" }));
+      await eventually(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(chips()).toHaveLength(2);
+    } finally {
+      URL.createObjectURL = savedCreate;
+    }
+  });
 });
 
 describe("bot status", () => {

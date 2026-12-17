@@ -307,3 +307,75 @@ test("⌘K: the search row keeps its height empty, typed and with no match; the 
   const hints = await page.locator('[role="option"] [data-hint]').allTextContents();
   expect(hints.includes("Read-only")).toBe(false);
 });
+
+test("composer geometry: balanced side/bottom insets and concentric corner radius across Card, Focus (with thread) and Side", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Message", { exact: true }).waitFor();
+  const settled = () => page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))));
+  const measure = (pane: "primary" | "thread") =>
+    page.evaluate((p) => {
+      const panel = document.querySelector<HTMLElement>('[data-testid="companion"]')!;
+      const row = document.querySelector<HTMLElement>(`[data-pane="${p}"] textarea[data-composer="${p}"]`)!.parentElement!;
+      const composer = row.parentElement!;
+      const pr = panel.getBoundingClientRect();
+      const rr = row.getBoundingClientRect();
+      const pcs = getComputedStyle(panel);
+      const rcs = getComputedStyle(row);
+      const ccs = getComputedStyle(composer);
+      return {
+        panelRadius: parseFloat(pcs.borderBottomLeftRadius),
+        rowRadius: parseFloat(rcs.borderBottomLeftRadius),
+        padLeft: parseFloat(ccs.paddingLeft),
+        padRight: parseFloat(ccs.paddingRight),
+        padBottom: parseFloat(ccs.paddingBottom),
+        leftGap: Math.round(rr.left - pr.left),
+        rightGap: Math.round(pr.right - rr.right),
+        bottomGap: Math.round(pr.bottom - rr.bottom),
+        outline: rcs.outlineStyle,
+      };
+    }, pane);
+
+  // Card (default floating): 24px panel, 12px inset -> 12px concentric radius.
+  await settled();
+  const card = await measure("primary");
+  expect(card.padLeft).toBe(card.padBottom);
+  expect(card.padRight).toBe(card.padBottom);
+  expect(card.leftGap).toBe(card.bottomGap);
+  expect(card.rightGap).toBe(card.bottomGap);
+  expect(card.rowRadius).toBe(card.panelRadius - card.padBottom);
+  expect(card.outline).toBe("none");
+
+  // Multiline keeps the exact same nested corner geometry.
+  await page.getByLabel("Message", { exact: true }).fill("Line 1\nLine 2\nLine 3");
+  const multi = await measure("primary");
+  expect(multi.leftGap).toBe(multi.bottomGap);
+  expect(multi.rowRadius).toBe(card.rowRadius);
+
+  // Focus (wide) with thread side-by-side: 22px panel, 12px inset -> 10px radius on both panes.
+  await expand(page);
+  const first = page.locator('[data-pane="primary"] article').first();
+  await first.hover();
+  await first.getByRole("button", { name: "Reply in thread" }).click();
+  await expect(page.locator('[data-pane="thread"]')).toBeVisible();
+  await settled();
+  const focusPrimary = await measure("primary");
+  const focusThread = await measure("thread");
+  expect(focusPrimary.leftGap).toBe(focusPrimary.bottomGap);
+  expect(focusPrimary.rowRadius).toBe(focusPrimary.panelRadius - focusPrimary.padBottom);
+  expect(focusThread.rightGap).toBe(focusThread.bottomGap);
+  expect(focusThread.rowRadius).toBe(focusThread.panelRadius - focusThread.padBottom);
+  expect(focusThread.bottomGap).toBe(focusPrimary.bottomGap);
+
+  // Side (docked narrow): 16px panel, 8px inset -> 8px concentric radius in primary and thread.
+  await page.getByRole("button", { name: "Close thread" }).click();
+  await settled();
+  await page.keyboard.press(`${mod}+B`);
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
+  await settled();
+  const side = await measure("primary");
+  expect(side.padLeft).toBe(side.padBottom);
+  expect(side.padRight).toBe(side.padBottom);
+  expect(side.leftGap).toBe(side.bottomGap);
+  expect(side.rightGap).toBe(side.bottomGap);
+  expect(side.rowRadius).toBe(side.panelRadius - side.padBottom);
+});

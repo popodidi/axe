@@ -95,6 +95,7 @@ const api: AxeApi = {
   onOpenChat: (cb) => listen<ChatTarget>(CH.openChat, cb),
   onRcCall: (cb) => listen<{ id: number; call: RcUiCall }>(CH.rcCall, (v) => cb(v.id, v.call)),
   rcReply: (id, reply) => ipcRenderer.send(CH.rcReply, id, reply),
+  rcState: (patch) => ipcRenderer.send(CH.rcState, patch),
   notificationOffer: () => ipcRenderer.invoke(CH.notificationOffer),
   enableNotifications: () => ipcRenderer.invoke(CH.enableNotifications),
   getNotificationRules: () => ipcRenderer.invoke(CH.getNotificationRules),
