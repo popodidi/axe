@@ -1,4 +1,6 @@
 //! The one error shape of the service layer.
+use std::borrow::Cow;
+
 use serde_json::{json, Map, Value};
 
 /// A refused or failed call: an HTTP status, a stable code, the message,
@@ -7,8 +9,8 @@ use serde_json::{json, Map, Value};
 pub struct ServiceError {
     pub status: u16,
     /// `bad_request`, `forbidden`, `not_found`, `conflict`, `unavailable` or
-    /// `internal`.
-    pub code: &'static str,
+    /// `internal`; a relay names its own (`rc_offline`, [`ServiceError::coded`]).
+    pub code: Cow<'static, str>,
     pub message: String,
     pub extra: Map<String, Value>,
 }
@@ -25,7 +27,7 @@ impl ServiceError {
         };
         ServiceError {
             status,
-            code,
+            code: Cow::Borrowed(code),
             message: message.into(),
             extra: Map::new(),
         }
@@ -41,6 +43,18 @@ impl ServiceError {
 
     pub fn not_found(message: impl Into<String>) -> ServiceError {
         ServiceError::new(404, message)
+    }
+
+    /// An error with its own `code` (`rc_offline`), not the status's.
+    pub fn coded(
+        status: u16,
+        code: impl Into<Cow<'static, str>>,
+        message: impl Into<String>,
+    ) -> ServiceError {
+        ServiceError {
+            code: code.into(),
+            ..ServiceError::new(status, message)
+        }
     }
 
     /// Adds a field to the error body.

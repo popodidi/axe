@@ -9,6 +9,7 @@ import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type NotificationSink, type
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { RuleBody, RuleTarget } from "./notify-rules";
+import type { RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
@@ -150,6 +151,11 @@ export type AxeApi = {
   setViewing(chatIds: number[]): void;
   /** A notification was clicked: open this chat (a thread over its parent). */
   onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void): () => void;
+
+  // Remote control: Main's RcHost asks the window to read or apply a
+  // validated request (main/rc/rc-host.ts), and the window answers.
+  onRcCall(cb: (id: number, call: RcUiCall) => void): () => void;
+  rcReply(id: number, reply: RcUiReply): void;
   /** Whether to offer notifications: the owner, connected, with no
    * subscriptions yet and the card not dismissed on this Mac. */
   notificationOffer(): Promise<Result<{ offer: boolean }>>;
@@ -225,6 +231,8 @@ export const CH = {
   installUpdate: "axe:install-update",
   setViewing: "axe:set-viewing",
   openChat: "axe:open-chat",
+  rcCall: "axe:rc-call",
+  rcReply: "axe:rc-reply",
   notificationOffer: "axe:notification-offer",
   enableNotifications: "axe:enable-notifications",
   getNotificationRules: "axe:get-notification-rules",
@@ -449,6 +457,16 @@ export const validate = {
       out.config = cfg;
     }
     return [out] as const;
+  },
+  rcReply(rid: unknown, reply: unknown) {
+    const r = record(reply, "reply");
+    if (JSON.stringify(r).length > 256 * 1024) throw new InvalidPayload("reply: at most 256 KiB");
+    if (r.ok === true) return [id(rid, "id"), { ok: true as const, value: r.value }] as const;
+    const e = record(r.error, "error");
+    const status = typeof e.status === "number" && e.status >= 400 && e.status < 500 ? e.status : 400;
+    const error: RcError = { status, code: text(e.code, "code", 40), message: text(e.message, "message", 500) };
+    if (e.hint !== undefined) error.hint = text(e.hint, "hint", 500);
+    return [id(rid, "id"), { ok: false as const, error }] as const;
   },
   viewing(ids: unknown) {
     if (!Array.isArray(ids) || ids.length > 2) throw new InvalidPayload("chatIds: at most 2 chat ids");

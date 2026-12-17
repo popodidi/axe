@@ -295,6 +295,37 @@ fn the_server_serves_migrated_nouns_only_through_the_service() {
     );
 }
 
+/// The `rc` relay (`crates/axe-service/src/rc_ops.rs`): reads take
+/// `rc.read`, changes `rc.drive`, and its writes are collaboration (the
+/// client is their gate, not the owned-work gate). The bot role holds both,
+/// so removing one from a bot's role turns remote control off for it; the
+/// stats reader and the node hold neither. `crates/axe/tests/rc.rs` runs
+/// them against a connected client.
+#[test]
+fn the_rc_ops_take_their_own_perms() {
+    let ids: Vec<&str> = OPS
+        .iter()
+        .filter(|op| op.id.starts_with("rc."))
+        .map(|op| op.id)
+        .collect();
+    assert_eq!(ids, ["rc.list", "rc.show", "rc.set", "rc.do"]);
+    for op in OPS.iter().filter(|op| op.id.starts_with("rc.")) {
+        let (perm, class) = match op.kind {
+            OpKind::Read => ("rc.read", None),
+            _ => ("rc.drive", Some(Class::Collaboration)),
+        };
+        assert_eq!((op.perm, op.class), (perm, class), "{}", op.id);
+        assert!(op.http.path.starts_with("/api/rc/clients"), "{}", op.id);
+    }
+    let role = |r| axe_core::iam::role_perms(r).unwrap();
+    for p in ["rc.read", "rc.drive"] {
+        assert!(axe_core::iam::PERMS.contains(&p));
+        assert!(role(axe_core::iam::ROLE_BOT).contains(&p));
+        assert!(!role(axe_core::iam::ROLE_STATS).contains(&p));
+        assert!(!role(axe_core::iam::ROLE_NODE).contains(&p));
+    }
+}
+
 /// The server mounts every route of every operation: as the owner, none
 /// answers "no route".
 #[test]

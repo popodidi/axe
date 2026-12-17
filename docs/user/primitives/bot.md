@@ -238,6 +238,14 @@ each run's claim. The system prompt ends the protocol with an environment
 line, `Portal links: on (<portal URL>)` or `Portal links: off (no domain)`;
 a task's `AGENTS.md` carries the same line.
 
+## Driving a client
+
+The bot role holds `rc.read` and `rc.drive`, so a bot's `axe rc` call
+reaches the owner's connected client (Axe Desktop) with the bot as its
+caller ([Remote control](../reference/api.md#remote-control)). The client
+decides: Axe Desktop applies only the owner's own calls for now and answers
+a bot's or a task run's with `rc_denied`.
+
 ## Voice notes
 
 A Telegram voice note, or an [axe_chat](../guides/axe-chat.md) message with

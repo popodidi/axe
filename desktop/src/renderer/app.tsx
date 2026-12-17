@@ -34,6 +34,7 @@ import { useAxe } from "./api";
 import { SIDE_WIDTH, type ProfileView } from "../shared/profiles";
 import { useProfileReset, useProfiles, useTheme } from "./profiles";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
+import { useRcUi } from "./rc-ui";
 
 export function Providers({
   api,
@@ -115,6 +116,7 @@ function Shell() {
   useTheme(state?.app.theme);
   useProfileReset(activeId);
   useClientSettings(active);
+  useRcUi(api, store, activeId ?? undefined);
   if (!state) return <Frame>{null}</Frame>;
   const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.pair ?? pairing.code ?? ""}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
   if (!state.profiles.length)

@@ -12,6 +12,7 @@ import type { Attachment, BotSummary, Chat, ChatMessage, ChatPage, ChatQuery, Fo
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
+import type { RcUiCall, RcUiReply } from "../shared/rc";
 import type { AxeApi, ConnState, MessageEditBody, Result, SinkChange } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { DEFAULT_NOTIFICATIONS, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
@@ -814,6 +815,20 @@ export class MockApi implements AxeApi {
   onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void) {
     this.openChatCbs.add(cb);
     return () => void this.openChatCbs.delete(cb);
+  }
+  private rcCbs = new Set<(id: number, call: RcUiCall) => void>();
+  /** The window's answers to remote-control calls, by call id. */
+  rcReplies = new Map<number, RcUiReply>();
+  onRcCall(cb: (id: number, call: RcUiCall) => void) {
+    this.rcCbs.add(cb);
+    return () => void this.rcCbs.delete(cb);
+  }
+  rcReply(id: number, reply: RcUiReply) {
+    this.rcReplies.set(id, reply);
+  }
+  /** A remote-control call from Main's RcHost. */
+  emitRcCall(id: number, call: RcUiCall) {
+    for (const cb of this.rcCbs) cb(id, call);
   }
   /** A notification click in Main. */
   emitOpenChat(t: { chatId: number; threadId: number | null }) {

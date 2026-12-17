@@ -50,6 +50,7 @@ mod ingress;
 mod node_link;
 mod nodes_api;
 mod notify_api;
+mod rc_hub;
 mod tunnel_proxy;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
@@ -168,6 +169,8 @@ struct State {
     /// `[server] max_connections`: connections held at once.
     max_connections: usize,
     relay: node_link::Relay,
+    /// The remote-control clients connected over the chat WebSocket.
+    rc: Arc<rc_hub::RcHub>,
     /// Each node's last admission report and when it arrived, by node id.
     admission: Mutex<HashMap<String, (serde_json::Value, Instant)>>,
     /// Each node's current pause episode of task admission, by node id.
@@ -918,6 +921,23 @@ impl axe_service::Host for State {
     fn changed(&self) {
         self.changes.bump(&Topics::all());
     }
+
+    fn rc_clients(&self) -> Vec<serde_json::Value> {
+        self.rc
+            .list()
+            .into_iter()
+            .map(|c| serde_json::to_value(c).unwrap_or_default())
+            .collect()
+    }
+
+    fn rc_request(
+        &self,
+        client: &str,
+        req: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        self.rc.request(client, req, timeout)
+    }
 }
 
 /// A server error as the service layer carries it: its status as
@@ -1184,6 +1204,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         connections: AtomicUsize::new(0),
         max_connections: cfg.server.max_connections,
         relay: Mutex::default(),
+        rc: Arc::default(),
         admission: Mutex::default(),
         pause: Mutex::default(),
         telegram: Some(Arc::new(Gateway::new(
@@ -2566,6 +2587,7 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         );
         body.push_str(&crate::metrics::Metrics::render_threads());
         body.push_str(&st.changes.hub.render());
+        body.push_str(&st.rc.render());
         observe(200);
         write_head(
             w,

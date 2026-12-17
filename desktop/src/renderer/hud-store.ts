@@ -53,6 +53,10 @@ export type HudState = {
   toggleFocus(): void;
   /** ⌘B: dock a floating form, or float the side back to `lastFloat`. */
   toggleDock(): void;
+  /** Straight to `form` (remote control's `companion.form`): as the keys
+   * would get there, `lastFloat` following a floating form and the Pill
+   * collapsing as Esc does. */
+  setForm(form: Form): void;
   setSide(side: CompanionSide): void;
   setWidth(width: number): void;
   setResizing(on: boolean): void;
@@ -96,6 +100,13 @@ export function createHud(init: Partial<Pick<HudState, "form" | "lastFloat" | "s
       }),
     toggleDock: () =>
       set((s) => (s.form === "side" ? { form: s.lastFloat } : { form: "side", lastFloat: s.form === "focus" ? "focus" : "card" })),
+    setForm: (form) => {
+      const s = get();
+      if (s.form === form) return;
+      if (form === "pill") return s.collapse();
+      if (form === "side") return set({ form, lastFloat: s.form === "focus" ? "focus" : s.form === "card" ? "card" : s.lastFloat });
+      set({ form, lastFloat: form });
+    },
     setSide: (side) => set({ side }),
     setWidth: (width) => set({ width: clampWidth(width) }),
     setResizing: (resizing) => set({ resizing }),

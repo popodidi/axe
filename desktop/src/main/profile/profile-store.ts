@@ -49,7 +49,9 @@ export interface Profile {
   node:
     | { enabled: false; dir?: string; tokenRef?: string; enrollment?: Enrollment }
     | { enabled: true; dir: string; tokenRef?: string; enrollment?: Enrollment };
-  client: { lastChatId?: string } & ClientSettings;
+  /** `rcClientId`: this profile's remote-control client id (random, made
+   * on first use, never shown to the renderer). */
+  client: { lastChatId?: string; rcClientId?: string } & ClientSettings;
 }
 
 /** A node enrolled with its own key: what the server knows it as, and
@@ -250,6 +252,18 @@ export class ProfileStore {
     if (patch.sideWidth !== undefined) p.client.sideWidth = patch.sideWidth;
     this.save(d);
     return structuredClone(p);
+  }
+
+  /** Profile `id`'s remote-control client id: made once, then kept, so a
+   * reconnect replaces its own registration on the server. */
+  rcClientId(id: string): string {
+    const d = this.draft();
+    const p = d.profiles.find((x) => x.id === id);
+    if (!p) throw new ProfileStoreError(`no profile ${id}`);
+    if (p.client.rcClientId) return p.client.rcClientId;
+    p.client.rcClientId = randomBytes(12).toString("hex");
+    this.save(d);
+    return p.client.rcClientId;
   }
 
   /** Removes a profile and its keys (its directories stay). */

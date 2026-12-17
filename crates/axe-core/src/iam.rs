@@ -109,6 +109,8 @@ pub const PERMS: &[&str] = &[
     "stats.read",
     "usage.rw",
     "backup",
+    "rc.read",
+    "rc.drive",
 ];
 
 /// The bot role: shared content and the bot's own work. No security
@@ -120,7 +122,9 @@ pub const PERMS: &[&str] = &[
 /// owned-work gate refuses any other (task 3422). `bot.self` reaches only the
 /// bot's own resources ([`effective_perm`]): no `bot.reach` or
 /// `bot.control` on any other bot: reach comes from a binding on each bot
-/// (`bot add` grants [`LOCAL_BOTS`] one).
+/// (`bot add` grants [`LOCAL_BOTS`] one). `rc.read` and `rc.drive` only let
+/// a bot's request reach a remote-control client (Axe Desktop), which
+/// decides itself what that bot may see or change.
 const BOT_PERMS: &[&str] = &[
     "meta.read",
     "task.rw",
@@ -139,6 +143,8 @@ const BOT_PERMS: &[&str] = &[
     "label.rename",
     "stats.read",
     "usage.rw",
+    "rc.read",
+    "rc.drive",
 ];
 
 /// The node role: its own routes and the reads (and doc writes) its run

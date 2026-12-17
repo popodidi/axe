@@ -40,6 +40,19 @@ pub trait Host {
     fn node_relay(&self, node: &str, job: Value) -> Result<Value, ServiceError>;
     /// A committed change: wakes the clients watching for one.
     fn changed(&self);
+    /// The clients connected for remote control, as `rc.list` shows them.
+    fn rc_clients(&self) -> Vec<Value>;
+    /// Sends `req` (`{verb, actor, path?, body}`) to client `client` (an id
+    /// or name; `-`: the only one connected) and waits up to `timeout` for
+    /// its `{ok, body | error}`. Refused, as `rc_*` errors: none connected
+    /// (`rc_offline`), several and none named (`rc_ambiguous`), too many
+    /// requests in flight (`rc_busy`), no answer in time (`rc_timeout`).
+    fn rc_request(
+        &self,
+        client: &str,
+        req: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value, ServiceError>;
 }
 
 /// The service layer over one host.

@@ -8,6 +8,7 @@ import { CH, blobUrl, type AxeApi, type ConnState } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
 type ChatTarget = { chatId: number; threadId: number | null };
 import type { UpdateState } from "../shared/updates";
+import type { RcUiCall } from "../shared/rc";
 
 const listen = <T>(channel: string, cb: (v: T) => void) => {
   const fn = (_e: unknown, v: T) => cb(v);
@@ -73,6 +74,8 @@ const api: AxeApi = {
   installUpdate: () => ipcRenderer.invoke(CH.installUpdate),
   setViewing: (chatIds) => ipcRenderer.send(CH.setViewing, chatIds),
   onOpenChat: (cb) => listen<ChatTarget>(CH.openChat, cb),
+  onRcCall: (cb) => listen<{ id: number; call: RcUiCall }>(CH.rcCall, (v) => cb(v.id, v.call)),
+  rcReply: (id, reply) => ipcRenderer.send(CH.rcReply, id, reply),
   notificationOffer: () => ipcRenderer.invoke(CH.notificationOffer),
   enableNotifications: () => ipcRenderer.invoke(CH.enableNotifications),
   getNotificationRules: () => ipcRenderer.invoke(CH.getNotificationRules),

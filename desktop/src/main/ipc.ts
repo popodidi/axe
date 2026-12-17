@@ -22,6 +22,7 @@ import { allowedExternal, validSender } from "./security";
 import type { AppSettingsStore } from "./settings";
 import { UpdateError, type UpdateService } from "./updater/update-service";
 import type { Transcriber } from "./voice/transcriber";
+import type { RcUiReply } from "../shared/rc";
 
 type Frame = { url: string; parent?: unknown } | null | undefined;
 type InvokeEvent = { senderFrame: Frame };
@@ -76,6 +77,8 @@ export type IpcDeps = {
   notify?: NotifyIpc;
   /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
   trace?: (channel: string, reply: unknown) => void;
+  /** Remote control's window side: the renderer's answers. */
+  rc?: { reply(id: number, reply: RcUiReply): void };
 };
 
 export type NotifyIpc = {
@@ -160,6 +163,15 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       d.drafts.set(key(chat), text);
     } catch {
       // An invalid draft is dropped.
+    }
+  });
+  ipc.on(CH.rcReply, (e, id, reply) => {
+    if (!validSender(e.senderFrame, d.app)) return;
+    try {
+      const [rid, r] = validate.rcReply(id, reply);
+      d.rc?.reply(rid, r);
+    } catch {
+      // Invalid: dropped (the request times out).
     }
   });
   ipc.on(CH.setViewing, (e, ids) => {

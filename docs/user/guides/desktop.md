@@ -383,6 +383,38 @@ Two Settings sections change them
   viewing the chat**, **Show message preview**, **Dock and menu bar unread
   count**, and **Mute this Mac**.
 
+## 5e. Remote control
+
+`axe rc` reads and changes the Desktop window from a terminal, on any
+machine signed in to the same server as the owner. Desktop registers with
+its server as a remote-control client when it connects (a server with
+capability `rc`); the server only relays each call to it, and Desktop
+validates and applies it (`desktop/src/main/rc/rc-host.ts`). Nothing is
+queued: with Desktop closed or disconnected, a call fails at once with
+`rc_offline`.
+
+```sh
+axe rc list                                  # connected clients: name, id, version
+axe rc show                                  # what it supports, with the current state
+axe rc set companion.form=side companion.width=420
+axe rc do search.open
+```
+
+| Path or action | Values | What it does |
+|---|---|---|
+| `companion.form` | `pill`, `card`, `focus`, `side` | the companion's form, as the keys get there |
+| `companion.side` | `left`, `right` | the docking side, saved with the profile |
+| `companion.width` | 320 to 560 | the docked width in px, saved with the profile |
+| `search.open` (action) | none | opens ⌘K search |
+
+- With several Macs connected, name one: `axe rc show --client NAME` (its
+  name or id from `axe rc list`, or `$AXE_RC_CLIENT`).
+- A value Desktop's schema refuses fails with `rc_invalid` and the allowed
+  values; an unknown path with `rc_unknown` and the nearest names.
+- Only the owner's own calls are applied; a bot's gets `rc_denied`.
+- Each call waits up to 5 s for Desktop (`--timeout`, at most 30 s); with
+  the window closed it fails with `rc_unavailable`.
+
 ## 6. Update channel and Check for Updates
 
 Update settings live in `~/Library/Application Support/Axe Desktop/settings.json`

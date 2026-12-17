@@ -38,6 +38,9 @@ import { probeServer } from "./client/probe";
 import { envProfile } from "./config";
 import { DraftStore } from "./drafts";
 import { profilesState, registerIpc } from "./ipc";
+import { RcHost } from "./rc/rc-host";
+import { RcUiChannel } from "./rc/rc-ui-channel";
+import { RC_LEVEL } from "../shared/rc";
 import { NodeController, nodeSkew } from "./node/node-controller";
 import { NodeEnroller } from "./node/node-enroller";
 import type { StopHow } from "./profile/parts";
@@ -360,8 +363,27 @@ app.whenReady().then(async () => {
     pathDirs: () => loginShellPath(),
     admin: process.platform === "darwin" ? osascriptAdmin : undefined,
   });
+  // Remote control (`axe rc`): Desktop answers the requests its server
+  // relays; the renderer applies them (renderer/rc-ui.ts).
+  const rcUi = new RcUiChannel((id, call) => {
+    if (!win || win.isDestroyed()) return false;
+    send(CH.rcCall, { id, call });
+    return true;
+  });
+  const rcInfo = () => {
+    const id = store.activeId;
+    return {
+      client_id: id ? store.rcClientId(id) : "none",
+      name: hostname(),
+      profile: id ? store.get(id)?.name : undefined,
+      app_version: app.getVersion(),
+    };
+  };
+  const rcHost = new RcHost({ ui: (call) => rcUi.call(call), info: rcInfo });
+  bridge.setRc({ hello: () => ({ ...rcInfo(), rc: RC_LEVEL }), handle: (req) => rcHost.handle(req) });
   registerIpc(ipcMain, {
     bridge,
+    rc: rcUi,
     drafts,
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
     updates,

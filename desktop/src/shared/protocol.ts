@@ -21,6 +21,8 @@ export const CAP = {
   threads: "chat_threads",
   press: "chat_press",
   voiceWebm: "chat_voice_webm",
+  /** Remote control: `?rc=1` on the chat socket, the `rc_*` frames. */
+  rc: "rc",
 } as const;
 
 export type Compat =

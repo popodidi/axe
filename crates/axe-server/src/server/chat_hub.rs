@@ -40,6 +40,12 @@
 //!   its last id; one whose credential stops working (checked every
 //!   [`PING`]) is closed with [`GONE`].
 //!
+//! A user stream opened with `?rc=1` by the owner's credential is also a
+//! remote-control client (capability `rc`, [`super::rc_hub`]): after
+//! `hello` it registers with `rc_hello`, the server sends it `rc_req`
+//! frames and it answers each with `rc_res`. Its frames may be up to
+//! [`RC_FRAME`]; it leaves the client list when the session ends.
+//!
 //! A session pings every [`PING`] and closes after [`IDLE`] without a frame
 //! from the client; it runs as a task with no thread and a small read
 //! buffer.
@@ -63,6 +69,7 @@ use crate::hosts::HostKind;
 use crate::messaging;
 
 use super::ingress::{buffered, request_of, stopped, Held};
+use super::rc_hub::{self, RcHub};
 use super::{access, chat_api, error, protocol_gate, reading, write_response, Request, State};
 
 /// Deltas a client may fall behind its topic before it is closed with
@@ -97,6 +104,13 @@ impl messaging::EventSink for HubSink {
         }
     }
 }
+/// The largest frame a client sends (pongs, the close).
+const FRAME: usize = 64 * 1024;
+/// The largest frame of a remote-control client (`rc_res` bodies).
+pub(super) const RC_FRAME: usize = 1024 * 1024;
+/// The client kind an rc session registers as.
+const RC_KIND: &str = "axe_desktop_app";
+
 /// A session pings this often.
 const PING: Duration = Duration::from_secs(30);
 /// A session closes after this long without a frame from its client.
@@ -251,13 +265,72 @@ pub(super) fn is_chat(st: &State, req: &http::Request<Incoming>) -> bool {
 /// The session's socket settings: a small read buffer (clients send
 /// little: pongs and the close), frames written as they come, and at most
 /// one frame of backlog beyond what the socket took.
-fn socket_config() -> WebSocketConfig {
+fn socket_config(rc: bool) -> WebSocketConfig {
+    let max = if rc { RC_FRAME } else { FRAME };
     WebSocketConfig::default()
         .read_buffer_size(256)
         .write_buffer_size(0)
         .max_write_buffer_size(4 * 1024 * 1024)
-        .max_message_size(Some(64 * 1024))
-        .max_frame_size(Some(64 * 1024))
+        .max_message_size(Some(max))
+        .max_frame_size(Some(max))
+}
+
+/// A session's remote-control side: its registration in the hub and the
+/// requests to send it. Dropping it (the session ended) unregisters it.
+pub(super) struct RcLink {
+    hub: Arc<RcHub>,
+    conn: u64,
+    tx: tokio::sync::mpsc::Sender<Delta>,
+    rx: tokio::sync::mpsc::Receiver<Delta>,
+}
+
+impl RcLink {
+    pub(super) fn new(hub: Arc<RcHub>) -> RcLink {
+        let (tx, rx) = tokio::sync::mpsc::channel(rc_hub::IN_FLIGHT);
+        let conn = hub.connection();
+        RcLink { hub, conn, tx, rx }
+    }
+
+    /// A frame from the client: `rc_hello` registers it, `rc_res` answers
+    /// a request; anything else only shows it is there. A refused hello
+    /// gets an `rc_error` frame back.
+    fn on_frame(&self, text: &str) -> Option<Delta> {
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        match v["type"].as_str()? {
+            "rc_hello" => match self.hub.register(self.conn, &v, RC_KIND, self.tx.clone()) {
+                Ok(c) => {
+                    axe_core::info!(
+                        "axe server: rc client {} ({}) connected",
+                        c.name,
+                        c.client_id
+                    );
+                    None
+                }
+                Err(e) => Some(Utf8Bytes::from(
+                    serde_json::json!({"type": "rc_error", "error": e}).to_string(),
+                )),
+            },
+            "rc_res" => {
+                self.hub.answer(self.conn, v);
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Drop for RcLink {
+    fn drop(&mut self) {
+        self.hub.unregister(self.conn);
+    }
+}
+
+/// The next request for an rc session's client; never for any other.
+async fn next_rc(rc: &mut Option<RcLink>) -> Option<Delta> {
+    match rc {
+        Some(l) => l.rx.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Checks the client (as `GET /api/stream`, plus `Origin` for a browser),
@@ -289,6 +362,7 @@ pub(super) async fn serve(
             return buffered(move |w| write_response(w, &resp, None)).await;
         }
     };
+    let rc = matches!(topic, Topic::User { rc: true, .. });
     // Subscribed before the 101 (and before a chat's catch-up read), so
     // nothing published after it is missed.
     let (sub, first, follow) = match topic {
@@ -305,6 +379,7 @@ pub(super) async fn serve(
             after,
             after_notif,
             gate,
+            ..
         } => {
             let sub = st.changes.hub.subscribe(CHATS);
             let reader = Arc::clone(&st);
@@ -346,14 +421,15 @@ pub(super) async fn serve(
         }
     };
     st.metrics.observe("GET", route, 101, start, cpu);
+    let rc = rc.then(|| RcLink::new(Arc::clone(&st.rc)));
     let held = req.extensions().get::<Held>().cloned();
     let on = hyper::upgrade::on(&mut req);
     tokio::spawn(async move {
         let Ok(up) = on.await else { return };
+        let config = socket_config(rc.is_some());
         let ws =
-            WebSocketStream::from_raw_socket(TokioIo::new(up), Role::Server, Some(socket_config()))
-                .await;
-        session(ws, sub, first, follow, stop, Limits::default()).await;
+            WebSocketStream::from_raw_socket(TokioIo::new(up), Role::Server, Some(config)).await;
+        session(ws, sub, first, follow, rc, stop, Limits::default()).await;
         drop(held);
     });
     http::Response::builder()
@@ -376,6 +452,8 @@ enum Topic {
         /// Replay the owner's unread notifications after this id.
         after_notif: Option<i64>,
         gate: Box<Request>,
+        /// `?rc=1`: a remote-control client too (the owner's only).
+        rc: bool,
     },
 }
 
@@ -550,15 +628,26 @@ fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), supe
                     Err(_) => return Err(error(400, &format!("invalid after_notif {a:?}"))),
                 },
             };
+            let rc = req.query("rc") == Some("1");
+            if rc && who != crate::iam::OWNER {
+                return Err(error(
+                    403,
+                    "only the owner's credential may connect a remote-control client (rc=1)",
+                ));
+            }
             Topic::User {
                 who,
                 after,
                 after_notif,
                 gate: Box::new(as_path(req, &["api", "chats"])),
+                rc,
             }
         }
         false => {
             let topic = req.query("topic").unwrap_or_default();
+            if req.query("rc").is_some() {
+                return Err(error(400, "rc=1 is for the user stream, not a topic"));
+            }
             if topic != CHANGES {
                 return Err(error(404, &format!("unknown chat topic {topic:?}")));
             }
@@ -793,6 +882,7 @@ pub(super) async fn session<S>(
     mut sub: Subscription,
     first: Option<Delta>,
     mut follow: Option<Follower>,
+    mut rc: Option<RcLink>,
     mut stop: watch::Receiver<bool>,
     limits: Limits,
 ) -> End
@@ -860,16 +950,38 @@ where
                     }
                 }
             }
+            Some(req) = next_rc(&mut rc) => {
+                match deliver(&mut ws, &sub, req).await {
+                    Sent::Ok => {}
+                    Sent::Failed => return End::Client,
+                    Sent::Behind => {
+                        sub.resynced();
+                        break (End::Resync, CloseCode::Library(RESYNC), "resync");
+                    }
+                }
+            }
             msg = ws.next() => match msg {
                 // Pings are answered by the socket itself; anything else
-                // the client sends only shows it is there.
+                // the client sends only shows it is there, except an rc
+                // client's own frames.
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
                     drop(sub);
                     // Answers a close (queued by the socket) before leaving.
                     let _ = tokio::time::timeout(CLOSE_WAIT, ws.flush()).await;
                     return End::Client;
                 }
-                Some(Ok(_)) => heard = tokio::time::Instant::now(),
+                Some(Ok(m)) => {
+                    heard = tokio::time::Instant::now();
+                    let reply = match (&rc, &m) {
+                        (Some(l), Message::Text(t)) => l.on_frame(t.as_str()),
+                        _ => None,
+                    };
+                    if let Some(r) = reply {
+                        if !matches!(deliver(&mut ws, &sub, r).await, Sent::Ok) {
+                            return End::Client;
+                        }
+                    }
+                }
             },
             _ = ping.tick() => {
                 if heard.elapsed() >= limits.idle {
@@ -999,9 +1111,17 @@ mod tests {
         let (server, client) = tokio::io::duplex(pipe);
         let sub = hub.subscribe("t");
         let (stop_tx, stop) = watch::channel(false);
-        let ws =
-            WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await;
-        let task = tokio::spawn(session(ws, sub, Some(delta("first")), None, stop, limits));
+        let ws = WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config(false)))
+            .await;
+        let task = tokio::spawn(session(
+            ws,
+            sub,
+            Some(delta("first")),
+            None,
+            None,
+            stop,
+            limits,
+        ));
         let client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
         (task, client, stop_tx)
     }
@@ -1075,9 +1195,9 @@ mod tests {
         let (server, client) = tokio::io::duplex(64 * 1024);
         let sub = hub.subscribe("t");
         let (_stop_tx, stop) = watch::channel(false);
-        let ws =
-            WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await;
-        let task = tokio::spawn(session(ws, sub, None, None, stop, limits));
+        let ws = WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config(false)))
+            .await;
+        let task = tokio::spawn(session(ws, sub, None, None, None, stop, limits));
         // A raw reader: sees frames without answering pings.
         let mut raw = client;
         let mut seen = Vec::new();
