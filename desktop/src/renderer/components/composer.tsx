@@ -14,7 +14,8 @@
  * keeps the text and its idempotency key, so a retry never posts twice. A
  * sent message shows from the send reply, not only from the chat socket. An
  * attached image shows a small local preview in its chip (an object URL,
- * released on remove, send and leave); other files show their name.
+ * released on remove, send and leave) and opens in the Quiet lightbox when
+ * clicked; other files show their name.
  * Picking its chat (hud-store.ts `composerFocus`) focuses the field as soon
  * as it renders for that chat.
  *
@@ -56,7 +57,7 @@ function micError(e: unknown) {
   return e instanceof Error ? e.message : "No microphone";
 }
 
-type Pending = { id: string; name: string; status: "uploading" | "ready" | "failed"; att?: Attachment; error?: string; preview?: string };
+type Pending = { id: string; name: string; status: "uploading" | "ready" | "failed"; att?: Attachment; error?: string; image?: boolean; preview?: string };
 
 /** A local preview for an image file; none for other files (or without a URL API). */
 export function previewOf(f: File): string | undefined {
@@ -65,14 +66,46 @@ export function previewOf(f: File): string | undefined {
 }
 const release = (list: Pending[]) => list.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
 
-/** One attachment in the composer: a thumbnail for an image, else its name. */
-export function AttachmentChip({ file, onRemove }: { file: Pending; onRemove: () => void }) {
-  return (
-    <li className={styles.file} data-status={file.status} data-kind={file.preview ? "image" : "file"}>
-      {file.preview && <img className={styles.thumb} src={file.preview} alt="" data-testid="attachment-thumb" />}
+/** One attachment in the composer: an image pill opens its local preview; other files show their name. */
+export function AttachmentChip({ file, onPreview, onRemove }: { file: Pending; onPreview?: () => void; onRemove: () => void }) {
+  const isImage = !!(file.image || file.preview);
+  const [failedPreview, setFailedPreview] = useState<string | null>(null);
+  const thumbFailed = !!(file.preview && failedPreview === file.preview);
+  const body = (
+    <>
+      {file.preview && !thumbFailed ? (
+        <img
+          className={styles.thumb}
+          src={file.preview}
+          alt=""
+          data-testid="attachment-thumb"
+          onError={() => setFailedPreview(file.preview ?? null)}
+        />
+      ) : isImage ? (
+        <span className={styles.thumbFallback} aria-hidden="true" data-testid="attachment-thumb-fallback" />
+      ) : null}
       <span className={styles.fileName}>{file.name}</span>
       {file.status !== "ready" && <span className={styles.fileStatus}>{file.status === "uploading" ? "Uploading…" : file.error}</span>}
-      <button type="button" aria-label={`Remove ${file.name}`} onClick={onRemove}>
+    </>
+  );
+  return (
+    <li className={styles.file} data-status={file.status} data-kind={isImage ? "image" : "file"}>
+      {isImage && onPreview ? (
+        <button
+          type="button"
+          className={styles.preview}
+          aria-label={`Preview ${file.name}`}
+          onClick={(e) => {
+            e.currentTarget.focus();
+            onPreview();
+          }}
+        >
+          {body}
+        </button>
+      ) : (
+        body
+      )}
+      <button type="button" className={styles.remove} aria-label={`Remove ${file.name}`} onClick={onRemove}>
         ×
       </button>
     </li>
@@ -146,14 +179,37 @@ export function Composer({
   // The previews alive now, released when the composer leaves.
   const live = useRef<Pending[]>([]);
   live.current = files;
-  useEffect(() => () => release(live.current), []);
+  const releaseFiles = (list: Pending[]) => {
+    const current = hud.getState().lightbox;
+    if (current && list.some((f) => (f.preview ? f.preview === current.src : f.image && !current.src && f.name === current.name))) {
+      hud.getState().setLightbox(null);
+    }
+    release(list);
+  };
+  useEffect(
+    () => () => {
+      const current = hud.getState().lightbox;
+      if (current && live.current.some((f) => (f.preview ? f.preview === current.src : f.image && !current.src && f.name === current.name))) {
+        hud.getState().setLightbox(null);
+      }
+      release(live.current);
+    },
+    [hud],
+  );
 
   // The saved draft, unless the user already typed.
   useEffect(() => {
     let live = true;
     touched.current = false;
     setText("");
-    setFiles((p) => (release(p), []));
+    setFiles((p) => {
+      const current = hud.getState().lightbox;
+      if (current && p.some((f) => (f.preview ? f.preview === current.src : f.image && !current.src && f.name === current.name))) {
+        hud.getState().setLightbox(null);
+      }
+      release(p);
+      return [];
+    });
     setError("");
     key.current = null;
     if (chatId !== null)
@@ -197,7 +253,7 @@ export function Composer({
   const upload = async (list: File[]) => {
     for (const f of list) {
       const id = newKey();
-      setFiles((p) => [...p, { id, name: f.name || "pasted", status: "uploading", preview: previewOf(f) }]);
+      setFiles((p) => [...p, { id, name: f.name || "pasted", status: "uploading", image: f.type.startsWith("image/"), preview: previewOf(f) }]);
       try {
         const bytes = new Uint8Array(await f.arrayBuffer());
         const att = await unwrap(api.uploadBlob({ name: f.name || "pasted", mime: f.type || "application/octet-stream", bytes }));
@@ -226,7 +282,7 @@ export function Composer({
       if (replyTo) hud.getState().replyTo(to, null);
       touched.current = true;
       setText("");
-      setFiles((p) => (release(p), []));
+      setFiles((p) => (releaseFiles(p), []));
       if (chatId !== null) api.setDraft(chatId, "");
       else onCreated?.(to);
     } catch (e) {
@@ -408,9 +464,10 @@ export function Composer({
             <AttachmentChip
               key={f.id}
               file={f}
+              onPreview={() => hud.getState().setLightbox({ src: f.preview ?? "", name: f.name, download: false })}
               onRemove={() =>
                 setFiles((p) => {
-                  release(p.filter((x) => x.id === f.id));
+                  releaseFiles(p.filter((x) => x.id === f.id));
                   return p.filter((x) => x.id !== f.id);
                 })
               }

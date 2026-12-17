@@ -500,7 +500,14 @@ export function Hud({
           }}
         />
       )}
-      {lightbox && <Lightbox src={lightbox.src} name={lightbox.name} onClose={() => store.getState().setLightbox(null)} />}
+      {lightbox && (
+        <Lightbox
+          src={lightbox.src}
+          name={lightbox.name}
+          download={lightbox.download}
+          onClose={() => store.getState().setLightbox(null)}
+        />
+      )}
     </div>
   );
 }

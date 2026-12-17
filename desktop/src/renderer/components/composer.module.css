@@ -76,18 +76,43 @@
   font-size: var(--text-label);
 }
 .file[data-kind="image"] {
+  gap: 0;
   height: calc(var(--attachment-thumb) + var(--space-1));
-  padding-left: var(--space-4px);
+  padding-left: 0;
+  overflow: hidden;
 }
-.thumb {
+.preview {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-6px) 0 var(--space-4px);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+.preview:hover,
+.preview:focus-visible {
+  background: var(--surface-hover);
+}
+.thumb,
+.thumbFallback {
   width: var(--attachment-thumb);
   height: var(--attachment-thumb);
   flex-shrink: 0;
   border-radius: var(--radius-xs);
-  object-fit: cover;
   background: var(--surface-3);
 }
-.file[data-status="uploading"] .thumb {
+.thumb {
+  object-fit: cover;
+}
+.file[data-status="uploading"] .thumb,
+.file[data-status="uploading"] .thumbFallback {
   opacity: 0.6;
 }
 .fileName {
@@ -98,12 +123,26 @@
 .file[data-status="failed"] {
   color: var(--status-danger);
 }
-.file button {
+.remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: var(--space-3);
+  height: var(--space-3);
+  padding: 0 var(--space-4px);
   border: 0;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.remove:hover,
+.remove:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 .fileStatus {
   color: var(--text-tertiary);

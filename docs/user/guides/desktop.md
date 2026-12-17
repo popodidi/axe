@@ -110,6 +110,14 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   nothing stored. Your first send creates the thread with that message;
   closing the draft leaves no thread. A thread opened earlier and never
   written in shows as none (`desktop/src/renderer/components/chat-surface.tsx`).
+- Attach files in the main chat or thread composer by pasting, dragging and
+  dropping, or clicking **+** (`desktop/src/renderer/components/composer.tsx`).
+  Image attachments appear as pills with a local thumbnail: click the thumbnail
+  or filename (or press **Enter**/**Space** while focused) to inspect a larger
+  preview in the in-app lightbox before sending. **Esc** or **Close** dismisses
+  the preview and returns focus to the pill while keeping your draft and
+  attachments intact; **×** removes the attachment without opening the preview.
+  Non-image attachments show their filename and remove button.
 - Clicking a ref opens it in your browser: a task, routine, doc, goal, bot
   or service opens its portal page; a blob opens a link the server signs
   for it (valid one hour, the same signature as `axe blob add --link`), so
