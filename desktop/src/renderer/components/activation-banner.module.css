@@ -72,7 +72,7 @@
   flex: 0 1000 auto;
   min-width: var(--space-3);
 }
-/* A narrow window: "Update vX — Download DMG" without the words. */
+/* A narrow window: "Update vX  Download DMG ↗", no words or dash. */
 @media stripCompact {
   .wide {
     display: none;
