@@ -754,3 +754,152 @@ harness = "antigravity"
     assert_eq!(agent_event.from_value.as_deref(), Some("claude"));
     assert_eq!(agent_event.to_value, None);
 }
+
+/// A routine with a legacy Claude pin and model/effort profile keeps running
+/// unoverridden occurrences on Claude with that profile, while an occurrence
+/// that clears the pin and sets an explicit task `--use` launches the exact
+/// requested model and effort (proving both `run_start.use` and `run_start.cmd`).
+#[test]
+fn task_use_overrides_routine_legacy_model_and_effort_for_that_occurrence_only() {
+    let d = tempfile::tempdir().unwrap();
+    let toml = r#"
+[agents.claude]
+cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done", "sh", "{prompt}"]
+harness = "claude-code"
+
+[agents.antigravity]
+cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done", "sh", "{prompt}"]
+harness = "antigravity"
+"#;
+    let cfg = config(d.path(), &["x"], toml);
+    let s = Server::start_with(d.path(), &cfg, Some(TOKEN), &[], &[]);
+    // Global default rule also exists; routine profile and task override sit above it.
+    s.ok(&["rule", "add", "--default", "--use", "claude-code:opus:high"]);
+
+    let tpl = d.path().join("routine.json");
+    std::fs::write(
+        &tpl,
+        r#"{
+            "name": "legacy-qa",
+            "labels": ["x"],
+            "cron": "0 9 * * *",
+            "title": "scheduled check",
+            "detail": "run check",
+            "agent": "claude",
+            "model": "claude-sonnet-5-5",
+            "effort": "low"
+        }"#,
+    )
+    .unwrap();
+    let r: Value = serde_json::from_str(&s.ok(&[
+        "routine",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        tpl.to_str().unwrap(),
+    ]))
+    .unwrap();
+    let rid = r["id"].as_i64().unwrap().to_string();
+
+    let trigger = |key: &str| -> i64 {
+        let v: Value =
+            serde_json::from_str(&s.ok(&["routine", "trigger", &rid, "--key", key])).unwrap();
+        v["task_id"].as_i64().unwrap()
+    };
+
+    // Occurrence 1: no override -> keeps legacy Claude pin + routine model/effort.
+    let unoverridden = trigger("k1");
+    // Occurrence 2: explicit occurrence-only override to Antigravity Neon (no effort).
+    let neon = trigger("k2");
+    s.ok(&[
+        "task",
+        "set",
+        &neon.to_string(),
+        "--no-agent",
+        "--use",
+        "antigravity:gemini-4-neon-medium",
+    ]);
+    // Occurrence 3: explicit occurrence-only override with both model and effort.
+    let claude_opus = trigger("k3");
+    s.ok(&[
+        "task",
+        "set",
+        &claude_opus.to_string(),
+        "--no-agent",
+        "--use",
+        "claude-code:opus:high",
+    ]);
+
+    dispatch_once(&s);
+
+    let cmd_of = |run: &Value| -> Vec<String> {
+        run["cmd"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // Occurrence 1 kept the routine's legacy agent, model and effort.
+    let run1 = &starts(&s, unoverridden)[0];
+    assert_eq!(run1["agent"], "claude");
+    assert_eq!(run1["use"], "claude-code:claude-sonnet-5-5:low");
+    let cmd1 = cmd_of(run1);
+    assert!(
+        cmd1.windows(2)
+            .any(|w| w == ["--model", "claude-sonnet-5-5"]),
+        "{cmd1:?}"
+    );
+    assert!(
+        cmd1.windows(2).any(|w| w == ["--effort", "low"]),
+        "{cmd1:?}"
+    );
+
+    // Occurrence 2 launched Antigravity with the requested Neon model and no
+    // leaked legacy Claude model or effort from the routine template.
+    let run2 = &starts(&s, neon)[0];
+    assert_eq!(run2["agent"], "antigravity");
+    assert_eq!(run2["use"], "antigravity:gemini-4-neon-medium");
+    let cmd2 = cmd_of(run2);
+    assert!(
+        cmd2.windows(2)
+            .any(|w| w == ["--model", "gemini-4-neon-medium"]),
+        "{cmd2:?}"
+    );
+    assert!(
+        !cmd2.iter().any(|a| a.contains("claude-sonnet-5-5")),
+        "routine legacy model must not leak: {cmd2:?}"
+    );
+    assert!(
+        !cmd2.iter().any(|a| a == "--effort"),
+        "routine legacy effort must not leak: {cmd2:?}"
+    );
+
+    // Occurrence 3 honored explicit task model + effort over routine profile.
+    let run3 = &starts(&s, claude_opus)[0];
+    assert_eq!(run3["agent"], "claude");
+    assert_eq!(run3["use"], "claude-code:opus:high");
+    let cmd3 = cmd_of(run3);
+    assert!(
+        cmd3.windows(2).any(|w| w == ["--model", "opus"]),
+        "{cmd3:?}"
+    );
+    assert!(
+        cmd3.windows(2).any(|w| w == ["--effort", "high"]),
+        "{cmd3:?}"
+    );
+
+    // Routine definition and subsequent unoverridden occurrences are preserved.
+    let shown: Value = serde_json::from_str(&s.ok(&["routine", "show", &rid])).unwrap();
+    assert_eq!(shown["agent"], "claude");
+    assert_eq!(shown["model"], "claude-sonnet-5-5");
+    assert_eq!(shown["effort"], "low");
+
+    let later = trigger("k4");
+    dispatch_once(&s);
+    let run4 = &starts(&s, later)[0];
+    assert_eq!(run4["agent"], "claude");
+    assert_eq!(run4["use"], "claude-code:claude-sonnet-5-5:low");
+}
