@@ -652,6 +652,9 @@ pub(crate) enum TaskCmd {
         /// Clear the task's use list
         #[arg(long)]
         no_use: bool,
+        /// Clear the task's legacy agent/runtime pin (refused for live node claims)
+        #[arg(long)]
+        no_agent: bool,
     },
     /// Mark the task done, optionally with a note: `set --state done` with
     /// the same server-side checks
@@ -10286,12 +10289,14 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             unlabel,
             uses,
             no_use,
+            no_agent,
         } => {
             let detail = detail_arg(detail.clone(), detail_file.clone())?;
             let repos = (*no_repos || !repo.is_empty()).then_some(repo);
             let not_before = not_before.as_deref().map(db::parse_wake).transpose()?;
             let set = op::Set {
                 reset_runs: *reset_runs,
+                clear_agent: *no_agent,
                 state: state.clone(),
                 title: title.clone(),
                 detail,
