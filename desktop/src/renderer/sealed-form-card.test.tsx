@@ -39,7 +39,7 @@ describe("a form card in chat", () => {
     expect(within(c).getByTestId("sealed-note").textContent).toMatch(/SHA256:/);
     // The summary text is not shown beside the card.
     expect(c.closest("article")!.textContent).not.toContain("open it in axe Desktop");
-    expect(api.calls.some((x) => x.method === "getForm" && x.args[0] === form)).toBe(true);
+    await eventually(() => expect(api.calls.some((x) => x.method === "getForm" && x.args[0] === form)).toBe(true));
 
     const send = screen.getByRole("button", { name: "Seal and send" }) as HTMLButtonElement;
     expect(send.disabled).toBe(true);
