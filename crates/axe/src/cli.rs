@@ -8309,6 +8309,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "bot",
             "chat",
             "tg",
+            "rc",
             "service",
             "tunnel",
             "goal",

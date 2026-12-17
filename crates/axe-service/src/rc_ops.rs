@@ -142,12 +142,18 @@ fn relay(c: &Call, verb: &str, path: Option<&str>, body: Value) -> Result<Reply,
 }
 
 /// Who calls, as the client is told: the principal, its kind (`owner`,
-/// `bot` or `task`, else `other`) and a run credential's run.
+/// `bot` or `task`, else `other`) and a run credential's run. The
+/// credential's own principal, whether or not the server checks it; with no
+/// credential (an open server) the owner, as the server treats it.
 fn actor(host: &dyn Host, caller: &Caller) -> Value {
-    let principal = match &caller.checked {
-        Some(ctx) => ctx.principal.clone(),
-        // An unchecked caller (an open server, the owner's own session).
-        None => iam::OWNER.to_string(),
+    let token = caller
+        .by
+        .token_id
+        .and_then(|id| iam::get(&host.conn(true), id).ok().flatten());
+    let principal = match (&token, &caller.checked) {
+        (Some(t), _) => t.principal.clone(),
+        (None, Some(ctx)) => ctx.principal.clone(),
+        (None, None) => iam::OWNER.to_string(),
     };
     let kind = if principal == iam::OWNER {
         "owner"
@@ -158,11 +164,7 @@ fn actor(host: &dyn Host, caller: &Caller) -> Value {
     } else {
         "other"
     };
-    let run = caller
-        .by
-        .token_id
-        .and_then(|id| iam::get(&host.conn(true), id).ok().flatten())
-        .and_then(|t| t.run_id);
+    let run = token.and_then(|t| t.run_id);
     json!({"principal": principal, "kind": kind, "run": run})
 }
 
