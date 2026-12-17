@@ -3,8 +3,7 @@
 //! `/api/chats/{id}/read`, `/api/chats/{id}/members`, `/api/chats/pair`
 //! (the caller's chat with one bot, created on first use),
 //! `/api/chats/{id}/messages/{msg}/thread` (the message's thread, opened on
-//! first use), `/api/chats/{id}/messages/{msg}/press` (a button press) and
-//! `/api/chats/prune` (the owner deletes threads nobody wrote in). Storage and every check are `messaging.rs`; this
+//! first use) and `/api/chats/{id}/messages/{msg}/press` (a button press). Storage and every check are `messaging.rs`; this
 //! module maps the credential to a chat principal and the body to an action.
 use anyhow::Result;
 use serde::Deserialize;
@@ -93,14 +92,6 @@ struct ReadBody {
 #[derive(Deserialize)]
 struct PairBody {
     with: String,
-}
-
-/// `POST /api/chats/prune`: list (or, `apply`, delete) the empty threads.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PruneBody {
-    #[serde(default)]
-    apply: bool,
 }
 
 #[derive(Deserialize)]
@@ -200,12 +191,6 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 200,
                 &messaging::pair(&mut st.conn(), &sink, &who, &b.with, now)?,
             )
-        }
-        ("POST", ["api", "chats", "prune"]) => {
-            let (b, actor): (PruneBody, _) = body(req)?;
-            let who = principal(st, req, actor.as_deref())?;
-            let threads = messaging::prune_empty_threads(&mut st.conn(), &sink, &who, b.apply)?;
-            ok(200, &json!({"threads": threads, "applied": b.apply}))
         }
         ("GET", ["api", "chats", c]) => {
             let who = principal(st, req, None)?;

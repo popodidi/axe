@@ -128,6 +128,30 @@ describe("draft thread", () => {
   });
 });
 
+describe("thread composer focus (owner msg #487)", () => {
+  afterEach(() => localStorage.clear());
+
+  it("Reply in thread puts the cursor in the thread's input, for a draft and for an open thread; Esc then returns to the chat's input", async () => {
+    const { app } = await ready();
+    await app.user.click(within(hello()!).getByRole("button", { name: "Reply in thread" }));
+    await eventually(() => expect(document.activeElement).toBe(threadBox()));
+    // Typing goes straight in; the first send keeps the focus there.
+    await app.user.keyboard("first{Enter}");
+    await eventually(() => expect(app.hud.getState().threadId).not.toBeNull());
+    await eventually(() => expect(threadBox()!.value).toBe(""));
+    expect(document.activeElement).toBe(threadBox());
+    // Esc while writing in the thread: back to the chat's own input.
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await eventually(() => expect(pane()).toBeNull());
+    const main = document.querySelector<HTMLTextAreaElement>('textarea[data-composer="primary"]');
+    await eventually(() => expect(document.activeElement).toBe(main));
+    // The thread exists now: its pill opens it, input focused.
+    await app.user.click(pill(hello()!)!);
+    await eventually(() => expect(pane()).toBeTruthy());
+    await eventually(() => expect(document.activeElement).toBe(threadBox()));
+  });
+});
+
 describe("hud store: threadDraft", () => {
   it("is one pane with the thread: opening either replaces the other; close, Esc and another chat drop it", () => {
     const s = createHud({ chatId: 1 });

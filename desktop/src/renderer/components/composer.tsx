@@ -16,7 +16,7 @@
  * as it renders for that chat.
  *
  * A draft thread's composer (`chatId` null, task 3826) has no chat yet:
- * it keeps no saved draft, and its first send
+ * it takes focus as it opens, keeps no saved draft, and its first send
  * calls `create` for the thread, posts there, then `onCreated`. A failed
  * post keeps the text; its retry finds the same thread.
  *
@@ -95,7 +95,8 @@ export function Composer({
   const recorder = useRecorder();
   const hud = useHudStore();
   const cancelled = useHud((s) => s.cancelRecording);
-  const focusWanted = useHud((s) => chatId !== null && s.composerFocus === chatId);
+  // A draft thread's composer takes focus as it opens (task 3826).
+  const focusWanted = useHud((s) => chatId === null || s.composerFocus === chatId);
   const reply = useHud((s) => (chatId !== null && s.reply?.chat === chatId ? s.reply.message : null));
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
@@ -127,9 +128,10 @@ export function Composer({
   useLayoutEffect(() => {
     const el = area.current;
     if (!focusWanted || voice || !el) return;
-    hud.getState().focusComposer(null);
-    el.focus();
-  }, [focusWanted, voice, hud]);
+    if (chatId !== null) hud.getState().focusComposer(null);
+    // No scroll: a thread pane may still be sliding in.
+    el.focus({ preventScroll: true });
+  }, [focusWanted, voice, hud, chatId]);
   const touched = useRef(false);
   const key = useRef<{ key: string; text: string; reply?: number } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);

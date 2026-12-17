@@ -62,8 +62,8 @@ A parent's messages carry `thread: {chat_id, reply_count, last_at,
 unread}` when they have one. Desktop creates a thread with its first
 message (Reply in thread is a draft until then) and treats an opened thread
 with no message as none; `axe chat prune` lists such empty threads and the
-owner's `axe chat prune --apply` deletes them (`POST /api/chats/prune`,
-`{"apply": true}`). Group chats are disabled: a chat with two
+owner's `axe chat prune --apply` deletes them (`GET` and `DELETE
+/api/chats/empty-threads`, `iam.admin`). Group chats are disabled: a chat with two
 other members, or a third member, is a 400.
 
 ## Commands

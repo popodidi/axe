@@ -1373,19 +1373,17 @@ pub fn thread(
 /// Desktop opened a thread when Reply in thread was pressed, not on the
 /// first message), oldest first. A thread with a bot context is kept (a
 /// bot ran there), as is any thread with a message, even a deleted one.
-/// The owner only; `apply` deletes them (their chat and member rows; the
-/// root message keeps no marker), else they are only listed. Each deleted
-/// thread is a chat change: its readers drop it (`chat_removed`).
-pub fn prune_empty_threads(
-    conn: &mut Connection,
-    sink: &dyn EventSink,
-    who: &str,
-    apply: bool,
-) -> Result<Vec<Chat>> {
-    if !is_owner(who) {
-        return Err(Forbidden(format!("{who} may not prune threads (the owner only)")).into());
-    }
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+/// `apply` deletes them (their chat and member rows; the root message
+/// keeps no marker), else they are only listed. Who may: the caller's
+/// gate (`chat.empty` / `chat.prune`, owner only); the caller then tells
+/// each thread's readers (a chat change: `chat_removed`).
+pub fn prune_empty_threads(conn: &mut Connection, apply: bool) -> Result<Vec<Chat>> {
+    let behavior = if apply {
+        TransactionBehavior::Immediate
+    } else {
+        TransactionBehavior::Deferred
+    };
+    let tx = conn.transaction_with_behavior(behavior)?;
     let ids: Vec<i64> = tx
         .prepare(
             "SELECT c.id FROM chats c WHERE c.kind='thread'
@@ -1398,18 +1396,14 @@ pub fn prune_empty_threads(
         .collect::<rusqlite::Result<_>>()?;
     let found = ids
         .iter()
-        .map(|&id| load(&tx, who, id))
+        .map(|&id| load(&tx, iam::OWNER, id))
         .collect::<Result<Vec<_>>>()?;
-    if !apply {
-        return Ok(found);
-    }
-    for id in &ids {
-        tx.execute("DELETE FROM chat_members WHERE chat_id=?1", [id])?;
-        tx.execute("DELETE FROM chats WHERE id=?1", [id])?;
-    }
-    tx.commit()?;
-    for &chat in &ids {
-        sink.emit(CoreEvent::ChatChanged { chat });
+    if apply {
+        for id in &ids {
+            tx.execute("DELETE FROM chat_members WHERE chat_id=?1", [id])?;
+            tx.execute("DELETE FROM chats WHERE id=?1", [id])?;
+        }
+        tx.commit()?;
     }
     Ok(found)
 }

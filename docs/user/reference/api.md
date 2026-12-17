@@ -485,6 +485,8 @@ CLI and the registry against each other.
 | `routine.resume` | Write | `POST /api/routines/{id}/resume` | | `axe routine resume` | `routine.rw` | Work |
 | `routine.trigger` | Write | `POST /api/routines/{id}/trigger` | | `axe routine trigger` | `routine.rw` | Work |
 | `routine.rm` | Destructive | `DELETE /api/routines/{id}` | `POST /api/routines/{id}/archive` | `axe routine rm` | `routine.rw` | Work |
+| `chat.empty` | Read | `GET /api/chats/empty-threads` | | `axe chat prune` | `iam.admin` | |
+| `chat.prune` | Destructive | `DELETE /api/chats/empty-threads` | | `axe chat prune --apply` | `iam.admin` | Security |
 
 `rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
 `?before=<event id>` (100 per page, newest first); `rule.explain` takes
@@ -501,6 +503,8 @@ with `{"id", "task"}`, `task.note` and `task.artifact` 201 with `{"task"}`,
 changes, `goal.rm` included, take `{"why", "owner_ref"}` and return the
 goal; `goal.join` and `goal.leave` add `bot`. `routine.rm` archives the
 routine (it creates no more tasks, its history stays) and returns it;
+`chat.empty` and `chat.prune` return `{"threads"}`: the threads nobody
+wrote in (no message, no bot context), which `chat.prune` deleted;
 `routine.tasks` and `routine.log` page with `?before=`. A node credential
 may not call `task.approve` (403); the owned-work gate covers every task,
 goal and routine write.

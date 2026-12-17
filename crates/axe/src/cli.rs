@@ -10676,7 +10676,13 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             println!("{}", chat_line(&v));
         }
         ChatCmd::Prune { apply, json } => {
-            let v: Value = c.send("POST", "/api/chats/prune", json!({"apply": *apply}))?;
+            use axe_service::ops::chat::{EMPTY, PRUNE};
+            let op = if *apply { &PRUNE } else { &EMPTY };
+            let v: Value = if *apply {
+                c.send(op.method(), &op.url(&[]), json!({}))?
+            } else {
+                c.get(&op.url(&[]), &[])?
+            };
             if *json {
                 println!("{v}");
                 return Ok(());

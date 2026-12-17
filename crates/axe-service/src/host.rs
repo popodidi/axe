@@ -40,6 +40,8 @@ pub trait Host {
     fn node_relay(&self, node: &str, job: Value) -> Result<Value, ServiceError>;
     /// A committed change: wakes the clients watching for one.
     fn changed(&self);
+    /// Chat `chat` changed (or is gone): its readers' chat sockets hear it.
+    fn chat_changed(&self, chat: i64);
 }
 
 /// The service layer over one host.

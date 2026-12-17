@@ -1694,7 +1694,7 @@ fn threads_are_one_layer_and_presses_wake_the_bot() {
 
 /// Task 3826: a thread opened and never written in (Desktop opened one on
 /// Reply in thread, before the first message) is listed by `axe chat
-/// prune` and deleted by the owner's `--apply` (a bot: 403). A thread with
+/// prune` and deleted by `--apply`, the owner's only (a bot: 403). A thread with
 /// a message stays; the root of a deleted one has no `thread` marker, the
 /// owner's socket gets `chat_removed`, and the message can start a new one.
 #[test]
@@ -1723,8 +1723,16 @@ fn the_owner_prunes_threads_nobody_wrote_in() {
     let used = open(used_root);
     say(&srv, used, "owner", "the reply", None);
 
-    let (s, v) = send(&srv, "POST", "/api/chats/prune", json!({"actor": "bot:a"}));
-    assert_eq!(s, 403, "{v}");
+    // Owner only (`iam.admin`): a bot may neither list nor delete them.
+    for method in ["GET", "DELETE"] {
+        let (s, v) = send(
+            &srv,
+            method,
+            "/api/chats/empty-threads",
+            json!({"actor": "bot:a"}),
+        );
+        assert_eq!(s, 403, "{method}: {v}");
+    }
     let listed = srv.ok(&["chat", "prune"]);
     let lists = |id: i64| {
         listed
@@ -1741,9 +1749,8 @@ fn the_owner_prunes_threads_nobody_wrote_in() {
 
     let mut ws = chat_socket(&srv, "").unwrap();
     catch_up(&mut ws);
-    let (s, v) = send(&srv, "POST", "/api/chats/prune", json!({"apply": true}));
+    let (s, v) = send(&srv, "DELETE", "/api/chats/empty-threads", json!({}));
     assert_eq!(s, 200, "{v}");
-    assert_eq!(v["applied"], json!(true));
     let ids: Vec<i64> = v["threads"]
         .as_array()
         .unwrap()
