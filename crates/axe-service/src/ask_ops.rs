@@ -272,7 +272,9 @@ fn rate(c: &Call) -> Result<Reply, ServiceError> {
     let a = ask::rate(&mut conn, &actor, id, &b.rating)
         .map_err(|e| ServiceError::bad_request(format!("{e:#}")))?;
     drop(conn);
-    c.host.changed();
+    c.host.changed_on(&axe_core::topic::Topics::of([
+        axe_core::topic::Topic::Tasks,
+    ]));
     Reply::ok(a)
 }
 
@@ -296,7 +298,9 @@ fn rec(c: &Call) -> Result<Reply, ServiceError> {
     let mut a = ask::recommend(&mut conn, &actor, &[rec])
         .map_err(|e| ServiceError::bad_request(format!("{e:#}")))?;
     drop(conn);
-    c.host.changed();
+    c.host.changed_on(&axe_core::topic::Topics::of([
+        axe_core::topic::Topic::Tasks,
+    ]));
     Reply::ok(a.pop())
 }
 
@@ -313,7 +317,9 @@ fn recs(c: &Call) -> Result<Reply, ServiceError> {
     let a = ask::recommend(&mut conn, &actor, &b.recs)
         .map_err(|e| ServiceError::bad_request(format!("{e:#}")))?;
     drop(conn);
-    c.host.changed();
+    c.host.changed_on(&axe_core::topic::Topics::of([
+        axe_core::topic::Topic::Tasks,
+    ]));
     Reply::ok(a)
 }
 

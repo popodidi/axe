@@ -19,6 +19,9 @@ pub enum Topic {
     /// Bot row `id`'s messages, board items and views, wakes, events, runs
     /// and settings.
     Bot(i64),
+    /// Bot list lifecycle: create, rename, edit, archive, unarchive, pause,
+    /// resume, remove.
+    Bots,
     /// Tasks: state, escalation, approval, labels, notes, runs.
     Tasks,
     /// Goals: edits, membership and goal events.
@@ -28,19 +31,38 @@ pub enum Topic {
     Activity,
     /// The node's runtimes as its admission reports list them.
     Runtimes,
-    /// Node liveness: heartbeats, admission reports and samples.
+    /// Node liveness: heartbeats, admission reports, samples, drain and STT.
     Node,
+    /// Store documents and comments.
+    Docs,
+    /// Stored blobs.
+    Blobs,
+    /// Sealed forms: create, submit, expire, deliver.
+    Forms,
+    /// Long-running bot services.
+    Services,
+    /// Tunnels: open, close, expire.
+    Tunnels,
+    /// Chat messages, threads and read cursors (also pushed on the chat WS).
+    Chats,
 }
 
 impl std::fmt::Display for Topic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Topic::Bot(id) => write!(f, "bot:{id}"),
+            Topic::Bots => f.write_str("bots"),
             Topic::Tasks => f.write_str("tasks"),
             Topic::Goals => f.write_str("goals"),
             Topic::Activity => f.write_str("activity"),
             Topic::Runtimes => f.write_str("runtimes"),
             Topic::Node => f.write_str("node"),
+            Topic::Docs => f.write_str("docs"),
+            Topic::Blobs => f.write_str("blobs"),
+            Topic::Forms => f.write_str("forms"),
+            Topic::Services => f.write_str("services"),
+            Topic::Tunnels => f.write_str("tunnels"),
+            Topic::Chats => f.write_str("chats"),
         }
     }
 }
@@ -75,6 +97,14 @@ impl Topics {
     pub fn bot_or_all<E>(id: Result<i64, E>) -> Topics {
         id.map_or_else(|_| Topics::all(), Topics::bot)
     }
+    /// Bot `id`'s topic plus the list-level [`Topic::Bots`], or every topic
+    /// when the id could not be found.
+    pub fn bot_and_list<E>(id: Result<i64, E>) -> Topics {
+        id.map_or_else(
+            |_| Topics::all(),
+            |id| Topics::of([Topic::Bot(id), Topic::Bots]),
+        )
+    }
     pub fn add(&mut self, t: Topic) {
         if !self.set.contains(&t) {
             self.set.push(t);
@@ -89,6 +119,17 @@ impl Topics {
     }
     pub fn iter(&self) -> impl Iterator<Item = &Topic> {
         self.set.iter()
+    }
+    /// Wire representation for change feeds: `["*"]` for [`Topics::all`]
+    /// (or an empty set), else sorted unique display names.
+    pub fn wire_names(&self) -> Vec<String> {
+        if self.all || self.set.is_empty() {
+            return vec!["*".to_string()];
+        }
+        let mut names: Vec<String> = self.set.iter().map(Topic::to_string).collect();
+        names.sort();
+        names.dedup();
+        names
     }
     /// Whether a change on `self` concerns a waiter on `other`.
     pub fn touches(&self, other: &Topics) -> bool {
@@ -142,6 +183,20 @@ impl Seqs {
                 .iter()
                 .any(|t| self.at.get(t).is_some_and(|at| *at > seen))
     }
+    /// Every topic that changed strictly after counter `seen`, or
+    /// [`Topics::all`] if an unclassified change occurred after `seen`.
+    pub fn topics_since(&self, seen: u64) -> Topics {
+        if self.all_at > seen {
+            return Topics::all();
+        }
+        let mut t = Topics::default();
+        for (topic, &at) in &self.at {
+            if at > seen {
+                t.add(*topic);
+            }
+        }
+        t
+    }
 }
 
 /// [`Seqs`] behind a lock, with waiters on a `Condvar`: the server's change
@@ -163,6 +218,11 @@ impl Notifier {
         let seq = self.lock().bump(topics);
         self.cv.notify_all();
         seq
+    }
+    /// Every topic that changed strictly after counter `seen`, or
+    /// [`Topics::all`] if an unclassified change occurred after `seen`.
+    pub fn topics_since(&self, seen: u64) -> Topics {
+        self.lock().topics_since(seen)
     }
     /// Waits until a change on `topics` comes after counter `seen`, or
     /// `timeout` elapses; returns the counter.
@@ -246,5 +306,44 @@ mod tests {
         n.bump(&Topics::of([Topic::Activity]));
         n.wait(seq, &board(1), Duration::from_millis(200));
         assert!(t.elapsed() >= Duration::from_millis(200));
+    }
+
+    #[test]
+    fn topics_since_coalesces_writes_and_handles_all() {
+        let mut s = Seqs::default();
+        let s0 = s.seq();
+        s.bump(&Topics::of([Topic::Bots, Topic::Bot(7)]));
+        let s1 = s.seq();
+        assert_eq!(s.topics_since(s0).wire_names(), vec!["bot:7", "bots"]);
+        s.bump(&Topics::of([Topic::Docs]));
+        s.bump(&Topics::of([Topic::Forms, Topic::Tunnels]));
+        let s3 = s.seq();
+        // Skipping from s0 to s3 preserves every intermediate topic deterministically.
+        assert_eq!(
+            s.topics_since(s0).wire_names(),
+            vec!["bot:7", "bots", "docs", "forms", "tunnels"]
+        );
+        assert_eq!(
+            s.topics_since(s1).wire_names(),
+            vec!["docs", "forms", "tunnels"]
+        );
+        // An unclassified write turns topics_since into ["*"].
+        s.bump(&Topics::all());
+        assert_eq!(s.topics_since(s3).wire_names(), vec!["*"]);
+        assert_eq!(s.topics_since(s0).wire_names(), vec!["*"]);
+        // New list topics display as expected.
+        assert_eq!(
+            Topics::of([
+                Topic::Bots,
+                Topic::Docs,
+                Topic::Blobs,
+                Topic::Forms,
+                Topic::Services,
+                Topic::Tunnels,
+                Topic::Chats,
+            ])
+            .wire_names(),
+            vec!["blobs", "bots", "chats", "docs", "forms", "services", "tunnels"]
+        );
     }
 }

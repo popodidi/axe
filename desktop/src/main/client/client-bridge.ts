@@ -499,6 +499,7 @@ export class ClientBridge {
     const q = new URLSearchParams();
     const rc = this.rc !== null && this.state.capabilities.includes(CAP.rc);
     if (rc) q.set("rc", "1");
+    if (this.state.capabilities.includes(CAP.topics)) q.set("topics", "1");
     if (this.last !== null) q.set("after", String(this.last));
     if (this.notif !== null) q.set("after_notif", String(this.notif));
     const url = `${base}/api/chat/ws${q.size ? `?${q}` : ""}`;

@@ -359,6 +359,7 @@ describe("AxeDataHub (MBT)", () => {
       | { op: "setNodeStt"; model: string }
       | { op: "flushPending"; idx: number }
       | { op: "wsResync" }
+      | { op: "wsTopicsChanged"; topics: readonly string[]; stale: boolean }
       | { op: "profileSwitch" }
       | { op: "advanceTime"; ms: number };
 
@@ -372,6 +373,11 @@ describe("AxeDataHub (MBT)", () => {
       fc.record({ op: fc.constant("setNodeStt" as const), model: fc.constantFrom("sensevoice-small", "whisper-small") }),
       fc.record({ op: fc.constant("flushPending" as const), idx: fc.integer({ min: 0, max: 6 }) }),
       fc.constant({ op: "wsResync" as const }),
+      fc.record({
+        op: fc.constant("wsTopicsChanged" as const),
+        topics: fc.constantFrom(["bots"], ["node"], ["runtimes"], ["forms"], ["tasks"], ["*"]),
+        stale: fc.boolean(),
+      }),
       fc.constant({ op: "profileSwitch" as const }),
       fc.record({ op: fc.constant("advanceTime" as const), ms: fc.constantFrom(250, 15_001, 30_001) }),
     );
@@ -387,6 +393,7 @@ describe("AxeDataHub (MBT)", () => {
         const clock = new VirtualClock();
         let profile = 1;
         let version = 1;
+        let topicSeq = 0;
         let formDeliveredInProfile = false;
         const pending: { profile: number; resolve: () => void }[] = [];
 
@@ -440,10 +447,11 @@ describe("AxeDataHub (MBT)", () => {
           },
           getForm: () => {
             const p = profile;
+            const snapState = formDeliveredInProfile ? ("delivered" as const) : ("open" as const);
             return new Promise((res) => {
               pending.push({
                 profile: p,
-                resolve: () => res({ ok: true, value: { state: "open", error: null } }),
+                resolve: () => res({ ok: true, value: { state: snapState, error: null } }),
               });
             });
           },
@@ -542,11 +550,19 @@ describe("AxeDataHub (MBT)", () => {
             }
             case "wsResync":
               faultsHit.add("ws_resync");
+              topicSeq = 0;
               hub.applyEvent({ type: "resync" });
               break;
+            case "wsTopicsChanged": {
+              const seq = step.stale && topicSeq > 0 ? topicSeq : ++topicSeq;
+              if (step.stale) faultsHit.add("stale_topic_seq");
+              hub.applyEvent({ type: "topics_changed", seq, topics: [...step.topics] });
+              break;
+            }
             case "profileSwitch":
               faultsHit.add("profile_switch");
               profile++;
+              topicSeq = 0;
               formDeliveredInProfile = false;
               hub.setConnected(false);
               hub.reset();
@@ -584,13 +600,14 @@ describe("AxeDataHub (MBT)", () => {
       { seed: SEED, numRuns: CASES },
     );
 
-    expect(opsHit.size).toBe(11);
+    expect(opsHit.size).toBe(12);
     expect(faultsHit.has("late_old_profile_rest")).toBe(true);
     expect(faultsHit.has("profile_switch")).toBe(true);
     expect(faultsHit.has("ws_resync")).toBe(true);
     expect(faultsHit.has("stale_rest_vs_newer_ws_form")).toBe(true);
+    expect(faultsHit.has("stale_topic_seq")).toBe(true);
     console.log(
-      `MBT data-hub primitives: seed=${SEED} cases=${CASES} steps=${totalSteps} ops=${opsHit.size}/11 faults=${[...faultsHit].sort().join(",")} invariantChecks=${invariantChecks}`,
+      `MBT data-hub primitives: seed=${SEED} cases=${CASES} steps=${totalSteps} ops=${opsHit.size}/12 faults=${[...faultsHit].sort().join(",")} invariantChecks=${invariantChecks}`,
     );
   });
 });

@@ -556,6 +556,7 @@ app.whenReady().then(async () => {
   bridge.onEvent((e) => {
     if (
       e.type === "resync" ||
+      e.type === "topics_changed" ||
       e.type === "message" ||
       e.type === "message_updated" ||
       e.type === "message_deleted" ||

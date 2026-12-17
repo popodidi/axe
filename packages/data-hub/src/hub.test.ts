@@ -607,4 +607,123 @@ describe("AxeDataHub", () => {
     hub.reset();
     expect(hub.getUnreadCount()).toBe(0);
   });
+
+  it("routes topics_changed frames to subscribed slices, ignores unrelated topics, coalesces bursts, and resets seq on profile switch/resync", async () => {
+    const clock = new FakeClock();
+    const listBots = vi.fn(async () => ({
+      ok: true as const,
+      value: [{ name: "cos", agent: "claude-1", state: "active", archived: false, live_run: null }],
+    }));
+    const listNodes = vi.fn(async () => ({
+      ok: true as const,
+      value: [{ name: "mac", principal: "node:mac", state: "active", connected: true, last_seen: "now", stop_services: false, labels: [], bots: 1 }],
+    }));
+    const getRuntimes = vi.fn(async () => ({
+      ok: true as const,
+      value: { runtimes: [], harnesses: [], not_installed: [], clis: {} },
+    }));
+    const getForm = vi.fn(async () => ({
+      ok: true as const,
+      value: { state: "open" as const, error: null },
+    }));
+    const getNodeStt = vi.fn(async () => ({
+      ok: true as const,
+      value: { configured: null, active: "default", default: "default", models: [] },
+    }));
+    const hub = new AxeDataHub({
+      transport: makeTransport({ listBots, listNodes, getRuntimes, getForm, getNodeStt }),
+      clock,
+      coalesceMs: 250,
+    });
+
+    // Subscribe to bots, nodes, runtimes, form, and node.stt
+    const sBots = hub.subscribe({ kind: "bots.list" }, () => {});
+    const sNodes = hub.subscribe({ kind: "nodes.list" }, () => {});
+    const sRt = hub.subscribe({ kind: "runtimes.list" }, () => {});
+    const sForm = hub.subscribe({ kind: "form.detail", formId: "f1" }, () => {});
+    const sStt = hub.subscribe({ kind: "node.stt", node: "mac" }, () => {});
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listBots).toHaveBeenCalledTimes(1);
+    expect(listNodes).toHaveBeenCalledTimes(1);
+    expect(getRuntimes).toHaveBeenCalledTimes(1);
+    expect(getForm).toHaveBeenCalledTimes(1);
+    expect(getNodeStt).toHaveBeenCalledTimes(1);
+
+    // Unrelated topics trigger ZERO refetches
+    hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["tasks", "goals", "docs", "blobs", "services", "tunnels", "activity", "chats", "bot:7"] });
+    clock.advance(500);
+    await Promise.resolve();
+    expect(listBots).toHaveBeenCalledTimes(1);
+    expect(listNodes).toHaveBeenCalledTimes(1);
+    expect(getRuntimes).toHaveBeenCalledTimes(1);
+    expect(getForm).toHaveBeenCalledTimes(1);
+    expect(getNodeStt).toHaveBeenCalledTimes(1);
+
+    // Burst of "bots" frames coalesces into ONE refetch
+    hub.applyEvent({ type: "topics_changed", seq: 2, topics: ["bots"] });
+    hub.applyEvent({ type: "topics_changed", seq: 3, topics: ["bots", "bot:1"] });
+    clock.advance(250);
+    await Promise.resolve();
+    expect(listBots).toHaveBeenCalledTimes(2);
+    expect(listNodes).toHaveBeenCalledTimes(1);
+    expect(getRuntimes).toHaveBeenCalledTimes(1);
+    expect(getForm).toHaveBeenCalledTimes(1);
+    expect(getNodeStt).toHaveBeenCalledTimes(1);
+
+    // Duplicate/stale seq <= 3 is ignored
+    hub.applyEvent({ type: "topics_changed", seq: 3, topics: ["node", "runtimes", "forms"] });
+    hub.applyEvent({ type: "topics_changed", seq: 2, topics: ["*"] });
+    clock.advance(500);
+    await Promise.resolve();
+    expect(listNodes).toHaveBeenCalledTimes(1);
+    expect(getRuntimes).toHaveBeenCalledTimes(1);
+    expect(getForm).toHaveBeenCalledTimes(1);
+
+    // "node" refreshes nodes + node.stt only
+    hub.applyEvent({ type: "topics_changed", seq: 4, topics: ["node"] });
+    clock.advance(250);
+    await Promise.resolve();
+    expect(listNodes).toHaveBeenCalledTimes(2);
+    expect(getNodeStt).toHaveBeenCalledTimes(2);
+    expect(listBots).toHaveBeenCalledTimes(2);
+    expect(getRuntimes).toHaveBeenCalledTimes(1);
+
+    // "runtimes" and "forms" route only to their slices
+    hub.applyEvent({ type: "topics_changed", seq: 5, topics: ["runtimes", "forms"] });
+    clock.advance(250);
+    await Promise.resolve();
+    expect(getRuntimes).toHaveBeenCalledTimes(2);
+    expect(getForm).toHaveBeenCalledTimes(2);
+    expect(listBots).toHaveBeenCalledTimes(2);
+
+    // Unsubscribed slice is NOT refetched even on wildcard "*"
+    sRt.unsubscribe();
+    hub.applyEvent({ type: "topics_changed", seq: 6, topics: ["*"] });
+    clock.advance(250);
+    await Promise.resolve();
+    expect(listBots).toHaveBeenCalledTimes(3);
+    expect(listNodes).toHaveBeenCalledTimes(3);
+    expect(getForm).toHaveBeenCalledTimes(3);
+    expect(getNodeStt).toHaveBeenCalledTimes(3);
+    expect(getRuntimes).toHaveBeenCalledTimes(2); // stayed 2 (unsubscribed)
+
+    // Profile switch (reset) resets lastTopicSeq so seq=1 on new profile is accepted
+    hub.setConnected(false);
+    hub.reset();
+    hub.setConnected(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    const botsAfterReset = listBots.mock.calls.length;
+    hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["bots"] });
+    clock.advance(250);
+    await Promise.resolve();
+    expect(listBots).toHaveBeenCalledTimes(botsAfterReset + 1);
+
+    sBots.unsubscribe();
+    sNodes.unsubscribe();
+    sForm.unsubscribe();
+    sStt.unsubscribe();
+    hub.dispose();
+  });
 });

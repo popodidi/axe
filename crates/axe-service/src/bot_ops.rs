@@ -1462,7 +1462,8 @@ fn add(c: &Call) -> Result<Reply, ServiceError> {
             now,
         )?;
     }
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::with(201, created)
 }
 
@@ -1503,7 +1504,8 @@ fn set(c: &Call) -> Result<Reply, ServiceError> {
             let out = c.host.bot_edit(&actor, name, &b.edit, &b.why)?;
             return Reply::ok(out);
         }
-        c.host.changed();
+        c.host
+            .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
         return Reply::ok(updated);
     }
     let out = c.host.bot_edit(&actor, name, &b.edit, &b.why)?;
@@ -1521,7 +1523,8 @@ fn notes_append(c: &Call) -> Result<Reply, ServiceError> {
     let b: Body = c.req.json()?;
     let actor = c.caller.actor(b.who.actor, b.who.session);
     let out = bot::append_notes(&mut c.host.conn(false), &actor, name, &b.text)?;
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::ok(out)
 }
 
@@ -1581,7 +1584,8 @@ fn rename(c: &Call) -> Result<Reply, ServiceError> {
         b.owner_ref.as_deref(),
     )?;
     let out = c.host.bot_renamed(&actor, renamed, moved);
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::ok(out)
 }
 
@@ -1612,7 +1616,8 @@ fn archive_change(c: &Call, do_archive: bool) -> Result<Reply, ServiceError> {
         bot_archive::unarchive(&mut c.host.conn(false), &actor, name, tunnels.as_ref())?
     };
     c.host.bot_archived(&change.bot);
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::ok(change)
 }
 
@@ -1693,7 +1698,8 @@ fn inbox(c: &Call) -> Result<Reply, ServiceError> {
         now,
     )?;
     if take {
-        c.host.changed();
+        c.host
+            .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     }
     Reply::ok(out)
 }
@@ -1725,7 +1731,8 @@ fn wake(c: &Call) -> Result<Reply, ServiceError> {
     let now = remote::epoch();
     let actor = c.caller.writer(b.who.actor, b.who.session);
     let (id, due_at) = bot::request_wake(&mut c.host.conn(false), &actor, name, &b.wake, now)?;
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::with(201, json!({"wake": id, "due_at": due_at}))
 }
 
@@ -1742,7 +1749,8 @@ fn wake_set(c: &Call) -> Result<Reply, ServiceError> {
     let now = remote::epoch();
     let actor = c.caller.actor(b.who.actor, b.who.session);
     let out = bot::edit_wake(&mut c.host.conn(false), &actor, id, &b.edit, now)?;
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::ok(out)
 }
 
@@ -1750,7 +1758,8 @@ fn wake_rm(c: &Call) -> Result<Reply, ServiceError> {
     let id = parse_i64(c.req.param("id"), "wake id")?;
     let actor = c.actor()?;
     let out = bot::cancel_wake(&mut c.host.conn(false), &actor, id)?;
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::ok(out)
 }
 
@@ -1815,7 +1824,8 @@ fn schedule_add(c: &Call) -> Result<Reply, ServiceError> {
         &b.why,
         now,
     )?;
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::with(201, out)
 }
 
@@ -1862,7 +1872,8 @@ fn schedule_set(c: &Call) -> Result<Reply, ServiceError> {
             now,
         )?);
     }
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::ok(s)
 }
 
@@ -1887,7 +1898,8 @@ fn schedule_action(c: &Call, action: &str) -> Result<Reply, ServiceError> {
         &b.why,
         now,
     )?;
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::ok(json!({"schedule": sched, "action": action}))
 }
 
@@ -1930,7 +1942,8 @@ fn subscribe(c: &Call) -> Result<Reply, ServiceError> {
         &b.why,
         now,
     )?;
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::ok(out)
 }
 
@@ -1963,7 +1976,8 @@ fn unsubscribe(c: &Call) -> Result<Reply, ServiceError> {
             subscription::unsubscribe_from(&mut c.host.conn(false), &actor, name, &target, &b.why)?
         }
     }
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     Reply::ok(json!({"removed": true}))
 }
 

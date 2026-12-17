@@ -261,6 +261,7 @@ export class MockApi implements AxeApi {
     if (this.deaf) return;
     if (
       e.type === "resync" ||
+      e.type === "topics_changed" ||
       e.type === "message" ||
       e.type === "message_updated" ||
       e.type === "message_deleted" ||

@@ -14,8 +14,8 @@
 //! topic:
 //!
 //! - `?topic=changes`, with the same access as `GET /api/stream`:
-//!   `{"seq":N}` on every committed change (the event stream's counter),
-//!   first the current one.
+//!   `{"seq":N,"topics":[...]}` on every committed change (the event stream's
+//!   counter and changed topics), first the current cursor with `"topics":[]`.
 //! - no topic, `?after=<msg_id>` optional (protocol 2, store doc
 //!   harvis/docs/decisions/axe-desktop-app.md §3.2.1): one user-scoped
 //!   stream of every chat the caller (the owner, or a bot) sees. First
@@ -24,7 +24,10 @@
 //!   `<msg_id>` (none: from now on), then `{"type":"ready","last":N}`, then
 //!   live frames, each naming its `chat_id`: new messages, edits and
 //!   deletes, read cursors, context states, chat changes (`chat_removed`
-//!   when the caller stops seeing one) and new threads. The owner's stream
+//!   when the caller stops seeing one) and new threads. Passing `?topics=1`
+//!   (requiring the same `stats.read` access as `GET /api/stream`) also
+//!   multiplexes `{"type":"topics_changed","seq":N,"topics":[...]}` frames
+//!   onto the same socket without affecting clients that do not opt in. The owner's stream
 //!   also carries its notifications (store doc
 //!   harvis/docs/decisions/axe-desktop-notifications-design.md §4):
 //!   `hello` names the log's cursor (`notifications`: `last`, `read_seq`,
@@ -79,7 +82,7 @@ pub(super) const QUEUE: usize = 256;
 pub(super) const RESYNC: u16 = 4000;
 /// The close code of a chat client whose credential no longer works.
 pub(super) const GONE: u16 = 4004;
-/// The topic of committed changes (`{"seq":N}`).
+/// The topic of committed changes (`{"seq":N,"topics":[...]}`).
 pub(super) const CHANGES: &str = "changes";
 /// The topic of every chat event (`CoreEvent`), which each user stream
 /// filters for its caller.
@@ -337,6 +340,52 @@ async fn next_rc(rc: &mut Option<RcLink>) -> Option<Delta> {
     }
 }
 
+/// Optional multiplexed topic-change feed (`?topics=1`) on a user chat
+/// WebSocket: awaits the server's `watch` counter and emits coalesced
+/// `{"type":"topics_changed","seq":N,"topics":[...]}` frames without adding
+/// a second `ChatHub` subscription or disconnecting slow readers.
+pub(super) struct TopicsFeed {
+    st: Arc<State>,
+    rx: watch::Receiver<u64>,
+    seen: u64,
+}
+
+impl TopicsFeed {
+    fn new(st: Arc<State>) -> TopicsFeed {
+        let mut rx = st.changes.subscribe();
+        let seen = *rx.borrow_and_update();
+        TopicsFeed { st, rx, seen }
+    }
+
+    async fn next(&mut self) -> Option<Delta> {
+        loop {
+            self.rx.changed().await.ok()?;
+            let seq = *self.rx.borrow_and_update();
+            if seq == self.seen {
+                continue;
+            }
+            let wire = self.st.changes.topics_since(self.seen).wire_names();
+            self.seen = seq;
+            let frame = serde_json::json!({
+                "type": "topics_changed",
+                "seq": seq,
+                "topics": wire,
+            })
+            .to_string();
+            return Some(Utf8Bytes::from(frame));
+        }
+    }
+}
+
+/// The next `topics_changed` frame for a `?topics=1` user stream; never for
+/// any other.
+async fn next_topics(feed: &mut Option<TopicsFeed>) -> Option<Delta> {
+    match feed {
+        Some(f) => f.next().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Checks the client (as `GET /api/stream`, plus `Origin` for a browser),
 /// subscribes it to its topic, then answers `101` and runs the session on
 /// the upgraded connection, which keeps its slot.
@@ -369,13 +418,14 @@ pub(super) async fn serve(
     let rc = matches!(topic, Topic::User { rc: true, .. });
     // Subscribed before the 101 (and before a chat's catch-up read), so
     // nothing published after it is missed.
-    let (sub, first, follow) = match topic {
+    let (sub, first, follow, topics_feed) = match topic {
         Topic::Changes => (
             st.changes.hub.subscribe(CHANGES),
             Some(Utf8Bytes::from(format!(
-                "{{\"seq\":{}}}",
+                "{{\"seq\":{},\"topics\":[]}}",
                 st.changes.current()
             ))),
+            None,
             None,
         ),
         Topic::User {
@@ -383,9 +433,11 @@ pub(super) async fn serve(
             after,
             after_notif,
             gate,
+            topics,
             ..
         } => {
             let sub = st.changes.hub.subscribe(CHATS);
+            let topics_feed = topics.then(|| TopicsFeed::new(Arc::clone(&st)));
             let reader = Arc::clone(&st);
             let started = tokio::task::spawn_blocking(move || {
                 crate::metrics::with_thread_cpu(|| {
@@ -408,7 +460,8 @@ pub(super) async fn serve(
                     (
                         sub,
                         Some(hello),
-                        Some(Follower::new(Arc::clone(&st), f, n, *gate)),
+                        Some(Follower::new(Arc::clone(&st), f, n, *gate, topics)),
+                        topics_feed,
                     )
                 }
                 Ok(Err(e)) => {
@@ -433,7 +486,17 @@ pub(super) async fn serve(
         let config = socket_config(rc.is_some());
         let ws =
             WebSocketStream::from_raw_socket(TokioIo::new(up), Role::Server, Some(config)).await;
-        session(ws, sub, first, follow, rc, stop, Limits::default()).await;
+        session(
+            ws,
+            sub,
+            first,
+            follow,
+            rc,
+            topics_feed,
+            stop,
+            Limits::default(),
+        )
+        .await;
         drop(held);
     });
     http::Response::builder()
@@ -458,6 +521,9 @@ enum Topic {
         gate: Box<Request>,
         /// `?rc=1`: a remote-control client too (the owner's only).
         rc: bool,
+        /// `?topics=1`: multiplex `topics_changed` frames onto the user stream
+        /// (requires `stats.read`, same as `GET /api/stream`).
+        topics: bool,
     },
 }
 
@@ -639,18 +705,35 @@ fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), supe
                     "only the owner's credential may connect a remote-control client (rc=1)",
                 ));
             }
+            let topics = match req.query("topics") {
+                None | Some("") | Some("0") => false,
+                Some("1") => true,
+                Some(v) => return Err(error(400, &format!("invalid topics {v:?}"))),
+            };
+            if topics {
+                let stream_req = as_path(req, &["api", "stream"]);
+                match super::gate(st, &stream_req) {
+                    access::Gate::Ok => {}
+                    access::Gate::Forbidden(d) => return Err(access::denied(st, &stream_req, &d)),
+                    access::Gate::Unauthorized => return Err(error(401, "unauthorized")),
+                }
+            }
             Topic::User {
                 who,
                 after,
                 after_notif,
                 gate: Box::new(as_path(req, &["api", "chats"])),
                 rc,
+                topics,
             }
         }
         false => {
             let topic = req.query("topic").unwrap_or_default();
             if req.query("rc").is_some() {
                 return Err(error(400, "rc=1 is for the user stream, not a topic"));
+            }
+            if req.query("topics").is_some() {
+                return Err(error(400, "topics=1 is for the user stream, not a topic"));
             }
             if topic != CHANGES {
                 return Err(error(404, &format!("unknown chat topic {topic:?}")));
@@ -702,6 +785,8 @@ pub(super) struct Follower {
     n: Option<Notifs>,
     /// The stream's request, gated again while it lasts.
     gate: Request,
+    /// Whether `?topics=1` was requested (re-checks `GET /api/stream` access).
+    topics: bool,
     /// When the credential was last checked.
     checked: Instant,
 }
@@ -715,12 +800,19 @@ const RECHECK: Duration = Duration::from_secs(1);
 struct Gone;
 
 impl Follower {
-    fn new(st: Arc<State>, f: messaging::Feed, n: Option<Notifs>, gate: Request) -> Follower {
+    fn new(
+        st: Arc<State>,
+        f: messaging::Feed,
+        n: Option<Notifs>,
+        gate: Request,
+        topics: bool,
+    ) -> Follower {
         Follower {
             st,
             f: Some(f),
             n,
             gate,
+            topics,
             checked: Instant::now(),
         }
     }
@@ -730,12 +822,28 @@ impl Follower {
     async fn still_allowed(&self) -> bool {
         let st = Arc::clone(&self.st);
         let req = as_path(&self.gate, &["api", "chats"]);
+        let check_topics = self.topics;
+        let stream_req = check_topics.then(|| as_path(&self.gate, &["api", "stream"]));
         tokio::task::spawn_blocking(move || {
             matches!(super::gate(&st, &req), access::Gate::Ok)
                 && chat_api::principal(&st, &req, None).is_ok()
+                && stream_req
+                    .as_ref()
+                    .is_none_or(|sr| matches!(super::gate(&st, sr), access::Gate::Ok))
         })
         .await
         .unwrap_or(false)
+    }
+
+    /// Re-checks the credential if [`RECHECK`] has elapsed since the last check.
+    async fn recheck_if_due(&mut self) -> Result<(), Gone> {
+        if self.checked.elapsed() >= RECHECK {
+            self.checked = Instant::now();
+            if !self.still_allowed().await {
+                return Err(Gone);
+            }
+        }
+        Ok(())
     }
 
     /// Runs `work` on the reader's cursor on a blocking thread.
@@ -770,12 +878,7 @@ impl Follower {
     /// The frames of event `d` (a `CoreEvent`); `pull` when it asks for
     /// the messages after the cursor (the caller pages them).
     async fn on(&mut self, d: Delta) -> Result<(Vec<Delta>, bool), Gone> {
-        if self.checked.elapsed() >= RECHECK {
-            self.checked = Instant::now();
-            if !self.still_allowed().await {
-                return Err(Gone);
-            }
-        }
+        self.recheck_if_due().await?;
         if d.as_str() == NOTIFICATIONS {
             return Ok((self.notifications().await?, false));
         }
@@ -881,12 +984,14 @@ where
 /// cursor, then `ready`), then every delta of its topic (a chat client:
 /// as its [`Follower`] frames it), and pings, until the client closes,
 /// falls behind, goes idle, loses its chat or the server stops.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn session<S>(
     mut ws: WebSocketStream<S>,
     mut sub: Subscription,
     first: Option<Delta>,
     mut follow: Option<Follower>,
     mut rc: Option<RcLink>,
+    mut topics: Option<TopicsFeed>,
     mut stop: watch::Receiver<bool>,
     limits: Limits,
 ) -> End
@@ -956,6 +1061,21 @@ where
             }
             Some(req) = next_rc(&mut rc) => {
                 match deliver(&mut ws, &sub, req).await {
+                    Sent::Ok => {}
+                    Sent::Failed => return End::Client,
+                    Sent::Behind => {
+                        sub.resynced();
+                        break (End::Resync, CloseCode::Library(RESYNC), "resync");
+                    }
+                }
+            }
+            Some(frame) = next_topics(&mut topics) => {
+                if let Some(f) = follow.as_mut() {
+                    if f.recheck_if_due().await.is_err() {
+                        break (End::Gone, CloseCode::Library(GONE), "gone");
+                    }
+                }
+                match deliver(&mut ws, &sub, frame).await {
                     Sent::Ok => {}
                     Sent::Failed => return End::Client,
                     Sent::Behind => {
@@ -1123,6 +1243,7 @@ mod tests {
             Some(delta("first")),
             None,
             None,
+            None,
             stop,
             limits,
         ));
@@ -1201,7 +1322,7 @@ mod tests {
         let (_stop_tx, stop) = watch::channel(false);
         let ws = WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config(false)))
             .await;
-        let task = tokio::spawn(session(ws, sub, None, None, None, stop, limits));
+        let task = tokio::spawn(session(ws, sub, None, None, None, None, stop, limits));
         // A raw reader: sees frames without answering pings.
         let mut raw = client;
         let mut seen = Vec::new();

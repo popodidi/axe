@@ -404,8 +404,11 @@ while tunnels are on, `tunnel_url`, and `tunnel_public: true` when public.
 
 `GET /api/chat/ws?topic=changes` is a WebSocket on the portal with the same
 access as `GET /api/stream` (and, from a browser, an `Origin` of the portal
-or `[server] cors_origins`): it sends `{"seq":N}`, the change counter, first
-and then on every committed change. Each topic keeps the last 256 deltas; a
+or `[server] cors_origins`): it sends `{"seq":N,"topics":[...]}` — the change
+counter and the topics that changed (initially `"topics":[]`, `"*"` for an
+unclassified write) — first and then on every committed change. `GET /api/stream`
+carries the same `{"seq":N,"topics":[...]}` JSON payload in each `event: change`
+frame. Each topic keeps the last 256 deltas; a
 client further behind is closed with code `4000` (`resync`): reload, then
 reconnect. The server pings every 30 s and closes a socket that sent nothing
 for 600 s. `axe_chat_clients`, `axe_chat_topics` and
@@ -413,7 +416,10 @@ for 600 s. `axe_chat_clients`, `axe_chat_topics` and
 (`crates/axe-server/src/server/chat_hub.rs`).
 `GET /api/chat/ws?after=<msg_id>` (no topic) is the one user-scoped stream
 of every chat the caller sees, protocol 2
-([axe_chat](../guides/axe-chat.md#live-websocket)).
+([axe_chat](../guides/axe-chat.md#live-websocket)); passing `?topics=1`
+(capability `chat_ws_topics`, requiring the same `stats.read` access as
+`GET /api/stream`) multiplexes `{"type":"topics_changed","seq":N,"topics":[...]}`
+frames onto that socket without changing frames for clients that do not opt in.
 
 ## Service operations
 

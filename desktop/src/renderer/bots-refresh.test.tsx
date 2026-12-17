@@ -105,4 +105,15 @@ describe("bots made after load", () => {
     await debounce();
     await eventually(() => expect(startable()).toEqual(["alpha-renamed"]));
   });
+
+  it("picks up bots live via topics_changed without waiting for BOTS_FRESH_MS", async () => {
+    const api = await loaded();
+    api.setConn({ capabilities: ["chat_ws_user", "chat_ws_topics", "chat_threads"] });
+    api.bots.push(botOf("live-bot"));
+    // No time jump past BOTS_FRESH_MS: topic frame triggers immediate debounced refresh.
+    api.emit({ type: "topics_changed", seq: 1, topics: ["bots"] });
+    await debounce();
+    toggleCmdk();
+    await eventually(() => expect(startable()).toEqual(["live-bot"]));
+  });
 });

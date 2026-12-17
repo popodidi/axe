@@ -162,7 +162,8 @@ fn set(c: &Call) -> Result<Reply, ServiceError> {
                 .unwrap_or_else(|e| json!({"error": e.message}));
         }
     }
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Node]));
     Reply::ok(json!({"node": name, "stt": c.host.node_stt(&name)?, "install": install}))
 }
 
@@ -191,7 +192,8 @@ fn job(c: &Call, action: &str) -> Result<Reply, ServiceError> {
         &name,
         json!({"model": b.model}),
     )?;
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Node]));
     Reply::ok(json!({"node": name, "result": v}))
 }
 
@@ -219,6 +221,7 @@ fn rm(c: &Call) -> Result<Reply, ServiceError> {
         &name,
         json!({"model": model, "force": force}),
     )?;
-    c.host.changed();
+    c.host
+        .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Node]));
     Reply::ok(json!({"node": name, "result": v}))
 }

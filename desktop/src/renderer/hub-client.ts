@@ -36,6 +36,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { BotSummary, Chat, ChatMessage, FormState, NodeSummary, ResolvedRef, RuntimesView, SttView } from "../shared/api-types";
 import type { AxeApi } from "../shared/ipc";
+import { CAP } from "../shared/protocol";
 import { unwrap, useAxe } from "./api";
 
 /** A bot list read within this long is not read again (task 3729). */
@@ -428,16 +429,35 @@ export function useHubTouch() {
   );
 }
 
-/** Subscribes to `bots.list` in the Main-hosted hub. When `poll` is true (empty server waiting for first bot), refreshes every 5 s. */
+/** Whether the connected server advertises live multiplexed topic frames (`CAP.topics`). */
+function useTopicsLive(): boolean {
+  const api = useAxe();
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void api.getState().then((s) => {
+      if (active) setLive(s.capabilities.includes(CAP.topics));
+    });
+    const off = api.onState((s) => setLive(s.capabilities.includes(CAP.topics)));
+    return () => {
+      active = false;
+      off();
+    };
+  }, [api]);
+  return live;
+}
+
+/** Subscribes to `bots.list` in the Main-hosted hub. When `poll` is true (empty server waiting for first bot) and the server lacks live topic frames, refreshes every 5 s. */
 export function useHubBots(enabled = true, poll = false) {
   const api = useAxe();
+  const topicsLive = useTopicsLive();
   const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "bots.list" } : null), [enabled]);
   const snap = useHubView(spec) as BotsListSnapshot | null;
   useEffect(() => {
-    if (!enabled || !poll) return;
+    if (!enabled || !poll || topicsLive) return;
     const t = setInterval(() => api.hubTouch("bots", { force: true }), 5000);
     return () => clearInterval(t);
-  }, [api, enabled, poll]);
+  }, [api, enabled, poll, topicsLive]);
   const refetch = useCallback(() => {
     api.hubTouch("bots", { force: true });
   }, [api]);
@@ -451,16 +471,17 @@ export function useHubBots(enabled = true, poll = false) {
   };
 }
 
-/** Subscribes to `nodes.list` in the Main-hosted hub. */
+/** Subscribes to `nodes.list` in the Main-hosted hub; skips periodic polling when the server pushes live topic frames. */
 export function useHubNodes(enabled = true, pollMs: number | false = ONBOARDING_POLL_MS) {
   const api = useAxe();
+  const topicsLive = useTopicsLive();
   const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "nodes.list" } : null), [enabled]);
   const snap = useHubView(spec) as NodesListSnapshot | null;
   useEffect(() => {
-    if (!enabled || !pollMs) return;
+    if (!enabled || !pollMs || topicsLive) return;
     const t = setInterval(() => api.hubTouch("nodes", { force: true }), pollMs);
     return () => clearInterval(t);
-  }, [api, enabled, pollMs]);
+  }, [api, enabled, pollMs, topicsLive]);
   const refetch = useCallback(() => {
     api.hubTouch("nodes", { force: true });
   }, [api]);
@@ -474,16 +495,17 @@ export function useHubNodes(enabled = true, pollMs: number | false = ONBOARDING_
   };
 }
 
-/** Subscribes to `runtimes.list` in the Main-hosted hub. */
+/** Subscribes to `runtimes.list` in the Main-hosted hub; skips periodic polling when the server pushes live topic frames. */
 export function useHubRuntimes(enabled = true, pollMs: number | false = ONBOARDING_POLL_MS) {
   const api = useAxe();
+  const topicsLive = useTopicsLive();
   const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "runtimes.list" } : null), [enabled]);
   const snap = useHubView(spec) as RuntimesListSnapshot | null;
   useEffect(() => {
-    if (!enabled || !pollMs) return;
+    if (!enabled || !pollMs || topicsLive) return;
     const t = setInterval(() => api.hubTouch("runtimes", { force: true }), pollMs);
     return () => clearInterval(t);
-  }, [api, enabled, pollMs]);
+  }, [api, enabled, pollMs, topicsLive]);
   const refetch = useCallback(() => {
     api.hubTouch("runtimes", { force: true });
   }, [api]);

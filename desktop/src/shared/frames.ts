@@ -27,6 +27,7 @@ export type Frame =
   | (Tagged & { type: "thread_created"; root_message_id: number; thread: Chat })
   | (Tagged & { type: "read_cursor_updated"; principal: string; seq: number })
   | (Tagged & { type: "context_state_changed"; bot: string; context: string })
+  | { type: "topics_changed"; seq: number; topics: string[] }
   | { type: "notification"; notification: AxeNotification; replay: boolean }
   | { type: "notification_read"; ids: number[]; read_seq: number }
   /** Remote control (`?rc=1`): a relayed request, watch control, or a
@@ -123,6 +124,10 @@ export function parseFrame(text: string): Frame | null {
       return tagged && str(v.principal) && num(v.seq) ? (v as unknown as Frame) : null;
     case "context_state_changed":
       return tagged && str(v.bot) && str(v.context) ? (v as unknown as Frame) : null;
+    case "topics_changed":
+      return num(v.seq) && Array.isArray(v.topics) && v.topics.every(str)
+        ? { type: "topics_changed", seq: v.seq, topics: v.topics as string[] }
+        : null;
     case "notification": {
       // The record's fields, flattened into the frame.
       const { type: _t, replay, ...rest } = v;

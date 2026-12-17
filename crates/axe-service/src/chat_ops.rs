@@ -395,7 +395,9 @@ fn prune(c: &Call) -> Result<Reply, ServiceError> {
     for t in &threads {
         c.host.chat_changed(t.id);
     }
-    c.host.changed();
+    c.host.changed_on(&axe_core::topic::Topics::of([
+        axe_core::topic::Topic::Chats,
+    ]));
     Reply::ok(json!({ "threads": threads }))
 }
 
@@ -513,7 +515,9 @@ fn send(c: &Call) -> Result<Reply, ServiceError> {
         remote::epoch_ms(),
         c.caller.chat_chain(),
     )?;
-    c.host.changed();
+    c.host.changed_on(&axe_core::topic::Topics::of([
+        axe_core::topic::Topic::Chats,
+    ]));
     Reply::with(201, m)
 }
 
@@ -548,7 +552,9 @@ fn press(c: &Call) -> Result<Reply, ServiceError> {
         remote::epoch_ms(),
         c.caller.chat_chain(),
     )?;
-    c.host.changed();
+    c.host.changed_on(&axe_core::topic::Topics::of([
+        axe_core::topic::Topic::Chats,
+    ]));
     Reply::with(201, m)
 }
 

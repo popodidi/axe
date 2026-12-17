@@ -113,13 +113,19 @@ impl Signal {
         self.watch.send_if_modified(|at| {
             let newer = seq > *at;
             if newer {
+                let wire = self.notifier.topics_since(*at).wire_names();
                 *at = seq;
-                self.hub
-                    .publish(chat_hub::CHANGES, format!("{{\"seq\":{seq}}}").into());
+                let frame = serde_json::json!({ "seq": seq, "topics": wire }).to_string();
+                self.hub.publish(chat_hub::CHANGES, frame.into());
             }
             newer
         });
         self.nudge_notifications();
+    }
+    /// Topics changed strictly after `seen`, or [`Topics::all`] when an
+    /// unclassified change happened after `seen`.
+    fn topics_since(&self, seen: u64) -> Topics {
+        self.notifier.topics_since(seen)
     }
     /// Tells the chat streams to look for notification frames when the log
     /// moved since the last look ([`chat_hub::NOTIFICATIONS`]). After every
@@ -431,10 +437,19 @@ fn runtime_add_on(
             let why = "its first runtime, logged in from /runtimes";
             // The runtime exists either way; a refused primary is logged.
             match bot::edit(&mut st.conn(), actor, b, &e, why, &check) {
-                Ok(_) => primary_of = Some(b.to_string()),
-                Err(e) => axe_core::warn!("axe server: bot {b}: primary {name}: {e:#}"),
+                Ok(bot) => {
+                    primary_of = Some(b.to_string());
+                    st.changes.bump(&Topics::of([
+                        Topic::Bot(bot.id),
+                        Topic::Bots,
+                        Topic::Runtimes,
+                    ]));
+                }
+                Err(e) => {
+                    axe_core::warn!("axe server: bot {b}: primary {name}: {e:#}");
+                    st.changes.bump(&Topics::of([Topic::Runtimes]));
+                }
             }
-            st.changes.bump(&Topics::all());
         }
     }
     Ok(json!({"runtime": name, "primary_of": primary_of}))
@@ -1023,6 +1038,10 @@ impl axe_service::Host for State {
 
     fn changed(&self) {
         self.changes.bump(&Topics::all());
+    }
+
+    fn changed_on(&self, topics: &Topics) {
+        self.changes.bump(topics);
     }
 
     fn chat_changed(&self, chat: i64) {
@@ -2447,11 +2466,30 @@ fn write_topics(st: &State, req: &Request) -> Topics {
             Ok(v) => remote::topics(&st.conn(), &v),
             Err(_) => Topics::all(),
         },
-        ["api", "dispatcher", "admission" | "log-catalog" | "adopt-logs" | "services"] => {
-            Topics::of([Topic::Node])
+        ["api", "dispatcher", "services"] => Topics::of([Topic::Node, Topic::Services]),
+        ["api", "dispatcher", "runtime-alert"] => Topics::of([Topic::Runtimes, Topic::Node]),
+        ["api", "dispatcher", "admission" | "log-catalog" | "adopt-logs" | "register" | "recovery" | "upgrade"
+        | "reconcile" | "service-token" | "service-notice"] => Topics::of([Topic::Node]),
+        ["api", "nodes", _, "migrate"] => Topics::of([Topic::Node, Topic::Bots]),
+        ["api", "nodes", ..] => Topics::of([Topic::Node]),
+        ["api", "runtimes", ..] => Topics::of([Topic::Runtimes]),
+        ["api", "tasks", ..] | ["api", "claim"] | ["api", "routines", ..] => {
+            Topics::of([Topic::Tasks])
         }
-        ["api", "tasks", ..] => Topics::of([Topic::Tasks]),
         ["api", "goals", ..] => Topics::of([Topic::Goals]),
+        ["api", "docs", ..] => Topics::of([Topic::Docs]),
+        ["api", "blobs", ..] => Topics::of([Topic::Blobs]),
+        ["api", "forms", ..] => Topics::of([Topic::Forms]),
+        ["api", "services", ..] => Topics::of([Topic::Services]),
+        ["api", "tunnels", ..] | ["api", "node", "tunnels", ..] => Topics::of([Topic::Tunnels]),
+        ["api", "chats", ..] => Topics::of([Topic::Chats]),
+        ["api", "bots"] => Topics::of([Topic::Bots]),
+        ["api", "bots", name]
+        | ["api", "bots", name, "rename" | "archive" | "unarchive" | "pause" | "resume" | "stop" | "reset" | "channels"
+        | "telegram", ..] => match bot::id_of(&st.conn(), name) {
+            Ok(Some(id)) => Topics::of([Topic::Bot(id), Topic::Bots]),
+            _ => Topics::all(),
+        },
         ["api", "bots", name, ..] => match bot::id_of(&st.conn(), name) {
             Ok(Some(id)) => Topics::bot(id),
             _ => Topics::all(),
@@ -5443,7 +5481,11 @@ fn deliver_form(st: &State, id: &str) -> Option<form::Form> {
         form::Delivery::Unavailable(e) => axe_core::warn!("axe server: form {id}: held: {e}"),
     }
     form_chat_sync(st);
-    st.changes.bump(&Topics::all());
+    let topics = match f.spec.target {
+        crate::sealed::Target::Task { .. } => Topics::of([Topic::Forms, Topic::Tasks]),
+        _ => Topics::of([Topic::Forms]),
+    };
+    st.changes.bump(&topics);
     Some(f)
 }
 
@@ -5625,7 +5667,7 @@ fn housekeeping_loop(st: &State) {
         }
         if st.tunnels_on {
             match tunnel::expire_due(&mut st.conn(), remote::epoch()) {
-                Ok(n) if n > 0 => st.changes.bump(&Topics::all()),
+                Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Tunnels])),
                 Err(e) => axe_core::warn!("tunnel expiry: {e:#}"),
                 _ => {}
             }

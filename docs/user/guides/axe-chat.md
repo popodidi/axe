@@ -224,7 +224,12 @@ visible message after `<msg_id>` as
 queued it, its run started or ended; re-read the chat), `chat_changed`,
 `thread_created` (with the
 `thread` chat and its `root_message_id`) and `chat_removed` when the caller
-stops seeing a chat (the socket stays). Without `after` it starts from the
+stops seeing a chat (the socket stays). Passing `?topics=1` (advertised as
+capability `chat_ws_topics`, requiring `stats.read` like `GET /api/stream`)
+also multiplexes `{"type":"topics_changed","seq":N,"topics":[...]}` frames
+onto the socket so clients such as Axe Desktop can refresh bots, nodes,
+runtimes and forms on demand instead of polling; sockets without `?topics=1`
+never receive them. Without `after` it starts from the
 newest message. Message ids are global, so messages come once each, in id
 order, with no gaps. A client that falls behind is closed with code
 `4000`: reconnect with `after=` the last id you got and reload the chat

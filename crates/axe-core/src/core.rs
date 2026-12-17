@@ -524,7 +524,7 @@ pub trait Axe: Send + Sync + 'static {
     fn bot_edit(&self, actor: &Actor, name: &str, e: &bot::Edit, why: &str) -> Result<bot::Bot> {
         let check = |node: &str, n: &str| self.bot_runtime_ok(node, n);
         let r = bot::edit(&mut self.db(), actor, name, e, why, &check);
-        self.changed_on(&Topics::bot_or_all(r.as_ref().map(|b| b.id)));
+        self.changed_on(&Topics::bot_and_list(r.as_ref().map(|b| b.id)));
         r
     }
     /// Stop, pause, resume or reset bot `name` (`bot::change`).
@@ -541,7 +541,7 @@ pub trait Axe: Send + Sync + 'static {
         context: Option<&str>,
     ) -> Result<bot::Bot> {
         let r = bot::change_in(&mut self.db(), actor, name, action, context);
-        self.changed_on(&Topics::bot_or_all(r.as_ref().map(|b| b.id)));
+        self.changed_on(&Topics::bot_and_list(r.as_ref().map(|b| b.id)));
         r
     }
     /// A wake for bot `name` at `due` (`bot::add_wake`); a repeated `key`

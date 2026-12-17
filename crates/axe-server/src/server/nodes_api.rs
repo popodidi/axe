@@ -347,7 +347,7 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 joined.name,
                 joined.token
             );
-            st.changes.bump(&super::Topics::all());
+            st.changes.bump(&super::Topics::of([super::Topic::Node]));
             ok(
                 201,
                 &json!({"name": joined.name, "principal": node_bind::of_dispatcher(&joined.name)}),
@@ -443,7 +443,7 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
             }
             // The node hears of it on its next control-socket query (at most
             // a heartbeat away); bots and the board see it now.
-            st.changes.bump(&super::Topics::all());
+            st.changes.bump(&super::Topics::of([super::Topic::Node]));
             let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
             ok(200, &view(st, n))
         }
@@ -479,7 +479,7 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 }
                 tx.commit()?;
             }
-            st.changes.bump(&super::Topics::all());
+            st.changes.bump(&super::Topics::of([super::Topic::Node]));
             let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
             ok(200, &view(st, n))
         }
@@ -682,7 +682,11 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
             if let Err(e) = node_metrics::forget(&st.conn(), &name) {
                 axe_core::warn!("axe server: node {name} removed: its samples: {e:#}");
             }
-            st.changes.bump(&super::Topics::all());
+            st.changes.bump(&super::Topics::of([
+                super::Topic::Node,
+                super::Topic::Bots,
+                super::Topic::Forms,
+            ]));
             if b.force {
                 let bots = if removed.paused_bots.is_empty() {
                     "no bots were bound to it".to_string()

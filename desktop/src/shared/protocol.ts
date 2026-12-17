@@ -18,6 +18,8 @@ export const CLIENT = "axe_desktop_app";
 
 export const CAP = {
   chatWs: "chat_ws_user",
+  /** Opt-in multiplexed `topics_changed` frames on `/api/chat/ws?topics=1`. */
+  topics: "chat_ws_topics",
   threads: "chat_threads",
   press: "chat_press",
   voiceWebm: "chat_voice_webm",

@@ -22,13 +22,15 @@ pub const PROTOCOL: u32 = 2;
 /// What this server offers beyond its protocol level, for a client to
 /// check before using it (`GET /api/version` `capabilities`, plus
 /// `max_blob_bytes:<n>`): the one user-scoped chat WebSocket
-/// (`chat_ws_user`), threads (`chat_threads`), button presses
+/// (`chat_ws_user`), opt-in multiplexed topic change frames on that socket
+/// (`chat_ws_topics`, `?topics=1`), threads (`chat_threads`), button presses
 /// (`chat_press`), transcribed WebM/Opus voice notes (`chat_voice_webm`),
 /// and a `client_version` beside every `client` (`client_version`: a
 /// button press may name it) and remote control of a client that connects
 /// the chat WebSocket with `?rc=1` (`rc`: the `rc_*` frames, envelope level 1).
-pub const CAPABILITIES: [&str; 6] = [
+pub const CAPABILITIES: [&str; 7] = [
     "chat_ws_user",
+    "chat_ws_topics",
     "chat_threads",
     "chat_press",
     "chat_voice_webm",

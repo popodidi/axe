@@ -450,7 +450,12 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
         st.metrics
             .observe("GET", crate::metrics::route(&r.path), 200, start, 0.0);
         let origin = r.headers.get("origin").map(String::as_str);
-        return events(&st, ctx.stop.clone(), peer, cors_of(&st, origin));
+        return events(
+            Arc::clone(&st),
+            ctx.stop.clone(),
+            peer,
+            cors_of(&st, origin),
+        );
     }
     if r.method == "GET"
         && r.path.len() == 5
@@ -918,15 +923,16 @@ fn streams_here(st: &State, r: &Request) -> bool {
 }
 
 /// `GET /api/stream`, server-sent events: a `change` event (data
-/// `{"seq":N}`) on every committed change, a `: keepalive` comment after
-/// [`KEEPALIVE`] with none; clients refetch what they display. It awaits
-/// the change `watch` on the runtime, so an idle client costs its
+/// `{"seq":N,"topics":[...]}`) on every committed change, a `: keepalive`
+/// comment after [`KEEPALIVE`] with none; clients refetch what they display.
+/// It awaits the change `watch` on the runtime, so an idle client costs its
 /// connection's buffers and no thread, and a slow one skips counters
-/// instead of queueing them. It ends when the server stops, or as soon as
-/// the client closes its side ([`gone`]); Hyper, which half-closes, would
-/// only notice at the next keepalive write that fails.
+/// instead of queueing them (preserving every changed topic since its last
+/// seen counter via [`Signal::topics_since`]). It ends when the server
+/// stops, or as soon as the client closes its side ([`gone`]); Hyper, which
+/// half-closes, would only notice at the next keepalive write that fails.
 fn events(
-    st: &State,
+    st: Arc<State>,
     stop: watch::Receiver<bool>,
     peer: Option<Arc<TcpStream>>,
     cors: Option<String>,
@@ -934,12 +940,12 @@ fn events(
     let mut changes = st.changes.subscribe();
     let seen = *changes.borrow_and_update();
     let first = Bytes::from(format!(
-        "retry: 3000\n\nevent: change\ndata: {{\"seq\":{seen}}}\n\n"
+        "retry: 3000\n\nevent: change\ndata: {{\"seq\":{seen},\"topics\":[]}}\n\n"
     ));
     let left: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(gone(peer));
     let rest = futures_util::stream::unfold(
-        (changes, seen, left),
-        move |(mut changes, mut seen, mut left)| {
+        (st, changes, seen, left),
+        move |(st, mut changes, mut seen, mut left)| {
             let mut stop = stop.clone();
             async move {
                 loop {
@@ -952,12 +958,14 @@ fn events(
                             if seq == seen {
                                 continue;
                             }
+                            let wire = st.changes.topics_since(seen).wire_names();
                             seen = seq;
-                            Bytes::from(format!("event: change\ndata: {{\"seq\":{seq}}}\n\n"))
+                            let data = serde_json::json!({ "seq": seq, "topics": wire });
+                            Bytes::from(format!("event: change\ndata: {data}\n\n"))
                         }
                         _ = tokio::time::sleep(KEEPALIVE) => Bytes::from_static(b": keepalive\n\n"),
                     };
-                    return Some((Ok::<_, Infallible>(frame), (changes, seen, left)));
+                    return Some((Ok::<_, Infallible>(frame), (st, changes, seen, left)));
                 }
             }
         },

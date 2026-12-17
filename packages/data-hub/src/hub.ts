@@ -217,6 +217,7 @@ export class AxeDataHub {
 
   private epoch = 1;
   private liveSeq = 0;
+  private lastTopicSeq = 0;
   private entityRev = 0;
   private nextSubId = 1;
   private connected: boolean;
@@ -425,6 +426,7 @@ export class AxeDataHub {
    */
   reset(): void {
     this.epoch++;
+    this.lastTopicSeq = 0;
     this.abortAllInFlight();
     this.clearTimers();
 
@@ -774,9 +776,34 @@ export class AxeDataHub {
     switch (e.type) {
       case "resync": {
         this.epoch++;
+        this.lastTopicSeq = 0;
         this.abortAllInFlight();
         if (this.connected) {
           this.refreshSubscribed(true);
+        }
+        return;
+      }
+      case "topics_changed": {
+        if (!this.connected) return;
+        if (e.seq <= this.lastTopicSeq) return;
+        this.lastTopicSeq = e.seq;
+        const wildcard = e.topics.includes("*");
+        if (wildcard || e.topics.includes("bots")) {
+          if (this.botsList.refCount > 0) this.touch("bots", { force: true });
+        }
+        if (wildcard || e.topics.includes("node")) {
+          if (this.nodesList.refCount > 0) this.touch("nodes", { force: true });
+          for (const slice of this.nodeSttMap.values()) {
+            if (slice.refCount > 0) this.touch({ kind: "node.stt", node: slice.node }, { force: true });
+          }
+        }
+        if (wildcard || e.topics.includes("runtimes")) {
+          if (this.runtimesSlice.refCount > 0) this.touch("runtimes", { force: true });
+        }
+        if (wildcard || e.topics.includes("forms")) {
+          for (const rec of this.forms.values()) {
+            if (rec.refCount > 0) this.touch({ kind: "form.detail", formId: rec.formId }, { force: true });
+          }
         }
         return;
       }

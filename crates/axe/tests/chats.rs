@@ -2849,3 +2849,326 @@ fn the_chat_list_api_pages_only_when_asked() {
         );
     }
 }
+
+/// Opens `GET /api/chat/ws?<query>` with an explicit bearer token.
+fn chat_socket_with_token(srv: &Server, query: &str, token: &str) -> Result<Ws, (u16, String)> {
+    use tungstenite::client::IntoClientRequest;
+    let host = srv.url.trim_start_matches("http://");
+    let s = std::net::TcpStream::connect(host).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let url = if query.is_empty() {
+        format!("ws://{host}/api/chat/ws")
+    } else {
+        format!("ws://{host}/api/chat/ws?{query}")
+    };
+    let mut req = url.into_client_request().unwrap();
+    req.headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    match tungstenite::client(req, s) {
+        Ok((ws, _)) => Ok(ws),
+        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => Err((
+            r.status().as_u16(),
+            String::from_utf8_lossy(r.body().as_deref().unwrap_or_default()).into_owned(),
+        )),
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// Reads the next `event: change` JSON payload from an open `/api/stream` reader.
+fn next_sse_change(reader: &mut std::io::BufReader<std::net::TcpStream>) -> Value {
+    use std::io::BufRead;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line).unwrap();
+        assert!(n > 0, "SSE stream closed before change event");
+        if let Some(data) = line.strip_prefix("data: ") {
+            return serde_json::from_str(data.trim()).unwrap();
+        }
+    }
+}
+
+/// Reads frames on a `?topics=1` socket until a `topics_changed` frame
+/// contains `want_topic`.
+fn wait_topic_frame(ws: &mut Ws, want_topic: &str) -> Value {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        match frame(ws) {
+            Frame::Json(v) if v["type"] == "topics_changed" => {
+                let topics = v["topics"].as_array().unwrap();
+                if topics.iter().any(|t| t == want_topic || t == "*") {
+                    return v;
+                }
+            }
+            Frame::Json(_) => {}
+            other => panic!("expected topics_changed({want_topic}), got {other:?}"),
+        }
+    }
+    panic!("timed out waiting for topics_changed({want_topic})");
+}
+
+/// Migration PR 3: `/api/stream` and `/api/chat/ws?topic=changes` emit
+/// additive `topics` arrays; `/api/chat/ws?topics=1` multiplexes
+/// `topics_changed` frames onto the user stream; clients without `?topics=1`
+/// see unchanged chat frames; bot lifecycle and unrelated writes emit
+/// expected topics; invalid query combinations are rejected.
+#[test]
+fn topic_change_frames_on_streams_and_opt_in_chat_ws() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+
+    // /api/version advertises chat_ws_topics capability.
+    let ver = srv.get("/api/version");
+    assert!(
+        ver["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "chat_ws_topics"),
+        "{ver}"
+    );
+
+    // Query validation.
+    assert_eq!(
+        chat_socket(&srv, "topic=changes&topics=1").unwrap_err().0,
+        400
+    );
+    assert_eq!(chat_socket(&srv, "topics=yes").unwrap_err().0, 400);
+
+    // Open SSE /api/stream, WS ?topic=changes, WS user stream WITHOUT topics=1
+    // (old client), and WS user stream WITH topics=1 (new client).
+    let host = srv.url.trim_start_matches("http://");
+    let mut sse_sock = std::net::TcpStream::connect(host).unwrap();
+    sse_sock
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    write!(
+        sse_sock,
+        "GET /api/stream HTTP/1.1\r\nHost: {host}\r\nAccept: text/event-stream\r\nAuthorization: Bearer {}\r\n\r\n",
+        srv.token().unwrap()
+    )
+    .unwrap();
+    let mut sse = BufReader::new(sse_sock);
+    let mut hdr = String::new();
+    loop {
+        hdr.clear();
+        sse.read_line(&mut hdr).unwrap();
+        if hdr == "\r\n" || hdr.is_empty() {
+            break;
+        }
+    }
+    let sse0 = next_sse_change(&mut sse);
+    assert!(sse0["seq"].is_u64(), "{sse0}");
+    assert_eq!(sse0["topics"], json!([]), "{sse0}");
+
+    let mut changes_ws = chat_socket(&srv, "topic=changes").unwrap();
+    let Frame::Json(ch0) = frame(&mut changes_ws) else {
+        panic!("expected initial changes frame");
+    };
+    assert!(ch0["seq"].is_u64(), "{ch0}");
+    assert_eq!(ch0["topics"], json!([]), "{ch0}");
+
+    let mut plain_ws = chat_socket(&srv, "").unwrap();
+    catch_up(&mut plain_ws);
+
+    let mut topics_ws = chat_socket(&srv, "topics=1").unwrap();
+    catch_up(&mut topics_ws);
+
+    // 1. Bot create -> emits "bots" on SSE, ?topic=changes, and ?topics=1.
+    add_bot(&srv, dir.path(), "alpha");
+    let sse1 = next_sse_change(&mut sse);
+    assert!(
+        sse1["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t == "bots"),
+        "SSE bot create: {sse1}"
+    );
+    let Frame::Json(ch1) = frame(&mut changes_ws) else {
+        panic!("expected changes ws frame");
+    };
+    assert!(
+        ch1["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t == "bots"),
+        "changes ws bot create: {ch1}"
+    );
+    let tc1 = wait_topic_frame(&mut topics_ws, "bots");
+    assert!(tc1["seq"].as_u64().unwrap() >= 1, "{tc1}");
+
+    // 2. Unrelated write (task create) -> emits "tasks" (NOT "bots").
+    let task_resp = ureq::post(&format!("{}/api/tasks", srv.url))
+        .set("Authorization", &format!("Bearer {}", srv.token().unwrap()))
+        .send_json(json!({
+            "title": "unrelated task",
+            "owner": "bot:alpha",
+            "detail": "## Outcome\nok\n## Verify\nok\n"
+        }))
+        .unwrap();
+    assert!(task_resp.status() < 300);
+    let tc_task = wait_topic_frame(&mut topics_ws, "tasks");
+    assert!(
+        !tc_task["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t == "bots"),
+        "task write must not tag bots: {tc_task}"
+    );
+
+    // 3. Doc write -> emits "docs".
+    let doc_resp = ureq::post(&format!("{}/api/docs", srv.url))
+        .set("Authorization", &format!("Bearer {}", srv.token().unwrap()))
+        .send_json(json!({ "path": "notes/hello.md", "content": "hi", "message": "init" }))
+        .unwrap();
+    assert!(doc_resp.status() < 300);
+    let tc_doc = wait_topic_frame(&mut topics_ws, "docs");
+    assert!(
+        tc_doc["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t == "docs"),
+        "{tc_doc}"
+    );
+
+    // 4. Bot lifecycle (archive + unarchive on a bot with no open tasks) -> emits "bots" and "bot:<id>".
+    add_bot(&srv, dir.path(), "beta");
+    let _ = wait_topic_frame(&mut topics_ws, "bots");
+    let arch = ureq::post(&format!("{}/api/bots/beta/archive", srv.url))
+        .set("Authorization", &format!("Bearer {}", srv.token().unwrap()))
+        .send_json(json!({}))
+        .unwrap();
+    assert!(arch.status() < 300);
+    let tc_arch = wait_topic_frame(&mut topics_ws, "bots");
+    assert!(
+        tc_arch["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t == "bots"),
+        "archive should include bots: {tc_arch}"
+    );
+    let unarch = ureq::post(&format!("{}/api/bots/beta/unarchive", srv.url))
+        .set("Authorization", &format!("Bearer {}", srv.token().unwrap()))
+        .send_json(json!({}))
+        .unwrap();
+    assert!(unarch.status() < 300);
+    let _ = wait_topic_frame(&mut topics_ws, "bots");
+
+    // 5. Chat message -> plain_ws receives ONLY normal chat frames (ZERO topics_changed).
+    let chat_id = owner_chat(&srv, "alpha");
+    say(&srv, chat_id, "owner", "hello world", None);
+
+    // Verify plain_ws receives chat_changed/message and NO topics_changed.
+    let mut saw_plain_msg = false;
+    plain_ws
+        .get_mut()
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    for _ in 0..8 {
+        match frame(&mut plain_ws) {
+            Frame::Json(v) => {
+                assert_ne!(
+                    v["type"], "topics_changed",
+                    "old client without ?topics=1 must never see topics_changed: {v}"
+                );
+                if v["type"] == "message" && v["message"]["text"] == "hello world" {
+                    saw_plain_msg = true;
+                    break;
+                }
+            }
+            Frame::Quiet => break,
+            other => panic!("unexpected plain_ws frame: {other:?}"),
+        }
+    }
+    assert!(saw_plain_msg, "plain_ws did not receive chat message");
+
+    // Verify topics_ws receives BOTH the chat message and topics_changed("chats").
+    let mut saw_topics_msg = false;
+    let mut saw_topics_chats = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < deadline && !(saw_topics_msg && saw_topics_chats) {
+        match frame(&mut topics_ws) {
+            Frame::Json(v) => {
+                if v["type"] == "message" && v["message"]["text"] == "hello world" {
+                    saw_topics_msg = true;
+                }
+                if v["type"] == "topics_changed"
+                    && v["topics"].as_array().unwrap().iter().any(|t| t == "chats")
+                {
+                    saw_topics_chats = true;
+                }
+            }
+            other => panic!("unexpected topics_ws frame: {other:?}"),
+        }
+    }
+    assert!(saw_topics_msg && saw_topics_chats);
+}
+
+/// Authorization boundary for `?topics=1`: a credential with `chat.member`
+/// but without `stats.read` may open `GET /api/chat/ws` (user chat stream)
+/// but is refused with 403 on `GET /api/chat/ws?topics=1`.
+#[test]
+fn chat_ws_topics_enforces_stats_read_authorization() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    add_bot(&srv, dir.path(), "narrow");
+
+    // Mint an API key for bot:narrow, then narrow its bindings to ONLY chat.member (no stats.read).
+    let conn = Connection::open(&srv.db).unwrap();
+    let (_, narrow_tok) = axe::iam::mint(
+        &conn,
+        &axe::iam::NewToken {
+            principal: "bot:narrow".into(),
+            kind: axe::iam::API_KEY.into(),
+            label: Some("narrow-chat-only".into()),
+            role_override: None,
+            run_id: None,
+            context_id: None,
+            ttl: None,
+            node: None,
+        },
+        &axe::iam::By {
+            actor: "owner".into(),
+            token_id: None,
+        },
+        axe::remote::epoch(),
+    )
+    .unwrap();
+    conn.execute(
+        "DELETE FROM iam_bindings WHERE principal IN ('bot:narrow', 'group:local_bots')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO iam_bindings(principal, grant_kind, grant_name, resource, created_by, created_at) VALUES('bot:narrow', 'perm', 'chat.member', '*', 'owner', ?1)",
+        [axe::remote::epoch()],
+    )
+    .unwrap();
+    drop(conn);
+
+    // Without ?topics=1: allowed (has chat.member).
+    let mut ok_ws = chat_socket_with_token(&srv, "", &narrow_tok).unwrap();
+    catch_up(&mut ok_ws);
+    let _ = ok_ws.close(None);
+
+    // Direct /api/stream is 403 for narrow_tok (no stats.read).
+    let stream_status = match ureq::get(&format!("{}/api/stream", srv.url))
+        .set("Authorization", &format!("Bearer {narrow_tok}"))
+        .call()
+    {
+        Ok(r) => r.status(),
+        Err(ureq::Error::Status(s, _)) => s,
+        Err(e) => panic!("{e}"),
+    };
+    assert_eq!(stream_status, 403, "expected 403 on /api/stream");
+
+    // With ?topics=1: forbidden (403, lacks stats.read).
+    let err = chat_socket_with_token(&srv, "topics=1", &narrow_tok).unwrap_err();
+    assert_eq!(err.0, 403, "expected 403 without stats.read, got {err:?}");
+}

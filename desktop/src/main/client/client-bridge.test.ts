@@ -245,3 +245,67 @@ describe("ClientBridge.sendMessage", () => {
     expect(seen[1].body).not.toHaveProperty("reply_to");
   });
 });
+
+describe("ClientBridge topic frames opt-in", () => {
+  function connectWithCaps(capabilities: string[]) {
+    const urls: string[] = [];
+    const handlers: Record<string, ((...args: unknown[]) => void)[]> = {};
+    const ws = {
+      on(ev: string, cb: (...args: unknown[]) => void) {
+        (handlers[ev] ??= []).push(cb);
+      },
+      close() {},
+      terminate() {},
+      send() {},
+    };
+    const fetch = (async (url: string) => {
+      if (url.endsWith("/healthz")) return new Response("ok", { status: 200 });
+      if (url.endsWith("/api/version")) {
+        return Response.json({ version: "0.14.0", protocol: 2, min_protocol: 2, capabilities });
+      }
+      return new Response("not found", { status: 404 });
+    }) as unknown as typeof globalThis.fetch;
+    const b = new ClientBridge(
+      { serverUrl: "https://axe.example.com", bearerToken: "t" },
+      {
+        fetch,
+        openWs: (url) => {
+          urls.push(url);
+          return ws as never;
+        },
+      },
+    );
+    const events: unknown[] = [];
+    b.onEvent((e) => events.push(e));
+    b.start();
+    const emitMsg = (payload: unknown) => {
+      for (const cb of handlers.message ?? []) cb(JSON.stringify(payload));
+    };
+    return { b, urls, events, emitMsg };
+  }
+
+  it("omits ?topics=1 against older servers without chat_ws_topics", async () => {
+    const { b, urls } = connectWithCaps(["chat_ws_user", "chat_threads"]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(urls).toEqual(["wss://axe.example.com/api/chat/ws"]);
+    b.stop();
+  });
+
+  it("requests ?topics=1 against supported servers and emits topics_changed events", async () => {
+    const { b, urls, events, emitMsg } = connectWithCaps(["chat_ws_user", "chat_ws_topics", "chat_threads"]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(urls).toEqual(["wss://axe.example.com/api/chat/ws?topics=1"]);
+    emitMsg({
+      type: "hello",
+      protocol: 2,
+      min_protocol: 2,
+      capabilities: ["chat_ws_user", "chat_ws_topics"],
+      server_version: "0.14.0",
+      principal: "owner",
+      last: 0,
+    });
+    emitMsg({ type: "topics_changed", seq: 7, topics: ["bots", "node"] });
+    expect(events).toEqual([{ type: "topics_changed", seq: 7, topics: ["bots", "node"] }]);
+    b.stop();
+  });
+});

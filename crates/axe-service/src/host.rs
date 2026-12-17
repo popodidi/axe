@@ -73,6 +73,10 @@ pub trait Host: Send + Sync + 'static {
     fn node_for_work(&self, work: &str) -> Option<String>;
     /// A committed change: wakes the clients watching for one.
     fn changed(&self);
+    /// A committed change on `topics`: wakes waiters watching any of them.
+    fn changed_on(&self, _topics: &axe_core::topic::Topics) {
+        self.changed();
+    }
     /// Chat `chat` changed (or is gone): its readers' chat sockets hear it.
     fn chat_changed(&self, chat: i64);
     /// The clients connected for remote control, as `rc.list` shows them.

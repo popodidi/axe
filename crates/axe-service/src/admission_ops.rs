@@ -191,6 +191,9 @@ fn lapsed(c: &Call) -> Result<Reply, ServiceError> {
             Err(e) => axe_core::warn!("axe server: lapsed hold: bot {bot_name}: {e:#}"),
         }
     }
-    c.host.changed();
+    c.host.changed_on(&axe_core::topic::Topics::of([
+        axe_core::topic::Topic::Node,
+        axe_core::topic::Topic::Runtimes,
+    ]));
     Reply::ok(json!({"ok": true, "told": told}))
 }

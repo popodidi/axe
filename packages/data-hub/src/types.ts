@@ -66,6 +66,7 @@ export type HubEvent =
   | (Tagged & { type: "thread_created"; root_message_id: number; thread: Chat })
   | (Tagged & { type: "read_cursor_updated"; principal: string; seq: number })
   | (Tagged & { type: "context_state_changed"; bot: string; context: string })
+  | { type: "topics_changed"; seq: number; topics: string[] }
   | { type: "resync" };
 
 /** Bounded view specifications that renderers (or Main consumers) subscribe to. */
