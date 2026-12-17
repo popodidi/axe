@@ -40,6 +40,11 @@ itself. Another bot that wants it changed asks the owner bot in chat (see
 | `axe task add … --goal NAME` | Link a task (an experiment) to the goal |
 | `axe goal pause` / `resume` / `done` / `rm` | Lifecycle |
 
+Over HTTP each command is one operation (`goal.<verb>`, listed in the [API
+reference](../reference/api.md#service-operations)): `axe goal rm` is
+`DELETE /api/goals/{name}`, and the older `POST /api/goals/{name}/drop`
+still works.
+
 ## Example
 
 ```sh

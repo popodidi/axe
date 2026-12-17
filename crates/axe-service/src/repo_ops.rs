@@ -1,8 +1,7 @@
 //! `repo`: the registry of repo names to clone URLs (`axe_core::repo`).
 use axe_core::repo::{self, NewRepo};
-use serde_json::Value;
 
-use crate::op::Call;
+use crate::op::{Call, Reply};
 use crate::{Class, Op, OpKind, Route, ServiceError};
 
 pub static LIST: Op = Op {
@@ -69,27 +68,23 @@ pub static RM: Op = Op {
     handler: rm,
 };
 
-fn to_value(v: impl serde::Serialize) -> Result<Value, ServiceError> {
-    serde_json::to_value(v).map_err(|e| ServiceError::new(500, format!("{e:#}")))
+fn list(c: &Call) -> Result<Reply, ServiceError> {
+    Reply::ok(repo::list(&c.host.conn(true))?)
 }
 
-fn list(c: &Call) -> Result<Value, ServiceError> {
-    to_value(repo::list(&c.host.conn(true))?)
-}
-
-fn show(c: &Call) -> Result<Value, ServiceError> {
+fn show(c: &Call) -> Result<Reply, ServiceError> {
     let name = c.req.param("name");
     match repo::get(&c.host.conn(true), name)? {
-        Some(r) => to_value(r),
+        Some(r) => Reply::ok(r),
         None => Err(ServiceError::not_found(format!("repo {name} not found"))),
     }
 }
 
-fn set(c: &Call) -> Result<Value, ServiceError> {
+fn set(c: &Call) -> Result<Reply, ServiceError> {
     let new: NewRepo = c.req.json()?;
-    to_value(repo::put(&c.host.conn(false), c.req.param("name"), &new)?)
+    Reply::ok(repo::put(&c.host.conn(false), c.req.param("name"), &new)?)
 }
 
-fn rm(c: &Call) -> Result<Value, ServiceError> {
-    to_value(repo::remove(&c.host.conn(false), c.req.param("name"))?)
+fn rm(c: &Call) -> Result<Reply, ServiceError> {
+    Reply::ok(repo::remove(&c.host.conn(false), c.req.param("name"))?)
 }
