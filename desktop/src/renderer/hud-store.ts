@@ -2,7 +2,8 @@
  * HUD geometry and layers (Zustand; server data lives in TanStack Query).
  * Esc closes only the topmost layer, in this order: lightbox, ⌘K, a voice
  * recording, a reply being written (its quote chip), the thread, Expanded
- * (back to Compact), Compact (back to the Pill). Each open layer also marks itself in the DOM with `data-axe-layer`.
+ * (back to Compact), Compact (back to the Pill). Each open layer also
+ * marks itself in the DOM with `data-axe-layer`.
  *
  * `composerFocus` is a chat (or thread) whose composer takes focus the
  * next time it renders for that chat: set when a chat is picked (⌘K, the
