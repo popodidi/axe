@@ -84,6 +84,53 @@ test("Codex error items surface their actionable message without asserting run f
   });
   expect(entries[0].status).toBeUndefined();
 });
+test("Codex hook-trust startup advisory is preserved as a non-error notice while unrelated hook errors stay errors", () => {
+  const notice =
+    "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.";
+  const entries = buildTranscript(
+    lines([
+      {
+        type: "item.completed",
+        item: {
+          id: "item_0",
+          type: "error",
+          message: notice,
+        },
+      },
+      {
+        type: "item.completed",
+        item: {
+          id: "item_1",
+          type: "error",
+          message: "Hook PostToolUse failed with exit code 1",
+        },
+      },
+      {
+        type: "turn.failed",
+        error: { message: "Selected model is at capacity." },
+      },
+    ]),
+  );
+  expect(entries).toHaveLength(3);
+  expect(entries[0]).toMatchObject({
+    kind: "system",
+    label: "Notice",
+    body: notice,
+  });
+  expect(entries[0].error).toBeUndefined();
+  expect(entries[1]).toMatchObject({
+    kind: "event",
+    label: "Error",
+    body: "Hook PostToolUse failed with exit code 1",
+    error: true,
+  });
+  expect(entries[2]).toMatchObject({
+    kind: "event",
+    label: "Error",
+    body: "Selected model is at capacity.",
+    error: true,
+  });
+});
 test("Codex turns and tool completions are timed from when lines were seen", () => {
   const records = lines([
     { type: "thread.started", thread_id: "x" },

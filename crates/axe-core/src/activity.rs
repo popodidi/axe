@@ -185,6 +185,17 @@ fn tool_arg(input: &Value) -> Option<String> {
         .or_else(|| input.as_object()?.values().find_map(nonempty))
 }
 
+/// Nonfatal startup advisory Codex emits as `item.completed`
+/// (`item.type == "error"`) when axe passes `--dangerously-bypass-hook-trust`
+/// for its own bot hooks. Codex attaches no severity field, so match this exact
+/// advisory rather than suppressing `item.type == "error"` broadly.
+const CODEX_HOOK_TRUST_NOTICE: &str =
+    "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.";
+
+fn is_codex_hook_trust_notice(msg: &str) -> bool {
+    msg.trim() == CODEX_HOOK_TRUST_NOTICE
+}
+
 fn codex_item(item: &Value) -> Option<String> {
     Some(match item["type"].as_str()? {
         "command_execution" => format!("exec: {}", strip_shell(item["command"].as_str()?)),
@@ -208,7 +219,13 @@ fn codex_item(item: &Value) -> Option<String> {
             "todo: {} items",
             item["items"].as_array().map_or(0, Vec::len)
         ),
-        "error" => format!("error: {}", item["message"].as_str().unwrap_or("")),
+        "error" => {
+            let msg = item["message"].as_str().unwrap_or("");
+            if is_codex_hook_trust_notice(msg) {
+                return None;
+            }
+            format!("error: {msg}")
+        }
         _ => return None,
     })
 }

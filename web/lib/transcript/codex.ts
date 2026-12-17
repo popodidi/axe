@@ -1,6 +1,9 @@
 import { count } from "../run-meta";
 import { obj, pretty, replay, str, type Parser } from "./shared";
 
+const HOOK_TRUST_NOTICE =
+  "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.";
+
 /** Codex `exec --json`: items merged by id, turn usage, errors. */
 export const codex: Parser = (lines) =>
   replay(lines, (v, b) => {
@@ -10,12 +13,21 @@ export const codex: Parser = (lines) =>
     if (Object.keys(item).length) {
       const key = `codex:${str(item.id) || line.start}`;
       if (item.type === "error") {
-        b.put(key, {
-          kind: "event",
-          label: "Error",
-          body: str(item.message) || pretty(item),
-          error: true,
-        });
+        const message = str(item.message);
+        if (message.trim() === HOOK_TRUST_NOTICE) {
+          b.put(key, {
+            kind: "system",
+            label: "Notice",
+            body: message,
+          });
+        } else {
+          b.put(key, {
+            kind: "event",
+            label: "Error",
+            body: message || pretty(item),
+            error: true,
+          });
+        }
       } else if (item.type === "agent_message" || item.type === "reasoning") {
         if (str(item.text).trim())
           b.put(key, {
