@@ -139,3 +139,24 @@ fn server_fixture_dies_when_test_process_is_killed() {
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cargo_shared_script_enforces_shared_target_and_locking() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let script = root.join("scripts/test_cargo_shared.sh");
+    let out = std::process::Command::new("sh")
+        .arg(&script)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "test_cargo_shared.sh failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
