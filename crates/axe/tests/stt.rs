@@ -179,6 +179,16 @@ fn a_node_reports_its_models_and_the_owner_sets_one() {
     assert_eq!(v[0]["stt"]["active"], "whisper-small", "{v}");
     let out = srv.ok(&["stt", "use", "whisper-small", "--node", &name]);
     assert!(out.contains("speech model whisper-small"), "{out}");
+    // Telegram's read-only `/stt` view (`GET /api/views/stt`).
+    let text = call(&srv, "GET", "/api/views/stt", None).1["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(text.starts_with("<b>Speech-to-text · 1 node</b>"), "{text}");
+    assert!(
+        text.contains(&format!("{name} · <code>whisper-small</code>")),
+        "{text}"
+    );
     let bad = srv.run(&["stt", "use", "apple-speech", "--node", &name]);
     assert!(!bad.status.success());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("does not support"));
@@ -189,6 +199,14 @@ fn a_node_reports_its_models_and_the_owner_sets_one() {
     wait("the node back on the default", 30, || {
         call(&srv, "GET", "/api/admission", None).1["stt"]["configured"].is_null()
     });
+    let text = call(&srv, "GET", "/api/views/stt", None).1["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        text.contains("<code>sensevoice-small</code> (default)"),
+        "{text}"
+    );
     srv.ok(&["stt", "rm", "whisper-small", "--node", &name]);
     assert!(!stt_dir.join("models/whisper-small-q5_1").exists());
     assert!(!stt_dir.join("engines/whisper-cli-v1.9.6").exists());

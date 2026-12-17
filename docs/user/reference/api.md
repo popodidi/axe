@@ -355,6 +355,9 @@ SIGTERM stops it and leaves no partial files) and `axe stt rm ID --local`.
 They share `~/.cache/axe/stt` with a node on the same machine, so nothing
 is downloaded twice.
 
+Telegram's `/stt` (`GET /api/views/stt`) shows each node's model, read
+only (`owner_views::stt`).
+
 A bot never moves by itself: it waits on a drained or offline node. The
 owner moves it with `axe bot set NAME --node ID --why …` (to an active node
 that has its runtimes; refused while it runs unless `--stop`), or binds a new
