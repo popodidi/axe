@@ -503,9 +503,9 @@ export function ChatSurface({
     if (r == null) throw new Error("No message to start a thread on");
     try {
       created.current = await threadOf(api, qc, chat.id, parent.data?.find((m) => m.id === r) ?? { id: r, thread: null });
-      // A draft's thread has no messages yet: its list starts empty, so the
-      // first send counts once (from the reply, or else from the socket).
-      qc.setQueryData<ChatMessage[]>(keys.messages(created.current.id), (l) => l ?? []);
+      // A thread with no message yet: its list starts empty, so the first
+      // send counts once (from the reply, or else from the socket).
+      if (created.current.last_message == null) qc.setQueryData<ChatMessage[]>(keys.messages(created.current.id), (l) => l ?? []);
     } catch (e) {
       throw e instanceof ApiError && e.status === 403 ? new Error("Only members can start a thread here") : e;
     }
