@@ -3,7 +3,7 @@
  * active profile and Settings. */
 import { Dialog, ToastProvider } from "@axe-os/ui";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { AxeApi } from "../shared/ipc";
 import { AxeContext } from "./api";
 import { newQueryClient } from "./chat-data";
@@ -14,7 +14,8 @@ import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
-import { SettingsDialog } from "./components/settings-dialog";
+import { SettingsDialog, type SettingsSection } from "./components/settings-dialog";
+import { useVoiceSettingsRequest } from "./stt";
 import { TitleBar } from "./components/title-bar";
 import { NotifyOffer } from "./components/notify-offer";
 import { UpdateBanner, useUpdates } from "./components/update-banner";
@@ -58,10 +59,15 @@ function Shell() {
   const [settings, setSettings] = useState(false);
   // Settings mounts afresh on each open, on the active profile.
   const [opened, setOpened] = useState(0);
-  const openSettings = () => {
+  const [section, setSection] = useState<SettingsSection | undefined>(undefined);
+  const openAt = useCallback((at?: SettingsSection) => {
+    setSection(at);
     setOpened((n) => n + 1);
     setSettings(true);
-  };
+  }, []);
+  const openSettings = () => openAt();
+  // The voice menu's "Manage models…".
+  useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
   const [adding, setAdding] = useState(false);
   const activeId = state?.activation.activeId;
   useTheme(state?.app.theme);
@@ -92,7 +98,7 @@ function Shell() {
           nodeRunning={state.activation.node === "running"}
         />
       )}
-      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} />
+      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} section={section} />
       {pair}
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
         <ProfileSetup keyStore={state.keyStore} first={false} onDone={() => setAdding(false)} />

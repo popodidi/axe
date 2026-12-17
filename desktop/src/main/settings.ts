@@ -1,7 +1,7 @@
 /**
  * App-level settings, independent of the active profile:
  * `<userData>/settings.json` (theme, update channel, how notifications
- * show on this Mac; written atomically).
+ * show on this Mac, voice input's speech model; written atomically).
  * Earlier builds kept them in `profiles.json` under `app`: that copy seeds
  * a missing `settings.json` once (`legacy`).
  *
@@ -10,6 +10,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { MODEL_ID } from "../shared/stt";
 import { DEFAULT_APP, notificationPrefs, type AppSettings, type AppSettingsPatch, type UpdateChannel } from "../shared/profiles";
 
 const channelOf = (v: unknown): UpdateChannel | null => (v === "beta" || v === "edge" ? v : null);
@@ -17,7 +18,8 @@ const channelOf = (v: unknown): UpdateChannel | null => (v === "beta" || v === "
 function clean(v: unknown): AppSettings {
   const r = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
   const theme = r.theme === "system" || r.theme === "dark" || r.theme === "light" ? r.theme : DEFAULT_APP.theme;
-  return { theme, updateChannel: channelOf(r.updateChannel) ?? DEFAULT_APP.updateChannel, notifications: notificationPrefs(r.notifications) };
+  const sttModel = typeof r.sttModel === "string" && MODEL_ID.test(r.sttModel) ? r.sttModel : null;
+  return { theme, updateChannel: channelOf(r.updateChannel) ?? DEFAULT_APP.updateChannel, notifications: notificationPrefs(r.notifications), sttModel };
 }
 
 export class AppSettingsStore {
