@@ -1073,6 +1073,7 @@ fn print_doc_comment(cm: &Value) {
 }
 
 fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
+    use axe_service::ops::doc as op;
     let (v, json): (Value, bool) = match command {
         DocCommentCmd::List {
             path,
@@ -1084,7 +1085,7 @@ fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
             if let Some(v) = version {
                 q.push(("version", v.as_str()));
             }
-            let v: Value = c.get_private("/api/docs/comments", &q)?;
+            let v: Value = c.get_private(&op::COMMENTS.url(&[]), &q)?;
             if *json {
                 return print_json(&v);
             }
@@ -1105,7 +1106,7 @@ fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
             return Ok(());
         }
         DocCommentCmd::Show { id, json } => (
-            c.get_private(&format!("/api/docs/comments/{id}"), &[])?,
+            c.get_private(&op::COMMENT_SHOW.url(&[&id.to_string()]), &[])?,
             *json,
         ),
         DocCommentCmd::Add {
@@ -1118,20 +1119,43 @@ fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
             json,
         } => {
             let text = body_or_file(body, file)?;
-            let heading = section.as_ref().map(|t| {
-                json!({"id": crate::doc_comment::slugify(&crate::doc_comment::key(t)), "text": t})
+            let heading = section.as_ref().map(|t| crate::doc_comment::Section {
+                id: crate::doc_comment::slugify(&crate::doc_comment::key(t)),
+                text: t.clone(),
             });
             let (kind, anchor) = match (quote, heading) {
-                (Some(q), h) => ("line", json!({"quote": q, "section": h})),
-                (None, Some(h)) => ("section", json!({"section": h})),
-                (None, None) => ("general", json!({})),
+                (Some(q), h) => (
+                    crate::doc_comment::Kind::Line,
+                    crate::doc_comment::Anchor {
+                        quote: Some(q.clone()),
+                        section: h,
+                        ..Default::default()
+                    },
+                ),
+                (None, Some(h)) => (
+                    crate::doc_comment::Kind::Section,
+                    crate::doc_comment::Anchor {
+                        section: Some(h),
+                        ..Default::default()
+                    },
+                ),
+                (None, None) => (
+                    crate::doc_comment::Kind::General,
+                    crate::doc_comment::Anchor::default(),
+                ),
+            };
+            let add = op::CommentAdd {
+                path: path.clone(),
+                version: version.clone(),
+                kind,
+                anchor,
+                body: text,
             };
             (
                 c.send(
-                    "POST",
-                    "/api/docs/comments",
-                    json!({"path": path, "version": version, "kind": kind, "anchor": anchor,
-                        "body": text}),
+                    op::COMMENT_ADD.method(),
+                    &op::COMMENT_ADD.url(&[]),
+                    serde_json::to_value(add)?,
                 )?,
                 *json,
             )
@@ -1143,32 +1167,38 @@ fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
             json,
         } => (
             c.send(
-                "POST",
-                &format!("/api/docs/comments/{id}/reply"),
-                json!({"body": body_or_file(body, file)?}),
+                op::COMMENT_REPLY.method(),
+                &op::COMMENT_REPLY.url(&[&id.to_string()]),
+                serde_json::to_value(op::CommentNote {
+                    body: Some(body_or_file(body, file)?),
+                    note: None,
+                })?,
             )?,
             *json,
         ),
         DocCommentCmd::Resolve { id, note, json } | DocCommentCmd::Reopen { id, note, json } => {
-            let verb = if matches!(command, DocCommentCmd::Resolve { .. }) {
-                "resolve"
+            let target = if matches!(command, DocCommentCmd::Resolve { .. }) {
+                &op::COMMENT_RESOLVE
             } else {
-                "reopen"
+                &op::COMMENT_REOPEN
             };
             (
                 c.send(
-                    "POST",
-                    &format!("/api/docs/comments/{id}/{verb}"),
-                    json!({"note": note}),
+                    target.method(),
+                    &target.url(&[&id.to_string()]),
+                    serde_json::to_value(op::CommentNote {
+                        body: None,
+                        note: note.clone(),
+                    })?,
                 )?,
                 *json,
             )
         }
         DocCommentCmd::Rm { id, reply, json } => {
             let v: Value = c.send(
-                "POST",
-                &format!("/api/docs/comments/{id}/rm"),
-                json!({"reply": reply}),
+                op::COMMENT_RM.method(),
+                &op::COMMENT_RM.url(&[&id.to_string()]),
+                serde_json::to_value(op::CommentRm { reply: *reply })?,
             )?;
             if *json {
                 return print_json(&v);
@@ -1200,7 +1230,7 @@ fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
             };
             let bot = bot.strip_prefix("bot:").unwrap_or(bot);
             let list: Value = c.get_private(
-                "/api/docs/comments",
+                &op::COMMENTS.url(&[]),
                 &[("path", path.as_str()), ("state", "unresolved")],
             )?;
             let open: Vec<i64> = list["comments"]
@@ -1213,7 +1243,7 @@ fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
                 anyhow::bail!("{path} has no open comments to hand to a bot");
             }
             let link = c
-                .get_private::<Value>("/api/docs/file", &[("path", path.as_str())])
+                .get_private::<Value>(&op::SHOW.url(&[]), &[("path", path.as_str())])
                 .ok()
                 .and_then(|d| d["url"].as_str().map(str::to_string));
             let mut text = crate::doc_comment::ask_note(path, &open, link.as_deref());
@@ -1283,6 +1313,7 @@ fn short(v: &Value) -> &str {
 }
 
 fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
+    use axe_service::ops::doc as op;
     match command {
         DocCmd::Set {
             path,
@@ -1292,27 +1323,38 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
             message,
             json,
         } => {
-            let mut body = json!({"path": path, "message": message.clone().unwrap_or_default()});
+            let mut req = op::Set {
+                path: path.clone(),
+                message: message.clone().unwrap_or_default(),
+                ..Default::default()
+            };
             match src {
-                Some(p) if p.is_dir() => body["files"] = Value::from(read_folder(p)?),
+                Some(p) if p.is_dir() => {
+                    req.files = Some(serde_json::from_value(Value::from(read_folder(p)?))?);
+                }
                 Some(p) if p.as_os_str() != "-" => {
-                    body["content"] = std::fs::read_to_string(p)
-                        .with_context(|| format!("read {} (docs are UTF-8 text)", p.display()))?
-                        .into()
+                    req.content =
+                        Some(std::fs::read_to_string(p).with_context(|| {
+                            format!("read {} (docs are UTF-8 text)", p.display())
+                        })?);
                 }
                 _ => {
                     let mut s = String::new();
                     std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
                         .context("read stdin (docs are UTF-8 text)")?;
-                    body["content"] = s.into();
+                    req.content = Some(s);
                 }
             }
             if *new {
-                body["base"] = "".into();
+                req.base = Some(String::new());
             } else if let Some(b) = base {
-                body["base"] = b.as_str().into();
+                req.base = Some(b.clone());
             }
-            let v: Value = c.send("POST", "/api/docs", body)?;
+            let v: Value = c.send(
+                op::SET.method(),
+                &op::SET.url(&[]),
+                serde_json::to_value(req)?,
+            )?;
             if *json {
                 return print_json(&v);
             }
@@ -1337,7 +1379,7 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
             if let Some(v) = version {
                 q.push(("version", v.as_str()));
             }
-            let v: Value = c.get_private("/api/docs/file", &q)?;
+            let v: Value = c.get_private(&op::SHOW.url(&[]), &q)?;
             if *link {
                 let url = v["url"].as_str().context(
                     "no share link: the server has no [server] domain (control plane off)",
@@ -1381,7 +1423,7 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
             json,
         } => {
             if let Some(s) = scope {
-                let v: Vec<Value> = c.get_private("/api/docs/attachments", &[("scope", s)])?;
+                let v: Vec<Value> = c.get_private(&op::ATTACHMENTS.url(&[]), &[("scope", s)])?;
                 if *json {
                     return print_json(&v);
                 }
@@ -1396,7 +1438,7 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
                 return Ok(());
             }
             let q: Vec<(&str, &str)> = prefix.iter().map(|p| ("prefix", p.as_str())).collect();
-            let v: Vec<Value> = c.get_private("/api/docs", &q)?;
+            let v: Vec<Value> = c.get_private(&op::LIST.url(&[]), &q)?;
             if *json {
                 return print_json(&v);
             }
@@ -1411,7 +1453,7 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
             }
         }
         DocCmd::Log { path, json } => {
-            let v: Vec<Value> = c.get_private("/api/docs/log", &[("path", path.as_str())])?;
+            let v: Vec<Value> = c.get_private(&op::LOG.url(&[]), &[("path", path.as_str())])?;
             if *json {
                 return print_json(&v);
             }
@@ -1433,19 +1475,22 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
             if let Some(t) = to {
                 q.push(("to", t.as_str()));
             }
-            let v: Value = c.get_private("/api/docs/diff", &q)?;
+            let v: Value = c.get_private(&op::DIFF.url(&[]), &q)?;
             print!("{}", v["diff"].as_str().unwrap_or(""));
         }
         DocCmd::Attach { path, scope } | DocCmd::Detach { path, scope } => {
-            let verb = if matches!(command, DocCmd::Attach { .. }) {
-                "attach"
+            let (verb, target) = if matches!(command, DocCmd::Attach { .. }) {
+                ("attach", &op::ATTACH)
             } else {
-                "detach"
+                ("detach", &op::DETACH)
             };
             let v: Value = c.send(
-                "POST",
-                &format!("/api/docs/{verb}"),
-                json!({"path": path, "scope": scope}),
+                target.method(),
+                &target.url(&[]),
+                serde_json::to_value(op::Attach {
+                    path: path.clone(),
+                    scope: scope.clone(),
+                })?,
             )?;
             let what = if v["changed"] == true {
                 format!("{verb}ed")
@@ -1461,9 +1506,12 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
         DocCmd::Comment { command } => run_doc_comment(c, command)?,
         DocCmd::Rm { path, detach, json } => {
             let v: Value = c.send(
-                "POST",
-                "/api/docs/rm",
-                json!({"path": path, "detach": detach}),
+                op::RM.method(),
+                &op::RM.url(&[path]),
+                serde_json::to_value(op::Rm {
+                    path: None,
+                    detach: *detach,
+                })?,
             )?;
             if *json {
                 return print_json(&v);
@@ -1530,11 +1578,15 @@ enum BlobCmd {
 /// when the server has no `[server] domain` (control plane off): no link
 /// is guessed from this client's server address.
 fn blob_link(c: &Client, sha: &str, ttl: &str, name: Option<&str>) -> Result<Value> {
+    use axe_service::ops::blob as op;
     let ttl = crate::bot::parse_duration(ttl)?;
     c.send(
-        "POST",
-        &format!("/api/blobs/{sha}/link"),
-        json!({"ttl": ttl, "name": name}),
+        op::LINK.method(),
+        &op::LINK.url(&[sha]),
+        serde_json::to_value(op::Link {
+            ttl,
+            name: name.map(str::to_string),
+        })?,
     )
 }
 
@@ -1593,7 +1645,7 @@ fn run_blob(c: &Client, command: &BlobCmd) -> Result<()> {
             }
         }
         BlobCmd::List { json } => {
-            let v: Vec<Value> = c.get_private("/api/blobs", &[])?;
+            let v: Vec<Value> = c.get_private(&axe_service::ops::blob::LIST.url(&[]), &[])?;
             if *json {
                 return print_json(&v);
             }
@@ -2523,7 +2575,7 @@ fn wait_drained(c: &Client, name: &str, services: bool, secs: i64) -> Result<boo
                 .filter_map(Value::as_str)
                 .collect();
             for s in names {
-                let v: Value = c.get(&format!("/api/services/{s}"), &[])?;
+                let v: Value = c.get(&axe_service::ops::service::SHOW.url(&[s]), &[])?;
                 let state = v["status"]["state"].as_str().unwrap_or_default();
                 if v["schedule"].is_null()
                     && v["enabled"] == true
@@ -4482,11 +4534,9 @@ fn format_service(s: &crate::service::Service, node: Option<&str>) -> String {
 
 fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
     use crate::service::{NewService, Service};
+    use axe_service::ops::service as op;
     // By name: names are unique on the server.
-    let path = |name: &str| -> Result<String> {
-        db::validate_name("service", name)?;
-        Ok(format!("/api/services/{name}"))
-    };
+    let valid = |name: &str| -> Result<()> { db::validate_name("service", name) };
     match command {
         ServiceCmd::Set {
             name,
@@ -4505,6 +4555,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             unlabel,
             owner,
         } => {
+            valid(&name)?;
             let schedule = cron.map(|cron| crate::service::Schedule {
                 cron,
                 timezone,
@@ -4532,10 +4583,16 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 api_token,
                 tunnel_public: public,
             };
+            let body = op::Set {
+                service: new,
+                owner,
+                label: label.clone(),
+                unlabel: unlabel.clone(),
+            };
             let s: Service = c.send(
-                "PUT",
-                &path(&name)?,
-                json!({"service": new, "owner": owner, "label": label, "unlabel": unlabel}),
+                op::SET.method(),
+                &op::SET.url(&[&name]),
+                serde_json::to_value(body)?,
             )?;
             if label.iter().any(|l| !s.labels.contains(l))
                 || unlabel
@@ -4567,7 +4624,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             if let Some(k) = &kind {
                 q.push(("kind", k));
             }
-            let mut services: Vec<Service> = c.get("/api/services", &q)?;
+            let mut services: Vec<Service> = c.get(&op::LIST.url(&[]), &q)?;
             // Placement is informational: a reader without the bot list
             // still gets its services (`-` nodes), unless it filters by node.
             let nodes = match &node {
@@ -4589,7 +4646,8 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             }
         }
         ServiceCmd::Show { name, json } => {
-            let s: Service = c.get(&path(&name)?, &[])?;
+            valid(&name)?;
+            let s: Service = c.get(&op::SHOW.url(&[&name]), &[])?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&s)?);
                 return Ok(());
@@ -4617,18 +4675,18 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             }
         }
         ServiceCmd::Start { name } => {
-            let s: Service = c.send("POST", &format!("{}/start", path(&name)?), json!({}))?;
+            valid(&name)?;
+            let s: Service = c.send(op::START.method(), &op::START.url(&[&name]), json!({}))?;
             println!("{}", format_service(&s, None));
         }
         ServiceCmd::Stop { name } => {
-            let s: Service = c.send("POST", &format!("{}/stop", path(&name)?), json!({}))?;
+            valid(&name)?;
+            let s: Service = c.send(op::STOP.method(), &op::STOP.url(&[&name]), json!({}))?;
             println!("{}", format_service(&s, None));
         }
         ServiceCmd::Log { name, lines } => {
-            let v: Value = c.get(
-                &format!("{}/logs", path(&name)?),
-                &[("lines", &lines.to_string())],
-            )?;
+            valid(&name)?;
+            let v: Value = c.get(&op::LOG.url(&[&name]), &[("lines", &lines.to_string())])?;
             match v["text"].as_str() {
                 Some(t) => println!("{t}"),
                 None => anyhow::bail!(
@@ -4638,7 +4696,8 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             }
         }
         ServiceCmd::Rm { name } => {
-            let s: Service = c.send("DELETE", &path(&name)?, json!({}))?;
+            valid(&name)?;
+            let s: Service = c.send(op::RM.method(), &op::RM.url(&[&name]), json!({}))?;
             println!("service {} removed", s.name);
         }
     }
@@ -4750,11 +4809,12 @@ fn format_tunnel_request(r: &Value) -> String {
 }
 
 fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
-    let path = |id: &str| -> Result<String> {
+    use axe_service::ops::tunnel as op;
+    let valid = |id: &str| -> Result<()> {
         if !crate::tunnel::valid_id(id) {
             anyhow::bail!("invalid tunnel id {id:?}: lowercase letters and digits");
         }
-        Ok(format!("/api/tunnels/{id}"))
+        Ok(())
     };
     match command {
         TunnelCmd::Add {
@@ -4783,7 +4843,11 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
                 host_header,
                 visibility: public.then(|| crate::tunnel::PUBLIC.to_string()),
             };
-            let t: Value = c.send("POST", "/api/tunnels", serde_json::to_value(new)?)?;
+            let t: Value = c.send(
+                op::ADD.method(),
+                &op::ADD.url(&[]),
+                serde_json::to_value(new)?,
+            )?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&t)?);
             } else {
@@ -4793,7 +4857,7 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
         TunnelCmd::List { all, node, json } => {
             let node = node_filter(&node)?;
             let all = if all { "1" } else { "" };
-            let mut list: Vec<Value> = c.get("/api/tunnels", &[("all", all)])?;
+            let mut list: Vec<Value> = c.get(&op::LIST.url(&[]), &[("all", all)])?;
             if let Some(n) = &node {
                 list.retain(|t| node_id(t["node"].as_str()) == *n);
             }
@@ -4808,7 +4872,8 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
             }
         }
         TunnelCmd::Show { id, json } => {
-            let t: Value = c.get(&path(&id)?, &[])?;
+            valid(&id)?;
+            let t: Value = c.get(&op::SHOW.url(&[&id]), &[])?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&t)?);
                 return Ok(());
@@ -4857,15 +4922,17 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
             }
         }
         TunnelCmd::Extend { id, ttl } => {
+            valid(&id)?;
             let t: Value = c.send(
-                "POST",
-                &format!("{}/extend", path(&id)?),
-                json!({"ttl_seconds": ttl}),
+                op::EXTEND.method(),
+                &op::EXTEND.url(&[&id]),
+                serde_json::to_value(op::Extend { ttl_seconds: ttl })?,
             )?;
             println!("{}", format_tunnel(&t));
         }
         TunnelCmd::Rm { id } => {
-            let t: Value = c.send("DELETE", &path(&id)?, json!({}))?;
+            valid(&id)?;
+            let t: Value = c.send(op::RM.method(), &op::RM.url(&[&id]), json!({}))?;
             println!(
                 "tunnel {} {}",
                 t["id"].as_str().unwrap_or(&id),

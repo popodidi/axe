@@ -35,6 +35,12 @@ pub enum Work {
     Routine(String),
     /// A new routine: its body's `template.owner`.
     NewRoutine,
+    /// A service by name, or under a bot's legacy route.
+    Service { bot: Option<String>, name: String },
+    /// A tunnel by id.
+    Tunnel(String),
+    /// A new tunnel: its body's `owner`.
+    NewTunnel,
 }
 
 /// Who calls, as the adapter resolved its credential.
@@ -55,6 +61,12 @@ pub struct Caller {
     pub actor_of: fn(Option<String>) -> String,
     /// A node's own credential: it runs work and never approves it.
     pub node: bool,
+    /// Whether the caller acts as the owner (an owner API key, a portal
+    /// session, or an open server): may remove any doc comment or reply.
+    pub owner: bool,
+    /// A browser portal session (cookie, no bearer token): doc comments
+    /// record `owner` as their author.
+    pub portal_session: bool,
 }
 
 impl Caller {
@@ -73,6 +85,8 @@ impl Caller {
                     .unwrap_or_else(|| "human".into())
             },
             node: false,
+            owner: true,
+            portal_session: false,
         }
     }
 

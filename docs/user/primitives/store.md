@@ -38,6 +38,14 @@ The store is what the server keeps besides work items. It has two parts:
 | `axe blob link SHA256 --ttl 7d` | A new link for a stored file |
 | `![alt](blob:SHA256)` in a doc | Embed a stored file in the doc page by sha: no expiring link |
 
+Over HTTP each doc command and blob metadata command is one operation
+(`doc.<verb>`, `blob.<verb>`, listed in the [API
+reference](../reference/api.md#service-operations)): `axe doc rm` is `DELETE
+/api/docs/{path}` (the older `POST /api/docs/rm` still works), and
+`axe doc comment rm` is `DELETE /api/docs/comments/{id}` (alongside
+`POST /api/docs/comments/{id}/rm`). Binary blob upload (`POST /api/blobs`)
+and download (`GET /api/blobs/{sha}`) stay streamed over HTTP.
+
 ## Example
 
 ```sh

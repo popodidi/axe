@@ -493,6 +493,37 @@ CLI and the registry against each other.
 | `rc.show` | Read | `GET /api/rc/clients/{client}` | | `axe rc show` | `rc.read` | |
 | `rc.set` | Write | `PATCH /api/rc/clients/{client}/state` | | `axe rc set` | `rc.drive` | Collaboration |
 | `rc.do` | Write | `POST /api/rc/clients/{client}/actions/{action}` | | `axe rc do` | `rc.drive` | Collaboration |
+| `doc.list` | Read | `GET /api/docs` | | `axe doc list` | `doc.rw` | |
+| `doc.show` | Read | `GET /api/docs/file` | | `axe doc show` | `doc.rw` | |
+| `doc.log` | Read | `GET /api/docs/log` | | `axe doc log` | `doc.rw` | |
+| `doc.diff` | Read | `GET /api/docs/diff` | | `axe doc diff` | `doc.rw` | |
+| `doc.attachments` | Read | `GET /api/docs/attachments` | | | `doc.rw` | |
+| `doc.set` | Write | `POST /api/docs` | | `axe doc set` | `doc.rw` | Collaboration |
+| `doc.attach` | Write | `POST /api/docs/attach` | | `axe doc attach` | `doc.rw` | Collaboration |
+| `doc.detach` | Write | `POST /api/docs/detach` | | `axe doc detach` | `doc.rw` | Collaboration |
+| `doc.rm` | Destructive | `DELETE /api/docs/{path}` | `POST /api/docs/rm` | `axe doc rm` | `doc.rw` | Collaboration |
+| `doc.comments` | Read | `GET /api/docs/comments` | | | `doc.rw` | |
+| `doc.comment_show` | Read | `GET /api/docs/comments/{id}` | | | `doc.rw` | |
+| `doc.comment_add` | Write | `POST /api/docs/comments` | | | `doc.rw` | Collaboration |
+| `doc.comment_reply` | Write | `POST /api/docs/comments/{id}/reply` | | | `doc.rw` | Collaboration |
+| `doc.comment_resolve` | Write | `POST /api/docs/comments/{id}/resolve` | | | `doc.rw` | Collaboration |
+| `doc.comment_reopen` | Write | `POST /api/docs/comments/{id}/reopen` | | | `doc.rw` | Collaboration |
+| `doc.comment_rm` | Destructive | `DELETE /api/docs/comments/{id}` | `POST /api/docs/comments/{id}/rm` | | `doc.rw` | Collaboration |
+| `blob.list` | Read | `GET /api/blobs` | | `axe blob list` | `blob.rw` | |
+| `blob.resolve` | Read | `GET /api/blobs/resolve` | | | `blob.rw` | |
+| `blob.link` | Write | `POST /api/blobs/{sha}/link` | | `axe blob link` | `blob.rw` | Collaboration |
+| `service.list` | Read | `GET /api/services` | `GET /api/bots/{bot}/services` | `axe service list` | `service.manage` | |
+| `service.show` | Read | `GET /api/services/{name}` | `GET /api/bots/{bot}/services/{name}` | `axe service show` | `service.manage` | |
+| `service.set` | Write | `PUT /api/services/{name}` | `PUT /api/bots/{bot}/services/{name}` | `axe service set` | `service.manage` | Work |
+| `service.start` | Write | `POST /api/services/{name}/start` | `POST /api/bots/{bot}/services/{name}/start` | `axe service start` | `service.manage` | Work |
+| `service.stop` | Write | `POST /api/services/{name}/stop` | `POST /api/bots/{bot}/services/{name}/stop` | `axe service stop` | `service.manage` | Work |
+| `service.rm` | Destructive | `DELETE /api/services/{name}` | `DELETE /api/bots/{bot}/services/{name}` | `axe service rm` | `service.manage` | Work |
+| `service.log` | Read | `GET /api/services/{name}/logs` | `GET /api/bots/{bot}/services/{name}/logs` | `axe service log` | `service.manage` | |
+| `tunnel.list` | Read | `GET /api/tunnels` | | `axe tunnel list` | `tunnel.rw` | |
+| `tunnel.show` | Read | `GET /api/tunnels/{id}` | | `axe tunnel show` | `tunnel.rw` | |
+| `tunnel.add` | Write | `POST /api/tunnels` | | `axe tunnel add` | `tunnel.rw` | Work |
+| `tunnel.extend` | Write | `POST /api/tunnels/{id}/extend` | | `axe tunnel extend` | `tunnel.rw` | Work |
+| `tunnel.rm` | Destructive | `DELETE /api/tunnels/{id}` | | `axe tunnel rm` | `tunnel.rw` | Work |
 
 `rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
 `?before=<event id>` (100 per page, newest first); `rule.explain` takes
@@ -513,8 +544,22 @@ routine (it creates no more tasks, its history stays) and returns it;
 wrote in (no message, no bot context), which `chat.prune` deleted;
 `routine.tasks` and `routine.log` page with `?before=`. A node credential
 may not call `task.approve` (403); the owned-work gate covers every task,
-goal and routine write. The `rc` operations relay to a client:
-[Remote control](#remote-control).
+goal, routine, service and tunnel write. The `rc` operations relay to a
+client: [Remote control](#remote-control).
+
+The doc, blob, service and tunnel bodies are the typed requests in
+`axe_service::ops::{doc,blob,service,tunnel}`
+(`crates/axe-service/src/{doc,blob,service,tunnel}_ops.rs`). `doc.rm` is
+`DELETE /api/docs/{path}` (with percent-encoded `/` in nested paths, and
+`?detach=1` or `{"detach": true}`); the legacy `POST /api/docs/rm` takes
+`{"path", "detach"}`. `doc.comment_rm` is `DELETE /api/docs/comments/{id}`
+(`?reply=` or `{"reply"}`) alongside legacy `POST /api/docs/comments/{id}/rm`;
+only the comment's author or the owner may remove it. Binary blob upload
+(`POST /api/blobs`) and download (`GET /api/blobs/{sha}`) stay streamed over
+HTTP, while `blob.list`, `blob.resolve` and `blob.link` (201) run through the
+service layer. Every `service.*` op also keeps its legacy
+`/api/bots/{bot}/services...` alias; `tunnel.*` ops answer 404 when tunnels
+are off on the server.
 
 ## Remote control
 

@@ -38,6 +38,39 @@ pub trait Host {
     /// Relays job `job` to connected node `node` and returns its answer
     /// (503 not connected, 409 the node refused, 501 too old to know it).
     fn node_relay(&self, node: &str, job: Value) -> Result<Value, ServiceError>;
+    /// The versioned doc store.
+    fn docs(&self) -> &axe_core::doc::Store;
+    /// A doc's portal share link (`<web>/d/<path>`), when the server has a
+    /// public URL.
+    fn doc_url(&self, path: &str) -> Option<String>;
+    /// The content-addressed blob store.
+    fn blobs(&self) -> &axe_core::blob::Store;
+    /// Every stored blob with the doc/task refs pointing at it (`GET /api/blobs?refs=1`).
+    fn blob_refs_list(&self) -> Result<Value, ServiceError>;
+    /// Resolves a signed or mapped blob URL to its stored blob metadata and name.
+    fn blob_resolve(&self, url: &str) -> Result<Value, ServiceError>;
+    /// Full URL for a signed blob link path (`None` when the server has no public domain).
+    fn blob_link_url(&self, path: &str) -> Option<String>;
+    /// Tunnel settings for services (`None` when tunnels are off).
+    fn service_tunnels(&self) -> Option<axe_core::service::Tunnels>;
+    /// Relays a `service_log` request to the service's node.
+    fn service_log(
+        &self,
+        dispatcher: Option<String>,
+        home: &str,
+        service: &str,
+        lines: u64,
+    ) -> Value;
+    /// Whether tunnels are enabled on this server (wildcard domain + config).
+    fn tunnels_enabled(&self) -> bool;
+    /// A tunnel's full URL (`https://t-<id>.<domain>/`), when tunnels are on.
+    fn tunnel_url(&self, id: &str) -> Option<String>;
+    /// Flushes queued tunnel access log lines before reading them.
+    fn tunnel_settle(&self);
+    /// `(default_ttl_seconds, Caps)` for new tunnels.
+    fn tunnel_config(&self) -> (i64, axe_core::tunnel::Caps);
+    /// The connected node id for `work` (`node:<id>`), if any.
+    fn node_for_work(&self, work: &str) -> Option<String>;
     /// A committed change: wakes the clients watching for one.
     fn changed(&self);
     /// Chat `chat` changed (or is gone): its readers' chat sockets hear it.
@@ -417,5 +450,53 @@ fn item_denial(
                 )?
             }
         }
+        Work::Service { bot, name } => match axe_core::service::get(conn, name) {
+            Ok(s) => {
+                let owner = s.owner().unwrap_or_else(|| "human".into());
+                (!may(&owner)?).then(|| {
+                    refuse(
+                        owner,
+                        format!("service {name}"),
+                        format!("{action} service {name}"),
+                    )
+                })
+            }
+            Err(_) => {
+                let owner = match bot {
+                    Some(b) => Some(format!("bot:{b}")),
+                    None => field(body, "owner"),
+                }
+                .or_else(|| me.clone());
+                give(owner, &format!("create service {name}"))?
+            }
+        },
+        Work::NewTunnel => match field(body, "owner") {
+            Some(o) => give(tunnel_owner(conn, &o)?, "open a tunnel")?,
+            None => None,
+        },
+        Work::Tunnel(id) => {
+            let Ok(t) = axe_core::tunnel::get(conn, id) else {
+                return Ok(None);
+            };
+            let Some(owner) = tunnel_owner(conn, &t.owner)? else {
+                return Ok(None);
+            };
+            (!may(&owner)?).then(|| {
+                refuse(
+                    owner,
+                    format!("tunnel {id}"),
+                    format!("{action} tunnel {id}"),
+                )
+            })
+        }
     })
+}
+
+/// A tunnel owner as a work owner: `task:<N>` is that task's owner.
+fn tunnel_owner(conn: &Connection, owner: &str) -> anyhow::Result<Option<String>> {
+    match owner.strip_prefix("task:").map(str::parse::<i64>) {
+        Some(Ok(id)) => axe_core::db::task_owner(conn, id),
+        Some(Err(_)) => Ok(None),
+        None => Ok(Some(owner.to_string())),
+    }
 }

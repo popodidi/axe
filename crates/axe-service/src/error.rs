@@ -94,11 +94,15 @@ impl From<anyhow::Error> for ServiceError {
             503
         } else if e.downcast_ref::<axe_core::db::Forbidden>().is_some() {
             403
-        } else if e
-            .downcast_ref::<axe_core::remote::OperationExpired>()
-            .is_some()
+        } else if e.downcast_ref::<axe_core::doc::Conflict>().is_some()
+            || e.downcast_ref::<axe_core::doc::StillAttached>().is_some()
+            || e.downcast_ref::<axe_core::bot::NotesConflict>().is_some()
+            || e.downcast_ref::<axe_core::remote::OperationExpired>()
+                .is_some()
         {
             409
+        } else if e.downcast_ref::<axe_core::doc::Invalid>().is_some() {
+            400
         } else if axe_core::db::is_sql_error(&e) {
             500
         } else if e.to_string().ends_with("not found") {

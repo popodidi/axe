@@ -383,6 +383,12 @@ pub fn check_sha(sha: &str) -> Result<()> {
     }
 }
 
+/// An expiry epoch as RFC 3339, for a signed blob link reply.
+pub fn link_expires_at(epoch: i64) -> Result<String> {
+    Ok(time::OffsetDateTime::from_unix_timestamp(epoch)?
+        .format(&time::format_description::well_known::Rfc3339)?)
+}
+
 /// How many blobs, and their bytes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Tally {

@@ -346,6 +346,8 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "docs", "file" | "log" | "diff" | "attachments" | "attach" | "detach" | "rm"] => {
             "/api/docs/action"
         }
+        ["api", "docs", "comments", ..] => "/api/docs/comments",
+        ["api", "docs", _] => "/api/docs/:path",
         ["b", ..] => "/b",
         // The rest of the API, one label per collection.
         ["api", "asks", ..] => "/api/asks",

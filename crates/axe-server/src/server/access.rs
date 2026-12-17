@@ -686,9 +686,8 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         // decides (harvis/docs/decisions/axe-channel-approvals.md).
         ["api", "bots"] if !read => "iam.admin",
         ["api", "claim"] | ["api", "runs", ..] | ["api", "sessions", ..] => "task.rw",
-        ["api", "docs" | "store", ..] => "doc.rw",
+        ["api", "store", ..] => "doc.rw",
         ["api", "blobs", ..] => "blob.rw",
-        ["api", "bots", _, "services", ..] | ["api", "services", ..] => "service.manage",
         ["api", "bots", _, "access"] if read => "bot.read",
         ["api", "bots", _, "access"] => "iam.admin",
         ["api", "bots", _, "wakes"] if !read => "bot.reach",
@@ -707,7 +706,7 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "routing"] => "rule.rw",
         ["api", "forms", ..] => "form.rw",
         ["api", "asks", ..] => "ask.rw",
-        ["api", "tunnels", ..] | ["api", "node", "tunnels"] => "tunnel.rw",
+        ["api", "node", "tunnels"] => "tunnel.rw",
         ["api", "labels", _, "rename"] => "label.rename",
         ["api", "setup", ..] => "setup.rw",
         // Membership is checked per chat (`messaging`).
@@ -746,16 +745,9 @@ pub use axe_service::Class;
 
 /// The owned item a work route changes ([`work_of`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Work<'a> {
+pub enum Work {
     /// The legacy `POST /api/claim`: whichever task is next.
     AnyTask,
-    /// A service by name, or under a bot's route.
-    Service {
-        bot: Option<&'a str>,
-        name: &'a str,
-    },
-    Tunnel(&'a str),
-    NewTunnel,
     /// A bot's own configuration, notes, board, schedules, subscriptions
     /// and wakes: [`route_perm`]'s `bot:<name>` resource is its owner check
     /// (`bot.self`, which on another bot needs `bot.control`).
@@ -767,19 +759,12 @@ pub enum Work<'a> {
 
 /// The owned item a write changes; `None` for reads and for routes that
 /// change no owned work.
-pub fn work_of<'a>(method: &str, path: &[&'a str]) -> Option<Work<'a>> {
+pub fn work_of(method: &str, path: &[&str]) -> Option<Work> {
     if method == "GET" {
         return None;
     }
     Some(match *path {
         ["api", "claim"] => Work::AnyTask,
-        ["api", "services", name, ..] => Work::Service { bot: None, name },
-        ["api", "bots", bot, "services", name, ..] => Work::Service {
-            bot: Some(bot),
-            name,
-        },
-        ["api", "tunnels"] => Work::NewTunnel,
-        ["api", "tunnels", id, ..] => Work::Tunnel(id),
         ["api", "subscriptions" | "notifications" | "notification-sinks", ..] => Work::Principal,
         ["api", "bots", _, "access" | "channels" | "wakes", ..] => return None,
         ["api", "bots", _, ..] | ["api", "bot-wakes", ..] | ["api", "bot-runs", ..] => Work::Bot,
@@ -799,7 +784,7 @@ pub fn route_class(method: &str, path: &[&str]) -> Option<Class> {
     }
     Some(match path {
         // Shared content and talking to other bots.
-        ["api", "docs" | "store" | "blobs" | "chats" | "asks", ..]
+        ["api", "store" | "blobs" | "chats" | "asks", ..]
         | ["api", "refs"]
         | ["api", "bots", _, "wakes"] => Class::Collaboration,
         // The human's: credentials, nodes, routing, a bot's channels and
@@ -828,29 +813,6 @@ fn work_self(conn: &rusqlite::Connection, ctx: &iam::Ctx) -> Result<Option<Strin
     axe_core::db::task_owner(conn, task)
 }
 
-/// The owner a bot or task run credential's new work gets when the request
-/// names none ([`work_self`]); `None` for any other caller.
-pub(super) fn own_work_owner(st: &State, req: &Request) -> Option<String> {
-    let Cred::Token { t, .. } = &req.auth(st).cred else {
-        return None;
-    };
-    if iam::kind_of(&t.principal) != "bot" {
-        return None;
-    }
-    super::reading(|| work_self(&st.conn(), &t.ctx()))
-        .ok()
-        .flatten()
-}
-
-/// A tunnel owner as a work owner: `task:<N>` is that task's owner.
-fn tunnel_owner(conn: &rusqlite::Connection, owner: &str) -> Result<Option<String>> {
-    match owner.strip_prefix("task:").map(str::parse::<i64>) {
-        Some(Ok(id)) => axe_core::db::task_owner(conn, id),
-        Some(Err(_)) => Ok(None),
-        None => Ok(Some(owner.to_string())),
-    }
-}
-
 /// A refused change to owned work: whose it is and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct NotYours {
@@ -876,8 +838,6 @@ fn ask_hint(owner: &str) -> String {
 pub(super) fn work_denial(
     conn: &rusqlite::Connection,
     ctx: &iam::Ctx,
-    method: &str,
-    path: &[&str],
     work: &Work,
     body: &serde_json::Value,
 ) -> Result<Option<NotYours>> {
@@ -906,29 +866,6 @@ pub(super) fn work_denial(
             .filter(|o| !o.is_empty())
             .map(String::from)
     };
-    // Work made for (or moved to) another principal: the new owner's call.
-    let give = |owner: Option<String>, what: &str| -> Result<Option<NotYours>> {
-        // Not a bot (`human`, `none`, a bare name): no one's work, so the
-        // write's own owner check refuses it with what to pass instead.
-        let Some(o) = owner.filter(|o| o.starts_with("bot:")) else {
-            return Ok(None);
-        };
-        Ok((!may(&o)?).then(|| {
-            let why = format!(
-                "{who} may not {what} for {o}: a bot makes only its own work; {}",
-                ask_hint(&o)
-            );
-            NotYours {
-                owner: o.clone(),
-                target: o,
-                why,
-            }
-        }))
-    };
-    let action = path.get(3).copied().unwrap_or(match method {
-        "DELETE" => "remove",
-        _ => "change",
-    });
     Ok(match *work {
         Work::Bot => None,
         Work::Principal => {
@@ -950,46 +887,6 @@ pub(super) fn work_denial(
             "the next task".into(),
             "claim a task (the node claims tasks)".into(),
         )),
-        Work::Service { bot, name } => match axe_core::service::get(conn, name) {
-            Ok(s) => {
-                let owner = s.owner().unwrap_or_else(|| "human".into());
-                (!may(&owner)?).then(|| {
-                    refuse(
-                        owner,
-                        format!("service {name}"),
-                        format!("{action} service {name}"),
-                    )
-                })
-            }
-            Err(_) => {
-                // As `service::declare` gets it from the route (server.rs).
-                let owner = match bot {
-                    Some(b) => Some(format!("bot:{b}")),
-                    None => field(body, "owner"),
-                }
-                .or_else(|| me.clone());
-                give(owner, &format!("create service {name}"))?
-            }
-        },
-        Work::NewTunnel => match field(body, "owner") {
-            Some(o) => give(tunnel_owner(conn, &o)?, "open a tunnel")?,
-            None => None,
-        },
-        Work::Tunnel(id) => {
-            let Ok(t) = axe_core::tunnel::get(conn, id) else {
-                return Ok(None);
-            };
-            let Some(owner) = tunnel_owner(conn, &t.owner)? else {
-                return Ok(None);
-            };
-            (!may(&owner)?).then(|| {
-                refuse(
-                    owner,
-                    format!("tunnel {id}"),
-                    format!("{action} tunnel {id}"),
-                )
-            })
-        }
     })
 }
 
@@ -1021,7 +918,7 @@ pub(super) fn work_gate(st: &State, req: &Request) -> Option<Response> {
     };
     let ctx = t.ctx();
     let enforce = st.cfg.server.owned_work == crate::config::OwnedWork::Enforce;
-    let found = super::reading(|| work_denial(&st.conn(), &ctx, &req.method, &path, &work, &body));
+    let found = super::reading(|| work_denial(&st.conn(), &ctx, &work, &body));
     let no = match found {
         Ok(None) => return None,
         Ok(Some(no)) => no,
@@ -1649,12 +1546,16 @@ pub(super) fn caller_of(st: &State, req: &Request) -> axe_service::Caller {
             _ => (None, None),
         },
     };
+    let portal_session = matches!(auth.cred, Cred::None) && super::session(st, req).is_some();
+    let owner = super::bearer_owner(st, req).is_some() || portal_session;
     axe_service::Caller {
         checked,
         bot,
         by: auth.by(),
         actor_of: actor_name,
         node: node_caller(req, st),
+        owner,
+        portal_session,
     }
 }
 
@@ -1907,7 +1808,7 @@ mod tests {
                 rest = &body[end..];
             }
         }
-        assert!(arms.len() > 150, "found only {} route arms", arms.len());
+        assert!(arms.len() > 100, "found only {} route arms", arms.len());
         arms
     }
 
@@ -1990,7 +1891,7 @@ mod tests {
             writes.push((m.to_string(), p.iter().map(|s| s.to_string()).collect()));
         }
         assert!(
-            writes.len() > 100,
+            writes.len() > 50,
             "found only {} write routes",
             writes.len()
         );
@@ -2016,15 +1917,9 @@ mod tests {
             missing.join("\n")
         );
         // Reads have none; the owned items resolve as the gate needs.
-        assert_eq!(route_class("GET", &["api", "services", "s"]), None);
+        assert_eq!(route_class("GET", &["api", "bots", "x"]), None);
         assert_eq!(work_of("POST", &["api", "claim"]), Some(Work::AnyTask));
-        assert_eq!(
-            work_of("PUT", &["api", "bots", "x", "services", "s"]),
-            Some(Work::Service {
-                bot: Some("x"),
-                name: "s"
-            })
-        );
+        assert_eq!(work_of("PATCH", &["api", "bots", "x"]), Some(Work::Bot));
         assert_eq!(
             route_class("POST", &["api", "bots", "x", "wakes"]),
             Some(Class::Collaboration)
@@ -2108,7 +2003,7 @@ mod tests {
         }
         assert!(reached > 0, "no /api/stats route found");
         for (m, p) in [
-            ("GET", &["api", "docs", "x"][..]),
+            ("GET", &["api", "blobs", "x"][..]),
             ("GET", &["api", "tokens"][..]),
             ("GET", &["api", "backup"][..]),
         ] {

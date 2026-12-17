@@ -13,12 +13,15 @@
 //! requests from the same [`Op`]s.
 //!
 //! Nouns move here one at a time (`rule`, `repo`, `stt`, `task`, `goal`,
-//! `routine` so far, `chat`'s empty-thread upkeep, and the `rc` relay); the server's own route table
+//! `routine`, `doc`, `blob`, `service`, `tunnel`, `chat`'s empty-thread
+//! upkeep, and the `rc` relay so far); the server's own route table
 //! (`crates/axe-server/src/server.rs`, `access.rs`) still serves the rest.
 //! `crates/axe/tests/service_ops.rs` keeps the registry, the server, the CLI
 //! and `docs/user/reference/api.md` in step.
+mod blob_ops;
 mod caller;
 mod chat_ops;
+mod doc_ops;
 mod error;
 mod goal_ops;
 mod host;
@@ -27,8 +30,10 @@ mod rc_ops;
 mod repo_ops;
 mod routine_ops;
 mod rule_ops;
+mod service_ops;
 mod stt_ops;
 mod task_ops;
+mod tunnel_ops;
 
 pub use caller::{Caller, Class, Work};
 pub use error::ServiceError;
@@ -96,6 +101,37 @@ pub static OPS: &[&Op] = &[
     &rc_ops::SHOW,
     &rc_ops::SET,
     &rc_ops::DO,
+    &doc_ops::LIST,
+    &doc_ops::SHOW,
+    &doc_ops::LOG,
+    &doc_ops::DIFF,
+    &doc_ops::ATTACHMENTS,
+    &doc_ops::SET,
+    &doc_ops::ATTACH,
+    &doc_ops::DETACH,
+    &doc_ops::RM,
+    &doc_ops::COMMENTS,
+    &doc_ops::COMMENT_SHOW,
+    &doc_ops::COMMENT_ADD,
+    &doc_ops::COMMENT_REPLY,
+    &doc_ops::COMMENT_RESOLVE,
+    &doc_ops::COMMENT_REOPEN,
+    &doc_ops::COMMENT_RM,
+    &blob_ops::LIST,
+    &blob_ops::RESOLVE,
+    &blob_ops::LINK,
+    &service_ops::LIST,
+    &service_ops::SHOW,
+    &service_ops::SET,
+    &service_ops::START,
+    &service_ops::STOP,
+    &service_ops::RM,
+    &service_ops::LOG,
+    &tunnel_ops::LIST,
+    &tunnel_ops::SHOW,
+    &tunnel_ops::ADD,
+    &tunnel_ops::EXTEND,
+    &tunnel_ops::RM,
 ];
 
 /// The operations by noun, for the CLI: `ops::rule::ADD.url(&[])`, with
@@ -133,6 +169,22 @@ pub mod ops {
         pub use crate::routine_ops::{
             Save, Trigger, ADD, LIST, LOG, PAUSE, RESUME, RM, SET, SHOW, TASKS, TRIGGER,
         };
+    }
+    pub mod doc {
+        pub use crate::doc_ops::{
+            Attach, CommentAdd, CommentNote, CommentRm, Rm, Set, ATTACH, ATTACHMENTS, COMMENTS,
+            COMMENT_ADD, COMMENT_REOPEN, COMMENT_REPLY, COMMENT_RESOLVE, COMMENT_RM, COMMENT_SHOW,
+            DETACH, DIFF, LIST, LOG, RM, SET, SHOW,
+        };
+    }
+    pub mod blob {
+        pub use crate::blob_ops::{Link, LINK, LIST, RESOLVE};
+    }
+    pub mod service {
+        pub use crate::service_ops::{Set, LIST, LOG, RM, SET, SHOW, START, STOP};
+    }
+    pub mod tunnel {
+        pub use crate::tunnel_ops::{Extend, ADD, EXTEND, LIST, RM, SHOW};
     }
 }
 

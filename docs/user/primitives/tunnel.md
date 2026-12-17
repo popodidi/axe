@@ -90,6 +90,10 @@ range, the charts say from when the counts are complete. All of it is
 hidden on a server with tunnels off (`GET /api/node/tunnels` answers 404,
 like every tunnel route).
 
+Over HTTP each `axe tunnel` command is one operation (`tunnel.<verb>`, listed
+in the [API reference](../reference/api.md#service-operations)) under
+`/api/tunnels`; the tunnel proxy itself stays HTTP-adapted.
+
 ## Example
 
 ```sh

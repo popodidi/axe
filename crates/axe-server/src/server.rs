@@ -23,7 +23,6 @@ use crate::channel;
 use crate::config::Config;
 use crate::db::{self, Actor, Changes, Claim, RunFilter};
 use crate::doc;
-use crate::doc_comment;
 use crate::form;
 use crate::goal;
 use crate::hosts::{HostKind, Hosts, Links};
@@ -867,11 +866,13 @@ fn runtime_config_view(
 /// The service layer's view of this server ([`axe_service::Host`]).
 impl axe_service::Host for State {
     fn conn(&self, read: bool) -> MutexGuard<'_, Connection> {
-        if read {
-            reading(|| State::conn(self))
+        let (kind, (conn, waited)) = if read {
+            ("read", self.db.read())
         } else {
-            State::conn(self)
-        }
+            ("write", self.db.write())
+        };
+        self.metrics.db_lock_on(kind, waited);
+        conn
     }
 
     fn owned_work_enforced(&self) -> bool {
@@ -916,6 +917,109 @@ impl axe_service::Host for State {
         job: serde_json::Value,
     ) -> Result<serde_json::Value, axe_service::ServiceError> {
         nodes_api::stt_relay(self, node, job).map_err(service_error)
+    }
+
+    fn docs(&self) -> &doc::Store {
+        &self.docs
+    }
+
+    fn doc_url(&self, path: &str) -> Option<String> {
+        self.links().doc(path)
+    }
+
+    fn blobs(&self) -> &blob::Store {
+        &self.blobs
+    }
+
+    fn blob_refs_list(&self) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let run = || -> Result<serde_json::Value> {
+            let refs = self.refs.index(Some(&self.docs), || self.conn())?;
+            let mut out = Vec::new();
+            for meta in self.blobs.list()? {
+                let mut v = serde_json::to_value(&meta)?;
+                let r = refs.get(&meta.sha256).cloned().unwrap_or_default();
+                v["names"] = json!(r.names);
+                v["tasks"] = json!(r.tasks);
+                out.push(v);
+            }
+            Ok(serde_json::Value::Array(out))
+        };
+        run().map_err(service_error)
+    }
+
+    fn blob_resolve(&self, url: &str) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let run = || -> Result<serde_json::Value> {
+            let (sha, name) = match crate::blob_refs::signed_links(url).into_iter().next() {
+                Some(hit) => hit,
+                None => {
+                    let maps = self.refs.link_maps(Some(&self.docs))?;
+                    let m = maps
+                        .get(&crate::blob_refs::url_key(url))
+                        .ok_or_else(|| HttpError(404, "no stored blob for this url".into()))?;
+                    let name = m
+                        .name
+                        .clone()
+                        .or_else(|| crate::blob_refs::last_segment(url));
+                    (m.sha256.clone(), name)
+                }
+            };
+            let meta = self
+                .blobs
+                .stat(&sha)?
+                .ok_or_else(|| HttpError(404, format!("blob {sha} not found")))?;
+            let mut v = serde_json::to_value(&meta)?;
+            v["name"] = json!(name);
+            Ok(v)
+        };
+        run().map_err(service_error)
+    }
+
+    fn blob_link_url(&self, path: &str) -> Option<String> {
+        self.links().blob(path)
+    }
+
+    fn service_tunnels(&self) -> Option<crate::service::Tunnels> {
+        service_tunnels(self)
+    }
+
+    fn service_log(
+        &self,
+        dispatcher: Option<String>,
+        home: &str,
+        service: &str,
+        lines: u64,
+    ) -> serde_json::Value {
+        let query = json!({"kind":"service_log","home":home,"service":service,"lines":lines});
+        relay(self, dispatcher, query)
+    }
+
+    fn tunnels_enabled(&self) -> bool {
+        self.hosts.is_some() && self.tunnels_on
+    }
+
+    fn tunnel_url(&self, id: &str) -> Option<String> {
+        self.hosts
+            .as_ref()
+            .filter(|_| self.tunnels_on)
+            .map(|h| format!("{}/", h.tunnel_url(id)))
+    }
+
+    fn tunnel_settle(&self) {
+        tunnel_proxy::settle(self);
+    }
+
+    fn tunnel_config(&self) -> (i64, tunnel::Caps) {
+        (
+            i64::try_from(self.cfg.tunnels.default_ttl_seconds).unwrap_or(i64::MAX),
+            tunnel::Caps {
+                per_owner: self.cfg.tunnels.max_per_owner,
+                open: self.cfg.tunnels.max_open,
+            },
+        )
+    }
+
+    fn node_for_work(&self, work: &str) -> Option<String> {
+        node_link::for_work(self, work)
     }
 
     fn changed(&self) {
@@ -1556,13 +1660,15 @@ fn private_read(path: &[String]) -> bool {
 /// recent log (the Services page).
 fn store_read(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
-    match (req.method.as_str(), p.as_slice()) {
-        ("GET", ["api", "blobs" | "docs" | "store", ..]) => true,
-        ("GET", ["api", "bots", _, "services", _, "logs"]) => true,
-        ("GET", ["api", "services", _, "logs"]) => true,
-        ("POST", ["api", "blobs", sha, "link"]) => blob::check_sha(sha).is_ok(),
-        _ => false,
+    if let Some((op, _)) = axe_service::route(&req.method, &p) {
+        return match op.id {
+            "blob.list" | "blob.resolve" | "service.log" => true,
+            "blob.link" => p.get(2).is_some_and(|sha| blob::check_sha(sha).is_ok()),
+            id if id.starts_with("doc.") => op.kind == axe_service::OpKind::Read,
+            _ => false,
+        };
     }
+    req.method == "GET" && matches!(p.as_slice(), ["api", "blobs" | "store", ..])
 }
 
 /// The control-plane owner writes a portal session may make, only from this
@@ -1639,6 +1745,7 @@ fn portal_write(req: &Request) -> bool {
                     | ["api", "setup", "dismissals", _]
                     | ["api", "tokens", _]
                     | ["api", "nodes", _]
+                    | ["api", "docs", "comments", _]
             )
     )
 }
@@ -2573,8 +2680,7 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         observe(r.status);
         return Ok(write_response(w, &r, None)?);
     }
-    if req.path.first().is_some_and(|p| p == "api") && req.path.get(1).is_some_and(|p| p == "blobs")
-    {
+    if is_blob_body(req) {
         return blob_api(st, w, req, &observe);
     }
     if read && req.path.len() >= 6 && private_read(&req.path) && req.path[4] == "file" {
@@ -2869,13 +2975,27 @@ fn blob_stored(stored: Result<(blob::Meta, bool)>) -> Response {
         .unwrap_or_else(|e| blob_error(&e))
 }
 
-/// `/api/blobs` routes (the caller checked the token): upload, list, download
-/// and link signing.
+/// Binary blob body routes (`POST /api/blobs`, `GET|HEAD /api/blobs/{sha}`):
+/// streamed HTTP-adapted; metadata blob ops (`list`, `resolve`, `link`) go
+/// through `axe-service`.
+fn is_blob_body(req: &Request) -> bool {
+    let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    matches!(
+        (req.method.as_str(), p.as_slice()),
+        ("POST", ["api", "blobs"])
+    ) || matches!(
+        (req.method.as_str(), p.as_slice()),
+        ("GET" | "HEAD", ["api", "blobs", sha]) if *sha != "resolve"
+    )
+}
+
+/// Binary `/api/blobs` body routes (the caller checked the token): upload
+/// and download.
 fn blob_api(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
     // `None`: the response was streamed already.
     let result = (|| -> Result<Option<Response>> {
-        if let Some(sha) = path.get(2).filter(|p| **p != "resolve") {
+        if let Some(sha) = path.get(2) {
             blob::check_sha(sha).map_err(|e| HttpError(400, e.to_string()))?;
         }
         match (req.method.as_str(), path.as_slice()) {
@@ -2898,46 +3018,7 @@ fn blob_api(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -
                 w.upload(st.blobs.upload(len, ct)?);
                 Ok(None)
             }
-            ("GET", ["api", "blobs"]) if req.flag("refs") => {
-                let refs = st.refs.index(Some(&st.docs), || st.conn())?;
-                let mut out = Vec::new();
-                for meta in st.blobs.list()? {
-                    let mut v = serde_json::to_value(&meta)?;
-                    let r = refs.get(&meta.sha256).cloned().unwrap_or_default();
-                    v["names"] = json!(r.names);
-                    v["tasks"] = json!(r.tasks);
-                    out.push(v);
-                }
-                ok(200, &out).map(Some)
-            }
-            ("GET", ["api", "blobs"]) => ok(200, &st.blobs.list()?).map(Some),
-            ("GET", ["api", "blobs", "resolve"]) => {
-                let url = req
-                    .query("url")
-                    .ok_or_else(|| HttpError(400, "url is required".into()))?;
-                let (sha, name) = match crate::blob_refs::signed_links(url).into_iter().next() {
-                    Some(hit) => hit,
-                    None => {
-                        let maps = st.refs.link_maps(Some(&st.docs))?;
-                        let m = maps
-                            .get(&crate::blob_refs::url_key(url))
-                            .ok_or_else(|| HttpError(404, "no stored blob for this url".into()))?;
-                        let name = m
-                            .name
-                            .clone()
-                            .or_else(|| crate::blob_refs::last_segment(url));
-                        (m.sha256.clone(), name)
-                    }
-                };
-                let meta = st
-                    .blobs
-                    .stat(&sha)?
-                    .ok_or_else(|| HttpError(404, format!("blob {sha} not found")))?;
-                let mut v = serde_json::to_value(&meta)?;
-                v["name"] = json!(name);
-                ok(200, &v).map(Some)
-            }
-            ("GET", ["api", "blobs", sha]) => {
+            ("GET", ["api", "blobs", sha]) | ("HEAD", ["api", "blobs", sha]) => {
                 let Some((meta, body)) = st.blobs.open_blob(sha)? else {
                     return Err(HttpError(404, format!("blob {sha} not found")).into());
                 };
@@ -2951,42 +3032,6 @@ fn blob_api(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -
                     "X-Content-Type-Options: nosniff\r\nContent-Security-Policy: sandbox\r\n",
                 )?);
                 Ok(None)
-            }
-            ("POST", ["api", "blobs", sha, "link"]) => {
-                #[derive(Deserialize)]
-                struct Link {
-                    /// Lifetime in seconds.
-                    ttl: i64,
-                    name: Option<String>,
-                }
-                let b: Link = req.json()?;
-                if b.ttl <= 0 || b.ttl > blob::MAX_LINK_SECS {
-                    return Err(HttpError(
-                        400,
-                        format!("ttl must be 1..={} seconds", blob::MAX_LINK_SECS),
-                    )
-                    .into());
-                }
-                let name = b.name.filter(|n| !n.is_empty());
-                if name
-                    .as_deref()
-                    .is_some_and(|n| n.contains('/') || n.chars().any(char::is_control))
-                {
-                    return Err(HttpError(400, "name must be a file name".into()).into());
-                }
-                if st.blobs.stat(sha)?.is_none() {
-                    return Err(HttpError(404, format!("blob {sha} not found")).into());
-                }
-                let exp = remote::epoch() + b.ttl;
-                let path = st.blobs.link_path(sha, name.as_deref(), exp);
-                let url = st.links().blob(&path);
-                let expires_at = time::OffsetDateTime::from_unix_timestamp(exp)?
-                    .format(&time::format_description::well_known::Rfc3339)?;
-                ok(
-                    201,
-                    &json!({"path": path, "url": url, "expires_at": expires_at}),
-                )
-                .map(Some)
             }
             _ => Err(HttpError(404, "no such blob route".into()).into()),
         }
@@ -3023,31 +3068,42 @@ fn file_name_param(n: &str) -> String {
 /// task 2853), with the same read rights as the JSON read. A folder has no
 /// single file to export.
 fn doc_download(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
-    let result = (|| -> Result<doc::Got> {
-        let docs = &st.docs;
-        let path = req
-            .query("path")
-            .ok_or_else(|| HttpError(400, "path is required".into()))?;
-        let got = docs.get(path, req.query("version"))?;
-        if got.content.is_none() {
-            return Err(HttpError(
-                400,
-                format!("{} is a folder; export one of its files", got.path),
-            )
-            .into());
-        }
-        Ok(got)
-    })();
-    let got = match result {
-        Ok(got) => got,
+    let caller = access::caller_of(st, req);
+    let call = axe_service::Request {
+        method: req.method.clone(),
+        path: req.path.clone(),
+        params: Vec::new(),
+        query: req
+            .query
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        body: json!({}),
+    };
+    let reply = match axe_service::Service::new(st).dispatch(
+        &axe_service::ops::doc::SHOW,
+        &caller,
+        &call,
+    ) {
+        Ok(r) => r,
         Err(e) => {
-            let r = error_response(&e);
+            let r = Response {
+                status: e.status,
+                body: serde_json::to_vec(&e.body())?,
+            };
             observe(r.status);
             return Ok(write_response(w, &r, None)?);
         }
     };
-    let body = got.content.unwrap_or_default();
-    let name = got.path.rsplit('/').next().unwrap_or(&got.path);
+    let v = reply.json();
+    let path = v["path"].as_str().unwrap_or_default();
+    let Some(body) = v["content"].as_str().map(String::from) else {
+        let r = error(400, &format!("{path} is a folder; export one of its files"));
+        observe(r.status);
+        return Ok(write_response(w, &r, None)?);
+    };
+    let name = path.rsplit('/').next().unwrap_or(path);
     let mime = if name.to_ascii_lowercase().ends_with(".md") {
         "text/markdown; charset=utf-8"
     } else {
@@ -3317,337 +3373,15 @@ fn doc_url(st: &State, mut v: serde_json::Value, path: &str) -> serde_json::Valu
     v
 }
 
-/// `/api/docs` routes (the token was checked: doc reads are private too).
-fn doc_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
-    if path.get(2) == Some(&"comments") {
-        return doc_comment_route(st, req, path);
-    }
-    let docs = &st.docs;
-    let need = |k: &str| {
-        req.query(k)
-            .ok_or_else(|| anyhow::Error::from(HttpError(400, format!("{k} is required"))))
-    };
-    match (req.method.as_str(), path) {
-        ("GET", ["api", "docs"]) => ok(200, &docs.list(req.query("prefix"))?),
-        ("GET", ["api", "docs", "file"]) => {
-            let got = docs.get(need("path")?, req.query("version"))?;
-            ok(200, &doc_url(st, serde_json::to_value(&got)?, &got.path))
-        }
-        ("GET", ["api", "docs", "log"]) => ok(200, &docs.log(need("path")?)?),
-        ("GET", ["api", "docs", "diff"]) => ok(
-            200,
-            &docs.diff(need("path")?, req.query("from"), req.query("to"))?,
-        ),
-        ("GET", ["api", "docs", "attachments"]) => {
-            let scope = req.query("scope").map(doc::Scope::parse).transpose()?;
-            ok(200, &docs.attachments(scope.as_ref())?)
-        }
-        ("POST", ["api", "docs"]) => {
-            #[derive(Deserialize)]
-            struct Put {
-                path: String,
-                content: Option<String>,
-                files: Option<Vec<doc::File>>,
-                /// The version this write edits; "" creates only.
-                base: Option<String>,
-                #[serde(default)]
-                message: String,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Put = req.json()?;
-            let body = match (b.content, b.files) {
-                (Some(c), None) => doc::Body::Doc(c),
-                (None, Some(f)) => doc::Body::Folder(f),
-                _ => {
-                    return Err(
-                        HttpError(400, "give exactly one of content or files".into()).into(),
-                    )
-                }
-            };
-            let actor = b.who.actor().name;
-            let w = docs.put(&b.path, &body, b.base.as_deref(), &actor, &b.message)?;
-            if w.changed {
-                reconcile_comments(st, &w.path);
-            }
-            ok(
-                if w.changed { 201 } else { 200 },
-                &doc_url(st, serde_json::to_value(&w)?, &w.path),
-            )
-        }
-        ("POST", ["api", "docs", verb @ ("attach" | "detach")]) => {
-            #[derive(Deserialize)]
-            struct Attach {
-                path: String,
-                scope: String,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Attach = req.json()?;
-            let scope = doc::Scope::parse(&b.scope)?;
-            let actor = b.who.actor().name;
-            ok(
-                200,
-                &docs.attach(&b.path, &scope, *verb == "attach", &actor)?,
-            )
-        }
-        ("POST", ["api", "docs", "rm"]) => {
-            #[derive(Deserialize)]
-            struct Rm {
-                path: String,
-                /// Also detach it (and paths under it) from every scope.
-                #[serde(default)]
-                detach: bool,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Rm = req.json()?;
-            let actor = b.who.actor().name;
-            ok(200, &docs.remove(&b.path, b.detach, &actor)?)
-        }
-        _ => Err(HttpError(404, "no such doc route".into()).into()),
-    }
-}
-
-/// A Markdown doc's text at `version` (default current) for placing
-/// comments, with the version it is. `None`: not Markdown (its comments are
-/// general and need no text), a folder, or a removed doc (when no version
-/// is asked for: its comments still list, unplaced).
-fn comment_text(
-    st: &State,
-    path: &str,
-    version: Option<&str>,
-) -> Result<Option<(String, doc_comment::DocText)>> {
-    let got = match st.docs.get(path, version) {
-        Ok(g) => g,
-        Err(_) if version.is_none() => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    Ok(got.content.map(|c| {
-        let text = if doc_comment::is_markdown(path) {
-            doc_comment::doc_text(&c)
-        } else {
-            doc_comment::DocText::default()
-        };
-        (got.version.clone(), text)
-    }))
-}
-
-/// After a doc write: comments whose anchor is gone become stale (and open
-/// again when it returns). A failure is logged; it never fails the write.
-fn reconcile_comments(st: &State, path: &str) {
-    if !doc_comment::is_markdown(path) {
-        return;
-    }
-    let r = comment_text(st, path, None).and_then(|t| match t {
-        Some((v, text)) => doc_comment::reconcile(&st.conn(), path, &v, &text).map(|_| ()),
-        None => Ok(()),
-    });
-    if let Err(e) = r {
-        axe_core::warn!("axe server: doc comments of {path}: {e:#}");
-    }
-}
-
-/// The principal a comment write or a portal wake records: the owner for
-/// a portal session (no credential, a session cookie), else the body's
-/// actor under the request's credential ([`Who::actor`]).
+/// The principal a portal wake records: the owner for a portal session (no
+/// credential, a session cookie), else the body's actor under the request's
+/// credential ([`Who::actor`]).
 fn author(st: &State, req: &Request, who: Who) -> Actor {
     if matches!(req.auth(st).cred, access::Cred::None) && session(st, req).is_some() {
         Actor::new(iam::OWNER)
     } else {
         who.actor()
     }
-}
-
-/// `/api/docs/comments` routes (store doc
-/// harvis/docs/decisions/axe-doc-comments.md): list a doc's comments, each
-/// placed in the version asked for (default current), show one, create one
-/// (line and section on Markdown only), reply, resolve, reopen and remove
-/// (`rm`: a comment with its thread, or one reply). The doc permission
-/// covers them all (`doc.rw`); each entry records its author, and only its
-/// author or the owner removes it. Reads never write.
-fn doc_comment_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
-    #[derive(Deserialize)]
-    struct Note {
-        #[serde(default)]
-        body: Option<String>,
-        #[serde(default)]
-        note: Option<String>,
-        #[serde(flatten)]
-        who: Who,
-    }
-    let id_of = |s: &str| -> Result<i64> {
-        s.parse()
-            .map_err(|_| HttpError(400, format!("invalid comment id {s:?}")).into())
-    };
-    let place = |c: &mut doc_comment::Comment, at: &Option<(String, doc_comment::DocText)>| {
-        if let Some((v, text)) = at {
-            let mut p = doc_comment::locate(c.kind, &c.anchor, text);
-            p.version = v.clone();
-            c.placement = Some(p);
-        }
-    };
-    match (req.method.as_str(), path) {
-        ("GET", ["api", "docs", "comments"]) => {
-            let doc_path = req
-                .query("path")
-                .ok_or_else(|| anyhow::Error::from(HttpError(400, "path is required".into())))?;
-            let doc_path = doc::check_path(doc_path)?;
-            let filter = doc_comment::Filter::parse(req.query("state").unwrap_or("all"))?;
-            let version = req.query("version").filter(|v| !v.is_empty());
-            let at = comment_text(st, &doc_path, version)?;
-            let mut list = doc_comment::list(&st.conn(), &doc_path, filter)?;
-            list.iter_mut().for_each(|c| place(c, &at));
-            // An older version asked for: each comment's place in the
-            // latest too, for the old page's links to it.
-            let mut latest = None;
-            if version.is_some() {
-                let now = comment_text(st, &doc_path, None)?;
-                if let (Some((v, text)), Some((shown, _))) = (&now, &at) {
-                    if v != shown {
-                        for c in &mut list {
-                            let mut p = doc_comment::locate(c.kind, &c.anchor, text);
-                            p.version = v.clone();
-                            c.latest = Some(p);
-                        }
-                        latest = Some(v.clone());
-                    }
-                }
-            }
-            ok(
-                200,
-                &json!({
-                    "path": doc_path,
-                    "version": at.as_ref().map(|(v, _)| v.clone()),
-                    "latest": latest,
-                    "comments": list,
-                }),
-            )
-        }
-        ("GET", ["api", "docs", "comments", id]) => {
-            let mut c = doc_comment::get(&st.conn(), id_of(id)?)?;
-            let at = comment_text(st, &c.path, None)?;
-            place(&mut c, &at);
-            ok(200, &c)
-        }
-        ("POST", ["api", "docs", "comments"]) => {
-            #[derive(Deserialize)]
-            struct Create {
-                path: String,
-                /// The version the comment is left on (default current).
-                version: Option<String>,
-                kind: doc_comment::Kind,
-                #[serde(default)]
-                anchor: doc_comment::Anchor,
-                body: String,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Create = req.json()?;
-            let actor = author(st, req, b.who);
-            let doc_path = doc::check_path(&b.path)?;
-            let got = st.docs.get(&doc_path, b.version.as_deref())?;
-            if got.kind != "doc" {
-                return Err(
-                    HttpError(400, "comments are on a single doc, not a folder".into()).into(),
-                );
-            }
-            let new = doc_comment::New {
-                path: doc_path,
-                version: got.version,
-                kind: b.kind,
-                anchor: b.anchor,
-                body: b.body,
-            };
-            let mut c = doc_comment::create(&st.conn(), &actor, &new)?;
-            let at = comment_text(st, &c.path, None)?;
-            place(&mut c, &at);
-            ok(201, &c)
-        }
-        ("POST", ["api", "docs", "comments", id, verb @ ("reply" | "resolve" | "reopen")]) => {
-            let id = id_of(id)?;
-            let b: Note = req.json()?;
-            let text = b.body.or(b.note);
-            let actor = author(st, req, b.who);
-            let mut c = {
-                let conn = st.conn();
-                match *verb {
-                    "reply" => {
-                        doc_comment::reply(&conn, &actor, id, text.as_deref().unwrap_or(""))?
-                    }
-                    "resolve" => doc_comment::resolve(&conn, &actor, id, text.as_deref())?,
-                    _ => doc_comment::reopen(&conn, &actor, id, text.as_deref())?,
-                }
-            };
-            let at = comment_text(st, &c.path, None)?;
-            place(&mut c, &at);
-            ok(200, &c)
-        }
-        ("POST", ["api", "docs", "comments", id, "rm"]) => {
-            #[derive(Deserialize)]
-            struct Rm {
-                /// Remove only this reply of the thread.
-                reply: Option<i64>,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let id = id_of(id)?;
-            let b: Rm = req.json()?;
-            let actor = author(st, req, b.who);
-            let owner = comment_owner(st, req);
-            let conn = st.conn();
-            let c = doc_comment::get(&conn, id)?;
-            let deny = |what: &str| -> anyhow::Error {
-                HttpError(
-                    403,
-                    format!(
-                        "{} may not remove {what}: only its author or the owner",
-                        actor.name
-                    ),
-                )
-                .into()
-            };
-            match b.reply {
-                Some(r) => {
-                    let entry = c.replies.iter().find(|x| x.id == r);
-                    if !owner && entry.is_some_and(|x| x.author != actor.name) {
-                        return Err(deny(&format!("reply {r} of doc comment {id}")));
-                    }
-                    let mut c = doc_comment::remove_reply(&conn, id, r)?;
-                    drop(conn);
-                    let at = comment_text(st, &c.path, None)?;
-                    place(&mut c, &at);
-                    ok(200, &c)
-                }
-                None => {
-                    // The thread goes with its root: an author who is not
-                    // the owner removes only a thread nobody else wrote in.
-                    if !owner
-                        && (c.author != actor.name
-                            || c.replies.iter().any(|x| {
-                                x.author != actor.name
-                                    && !matches!(x.kind.as_str(), "stale" | "unstale")
-                            }))
-                    {
-                        return Err(deny(&format!("doc comment {id}")));
-                    }
-                    let c = doc_comment::remove(&conn, id)?;
-                    ok(
-                        200,
-                        &json!({"removed": c.id, "path": c.path, "replies": c.replies.len()}),
-                    )
-                }
-            }
-        }
-        _ => Err(HttpError(404, "no such doc comment route".into()).into()),
-    }
-}
-
-/// Whether a comment removal is the owner's: a portal session, an owner
-/// API key, or an open server (which lets everything through).
-fn comment_owner(st: &State, req: &Request) -> bool {
-    bearer_owner(st, req).is_some()
-        || (matches!(req.auth(st).cred, access::Cred::None) && session(st, req).is_some())
 }
 
 /// Actor fields every write carries.
@@ -3931,9 +3665,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
     if let Some(r) = service_route(st, req, &path)? {
         return Ok(r);
     }
-    if let Some(r) = tunnel_route(st, req, &path)? {
-        return Ok(r);
-    }
     if let Some(r) = channel_api::route(st, req, &path)? {
         return Ok(r);
     }
@@ -3955,9 +3686,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         if let Some(r) = bot_route(st, req, &path)? {
             return Ok(r);
         }
-    }
-    if path.get(1) == Some(&"docs") && path[0] == "api" {
-        return doc_route(st, req, &path);
     }
     if req.method == "GET" && path == ["api", "store", "stats"] {
         return store_stats(st);
@@ -4917,129 +4645,6 @@ const TUNNELS_OFF: &str = "tunnels are not enabled on this server: they need [se
 /// A hand-off code's life: the portal's 302 to the tunnel host follows at once.
 const TUNNEL_CODE_TTL: i64 = 60;
 
-/// Access log lines `GET /api/tunnels/<id>` returns unless `?limit=`.
-const TUNNEL_REQUESTS_SHOWN: i64 = 20;
-
-/// A tunnel with its URL, as the API returns it.
-#[derive(serde::Serialize)]
-struct TunnelView {
-    #[serde(flatten)]
-    tunnel: tunnel::Tunnel,
-    url: String,
-    /// `<bot>/<service>` for a service's tunnel (`axe service set --tunnel`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    service: Option<String>,
-    /// Its use over the last day (lists only).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    access: Option<tunnel::Access>,
-}
-
-fn tunnel_view(h: &Hosts, t: tunnel::Tunnel) -> TunnelView {
-    TunnelView {
-        url: format!("{}/", h.tunnel_url(&t.id)),
-        tunnel: t,
-        service: None,
-        access: None,
-    }
-}
-
-/// The window a tunnel list's access summary covers.
-const TUNNEL_ACCESS_WINDOW: i64 = 86_400;
-
-/// Tunnels (`tunnel.rs`): `axe tunnel` verbs. With tunnels off every route
-/// is a 404 that says so. `None`: not a tunnel route.
-fn tunnel_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
-    #[derive(Deserialize)]
-    struct Add {
-        #[serde(flatten)]
-        tunnel: tunnel::NewTunnel,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct Extend {
-        ttl_seconds: i64,
-        #[serde(flatten)]
-        who: Who,
-    }
-    if path.first() != Some(&"api") || path.get(1) != Some(&"tunnels") {
-        return Ok(None);
-    }
-    let Some(h) = st.hosts.as_ref().filter(|_| st.tunnels_on) else {
-        return Err(HttpError(404, TUNNELS_OFF.into()).into());
-    };
-    let now = remote::epoch();
-    // Access lines queued by finished requests, before any read of them.
-    tunnel_proxy::settle(st);
-    tunnel::expire_due(&mut st.conn(), now)?;
-    let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "tunnels"]) => {
-            let conn = st.conn();
-            let all = tunnel::list(&conn, req.flag("all"))?;
-            let services = crate::service::tunnel_services(&conn)?;
-            let since = tunnel::at(now - TUNNEL_ACCESS_WINDOW);
-            let mut views = Vec::with_capacity(all.len());
-            for t in all {
-                let mut v = tunnel_view(h, t);
-                v.access = Some(tunnel::access(&conn, &v.tunnel.id, &since)?);
-                v.service = services.get(&v.tunnel.id).cloned();
-                views.push(v);
-            }
-            ok(200, &views)
-        }
-        ("POST", ["api", "tunnels"]) => {
-            let b: Add = req.json()?;
-            // The node that binds the target: its owner's (a bot's, or a
-            // task's owner bot's).
-            let owner = b.tunnel.owner.as_str();
-            let work = {
-                let conn = st.conn();
-                match owner.strip_prefix("task:").map(str::parse::<i64>) {
-                    Some(Ok(t)) => crate::node_bind::task_node(&conn, t)?,
-                    _ => crate::node_bind::owner_node(&conn, Some(owner))?,
-                }
-            };
-            let node = node_link::for_work(st, &work);
-            let t = tunnel::add(
-                &mut st.conn(),
-                &b.who.actor(),
-                &b.tunnel,
-                node.as_deref(),
-                i64::try_from(st.cfg.tunnels.default_ttl_seconds).unwrap_or(i64::MAX),
-                tunnel::Caps {
-                    per_owner: st.cfg.tunnels.max_per_owner,
-                    open: st.cfg.tunnels.max_open,
-                },
-                now,
-            )?;
-            ok(201, &tunnel_view(h, t))
-        }
-        ("GET", ["api", "tunnels", id]) => {
-            let t = tunnel::get(&st.conn(), id)?;
-            let events = tunnel::events(&st.conn(), id)?;
-            let requests = tunnel::requests(&st.conn(), id, limit(req, TUNNEL_REQUESTS_SHOWN)?)?;
-            let mut view = tunnel_view(h, t);
-            view.service = crate::service::tunnel_services(&st.conn())?.remove(*id);
-            let mut v = serde_json::to_value(view)?;
-            v["events"] = serde_json::to_value(events)?;
-            v["requests"] = serde_json::to_value(requests)?;
-            ok(200, &v)
-        }
-        ("POST", ["api", "tunnels", id, "extend"]) => {
-            let b: Extend = req.json()?;
-            let t = tunnel::extend(&mut st.conn(), &b.who.actor(), id, b.ttl_seconds, now)?;
-            ok(200, &tunnel_view(h, t))
-        }
-        ("DELETE", ["api", "tunnels", id]) => {
-            let b: Who = req.json()?;
-            let t = tunnel::close(&mut st.conn(), &b.actor(), id, now)?;
-            ok(200, &tunnel_view(h, t))
-        }
-        _ => return Ok(None),
-    };
-    r.map(Some)
-}
-
 /// The tunnel auth cookie's name and attributes: `__Host-` and `Secure`
 /// over https, so no sibling host can plant one.
 fn tunnel_cookie_name(h: &Hosts) -> (&'static str, &'static str) {
@@ -5277,9 +4882,6 @@ fn forwarded_https(headers: &HashMap<String, String>) -> bool {
         .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"))
 }
 
-/// Most log lines `GET .../services/<name>/logs` returns.
-const SERVICE_LOG_LINES_MAX: u64 = 2000;
-
 /// How service tunnels open on this server; `None` with tunnels off.
 fn service_tunnels(st: &State) -> Option<crate::service::Tunnels> {
     st.tunnels_on.then(|| crate::service::Tunnels {
@@ -5304,26 +4906,10 @@ fn service_view(st: &State, mut s: crate::service::Service) -> crate::service::S
     s
 }
 
-/// Services (`service.rs`): declarations by their server-unique name
-/// (`/api/services/<name>`; `/api/bots/<bot>/services/<name>`, the routes
-/// from before service owners, for a bot's own), and the node's sync and
-/// notices. `None`: not a service route.
+/// Node-side service sync, token minting and notices (`service.rs`).
+/// User-facing `/api/services` routes live in `axe-service`.
 fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
     use crate::service;
-    #[derive(Deserialize)]
-    struct Put {
-        service: service::NewService,
-        /// `bot:<name>` (`service set --owner`).
-        #[serde(default)]
-        owner: Option<String>,
-        /// Labels to add and to remove (`service set --label/--unlabel`).
-        #[serde(default)]
-        label: Vec<String>,
-        #[serde(default)]
-        unlabel: Vec<String>,
-        #[serde(flatten)]
-        who: Who,
-    }
     #[derive(Deserialize)]
     struct Report {
         id: String,
@@ -5333,96 +4919,7 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
     }
     let view = |s| service_view(st, s);
     let views = |all: Vec<service::Service>| all.into_iter().map(view).collect::<Vec<_>>();
-    // The service a route names: by name, or a bot's own by bot and name.
-    let named = |bot: Option<&str>, name: &str| match bot {
-        Some(b) => service::get_owned(&st.conn(), b, name),
-        None => service::get(&st.conn(), name),
-    };
-    let put = |bot: Option<&str>, name: &str| -> Result<Response> {
-        let b: Put = req.json()?;
-        let tunnels = service_tunnels(st);
-        // A bot's route declares the bot's own: never another's.
-        let d = service::Declare {
-            owner: if bot.is_some() { None } else { b.owner },
-            // Unnamed: a bot's or task run's own (owned work); anyone
-            // else names one.
-            caller_bot: bot
-                .map(|b| format!("bot:{b}"))
-                .or_else(|| access::own_work_owner(st, req)),
-            label: b.label,
-            unlabel: b.unlabel,
-        };
-        let s = service::declare(
-            &mut st.conn(),
-            &b.who.actor(),
-            name,
-            &b.service,
-            &d,
-            tunnels.as_ref(),
-        )?;
-        ok(200, &view(s))
-    };
-    let switch = |bot: Option<&str>, name: &str, action: &str| -> Result<Response> {
-        let b: Who = req.json()?;
-        named(bot, name)?;
-        let on = action == "start";
-        let tunnels = service_tunnels(st);
-        let s = service::set_enabled(&mut st.conn(), &b.actor(), name, on, tunnels.as_ref())?;
-        ok(200, &view(s))
-    };
-    let remove = |bot: Option<&str>, name: &str| -> Result<Response> {
-        let b: Who = req.json()?;
-        named(bot, name)?;
-        ok(200, &service::remove(&mut st.conn(), &b.actor(), name)?)
-    };
-    let logs = |bot: Option<&str>, name: &str| -> Result<Response> {
-        let lines = match req.query("lines") {
-            Some(l) => l
-                .parse::<u64>()
-                .ok()
-                .filter(|n| (1..=SERVICE_LOG_LINES_MAX).contains(n))
-                .ok_or_else(|| {
-                    HttpError(400, format!("lines must be 1..{SERVICE_LOG_LINES_MAX}"))
-                })?,
-            None => 100,
-        };
-        let s = view(named(bot, name)?);
-        let query = json!({"kind":"service_log","home":s.home,"service":s.name,"lines":lines});
-        let mut response = relay(st, s.status.dispatcher.clone(), query);
-        response["service"] = serde_json::to_value(&s)?;
-        ok(200, &response)
-    };
     let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "services"]) => {
-            let f = service::Filter {
-                owner: req.query("owner").map(String::from),
-                labels: db::label_filter(req.query("label"))?,
-                kind: req.query("kind").map(String::from),
-            };
-            ok(200, &views(service::list_filtered(&st.conn(), &f)?))
-        }
-        ("GET", ["api", "services", name]) => ok(200, &view(named(None, name)?)),
-        ("PUT", ["api", "services", name]) => put(None, name),
-        ("POST", ["api", "services", name, action @ ("start" | "stop")]) => {
-            switch(None, name, action)
-        }
-        ("DELETE", ["api", "services", name]) => remove(None, name),
-        ("GET", ["api", "services", name, "logs"]) => logs(None, name),
-        ("GET", ["api", "bots", bot, "services"]) => {
-            let f = service::Filter {
-                owner: Some(format!("bot:{bot}")),
-                labels: db::label_filter(req.query("label"))?,
-                kind: req.query("kind").map(String::from),
-            };
-            ok(200, &views(service::list_filtered(&st.conn(), &f)?))
-        }
-        ("GET", ["api", "bots", bot, "services", name]) => ok(200, &view(named(Some(bot), name)?)),
-        ("PUT", ["api", "bots", bot, "services", name]) => put(Some(bot), name),
-        ("POST", ["api", "bots", bot, "services", name, action @ ("start" | "stop")]) => {
-            switch(Some(bot), name, action)
-        }
-        ("DELETE", ["api", "bots", bot, "services", name]) => remove(Some(bot), name),
-        ("GET", ["api", "bots", bot, "services", name, "logs"]) => logs(Some(bot), name),
         ("POST", ["api", "dispatcher", "services"]) => {
             let b: Report = req.json()?;
             let tunnels = service_tunnels(st);

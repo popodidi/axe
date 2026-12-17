@@ -104,6 +104,11 @@ marks the tunnel `public`.
 with tunnels off (no `[server] domain`, or `[tunnels] enabled = false`, such
 as a Telegram-only install): "tunnels are not enabled on this server".
 
+Over HTTP each command is one operation (`service.<verb>`, listed in the
+[API reference](../reference/api.md#service-operations)): `/api/services` and
+`/api/services/{name}`, with the older `/api/bots/{bot}/services` routes kept
+as aliases.
+
 ## Example
 
 ```sh

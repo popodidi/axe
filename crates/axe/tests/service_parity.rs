@@ -10,20 +10,36 @@ use axe_core::iam;
 use axe_service::{Caller, Host, Reply, Request, Service, ServiceError};
 use serde_json::{json, Value};
 
-/// The service layer over the started server's database.
-struct Db(Mutex<axe_core::Connection>);
+/// The service layer over the started server's database and stores.
+struct Db {
+    conn: Mutex<axe_core::Connection>,
+    docs: axe_core::doc::Store,
+    blobs: axe_core::blob::Store,
+    tunnels_domain: Option<String>,
+}
 
 impl Db {
     fn open(srv: &common::Server) -> Db {
+        Self::open_with(srv, None)
+    }
+
+    fn open_with(srv: &common::Server, tunnels_domain: Option<&str>) -> Db {
         let c = rusqlite::Connection::open(&srv.db).unwrap();
         c.busy_timeout(std::time::Duration::from_secs(10)).unwrap();
-        Db(Mutex::new(c))
+        let docs = axe_core::doc::Store::open(&Default::default(), &srv.db).unwrap();
+        let blobs = axe_core::blob::Store::open(&Default::default(), &srv.db).unwrap();
+        Db {
+            conn: Mutex::new(c),
+            docs,
+            blobs,
+            tunnels_domain: tunnels_domain.map(String::from),
+        }
     }
 }
 
 impl Host for Db {
     fn conn(&self, _read: bool) -> MutexGuard<'_, axe_core::Connection> {
-        self.0.lock().unwrap()
+        self.conn.lock().unwrap()
     }
     fn owned_work_enforced(&self) -> bool {
         true
@@ -48,6 +64,64 @@ impl Host for Db {
     }
     fn node_relay(&self, _: &str, _: Value) -> Result<Value, ServiceError> {
         Err(ServiceError::bad_request("not in this test"))
+    }
+    fn docs(&self) -> &axe_core::doc::Store {
+        &self.docs
+    }
+    fn doc_url(&self, path: &str) -> Option<String> {
+        self.tunnels_domain
+            .as_deref()
+            .map(|d| format!("http://{d}/d/{path}"))
+    }
+    fn blobs(&self) -> &axe_core::blob::Store {
+        &self.blobs
+    }
+    fn blob_refs_list(&self) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn blob_resolve(&self, _: &str) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn blob_link_url(&self, path: &str) -> Option<String> {
+        self.tunnels_domain
+            .as_deref()
+            .map(|d| format!("http://b.{d}{path}"))
+    }
+    fn service_tunnels(&self) -> Option<axe_core::service::Tunnels> {
+        self.tunnels_domain
+            .as_ref()
+            .map(|_| axe_core::service::Tunnels {
+                ttl: 86_400,
+                caps: axe_core::tunnel::Caps {
+                    per_owner: 5,
+                    open: 50,
+                },
+                node: None,
+            })
+    }
+    fn service_log(&self, _: Option<String>, _: &str, _: &str, _: u64) -> Value {
+        json!({"unavailable": "not in this test"})
+    }
+    fn tunnels_enabled(&self) -> bool {
+        self.tunnels_domain.is_some()
+    }
+    fn tunnel_url(&self, id: &str) -> Option<String> {
+        self.tunnels_domain
+            .as_deref()
+            .map(|d| format!("http://t-{id}.{d}/"))
+    }
+    fn tunnel_settle(&self) {}
+    fn tunnel_config(&self) -> (i64, axe_core::tunnel::Caps) {
+        (
+            86_400,
+            axe_core::tunnel::Caps {
+                per_owner: 5,
+                open: 50,
+            },
+        )
+    }
+    fn node_for_work(&self, _: &str) -> Option<String> {
+        None
     }
     fn changed(&self) {}
     fn chat_changed(&self, _: i64) {}
@@ -75,6 +149,8 @@ fn caller(principal: &str, actor_of: fn(Option<String>) -> String) -> Caller {
         },
         actor_of,
         node: false,
+        owner: principal == iam::OWNER,
+        portal_session: false,
     }
 }
 
@@ -341,4 +417,139 @@ fn another_bots_work_is_refused_the_same_way() {
     // The task and the goal are unchanged.
     assert_eq!(srv.get(&format!("/api/tasks/{id}"))["state"], "pending");
     assert_eq!(srv.get("/api/goals/theirs")["state"], "proposed");
+}
+
+#[test]
+fn doc_blob_service_and_tunnel_parity() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("axe.toml");
+    std::fs::write(&cfg, "[server]\ndomain = \"axe.example\"\n").unwrap();
+    let srv = common::Server::start_with(dir.path(), &cfg, Some(common::TOKEN), &[], &[]);
+    let host = Db::open_with(&srv, Some("axe.example"));
+    let owner = owner();
+
+    // Doc write, read, comment, canonical DELETE and legacy POST /rm.
+    let f = dir.path().join("note.md");
+    std::fs::write(&f, "# Hello\n\nworld\n").unwrap();
+    srv.ok(&["doc", "set", "notes/a.md", f.to_str().unwrap(), "-m", "v1"]);
+    srv.ok(&["doc", "set", "notes/b.md", f.to_str().unwrap(), "-m", "v1"]);
+    srv.ok(&["doc", "attach", "notes/a.md", "global"]);
+
+    // Blob add (binary HTTP) + metadata list & link parity.
+    let bf = dir.path().join("hello.txt");
+    std::fs::write(&bf, "hello blob").unwrap();
+    let sha = srv
+        .ok(&["blob", "add", bf.to_str().unwrap()])
+        .trim()
+        .to_string();
+
+    // Service set + list/show parity.
+    srv.ok(&[
+        "service",
+        "set",
+        "demo",
+        "--owner",
+        common::OWNER,
+        "--command",
+        "echo hi",
+    ]);
+
+    // Tunnel add + list/show parity.
+    let t_json: Value = serde_json::from_str(&srv.ok(&[
+        "tunnel",
+        "add",
+        "8080",
+        "--owner",
+        common::OWNER,
+        "--json",
+    ]))
+    .unwrap();
+    let tid = t_json["id"].as_str().unwrap().to_string();
+
+    for target in [
+        "/api/docs".to_string(),
+        "/api/docs/file?path=notes/a.md".into(),
+        "/api/docs/log?path=notes/a.md".into(),
+        "/api/docs/attachments".into(),
+        "/api/docs/comments?path=notes/a.md".into(),
+        "/api/blobs".into(),
+        "/api/services".into(),
+        "/api/services/demo".into(),
+        format!(
+            "/api/bots/{}/services/demo",
+            common::OWNER.strip_prefix("bot:").unwrap()
+        ),
+        "/api/tunnels".into(),
+        format!("/api/tunnels/{tid}"),
+    ] {
+        let over_http = http(&srv, common::TOKEN, "GET", &target, Value::Null);
+        let direct = dispatch(&host, &owner, "GET", &target, Value::Null);
+        assert_eq!(over_http, direct, "GET {target}");
+    }
+
+    // Canonical DELETE /api/docs/{path} (percent-encoded nested path) vs legacy POST /api/docs/rm.
+    let (s_del, v_del) = http(
+        &srv,
+        common::TOKEN,
+        "DELETE",
+        "/api/docs/notes%2Fa.md",
+        json!({"detach": true}),
+    );
+    let (s_leg, v_leg) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/docs/rm",
+        json!({"path": "notes/b.md"}),
+    );
+    assert_eq!(s_del, 200, "{v_del}");
+    assert_eq!(s_leg, 200, "{v_leg}");
+    assert_eq!(v_del["path"], "notes/a.md");
+    assert_eq!(v_leg["path"], "notes/b.md");
+
+    // Blob link parity (status 201 and path/url shape).
+    let (s1, v1) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        &format!("/api/blobs/{sha}/link"),
+        json!({"ttl": 60, "name": "hello.txt"}),
+    );
+    let (s2, v2) = dispatch(
+        &host,
+        &owner,
+        "POST",
+        &format!("/api/blobs/{sha}/link"),
+        json!({"ttl": 60, "name": "hello.txt"}),
+    );
+    assert_eq!((s1, s2), (201, 201));
+    assert!(v1["url"].as_str().unwrap().contains(&sha));
+    assert!(v2["url"].as_str().unwrap().contains(&sha));
+
+    // Owned-work 403 parity for service and tunnel.
+    common::seed_bot(&srv.db, "other");
+    let key = common::key_for(&srv.db, "bot:other");
+    let other = caller("bot:other", |_| "bot:other".into());
+    for (method, target, body) in [
+        ("POST", "/api/services/demo/stop".to_string(), json!({})),
+        ("DELETE", "/api/services/demo".into(), json!({})),
+        (
+            "POST",
+            format!("/api/tunnels/{tid}/extend"),
+            json!({"ttl_seconds": 60}),
+        ),
+        ("DELETE", format!("/api/tunnels/{tid}"), json!({})),
+        (
+            "POST",
+            "/api/tunnels".into(),
+            json!({"target": "127.0.0.1:9000", "owner": common::OWNER}),
+        ),
+    ] {
+        let over_http = http(&srv, &key, method, &target, body.clone());
+        let direct = dispatch(&host, &other, method, &target, body);
+        assert_eq!(over_http.0, 403, "{method} {target}: {over_http:?}");
+        assert_eq!(over_http, direct, "{method} {target}");
+        assert_eq!(over_http.1["blocked_by"], common::OWNER);
+        assert_eq!(over_http.1["missing_perm"], "bot.control");
+    }
 }
