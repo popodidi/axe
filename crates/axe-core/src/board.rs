@@ -27,7 +27,7 @@
 //! labels, to all, or a watch). A watch on the task that wakes on
 //! `escalated` routes it to the watch's context, at that context's pending
 //! subscription batch, so the escalation reaches the bot once
-//! ([`watch_route`]). [`convert`] turned what the server once derived into stored
+//! ([`crate::subscription::watch_route`]). [`convert`] turned what the server once derived into stored
 //! lines, once per bot.
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -303,41 +303,6 @@ pub struct CardNeed {
     pub due: Option<i64>,
 }
 
-/// Where bot `bot`'s card wake for watched task `task` goes: the context of
-/// its watch, when the watch wakes on `escalated` (the escalation's
-/// subscription wake lands there too, `subscription::fan_out`), and the due
-/// time of that context's pending subscription batch, if any. `None`: no
-/// such watch, or one in `background`.
-fn watch_route(conn: &Connection, bot: i64, task: i64) -> Result<Option<(String, Option<i64>)>> {
-    let watch: Option<(String, Option<String>)> = conn
-        .query_row(
-            "SELECT wake_events, context_key FROM subscriptions
-             WHERE bot_id=?1 AND target_kind='task' AND target_id=?2",
-            params![bot, task.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let Some((wake, Some(context))) = watch else {
-        return Ok(None);
-    };
-    let wakes: Vec<String> = serde_json::from_str(&wake).unwrap_or_default();
-    if context == crate::bot_context::BACKGROUND || !wakes.iter().any(|e| e == "escalated") {
-        return Ok(None);
-    }
-    let due: Option<String> = match crate::bot_context::find(conn, bot, &context)? {
-        Some(ctx) => conn
-            .query_row(
-                "SELECT due_at FROM bot_wakes WHERE context_id=?1 AND run_id IS NULL
-                   AND key LIKE ?2 ORDER BY id LIMIT 1",
-                params![ctx, format!("{}%", crate::subscription::BATCH_PREFIX)],
-                |r| r.get(0),
-            )
-            .optional()?,
-        None => None,
-    };
-    Ok(Some((context, due.as_deref().and_then(epoch_of))))
-}
-
 /// Whether bot `bot` follows an escalated task: it subscribes to all, to
 /// one of the task's labels, or watches it.
 fn follows(conn: &Connection, bot: i64, task: &Escalated) -> Result<bool> {
@@ -506,7 +471,7 @@ pub fn card_needs(conn: &Connection, name: &str) -> Result<Vec<CardNeed>> {
         {
             continue;
         }
-        let (context, due) = match watch_route(conn, b, task)? {
+        let (context, due) = match crate::subscription::watch_route(conn, b, task)? {
             Some((c, due)) => (Some(c), due),
             None => (None, None),
         };
