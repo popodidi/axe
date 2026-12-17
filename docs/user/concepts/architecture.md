@@ -153,7 +153,9 @@ hold and drain only then. The node never exits on version skew: below the
 server's `min_protocol` it pauses claims and keeps its runs, and `[node]
 auto_upgrade` lets it drain, fetch the server's build (a GitHub release, or
 the `ghcr.io/popodidi/axe` image of a `main` commit), swap and
-re-exec ([Install](../getting-started/install.md#node-self-upgrade)).
+re-exec ([Install](../getting-started/install.md#node-self-upgrade)); its
+live task runs carry over the re-exec, and only a rollout drain or a
+stop ends them.
 
 **Agent environment.** Sessions get `AXE_ACTOR=agent`, `AXE_SESSION`,
 `AXE_TASK`, `AXE_SERVER`, `AXE_WORKTREE`, `TMPDIR` (`TMP`, `TEMP`: the

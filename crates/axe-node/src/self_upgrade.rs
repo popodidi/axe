@@ -23,6 +23,14 @@
 //! server) and does not try that build again. Each step is reported with
 //! `POST /api/dispatcher/upgrade`.
 //!
+//! Live task runs carry over the re-exec when the new build adopts them
+//! ([`HANDOFF_LEVEL`], asked with `axe node --handoff-level` once the build
+//! is staged): the drain then does not wait for task runs, and the
+//! [`Handoff`] names each one ([`HandedRun`]); the new process waits for
+//! them as its own (the same process, so they are still its children). A
+//! build that does not answer drains as before. A rollout drain (SIGUSR1)
+//! and a plain stop never hand runs over.
+//!
 //! A binary inside an app bundle ([`desktop_managed`], Axe Desktop's
 //! `Contents/Resources/bin/axe`) never replaces itself: the app updates it,
 //! and a swap would break the bundle and its signature. Such a node only
@@ -53,6 +61,13 @@ pub const FETCH_RETRY: Duration = Duration::from_secs(600);
 
 /// The environment variable a re-exec'd node finds its hand-off in.
 pub const HANDOFF_ENV: &str = "AXE_NODE_UPGRADE";
+
+/// The run hand-off format this build reads and writes
+/// (`axe node --handoff-level`). A later format change bumps it, and a node
+/// hands runs over only to a build that answers at least its own level.
+pub const HANDOFF_LEVEL: u32 = 1;
+/// How long a staged build may take to answer `--handoff-level`.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Downloads and verifies the build named by an artifact (`v<tag>`,
 /// `sha-<commit>`) and returns the path of its unpacked `axe`, beside the
@@ -93,28 +108,77 @@ pub fn decide(mode: AutoUpgrade, own: &Build, server: &ServerInfo) -> Decision {
     }
 }
 
+/// A live task run one node process hands the next across a re-exec: its
+/// process (`pid`, a child of the same process) and what the node knows of
+/// it (`dispatch.rs` `Run`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedRun {
+    pub pid: u32,
+    /// When that process started ([`crate::agent_proc::start_time`]), so
+    /// a run the next process cannot adopt is killed only if it is still
+    /// that process.
+    #[serde(default)]
+    pub start_time: Option<u64>,
+    pub run_id: i64,
+    pub task_id: i64,
+    pub owner: String,
+    pub claim: String,
+    pub resume_count: u64,
+    pub resumed: bool,
+    /// The agent's session mode as configured (`preset`, `jsonl:<key>`,
+    /// `none`).
+    pub session_mode: String,
+    pub session_id: Option<String>,
+    pub log_path: PathBuf,
+    pub log_len: u64,
+    pub activity: Option<String>,
+    pub started_at: i64,
+    pub harness: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    /// The pick: runtime, rule, `use` entry (as written:
+    /// `harness[:model[:effort]]`) and routine profile.
+    pub agent: String,
+    pub rule: String,
+    pub with: Option<String>,
+    pub profile: Option<crate::routine::Profile>,
+}
+
 /// What one process hands the next across a re-exec ([`HANDOFF_ENV`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum Handoff {
     /// The new build starting: its start check is still to pass. `exe`:
-    /// the binary that was swapped (where `.previous` sits).
+    /// the binary that was swapped (where `.previous` sits). `runs`: the
+    /// live task runs it adopts.
     Started {
         from: String,
         to: String,
         #[serde(default)]
         exe: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        runs: Vec<HandedRun>,
     },
     /// The old build again, after the new one failed to start or the swap
-    /// failed: report it and do not try `to` again.
+    /// failed: report it and do not try `to` again. `runs`: the handed
+    /// runs, adopted back.
     Failed {
         from: String,
         to: String,
         error: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        runs: Vec<HandedRun>,
     },
 }
 
 impl Handoff {
+    /// The task runs handed over.
+    pub fn runs(&self) -> &[HandedRun] {
+        match self {
+            Handoff::Started { runs, .. } | Handoff::Failed { runs, .. } => runs,
+        }
+    }
+
     /// Reads and clears [`HANDOFF_ENV`]; call before any thread starts.
     pub fn take_env() -> Option<Handoff> {
         let v = std::env::var(HANDOFF_ENV).ok()?;
@@ -225,6 +289,7 @@ pub fn check_start<T>(exe: Option<&Path>, handoff: Option<&Handoff>, r: Result<T
             from,
             to,
             exe: swapped,
+            runs,
         }),
     ) = (&r, exe, handoff)
     else {
@@ -242,6 +307,7 @@ pub fn check_start<T>(exe: Option<&Path>, handoff: Option<&Handoff>, r: Result<T
         from: from.clone(),
         to: to.clone(),
         error: format!("start check: {error}"),
+        runs: runs.clone(),
     };
     Err(exec(exe, &failed).context(format!("start check failed: {error}")))
 }
@@ -285,6 +351,8 @@ pub struct Upgrader {
     fetching: Option<Fetching>,
     /// A verified binary ready to swap in, and the release it is.
     staged: Option<(String, PathBuf)>,
+    /// The staged binary adopts live task runs ([`HANDOFF_LEVEL`]).
+    adopts: bool,
     /// Releases not to fetch again before the time (`None`: not again).
     skip: BTreeMap<String, Option<Instant>>,
     /// Failed fetches in a row, per release.
@@ -308,6 +376,7 @@ impl Upgrader {
             own: crate::version::build(),
             fetching: None,
             staged: None,
+            adopts: false,
             skip: BTreeMap::new(),
             fails: BTreeMap::new(),
             reported_upgrading: None,
@@ -336,7 +405,9 @@ impl Upgrader {
     /// not repeat, or a start that passed its check (reported `done`).
     pub fn handed(&mut self, h: &Handoff) {
         match h {
-            Handoff::Failed { from, to, error } => {
+            Handoff::Failed {
+                from, to, error, ..
+            } => {
                 axe_core::warn!("axe node: upgrade {from} -> {to} failed: {error}; running {from}, not trying {to} again");
                 self.skip.insert(to.clone(), None);
                 self.reports.push(Report {
@@ -463,7 +534,15 @@ impl Upgrader {
                         } else {
                             "GitHub release"
                         };
-                        axe_core::info!("axe node: fetched and verified {to} ({from})");
+                        self.adopts = handoff_level(&path) >= HANDOFF_LEVEL;
+                        axe_core::info!(
+                            "axe node: fetched and verified {to} ({from}); {}",
+                            if self.adopts {
+                                "live task runs carry over the upgrade"
+                            } else {
+                                "it does not adopt live task runs: the drain waits for them"
+                            }
+                        );
                         self.staged = Some((to.to_string(), path));
                     }
                     Ok(Err(e)) => self.fetch_failed(to, format!("fetch: {e:#}"), now),
@@ -516,6 +595,7 @@ impl Upgrader {
     /// A staged binary the server no longer runs is deleted.
     fn drop_staged(&mut self) {
         if let Some((a, path)) = self.staged.take() {
+            self.adopts = false;
             axe_core::info!("axe node: server no longer runs {a}; upgrade called off");
             if let Some(dir) = path.parent().filter(|d| is_stage_dir(d)) {
                 let _ = std::fs::remove_dir_all(dir);
@@ -534,7 +614,9 @@ impl Upgrader {
         axe_core::info!(
             "axe node: upgrade {} -> {to}: draining{}",
             self.own.artifact,
-            if self.abort_unprotected {
+            if self.adopts {
+                " (task runs carry over the re-exec)"
+            } else if self.abort_unprotected {
                 " (unprotected task runs are aborted at the drain deadline)"
             } else {
                 " (waiting for every run)"
@@ -548,16 +630,57 @@ impl Upgrader {
         });
     }
 
+    /// The staged build adopts live task runs: its drain does not wait
+    /// for them.
+    pub fn adopts(&self) -> bool {
+        self.staged.is_some() && self.adopts
+    }
+
     /// The drained node's next step: the binary to swap in, then re-exec.
+    /// The caller adds the runs it hands over.
     pub fn take_ready(&mut self) -> Option<Ready> {
         let (to, staged) = self.staged.take()?;
+        self.adopts = false;
         Some(Ready {
             from: self.own.artifact.clone(),
             to,
             staged,
             exe: self.exe.clone()?,
+            runs: Vec::new(),
         })
     }
+}
+
+/// The hand-off level build `exe` reads (`axe node --handoff-level`); 0
+/// for a build without one (it refuses the flag), or one that does not
+/// answer within [`PROBE_TIMEOUT`].
+pub fn handoff_level(exe: &Path) -> u32 {
+    let child = std::process::Command::new(exe)
+        .args(["node", "--handoff-level"])
+        .env_remove(HANDOFF_ENV)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else { return 0 };
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return 0;
+            }
+        }
+    }
+    let mut out = String::new();
+    if let Some(mut o) = child.stdout.take() {
+        use std::io::Read;
+        let _ = o.read_to_string(&mut out);
+    }
+    out.trim().parse().unwrap_or(0)
 }
 
 fn wait_reason(min_protocol: u32) -> String {
@@ -590,6 +713,8 @@ pub struct Ready {
     pub to: String,
     pub staged: PathBuf,
     pub exe: PathBuf,
+    /// Live task runs the next process adopts.
+    pub runs: Vec<HandedRun>,
 }
 
 impl Ready {
@@ -609,6 +734,7 @@ impl Ready {
                     from: self.from.clone(),
                     to: self.to.clone(),
                     exe: Some(self.exe.clone()),
+                    runs: self.runs.clone(),
                 }
             }
             Err(e) => {
@@ -620,6 +746,7 @@ impl Ready {
                     from: self.from.clone(),
                     to: self.to.clone(),
                     error: format!("{e:#}"),
+                    runs: self.runs.clone(),
                 }
             }
         };
@@ -629,6 +756,7 @@ impl Ready {
                 from: self.from,
                 to: self.to,
                 error: format!("exec: {e:#}"),
+                runs: self.runs,
             };
             return exec(&self.exe, &failed);
         }
@@ -858,6 +986,7 @@ mod tests {
             from: "sha-a".into(),
             to: "sha-b".into(),
             error: "start check: boom".into(),
+            runs: Vec::new(),
         });
         let s = server(Some(build("b")), 0);
         let far = Instant::now() + Duration::from_secs(86400);
@@ -944,9 +1073,73 @@ mod tests {
             from: "sha-a".into(),
             to: "v1.0.0".into(),
             error: "x".into(),
+            runs: Vec::new(),
         };
         let s = serde_json::to_string(&h).unwrap();
         assert!(s.contains("\"state\":\"failed\""), "{s}");
+        assert!(!s.contains("runs"), "no runs, no field: {s}");
         assert_eq!(serde_json::from_str::<Handoff>(&s).unwrap(), h);
+    }
+
+    /// The runs a hand-off carries, and a hand-off from a build before
+    /// them (no `runs`): none.
+    #[test]
+    fn handoff_carries_its_runs() {
+        let run = HandedRun {
+            pid: 42,
+            start_time: Some(7),
+            run_id: 3,
+            task_id: 9,
+            owner: "bot:cos".into(),
+            claim: "dispatch:c".into(),
+            resume_count: 1,
+            resumed: true,
+            session_mode: "jsonl:thread_id".into(),
+            session_id: Some("s".into()),
+            log_path: "/l/9-1.log".into(),
+            log_len: 100,
+            activity: None,
+            started_at: 1,
+            harness: "codex".into(),
+            provider: None,
+            model: None,
+            agent: "codex-1".into(),
+            rule: "rule:1".into(),
+            with: None,
+            profile: None,
+        };
+        let h = Handoff::Started {
+            from: "sha-a".into(),
+            to: "sha-b".into(),
+            exe: None,
+            runs: vec![run.clone()],
+        };
+        let back: Handoff = serde_json::from_str(&serde_json::to_string(&h).unwrap()).unwrap();
+        assert_eq!(back.runs(), [run]);
+        let old: Handoff =
+            serde_json::from_str(r#"{"state":"started","from":"a","to":"b"}"#).unwrap();
+        assert!(old.runs().is_empty());
+    }
+
+    /// A build that answers `node --handoff-level` adopts runs; one that
+    /// refuses the flag (older) or is missing does not.
+    #[test]
+    fn handoff_level_asks_the_staged_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, body: &str| {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.path().join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let new = write(
+            "new",
+            "#!/bin/sh\n[ \"$1 $2\" = 'node --handoff-level' ] && echo 1 && exit 0\nexit 3\n",
+        );
+        let old = write("old", "#!/bin/sh\necho 'unexpected argument' >&2\nexit 2\n");
+        assert_eq!(handoff_level(&new), 1);
+        assert_eq!(handoff_level(&old), 0);
+        assert_eq!(handoff_level(&dir.path().join("missing")), 0);
     }
 }

@@ -178,17 +178,28 @@ every 10 minutes (every minute while paused). An upgrade:
    then every 10 minutes, and reported (the server alerts the owner) from the
    second failure on. Nothing is ever downloaded from the server.
 2. **Pause and drain**: the admission reason is `upgrade: <from> -> <to>`.
-   With `upgrade_abort_unprotected = false` the drain waits for every run;
-   `true` aborts unprotected task runs at `drain_abort_seconds` (they resume
-   in their session on the new build) and waits for protected ones
+   Live task runs carry over the upgrade when the new build adopts them
+   (it answers `axe node --handoff-level`; builds from before this do not):
+   the drain does not wait for them, only for pre-checks and, as always,
+   bot runs (up to a minute) and services. For a build that does not adopt
+   them, `upgrade_abort_unprotected = false` waits for every run and `true`
+   aborts unprotected task runs at `drain_abort_seconds` (they resume in
+   their session on the new build) and waits for protected ones
    (`axe task protect`).
 3. **Swap and re-exec**: the new binary must load the node's config
    (`axe config`); then it replaces the old one, which stays beside it as
    `axe.previous`, and the node re-execs in place (same process, so a
-   service manager sees no restart).
+   service manager sees no restart, and the task runs are still its
+   children). The new process adopts each handed run (`adopted run` in the
+   node log): it keeps running, and ends with its own exit (`end_reason`
+   `exit`), not interrupted and with its run budget spent once. A run it
+   cannot adopt (its process is not the new process's child) is stopped and
+   ends as a drain abort: back to pending in its session, budget kept.
 4. **Start check**: until the new build has registered with the server, a
-   failure puts `axe.previous` back and re-execs it; that node reports the
-   failure (the server alerts the owner) and does not try that build again.
+   failure puts `axe.previous` back and re-execs it, handing the runs back;
+   that node reports the failure (the server alerts the owner) and does not
+   try that build again. If no exec works, the handed runs end as a drain
+   abort.
 5. **Resume** claiming.
 
 Each step is reported to the server (`POST /api/dispatcher/upgrade`;
