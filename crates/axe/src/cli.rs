@@ -326,12 +326,13 @@ enum Cmd {
         #[command(subcommand)]
         command: IamCmd,
     },
-    /// Transcribe a voice file on this machine with an installed speech model
+    /// Transcribe a voice file on this machine with a local speech model
     ///
     /// Ogg/Opus (a Telegram voice note) or WebM/Opus (a browser or Axe
     /// Desktop recording), up to 300 s. The model runs locally, with no API
-    /// or key, from ~/.cache/axe/stt; one not installed is refused (`axe stt
-    /// install MODEL --local`), never downloaded. Needs no server. Axe
+    /// or key, from ~/.cache/axe/stt. The default model is downloaded on
+    /// first use; one named with --model must be installed first (`axe stt
+    /// install MODEL --local`). Needs no server. Axe
     /// Desktop's voice input runs it
     Transcribe {
         file: PathBuf,
@@ -1627,9 +1628,10 @@ fn detail_arg(detail: Option<String>, file: Option<PathBuf>) -> Result<Option<St
 }
 
 /// `axe transcribe`: reads voice file `file` (bounded like a voice
-/// message) and runs installed model `model` (default: the built-in one)
-/// on it in `language` (`auto` detects it). A model not installed is a
-/// failure naming `axe stt install`; SIGTERM or Ctrl-C kills the engine.
+/// message) and runs model `model` on it in `language` (`auto` detects
+/// it). Without `model` the default is downloaded on first use; a named
+/// model not installed is a failure naming `axe stt install`. SIGTERM or
+/// Ctrl-C stops the download or kills the engine.
 fn transcribe_file(
     file: &std::path::Path,
     model: Option<&str>,
@@ -1657,15 +1659,27 @@ fn transcribe_file(
         );
     }
     let cache = transcribe::default_dir().context("no cache folder for the speech engine")?;
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
+    signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
+    // Without --model the default is fetched on first use, as before models
+    // could be picked; a named model must be installed first (axe stt install).
+    if model.is_none() && !transcribe::installed(&cache, spec, &platform) {
+        transcribe::install_model(
+            &cache,
+            spec,
+            &platform,
+            &transcribe::download,
+            &stop,
+            &|_, _| {},
+        )?;
+    }
     let mut engine = transcribe::Local::new(spec, cache);
     engine.language = spec
         .languages
         .iter()
         .find(|l| **l == language)
         .map(|l| l.to_string());
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
-    signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
     engine.cancel = Some(stop);
     Ok(transcribe::transcribe(&engine, &audio))
 }
