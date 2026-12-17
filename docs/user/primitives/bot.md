@@ -62,6 +62,19 @@ it is blocked by, its goal, and the task numbers, goal and doc paths or page
 links in its title and spec. The bot updates the marked lines in the same run.
 Rules: `crates/axe-core/src/task_refs.rs`.
 
+## Which context a task event wakes
+
+A task event reaches a bot at most once, through its most specific match: a
+watch on the task (`axe bot watch`), then a label subscription (owned events
+included, `--owned-wake`), then `--all`. An event the watch does not wake on
+falls through to the label rules. The wake lands in the matching
+subscription's context, so a task watched from a chat reports back to that
+chat only. An escalation with no card yet also wakes the bot to post one;
+for a watched task, that nudge goes to the watch's context too, due with its
+pending task-event batch, so one run there handles both and the owner gets
+one card. See `fan_out` in `crates/axe-core/src/subscription.rs` and
+`card_needs` in `crates/axe-core/src/board.rs`.
+
 ## Archiving a bot
 
 `axe bot archive NAME` retires a bot without deleting anything. Work is
