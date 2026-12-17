@@ -229,6 +229,7 @@ describe("voice input options", () => {
     await user.click(screen.getByRole("button", { name: "Voice input options" }));
     const menu = await screen.findByRole("menu");
     expect(within(menu).getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual([
+      "SenseVoice Small",
       "System default",
       "MacBook Pro Microphone",
       "USB Audio Interface",

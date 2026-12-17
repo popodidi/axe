@@ -11,6 +11,7 @@ import type { BridgeEvent } from "./frames";
 import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
+import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
@@ -86,6 +87,23 @@ export type AxeApi = {
   /** Transcribes a voice recording on this Mac (the bundled `axe
    * transcribe`); sends nothing. 404 without a bundled axe. */
   transcribe(a: VoiceAudio): Promise<Result<Transcribed>>;
+  /** Kills the transcription in progress (its `axe` child). */
+  cancelTranscribe(): Promise<Result<null>>;
+  // Speech-to-text models (shared/stt.ts). This Mac's, for voice input
+  // (the bundled `axe stt … --local`): a download's progress shows in
+  // `getLocalStt` (`onLocalStt` says when to read it again).
+  getLocalStt(): Promise<Result<LocalStt>>;
+  onLocalStt(cb: () => void): () => void;
+  installLocalStt(model: string): Promise<Result<null>>;
+  cancelLocalStt(model: string): Promise<Result<null>>;
+  removeLocalStt(model: string): Promise<Result<null>>;
+  /** A node's, on the active profile's server (`/api/nodes/<name>/stt*`). */
+  getNodeStt(node: string): Promise<Result<SttView>>;
+  /** Sets a node's model (`null`: the default); the node downloads it if missing. */
+  setNodeStt(node: string, model: string | null): Promise<Result<SttView>>;
+  installNodeStt(node: string, model: string): Promise<Result<null>>;
+  cancelNodeStt(node: string, model: string): Promise<Result<null>>;
+  removeNodeStt(node: string, model: string): Promise<Result<null>>;
   /** Opens a typed ref (`task:42`) in the Portal, or the Portal home. */
   openPortal(ref?: string): Promise<Result<null>>;
   openExternal(url: string): Promise<Result<null>>;
@@ -197,6 +215,17 @@ export const CH = {
   setDraft: "axe:set-draft",
   resolveRefs: "axe:resolve-refs",
   transcribe: "axe:transcribe",
+  cancelTranscribe: "axe:cancel-transcribe",
+  getLocalStt: "axe:get-local-stt",
+  localStt: "axe:local-stt",
+  installLocalStt: "axe:install-local-stt",
+  cancelLocalStt: "axe:cancel-local-stt",
+  removeLocalStt: "axe:remove-local-stt",
+  getNodeStt: "axe:get-node-stt",
+  setNodeStt: "axe:set-node-stt",
+  installNodeStt: "axe:install-node-stt",
+  cancelNodeStt: "axe:cancel-node-stt",
+  removeNodeStt: "axe:remove-node-stt",
   openPortal: "axe:open-portal",
   openExternal: "axe:open-external",
   getProfiles: "axe:get-profiles",
@@ -403,6 +432,20 @@ export const validate = {
     const language = VOICE_LANGUAGES.find((l) => l.id === r.language)?.id;
     if (!language) throw new InvalidPayload("language: one of the voice languages");
     return [{ bytes: r.bytes, mime: r.mime, language: language as VoiceLanguage }] as const;
+  },
+  sttModel(m: unknown) {
+    if (typeof m !== "string" || !MODEL_ID.test(m)) throw new InvalidPayload("model: a speech model id");
+    return [m] as const;
+  },
+  nodeStt(n: unknown) {
+    if (typeof n !== "string" || !NODE_NAME.test(n)) throw new InvalidPayload("node: a node name");
+    return [n] as const;
+  },
+  nodeSttModel(n: unknown, m: unknown) {
+    return [...validate.nodeStt(n), ...validate.sttModel(m)] as const;
+  },
+  setNodeStt(n: unknown, m: unknown) {
+    return [...validate.nodeStt(n), m === null ? null : validate.sttModel(m)[0]] as const;
   },
   ruleTarget(t: unknown): RuleTarget {
     const r = record(t, "target");

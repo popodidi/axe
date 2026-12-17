@@ -19,10 +19,10 @@ describe("AppSettingsStore", () => {
   it("defaults, saves and reloads", () => {
     const file = join(dir, "a", "settings.json");
     const s = new AppSettingsStore(file);
-    expect(s.app).toEqual({ theme: "system", updateChannel: "beta", notifications: N });
+    expect(s.app).toEqual({ theme: "system", updateChannel: "beta", notifications: N, sttModel: null });
     expect(existsSync(file)).toBe(false);
-    expect(s.set({ updateChannel: "edge" })).toEqual({ theme: "system", updateChannel: "edge", notifications: N });
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "system", updateChannel: "edge", notifications: N });
+    expect(s.set({ updateChannel: "edge" })).toEqual({ theme: "system", updateChannel: "edge", notifications: N, sttModel: null });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "system", updateChannel: "edge", notifications: N, sttModel: null });
     expect(new AppSettingsStore(file).channel()).toEqual({ channel: "edge", from: "settings" });
   });
 
@@ -34,8 +34,8 @@ describe("AppSettingsStore", () => {
     const store = new ProfileStore({ file: profiles, root: join(dir, "b", "profiles"), box: memoryBox() });
     const file = join(dir, "b", "settings.json");
     const s = new AppSettingsStore(file, { legacy: () => store.legacyApp });
-    expect(s.app).toEqual({ theme: "light", updateChannel: "edge", notifications: N });
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "light", updateChannel: "edge", notifications: N });
+    expect(s.app).toEqual({ theme: "light", updateChannel: "edge", notifications: N, sttModel: null });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "light", updateChannel: "edge", notifications: N, sttModel: null });
     s.set({ updateChannel: "beta" });
     // settings.json wins from now on.
     expect(new AppSettingsStore(file, { legacy: () => store.legacyApp }).app.updateChannel).toBe("beta");
@@ -59,10 +59,10 @@ describe("AppSettingsStore", () => {
     const file = join(sub, "settings.json");
     new AppSettingsStore(file).set({ theme: "dark" });
     writeFileSync(file, "{nope");
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", updateChannel: "beta", notifications: N });
+    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", updateChannel: "beta", notifications: N, sttModel: null });
     expect(readdirSync(sub).some((f) => f.startsWith("settings.json.unreadable-"))).toBe(true);
-    writeFileSync(file, JSON.stringify({ theme: "neon", updateChannel: "stable" }));
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", updateChannel: "beta", notifications: N });
+    writeFileSync(file, JSON.stringify({ theme: "neon", updateChannel: "stable", sttModel: "../evil" }));
+    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", updateChannel: "beta", notifications: N, sttModel: null });
   });
 
   it("notification prefs merge on a change; bad ones fall back one by one", () => {

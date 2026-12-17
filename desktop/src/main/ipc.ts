@@ -21,7 +21,7 @@ import { KeyStoreUnavailable } from "./profile/secrets";
 import { allowedExternal, validSender } from "./security";
 import type { AppSettingsStore } from "./settings";
 import { UpdateError, type UpdateService } from "./updater/update-service";
-import type { Transcriber } from "./voice/transcriber";
+import type { LocalStt, Transcriber } from "./voice/transcriber";
 
 type Frame = { url: string; parent?: unknown } | null | undefined;
 type InvokeEvent = { senderFrame: Frame };
@@ -70,6 +70,8 @@ export type IpcDeps = {
   updates?: UpdateService;
   /** Voice input's speech-to-text; absent: `transcribe` answers 404. */
   transcriber?: Transcriber;
+  /** This Mac's speech models; absent: the local model calls answer 404. */
+  localStt?: LocalStt;
   app: { rendererFile: string; devServer?: string };
   openExternal: (url: string) => Promise<void>;
   /** The owner's notifications on this Mac; absent: the calls answer 404. */
@@ -153,6 +155,24 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     CH.transcribe,
     guard((a: unknown) => (d.transcriber ? d.transcriber.transcribe(...validate.transcribe(a)) : refused(404, "Voice input is not available in this build"))),
   );
+  handle(CH.cancelTranscribe, guard(() => (d.transcriber?.cancel(), ok(null))));
+  const noStt = () => refused(404, "Speech models are not available in this build");
+  const local = d.localStt;
+  handle(CH.getLocalStt, guard(() => (local ? local.view() : noStt())));
+  handle(CH.installLocalStt, guard((m: unknown) => (local ? local.install(...validate.sttModel(m)) : noStt())));
+  handle(CH.cancelLocalStt, guard((m: unknown) => (local ? local.cancel(...validate.sttModel(m)) : noStt())));
+  handle(CH.removeLocalStt, guard((m: unknown) => (local ? local.remove(...validate.sttModel(m)) : noStt())));
+  handle(CH.getNodeStt, guard((n: unknown) => b.nodeStt(...validate.nodeStt(n))));
+  handle(CH.setNodeStt, guard((n: unknown, m: unknown) => b.setNodeStt(...validate.setNodeStt(n, m))));
+  handle(CH.installNodeStt, guard((n: unknown, m: unknown) => {
+      const [node, model] = validate.nodeSttModel(n, m);
+      return b.nodeSttAction(node, "install", model);
+    }));
+  handle(CH.cancelNodeStt, guard((n: unknown, m: unknown) => {
+      const [node, model] = validate.nodeSttModel(n, m);
+      return b.nodeSttAction(node, "cancel", model);
+    }));
+  handle(CH.removeNodeStt, guard((n: unknown, m: unknown) => b.removeNodeStt(...validate.nodeSttModel(n, m))));
   ipc.on(CH.setDraft, (e, c, t) => {
     if (!validSender(e.senderFrame, d.app)) return;
     try {

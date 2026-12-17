@@ -196,7 +196,7 @@ describe("Settings", () => {
     await eventually(() => expect(document.documentElement.dataset.theme).toBe("light"));
     await goTo(user, dialog, "Updates");
     await user.click(within(dialog).getByRole("radio", { name: "Edge" }));
-    expect(api.profiles.app).toEqual({ theme: "light", updateChannel: "edge", notifications: DEFAULT_NOTIFICATIONS });
+    expect(api.profiles.app).toEqual({ theme: "light", updateChannel: "edge", notifications: DEFAULT_NOTIFICATIONS, sttModel: null });
     // Esc closes the dialog, not the HUD under it.
     const mode = screen.getByTestId("hud").dataset.mode;
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });

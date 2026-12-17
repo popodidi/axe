@@ -48,6 +48,7 @@ import {
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import type { ConnState, MessageEditBody, Result } from "../../shared/ipc";
 import { CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
+import { sttFrom, type SttView } from "../../shared/stt";
 
 export type BridgeConfig = { serverUrl: string; bearerToken?: string };
 
@@ -590,6 +591,36 @@ export class ClientBridge {
   async listNodes(): Promise<Result<NodeSummary[]>> {
     const r = await this.request<unknown>("GET", "/api/nodes");
     return r.ok ? { ok: true, value: nodesFrom(r.value) } : r;
+  }
+
+  // ---- a node's speech-to-text model (the server's `/api/nodes/<n>/stt*`) --
+
+  /** Node `name`'s models (only what it supports) and the one it uses. */
+  async nodeStt(name: string): Promise<Result<SttView>> {
+    const r = await this.request<{ stt?: unknown }>("GET", `/api/nodes/${encodeURIComponent(name)}`);
+    if (!r.ok) return r;
+    const v = sttFrom(r.value?.stt);
+    return v ? { ok: true, value: v } : fail(502, "the server sent no speech models for that node (an older server)");
+  }
+
+  /** Sets node `name`'s model (`null`: the default); the node downloads it if missing. */
+  async setNodeStt(name: string, model: string | null): Promise<Result<SttView>> {
+    const r = await this.request<{ stt?: unknown }>("PATCH", `/api/nodes/${encodeURIComponent(name)}/stt`, { model });
+    if (!r.ok) return r;
+    const v = sttFrom(r.value?.stt);
+    return v ? { ok: true, value: v } : fail(502, "the server sent a malformed reply");
+  }
+
+  /** Starts (`install`) or stops (`cancel`) a download on node `name`. */
+  async nodeSttAction(name: string, action: "install" | "cancel", model: string): Promise<Result<null>> {
+    const r = await this.request<unknown>("POST", `/api/nodes/${encodeURIComponent(name)}/stt/${action}`, { model });
+    return r.ok ? { ok: true, value: null } : r;
+  }
+
+  /** Removes a model node `name` has cached (not its active one). */
+  async removeNodeStt(name: string, model: string): Promise<Result<null>> {
+    const r = await this.request<unknown>("DELETE", `/api/nodes/${encodeURIComponent(name)}/stt/${encodeURIComponent(model)}`);
+    return r.ok ? { ok: true, value: null } : r;
   }
 
   async getRuntimes(): Promise<Result<RuntimesView>> {

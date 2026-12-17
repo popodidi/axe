@@ -1,0 +1,114 @@
+/* Speech model lists (speech-models.tsx): borderless rows grouped by
+   spacing, a hairline between them; sizes and progress in tabular figures;
+   a monochrome progress bar that fills without pulse or shimmer. */
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height-default);
+  padding: var(--space-1) 0;
+}
+.model + .model {
+  border-top: var(--border-subtle);
+}
+.pick {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  cursor: pointer;
+}
+.pick input {
+  margin: var(--space-4px) 0 0;
+  accent-color: var(--action-bg);
+}
+.pick input:disabled {
+  cursor: not-allowed;
+}
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2px);
+  min-width: 0;
+}
+.name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-6px);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+.badge {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-regular);
+}
+.blurb {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.error {
+  color: var(--status-danger);
+}
+.size,
+.num {
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.action {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+.action button {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6px);
+}
+.track {
+  display: block;
+  inline-size: var(--space-8);
+  block-size: var(--space-4px);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--border-color);
+  appearance: none;
+}
+.track::-webkit-progress-bar {
+  background: var(--border-color);
+}
+.track::-webkit-progress-value {
+  background: var(--text-primary);
+  transition: inline-size var(--duration-feedback) var(--ease-standard);
+}
+.track::-moz-progress-bar {
+  background: var(--text-primary);
+}
+@media (prefers-reduced-motion: reduce) {
+  .track::-webkit-progress-value {
+    transition: none;
+  }
+}

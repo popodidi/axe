@@ -18,6 +18,7 @@ import { DEFAULT_NOTIFICATIONS, type Activation, type AppSettingsPatch, type New
 import { CAP } from "../shared/protocol";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
 import type { Transcribed, VoiceAudio } from "../shared/voice";
+import type { LocalStt, SttModel, SttView } from "../shared/stt";
 import type { Microphone, Recorder, Recording } from "../renderer/recorder";
 import { MockNode } from "./mock-node";
 
@@ -49,6 +50,16 @@ export function chatOf(id: number, members: string[], extra: Partial<Chat> = {})
 }
 
 export const botOf = (name: string, extra: Partial<BotSummary> = {}): BotSummary => ({ name, agent: "claude-1", state: "active", archived: false, live_run: null, ...extra });
+
+/** The cross-platform speech models (`transcribe::MODELS`), `installed` ones installed. */
+export function sttModels(...installed: string[]): SttModel[] {
+  const all: [string, string, string, number][] = [
+    ["sensevoice-small", "SenseVoice Small", "Fast, strong on Chinese; the default", 180_506_701],
+    ["whisper-small", "Whisper Small", "Better on English terms; slower", 191_847_892],
+    ["whisper-large-v3-turbo", "Whisper Large v3 Turbo", "Most accurate; needs more memory", 575_804_000],
+  ];
+  return all.map(([id, label, blurb, sizeBytes]) => ({ id, label, blurb, sizeBytes, status: installed.includes(id) ? "installed" : "not_installed" }));
+}
 
 export class MockApi implements AxeApi {
   chats: Chat[] = [];
@@ -113,6 +124,13 @@ export class MockApi implements AxeApi {
   removedNodes: string[] = [];
   /** What the next voice transcription hears ("" : no speech). */
   transcript = "Hello from voice input";
+  /** This Mac's speech models (`axe stt list --local --json`): SenseVoice installed. */
+  localModels: SttModel[] = sttModels("sensevoice-small");
+  /** The node this Mac's voice input follows (Settings left on the default). */
+  followsNode: { node: string; model: string } | null = null;
+  /** Each node's speech models (`GET /api/nodes/<name>` `stt`). */
+  nodeStt = new Map<string, SttView>([["mac", { configured: null, active: "sensevoice-small", default: "sensevoice-small", models: sttModels("sensevoice-small") }]]);
+  private sttCbs = new Set<() => void>();
   private pairingCbs = new Set<(p: PairingRequest) => void>();
   private updateCbs = new Set<(s: UpdateState) => void>();
   private profileCbs = new Set<(s: ProfilesState) => void>();
@@ -136,7 +154,7 @@ export class MockApi implements AxeApi {
     this.profiles = {
       profiles: [localView("this-mac", "This Mac")],
       activation: { activeId: "this-mac", phase: "ready", server: "external", node: "unmanaged" },
-      app: { theme: "system", updateChannel: "beta", notifications: { ...DEFAULT_NOTIFICATIONS } },
+      app: { theme: "system", updateChannel: "beta", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null },
       keyStore: "keychain",
     };
     if (seed) this.seed();
@@ -566,6 +584,114 @@ export class MockApi implements AxeApi {
   }
   transcribe(a: VoiceAudio) {
     return this.reply<Transcribed>("transcribe", [a.mime, a.bytes.byteLength, a.language], () => ({ ok: true, value: { text: this.transcript, lang: "en", audioSecs: 2 } }));
+  }
+  cancelTranscribe() {
+    return this.reply("cancelTranscribe", [], () => ({ ok: true as const, value: null }));
+  }
+  /** Voice input's model, as Main picks it (`LocalStt.view`). */
+  localStt(): LocalStt {
+    const supported = (id: string | null | undefined) => !!id && this.localModels.some((m) => m.id === id);
+    const setting = this.profiles.app.sttModel;
+    const f = !supported(setting) && this.followsNode && supported(this.followsNode.model) ? this.followsNode : null;
+    const voiceModel = supported(setting) ? setting! : (f?.model ?? "sensevoice-small");
+    return { configured: setting, active: voiceModel, default: "sensevoice-small", models: structuredClone(this.localModels), setting, voiceModel, follows: f?.node ?? null };
+  }
+  getLocalStt() {
+    return this.reply("getLocalStt", [], () => ({ ok: true as const, value: this.localStt() }));
+  }
+  onLocalStt(cb: () => void) {
+    this.sttCbs.add(cb);
+    return () => void this.sttCbs.delete(cb);
+  }
+  private localModel(id: string) {
+    const m = this.localModels.find((x) => x.id === id);
+    if (!m) throw new Error(`no local model ${id}`);
+    return m;
+  }
+  /** This Mac's models changed outside Desktop (Main says so: `onLocalStt`). */
+  sttChanged() {
+    this.sttCbs.forEach((f) => f());
+  }
+  /** A local download moved on (`done` of its size), or ended. */
+  sttProgress(id: string, done: number) {
+    Object.assign(this.localModel(id), { downloaded: done });
+    this.sttCbs.forEach((f) => f());
+  }
+  sttFinish(id: string, error?: string) {
+    const m = this.localModel(id);
+    delete m.downloaded;
+    delete m.total;
+    Object.assign(m, error ? { status: "error", error } : { status: "installed" });
+    this.sttCbs.forEach((f) => f());
+  }
+  installLocalStt(id: string) {
+    return this.reply("installLocalStt", [id], () => {
+      const m = this.localModel(id);
+      if (m.status !== "downloading") Object.assign(m, { status: "downloading", downloaded: 0, total: m.sizeBytes, error: undefined });
+      this.sttCbs.forEach((f) => f());
+      return { ok: true as const, value: null };
+    });
+  }
+  cancelLocalStt(id: string) {
+    return this.reply("cancelLocalStt", [id], () => {
+      const m = this.localModel(id);
+      if (m.status !== "downloading") return { ok: false as const, status: 409, error: `${id} is not downloading` };
+      delete m.downloaded;
+      delete m.total;
+      m.status = "not_installed";
+      this.sttCbs.forEach((f) => f());
+      return { ok: true as const, value: null };
+    });
+  }
+  removeLocalStt(id: string) {
+    return this.reply("removeLocalStt", [id], () => {
+      this.localModel(id).status = "not_installed";
+      this.sttCbs.forEach((f) => f());
+      return { ok: true as const, value: null };
+    });
+  }
+  private nodeView(node: string) {
+    const v = this.nodeStt.get(node);
+    if (!v) throw new Error(`no node ${node}`);
+    return v;
+  }
+  getNodeStt(node: string) {
+    return this.reply("getNodeStt", [node], () => ({ ok: true as const, value: structuredClone(this.nodeView(node)) }));
+  }
+  setNodeStt(node: string, model: string | null) {
+    return this.reply("setNodeStt", [node, model], () => {
+      const v = this.nodeView(node);
+      if (model !== null && !v.models.some((m) => m.id === model)) return { ok: false as const, status: 400, error: `node ${node} does not support ${model}` };
+      v.configured = model;
+      v.active = model ?? v.default;
+      const m = v.models.find((x) => x.id === v.active)!;
+      if (m.status !== "installed") Object.assign(m, { status: "downloading", downloaded: 0, total: m.sizeBytes });
+      return { ok: true as const, value: structuredClone(v) };
+    });
+  }
+  installNodeStt(node: string, model: string) {
+    return this.reply("installNodeStt", [node, model], () => {
+      const m = this.nodeView(node).models.find((x) => x.id === model)!;
+      Object.assign(m, { status: "downloading", downloaded: 0, total: m.sizeBytes });
+      return { ok: true as const, value: null };
+    });
+  }
+  cancelNodeStt(node: string, model: string) {
+    return this.reply("cancelNodeStt", [node, model], () => {
+      const m = this.nodeView(node).models.find((x) => x.id === model)!;
+      delete m.downloaded;
+      delete m.total;
+      m.status = "not_installed";
+      return { ok: true as const, value: null };
+    });
+  }
+  removeNodeStt(node: string, model: string) {
+    return this.reply("removeNodeStt", [node, model], () => {
+      const v = this.nodeView(node);
+      if (v.active === model) return { ok: false as const, status: 409, error: `${model} is the node's active model` };
+      v.models.find((x) => x.id === model)!.status = "not_installed";
+      return { ok: true as const, value: null };
+    });
   }
   async getDraft(chatId: number) {
     return this.disk.get(this.draftKey(chatId)) ?? "";
