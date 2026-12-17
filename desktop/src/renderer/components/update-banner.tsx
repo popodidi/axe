@@ -45,7 +45,18 @@ export function UpdateBanner({ state }: { state: UpdateState | null }) {
     void (ready ? api.installUpdate() : api.downloadUpdate()).then((res) => setError(res.ok ? null : res.error));
   return (
     <div className={styles.banner} role="status" data-testid="update-banner" data-phase={state.phase}>
-      <span>{error ?? (ready ? `Update ready (v${r.version})` : `Update available (v${r.version})`)}</span>
+      {error ? (
+        <span title={error}>{error}</span>
+      ) : (
+        // One line in the title bar row: the version is cut first (whole on hover).
+        <span className={styles.release} title={`v${r.version}`}>
+          <span>{ready ? "Update ready (" : "Update available ("}</span>
+          <span className={styles.version} data-testid="update-version">
+            v{r.version}
+          </span>
+          <span>)</span>
+        </span>
+      )}
       <span aria-hidden="true">—</span>
       <button type="button" className={styles.action} onClick={act}>
         {ready ? "Restart to install" : "Download DMG ↗"}

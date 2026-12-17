@@ -202,9 +202,10 @@ export function CliBanner() {
   const [error, setError] = useState<string | null>(null);
   const stale = cli?.bundled ? cli.entries.filter((e) => e.kind === "stale") : [];
   if (!stale.length) return null;
+  const text = error ?? `axe at ${stale.map((e) => e.path).join(", ")} points to an old Axe Desktop`;
   return (
     <div className={banner.banner} role="alert" data-testid="cli-banner">
-      <span>{error ?? `axe at ${stale.map((e) => e.path).join(", ")} points to an old Axe Desktop`}</span>
+      <span title={text}>{text}</span>
       <button
         type="button"
         className={banner.action}

@@ -1,36 +1,70 @@
-/* The banners (activation, the axe link, an update) stack at the top
-   centre, one under another. */
+/* The banners (activation, the axe link, an update): one-line pills in the
+   title-bar row, level with the profile pill, one under another. The row
+   is three columns: the traffic lights' room, the pills, the profile
+   pill's room (its measured width, profile-switcher.tsx). The side columns
+   share what is left, so the pills centre on the window when they fit and
+   move clear of the profile pill when not. The stack itself neither takes
+   clicks nor cuts into the title bar's drag strip: only each banner's own
+   box is `no-drag`. */
 .stack {
   position: fixed;
-  -webkit-app-region: no-drag;
   top: var(--space-12px);
-  left: 50%;
+  right: 0;
+  left: 0;
   z-index: var(--z-sticky);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-6px);
-  max-width: calc(100vw - 2 * var(--profile-pill-max));
-  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns:
+    minmax(var(--titlebar-start), 1fr)
+    minmax(0, auto)
+    minmax(calc(var(--profile-pill-width, var(--profile-pill-max)) + var(--hud-edge) + var(--space-12px)), 1fr);
+  row-gap: var(--space-6px);
   pointer-events: none;
 }
 .stack:empty {
   display: none;
 }
 .banner {
+  -webkit-app-region: no-drag;
   display: flex;
-  flex-wrap: wrap;
+  grid-column: 2;
   align-items: center;
+  justify-self: center;
   gap: var(--space-1);
+  min-width: 0;
   max-width: 100%;
-  padding: var(--space-6px) var(--space-12px);
+  height: var(--profile-pill-height);
+  padding: 0 var(--space-12px);
   border: var(--border-subtle);
   border-radius: var(--radius-pill);
   background: var(--surface-overlay);
   box-shadow: var(--shadow-pill);
   color: var(--text-secondary);
   font-size: var(--text-control);
+  white-space: nowrap;
   pointer-events: auto;
+}
+/* Text gives way (an ellipsis, the whole of it on hover); actions do not. */
+.banner > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.banner > :is(button, [aria-hidden="true"]) {
+  flex: none;
+}
+/* "Update available (vX)": the version is what gets cut. */
+.release {
+  display: flex;
+  min-width: 0;
+}
+.release > span {
+  flex: none;
+}
+.release > .version {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .banner[role="alert"] {
   color: var(--status-warning);
@@ -47,12 +81,16 @@
 .action:hover {
   background: var(--surface-hover);
 }
-/* A required update (the local node's 426): a notice card, not a pill. */
+/* A required update (the local node's 426) or the notifications offer: a
+   card under the pills, across the row, not a pill. */
 .notice {
+  -webkit-app-region: no-drag;
   display: flex;
+  grid-column: 1 / -1;
+  justify-self: center;
   flex-direction: column;
   gap: var(--space-4px);
-  width: min(var(--hud-compact-width), 100%);
+  width: min(var(--hud-compact-width), calc(100vw - 2 * var(--hud-edge)));
   padding: var(--space-12px) var(--space-2);
   border: var(--border-subtle);
   border-radius: var(--radius-lg);
