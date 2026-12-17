@@ -331,7 +331,9 @@ later. Nothing is downloaded until a model is picked; a node's first voice
 message on a default it has not installed downloads it, shown in `stt` like
 any other download.
 
-These routes take `node.manage`, are audited (`iam_events`: `node_stt`,
+These routes are operations of the service layer (`stt.*`,
+`crates/axe-service/src/stt_ops.rs`; [Service operations](#service-operations)): they take
+`node.manage`, are audited (`iam_events`: `node_stt`,
 `node_stt_install`, `node_stt_cancel`, `node_stt_rm`) and are the portal's
 one per-node setting (its Nodes view; a same-origin portal session may call
 them):
@@ -439,6 +441,10 @@ CLI and the registry against each other.
 | `repo.show` | Read | `GET /api/repos/{name}` | | `axe repo show` | `stats.read` | |
 | `repo.set` | Write | `PUT /api/repos/{name}` | | `axe repo set` | `repo.rw` | Security |
 | `repo.rm` | Destructive | `DELETE /api/repos/{name}` | | `axe repo rm` | `repo.rw` | Security |
+| `stt.use` | Write | `PATCH /api/nodes/{node}/stt` | | `axe stt use` | `node.manage` | Security |
+| `stt.install` | Write | `POST /api/nodes/{node}/stt/install` | | `axe stt install` | `node.manage` | Security |
+| `stt.cancel` | Write | `POST /api/nodes/{node}/stt/cancel` | | `axe stt cancel` | `node.manage` | Security |
+| `stt.rm` | Destructive | `DELETE /api/nodes/{node}/stt/{model}` | | `axe stt rm` | `node.manage` | Security |
 
 `rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
 `?before=<event id>` (100 per page, newest first); `rule.explain` takes

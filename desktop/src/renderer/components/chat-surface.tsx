@@ -435,12 +435,13 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
   useEffect(() => {
     if (rootMissing && rootId !== null) void loadUntil(api, qc, chat.id, rootId).catch(() => {});
   }, [api, qc, chat.id, rootId, rootMissing]);
-  const [jump, setJump] = useState<Jump | null>(null);
+  // A jump belongs to its chat: a later chat's list never replays it.
+  const [jump, setJump] = useState<(Jump & { chat: number }) | null>(null);
   const showInChat = (id: number) => {
     // Narrow, the thread covers the chat: back to it first.
     const resizer = surface.current?.querySelector<HTMLElement>('[data-testid="thread-resizer"]');
     if (resizer && getComputedStyle(resizer).display === "none") onCloseThread();
-    setJump((j) => ({ id, n: (j?.n ?? 0) + 1 }));
+    setJump((j) => ({ id, n: (j?.n ?? 0) + 1, chat: chat.id }));
   };
   const threadReadOnly = shown ? isReadOnly(shown, me) : false;
   const [threadWidth, setThreadWidth] = useState(storedWidth);
@@ -487,7 +488,11 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
             {error}
           </p>
         )}
+        {/* One list per chat: a switch starts at the new chat's end, never
+            from the last chat's offset or with its messages taken as seen
+            (newer messages from me would glide the whole lane, task 3790). */}
         <MessageList
+          key={chat.id}
           chat={chat}
           me={me}
           inThread={false}
@@ -496,7 +501,7 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
           onOpenThread={(m, o) => void openThread(m, o)}
           onChat={onChat}
           empty={readOnly ? "No messages yet" : `Start a conversation with ${title}`}
-          jump={jump}
+          jump={jump?.chat === chat.id ? jump : null}
         />
         <div className={styles.dock} data-variant="primary">
           {!readOnly && <StatusLine chat={chat} bot={title} />}
@@ -525,6 +530,7 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
             </button>
           </header>
           <MessageList
+            key={shown.id}
             chat={shown}
             me={me}
             inThread

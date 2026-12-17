@@ -238,6 +238,38 @@ fn wrapper(real: &Path, tag: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// [`wrapper`] for a build older than run hand-over: it refuses
+/// `axe node --handoff-level`, so the node drains as before for it.
+fn wrapper_without_handoff(real: &Path, tag: &str) -> Vec<u8> {
+    format!(
+        "#!/bin/sh\ncase \"$2\" in --handoff-level) echo 'unexpected argument' >&2; exit 2;; esac\nAXE_BUILD_ARTIFACT={tag} exec {:?} \"$@\"\n",
+        real.display().to_string()
+    )
+    .into_bytes()
+}
+
+/// A task's runs, newest first.
+fn runs(s: &Server, id: i64) -> Vec<Value> {
+    get(s, &format!("/api/runs?task={id}"))
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The pid of the worker of task `id` (`<dir>/pid-<id>`).
+fn worker_pid(dir: &Path, id: i64) -> i32 {
+    std::fs::read_to_string(dir.join(format!("pid-{id}")))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
+}
+
+fn pid_alive(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|s| !s.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with('Z')))
+}
+
 /// A worker that records its prompt and session, protects its task when
 /// `<dir>/protect-<task>` exists, then waits for `<dir>/go-<task>` and marks
 /// its task done.
@@ -251,6 +283,7 @@ fn setup(dir: &Path, drain_seconds: u64, node: &str, env: &[(&str, &str)]) -> Se
 d={dir}
 for a; do p=$a; done
 echo "$AXE_SESSION" >> "$d/sessions-$AXE_TASK"
+echo $$ > "$d/pid-$AXE_TASK"
 if [ -e "$d/protect-$AXE_TASK" ]; then "$AXE_BIN" task protect "$AXE_TASK" --note deploy; fi
 touch "$d/started-$AXE_TASK"
 while [ ! -e "$d/go-$AXE_TASK" ]; do sleep 0.05; done
@@ -412,9 +445,10 @@ fn real(dir: &Path) -> PathBuf {
     real
 }
 
-/// `match`: the server's build differs, so the node fetches it while its run
-/// goes on, drains waiting for that run (`upgrade_abort_unprotected` off),
-/// swaps (keeping `axe.previous`), re-execs in place and claims again.
+/// `match` to a build that does not adopt runs (older than hand-over): the
+/// server's build differs, so the node fetches it while its run goes on,
+/// drains waiting for that run (`upgrade_abort_unprotected` off), swaps
+/// (keeping `axe.previous`), re-execs in place and claims again.
 #[test]
 fn match_upgrades_to_the_server_build_after_its_runs_finish() {
     let t = tempfile::tempdir().unwrap();
@@ -427,7 +461,7 @@ fn match_upgrades_to_the_server_build_after_its_runs_finish() {
         "auto_upgrade = \"match\"",
         &[("AXE_BUILD_ARTIFACT", SERVER)],
     );
-    releases.publish(SERVER, &wrapper(&real(dir), SERVER), None);
+    releases.publish(SERVER, &wrapper_without_handoff(&real(dir), SERVER), None);
     add(&s, "long");
     let mut node = Node::start(&s, dir, &releases.url);
     wait_for("run 1", || dir.join("started-1").exists());
@@ -466,13 +500,14 @@ fn match_upgrades_to_the_server_build_after_its_runs_finish() {
     );
     assert_eq!(
         std::fs::read(&node.exe).unwrap(),
-        wrapper(&dir.join("bin/real-axe"), SERVER)
+        wrapper_without_handoff(&dir.join("bin/real-axe"), SERVER)
     );
     let log = node.log();
     assert!(
         log.contains(&format!("fetched and verified {SERVER}")),
         "{log}"
     );
+    assert!(log.contains("does not adopt live task runs"), "{log}");
     assert!(log.contains(&format!("-> {SERVER}")), "{log}");
     assert!(log.contains("upgraded sha-"), "{log}");
     assert!(
@@ -621,8 +656,8 @@ fn off_pauses_keeps_its_run_and_fetches_nothing() {
     node.stop();
 }
 
-/// `upgrade_abort_unprotected = true`: at the drain deadline the
-/// unprotected run is aborted (back to pending, its session and budget
+/// `upgrade_abort_unprotected = true`, to a build that does not adopt
+/// runs: at the drain deadline the unprotected run is aborted (back to pending, its session and budget
 /// kept) while the protected one is waited for; both finish on the new build.
 #[test]
 fn abort_unprotected_cuts_unprotected_runs_and_waits_for_protected_ones() {
@@ -636,7 +671,7 @@ fn abort_unprotected_cuts_unprotected_runs_and_waits_for_protected_ones() {
         "auto_upgrade = \"match\"\nupgrade_abort_unprotected = true",
         &[("AXE_BUILD_ARTIFACT", SERVER)],
     );
-    releases.publish(SERVER, &wrapper(&real(dir), SERVER), None);
+    releases.publish(SERVER, &wrapper_without_handoff(&real(dir), SERVER), None);
     std::fs::write(dir.join("protect-1"), "").unwrap();
     add(&s, "deploy");
     add(&s, "plain");
@@ -678,6 +713,181 @@ fn abort_unprotected_cuts_unprotected_runs_and_waits_for_protected_ones() {
     std::fs::write(dir.join("go-2"), "").unwrap();
     wait_for("task 2 done", || task(&s, 2)["state"] == "done");
     assert_eq!(task(&s, 1)["state"], "done");
+    node.stop();
+}
+
+/// `match` to a build that adopts runs: the upgrade does not wait for live
+/// task runs (even with `upgrade_abort_unprotected` and a drain deadline
+/// long past): the node re-execs in place while they run, the new build
+/// adopts them, and each ends on its own exit (`end_reason` `exit`), never
+/// interrupted, its budget spent once. A protected run carries over too.
+#[test]
+fn match_upgrade_hands_live_runs_over_to_the_new_build() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let gate = dir.join("release-open");
+    let releases = Releases::start(gate.clone());
+    let s = setup(
+        dir,
+        1,
+        "auto_upgrade = \"match\"\nupgrade_abort_unprotected = true",
+        &[("AXE_BUILD_ARTIFACT", SERVER)],
+    );
+    releases.publish(SERVER, &wrapper(&real(dir), SERVER), None);
+    std::fs::write(dir.join("protect-2"), "").unwrap();
+    add(&s, "plain");
+    add(&s, "deploy");
+    let mut node = Node::start(&s, dir, &releases.url);
+    wait_for("both runs", || {
+        dir.join("started-1").exists() && dir.join("started-2").exists()
+    });
+    wait_for("protection", || kinds(&s, 2, "protected") == 1);
+    let pid = node.child.id();
+    let workers = [worker_pid(dir, 1), worker_pid(dir, 2)];
+    std::fs::write(&gate, "").unwrap();
+    wait_for("the new build to register", || node_build(&s) == SERVER);
+    wait_for("the adoption", || {
+        node.log().matches("adopted run").count() == 2
+    });
+    // Past the drain deadline: nothing was aborted, both still run.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(node.alive(), "{}", node.log());
+    assert_eq!(node.child.id(), pid, "re-exec in place keeps the process");
+    for (i, w) in workers.iter().enumerate() {
+        let id = i as i64 + 1;
+        assert!(pid_alive(*w), "worker {id} lives on\n{}", node.log());
+        assert_eq!(task(&s, id)["state"], "in_progress");
+        assert!(runs(&s, id)[0]["ended_at"].is_null(), "{:?}", runs(&s, id));
+    }
+    // The new build claims again while they run (`[pool] total` 3).
+    add(&s, "next");
+    wait_for("run 3 on the new build", || dir.join("started-3").exists());
+
+    std::fs::write(dir.join("go-1"), "").unwrap();
+    std::fs::write(dir.join("go-2"), "").unwrap();
+    wait_for("both done", || {
+        task(&s, 1)["state"] == "done" && task(&s, 2)["state"] == "done"
+    });
+    for id in [1, 2] {
+        wait_for("the run to end", || !runs(&s, id)[0]["ended_at"].is_null());
+        let r = runs(&s, id);
+        assert_eq!(r.len(), 1, "one run: {r:?}");
+        assert_eq!(r[0]["end_reason"], "exit", "{r:?}");
+        assert_eq!(r[0]["exit_code"], 0, "{r:?}");
+        assert_eq!(kinds(&s, id, "run_interrupted"), 0);
+        assert_eq!(task(&s, id)["runs"], 1, "budget spent once, no refund");
+        let sessions = std::fs::read_to_string(dir.join(format!("sessions-{id}"))).unwrap();
+        assert_eq!(sessions.lines().count(), 1, "never restarted");
+    }
+    let log = node.log();
+    assert!(
+        log.contains("live task runs carry over the upgrade"),
+        "{log}"
+    );
+    assert!(log.contains("carries over the upgrade"), "{log}");
+    assert!(!log.contains("aborted by rollout drain"), "{log}");
+    std::fs::write(dir.join("go-3"), "").unwrap();
+    wait_for("task 3 done", || task(&s, 3)["state"] == "done");
+    node.stop();
+}
+
+/// A hand-over the new process cannot take (here its build does not
+/// re-exec in place, so the runs are not its children) falls back to the
+/// drain abort: the handed run is killed and goes back to pending in its
+/// session with its budget refunded, then resumes on the new build.
+#[test]
+fn a_failed_adoption_falls_back_to_the_drain_abort() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let gate = dir.join("release-open");
+    let releases = Releases::start(gate.clone());
+    let s = setup(
+        dir,
+        1,
+        "auto_upgrade = \"match\"",
+        &[("AXE_BUILD_ARTIFACT", SERVER)],
+    );
+    // No `exec`: the new node is the wrapper shell's child, not the process
+    // that spawned the runs. Its pid goes to `inner.pid`.
+    let forking = format!(
+        "#!/bin/sh\nAXE_BUILD_ARTIFACT={SERVER} {:?} \"$@\" &\necho $! > {:?}\nwait\n",
+        real(dir).display().to_string(),
+        dir.join("inner.pid").display().to_string()
+    );
+    releases.publish(SERVER, forking.as_bytes(), None);
+    add(&s, "long");
+    let node = Node::start(&s, dir, &releases.url);
+    wait_for("run 1", || dir.join("started-1").exists());
+    let first = worker_pid(dir, 1);
+    std::fs::remove_file(dir.join("started-1")).unwrap();
+    std::fs::write(&gate, "").unwrap();
+    wait_for("the new build to register", || node_build(&s) == SERVER);
+    wait_for("run 1 resumed", || dir.join("started-1").exists());
+    wait_for("the handed worker to end", || !pid_alive(first));
+    let r = runs(&s, 1);
+    assert_eq!(r.len(), 2, "{r:?}");
+    assert_eq!(r[1]["end_reason"], "drain", "{r:?}");
+    assert_eq!(kinds(&s, 1, "run_interrupted"), 1);
+    let sessions: Vec<String> = std::fs::read_to_string(dir.join("sessions-1"))
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0], sessions[1], "it resumes its session");
+    assert!(node.log().contains("not adopted"), "{}", node.log());
+    std::fs::write(dir.join("go-1"), "").unwrap();
+    wait_for("task 1 done", || task(&s, 1)["state"] == "done");
+    assert_eq!(task(&s, 1)["runs"], 1, "the aborted run was refunded");
+    let inner: i32 = std::fs::read_to_string(dir.join("inner.pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    unsafe {
+        libc::kill(inner, libc::SIGTERM);
+    }
+    wait_for("the inner node to stop", || !pid_alive(inner));
+    drop(node);
+}
+
+/// A build that fails its start check (it refuses this node's config) with
+/// runs handed to it gives them back: the old binary, re-exec'd, adopts
+/// them and they finish there.
+#[test]
+fn a_failed_start_check_gives_the_runs_back_to_the_old_build() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let gate = dir.join("release-open");
+    let releases = Releases::start(gate.clone());
+    let s = setup(
+        dir,
+        1,
+        "auto_upgrade = \"match\"",
+        &[("AXE_BUILD_ARTIFACT", SERVER)],
+    );
+    let broken = format!(
+        "#!/bin/sh\ncase \"$1\" in config) echo 'unknown field' >&2; exit 1;; esac\nAXE_BUILD_ARTIFACT={SERVER} exec {:?} \"$@\"\n",
+        real(dir).display().to_string()
+    );
+    releases.publish(SERVER, broken.as_bytes(), None);
+    add(&s, "long");
+    let mut node = Node::start(&s, dir, &releases.url);
+    wait_for("run 1", || dir.join("started-1").exists());
+    let worker = worker_pid(dir, 1);
+    std::fs::write(&gate, "").unwrap();
+    wait_for("the rollback", || node.log().contains("not trying"));
+    wait_for("the adoption", || node.log().contains("adopted run"));
+    assert!(node.alive(), "{}", node.log());
+    assert!(pid_alive(worker), "{}", node.log());
+    assert_eq!(task(&s, 1)["state"], "in_progress");
+    std::fs::write(dir.join("go-1"), "").unwrap();
+    wait_for("task 1 done", || task(&s, 1)["state"] == "done");
+    wait_for("the run to end", || !runs(&s, 1)[0]["ended_at"].is_null());
+    let r = runs(&s, 1);
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert_eq!(r[0]["end_reason"], "exit", "{r:?}");
+    assert_eq!(kinds(&s, 1, "run_interrupted"), 0);
     node.stop();
 }
 
