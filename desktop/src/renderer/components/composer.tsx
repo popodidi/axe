@@ -15,6 +15,11 @@
  * Picking its chat (hud-store.ts `composerFocus`) focuses the field as soon
  * as it renders for that chat.
  *
+ * A draft thread's composer (`chatId` null, task 3826) has no chat yet:
+ * it keeps no saved draft, and its first send
+ * calls `create` for the thread, posts there, then `onCreated`. A failed
+ * post keeps the text; its retry finds the same thread.
+ *
  * A message's Reply makes the next send a reply to it: a chip above the
  * field reads "Replying to <name>" with the original's first line; × or
  * Esc cancels it, and a send clears it (a failed send keeps it).
@@ -69,14 +74,29 @@ export function AttachmentChip({ file, onRemove }: { file: Pending; onRemove: ()
   );
 }
 
-export function Composer({ chatId, me, variant, placeholder }: { chatId: number; me: string; variant: "primary" | "thread"; placeholder: string }) {
+export function Composer({
+  chatId,
+  create,
+  onCreated,
+  me,
+  variant,
+  placeholder,
+}: {
+  /** null: a draft thread, created by the first send (`create`). */
+  chatId: number | null;
+  create?: () => Promise<number>;
+  onCreated?: (id: number) => void;
+  me: string;
+  variant: "primary" | "thread";
+  placeholder: string;
+}) {
   const api = useAxe();
   const qc = useQueryClient();
   const recorder = useRecorder();
   const hud = useHudStore();
   const cancelled = useHud((s) => s.cancelRecording);
-  const focusWanted = useHud((s) => s.composerFocus === chatId);
-  const reply = useHud((s) => (s.reply?.chat === chatId ? s.reply.message : null));
+  const focusWanted = useHud((s) => chatId !== null && s.composerFocus === chatId);
+  const reply = useHud((s) => (chatId !== null && s.reply?.chat === chatId ? s.reply.message : null));
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
   const [sending, setSending] = useState(false);
@@ -127,9 +147,10 @@ export function Composer({ chatId, me, variant, placeholder }: { chatId: number;
     setFiles((p) => (release(p), []));
     setError("");
     key.current = null;
-    void api.getDraft(chatId).then((d) => {
-      if (live && !touched.current) setText(d);
-    });
+    if (chatId !== null)
+      void api.getDraft(chatId).then((d) => {
+        if (live && !touched.current) setText(d);
+      });
     return () => {
       live = false;
       // Leaving the chat drops a recording or a transcription in progress.
@@ -160,7 +181,7 @@ export function Composer({ chatId, me, variant, placeholder }: { chatId: number;
     touched.current = true;
     setNote("");
     setText(t);
-    api.setDraft(chatId, t);
+    if (chatId !== null) api.setDraft(chatId, t);
   };
 
   const upload = async (list: File[]) => {
@@ -189,13 +210,15 @@ export function Composer({ chatId, me, variant, placeholder }: { chatId: number;
     setSending(true);
     setError("");
     try {
-      putSent(qc, await unwrap(api.sendMessage({ chatId, text, attachments, idempotencyKey: key.current.key, ...(replyTo ? { replyTo } : {}) })));
+      const to = chatId ?? (await create!());
+      putSent(qc, await unwrap(api.sendMessage({ chatId: to, text, attachments, idempotencyKey: key.current.key, ...(replyTo ? { replyTo } : {}) })));
       key.current = null;
-      if (replyTo) hud.getState().replyTo(chatId, null);
+      if (replyTo) hud.getState().replyTo(to, null);
       touched.current = true;
       setText("");
       setFiles((p) => (release(p), []));
-      api.setDraft(chatId, "");
+      if (chatId !== null) api.setDraft(chatId, "");
+      else onCreated?.(to);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Not sent");
     } finally {
@@ -347,7 +370,7 @@ export function Composer({ chatId, me, variant, placeholder }: { chatId: number;
           original={reply}
           me={me}
           onCancel={() => {
-            hud.getState().replyTo(chatId, null);
+            if (chatId !== null) hud.getState().replyTo(chatId, null);
             area.current?.focus();
           }}
         />

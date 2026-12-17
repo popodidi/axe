@@ -294,8 +294,12 @@ export function putSent(qc: QueryClient, m: ChatMessage) {
   applyEvent(qc, { type: "message", chat_id: m.chat_id, message: m, ...tag }, m.sender, [m.chat_id]);
 }
 
+/** Whether message `m` has a thread with messages in it: a thread opened
+ * and never written in (before task 3826 opening one created it) is none. */
+export const hasReplies = (m: Pick<ChatMessage, "thread">) => (m.thread?.reply_count ?? 0) > 0;
+
 /** Opens (or finds) the thread of message `m`: its chat. */
-export async function threadOf(api: AxeApi, qc: QueryClient, chat: number, m: ChatMessage): Promise<Chat> {
+export async function threadOf(api: AxeApi, qc: QueryClient, chat: number, m: Pick<ChatMessage, "id" | "thread">): Promise<Chat> {
   const known = m.thread ? qc.getQueryData<Chat[]>(keys.chats)?.find((c) => c.id === m.thread!.chat_id) : undefined;
   if (known) return known;
   const t = await unwrap(api.openThread(chat, m.id));

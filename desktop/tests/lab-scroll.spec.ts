@@ -59,7 +59,10 @@ test("⌘K: a thread in another chat opens that chat at its end at once, not by 
     for (let i = 0; i < 80; i++) api.say(2, i % 3 ? "bot:ops" : "owner", `Rollout step ${i}: the canary, its checks and the next region.`);
     const root = api.messages.get(2)!.find((m) => m.text.startsWith("Rollout step 70:"))!;
     await api.openThread(2, root.id);
-    api.chats.find((c) => c.kind === "thread" && c.root_message_id === root.id)!.title = "Rollout plan";
+    const t = api.chats.find((c) => c.kind === "thread" && c.root_message_id === root.id)!;
+    t.title = "Rollout plan";
+    // A thread with a message: an empty one is not listed (task 3826).
+    api.say(t.id, "bot:ops", "Canary first, then the next region.");
   });
   // ops seen once (its messages cached), then back to cos, read halfway up.
   await pick(page, /^ops/);

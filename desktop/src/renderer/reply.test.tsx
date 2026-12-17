@@ -159,8 +159,9 @@ describe("Reply", () => {
     // The root belongs to the main chat: no Reply on it in the pane.
     await eventually(() => expect(pane.querySelector("article")).toBeTruthy());
     expect(within(pane.querySelector("article")!).queryByRole("button", { name: "Reply" })).toBeNull();
-    const thread = app.hud.getState().threadId!;
-    act(() => void api.say(thread, "bot:cos", "first in thread"));
+    // A draft (task 3826): the first send creates the thread.
+    await app.user.type(pane.querySelector("textarea")!, "first in thread{Enter}");
+    await eventually(() => expect(app.hud.getState().threadId).not.toBeNull());
     const inPane = () => [...pane.querySelectorAll<HTMLElement>("article")].find((a) => a.textContent?.includes("first in thread"));
     await eventually(() => expect(inPane()).toBeTruthy());
     await app.user.click(within(inPane()!).getByRole("button", { name: "Reply" }));

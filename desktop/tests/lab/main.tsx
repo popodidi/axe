@@ -50,7 +50,7 @@ if (state === "many") {
     const kind = i % 5;
     const id = i;
     if (kind === 0 && i > 4)
-      api.chats.push(chatOf(id, ["owner", `bot:${name(i - 2)}`], { kind: "thread", parent_chat_id: i - 2, root_message_id: 1, title: `Follow-up on the deploy plan for the staging cluster, the database migration window and the rollback checklist #${i}`, updated_at: at(i) }));
+      api.chats.push(chatOf(id, ["owner", `bot:${name(i - 2)}`], { kind: "thread", parent_chat_id: i - 2, root_message_id: 1, last_message: 1, title: `Follow-up on the deploy plan for the staging cluster, the database migration window and the rollback checklist #${i}`, updated_at: at(i) }));
     else if (kind === 4) api.chats.push(chatOf(id, [`bot:${name(i)}`, `bot:${name(i + 7)}`], { updated_at: at(i) }));
     else api.chats.push(chatOf(id, ["owner", `bot:${name(i)}`], { updated_at: at(i) }));
     api.messages.set(id, []);

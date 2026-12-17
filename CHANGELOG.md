@@ -14,6 +14,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Fixes
 
+- **Reply in thread in axe Desktop no longer creates an empty thread.** It opens a draft (the message and an empty composer) with nothing stored; your first send creates the thread with that message, and closing the draft leaves no thread. Threads opened earlier and never written in no longer show as threads, and the owner's new `axe chat prune` lists them (`--apply` deletes them, `POST /api/chats/prune`). (task 3826)
 - **axe Desktop drags by its top band again with ⌘K open.** The search scrim no longer covers the window's drag strip, so the window moves from the top band on every screen; only the strip's own controls (search, profile, Portal, Settings, dock) do not drag.
 - **Picking a chat or thread in axe Desktop no longer scrolls through it.** A ⌘K pick of a thread in another chat, or of another thread in the open chat, could glide the lane through its whole history to the end, because the list kept the last chat's position and took your own newer messages there as just sent. Now each chat and thread opens at its latest message at once, and the chat beside an open thread stays where it was. (task 3790)
 

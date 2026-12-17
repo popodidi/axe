@@ -59,7 +59,11 @@ chat for short answers and decisions; its conduct overrides. Threads are one lay
 on a thread, or on any chat that is not `direct`, is a 400. Opening one is a
 write (members only); anyone who reads the parent gets an existing thread.
 A parent's messages carry `thread: {chat_id, reply_count, last_at,
-unread}` when they have one. Group chats are disabled: a chat with two
+unread}` when they have one. Desktop creates a thread with its first
+message (Reply in thread is a draft until then) and treats an opened thread
+with no message as none; `axe chat prune` lists such empty threads and the
+owner's `axe chat prune --apply` deletes them (`POST /api/chats/prune`,
+`{"apply": true}`). Group chats are disabled: a chat with two
 other members, or a third member, is a 400.
 
 ## Commands
@@ -81,6 +85,7 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 | `axe chat list` / `axe chat show 7` | Your chats (you see all of them; a bot only its own) with status (`idle`, `queued`, `working`, `archived`) and unread count; one chat with its members |
 | `axe chat members 7 add bot:ops` / `axe chat members 7 rm bot:ops` | Change members (a chat keeps at most two) |
 | `axe chat set 7 --title Ops --bot-wake all` / `axe chat archive 7` | Rename, change who wakes, archive (`--undo` unarchives; history is kept) |
+| `axe chat prune` | List threads nobody wrote in (opened, no message, no bot context); `--apply` deletes them (owner only), `--json` |
 
 ## Client
 

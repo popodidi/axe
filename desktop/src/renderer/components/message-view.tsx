@@ -460,7 +460,7 @@ export function MessageView({
       {!f.deleted && refs.hasDock && refs.dock}
       {!f.deleted && <Buttons chat={chat} m={m} readOnly={readOnly} decided={decided} />}
       {!f.deleted && <Reactions chat={chat} m={m} me={me} readOnly={readOnly} />}
-      {!inThread && m.thread && m.thread.reply_count >= 0 && (
+      {!inThread && m.thread && m.thread.reply_count > 0 && (
         <button type="button" className={styles.threadPill} onClick={(e) => onOpenThread(m, e.currentTarget)}>
           ↳ {m.thread.reply_count} {m.thread.reply_count === 1 ? "reply" : "replies"}
         </button>

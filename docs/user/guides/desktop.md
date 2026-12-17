@@ -105,7 +105,11 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Clicking a quote scrolls to the original, loading older history if
   needed, and marks it; a deleted original shows **Message deleted**.
   **Reply in thread** opens a [thread](axe-chat.md#threads) off the message
-  instead (`desktop/src/renderer/components/reply-quote.tsx`).
+  instead (`desktop/src/renderer/components/reply-quote.tsx`). On a message
+  without replies it is a draft: the message and an empty composer, with
+  nothing stored. Your first send creates the thread with that message;
+  closing the draft leaves no thread. A thread opened earlier and never
+  written in shows as none (`desktop/src/renderer/components/chat-surface.tsx`).
 - Clicking a ref opens it in your browser: a task, routine, doc, goal, bot
   or service opens its portal page; a blob opens a link the server signs
   for it (valid one hour, the same signature as `axe blob add --link`), so

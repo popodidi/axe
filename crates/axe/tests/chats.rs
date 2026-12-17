@@ -1692,6 +1692,97 @@ fn threads_are_one_layer_and_presses_wake_the_bot() {
     assert_eq!(s, 400, "{v}");
 }
 
+/// Task 3826: a thread opened and never written in (Desktop opened one on
+/// Reply in thread, before the first message) is listed by `axe chat
+/// prune` and deleted by the owner's `--apply` (a bot: 403). A thread with
+/// a message stays; the root of a deleted one has no `thread` marker, the
+/// owner's socket gets `chat_removed`, and the message can start a new one.
+#[test]
+fn the_owner_prunes_threads_nobody_wrote_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    add_bot(&srv, dir.path(), "a");
+    let chat = owner_chat(&srv, "a");
+    let open = |root: i64| {
+        let (s, t) = send(
+            &srv,
+            "POST",
+            &format!("/api/chats/{chat}/messages/{root}/thread"),
+            json!({}),
+        );
+        assert_eq!(s, 201, "{t}");
+        t["id"].as_i64().unwrap()
+    };
+    let empty_root = say(&srv, chat, "owner", "never replied", None)["id"]
+        .as_i64()
+        .unwrap();
+    let empty = open(empty_root);
+    let used_root = say(&srv, chat, "owner", "replied", None)["id"]
+        .as_i64()
+        .unwrap();
+    let used = open(used_root);
+    say(&srv, used, "owner", "the reply", None);
+
+    let (s, v) = send(&srv, "POST", "/api/chats/prune", json!({"actor": "bot:a"}));
+    assert_eq!(s, 403, "{v}");
+    let listed = srv.ok(&["chat", "prune"]);
+    let lists = |id: i64| {
+        listed
+            .lines()
+            .any(|l| l.starts_with(&format!("{id} thread")))
+    };
+    assert!(lists(empty) && !lists(used), "{listed}");
+    assert!(
+        listed.contains("1 empty thread (--apply deletes them)"),
+        "{listed}"
+    );
+    // Listing deleted nothing.
+    assert_eq!(srv.get(&format!("/api/chats/{empty}"))["id"], json!(empty));
+
+    let mut ws = chat_socket(&srv, "").unwrap();
+    catch_up(&mut ws);
+    let (s, v) = send(&srv, "POST", "/api/chats/prune", json!({"apply": true}));
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["applied"], json!(true));
+    let ids: Vec<i64> = v["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![empty]);
+    loop {
+        match frame(&mut ws) {
+            Frame::Json(f) if f["type"] == "chat_removed" => {
+                assert_eq!(f["chat_id"].as_i64(), Some(empty));
+                break;
+            }
+            Frame::Json(_) => {}
+            f => panic!("no chat_removed: {f:?}"),
+        }
+    }
+    let (s, _) = send(&srv, "GET", &format!("/api/chats/{empty}"), Value::Null);
+    assert_eq!(s, 404);
+    let log = srv.get(&format!("/api/chats/{chat}/messages"));
+    let thread_of = |id: i64| {
+        log["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"].as_i64() == Some(id))
+            .unwrap()["thread"]
+            .clone()
+    };
+    assert!(thread_of(empty_root).is_null(), "{log}");
+    assert_eq!(thread_of(used_root)["chat_id"].as_i64(), Some(used));
+    assert_eq!(srv.get(&format!("/api/chats/{used}"))["id"], json!(used));
+    // Nothing left to prune; the message starts a new thread.
+    assert!(srv
+        .ok(&["chat", "prune", "--apply"])
+        .contains("0 empty threads deleted"));
+    assert_ne!(open(empty_root), empty);
+}
+
 /// An echo bot: a socket on the chat as `bot:<name>`, answering every
 /// message that woke it (`flags.woke`) with a reply to it, until `stop`.
 fn echo_bot(

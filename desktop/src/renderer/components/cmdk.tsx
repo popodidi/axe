@@ -71,7 +71,8 @@ export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = []): 
   for (const c of chats) {
     if (c.archived_at) continue;
     if (isThread(c)) {
-      if (!c.parent_chat_id) continue;
+      // Opened and never written in (task 3826): not a thread yet.
+      if (!c.parent_chat_id || c.last_message == null) continue;
       out.push({ id: `t${c.id}`, label: c.title || `Thread ${c.id}`, hint: `Thread · ${chatTitle(c, me)}`, chat: c.parent_chat_id, thread: c.id, bot: null, rank: isReadOnly(c, me) ? 1 : 0, ...activity(c) });
     } else if (isReadOnly(c, me)) {
       if (botsOf(c).length < 2) continue;

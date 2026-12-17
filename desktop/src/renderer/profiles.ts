@@ -33,7 +33,7 @@ export function useProfileReset(activeId: string | null | undefined) {
     if (last.current === activeId) return;
     last.current = activeId;
     qc.clear();
-    hud.setState({ chatId: null, threadId: null, cmdk: false, lightbox: null });
+    hud.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, lightbox: null });
   }, [activeId, qc, hud]);
 }
 

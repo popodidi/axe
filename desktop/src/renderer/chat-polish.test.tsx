@@ -210,9 +210,12 @@ describe("thread root and separator", () => {
     expect(pane.querySelector("blockquote")).toBeNull();
     expect([...pane.querySelectorAll("article")].every((a) => log().contains(a))).toBe(true);
 
-    const thread = api.chats.find((c) => c.kind === "thread")!;
-    act(() => void api.say(thread.id, "bot:cos", "first reply"));
+    // A draft until the first send (task 3826), which creates the thread.
+    expect(api.chats.some((c) => c.kind === "thread")).toBe(false);
+    const box = document.querySelector<HTMLTextAreaElement>('textarea[data-composer="thread"]')!;
+    await app.user.type(box, "first reply{Enter}");
     await eventually(() => expect(screen.getByRole("separator", { name: "1 reply" })).toBeTruthy());
+    const thread = api.chats.find((c) => c.kind === "thread")!;
     act(() => void api.say(thread.id, "bot:cos", "second reply"));
     await eventually(() => expect(screen.getByRole("separator", { name: "2 replies" })).toBeTruthy());
     const column = log().firstElementChild!;

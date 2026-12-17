@@ -97,6 +97,7 @@ export function Hud({
   const resizing = useHud((s) => s.resizing);
   const chatId = useHud((s) => s.chatId);
   const threadId = useHud((s) => s.threadId);
+  const threadDraft = useHud((s) => s.threadDraft);
   const cmdk = useHud((s) => s.cmdk);
   const lightbox = useHud((s) => s.lightbox);
   const connected = conn.status === "connected" || conn.status === "reconnecting";
@@ -387,9 +388,15 @@ export function Hud({
         capabilities={conn.capabilities}
         status={status}
         onSwitcher={() => store.getState().setCmdk(true)}
+        draft={threadDraft}
         onOpenThread={(t, o) => {
-          opener.current = o;
+          // A draft's first send keeps the draft's opener.
+          if (o) opener.current = o;
           store.getState().openThread(t.id);
+        }}
+        onDraftThread={(root, o) => {
+          opener.current = o;
+          store.getState().draftThread(root);
         }}
         onCloseThread={closeThread}
         onChat={(id) => store.getState().setChat(id)}

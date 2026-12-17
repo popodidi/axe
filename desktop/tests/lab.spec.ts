@@ -19,6 +19,13 @@ async function openThread(page: Page) {
   await expect(page.locator('[data-pane="thread"]')).toBeVisible();
 }
 
+/** A draft thread's first send (task 3826): the thread exists from here on. */
+async function firstReply(page: Page, text: string) {
+  await page.getByRole("textbox", { name: "Reply in thread" }).fill(text);
+  await page.getByRole("textbox", { name: "Reply in thread" }).press("Enter");
+  await expect(page.getByRole("log", { name: "Thread messages" })).toContainText(text);
+}
+
 test("narrow: the thread replaces the primary chat in place", async ({ page }) => {
   await openThread(page);
   const surface = await box(page, '[data-testid="chat-surface"]');
@@ -60,13 +67,14 @@ test("wide: primary left and thread right, side by side; the switch keeps thread
 
 test("closing the thread returns focus to what opened it", async ({ page }) => {
   await openThread(page);
+  await firstReply(page, "first");
   await page.keyboard.press(`${mod}+Shift+F`);
   const msg = page.locator("article").filter({ hasText: "Hello, I am" });
   await page.getByRole("button", { name: "Close thread" }).click();
   await expect(page.locator('[data-pane="thread"]')).toHaveCount(0);
   await expect(msg.getByRole("button", { name: "Reply in thread" })).toBeFocused();
   // Opened from its pill, Esc closes it with the same focus return.
-  const pill = msg.getByRole("button", { name: /replies/ });
+  const pill = msg.getByRole("button", { name: /^↳ 1 reply/ });
   await pill.click();
   await expect(page.locator('[data-pane="thread"]')).toBeVisible();
   await page.keyboard.press("Escape");
@@ -664,11 +672,12 @@ test.describe("reduced motion: the working glyph", () => {
 
 test("thread: the root scrolls away with the replies; one N-replies row sits between", async ({ page }) => {
   await openThread(page);
+  await firstReply(page, `Reply 1: ${"a longer line of text to fill the pane. ".repeat(3)}`);
   await page.evaluate(() => {
     type Api = { chats: { id: number; kind: string }[]; say(chat: number, sender: string, text: string): void };
     const api = (window as unknown as { lab: { api: Api } }).lab.api;
     const t = api.chats.find((c) => c.kind === "thread")!;
-    for (let i = 1; i <= 14; i++) api.say(t.id, "bot:cos", `Reply ${i}: ${"a longer line of text to fill the pane. ".repeat(3)}`);
+    for (let i = 2; i <= 14; i++) api.say(t.id, "bot:cos", `Reply ${i}: ${"a longer line of text to fill the pane. ".repeat(3)}`);
   });
   const log = page.getByRole("log", { name: "Thread messages" });
   const sep = log.getByRole("separator", { name: "14 replies" });
@@ -680,7 +689,8 @@ test("thread: the root scrolls away with the replies; one N-replies row sits bet
     const s = getComputedStyle(el);
     return [s.borderLeftWidth, s.backgroundColor, s.position, s.paddingLeft];
   };
-  expect(await root.evaluate(look)).toEqual(await log.locator("article").nth(1).evaluate(look));
+  // Against a reply from the same sender (the first reply is the owner's).
+  expect(await root.evaluate(look)).toEqual(await log.locator("article").nth(2).evaluate(look));
   expect(await root.evaluate((el) => getComputedStyle(el).position)).not.toBe("sticky");
   // The separator's rule is a hairline right of the label.
   const rule = await sep.evaluate((el) => {

@@ -25,6 +25,12 @@
  * chat scrolls the main chat to it (loading older history until it is
  * there) and marks it briefly; narrow, the thread closes first.
  *
+ * Reply in thread on a message without replies opens a draft thread
+ * (task 3826): the same pane on its root with an empty composer, nothing
+ * stored. The first send creates the thread and posts to it; closing the
+ * draft leaves nothing. A thread with no messages (opened before, never
+ * written in) counts as none: no pill, and opening it is a draft too.
+ *
  * A reply's quote (Reply, or a bot's `reply_to`) scrolls its own list to
  * the original the same way, loading older history until it is there.
  *
@@ -38,7 +44,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { botsOf, flagsOf, isReadOnly, isThread, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
-import { loadUntil, threadOf, useMessages } from "../chat-data";
+import { hasReplies, keys, loadUntil, threadOf, useMessages } from "../chat-data";
 import { StatusLine } from "./bot-status";
 import { Composer } from "./composer";
 import { MessageView, type Decision } from "./message-view";
@@ -102,6 +108,7 @@ function MessageList({
   onChat,
   empty,
   root,
+  draft = false,
   jump = null,
   onShowInChat,
 }: {
@@ -115,6 +122,8 @@ function MessageList({
   empty: ReactNode;
   /** A thread's root message: first in the scroll, before the replies separator. */
   root?: { chat: Chat; m: ChatMessage; readOnly: boolean; quoted?: ChatMessage };
+  /** A draft thread: no chat yet, so no messages to load (`chat` is the parent). */
+  draft?: boolean;
   /** Scroll to this message (loading older history first) and mark it. */
   jump?: Jump | null;
   /** The root's Show in chat. */
@@ -122,7 +131,7 @@ function MessageList({
 }) {
   const api = useAxe();
   const qc = useQueryClient();
-  const q = useMessages(chat.id);
+  const q = useMessages(draft ? null : chat.id);
   const box = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   /** Pinned to the end: new messages and late-growing content keep it there. */
@@ -223,7 +232,8 @@ function MessageList({
     return out;
   }, [list]);
   let content: ReactNode;
-  if (q.isPending) content = <p className={styles.note}>Loading…</p>;
+  if (draft) content = <p className={styles.note}>{empty}</p>;
+  else if (q.isPending) content = <p className={styles.note}>Loading…</p>;
   else if (q.isError)
     content = (
       <div className={styles.note} role="alert">
@@ -426,26 +436,52 @@ export type ChatSurfaceProps = {
   actions?: ReactNode;
   status?: ReactNode;
   onSwitcher?: () => void;
+  /** The root message of a draft thread (nothing stored yet) in `chat`. */
+  draft?: number | null;
   onOpenThread: (thread: Chat, opener: HTMLElement | null) => void;
+  /** Reply in thread on a message without a thread: a draft on it. */
+  onDraftThread: (root: number, opener: HTMLElement) => void;
   onCloseThread: () => void;
   onChat: (id: number) => void;
 };
 
-export function ChatSurface({ chat, thread, me, capabilities, actions, status, onSwitcher, onOpenThread, onCloseThread, onChat }: ChatSurfaceProps) {
+/** What the thread pane shows: a thread, or a draft on message `root`. */
+type Pane = { key: string; chat: number; thread: Chat | null; root: number | null };
+
+export function ChatSurface({
+  chat,
+  thread,
+  draft = null,
+  me,
+  capabilities,
+  actions,
+  status,
+  onSwitcher,
+  onOpenThread,
+  onDraftThread,
+  onCloseThread,
+  onChat,
+}: ChatSurfaceProps) {
   const api = useAxe();
   const qc = useQueryClient();
   const [error, setError] = useState("");
   const readOnly = isReadOnly(chat, me);
   const canThread = capabilities.includes(CAP.threads) && !isThread(chat);
   const title = chatTitle(chat, me);
-  // A closing pane keeps showing its thread until its motion ends.
-  const motion = usePaneMotion(thread ? String(thread.id) : null, true, String(chat.id));
-  const [kept, setKept] = useState(thread);
-  if (thread && thread !== kept) setKept(thread);
-  const shown = thread ?? (motion.shown && kept?.parent_chat_id === chat.id ? kept : null);
+  const open: Pane | null = thread
+    ? { key: String(thread.id), chat: thread.parent_chat_id ?? chat.id, thread, root: thread.root_message_id ?? null }
+    : draft !== null
+      ? { key: `draft:${draft}`, chat: chat.id, thread: null, root: draft }
+      : null;
+  // A closing pane keeps showing its thread until its motion ends; the
+  // first send turns a draft into its thread in place (no close and open).
+  const motion = usePaneMotion(open ? `r${open.root}` : null, true, String(chat.id));
+  const [kept, setKept] = useState(open);
+  if (open && (open.key !== kept?.key || open.thread !== kept.thread)) setKept(open);
+  const shown = open ?? (motion.shown && kept?.chat === chat.id ? kept : null);
   const parent = useMessages(shown ? chat.id : null);
-  const root = parent.data?.find((m) => m.id === shown?.root_message_id);
-  const rootId = shown?.root_message_id ?? null;
+  const root = parent.data?.find((m) => m.id === shown?.root);
+  const rootId = shown?.root ?? null;
   const rootMissing = !!parent.data && rootId !== null && !root;
   // A root older than the latest page: load history until it is there.
   useEffect(() => {
@@ -459,7 +495,22 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
     if (resizer && getComputedStyle(resizer).display === "none") onCloseThread();
     setJump((j) => ({ id, n: (j?.n ?? 0) + 1, chat: chat.id }));
   };
-  const threadReadOnly = shown ? isReadOnly(shown, me) : false;
+  const threadReadOnly = shown?.thread ? isReadOnly(shown.thread, me) : readOnly;
+  /** The thread a draft's first send created: shown once that send is in. */
+  const created = useRef<Chat | null>(null);
+  const createThread = async () => {
+    const r = shown?.root;
+    if (r == null) throw new Error("No message to start a thread on");
+    try {
+      created.current = await threadOf(api, qc, chat.id, parent.data?.find((m) => m.id === r) ?? { id: r, thread: null });
+      // A draft's thread has no messages yet: its list starts empty, so the
+      // first send counts once (from the reply, or else from the socket).
+      qc.setQueryData<ChatMessage[]>(keys.messages(created.current.id), (l) => l ?? []);
+    } catch (e) {
+      throw e instanceof ApiError && e.status === 403 ? new Error("Only members can start a thread here") : e;
+    }
+    return created.current.id;
+  };
   const [threadWidth, setThreadWidth] = useState(storedWidth);
   const surface = useRef<HTMLElement>(null);
   // The chosen width as a custom property; CSS clamps it to the card.
@@ -473,6 +524,8 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
 
   const openThread = async (m: ChatMessage, opener: HTMLElement) => {
     setError("");
+    // No replies yet: a draft; the thread is created by the first send.
+    if (!hasReplies(m)) return onDraftThread(m.id, opener);
     try {
       onOpenThread(await threadOf(api, qc, chat.id, m), opener);
     } catch (e) {
@@ -483,7 +536,7 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
   return (
     <section
       className={styles.surface}
-      data-thread={thread ? "open" : "closed"}
+      data-thread={open ? "open" : "closed"}
       data-moving={motion.phase || undefined}
       data-testid="chat-surface"
       ref={surface}
@@ -524,7 +577,7 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
           {readOnly ? <ReadOnlyFooter chat={chat} /> : <Composer chatId={chat.id} me={me} variant="primary" placeholder={`Message ${title}…`} />}
         </div>
       </div>
-      {thread && <ThreadResizer width={threadWidth} onWidth={resize} />}
+      {open && <ThreadResizer width={threadWidth} onWidth={resize} />}
       {shown && (
         <SlidePane
           phase={motion.phase}
@@ -546,8 +599,9 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
             </button>
           </header>
           <MessageList
-            key={shown.id}
-            chat={shown}
+            key={shown.key}
+            chat={shown.thread ?? chat}
+            draft={!shown.thread}
             me={me}
             inThread
             readOnly={threadReadOnly}
@@ -559,8 +613,19 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
             onShowInChat={showInChat}
           />
           <div className={styles.dock} data-variant="thread">
-            {!threadReadOnly && <StatusLine chat={shown} bot={title} />}
-            {threadReadOnly ? <ReadOnlyFooter chat={shown} /> : <Composer chatId={shown.id} me={me} variant="thread" placeholder="Reply in thread…" />}
+            {!threadReadOnly && shown.thread && <StatusLine chat={shown.thread} bot={title} />}
+            {threadReadOnly ? (
+              <ReadOnlyFooter chat={shown.thread ?? chat} />
+            ) : (
+              <Composer
+                chatId={shown.thread?.id ?? null}
+                create={shown.thread ? undefined : createThread}
+                onCreated={() => created.current && onOpenThread(created.current, null)}
+                me={me}
+                variant="thread"
+                placeholder="Reply in thread…"
+              />
+            )}
           </div>
         </SlidePane>
       )}

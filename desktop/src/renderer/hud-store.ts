@@ -23,6 +23,12 @@
  * `reply` is the message a chat's (or thread's) composer is replying to,
  * from a message's Reply action: one at a time, dropped on send, on Esc or
  * ×, on opening another chat, and with its thread when that closes.
+ *
+ * `threadDraft` is a thread not created yet (task 3826): Reply in thread on
+ * a message without one opens the pane on its root message with an empty
+ * composer, and nothing is stored until the first send creates the thread
+ * (then `openThread` takes over). Closing it, or opening another chat,
+ * leaves nothing behind.
  */
 import { createContext, useContext } from "react";
 import type { ChatMessage } from "../shared/api-types";
@@ -45,6 +51,8 @@ export type HudState = {
   resizing: boolean;
   chatId: number | null;
   threadId: number | null;
+  /** The root message (in chat `chatId`) of a thread being drafted. */
+  threadDraft: number | null;
   cmdk: boolean;
   composerFocus: number | null;
   lightbox: { src: string; name: string } | null;
@@ -69,6 +77,8 @@ export type HudState = {
   takeOver(): boolean;
   setChat(id: number | null): void;
   openThread(id: number): void;
+  /** Opens a draft thread on message `root` of the current chat: nothing stored yet. */
+  draftThread(root: number): void;
   closeThread(): void;
   /** Focuses chat (or thread) `id`'s composer once it renders; null drops it. */
   focusComposer(id: number | null): void;
@@ -90,6 +100,7 @@ export function createHud(init: Partial<Pick<HudState, "form" | "lastFloat" | "s
     resizing: false,
     chatId: null,
     threadId: null,
+    threadDraft: null,
     cmdk: false,
     composerFocus: null,
     lightbox: null,
@@ -111,9 +122,10 @@ export function createHud(init: Partial<Pick<HudState, "form" | "lastFloat" | "s
     setWidth: (width) => set({ width: clampWidth(width) }),
     setResizing: (resizing) => set({ resizing }),
     takeOver: () => false,
-    setChat: (id) => set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, composerFocus: null, reply: null })),
-    openThread: (id) => set({ threadId: id }),
-    closeThread: () => set((s) => ({ threadId: null, ...(s.reply && s.reply.chat === s.threadId ? { reply: null } : {}) })),
+    setChat: (id) => set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, threadDraft: null, composerFocus: null, reply: null })),
+    openThread: (id) => set({ threadId: id, threadDraft: null }),
+    draftThread: (root) => set({ threadId: null, threadDraft: root }),
+    closeThread: () => set((s) => ({ threadId: null, threadDraft: null, ...(s.reply && s.reply.chat === s.threadId ? { reply: null } : {}) })),
     focusComposer: (composerFocus) => set({ composerFocus }),
     setCmdk: (open) => set({ cmdk: open }),
     setLightbox: (lightbox) => set({ lightbox }),
@@ -129,7 +141,7 @@ export function createHud(init: Partial<Pick<HudState, "form" | "lastFloat" | "s
       if (s.recording) return set({ recording: false, cancelRecording: s.cancelRecording + 1 }), "recording";
       if (s.form === "pill") return null;
       if (s.reply) return set({ reply: null }), "reply";
-      if (s.threadId !== null) return s.closeThread(), "thread";
+      if (s.threadId !== null || s.threadDraft !== null) return s.closeThread(), "thread";
       if (s.form === "side") return null;
       if (s.form === "focus") return set({ form: "card", lastFloat: "card" }), "focus";
       return set({ form: "pill" }), "card";

@@ -43,7 +43,7 @@ describe("⌘K rows", () => {
   it("show a long title whole only in the row's tooltip", async () => {
     const api = new MockApi(new Map(), false);
     const long = "A very long thread title ".repeat(12).trim();
-    api.chats = [chatOf(1, ["owner", "bot:cos"]), chatOf(2, ["owner", "bot:cos"], { kind: "thread", title: long, parent_chat_id: 1, root_message_id: 9 })];
+    api.chats = [chatOf(1, ["owner", "bot:cos"]), chatOf(2, ["owner", "bot:cos"], { kind: "thread", title: long, parent_chat_id: 1, root_message_id: 9, last_message: 10 })];
     mount(api, []);
     await flush();
     const row = screen.getByRole("option", { name: new RegExp(`^${long}`) });
@@ -75,7 +75,9 @@ describe("⌘K order", () => {
       chatOf(1, ["owner", "bot:cos"], { updated_at: at(10) }),
       chatOf(2, ["owner", "bot:ops"], { updated_at: at(50) }),
       chatOf(3, ["bot:cos", "bot:ops"], { updated_at: at(40) }),
-      chatOf(4, ["owner", "bot:cos"], { kind: "thread", title: "Deploy plan", parent_chat_id: 1, root_message_id: 7, updated_at: at(30) }),
+      chatOf(4, ["owner", "bot:cos"], { kind: "thread", title: "Deploy plan", parent_chat_id: 1, root_message_id: 7, last_message: 8, updated_at: at(30) }),
+      // Opened and never written in (before task 3826): not listed.
+      chatOf(6, ["owner", "bot:cos"], { kind: "thread", title: "Empty", parent_chat_id: 1, root_message_id: 9, updated_at: at(60) }),
       chatOf(5, ["owner", "bot:tn"], { updated_at: at(20), archived_at: at(25) }),
     ];
     const picked: CmdkItem[] = [];
