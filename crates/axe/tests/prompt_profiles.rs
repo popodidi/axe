@@ -184,7 +184,8 @@ fn the_protocol_with_every_fact_on_is_the_source_without_its_markers() {
          it does not; `bot::protocol`): `control_plane` (the server has a portal domain),\n\
          `telegram` (the bot has an active Telegram channel), `tg_here` (it has, and\n\
          the run answers on Telegram rather than in an `axe_chat` chat), `retro`\n\
-         (retro on and Telegram) and `tunnels`. The `axe_chat` block is\n\
+         (retro on and Telegram), `tunnels` and `rc` (an eligible Axe Desktop client\n\
+         is connected). The `axe_chat` block is\n\
          synthesized per run after this file (`bot::messaging_section`). -->\n",
         "",
     );
@@ -203,8 +204,12 @@ fn a_register_reply_without_server_keeps_every_feature_on() {
     assert_eq!(old.portal_line(true), "Portal links: on");
     let b = bot_with_retro(true);
     let system = bot::system_prompt(&b, &Facts::new(&old, &b, true), &[]);
-    assert_eq!(system, bot::system_prompt(&b, &Facts::all_on(), &[]));
+    assert_eq!(
+        system,
+        bot::system_prompt(&b, &Facts::all_on().with_rc(&[]), &[])
+    );
     assert!(system.contains("/d/") && system.contains("axe tunnel"));
+    assert!(!system.contains("axe rc"));
 
     // A current server with no domain: both off.
     let off = server(None, false);

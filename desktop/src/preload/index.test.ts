@@ -22,7 +22,8 @@ describe("preload", () => {
        "getProfiles", "onProfiles", "createProfile", "updateProfile", "deleteProfile", "switchProfile", "restartDaemons", "getPairing", "onPairing", "dismissPairing", "connectPairing", "testConnection", "detectLocalServer", "setAppSettings", "revealDir",
        "getCli", "installCli", "repairCli", "copyShellEnv", "copyPathLine",
        "getUpdates", "onUpdates", "checkUpdates", "downloadUpdate", "installUpdate",
-       "setViewing", "onOpenChat", "notificationOffer", "enableNotifications", "onRcCall", "rcReply", "rcState",
+       "setViewing", "onOpenChat", "notificationOffer", "enableNotifications",
+       "onRcCall", "rcReply", "rcState", "getRcDrive", "onRcDrive", "rcRespondConsent", "rcTakeOver", "rcResume", "rcUndo", "rcHumanInput",
        "getNotificationRules", "setNotificationRule", "removeNotificationRule", "setNotificationSink", "openNotificationSettings"].sort(),
     );
     for (const v of Object.values(api)) expect(typeof v).toBe("function");

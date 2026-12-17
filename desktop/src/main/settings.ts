@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { MODEL_ID } from "../shared/stt";
-import { DEFAULT_APP, notificationPrefs, type AppSettings, type AppSettingsPatch, type UpdateChannel } from "../shared/profiles";
+import { DEFAULT_APP, notificationPrefs, rcSettings, type AppSettings, type AppSettingsPatch, type UpdateChannel } from "../shared/profiles";
 
 const channelOf = (v: unknown): UpdateChannel | null => (v === "beta" || v === "edge" ? v : null);
 
@@ -19,7 +19,13 @@ function clean(v: unknown): AppSettings {
   const r = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
   const theme = r.theme === "system" || r.theme === "dark" || r.theme === "light" ? r.theme : DEFAULT_APP.theme;
   const sttModel = typeof r.sttModel === "string" && MODEL_ID.test(r.sttModel) ? r.sttModel : null;
-  return { theme, updateChannel: channelOf(r.updateChannel) ?? DEFAULT_APP.updateChannel, notifications: notificationPrefs(r.notifications), sttModel };
+  return {
+    theme,
+    updateChannel: channelOf(r.updateChannel) ?? DEFAULT_APP.updateChannel,
+    notifications: notificationPrefs(r.notifications),
+    sttModel,
+    rc: rcSettings(r.rc),
+  };
 }
 
 export class AppSettingsStore {
@@ -64,12 +70,21 @@ export class AppSettingsStore {
 
   /** The stored settings (the update channel as Settings chose it). */
   get stored(): AppSettings {
-    return { ...this.data, notifications: { ...this.data.notifications } };
+    return {
+      ...this.data,
+      notifications: { ...this.data.notifications },
+      rc: { ...this.data.rc, allowedBots: [...this.data.rc.allowedBots], mutedBots: [...this.data.rc.mutedBots] },
+    };
   }
 
   /** What applies now: the stored settings, the channel overridden by the environment. */
   get app(): AppSettings {
-    return { ...this.data, updateChannel: this.envChannel ?? this.data.updateChannel };
+    return {
+      ...this.data,
+      notifications: { ...this.data.notifications },
+      rc: { ...this.data.rc, allowedBots: [...this.data.rc.allowedBots], mutedBots: [...this.data.rc.mutedBots] },
+      updateChannel: this.envChannel ?? this.data.updateChannel,
+    };
   }
 
   channel(): { channel: UpdateChannel; from: "settings" | "env" } {
@@ -77,7 +92,17 @@ export class AppSettingsStore {
   }
 
   set(patch: AppSettingsPatch): AppSettings {
-    const next = { ...this.data, ...patch, notifications: { ...this.data.notifications, ...patch.notifications } };
+    const next: AppSettings = {
+      ...this.data,
+      ...patch,
+      notifications: { ...this.data.notifications, ...patch.notifications },
+      rc: {
+        ...this.data.rc,
+        ...patch.rc,
+        allowedBots: patch.rc?.allowedBots ? [...patch.rc.allowedBots] : [...this.data.rc.allowedBots],
+        mutedBots: patch.rc?.mutedBots ? [...patch.rc.mutedBots] : [...this.data.rc.mutedBots],
+      },
+    };
     this.write(next);
     this.data = next;
     return this.app;

@@ -10,7 +10,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { CAP } from "../shared/protocol";
-import { DEFAULT_NOTIFICATIONS } from "../shared/profiles";
+import { DEFAULT_NOTIFICATIONS, DEFAULT_RC } from "../shared/profiles";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp, settle } from "../test/render";
 import { goTo, inspect, openSettings, rail } from "../test/settings";
@@ -197,7 +197,7 @@ describe("Settings", () => {
     await eventually(() => expect(document.documentElement.dataset.theme).toBe("light"));
     await goTo(user, dialog, "Updates");
     await user.click(within(dialog).getByRole("radio", { name: "Edge" }));
-    expect(api.profiles.app).toEqual({ theme: "light", updateChannel: "edge", notifications: DEFAULT_NOTIFICATIONS, sttModel: null });
+    expect(api.profiles.app).toEqual({ theme: "light", updateChannel: "edge", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC });
     // Esc closes the dialog, not the HUD under it.
     const mode = screen.getByTestId("hud").dataset.mode;
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });

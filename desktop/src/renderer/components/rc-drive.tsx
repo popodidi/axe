@@ -1,0 +1,329 @@
+/**
+ * Agent-driving indicator, consent modal, touched flash, attribution line,
+ * and Settings > Remote Control panel (axe-desktop-shell.md §5).
+ *
+ * All policy and lease state live in Main's RcHost; this renders the pushed
+ * `RcDriveView` and forwards the owner's consent, takeover, resume, undo and
+ * human-input signals back to Main.
+ */
+import { Button, Dialog, Panel, PanelHead } from "@axe-os/ui";
+import { useEffect, useRef, useState } from "react";
+import type { RcSettings } from "../../shared/profiles";
+import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView } from "../../shared/rc";
+import { useAxe } from "../api";
+import { Row, SwitchRow } from "./settings-parts";
+import styles from "./rc-drive.module.css";
+
+/** Subscribes to Main's drive state, forwards owner pointer/keyboard input
+ * while a bot is driving (pausing it for 2 s), and binds global ⌘. takeover. */
+export function useRcDrive(): { drive: RcDriveView; flashTarget: "companion" | "window" | null } {
+  const api = useAxe();
+  const [drive, setDrive] = useState<RcDriveView>(EMPTY_RC_DRIVE);
+  const [flashTarget, setFlashTarget] = useState<"companion" | "window" | null>(null);
+  const lastChangeId = useRef<number | null>(null);
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastInputAt = useRef(0);
+
+  useEffect(() => {
+    let alive = true;
+    const applyDrive = (v: RcDriveView) => {
+      if (!alive) return;
+      setDrive(v);
+      const ch = v.lastChange;
+      if (ch && !ch.isOwner && ch.id !== lastChangeId.current) {
+        lastChangeId.current = ch.id;
+        const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (!reduced) {
+          if (flashTimer.current) clearTimeout(flashTimer.current);
+          setFlashTarget(ch.target);
+          flashTimer.current = setTimeout(() => {
+            flashTimer.current = null;
+            if (alive) setFlashTarget(null);
+          }, 900);
+        }
+      }
+    };
+    void api.getRcDrive().then((v) => {
+      if (v) applyDrive(v);
+    });
+    const off = api.onRcDrive(applyDrive);
+    return () => {
+      alive = false;
+      if (flashTimer.current) clearTimeout(flashTimer.current);
+      off();
+    };
+  }, [api]);
+
+  // Global ⌘. takeover: works from any form, even while ⌘K or a dialog is open.
+  const active = drive.driver !== null || drive.watcher !== null;
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === ".") {
+        e.preventDefault();
+        e.stopPropagation();
+        void api.rcTakeOver();
+      }
+    };
+    addEventListener("keydown", onKey, true);
+    return () => removeEventListener("keydown", onKey, true);
+  }, [api, active]);
+
+  // Owner input pauses an active bot driver until 2 s after last input.
+  const hasDriver = drive.driver !== null;
+  useEffect(() => {
+    if (!hasDriver) return;
+    const report = (e: Event) => {
+      // Clicking Resume / Take over in the drive pill should act directly, not re-pause.
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.("[data-rc-chrome]")) return;
+      if (e instanceof KeyboardEvent && (e.metaKey || e.ctrlKey) && e.key === ".") return;
+      const now = Date.now();
+      if (now - lastInputAt.current < 200) return;
+      lastInputAt.current = now;
+      api.rcHumanInput();
+    };
+    addEventListener("pointerdown", report, true);
+    addEventListener("keydown", report, true);
+    return () => {
+      removeEventListener("pointerdown", report, true);
+      removeEventListener("keydown", report, true);
+    };
+  }, [api, hasDriver]);
+
+  return { drive, flashTarget };
+}
+
+/** 1.5 px inset info-blue frame around the whole window while a bot drives
+ * (35% opacity when paused; hidden for Watching, Taken over, and owner CLI). */
+export function RcDriveFrame({ drive, flash }: { drive: RcDriveView; flash: boolean }) {
+  const state = drive.driver?.state === "driving" ? "driving" : drive.driver?.state === "paused" ? "paused" : "idle";
+  return (
+    <div
+      className={styles.frame}
+      data-testid="rc-drive-frame"
+      data-state={state}
+      data-flash={flash || undefined}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** Chrome strip pill showing Watching, Driving, Paused, or Taken over (10 s). */
+export function RcDrivePill({ drive }: { drive: RcDriveView }) {
+  const api = useAxe();
+  if (drive.driver?.state === "driving") {
+    const bot = drive.driver.bot;
+    const last = drive.lastChange && !drive.lastChange.isOwner && drive.lastChange.actor === bot ? drive.lastChange.summary : null;
+    return (
+      <div className={styles.pill} data-testid="rc-drive-pill" data-tone="driving" data-rc-chrome="" role="status">
+        <span className={styles.dot} aria-hidden="true" />
+        <span className={styles.pillText}>
+          {bot} is controlling this window{last ? ` · ${last}` : ""}
+        </span>
+        <kbd className={styles.kbd} aria-hidden="true">
+          ⌘.
+        </kbd>
+        <button type="button" className={styles.pillBtn} data-primary="" data-testid="rc-take-over" onClick={() => void api.rcTakeOver()}>
+          Take over
+        </button>
+      </div>
+    );
+  }
+  if (drive.driver?.state === "paused") {
+    const bot = drive.driver.bot;
+    return (
+      <div className={styles.pill} data-testid="rc-drive-pill" data-tone="paused" data-rc-chrome="" role="status">
+        <span className={styles.dot} data-paused="" aria-hidden="true" />
+        <span className={styles.pillText}>Paused while you work · {bot} waits</span>
+        <button type="button" className={styles.pillBtn} data-testid="rc-resume" onClick={() => void api.rcResume()}>
+          Resume
+        </button>
+        <button type="button" className={styles.pillBtn} data-primary="" data-testid="rc-take-over" onClick={() => void api.rcTakeOver()}>
+          Take over
+        </button>
+      </div>
+    );
+  }
+  if (drive.watcher) {
+    const bot = drive.watcher.bot;
+    return (
+      <div className={styles.pill} data-testid="rc-drive-pill" data-tone="watching" data-rc-chrome="" role="status">
+        <span className={styles.dot} data-hollow="" aria-hidden="true" />
+        <span className={styles.pillText}>{bot} can see this window · read only</span>
+        <button type="button" className={styles.pillBtn} data-testid="rc-stop" onClick={() => void api.rcTakeOver()}>
+          Stop
+        </button>
+      </div>
+    );
+  }
+  if (drive.takenOver) {
+    const { bot, changes, canUndoAll } = drive.takenOver;
+    return (
+      <div className={styles.pill} data-testid="rc-drive-pill" data-tone="taken_over" data-rc-chrome="" role="status">
+        <span className={styles.pillText}>
+          You took over from {bot}
+          {changes > 0 ? ` · ${changes} change${changes === 1 ? "" : "s"}` : ""}
+        </span>
+        {canUndoAll && (
+          <button type="button" className={styles.pillBtn} data-primary="" data-testid="rc-undo-all" onClick={() => void api.rcUndo()}>
+            Undo all
+          </button>
+        )}
+      </div>
+    );
+  }
+  return null;
+}
+
+/** Attribution line for the most recent remote-control change (both bot and
+ * owner CLI), with single-change Undo. */
+export function RcAttributionBar({ drive }: { drive: RcDriveView }) {
+  const api = useAxe();
+  const ch = drive.lastChange;
+  if (!ch) return null;
+  // Show while driving/paused, or for owner CLI writes (which have no frame/pill).
+  if (!ch.isOwner && !drive.driver) return null;
+  return (
+    <div className={styles.attribution} data-testid="rc-attribution" role="status">
+      <span>
+        {ch.isOwner ? `You (CLI) ${ch.summary}` : `${ch.actor} ${ch.summary}`}
+      </span>
+      {ch.canUndo && (
+        <button type="button" className={styles.attributionBtn} data-testid="rc-undo-one" onClick={() => void api.rcUndo(ch.id)}>
+          Undo
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Layer-4 App Modal for bot consent (initial per-run lease with W1 Always
+ * allow, or individual settings/destructive approval without Always allow).
+ * Stacks above global search (⌘K). */
+export function RcConsentDialog({ drive }: { drive: RcDriveView }) {
+  const api = useAxe();
+  const [busy, setBusy] = useState(false);
+  const prompt = drive.prompt;
+  if (!prompt) return null;
+
+  const decide = async (decision: RcConsentDecision) => {
+    setBusy(true);
+    try {
+      await api.rcRespondConsent(prompt.id, decision);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const isLease = prompt.kind === "lease";
+  const title = isLease
+    ? `${prompt.bot} wants to control this window`
+    : prompt.kind === "destructive"
+      ? `${prompt.bot} wants to run a destructive action`
+      : `${prompt.bot} wants to change a setting`;
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => {
+        if (!o && !busy) void decide("deny");
+      }}
+      title={title}
+      busy={busy}
+    >
+      <div className={styles.consentBody} data-testid="rc-consent-dialog">
+        {prompt.detail && (
+          <div className={styles.consentReason} data-testid="rc-consent-detail">
+            <code>{prompt.detail}</code>
+          </div>
+        )}
+        {prompt.reason && (
+          <div className={styles.consentReason} data-testid="rc-consent-reason">
+            {prompt.reason}
+          </div>
+        )}
+        <p className={styles.consentNote}>
+          {isLease
+            ? "Allow once grants control for this run only. You can take over at any time with ⌘."
+            : "Settings and destructive changes always ask once, even for always-allowed bots."}
+        </p>
+        <div className={styles.consentActions}>
+          <Button variant="ghost" disabled={busy} onClick={() => void decide("deny")} data-testid="rc-consent-deny">
+            Don&apos;t allow
+          </Button>
+          {isLease && (
+            <Button variant="secondary" disabled={busy} onClick={() => void decide("always_allow")} data-testid="rc-consent-always">
+              Always allow {prompt.bot}
+            </Button>
+          )}
+          <Button variant="primary" disabled={busy} onClick={() => void decide("allow_once")} data-testid="rc-consent-once">
+            Allow once
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Settings > Remote Control panel: master On/Off switch, revocable W1
+ * always-allowed bots list, and muted bots list. */
+export function RcSettingsPanel({ rc }: { rc: RcSettings }) {
+  const api = useAxe();
+  const revoke = (bot: string) =>
+    void api.setAppSettings({ rc: { allowedBots: rc.allowedBots.filter((b) => b !== bot) } });
+  const unmute = (bot: string) =>
+    void api.setAppSettings({ rc: { mutedBots: rc.mutedBots.filter((b) => b !== bot) } });
+
+  return (
+    <>
+      <Panel aria-label="Remote control">
+        <PanelHead label="Remote control" />
+        <SwitchRow
+          label="Allow remote control"
+          hint="Let the CLI and consented bot runs read and arrange this window. Turning off ends all active leases."
+          checked={rc.enabled}
+          onChange={(enabled) => void api.setAppSettings({ rc: { enabled } })}
+        />
+      </Panel>
+      <Panel aria-label="Always-allowed bots">
+        <PanelHead label="Always-allowed bots" meta={`${rc.allowedBots.length}`} />
+        <Row label="Allowed on this Mac" wide>
+          {rc.allowedBots.length === 0 ? (
+            <span className={styles.emptyHint} data-testid="rc-allowed-empty">
+              No bots are always allowed. Each bot run asks once.
+            </span>
+          ) : (
+            <div className={styles.botList} data-testid="rc-allowed-list">
+              {rc.allowedBots.map((bot) => (
+                <div key={bot} className={styles.botRow} data-testid={`rc-allowed-${bot}`}>
+                  <span className={styles.botName}>{bot}</span>
+                  <Button variant="ghost" onClick={() => revoke(bot)} data-testid={`rc-revoke-${bot}`}>
+                    Revoke
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </Row>
+      </Panel>
+      {rc.mutedBots.length > 0 && (
+        <Panel aria-label="Muted bots">
+          <PanelHead label="Muted bots" meta={`${rc.mutedBots.length}`} />
+          <Row label="Prompts muted" hint="Muted after 3 consecutive refusals." wide>
+            <div className={styles.botList} data-testid="rc-muted-list">
+              {rc.mutedBots.map((bot) => (
+                <div key={bot} className={styles.botRow} data-testid={`rc-muted-${bot}`}>
+                  <span className={styles.botName}>{bot}</span>
+                  <Button variant="ghost" onClick={() => unmute(bot)} data-testid={`rc-unmute-${bot}`}>
+                    Re-enable
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </Row>
+        </Panel>
+      )}
+    </>
+  );
+}

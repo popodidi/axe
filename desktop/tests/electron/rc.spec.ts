@@ -9,7 +9,7 @@
  */
 import { _electron as electron, expect, test } from "@playwright/test";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { axeBinary, LocalAxe } from "./axe-server";
@@ -161,4 +161,221 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
   const offWatch = rc("watch", "--json");
   expect(offWatch.ok).toBe(false);
   expect(offWatch.err).toContain("rc_offline");
+});
+
+test("bot per-run consent, watching, driving, human-input pause, takeover, undo, settings and reduced motion", async () => {
+  // Start an isolated auth-enabled axe mono so we can mint real bot run tokens via the API.
+  const authDir = mkdtempSync(join(tmpdir(), "axe-rc-p3-e2e-"));
+  const authHome = join(authDir, "home");
+  const authUserData = mkdtempSync(join(tmpdir(), "axe-rc-p3-userdata-"));
+  mkdirSync(authHome, { recursive: true });
+
+  // Pick a free loopback port.
+  const { createServer } = await import("node:net");
+  const port = await new Promise<number>((res, rej) => {
+    const s = createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const p = (s.address() as { port: number }).port;
+      s.close(() => res(p));
+    });
+    s.on("error", rej);
+  });
+  const url = `http://127.0.0.1:${port}`;
+  const mono = spawn(axeBinary(), ["mono", "--listen", `127.0.0.1:${port}`, "--auth"], {
+    env: { HOME: authHome, PATH: "/usr/bin:/bin", AXE_SERVER: url },
+    stdio: "ignore",
+  });
+  const tokenFile = join(authHome, ".config", "axe", "token");
+  try {
+    await expect
+      .poll(
+        async () => {
+          try {
+            return (await fetch(`${url}/healthz`)).ok;
+          } catch {
+            return false;
+          }
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+    const ownerToken = readFileSync(tokenFile, "utf8").trim();
+    const apiCall = async (method: string, path: string, token: string, body?: unknown) => {
+      const res = await fetch(`${url}${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          "x-axe-protocol": "2",
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      return { status: res.status, json };
+    };
+    const cliWith = (token: string, actor: string | null, ...args: string[]) => {
+      const env: Record<string, string> = {
+        HOME: authHome,
+        PATH: "/usr/bin:/bin",
+        AXE_SERVER: url,
+        AXE_TOKEN: token,
+        AXE_RETRY_SECS: "0",
+      };
+      if (actor) env.AXE_ACTOR = actor;
+      const r = spawnSync(axeBinary(), args, { env, encoding: "utf8" });
+      return { ok: r.status === 0, out: r.stdout, err: r.stderr };
+    };
+
+    // Register a dedicated test node so the local mono node never claims our fixture bot's wakes.
+    const reg = await apiCall("POST", "/api/dispatcher/register", ownerToken, { id: "e2e-node", generation: "" });
+    expect(reg.status).toBe(200);
+    const gen = reg.json.generation as string;
+    const addBot = cliWith(ownerToken, null, "bot", "add", "cos", "--node", "e2e-node");
+    expect(addBot.ok, addBot.err).toBe(true);
+
+    const mintBotRun = async (opId: string) => {
+      expect(cliWith(ownerToken, null, "bot", "wake", "cos", "--at", "2020-01-01T00:00:00Z", "--note", "rc e2e").ok).toBe(true);
+      const claim = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
+        op: "bot_claim",
+        operation_id: opId,
+        dispatcher: "e2e-node",
+        generation: gen,
+        body: { bot: "cos", claim: opId },
+      });
+      expect(claim.status).toBe(200);
+      const run = claim.json.run as number;
+      const tok = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
+        op: "run_token",
+        operation_id: `${opId}-tok`,
+        dispatcher: "e2e-node",
+        generation: gen,
+        body: { run },
+      });
+      expect(tok.status).toBe(200);
+      return { run, token: tok.json.token as string, rcClients: claim.json.rc_clients };
+    };
+
+    const galleryDir = process.env.AXE_RC_GALLERY_DIR;
+    const recordVideo = galleryDir ? { dir: galleryDir, size: { width: 1280, height: 800 } } : undefined;
+    const app = await electron.launch({
+      args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: join(authDir, "desktop-home"),
+        DISPLAY: process.env.DISPLAY ?? "",
+        XAUTHORITY: process.env.XAUTHORITY ?? "",
+        AXE_SERVER: url,
+        AXE_TOKEN: ownerToken,
+        AXE_DESKTOP_USER_DATA: authUserData,
+      },
+      ...(recordVideo ? { recordVideo } : {}),
+    });
+    const page = await app.firstWindow();
+    const shell = page.locator("[data-form]").first();
+    await expect(shell).toHaveAttribute("data-form", "card", { timeout: 30_000 });
+    await expect.poll(() => cliWith(ownerToken, null, "rc", "list").out, { timeout: 30_000 }).toContain(hostname());
+
+    const run1 = await mintBotRun("rc-e2e-1");
+    // Eligible connected Desktop was injected into bot_claim!
+    expect(Array.isArray(run1.rcClients)).toBe(true);
+    expect((run1.rcClients as { name: string }[])[0].name).toBe(hostname());
+
+    // Open global search (⌘K) first, then bot makes its first rc call -> consent dialog stacks ABOVE ⌘K!
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+    await expect(page.getByTestId("cmdk-panel")).toBeVisible();
+    const first = cliWith(run1.token, "bot:cos", "rc", "--reason", "dock the companion beside the workspace", "show");
+    expect(first.ok).toBe(false);
+    expect(first.err).toContain("rc_consent_pending");
+    await expect(page.getByTestId("rc-consent-dialog")).toBeVisible({ timeout: 10_000 });
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "01-consent-above-search.png") });
+
+    // Allow once -> closes consent, grants run1 only; close ⌘K and read state (Watching pill, no frame).
+    await page.getByTestId("rc-consent-once").click();
+    await expect(page.getByTestId("rc-consent-dialog")).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("cmdk-panel")).toBeHidden();
+
+    // Private read is denied to bot; non-private show succeeds and shows Watching pill.
+    const priv = cliWith(run1.token, "bot:cos", "rc", "show", "companion.messages");
+    expect(priv.ok).toBe(false);
+    expect(priv.err).toContain("rc_denied");
+
+    const showOk = cliWith(run1.token, "bot:cos", "rc", "show", "--json");
+    expect(showOk.ok, showOk.err).toBe(true);
+    await expect(page.getByTestId("rc-drive-pill")).toHaveAttribute("data-tone", "watching");
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "02-watching.png") });
+
+    // Bot writes companion.form=side -> Driving frame + pill + attribution!
+    const drive = cliWith(run1.token, "bot:cos", "rc", "set", "companion.form=side", "companion.width=420");
+    expect(drive.ok, drive.err).toBe(true);
+    await expect(shell).toHaveAttribute("data-form", "side");
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
+    await expect(page.getByTestId("rc-drive-pill")).toHaveAttribute("data-tone", "driving");
+    await expect(page.getByTestId("rc-attribution")).toBeVisible();
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "03-driving.png") });
+
+    // Human input on workspace pauses driver (frame dim, Paused pill, bot write gets rc_user_active).
+    await page.getByTestId("workspace").click({ position: { x: 120, y: 160 } });
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "paused");
+    await expect(page.getByTestId("rc-drive-pill")).toHaveAttribute("data-tone", "paused");
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "04-paused.png") });
+    const whilePaused = cliWith(run1.token, "bot:cos", "rc", "set", "companion.width=440");
+    expect(whilePaused.ok).toBe(false);
+    expect(whilePaused.err).toContain("rc_user_active");
+    await page.getByTestId("rc-resume").click();
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
+
+    // Take over via ⌘. -> Taken over pill with Undo all, bot run ended permanently.
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+." : "Control+.");
+    await expect(page.getByTestId("rc-drive-pill")).toHaveAttribute("data-tone", "taken_over");
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "05-taken-over.png") });
+    const afterTakeOver = cliWith(run1.token, "bot:cos", "rc", "show");
+    expect(afterTakeOver.ok).toBe(false);
+    expect(afterTakeOver.err).toContain("rc_ended");
+
+    // Undo all reverts companion.form back to card!
+    await page.getByTestId("rc-undo-all").click();
+    await expect(shell).toHaveAttribute("data-form", "card");
+
+    // Finish run1 on the server so cos's context can claim a fresh run2.
+    const fin = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
+      op: "bot_finish",
+      operation_id: "rc-e2e-1-fin",
+      dispatcher: "e2e-node",
+      generation: gen,
+      body: { run: run1.run, code: 0, reason: "ok" },
+    });
+    expect(fin.status).toBe(200);
+
+    // Reduced motion check: emulate reduced motion while a W1 run drives.
+    const run2 = await mintBotRun("rc-e2e-2");
+    expect(cliWith(run2.token, "bot:cos", "rc", "show").err).toContain("rc_consent_pending");
+    await page.getByTestId("rc-consent-always").click();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(cliWith(run2.token, "bot:cos", "rc", "set", "companion.form=focus").ok).toBe(true);
+    await expect(shell).toHaveAttribute("data-form", "focus");
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "06-reduced-motion-driving.png") });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+
+    // Settings > Remote Control shows "cos" in always-allowed list; Revoke and toggle Off.
+    await page.getByRole("button", { name: /^Profile: / }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Remote Control" }).click();
+    await expect(page.getByTestId("rc-allowed-cos")).toBeVisible();
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "07-settings-remote-control.png") });
+    await page.getByTestId("rc-revoke-cos").click();
+    await expect(page.getByTestId("rc-allowed-empty")).toBeVisible();
+    await page.getByRole("switch", { name: /Allow remote control/i }).click();
+    const whenOff = cliWith(run2.token, "bot:cos", "rc", "show");
+    expect(whenOff.ok).toBe(false);
+    expect(whenOff.err).toContain("rc_denied");
+
+    await app.close();
+  } finally {
+    mono.kill("SIGINT");
+  }
 });

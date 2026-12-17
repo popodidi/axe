@@ -605,7 +605,8 @@ impl Dispatcher {
         // The messaging protocol is the run's context's (§6.2).
         let facts = bot::Facts::new(&server, b, c.telegram)
             .in_context(c.context.as_deref(), c.chat_title.as_deref())
-            .with_chat_bots(&c.chat_bots);
+            .with_chat_bots(&c.chat_bots)
+            .with_rc(&c.rc_clients);
         let system = bot::system_prompt(b, &facts, &crate::context::bot_prompt_parts(&attached))
             + &crate::context::prompt_section(&attached);
         // Replaced, never rewritten in place: a run of another context of the
@@ -728,8 +729,13 @@ impl Dispatcher {
                 axe_core::warn!("axe node: runtime {}: config: {e:#}", rt.name);
             }
         }
-        let (login, unset) = rt.env();
+        let (login, mut unset) = rt.env();
         env.extend(login);
+        if c.rc_clients.len() == 1 {
+            env.push(("AXE_RC_CLIENT", c.rc_clients[0].client_id.clone()));
+        } else {
+            unset.push("AXE_RC_CLIENT");
+        }
         env.extend(crate::runtime::tier_env(with.as_ref()));
         // The harness's bot variables, as its bot arguments, unless the
         // agent sets its own bot arguments (`runtime_config::bot_args`).

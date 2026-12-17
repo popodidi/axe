@@ -115,6 +115,9 @@ enum Cmd {
         /// How long the client has to answer, in seconds (default 5, at most 30)
         #[arg(long, global = true)]
         timeout: Option<f64>,
+        /// Short reason shown in the owner's consent prompt (for bots)
+        #[arg(long, global = true)]
+        reason: Option<String>,
         #[command(subcommand)]
         command: RcCmd,
     },
@@ -4067,6 +4070,9 @@ enum RcCmd {
     Set {
         #[arg(required = true, value_name = "PATH=VALUE")]
         pairs: Vec<String>,
+        /// Apply only if the client's state revision matches N (`rc_conflict` otherwise)
+        #[arg(long)]
+        if_rev: Option<u64>,
         #[arg(long)]
         json: bool,
     },
@@ -4076,6 +4082,14 @@ enum RcCmd {
         action: String,
         #[arg(value_name = "KEY=VALUE")]
         args: Vec<String>,
+        /// Run only if the client's state revision matches N (`rc_conflict` otherwise)
+        #[arg(long)]
+        if_rev: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// End the caller's remote-control lease on the client
+    End {
         #[arg(long)]
         json: bool,
     },
@@ -4103,9 +4117,16 @@ fn rc_pairs(pairs: &[String]) -> Result<serde_json::Map<String, Value>> {
     Ok(out)
 }
 
-fn run_rc(c: &Client, target: Option<&str>, timeout: Option<f64>, command: RcCmd) -> Result<()> {
+fn run_rc(
+    c: &Client,
+    target: Option<&str>,
+    timeout: Option<f64>,
+    reason: Option<&str>,
+    command: RcCmd,
+) -> Result<()> {
     use axe_service::ops::rc as rc_op;
     let target = target.filter(|t| !t.is_empty()).unwrap_or(rc_op::ONLY);
+    let reason = reason.map(str::trim).filter(|s| !s.is_empty());
     let timeout_ms = match timeout {
         Some(t) if t.is_finite() && t > 0.0 => ((t * 1000.0).round() as u64).to_string(),
         Some(t) => anyhow::bail!("--timeout {t}: a number of seconds above 0"),
@@ -4144,19 +4165,29 @@ fn run_rc(c: &Client, target: Option<&str>, timeout: Option<f64>, command: RcCmd
             if let Some(p) = path.as_deref() {
                 query.push(("paths", p));
             }
+            if let Some(r) = reason {
+                query.push(("reason", r));
+            }
             let v: Value = c.get(&rc_op::SHOW.url(&[target]), &query)?;
             if json {
                 return print(&v);
             }
             rc_render(&v);
         }
-        RcCmd::Set { pairs, json } => {
+        RcCmd::Set {
+            pairs,
+            if_rev,
+            json,
+        } => {
             let state = rc_pairs(&pairs)?;
-            let v: Value = c.send(
-                rc_op::SET.method(),
-                &q(rc_op::SET.url(&[target])),
-                json!({"state": state}),
-            )?;
+            let mut body = json!({"state": state});
+            if let Some(r) = if_rev {
+                body["if_rev"] = json!(r);
+            }
+            if let Some(r) = reason {
+                body["reason"] = json!(r);
+            }
+            let v: Value = c.send(rc_op::SET.method(), &q(rc_op::SET.url(&[target])), body)?;
             if json {
                 return print(&v);
             }
@@ -4169,12 +4200,24 @@ fn run_rc(c: &Client, target: Option<&str>, timeout: Option<f64>, command: RcCmd
                 None => print(&v)?,
             }
         }
-        RcCmd::Do { action, args, json } => {
+        RcCmd::Do {
+            action,
+            args,
+            if_rev,
+            json,
+        } => {
             let args = rc_pairs(&args)?;
+            let mut body = json!({"args": args});
+            if let Some(r) = if_rev {
+                body["if_rev"] = json!(r);
+            }
+            if let Some(r) = reason {
+                body["reason"] = json!(r);
+            }
             let v: Value = c.send(
                 rc_op::DO.method(),
                 &q(rc_op::DO.url(&[target, &action])),
-                json!({"args": args}),
+                body,
             )?;
             if json {
                 return print(&v);
@@ -4184,11 +4227,29 @@ fn run_rc(c: &Client, target: Option<&str>, timeout: Option<f64>, command: RcCmd
                 None => print(&v)?,
             }
         }
+        RcCmd::End { json } => {
+            let v: Value = c.send(
+                rc_op::END.method(),
+                &q(rc_op::END.url(&[target])),
+                json!({}),
+            )?;
+            if json {
+                return print(&v);
+            }
+            if v["ended"].as_bool() == Some(true) {
+                println!("lease ended");
+            } else {
+                println!("no active lease");
+            }
+        }
         RcCmd::Watch { paths, json } => {
             let joined = paths.join(",");
             let mut query = vec![("timeout_ms", timeout_ms.as_str())];
             if !joined.is_empty() {
                 query.push(("paths", joined.as_str()));
+            }
+            if let Some(r) = reason {
+                query.push(("reason", r));
             }
             let url = format!("{}/watch", rc_op::SHOW.url(&[target]));
             let reader = c.stream(&url, &query)?;
@@ -4250,6 +4311,19 @@ fn rc_watch_read(reader: Box<dyn std::io::Read + Send + Sync>, json: bool) -> Re
                         for k in keys {
                             writeln!(out, "  {k} = {}", p[k])?;
                         }
+                    }
+                    out.flush()?;
+                }
+                "lease" => {
+                    let l = &v["lease"];
+                    let run = l["run"].as_u64().unwrap_or(0);
+                    let bot = l["bot"].as_str().unwrap_or("-");
+                    let st = l["state"].as_str().unwrap_or("-");
+                    match l["reason"].as_str().filter(|s| !s.is_empty()) {
+                        Some(r) => {
+                            writeln!(out, "lease run={run} bot={bot} state={st} reason={r}")?
+                        }
+                        None => writeln!(out, "lease run={run} bot={bot} state={st}")?,
                     }
                     out.flush()?;
                 }
@@ -9588,8 +9662,15 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Rc {
             client: target,
             timeout,
+            reason,
             command,
-        } => run_rc(&client(), target.as_deref(), *timeout, command.clone())?,
+        } => run_rc(
+            &client(),
+            target.as_deref(),
+            *timeout,
+            reason.as_deref(),
+            command.clone(),
+        )?,
         Cmd::Tg { bot, command } => {
             let bot = bot
                 .as_deref()

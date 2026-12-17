@@ -119,7 +119,7 @@ test("first run over HTTPS, one active profile, switch and restart, no key leaks
   await expect(settings.getByLabel("API Key")).toHaveValue("");
   await expect(settings.getByLabel("API Key")).toHaveAttribute("placeholder", "A key is stored; type a new one to replace it");
   await settings.getByRole("button", { name: "Test Connection" }).click();
-  await expect(settings.getByText(/^Connected to localhost:/)).toBeVisible();
+  await expect(page.getByText(/^Connected to localhost:/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
 

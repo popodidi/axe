@@ -236,3 +236,13 @@ ping or pong) arrives for a while (Desktop: a ping every 15 s, dead after
 and limits as the change stream ([API](../reference/api.md)); the hub is
 `crates/axe-server/src/server/chat_hub.rs`, the cursor `Feed` in
 `messaging.rs`.
+
+## Desktop remote control
+
+When Axe Desktop connects on the chat WebSocket with `?rc=1` and Remote
+control enabled, bot runs claimed on the node receive the `rc` protocol
+block in their system prompt (and `AXE_RC_CLIENT` when exactly one eligible
+Desktop is connected; never for task runs). If the owner takes over a
+driving bot (`⌘.` or **Take over**), Desktop posts a short message
+(`Took over the window from <bot>`) into that bot's chat through the normal
+send path so the bot sees it on its next wake.

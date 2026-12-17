@@ -14,10 +14,10 @@ import { HubIpcBridge, type WebContentsLike } from "../main/hub/hub-ipc-bridge";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
-import type { RcUiCall, RcUiReply } from "../shared/rc";
+import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
 import type { AxeApi, ConnState, MessageEditBody, Result, SinkChange } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
-import { DEFAULT_NOTIFICATIONS, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
+import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
 import { CAP } from "../shared/protocol";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
 import type { Transcribed, VoiceAudio } from "../shared/voice";
@@ -162,7 +162,7 @@ export class MockApi implements AxeApi {
     this.profiles = {
       profiles: [localView("this-mac", "This Mac")],
       activation: { activeId: "this-mac", phase: "ready", server: "external", node: "unmanaged" },
-      app: { theme: "system", updateChannel: "beta", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null },
+      app: { theme: "system", updateChannel: "beta", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null, rc: { ...DEFAULT_RC, allowedBots: [], mutedBots: [] } },
       keyStore: "keychain",
     };
     this.hub = new AxeDataHub({
@@ -940,7 +940,19 @@ export class MockApi implements AxeApi {
   setAppSettings(patch: AppSettingsPatch) {
     return this.reply("setAppSettings", [patch], () => {
       const app = this.profiles.app;
-      this.setProfiles({ app: { ...app, ...patch, notifications: { ...app.notifications, ...patch.notifications } } });
+      this.setProfiles({
+        app: {
+          ...app,
+          ...patch,
+          notifications: { ...app.notifications, ...patch.notifications },
+          rc: {
+            ...app.rc,
+            ...patch.rc,
+            allowedBots: patch.rc?.allowedBots ? [...patch.rc.allowedBots] : [...app.rc.allowedBots],
+            mutedBots: patch.rc?.mutedBots ? [...patch.rc.mutedBots] : [...app.rc.mutedBots],
+          },
+        },
+      });
       if (patch.updateChannel && patch.updateChannel !== this.updates.channel) this.setUpdates({ ...UPDATE_IDLE(this.updates.mode, patch.updateChannel, this.updates.current) });
       return { ok: true as const, value: this.profiles.app };
     });
@@ -1040,9 +1052,12 @@ export class MockApi implements AxeApi {
     return () => void this.openChatCbs.delete(cb);
   }
   private rcCbs = new Set<(id: number, call: RcUiCall) => void>();
+  private rcDriveCbs = new Set<(view: RcDriveView) => void>();
   /** The window's answers to remote-control calls, by call id. */
   rcReplies = new Map<number, RcUiReply>();
   rcStates: Record<string, unknown>[] = [];
+  rcDrive: RcDriveView = structuredClone(EMPTY_RC_DRIVE);
+  rcHumanInputs = 0;
   onRcCall(cb: (id: number, call: RcUiCall) => void) {
     this.rcCbs.add(cb);
     return () => void this.rcCbs.delete(cb);
@@ -1052,6 +1067,32 @@ export class MockApi implements AxeApi {
   }
   rcState(patch: Record<string, unknown>) {
     this.rcStates.push(patch);
+  }
+  async getRcDrive() {
+    return structuredClone(this.rcDrive);
+  }
+  onRcDrive(cb: (view: RcDriveView) => void) {
+    this.rcDriveCbs.add(cb);
+    return () => void this.rcDriveCbs.delete(cb);
+  }
+  setRcDrive(view: RcDriveView) {
+    this.rcDrive = structuredClone(view);
+    for (const cb of this.rcDriveCbs) cb(structuredClone(this.rcDrive));
+  }
+  rcRespondConsent(id: string, decision: RcConsentDecision) {
+    return this.reply("rcRespondConsent", [id, decision], () => ({ ok: true as const, value: null }));
+  }
+  rcTakeOver() {
+    return this.reply("rcTakeOver", [], () => ({ ok: true as const, value: null }));
+  }
+  rcResume() {
+    return this.reply("rcResume", [], () => ({ ok: true as const, value: null }));
+  }
+  rcUndo(changeId?: number) {
+    return this.reply("rcUndo", [changeId], () => ({ ok: true as const, value: null }));
+  }
+  rcHumanInput() {
+    this.rcHumanInputs += 1;
   }
   /** A remote-control call from Main's RcHost. */
   emitRcCall(id: number, call: RcUiCall) {

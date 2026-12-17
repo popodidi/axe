@@ -7,6 +7,7 @@
  * ciphertext. A key travels the other way once, from the field the user
  * typed it in, and Main encrypts it before it touches the disk.
  */
+import { botNameProblem } from "./api-types";
 import { InvalidPayload } from "./ipc";
 import { MODEL_ID } from "./stt";
 
@@ -32,16 +33,49 @@ export type NotificationPrefs = {
   offerDismissed: boolean;
 };
 export const DEFAULT_NOTIFICATIONS: NotificationPrefs = { sound: "silent", quietWhenViewing: true, preview: true, badge: true, mutedUntil: null, offerDismissed: false };
+/** Remote control policy on this Desktop (never exposed in the rc manifest):
+ * master On/Off switch, W1 always-allowed bots (revocable), and bots muted
+ * after 3 consecutive consent refusals (re-enabled in Settings). */
+export type RcSettings = {
+  enabled: boolean;
+  allowedBots: string[];
+  mutedBots: string[];
+};
+export const DEFAULT_RC: RcSettings = { enabled: true, allowedBots: [], mutedBots: [] };
 export type AppSettings = {
   theme: Theme;
   updateChannel: UpdateChannel;
   notifications: NotificationPrefs;
   /** Voice input's speech model on this Mac (`null`: this Mac's node's model, else the default; `shared/stt.ts`). */
   sttModel: string | null;
+  rc: RcSettings;
 };
-/** A Settings change: `notifications` merges into the stored one. */
-export type AppSettingsPatch = Partial<Omit<AppSettings, "notifications">> & { notifications?: Partial<NotificationPrefs> };
-export const DEFAULT_APP: AppSettings = { theme: "system", updateChannel: "beta", notifications: DEFAULT_NOTIFICATIONS, sttModel: null };
+/** A Settings change: `notifications` and `rc` merge into the stored ones. */
+export type AppSettingsPatch = Partial<Omit<AppSettings, "notifications" | "rc">> & {
+  notifications?: Partial<NotificationPrefs>;
+  rc?: Partial<RcSettings>;
+};
+export const DEFAULT_APP: AppSettings = { theme: "system", updateChannel: "beta", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC };
+
+function cleanBotList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  for (const item of v) {
+    if (typeof item === "string" && !botNameProblem(item)) seen.add(item);
+    if (seen.size >= 200) break;
+  }
+  return [...seen].sort();
+}
+
+/** The stored remote-control policy, each bad or missing value its default. */
+export function rcSettings(v: unknown): RcSettings {
+  const r = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  return {
+    enabled: typeof r.enabled === "boolean" ? r.enabled : DEFAULT_RC.enabled,
+    allowedBots: cleanBotList(r.allowedBots),
+    mutedBots: cleanBotList(r.mutedBots),
+  };
+}
 
 /** The stored notification prefs, each bad or missing value its default. */
 export function notificationPrefs(v: unknown): NotificationPrefs {
@@ -376,7 +410,7 @@ export const validateProfile = {
   },
   app(v: unknown) {
     const r = record(v, "settings");
-    only(r, "settings", ["theme", "updateChannel", "notifications", "sttModel"]);
+    only(r, "settings", ["theme", "updateChannel", "notifications", "sttModel", "rc"]);
     const p: AppSettingsPatch = {};
     if (r.sttModel !== undefined) {
       if (r.sttModel !== null && (typeof r.sttModel !== "string" || !MODEL_ID.test(r.sttModel))) throw new InvalidPayload("sttModel: a speech model id or null");
@@ -409,6 +443,26 @@ export const validateProfile = {
         out.mutedUntil = n.mutedUntil as number | null;
       }
       p.notifications = out;
+    }
+    if (r.rc !== undefined) {
+      const rc = record(r.rc, "rc");
+      only(rc, "rc", ["enabled", "allowedBots", "mutedBots"]);
+      const out: Partial<RcSettings> = {};
+      if (rc.enabled !== undefined) {
+        if (typeof rc.enabled !== "boolean") throw new InvalidPayload("rc.enabled: a boolean");
+        out.enabled = rc.enabled;
+      }
+      for (const k of ["allowedBots", "mutedBots"] as const) {
+        if (rc[k] === undefined) continue;
+        if (!Array.isArray(rc[k]) || rc[k].length > 200) throw new InvalidPayload(`rc.${k}: at most 200 bot names`);
+        const seen = new Set<string>();
+        for (const item of rc[k]) {
+          if (typeof item !== "string" || botNameProblem(item)) throw new InvalidPayload(`rc.${k}: valid bot names`);
+          seen.add(item);
+        }
+        out[k] = [...seen].sort();
+      }
+      p.rc = out;
     }
     return [p] as const;
   },

@@ -30,10 +30,18 @@
   --shadow-companion: 0 24px 64px #00000094, 0 2px 12px #0000005c;
   /* Docked, it no longer floats over work: a lighter shadow. */
   --shadow-docked: 0 8px 24px #00000059, 0 1px 3px #00000047;
-  /* The agent-driving indicator (remote control, not built yet): the
-     window frame and the touched flash, in the info color. */
+  /* The agent-driving indicator (axe-desktop-shell.md §5): the window frame,
+     chrome pill drop, paused dim, and touched flash, in the info color. */
   --drive-ring: inset 0 0 0 1.5px var(--status-info);
   --drive-flash: 0 0 0 2px var(--status-info);
+  --drive-pill-drop: 4px;
+  --drive-flash-duration: 900ms;
+  --drive-paused-opacity: 0.35;
+  --drive-dot-size: 7px;
+  --drive-dot-border: 1.5px solid var(--text-secondary);
+  --drive-pill-height: 28px;
+  --drive-pill-bg: color-mix(in srgb, var(--status-info) 12%, var(--surface-overlay));
+  --drive-pill-border: color-mix(in srgb, var(--status-info) 35%, transparent);
   --hud-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --hud-duration: 250ms;
   --hud-fade: 200ms;
@@ -174,6 +182,8 @@
     --send-rise: 0px;
     --arrive-rise: 0px;
     --send-duration: 0ms;
+    --drive-pill-drop: 0px;
+    --drive-flash-duration: 0ms;
   }
 }
 

@@ -19,7 +19,12 @@ const info = () => ({ client_id: "c1", name: "test-mac", profile: "Home", app_ve
 
 /** A window holding the companion's state, answering like renderer/rc-ui.ts. */
 function window() {
-  const state: Record<string, unknown> = { "companion.form": "card", "companion.side": "right", "companion.width": 380 };
+  const state: Record<string, unknown> = {
+    "companion.form": "card",
+    "companion.side": "right",
+    "companion.width": 380,
+    "companion.messages": { chatId: 1, threadId: null },
+  };
   const calls: RcUiCall[] = [];
   const ui = async (call: RcUiCall): Promise<RcUiReply> => {
     calls.push(call);
@@ -33,6 +38,34 @@ function window() {
   return { state, calls, ui };
 }
 
+function fakeTimers() {
+  let nowMs = 1_700_000_000_000;
+  const list: { id: number; at: number; fn: () => void; ms: number; cleared: boolean }[] = [];
+  let nextId = 1;
+  const timers = {
+    setTimeout: (fn: () => void, ms: number) => {
+      const t = { id: nextId++, at: nowMs + ms, fn, ms, cleared: false };
+      list.push(t);
+      return t;
+    },
+    clearTimeout: (h: unknown) => {
+      (h as { cleared: boolean }).cleared = true;
+    },
+  };
+  const advance = (ms: number) => {
+    nowMs += ms;
+    while (true) {
+      const due = list
+        .filter((t) => !t.cleared && t.at <= nowMs)
+        .sort((a, b) => a.at - b.at || a.id - b.id)[0];
+      if (!due) break;
+      due.cleared = true;
+      due.fn();
+    }
+  };
+  return { timers, now: () => nowMs, advance, pending: list };
+}
+
 const req = (verb: RcRequest["verb"], body: unknown, extra: Partial<RcRequest> = {}): RcRequest => ({ rid: 1, actor: owner, verb, body, ...extra });
 
 describe("RcHost", () => {
@@ -42,8 +75,26 @@ describe("RcHost", () => {
     const r = await host.handle(req("show", {}));
     expect(r.ok).toBe(true);
     const body = (r as { body: { manifest: { name: string }[]; state: Record<string, unknown>; schema_rev: string; client: unknown } }).body;
-    expect(body.manifest.map((e) => e.name)).toEqual(["companion.form", "companion.side", "companion.width", "search.open"]);
-    expect(body.state).toEqual({ "companion.form": "card", "companion.side": "right", "companion.width": 380 });
+    expect(body.manifest.map((e) => e.name)).toEqual([
+      "companion.form",
+      "companion.messages",
+      "companion.side",
+      "companion.width",
+      "profile.active",
+      "rc.leases",
+      "search.open",
+      "settings.theme",
+      "ui.toast",
+    ]);
+    expect(body.state).toEqual({
+      "companion.form": "card",
+      "companion.messages": { chatId: 1, threadId: null },
+      "companion.side": "right",
+      "companion.width": 380,
+      "profile.active": "Home",
+      "rc.leases": [],
+      "settings.theme": "system",
+    });
     expect(body.client).toEqual(info());
     expect(body.schema_rev).toMatch(/^[0-9a-f]{12}$/);
     expect(new RcHost({ ui: w.ui, info }).schemaRev).toBe(body.schema_rev);
@@ -82,18 +133,25 @@ describe("RcHost", () => {
     expect(w.calls).toEqual([{ op: "act", name: "search.open", args: {} }]);
   });
 
-  it("applies only the owner's own calls", async () => {
+  it("denies task, other and non-run bot credentials; prompts consented bot runs without leaking state", async () => {
     const w = window();
     const host = new RcHost({ ui: w.ui, info });
     for (const actor of [
-      { principal: "bot:cos", kind: "bot" as const, run: 7 },
       { principal: "agent", kind: "task" as const, run: 8 },
       { principal: "ops", kind: "other" as const, run: null },
+      { principal: "bot:cos", kind: "bot" as const, run: null },
     ]) {
       expect(await host.handle({ rid: 1, actor, verb: "show", body: {} })).toMatchObject({ ok: false, error: { status: 403, code: "rc_denied" } });
       expect(await host.handle({ rid: 1, actor, verb: "set", body: { "companion.form": "pill" } })).toMatchObject({ ok: false, error: { code: "rc_denied" } });
     }
+    // First bot run call opens consent without touching the window or reading private data.
+    const botRun = { principal: "bot:cos", kind: "bot" as const, run: 7 };
+    expect(await host.handle({ rid: 2, actor: botRun, verb: "show", body: { paths: ["companion.messages"] } })).toMatchObject({
+      ok: false,
+      error: { status: 409, code: "rc_consent_pending" },
+    });
     expect(w.calls).toEqual([]);
+    expect(host.driveView().prompt).toMatchObject({ kind: "lease", bot: "cos", run: 7 });
   });
 
   it("answers rc_unavailable with no window, or one that does not answer", async () => {
@@ -140,7 +198,19 @@ describe("RcHost", () => {
     await host.watch({ sid: 2, actor: owner, paths: ["companion.form"] }, (ev) => formEvs.push(ev));
     expect(host.watchCount).toBe(2);
     expect(allEvs).toEqual([
-      { type: "snapshot", rev: 0, state: { "companion.form": "card", "companion.side": "right", "companion.width": 380 } },
+      {
+        type: "snapshot",
+        rev: 0,
+        state: {
+          "companion.form": "card",
+          "companion.messages": { chatId: 1, threadId: null },
+          "companion.side": "right",
+          "companion.width": 380,
+          "profile.active": "Home",
+          "rc.leases": [],
+          "settings.theme": "system",
+        },
+      },
     ]);
     expect(formEvs).toEqual([{ type: "snapshot", rev: 0, state: { "companion.form": "card" } }]);
 
@@ -174,12 +244,12 @@ describe("RcHost", () => {
     expect(host.watchCount).toBe(0);
   });
 
-  it("denies non-owner watch before reading state and rejects unknown watch paths", async () => {
+  it("gates bot watch on consent, denies task watch before reading state, and rejects unknown paths", async () => {
     const w = window();
     const host = new RcHost({ ui: w.ui, info });
     const botEvs: unknown[] = [];
     await host.watch({ sid: 10, actor: { principal: "bot:cos", kind: "bot", run: 4 }, paths: [] }, (ev) => botEvs.push(ev));
-    expect(botEvs).toEqual([{ type: "error", error: expect.objectContaining({ status: 403, code: "rc_denied" }) }]);
+    expect(botEvs).toEqual([{ type: "error", error: expect.objectContaining({ status: 409, code: "rc_consent_pending" }) }]);
     const taskEvs: unknown[] = [];
     await host.watch({ sid: 11, actor: { principal: "agent", kind: "task", run: 5 }, paths: [] }, (ev) => taskEvs.push(ev));
     expect(taskEvs).toEqual([{ type: "error", error: expect.objectContaining({ status: 403, code: "rc_denied" }) }]);
@@ -190,6 +260,175 @@ describe("RcHost", () => {
     await host.watch({ sid: 12, actor: owner, paths: ["companion.nope"] }, (ev) => badEvs.push(ev));
     expect(badEvs).toEqual([{ type: "error", error: expect.objectContaining({ status: 404, code: "rc_unknown" }) }]);
     expect(host.watchCount).toBe(0);
+  });
+
+  it("enforces per-run Allow once vs W1 Always allow, 3-refusal muting, private reads, and scope consent", async () => {
+    const w = window();
+    const clk = fakeTimers();
+    let theme: "system" | "dark" | "light" = "system";
+    const host = new RcHost({
+      ui: w.ui,
+      info,
+      timers: clk.timers,
+      now: clk.now,
+      theme: { get: () => theme, set: (t) => (theme = t) },
+    });
+    const cosRun1 = { principal: "bot:cos", kind: "bot" as const, run: 101 };
+    const cosRun2 = { principal: "bot:cos", kind: "bot" as const, run: 102 };
+
+    // First call requests consent; second run of same bot does not open a duplicate prompt.
+    expect(await host.handle({ rid: 1, actor: cosRun1, verb: "show", body: {}, reason: "arrange window" })).toMatchObject({
+      ok: false,
+      error: { status: 409, code: "rc_consent_pending" },
+    });
+    expect(await host.handle({ rid: 2, actor: cosRun2, verb: "show", body: {} })).toMatchObject({
+      ok: false,
+      error: { status: 409, code: "rc_consent_pending" },
+    });
+    const p1 = host.driveView().prompt!;
+    expect(p1).toMatchObject({ kind: "lease", bot: "cos", run: 101, reason: "arrange window" });
+
+    // Allow once grants run 101 only.
+    expect(host.respondConsent(p1.id, "allow_once")).toBe(true);
+    const shown = await host.handle({ rid: 3, actor: cosRun1, verb: "show", body: {} });
+    expect(shown.ok).toBe(true);
+    // Private path omitted from wildcard show and denied on explicit read.
+    const state = (shown as { body: { state: Record<string, unknown> } }).body.state;
+    expect(state).not.toHaveProperty("companion.messages");
+    expect(await host.handle({ rid: 4, actor: cosRun1, verb: "show", body: { paths: ["companion.messages"] } })).toMatchObject({
+      ok: false,
+      error: { status: 403, code: "rc_denied" },
+    });
+
+    // View write succeeds under lease; settings write requires individual consent.
+    expect(await host.handle({ rid: 5, actor: cosRun1, verb: "set", body: { "companion.form": "side" } })).toMatchObject({ ok: true });
+    expect(await host.handle({ rid: 6, actor: cosRun1, verb: "set", body: { "settings.theme": "light" } })).toMatchObject({
+      ok: false,
+      error: { status: 409, code: "rc_consent_pending" },
+    });
+    const sp = host.driveView().prompt!;
+    expect(sp).toMatchObject({ kind: "settings", bot: "cos", run: 101 });
+    host.respondConsent(sp.id, "allow_once");
+    expect(await host.handle({ rid: 7, actor: cosRun1, verb: "set", body: { "settings.theme": "light" } })).toMatchObject({ ok: true });
+    expect(theme).toBe("light");
+
+    // End run 101 -> final, cannot reacquire.
+    expect(await host.handle({ rid: 8, actor: cosRun1, verb: "end", body: {} })).toEqual({ ok: true, body: { ended: true, reason: "ended" } });
+    expect(await host.handle({ rid: 9, actor: cosRun1, verb: "show", body: {} })).toMatchObject({
+      ok: false,
+      error: { status: 403, code: "rc_ended", reason: "ended" },
+    });
+
+    // Separate run 102 still prompts; Always allow (W1) lets run 103 acquire without a prompt.
+    expect(await host.handle({ rid: 10, actor: cosRun2, verb: "show", body: {} })).toMatchObject({ ok: false, error: { code: "rc_consent_pending" } });
+    host.respondConsent(host.driveView().prompt!.id, "always_allow");
+    expect(await host.handle({ rid: 11, actor: cosRun2, verb: "show", body: {} })).toMatchObject({ ok: true });
+    const cosRun3 = { principal: "bot:cos", kind: "bot" as const, run: 103 };
+    expect(await host.handle({ rid: 12, actor: cosRun3, verb: "show", body: {} })).toMatchObject({ ok: true });
+
+    // Three consecutive refusals mute a bot.
+    for (const run of [201, 202, 203]) {
+      const ops = { principal: "bot:ops", kind: "bot" as const, run };
+      expect(await host.handle({ rid: run, actor: ops, verb: "show", body: {} })).toMatchObject({ ok: false, error: { code: "rc_consent_pending" } });
+      host.respondConsent(host.driveView().prompt!.id, "deny");
+    }
+    expect(await host.handle({ rid: 204, actor: { principal: "bot:ops", kind: "bot", run: 204 }, verb: "show", body: {} })).toMatchObject({
+      ok: false,
+      error: { status: 403, code: "rc_denied" },
+    });
+  });
+
+  it("enforces one driver, human-wins 2s pause, owner CLI pause, optimistic conflict, rate limits, idle watch expiry, takeover and safe undo", async () => {
+    const w = window();
+    const clk = fakeTimers();
+    const policyState = { enabled: true, allowedBots: ["cos", "ops"], mutedBots: [] as string[] };
+    const takeOverChats: string[] = [];
+    const host = new RcHost({
+      ui: w.ui,
+      info,
+      timers: clk.timers,
+      now: clk.now,
+      policy: {
+        get: () => ({ ...policyState }),
+        set: (p) => Object.assign(policyState, p),
+      },
+      onTakeOverChat: (bot) => takeOverChats.push(bot),
+    });
+
+    const cos = { principal: "bot:cos", kind: "bot" as const, run: 301 };
+    const ops = { principal: "bot:ops", kind: "bot" as const, run: 302 };
+
+    // Owner watch sees real lease events.
+    const ownerEvs: { type: string; lease?: { run: number; state: string } }[] = [];
+    await host.watch({ sid: 1, actor: owner, paths: [] }, (ev) => ownerEvs.push(ev as { type: string; lease?: { run: number; state: string } }));
+
+    // cos drives; ops gets rc_in_use on write but can still read.
+    expect(await host.handle({ rid: 1, actor: cos, verb: "set", body: { "companion.form": "side" } })).toMatchObject({ ok: true });
+    expect(await host.handle({ rid: 2, actor: ops, verb: "set", body: { "companion.form": "pill" } })).toMatchObject({
+      ok: false,
+      error: { status: 409, code: "rc_in_use", driver: { run: 301, bot: "cos" } },
+    });
+    expect(await host.handle({ rid: 3, actor: ops, verb: "show", body: {} })).toMatchObject({ ok: true });
+
+    // Human input pauses cos for 2s; writes get rc_user_active with retry_after_ms.
+    host.noteHumanInput();
+    expect(host.driveView().driver?.state).toBe("paused");
+    expect(await host.handle({ rid: 4, actor: cos, verb: "set", body: { "companion.width": 440 } })).toMatchObject({
+      ok: false,
+      error: { status: 409, code: "rc_user_active", retry_after_ms: expect.any(Number) },
+    });
+    clk.advance(2000);
+    expect(host.driveView().driver?.state).toBe("driving");
+
+    // Owner CLI write also pauses cos.
+    expect(await host.handle({ rid: 5, actor: owner, verb: "set", body: { "companion.width": 420 } })).toMatchObject({ ok: true });
+    expect(host.driveView().driver?.state).toBe("paused");
+    expect(host.resumeDriver()).toBe(true);
+    expect(host.driveView().driver?.state).toBe("driving");
+
+    // Optimistic revision check (if_rev).
+    expect(await host.handle({ rid: 6, actor: cos, verb: "set", body: { "companion.width": 460 }, if_rev: 0 })).toMatchObject({
+      ok: false,
+      error: { status: 409, code: "rc_conflict", rev: 2 },
+    });
+    expect(await host.handle({ rid: 7, actor: cos, verb: "set", body: { "companion.width": 460 }, if_rev: 2 })).toMatchObject({ ok: true });
+
+    // Human edits companion.width after bot write; Undo all reverts companion.form but preserves human's companion.width!
+    w.state["companion.width"] = 500;
+    host.notify({ "companion.width": 500 });
+    expect(host.takeOver()).toBe(true);
+    expect(takeOverChats).toEqual(["cos"]);
+    expect(host.driveView().takenOver).toMatchObject({ bot: "cos", canUndoAll: true });
+    await host.undo();
+    expect(w.state["companion.form"]).toBe("card");
+    expect(w.state["companion.width"]).toBe(500);
+
+    // Rate limit (20/s) on a fresh run.
+    const fast = { principal: "bot:cos", kind: "bot" as const, run: 303 };
+    for (let i = 0; i < 20; i++) {
+      expect(await host.handle({ rid: 100 + i, actor: fast, verb: "set", body: { "companion.width": 320 + i } })).toMatchObject({ ok: true });
+    }
+    expect(await host.handle({ rid: 121, actor: fast, verb: "set", body: { "companion.width": 350 } })).toMatchObject({
+      ok: false,
+      error: { status: 429, code: "rc_busy" },
+    });
+
+    // Idle watch traffic must not bypass 2-minute lease expiry, and post-expiry patches must not leak.
+    const watcherRun = { principal: "bot:ops", kind: "bot" as const, run: 304 };
+    const botWatchEvs: { type: string }[] = [];
+    await host.watch({ sid: 50, actor: watcherRun, paths: ["companion.form"] }, (ev) => botWatchEvs.push(ev as { type: string }));
+    expect(botWatchEvs[0].type).toBe("snapshot");
+    // Emit local state changes during the 2 minutes (idle watch traffic).
+    clk.advance(60_000);
+    host.notify({ "companion.form": "focus" });
+    clk.advance(60_000);
+    // Lease expired at 120s: watcher received ended lease + rc_ended error and was removed.
+    expect(botWatchEvs.some((e) => e.type === "error")).toBe(true);
+    const countAfterExpiry = botWatchEvs.length;
+    host.notify({ "companion.form": "pill" });
+    clk.advance(100);
+    expect(botWatchEvs.length).toBe(countAfterExpiry);
+    expect(ownerEvs.some((e) => e.type === "lease" && e.lease?.run === 301 && e.lease?.state === "driving")).toBe(true);
   });
 });
 

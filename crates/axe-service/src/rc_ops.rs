@@ -86,6 +86,24 @@ pub static DO: Op = Op {
     handler: act,
 };
 
+pub static END: Op = Op {
+    id: "rc.end",
+    kind: OpKind::Write,
+    summary: "End the caller's remote-control lease on a client",
+    http: Route {
+        method: "POST",
+        path: "/api/rc/clients/{client}/lease/end",
+    },
+    legacy: &[],
+    cli: Some(["rc", "end"]),
+    perm: "rc.read",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: end,
+};
+
 /// The `{client}` that names no client: the only one connected.
 pub const ONLY: &str = "-";
 
@@ -104,7 +122,8 @@ fn show(c: &Call) -> Result<Reply, ServiceError> {
         let paths: Vec<&str> = p.split(',').filter(|s| !s.is_empty()).collect();
         body["paths"] = json!(paths);
     }
-    relay(c, "show", None, body)
+    let reason = parse_reason(c.req.query("reason"))?;
+    relay(c, "show", None, body, None, reason)
 }
 
 fn set(c: &Call) -> Result<Reply, ServiceError> {
@@ -114,7 +133,9 @@ fn set(c: &Call) -> Result<Reply, ServiceError> {
             "give `state`: an object of path -> value (`axe rc set companion.form=side`)",
         ));
     }
-    relay(c, "set", None, state)
+    let if_rev = parse_if_rev(c.req.body.get("if_rev"))?;
+    let reason = parse_reason_val(c.req.body.get("reason"))?;
+    relay(c, "set", None, state, if_rev, reason)
 }
 
 fn act(c: &Call) -> Result<Reply, ServiceError> {
@@ -123,7 +144,45 @@ fn act(c: &Call) -> Result<Reply, ServiceError> {
         Some(v @ Value::Object(_)) => v.clone(),
         Some(_) => return Err(ServiceError::bad_request("`args` is an object")),
     };
-    relay(c, "do", Some(c.req.param("action")), args)
+    let if_rev = parse_if_rev(c.req.body.get("if_rev"))?;
+    let reason = parse_reason_val(c.req.body.get("reason"))?;
+    relay(c, "do", Some(c.req.param("action")), args, if_rev, reason)
+}
+
+fn end(c: &Call) -> Result<Reply, ServiceError> {
+    relay(c, "end", None, json!({}), None, None)
+}
+
+fn parse_if_rev(raw: Option<&Value>) -> Result<Option<u64>, ServiceError> {
+    match raw {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| ServiceError::bad_request("`if_rev` must be a non-negative integer")),
+    }
+}
+
+fn parse_reason(raw: Option<&str>) -> Result<Option<String>, ServiceError> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(s) if s.chars().count() <= 200 && !s.chars().any(char::is_control) => {
+            Ok(Some(s.to_string()))
+        }
+        Some(_) => Err(ServiceError::bad_request(
+            "`reason` must be at most 200 printable characters",
+        )),
+    }
+}
+
+fn parse_reason_val(raw: Option<&Value>) -> Result<Option<String>, ServiceError> {
+    match raw {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_str() {
+            Some(s) => parse_reason(Some(s)),
+            None => Err(ServiceError::bad_request("`reason` must be a string")),
+        },
+    }
 }
 
 /// Parses `?timeout_ms=`, clamping to `[100 ms, TIMEOUT_MAX]` (default [`TIMEOUT`]).
@@ -141,11 +200,24 @@ pub fn parse_timeout(raw: Option<&str>) -> Result<Duration, ServiceError> {
 /// One request to the client the call names, and its answer: the client's
 /// reply as it sent it, or its error as a [`ServiceError`] (a 4xx: a
 /// client never reports a server fault).
-fn relay(c: &Call, verb: &str, path: Option<&str>, body: Value) -> Result<Reply, ServiceError> {
+fn relay(
+    c: &Call,
+    verb: &str,
+    path: Option<&str>,
+    body: Value,
+    if_rev: Option<u64>,
+    reason: Option<String>,
+) -> Result<Reply, ServiceError> {
     let timeout = parse_timeout(c.req.query("timeout_ms"))?;
     let mut req = json!({"verb": verb, "actor": actor(c.host, c.caller), "body": body});
     if let Some(p) = path {
         req["path"] = json!(p);
+    }
+    if let Some(r) = if_rev {
+        req["if_rev"] = json!(r);
+    }
+    if let Some(reason) = reason {
+        req["reason"] = json!(reason);
     }
     let reply = c.host.rc_request(c.req.param("client"), req, timeout)?;
     if reply["ok"].as_bool() == Some(true) {
@@ -206,7 +278,23 @@ pub fn client_error(e: &Value) -> ServiceError {
     let hint = e["hint"]
         .as_str()
         .map(|h| h.chars().take(500).collect::<String>());
-    rc_error(status, code, &message, hint.as_deref())
+    let mut err = rc_error(status, code, &message, hint.as_deref());
+    if let Some(ms) = e["retry_after_ms"].as_u64() {
+        err = err.with("retry_after_ms", ms);
+    }
+    if let Some(rev) = e["rev"].as_u64() {
+        err = err.with("rev", rev);
+    }
+    if let Some(reason) = e["reason"].as_str() {
+        let r: String = reason.chars().take(64).collect();
+        if !r.is_empty() {
+            err = err.with("reason", r);
+        }
+    }
+    if let Some(driver) = e.get("driver").filter(|v| v.is_object() || v.is_string()) {
+        err = err.with("driver", driver.clone());
+    }
+    err
 }
 
 /// An rc error: its message reads `<code>: <message>` (plus the hint), so a

@@ -36,17 +36,103 @@ export type RcEntry = {
 /** The caller the server verified, as `rc_req` carries it. */
 export type RcActor = { principal: string; kind: "owner" | "bot" | "task" | "other"; run?: number | null };
 
-export type RcVerb = "show" | "set" | "do";
-export type RcRequest = { rid: number; actor: RcActor; verb: RcVerb; path?: string; body: unknown };
-export type RcWatchRequest = { sid: number; actor: RcActor; paths: string[] };
+export type RcVerb = "show" | "set" | "do" | "end";
+export type RcRequest = {
+  rid: number;
+  actor: RcActor;
+  verb: RcVerb;
+  path?: string;
+  body: unknown;
+  if_rev?: number;
+  reason?: string;
+};
+export type RcWatchRequest = { sid: number; actor: RcActor; paths: string[]; reason?: string };
 export type RcUnwatch = { sid: number };
+
+export type RcLeaseState = "pending" | "watching" | "driving" | "paused" | "ended";
+export type RcLeaseEndReason = "ended" | "taken_over" | "idle" | "disabled" | "denied" | "disconnected";
+
+/** One per-run bot lease, exposed read-only as `rc.leases` and in `lease` watch events. */
+export type RcLeaseView = {
+  run: number;
+  bot: string;
+  state: RcLeaseState;
+  reason: string;
+  since: string;
+  changes: number;
+  end_reason?: RcLeaseEndReason;
+};
+
+export type RcConsentKind = "lease" | "settings" | "destructive";
+
+export type RcConsentPrompt = {
+  id: string;
+  kind: RcConsentKind;
+  run: number;
+  bot: string;
+  reason: string;
+  /** For settings/destructive individual consent: what is being changed. */
+  detail?: string;
+};
+
+export type RcConsentDecision = "allow_once" | "always_allow" | "deny";
+
+export type RcAttribution = {
+  id: number;
+  actor: string;
+  isOwner: boolean;
+  summary: string;
+  paths: string[];
+  at: string;
+  canUndo: boolean;
+  target: "companion" | "window";
+};
+
+export type RcTakenOverNotice = {
+  bot: string;
+  run: number;
+  changes: number;
+  canUndoAll: boolean;
+  until: number;
+};
+
+/** Snapshot of Main's remote-control drive state pushed to the renderer. */
+export type RcDriveView = {
+  leases: RcLeaseView[];
+  driver: RcLeaseView | null;
+  watcher: RcLeaseView | null;
+  prompt: RcConsentPrompt | null;
+  lastChange: RcAttribution | null;
+  takenOver: RcTakenOverNotice | null;
+};
+
+export const EMPTY_RC_DRIVE: RcDriveView = {
+  leases: [],
+  driver: null,
+  watcher: null,
+  prompt: null,
+  lastChange: null,
+  takenOver: null,
+};
+
 export type RcWatchEvent =
   | { type: "snapshot"; rev: number; state: Record<string, unknown> }
   | { type: "patch"; rev: number; patch: Record<string, unknown> }
+  | { type: "lease"; lease: RcLeaseView }
   | { type: "error"; error: RcError };
 
-/** A refusal: `status` 4xx, `code` an `rc_` name, a `hint` to act on. */
-export type RcError = { status: number; code: string; message: string; hint?: string };
+/** A refusal: `status` 4xx, `code` an `rc_` name, a `hint` to act on, plus
+ * optional machine-readable fields (`retry_after_ms`, `rev`, `reason`, `driver`). */
+export type RcError = {
+  status: number;
+  code: string;
+  message: string;
+  hint?: string;
+  retry_after_ms?: number;
+  rev?: number;
+  reason?: string;
+  driver?: { run: number; bot: string };
+};
 export type RcResult = { ok: true; body: unknown } | { ok: false; error: RcError };
 
 /** What the renderer is asked to do: read paths, apply a validated patch,
@@ -63,6 +149,17 @@ export const RC_LEVEL = 1;
 export const RC_UI_TIMEOUT_MS = 4000;
 /** Watch patch coalescing window in ms. */
 export const RC_WATCH_COALESCE_MS = 50;
+/** Lease idle expiry: 2 minutes without an rc call (R7 A). */
+export const RC_IDLE_TIMEOUT_MS = 120_000;
+/** Human-wins pause: bot driver resumes 2 s after last owner input. */
+export const RC_PAUSE_RESUME_MS = 2_000;
+/** Undo all window after takeover/lease end: 10 seconds. */
+export const RC_UNDO_WINDOW_MS = 10_000;
+/** Bounded writes: 20 writes per second per run, at most 4 in flight. */
+export const RC_RATE_LIMIT_PER_SEC = 20;
+export const RC_MAX_IN_FLIGHT_WRITES = 4;
+/** Three consecutive consent refusals mute that bot until re-enabled in Settings. */
+export const RC_MUTE_AFTER_REFUSALS = 3;
 
 const registry = new Map<string, RcEntry>();
 
@@ -79,7 +176,19 @@ export function rcEntries(): RcEntry[] {
   return [...registry.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export const rcError = (status: number, code: string, message: string, hint?: string): RcError => (hint ? { status, code, message, hint } : { status, code, message });
+export const rcError = (
+  status: number,
+  code: string,
+  message: string,
+  hint?: string,
+  extra?: Pick<RcError, "retry_after_ms" | "rev" | "reason" | "driver">,
+): RcError => ({
+  status,
+  code,
+  message,
+  ...(hint ? { hint } : {}),
+  ...extra,
+});
 
 /** The declared names closest to `name`, for an `rc_unknown` hint. */
 export function nearest(name: string, names: string[], n = 3): string[] {

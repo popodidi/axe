@@ -1,0 +1,222 @@
+/* Agent driving indicator (axe-desktop-shell.md §5): full-window info-blue
+   frame, chrome strip pill, touched flash, attribution line, and consent
+   dialog. Uses Quiet tokens only; no pulsing, breathing, or spinning. */
+
+.frame {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sticky);
+  border-radius: var(--workspace-radius);
+  box-shadow: var(--drive-ring);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-disclosure) var(--ease-standard);
+}
+.frame[data-state="driving"] {
+  opacity: 1;
+}
+.frame[data-state="paused"] {
+  opacity: var(--drive-paused-opacity);
+}
+.frame[data-flash] {
+  animation: rc-touch-flash var(--drive-flash-duration) var(--ease-standard) 1;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--drive-pill-height);
+  max-width: 100%;
+  padding: 0 var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  font-size: var(--text-label);
+  line-height: 1;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+  animation: rc-pill-in var(--duration-disclosure) var(--ease-standard);
+}
+.pill[data-tone="driving"] {
+  border-color: var(--drive-pill-border);
+  background: var(--drive-pill-bg);
+}
+.pill[data-tone="paused"] {
+  border-color: var(--drive-pill-border);
+  background: var(--surface-overlay);
+}
+
+.dot {
+  flex: none;
+  width: var(--drive-dot-size);
+  height: var(--drive-dot-size);
+  border-radius: var(--radius-lg);
+  background: var(--status-info);
+}
+.dot[data-hollow] {
+  border: var(--drive-dot-border);
+  background: transparent;
+}
+.dot[data-paused] {
+  opacity: var(--drive-paused-opacity);
+}
+
+.pillText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kbd {
+  padding: 0 var(--space-4px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+.pillBtn {
+  height: var(--chip-height);
+  padding: 0 var(--space-1);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.pillBtn:hover {
+  background: var(--surface-hover);
+}
+.pillBtn[data-primary] {
+  border-color: var(--drive-pill-border);
+  color: var(--status-info);
+}
+
+.attribution {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-4px) var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-overlay);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  pointer-events: auto;
+}
+.attributionBtn {
+  padding: 0 var(--space-4px);
+  border: 0;
+  background: transparent;
+  color: var(--status-info);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.attributionBtn:hover {
+  text-decoration: underline;
+}
+
+.consentBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.consentReason {
+  padding: var(--space-1) var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: var(--text-label);
+}
+.consentNote {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+}
+.consentActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.botList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+}
+.botRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-6px) var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+}
+.botName {
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+}
+.emptyHint {
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+}
+
+@keyframes rc-pill-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--drive-pill-drop)));
+  }
+}
+
+@keyframes rc-touch-flash {
+  0% {
+    box-shadow: var(--drive-ring);
+  }
+  18% {
+    box-shadow: var(--drive-ring), var(--drive-flash);
+  }
+  100% {
+    box-shadow: var(--drive-ring);
+  }
+}
+
+/* Companion touched flash: applied via data-rc-flash on the companion frame. */
+:global([data-rc-flash="companion"]) {
+  animation: rc-companion-flash var(--drive-flash-duration) var(--ease-standard) 1;
+}
+
+@keyframes rc-companion-flash {
+  0% {
+    box-shadow: var(--shadow-companion);
+  }
+  18% {
+    box-shadow: var(--drive-flash), var(--shadow-companion);
+  }
+  100% {
+    box-shadow: var(--shadow-companion);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frame {
+    transition: none;
+  }
+  .pill {
+    animation: none;
+  }
+  .frame[data-flash],
+  :global([data-rc-flash="companion"]) {
+    animation: none;
+  }
+}

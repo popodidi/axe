@@ -41,6 +41,7 @@ import { probeMessage } from "./profile-setup";
 import { Row, Segmented, SwitchRow } from "./settings-parts";
 import styles from "./settings-dialog.module.css";
 import { NotificationPrefsPanel, NotificationRules } from "./notification-settings";
+import { RcSettingsPanel } from "./rc-drive";
 import { UpdateSettings } from "./update-settings";
 import { NodeModels, VoiceModels } from "./speech-models";
 import { VoiceDefaults } from "./voice";
@@ -64,7 +65,7 @@ export function partText(s: PartStatus, part: "server" | "node"): string {
   }
 }
 
-export type SettingsSection = "connection" | "node" | "speech" | "rules" | "general" | "voice" | "notifications" | "cli" | "updates";
+export type SettingsSection = "connection" | "node" | "speech" | "rules" | "general" | "remote" | "voice" | "notifications" | "cli" | "updates";
 const PROFILE_SECTIONS: [SettingsSection, string][] = [
   ["connection", "Connection"],
   ["node", "Local Node"],
@@ -73,6 +74,7 @@ const PROFILE_SECTIONS: [SettingsSection, string][] = [
 ];
 const APP_SECTIONS: [SettingsSection, string][] = [
   ["general", "General"],
+  ["remote", "Remote Control"],
   ["voice", "Voice"],
   ["notifications", "Notifications"],
   ["cli", "CLI"],
@@ -488,6 +490,7 @@ export function SettingsDialog({
             {section === "speech" && <NodeModels key={p.id} active={isActive} preferred={enrolled?.name} />}
             {section === "rules" && <NotificationRules key={p.id} active={isActive} />}
             {section === "general" && general}
+            {section === "remote" && <RcSettingsPanel rc={state.app.rc} />}
             {section === "voice" && (
               <>
                 <VoiceModels />

@@ -316,10 +316,11 @@ fn the_rc_ops_take_their_own_perms() {
         .filter(|op| op.id.starts_with("rc."))
         .map(|op| op.id)
         .collect();
-    assert_eq!(ids, ["rc.list", "rc.show", "rc.set", "rc.do"]);
+    assert_eq!(ids, ["rc.list", "rc.show", "rc.set", "rc.do", "rc.end"]);
     for op in OPS.iter().filter(|op| op.id.starts_with("rc.")) {
-        let (perm, class) = match op.kind {
-            OpKind::Read => ("rc.read", None),
+        let (perm, class) = match (op.id, op.kind) {
+            ("rc.end", _) => ("rc.read", Some(Class::Collaboration)),
+            (_, OpKind::Read) => ("rc.read", None),
             _ => ("rc.drive", Some(Class::Collaboration)),
         };
         assert_eq!((op.perm, op.class), (perm, class), "{}", op.id);

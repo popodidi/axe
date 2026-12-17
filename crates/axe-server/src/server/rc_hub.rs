@@ -48,6 +48,10 @@ pub(super) struct ClientInfo {
     pub app_version: String,
     /// The `rc` envelope level it speaks.
     pub rc: u64,
+    /// Whether this client self-reports Remote control enabled for bots.
+    /// Defaults to `false` (fail closed for older clients that omit it).
+    #[serde(default)]
+    pub enabled: bool,
     pub connected_at: String,
     /// The last request it was sent, else when it connected.
     pub active_at: String,
@@ -162,7 +166,22 @@ impl RcHub {
         if rc != 1 {
             return Err(format!("rc_hello: rc level {rc} is not served (1 is)"));
         }
+        let enabled = hello["enabled"].as_bool().unwrap_or(false);
         let now = axe_core::db::now();
+        let mut g = self.lock();
+        // Same connection updating its own registration (e.g. Remote control
+        // toggled On/Off): update metadata in place without dropping pending
+        // requests or watch streams.
+        if let Some(existing) = g.clients.get_mut(&client_id).filter(|c| c.conn == conn) {
+            existing.info.kind = kind.to_string();
+            existing.info.name = name;
+            existing.info.profile = profile;
+            existing.info.app_version = app_version;
+            existing.info.rc = rc;
+            existing.info.enabled = enabled;
+            existing.info.active_at = now;
+            return Ok(existing.info.clone());
+        }
         let info = ClientInfo {
             client_id: client_id.clone(),
             kind: kind.to_string(),
@@ -170,10 +189,10 @@ impl RcHub {
             profile,
             app_version,
             rc,
+            enabled,
             connected_at: now.clone(),
             active_at: now,
         };
-        let mut g = self.lock();
         // One registration per connection: a second hello replaces it.
         g.clients.retain(|_, c| c.conn != conn);
         g.clients.insert(
@@ -243,12 +262,13 @@ impl RcHub {
     }
 
     /// Opens a watch stream on the client `target` names, sending `rc_watch`
-    /// with `actor` and `paths`.
+    /// with `actor`, `paths`, and optional `reason`.
     pub(super) fn watch(
         self: &Arc<Self>,
         target: &str,
         actor: Value,
         paths: Vec<String>,
+        reason: Option<String>,
     ) -> Result<RcWatch, ServiceError> {
         let (sid, rx, conn, lagged) = {
             let mut g = self.lock();
@@ -263,12 +283,15 @@ impl RcHub {
                     Some("close an existing watch stream, then retry"),
                 ));
             }
-            let frame = json!({
+            let mut frame = json!({
                 "type": "rc_watch",
                 "sid": sid,
                 "actor": actor,
                 "paths": paths,
             });
+            if let Some(r) = reason {
+                frame["reason"] = json!(r);
+            }
             if c.tx.try_send(Utf8Bytes::from(frame.to_string())).is_err() {
                 return Err(rc_error(
                     429,
@@ -317,6 +340,23 @@ impl RcHub {
             .clients
             .values()
             .map(|c| c.info.clone())
+            .collect();
+        v.sort_by(|a, b| (&a.name, &a.client_id).cmp(&(&b.name, &b.client_id)));
+        v
+    }
+
+    /// Connected clients that self-reported Remote control enabled, for bot
+    /// run injection (no server policy logic: just the connection list).
+    pub(super) fn eligible(&self) -> Vec<axe_core::bot::RcClientSummary> {
+        let mut v: Vec<axe_core::bot::RcClientSummary> = self
+            .lock()
+            .clients
+            .values()
+            .filter(|c| c.info.enabled)
+            .map(|c| axe_core::bot::RcClientSummary {
+                client_id: c.info.client_id.clone(),
+                name: c.info.name.clone(),
+            })
             .collect();
         v.sort_by(|a, b| (&a.name, &a.client_id).cmp(&(&b.name, &b.client_id)));
         v
@@ -597,6 +637,7 @@ mod tests {
                 ONLY,
                 json!({"principal": "owner", "kind": "owner", "run": null}),
                 vec!["companion.form".into()],
+                None,
             )
             .unwrap();
         assert_eq!(hub.watches(), 1);
@@ -621,7 +662,12 @@ mod tests {
 
         // A second watch ends cleanly when the client disconnects.
         let mut w2 = hub
-            .watch(ONLY, json!({"principal": "owner", "kind": "owner"}), vec![])
+            .watch(
+                ONLY,
+                json!({"principal": "owner", "kind": "owner"}),
+                vec![],
+                None,
+            )
             .unwrap();
         let _ = rx.recv().await.unwrap();
         hub.unregister(conn);
@@ -642,6 +688,7 @@ mod tests {
                 "id-a",
                 json!({"principal": "owner", "kind": "owner"}),
                 vec![],
+                None,
             )
             .unwrap();
         let f1: Value = serde_json::from_str(rx1.recv().await.unwrap().as_str()).unwrap();
@@ -661,6 +708,7 @@ mod tests {
                 "id-a",
                 json!({"principal": "owner", "kind": "owner"}),
                 vec![],
+                None,
             )
             .unwrap();
         let f2: Value = serde_json::from_str(rx2.recv().await.unwrap().as_str()).unwrap();
@@ -700,6 +748,7 @@ mod tests {
                     "id-a",
                     json!({"principal": "owner", "kind": "owner"}),
                     vec![],
+                    None,
                 )
                 .unwrap(),
             );
@@ -709,6 +758,7 @@ mod tests {
                 "id-a",
                 json!({"principal": "owner", "kind": "owner"}),
                 vec![],
+                None,
             )
             .err()
             .unwrap();

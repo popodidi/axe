@@ -134,9 +134,11 @@ export function parseFrame(text: string): Frame | null {
         : null;
     case "rc_req": {
       const a = v.actor;
-      const verbs = ["show", "set", "do"];
+      const verbs = ["show", "set", "do", "end"];
       if (!num(v.rid) || !str(v.verb) || !verbs.includes(v.verb) || !obj(a) || !str(a.principal) || !str(a.kind)) return null;
       if (v.path !== undefined && v.path !== null && !str(v.path)) return null;
+      if (v.if_rev !== undefined && v.if_rev !== null && !num(v.if_rev)) return null;
+      if (v.reason !== undefined && v.reason !== null && !str(v.reason)) return null;
       return {
         type: "rc_req",
         rid: v.rid,
@@ -144,17 +146,21 @@ export function parseFrame(text: string): Frame | null {
         actor: { principal: a.principal, kind: a.kind as RcRequest["actor"]["kind"], run: num(a.run) ? a.run : null },
         path: str(v.path) ? v.path : undefined,
         body: v.body ?? null,
+        ...(num(v.if_rev) ? { if_rev: v.if_rev } : {}),
+        ...(str(v.reason) ? { reason: v.reason } : {}),
       };
     }
     case "rc_watch": {
       const a = v.actor;
       if (!num(v.sid) || !obj(a) || !str(a.principal) || !str(a.kind)) return null;
       if (v.paths !== undefined && (!Array.isArray(v.paths) || !v.paths.every(str))) return null;
+      if (v.reason !== undefined && v.reason !== null && !str(v.reason)) return null;
       return {
         type: "rc_watch",
         sid: v.sid,
         actor: { principal: a.principal, kind: a.kind as RcRequest["actor"]["kind"], run: num(a.run) ? a.run : null },
         paths: Array.isArray(v.paths) ? (v.paths as string[]) : [],
+        ...(str(v.reason) ? { reason: v.reason } : {}),
       };
     }
     case "rc_unwatch":

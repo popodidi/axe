@@ -30,7 +30,9 @@ export type CmdkItem = {
   chat: number;
   thread: number | null;
   bot: string | null;
-  /** The sort key: 0 writable (yours), 1 read-only (bot-to-bot). */
+  /** Optional shell action (e.g. "take_over" for ⌘. in global search). */
+  action?: "take_over";
+  /** The sort key: -1 shell action, 0 writable (yours), 1 read-only (bot-to-bot). */
   rank: number;
   /** The bot's activity here, unread messages, the last activity. */
   state: BotState;
@@ -120,7 +122,21 @@ function useFitHeight() {
   return { panel, content };
 }
 
-export function Cmdk({ me, fresh = [], onPick, onClose }: { me: string; fresh?: BotSummary[]; onPick: (i: CmdkItem) => void; onClose: () => void }) {
+export function Cmdk({
+  me,
+  fresh = [],
+  activeDriver = null,
+  onTakeOver,
+  onPick,
+  onClose,
+}: {
+  me: string;
+  fresh?: BotSummary[];
+  activeDriver?: { bot: string } | null;
+  onTakeOver?: () => void;
+  onPick: (i: CmdkItem) => void;
+  onClose: () => void;
+}) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -133,8 +149,27 @@ export function Cmdk({ me, fresh = [], onPick, onClose }: { me: string; fresh?: 
     // matches a bot member.
     const term = pages.q.toLowerCase();
     const bots = done ? fresh.filter((b) => b.name.toLowerCase().includes(term)) : [];
-    return cmdkItems(pages.chats, me, bots);
-  }, [pages.chats, pages.q, me, fresh, done]);
+    const items = cmdkItems(pages.chats, me, bots);
+    if (activeDriver && onTakeOver) {
+      const label = `Take over from ${activeDriver.bot}`;
+      if (!term || label.toLowerCase().includes(term)) {
+        items.unshift({
+          id: "rc-take-over",
+          label,
+          hint: "⌘.",
+          chat: 0,
+          thread: null,
+          bot: null,
+          action: "take_over",
+          rank: -1,
+          state: "idle",
+          unread: 0,
+          at: null,
+        });
+      }
+    }
+    return items;
+  }, [pages.chats, pages.q, me, fresh, done, activeDriver, onTakeOver]);
   const { more } = pages;
   /** Loads the next page when the list's end is in (or near) view: on
    * scroll, and after a page that does not fill the list. */
@@ -154,7 +189,15 @@ export function Cmdk({ me, fresh = [], onPick, onClose }: { me: string; fresh?: 
   useEffect(() => {
     if (active) document.getElementById(`cmdk-${active.id}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
-  const pick = (i: CmdkItem | undefined) => i && onPick(i);
+  const pick = (i: CmdkItem | undefined) => {
+    if (!i) return;
+    if (i.action === "take_over") {
+      onTakeOver?.();
+      onClose();
+      return;
+    }
+    onPick(i);
+  };
   return (
     <div
       className={styles.scrim}

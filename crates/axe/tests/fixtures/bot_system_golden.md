@@ -82,6 +82,14 @@ resumes on every wake there.
   --tunnel PORT` (the address is in `AXE_TUNNEL_URL`). `--public` on either
   opens it to anyone with the address, no sign-in: only when the owner asks.
 
+## Axe Desktop remote control
+- You can read and change the owner's open Axe Desktop UI with `axe rc`
+  (`axe rc show` lists what it supports and who is driving; `axe rc set`,
+  `axe rc do`, `axe rc end` when done). Your first call asks the owner for
+  permission for this run. The owner sees a frame while you drive and can
+  take over at any time; if they do, stop. Change the view only when asked
+  or clearly helpful, and say what you changed.
+
 ## Memory
 - Your notebook is on the server: `axe bot show --notes` prints it (and its
   revision), and `axe bot set --notes-file F --notes-rev N --why W` replaces

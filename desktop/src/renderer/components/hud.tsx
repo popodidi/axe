@@ -36,6 +36,7 @@ import { unwrap, useAxe } from "../api";
 import { useHubBots, useHubChats, useHubRuntimes, useHubTouch } from "../hub-client";
 import { runtimeReady } from "../../shared/api-types";
 import { SIDE_WIDTH } from "../../shared/profiles";
+import type { RcDriveView } from "../../shared/rc";
 import { FRAME as FRAME_PX } from "../companion-geometry";
 import { useHud, useHudStore } from "../hud-store";
 import { useConnection } from "../use-connection";
@@ -84,7 +85,16 @@ export function Hud({
   onWidth,
   local = false,
   nodeRunning = false,
-}: { onSettings?: () => void; onWidth?: (w: number) => void; local?: boolean; nodeRunning?: boolean } = {}) {
+  drive,
+  flashCompanion = false,
+}: {
+  onSettings?: () => void;
+  onWidth?: (w: number) => void;
+  local?: boolean;
+  nodeRunning?: boolean;
+  drive?: RcDriveView;
+  flashCompanion?: boolean;
+} = {}) {
   const api = useAxe();
   const touch = useHubTouch();
   const conn = useConnection();
@@ -424,7 +434,7 @@ export function Hud({
   const isPill = form === "pill";
   return (
     <div className={styles.stage} data-form={form} data-side={side} data-resizing={resizing || undefined} data-testid="hud">
-      <div ref={frame} className={styles.frame} data-testid="companion" aria-hidden />
+      <div ref={frame} className={styles.frame} data-testid="companion" data-rc-flash={flashCompanion ? "companion" : undefined} aria-hidden />
       <div ref={content} className={styles.content}>
         <button
           ref={pill}
@@ -487,6 +497,8 @@ export function Hud({
         <Cmdk
           me={me}
           fresh={fresh}
+          activeDriver={drive?.driver ?? drive?.watcher ?? null}
+          onTakeOver={() => void api.rcTakeOver()}
           onClose={() => store.getState().setCmdk(false)}
           onPick={(i) => {
             const s = store.getState();

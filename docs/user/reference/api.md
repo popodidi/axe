@@ -500,6 +500,7 @@ CLI and the registry against each other.
 | `rc.show` | Read | `GET /api/rc/clients/{client}` | | `axe rc show` | `rc.read` | |
 | `rc.set` | Write | `PATCH /api/rc/clients/{client}/state` | | `axe rc set` | `rc.drive` | Collaboration |
 | `rc.do` | Write | `POST /api/rc/clients/{client}/actions/{action}` | | `axe rc do` | `rc.drive` | Collaboration |
+| `rc.end` | Write | `POST /api/rc/clients/{client}/lease/end` | | `axe rc end` | `rc.read` | Collaboration |
 | `doc.list` | Read | `GET /api/docs` | | `axe doc list` | `doc.rw` | |
 | `doc.show` | Read | `GET /api/docs/file` | | `axe doc show` | `doc.rw` | |
 | `doc.log` | Read | `GET /api/docs/log` | | `axe doc log` | `doc.rw` | |
@@ -685,38 +686,45 @@ restart forgets the list until the clients reconnect.
 - `{client}` is a client's id or name from `rc.list`; `-` is the only
   connected client (several: `rc_ambiguous`).
 - `rc.list` returns `{"clients": [{"client_id", "kind", "name", "profile",
-  "app_version", "rc", "connected_at", "active_at"}]}`.
-- `rc.show` (`?paths=a,b`, each a path, action or prefix) returns the
-  client's `{"client", "schema_rev", "manifest", "state"}`; each manifest
+  "app_version", "rc", "enabled", "connected_at", "active_at"}]}`.
+- `rc.show` (`?paths=a,b`, `?reason=`, each a path, action or prefix) returns the
+  client's `{"client", "schema_rev", "rev", "manifest", "state"}`; each manifest
   entry has `name`, `action` (true for an action), `kind` (`read`, `write`
-  or `destructive`), `scope` (`view`, `settings` or `data`), `summary` and a
-  JSON Schema `schema`.
-- `rc.set` takes `{"state": {"<path>": value}}` (a merge of desired values)
-  and returns the client's `{"state", "rev"}`.
-- `rc.do` takes `{"args": {...}}` and returns what the action returns.
-- `GET /api/rc/clients/{client}/watch` (`axe rc watch [PATH…]`, `?paths=a,b`, `?timeout_ms=`, perm `rc.read`) is an SSE stream adapter (not a unary Op): it waits up to `timeout_ms` for the client's initial `snapshot` (or a client `error` such as `rc_denied` / `rc_unknown` / `rc_unavailable` as a 4xx JSON reply before sending 200 headers), then streams `event: snapshot`, `event: patch` (coalesced at 50 ms on the client), `: keepalive`, and ends with `event: offline` when the client disconnects or `event: error` (`rc_slow`) if the subscriber falls behind.
+  or `destructive`), `scope` (`view`, `settings` or `data`), `private`
+  (owner-only read), `summary` and a JSON Schema `schema`.
+- `rc.set` takes `{"state": {"<path>": value}, "if_rev"?: N, "reason"?: "..."}`
+  (a merge of desired values) and returns the client's `{"state", "rev"}`.
+- `rc.do` takes `{"args": {...}, "if_rev"?: N, "reason"?: "..."}` and returns
+  what the action returns.
+- `rc.end` (`POST /api/rc/clients/{client}/lease/end`, perm `rc.read`) ends the
+  caller's active lease on the client (final for that run) and returns
+  `{"ended": true|false, "reason": "ended"}`.
+- `GET /api/rc/clients/{client}/watch` (`axe rc watch [PATH…]`, `?paths=a,b`, `?reason=`, `?timeout_ms=`, perm `rc.read`) is an SSE stream adapter (not a unary Op): it waits up to `timeout_ms` for the client's initial `snapshot` (or a client `error` such as `rc_denied` / `rc_consent_pending` / `rc_unknown` / `rc_unavailable` as a 4xx JSON reply before sending 200 headers), then streams `event: snapshot`, `event: patch` (coalesced at 50 ms on the client), `event: lease` (`pending` / `watching` / `driving` / `paused` / `ended`), `: keepalive`, and ends with `event: offline` when the client disconnects or `event: error` (`rc_slow` or `rc_ended`) if the subscriber falls behind or its lease ends.
 - Every call takes `?timeout_ms=` (default 5000, at most 30000).
 
 A client connects `GET /api/chat/ws?rc=1` (the user stream; the owner's
 credential only, else 403) on a server with capability `rc`. After the
 server's `hello` it sends `{"type": "rc_hello", "client_id", "name",
-"profile", "rc": 1, "app_version"}`; a second connection with the same
-`client_id` replaces the first (closing its open watch streams with
-`offline`), and a malformed hello gets `{"type": "rc_error", "error"}`.
+"profile", "rc": 1, "app_version", "enabled": true|false}` (`enabled`
+defaults to `false` for older clients, failing closed for bot injection);
+re-sending `rc_hello` on the same connection updates its metadata in place,
+a second connection with the same `client_id` replaces the first (closing
+its open watch streams with `offline`), and a malformed hello gets
+`{"type": "rc_error", "error"}`.
 For each unary call the server sends
-`{"type": "rc_req", "rid", "actor", "verb", "path", "body"}`: `verb` is
-`show`, `set` or `do`, `path` the action of a `do`, and `actor` the
-verified caller (`{"principal", "kind": "owner" | "bot" | "task" |
-"other", "run"}`, `run` from a run credential). The client answers
+`{"type": "rc_req", "rid", "actor", "verb", "path", "body", "if_rev"?, "reason"?}`:
+`verb` is `show`, `set`, `do` or `end`, `path` the action of a `do`, and
+`actor` the verified caller (`{"principal", "kind": "owner" | "bot" |
+"task" | "other", "run"}`, `run` from a run credential). The client answers
 `{"type": "rc_res", "rid", "ok": true, "body"}` or `{"type": "rc_res",
-"rid", "ok": false, "error": {"status", "code", "message", "hint"}}`.
+"rid", "ok": false, "error": {"status", "code", "message", "hint", ...}}`.
 For each watch stream the server sends `{"type": "rc_watch", "sid",
-"actor", "paths"}` and cancels it with `{"type": "rc_unwatch", "sid"}`;
-the client streams `{"type": "rc_event", "sid", "body"}` (`snapshot`,
-`patch`, or `error`). Its frames may be up to 1 MiB (other chat frames
-64 KiB); 16 requests may wait on one client at once, and up to 32 watch
-streams may be open per client (64 buffered events per subscriber before
-eviction with `rc_unwatch`).
+"actor", "paths", "reason"?}` and cancels it with `{"type": "rc_unwatch",
+"sid"}`; the client streams `{"type": "rc_event", "sid", "body"}`
+(`snapshot`, `patch`, `lease`, or `error`). Its frames may be up to 1 MiB
+(other chat frames 64 KiB); 16 requests may wait on one client at once, and
+up to 32 watch streams may be open per client (64 buffered events per
+subscriber before eviction with `rc_unwatch`).
 
 Errors carry `code` and, from a client, `hint`; `error` reads
 `<code>: <message> (<hint>)`. The server's own:
@@ -730,11 +738,17 @@ Errors carry `code` and, from a client, `hint`; `error` reads
 | `forbidden` | 403 | The caller lacks `rc.read` or `rc.drive` |
 
 A client's error passes through with its `code` (an `rc_` name, else
-`rc_error`) and its status clamped to 400-499, so a client never reports a
+`rc_error`), optional structured fields (`retry_after_ms`, `rev`, `reason`,
+`driver`), and its status clamped to 400-499, so a client never reports a
 server fault. Axe Desktop's: `rc_unknown` (no such path or action),
-`rc_invalid` (a value its schema refuses), `rc_denied` (the caller may not;
-in this version only the owner's own calls are applied) and
-`rc_unavailable` (no window to apply it to). `axe_rc_clients`,
+`rc_invalid` (a value its schema refuses), `rc_denied` (task or non-run
+caller, `private` read, `data` write, Remote control Off, or refusal/muted
+bot), `rc_consent_pending` (consent prompt open; retry after the owner
+answers), `rc_in_use` (another bot run is driving), `rc_user_active`
+(paused by owner input; includes `retry_after_ms`), `rc_ended` (lease ended
+for this run; includes `reason`), `rc_conflict` (`if_rev` stale; includes
+current `rev`), `rc_busy` (rate limit 20 writes/s or 4 writes in flight),
+and `rc_unavailable` (no window to apply it to). `axe_rc_clients`,
 `axe_rc_in_flight` and `axe_rc_watches` on `/metrics` count them
 (`crates/axe-server/src/server/rc_hub.rs`).
 

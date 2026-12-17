@@ -9,7 +9,7 @@ import { CH, blobUrl, type AxeApi, type ConnState } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
 type ChatTarget = { chatId: number; threadId: number | null };
 import type { UpdateState } from "../shared/updates";
-import type { RcUiCall } from "../shared/rc";
+import type { RcDriveView, RcUiCall } from "../shared/rc";
 
 const listen = <T>(channel: string, cb: (v: T) => void) => {
   const fn = (_e: unknown, v: T) => cb(v);
@@ -96,6 +96,13 @@ const api: AxeApi = {
   onRcCall: (cb) => listen<{ id: number; call: RcUiCall }>(CH.rcCall, (v) => cb(v.id, v.call)),
   rcReply: (id, reply) => ipcRenderer.send(CH.rcReply, id, reply),
   rcState: (patch) => ipcRenderer.send(CH.rcState, patch),
+  getRcDrive: () => ipcRenderer.invoke(CH.rcGetDrive),
+  onRcDrive: (cb) => listen<RcDriveView>(CH.rcDrive, cb),
+  rcRespondConsent: (id, decision) => ipcRenderer.invoke(CH.rcRespondConsent, id, decision),
+  rcTakeOver: () => ipcRenderer.invoke(CH.rcTakeOver),
+  rcResume: () => ipcRenderer.invoke(CH.rcResume),
+  rcUndo: (changeId) => ipcRenderer.invoke(CH.rcUndo, changeId),
+  rcHumanInput: () => ipcRenderer.send(CH.rcHumanInput),
   notificationOffer: () => ipcRenderer.invoke(CH.notificationOffer),
   enableNotifications: () => ipcRenderer.invoke(CH.enableNotifications),
   getNotificationRules: () => ipcRenderer.invoke(CH.getNotificationRules),

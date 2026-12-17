@@ -505,3 +505,223 @@ fn axe_rc_watch_streams_snapshot_patches_unwatch_offline_and_denies_bots() {
     let status = child2.wait().unwrap();
     assert!(status.success(), "{status}");
 }
+
+#[test]
+fn rc_end_spoofed_actor_rejection_old_client_fail_closed_and_structured_errors() {
+    use std::process::Command;
+
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    common::seed_bot(&srv.db, "cos");
+
+    // 1. Old client (omits `enabled` in rc_hello) fails closed: `enabled: false`.
+    let mut old_ws = socket(&srv, "rc=1", TOKEN).unwrap();
+    let _ = frame(&mut old_ws);
+    let _ = frame(&mut old_ws);
+    old_ws
+        .send(tungstenite::Message::text(
+            json!({"type": "rc_hello", "client_id": "old-1", "name": "old-mac", "rc": 1})
+                .to_string(),
+        ))
+        .unwrap();
+    wait_listed(&srv, "old-mac");
+    let list: Value = ureq::get(&format!("{}/api/rc/clients", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(list["clients"][0]["enabled"], false);
+    drop(old_ws);
+
+    // 2. New client registers with `enabled: true` and answers rc_req with echo of actor/if_rev/reason.
+    let mut ws = socket(&srv, "rc=1", TOKEN).unwrap();
+    let _ = frame(&mut ws);
+    let _ = frame(&mut ws);
+    ws.send(tungstenite::Message::text(
+        json!({"type": "rc_hello", "client_id": "c-p3", "name": "p3-mac", "rc": 1, "enabled": true})
+            .to_string(),
+    ))
+    .unwrap();
+    let raw = ws.get_ref().try_clone().unwrap();
+    let responder = std::thread::spawn(move || {
+        while let Ok(m) = ws.read() {
+            if !m.is_text() {
+                continue;
+            }
+            let v: Value = serde_json::from_str(m.to_text().unwrap()).unwrap_or_default();
+            if v["type"] != "rc_req" {
+                continue;
+            }
+            let rid = v["rid"].as_u64().unwrap();
+            let reply = match v["verb"].as_str() {
+                Some("end") => {
+                    json!({"type": "rc_res", "rid": rid, "ok": true, "body": {"ended": true, "reason": "ended"}})
+                }
+                Some("set") if v["if_rev"].as_u64() == Some(0) => json!({
+                    "type": "rc_res",
+                    "rid": rid,
+                    "ok": false,
+                    "error": {"status": 409, "code": "rc_conflict", "message": "stale rev", "hint": "run show", "rev": 5}
+                }),
+                _ => json!({
+                    "type": "rc_res",
+                    "rid": rid,
+                    "ok": true,
+                    "body": {"echo_actor": v["actor"], "reason": v["reason"]}
+                }),
+            };
+            if ws
+                .send(tungstenite::Message::text(reply.to_string()))
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+
+    wait_listed(&srv, "p3-mac");
+    let list: Value = ureq::get(&format!("{}/api/rc/clients", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert!(
+        list["clients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["client_id"] == "c-p3" && c["enabled"] == true),
+        "{list}"
+    );
+
+    // Register a test node and claim a real bot run via the server, verifying rc_clients injection!
+    let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({"id": "test-node", "generation": ""}))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let gen = reg["generation"].as_str().unwrap();
+    srv.ok(&[
+        "bot",
+        "wake",
+        "cos",
+        "--at",
+        "2020-01-01T00:00:00Z",
+        "--note",
+        "check window",
+    ]);
+    let claim_resp: Value = ureq::post(&format!("{}/api/dispatcher/operation", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({
+            "op": "bot_claim",
+            "operation_id": "claim-p3-1",
+            "dispatcher": "test-node",
+            "generation": gen,
+            "body": {"bot": "cos", "claim": "c-1"},
+        }))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let bot_run_id = claim_resp["run"].as_i64().unwrap();
+    assert_eq!(
+        claim_resp["rc_clients"],
+        json!([{"client_id": "c-p3", "name": "p3-mac"}])
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let mut conn = axe::db::open(&srv.db).unwrap();
+    let bot_tok = axe::iam::mint_run(&conn, bot_run_id, None, now).unwrap();
+
+    // Mint a real task run token.
+    srv.ok(&[
+        "task", "add", "--title", "t", "--detail", "d", "--owner", "bot:cos",
+    ]);
+    let human = axe::db::Actor::new("human");
+    let (task_id, task_run_id) = match axe::db::claim(&mut conn, &human, "test-node", None).unwrap()
+    {
+        axe::db::Claim::Claimed(t) => {
+            let run = axe::db::insert_run(
+                &conn,
+                &axe::db::NewRun {
+                    task_id: t.id,
+                    agent: "fake",
+                    mode: "fresh",
+                    session_id: None,
+                    claim: "c-t1",
+                    log_path: "",
+                },
+            )
+            .unwrap();
+            (t.id, run)
+        }
+        other => panic!("expected claimed task, got {other:?}"),
+    };
+    let task_tok = axe::iam::mint_run(&conn, task_run_id, Some(task_id), now).unwrap();
+
+    // Spoofed actor in request body is ignored; server attaches verified bot:cos + run id.
+    let body: Value = ureq::patch(&format!("{}/api/rc/clients/c-p3/state", srv.url))
+        .set("Authorization", &format!("Bearer {bot_tok}"))
+        .send_json(json!({
+            "state": {"companion.form": "side"},
+            "actor": {"principal": "owner", "kind": "owner", "run": null},
+            "reason": "dock chat"
+        }))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(
+        body["echo_actor"],
+        json!({"principal": "bot:cos", "kind": "bot", "run": bot_run_id})
+    );
+    assert_eq!(body["reason"], "dock chat");
+
+    // Task run token gets verified kind="task" (never spoofable as owner or bot).
+    let body: Value = ureq::get(&format!("{}/api/rc/clients/c-p3", srv.url))
+        .set("Authorization", &format!("Bearer {task_tok}"))
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(
+        body["echo_actor"],
+        json!({"principal": "agent", "kind": "task", "run": task_run_id})
+    );
+
+    // Optimistic conflict forwards structured `rev` field.
+    let conflict = ureq::patch(&format!("{}/api/rc/clients/c-p3/state", srv.url))
+        .set("Authorization", &format!("Bearer {bot_tok}"))
+        .send_json(json!({"state": {"companion.form": "pill"}, "if_rev": 0}));
+    match conflict {
+        Err(ureq::Error::Status(409, resp)) => {
+            let v: Value = resp.into_json().unwrap();
+            assert_eq!(v["code"], "rc_conflict");
+            assert_eq!(v["rev"], 5);
+        }
+        other => panic!("expected 409 rc_conflict, got {other:?}"),
+    }
+
+    // `axe rc end` relays verb="end" with verified bot run identity.
+    let out = Command::new(env!("CARGO_BIN_EXE_axe"))
+        .args(["rc", "end", "--client", "c-p3", "--json"])
+        .env("AXE_ACTOR", "bot:cos")
+        .env("AXE_SERVER", &srv.url)
+        .env("AXE_TOKEN", &bot_tok)
+        .env("AXE_RETRY_SECS", "0")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ended: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(ended, json!({"ended": true, "reason": "ended"}));
+
+    let _ = raw.shutdown(std::net::Shutdown::Both);
+    let _ = responder.join();
+}

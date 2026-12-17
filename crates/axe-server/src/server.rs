@@ -4405,7 +4405,17 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             });
             let op = v["op"].as_str().unwrap_or("");
             st.metrics.observe_op(op, start, used);
-            let result = result?;
+            let mut result = result?;
+            // Bot claim: attach eligible connected rc clients from the relay's
+            // in-memory connection list (no server policy logic, never for tasks).
+            if op == "bot_claim" {
+                if let Some(obj) = result.as_object_mut() {
+                    let eligible = st.rc.eligible();
+                    if !eligible.is_empty() {
+                        obj.insert("rc_clients".into(), json!(eligible));
+                    }
+                }
+            }
             // A transcript stored on a chat message shows to its readers.
             if op == "bot_transcript" {
                 if let Some(wake) = v["wake"].as_i64() {

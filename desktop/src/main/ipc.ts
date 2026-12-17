@@ -23,7 +23,7 @@ import { allowedExternal, validSender } from "./security";
 import type { AppSettingsStore } from "./settings";
 import { UpdateError, type UpdateService } from "./updater/update-service";
 import type { LocalStt, Transcriber } from "./voice/transcriber";
-import type { RcUiReply } from "../shared/rc";
+import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiReply } from "../shared/rc";
 
 type Frame = { url: string; parent?: unknown } | null | undefined;
 type InvokeEvent = { senderFrame: Frame; sender?: WebContentsLike };
@@ -84,8 +84,18 @@ export type IpcDeps = {
   notify?: NotifyIpc;
   /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
   trace?: (channel: string, reply: unknown) => void;
-  /** Remote control's window side: the renderer's answers and state changes. */
-  rc?: { reply(id: number, reply: RcUiReply): void; state?(patch: Record<string, unknown>): void };
+  /** Remote control's window side: the renderer's answers, state changes,
+   * drive state, consent responses, takeover, resume, undo and human input. */
+  rc?: {
+    reply(id: number, reply: RcUiReply): void;
+    state?(patch: Record<string, unknown>): void;
+    drive?(): RcDriveView;
+    respondConsent?(id: string, decision: RcConsentDecision): boolean;
+    takeOver?(): boolean;
+    resume?(): boolean;
+    undo?(changeId?: number): Promise<{ ok: boolean; reverted: number }>;
+    humanInput?(): void;
+  };
 };
 
 export type NotifyIpc = {
@@ -255,6 +265,42 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid: dropped.
     }
   });
+  ipc.on(CH.rcHumanInput, (e) => {
+    if (!validSender(e.senderFrame, d.app)) return;
+    d.rc?.humanInput?.();
+  });
+  handle(CH.rcGetDrive, guard(() => d.rc?.drive?.() ?? EMPTY_RC_DRIVE));
+  handle(
+    CH.rcRespondConsent,
+    guard((id: unknown, decision: unknown) => {
+      const [pid, dec] = validate.rcConsent(id, decision);
+      if (!d.rc?.respondConsent) return refused(404, "Remote control is not available");
+      return d.rc.respondConsent(pid, dec) ? ok(null) : refused(404, "consent prompt already closed");
+    }),
+  );
+  handle(
+    CH.rcTakeOver,
+    guard(() => {
+      d.rc?.takeOver?.();
+      return ok(null);
+    }),
+  );
+  handle(
+    CH.rcResume,
+    guard(() => {
+      d.rc?.resume?.();
+      return ok(null);
+    }),
+  );
+  handle(
+    CH.rcUndo,
+    guard(async (changeId: unknown) => {
+      const [cid] = validate.rcUndo(changeId);
+      if (!d.rc?.undo) return refused(404, "Remote control is not available");
+      const r = await d.rc.undo(cid);
+      return r.ok ? ok(null) : refused(409, "could not undo change");
+    }),
+  );
   ipc.on(CH.setViewing, (e, ids) => {
     if (!validSender(e.senderFrame, d.app)) return;
     try {

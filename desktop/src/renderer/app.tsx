@@ -34,6 +34,7 @@ import { SIDE_WIDTH, type ProfileView } from "../shared/profiles";
 import { useProfiles, useTheme } from "./profiles";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
 import { useRcUi } from "./rc-ui";
+import { RcAttributionBar, RcConsentDialog, RcDriveFrame, RcDrivePill, useRcDrive } from "./components/rc-drive";
 
 export function Providers({
   api,
@@ -121,6 +122,7 @@ function Shell() {
   const resolvedTheme = useTheme(state?.app.theme);
   useClientSettings(active);
   useRcUi(api, store, activeId ?? undefined);
+  const { drive, flashTarget } = useRcDrive();
   if (!state) return <Frame>{null}</Frame>;
   const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.pair ?? pairing.code ?? ""}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
   if (!state.profiles.length)
@@ -149,6 +151,7 @@ function Shell() {
       }
       end={
         <>
+          <RcDrivePill drive={drive} />
           <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />
           <ChromeButton label="Open Portal" disabled={!activeId} onClick={() => void api.openPortal()}>
             <PortalGlyph />
@@ -171,6 +174,7 @@ function Shell() {
       <div className={banners.stack}>
         <UpdateRequired state={updates} />
         <NotifyOffer profile={activeId ?? null} />
+        <RcAttributionBar drive={drive} />
       </div>
       {activeId && (
         <Hud
@@ -179,13 +183,17 @@ function Shell() {
           local={active?.server.mode === "local"}
           nodeRunning={state.activation.node === "running"}
           onWidth={(w) => void api.updateProfile(activeId, { sideWidth: w })}
+          drive={drive}
+          flashCompanion={flashTarget === "companion"}
         />
       )}
+      <RcDriveFrame drive={drive} flash={flashTarget === "window"} />
       <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} section={section} />
       {pair}
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
         <ProfileSetup keyStore={state.keyStore} first={false} onDone={() => setAdding(false)} />
       </Dialog>
+      <RcConsentDialog drive={drive} />
     </Frame>
   );
 }

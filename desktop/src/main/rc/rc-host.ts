@@ -1,29 +1,57 @@
 /**
  * RcHost: Desktop as the rc server for its own UI (shared/rc.ts). The axe
  * server relays each `axe rc` call here as an `rc_req` with the caller it
- * verified; RcHost answers it, and the server passes the answer back.
+ * verified; RcHost owns all policy and state and answers it.
  *
- * - The manifest is every `defineRc()` entry; `schema_rev` is its hash.
- * - Every body is validated against the entry's JSON Schema (Ajv) before
- *   the renderer sees it; an unknown path or action is `rc_unknown` with the
- *   nearest names, a value the schema refuses is `rc_invalid`.
- * - Only the owner's own calls are applied. A bot's or task's is
- *   `rc_denied`: per-run leases and the owner's consent come later, and
- *   until then nothing but the owner reads or changes the window.
- * - The renderer applies a change with the same store actions as a click
- *   (renderer/rc-ui.ts); with no window, `rc_unavailable`.
+ * - Manifest: every `defineRc()` entry; `schema_rev` is its hash.
+ * - Validation: Ajv checks every body before the renderer sees it
+ *   (`rc_unknown` with nearest names, `rc_invalid`).
+ * - Policy (all enforced here in Main, independent of renderer visibility):
+ *   - Master Remote control On/Off setting (never in the manifest).
+ *   - Owner calls apply directly without a lease (attribution only, no frame),
+ *     and pause any active bot driver.
+ *   - Task runs and non-run credentials get `rc_denied`.
+ *   - Bot runs hold a per-run lease keyed by `actor.run`: first call asks for
+ *     consent (Allow once = this run; W1 Always allow = local revocable rule).
+ *   - `private` reads are owner-only; `view` writes permitted under lease;
+ *     `settings` and `destructive` require individual consent; `data` denied.
+ *   - One driver at a time (`rc_in_use`); human input or owner CLI pauses the
+ *     driver and resumes 2 s after last input (`rc_user_active` with
+ *     `retry_after_ms`); `rc end`, takeover, Off, restart, or 2 min idle end
+ *     the lease permanently for that run (`rc_ended`).
+ *   - Optimistic revision checks (`if_rev` -> `rc_conflict`) and bounded
+ *     writes (20/s, 4 in flight -> `rc_busy`).
+ *   - Inverse patches kept in memory for 10 s after takeover/end for Undo and
+ *     Undo all, preserving any path subsequently modified by the human.
  */
 import { createHash } from "node:crypto";
 import Ajv, { type ValidateFunction } from "ajv";
+import { DEFAULT_RC, type RcSettings, type Theme } from "../../shared/profiles";
 import {
   nearest,
+  RC_IDLE_TIMEOUT_MS,
+  RC_MAX_IN_FLIGHT_WRITES,
+  RC_MUTE_AFTER_REFUSALS,
+  RC_PAUSE_RESUME_MS,
+  RC_RATE_LIMIT_PER_SEC,
+  RC_UNDO_WINDOW_MS,
   RC_WATCH_COALESCE_MS,
   rcEntries,
   rcError,
+  type RcActor,
+  type RcAttribution,
+  type RcConsentDecision,
+  type RcConsentKind,
+  type RcConsentPrompt,
+  type RcDriveView,
   type RcEntry,
   type RcError,
+  type RcLeaseEndReason,
+  type RcLeaseState,
+  type RcLeaseView,
   type RcRequest,
   type RcResult,
+  type RcTakenOverNotice,
   type RcUiCall,
   type RcUiReply,
   type RcWatchEvent,
@@ -44,16 +72,48 @@ const realTimers: RcTimers = {
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
+export type RcPolicyStore = {
+  get(): RcSettings;
+  set(patch: Partial<RcSettings>): RcSettings;
+};
+
+function memoryPolicy(): RcPolicyStore {
+  let state: RcSettings = { ...DEFAULT_RC, allowedBots: [], mutedBots: [] };
+  return {
+    get: () => ({ ...state, allowedBots: [...state.allowedBots], mutedBots: [...state.mutedBots] }),
+    set: (patch) => {
+      state = {
+        ...state,
+        ...patch,
+        allowedBots: patch.allowedBots ? [...patch.allowedBots] : [...state.allowedBots],
+        mutedBots: patch.mutedBots ? [...patch.mutedBots] : [...state.mutedBots],
+      };
+      return state;
+    },
+  };
+}
+
 export type RcHostDeps = {
   /** The window's renderer, or null when there is no window to drive. */
   ui: (call: RcUiCall) => Promise<RcUiReply> | null;
   info: () => RcClientInfo;
+  policy?: RcPolicyStore;
+  theme?: { get(): Theme; set(t: Theme): void };
+  activeProfile?: () => string | null;
+  onDriveChange?: (view: RcDriveView) => void;
+  onTakeOverChat?: (bot: string) => void;
   timers?: RcTimers;
+  now?: () => number;
   coalesceMs?: number;
+  idleTimeoutMs?: number;
+  pauseResumeMs?: number;
+  undoWindowMs?: number;
 };
 
 type WatchEntry = {
   sid: number;
+  actorKind: "owner" | "bot";
+  run: number | null;
   paths: Set<string>;
   emit: (ev: RcWatchEvent) => void;
   ready: boolean;
@@ -62,20 +122,133 @@ type WatchEntry = {
   timer: unknown;
 };
 
-const err = (status: number, code: string, message: string, hint?: string): RcResult => ({ ok: false, error: rcError(status, code, message, hint) });
+type ChangeRecord = {
+  id: number;
+  run: number | null;
+  actor: string;
+  isOwner: boolean;
+  summary: string;
+  paths: string[];
+  at: string;
+  target: "companion" | "window";
+  inverse: Record<string, unknown>;
+  applied: Record<string, unknown>;
+  undone: boolean;
+};
+
+type LeaseRecord = {
+  run: number;
+  bot: string;
+  principal: string;
+  state: RcLeaseState;
+  reason: string;
+  since: string;
+  lastActivityAt: number;
+  changes: number;
+  idleTimer: unknown;
+  writeTimes: number[];
+  history: ChangeRecord[];
+  endReason?: RcLeaseEndReason;
+};
+
+type PendingPrompt = RcConsentPrompt & {
+  fingerprint?: string;
+};
+
+const err = (
+  status: number,
+  code: string,
+  message: string,
+  hint?: string,
+  extra?: Pick<RcError, "retry_after_ms" | "rev" | "reason" | "driver">,
+): RcResult => ({ ok: false, error: rcError(status, code, message, hint, extra) });
+
+function parseActor(actor: RcActor | undefined): { kind: "owner" } | { kind: "bot"; bot: string; run: number; principal: string } | null {
+  if (!actor || typeof actor !== "object") return null;
+  if (actor.kind === "owner" && actor.principal === "owner") return { kind: "owner" };
+  if (
+    actor.kind === "bot" &&
+    typeof actor.principal === "string" &&
+    actor.principal.startsWith("bot:") &&
+    actor.principal.length > 4 &&
+    typeof actor.run === "number" &&
+    Number.isSafeInteger(actor.run) &&
+    actor.run > 0
+  ) {
+    return { kind: "bot", bot: actor.principal.slice(4), run: actor.run, principal: actor.principal };
+  }
+  return null;
+}
+
+function summarizePatch(patch: Record<string, unknown>): { summary: string; target: "companion" | "window" } {
+  const keys = Object.keys(patch);
+  if (keys.length === 1) {
+    const k = keys[0];
+    const v = patch[k];
+    if (k === "companion.form") {
+      if (v === "side") return { summary: "docked the companion", target: "companion" };
+      if (v === "pill") return { summary: "collapsed the companion", target: "companion" };
+      if (v === "focus") return { summary: "expanded the companion to Focus", target: "companion" };
+      if (v === "card") return { summary: "opened the companion Card", target: "companion" };
+    }
+    if (k === "companion.side") return { summary: `moved the companion to the ${String(v)}`, target: "companion" };
+    if (k === "companion.width") return { summary: `resized the companion to ${String(v)} px`, target: "companion" };
+    if (k === "settings.theme") return { summary: `switched theme to ${String(v)}`, target: "window" };
+    return { summary: `set ${k}`, target: k.startsWith("companion.") ? "companion" : "window" };
+  }
+  const hasCompanion = keys.some((k) => k.startsWith("companion."));
+  return { summary: `updated ${keys.join(", ")}`, target: hasCompanion ? "companion" : "window" };
+}
+
+function summarizeAction(name: string): { summary: string; target: "companion" | "window" } {
+  if (name === "search.open") return { summary: "opened global search", target: "window" };
+  if (name === "ui.toast") return { summary: "showed a toast", target: "window" };
+  return { summary: `ran ${name}`, target: name.startsWith("companion.") ? "companion" : "window" };
+}
 
 export class RcHost {
   private readonly entries: Map<string, RcEntry>;
   private readonly checks = new Map<string, ValidateFunction>();
   private readonly timers: RcTimers;
+  private readonly now: () => number;
+  private readonly policy: RcPolicyStore;
   private readonly coalesceMs: number;
+  private readonly idleTimeoutMs: number;
+  private readonly pauseResumeMs: number;
+  private readonly undoWindowMs: number;
   readonly schemaRev: string;
   /** Bumped on every state change (remote `set` or local UI change). */
   private rev = 0;
-  /** Last observed values of declared state paths, for diffing and avoiding double bumps. */
+  /** Last observed values of declared state paths, for diffing and undo checks. */
   private lastState: Record<string, unknown> = {};
   /** Active watch subscriptions keyed by server-assigned `sid`. */
   private watches = new Map<number, WatchEntry>();
+  /** Active per-run bot leases keyed by `run`. */
+  private leases = new Map<number, LeaseRecord>();
+  /** Ended runs (final for that run: cannot reacquire). */
+  private endedRuns = new Map<number, RcLeaseEndReason>();
+  /** Currently driving/paused run (at most one). */
+  private driverRun: number | null = null;
+  /** Human-wins pause timer & resume deadline. */
+  private pauseTimer: unknown = null;
+  private pausedUntil = 0;
+  /** Pending consent prompts (at most one per bot). */
+  private prompts = new Map<string, PendingPrompt>();
+  private nextPromptId = 1;
+  /** One-shot individual grants for settings/destructive actions, per run -> fingerprint -> decision. */
+  private actionGrants = new Map<number, Map<string, "approved" | "denied">>();
+  /** Consecutive consent refusals per bot (3 -> muted). */
+  private refusals = new Map<string, number>();
+  /** In-flight bot writes (bounded to RC_MAX_IN_FLIGHT_WRITES). */
+  private inFlightWrites = 0;
+  /** Change history for attribution and undo. */
+  private nextChangeId = 1;
+  private changesById = new Map<number, ChangeRecord>();
+  private lastChange: RcAttribution | null = null;
+  /** Taken-over notice + retained inverse patches for 10 s. */
+  private takenOver: RcTakenOverNotice | null = null;
+  private takenOverHistory: ChangeRecord[] = [];
+  private takenOverTimer: unknown = null;
 
   constructor(
     private readonly deps: RcHostDeps,
@@ -83,7 +256,12 @@ export class RcHost {
   ) {
     this.entries = new Map(entries.map((e) => [e.name, e]));
     this.timers = deps.timers ?? realTimers;
+    this.now = deps.now ?? Date.now;
+    this.policy = deps.policy ?? memoryPolicy();
     this.coalesceMs = deps.coalesceMs ?? RC_WATCH_COALESCE_MS;
+    this.idleTimeoutMs = deps.idleTimeoutMs ?? RC_IDLE_TIMEOUT_MS;
+    this.pauseResumeMs = deps.pauseResumeMs ?? RC_PAUSE_RESUME_MS;
+    this.undoWindowMs = deps.undoWindowMs ?? RC_UNDO_WINDOW_MS;
     const ajv = new Ajv({ allErrors: false, strict: true });
     for (const e of entries) this.checks.set(e.name, ajv.compile(e.schema));
     this.schemaRev = createHash("sha256").update(JSON.stringify(entries)).digest("hex").slice(0, 12);
@@ -94,6 +272,43 @@ export class RcHost {
     return this.watches.size;
   }
 
+  /** Current remote-control enabled setting. */
+  get enabled(): boolean {
+    return this.policy.get().enabled;
+  }
+
+  /** Current drive state snapshot for the renderer. */
+  driveView(): RcDriveView {
+    const leases: RcLeaseView[] = [];
+    let driver: RcLeaseView | null = null;
+    let watcher: RcLeaseView | null = null;
+    for (const l of this.leases.values()) {
+      const v = this.leaseView(l);
+      leases.push(v);
+      if (l.state === "driving" || l.state === "paused") driver = v;
+      else if (l.state === "watching" && !watcher) watcher = v;
+    }
+    const firstPrompt = this.prompts.values().next().value ?? null;
+    const prompt: RcConsentPrompt | null = firstPrompt
+      ? {
+          id: firstPrompt.id,
+          kind: firstPrompt.kind,
+          run: firstPrompt.run,
+          bot: firstPrompt.bot,
+          reason: firstPrompt.reason,
+          ...(firstPrompt.detail ? { detail: firstPrompt.detail } : {}),
+        }
+      : null;
+    return {
+      leases,
+      driver,
+      watcher: driver ? null : watcher,
+      prompt,
+      lastChange: this.lastChange ? { ...this.lastChange } : null,
+      takenOver: this.takenOver ? { ...this.takenOver } : null,
+    };
+  }
+
   /** The manifest as `show` returns it. */
   manifest(paths?: string[]): RcEntry[] {
     const all = [...this.entries.values()];
@@ -101,38 +316,81 @@ export class RcHost {
     return all.filter((e) => paths.some((p) => e.name === p || e.name.startsWith(`${p}.`)));
   }
 
+  /** Called when Settings updates Remote control policy (Off ends all leases). */
+  onPolicyChanged(): void {
+    const p = this.policy.get();
+    if (!p.enabled) {
+      this.endAllLeases("disabled", false);
+    } else {
+      // If a bot was unmuted in Settings, reset its refusal counter.
+      for (const bot of [...this.refusals.keys()]) {
+        if (!p.mutedBots.includes(bot)) this.refusals.delete(bot);
+      }
+      this.emitDriveChange();
+    }
+  }
+
   /** Answers one relayed request. Never throws. */
   async handle(req: RcRequest): Promise<RcResult> {
     try {
-      if (req.actor?.kind !== "owner") {
-        return err(403, "rc_denied", `${req.actor?.principal ?? "this caller"} may not drive this window`, "only the owner's own calls are applied in this version");
+      if (!this.policy.get().enabled) {
+        return err(403, "rc_denied", "Remote control is turned off in Settings", "enable Remote control in Settings > Remote control");
+      }
+      const actor = parseActor(req.actor);
+      if (!actor) {
+        return err(403, "rc_denied", `${req.actor?.principal ?? "this caller"} may not control this window`, "only the owner or a bot run may call axe rc");
+      }
+      if (req.verb === "end") {
+        return this.endVerb(actor);
+      }
+      // Bot lease / consent gate BEFORE reading or touching any UI state.
+      let lease: LeaseRecord | null = null;
+      if (actor.kind === "bot") {
+        const gate = this.ensureBotLease(actor, req.reason);
+        if (!gate.ok) return gate.result;
+        lease = gate.lease;
       }
       switch (req.verb) {
         case "show":
-          return await this.show(req.body);
+          return await this.show(req.body, actor);
         case "set":
-          return await this.set(req.body);
+          return await this.set(req.body, actor, lease, req.if_rev, req.reason);
         case "do":
-          return await this.act(req.path ?? "", req.body);
+          return await this.act(req.path ?? "", req.body, actor, lease, req.if_rev, req.reason);
         default:
-          return err(400, "rc_unknown", `unknown verb ${String(req.verb)}`, "show, set or do");
+          return err(400, "rc_unknown", `unknown verb ${String(req.verb)}`, "show, set, do or end");
       }
     } catch (e) {
       return err(400, "rc_error", e instanceof Error ? e.message : "failed");
     }
   }
 
-  /** Starts a watch stream (`rc_watch`): checks owner-only access, filters
-   * requested paths, sends an initial `snapshot` (or `error`), then emits
-   * revisioned `patch` events coalesced at `coalesceMs` (50 ms). */
+  /** Starts a watch stream (`rc_watch`): enforces access, leases, private
+   * paths, sends an initial `snapshot` (or `error`), then emits revisioned
+   * `patch` events (50 ms coalesced) and real `lease` events. */
   async watch(req: RcWatchRequest, emit: (ev: RcWatchEvent) => void): Promise<void> {
     try {
-      if (req.actor?.kind !== "owner") {
+      if (!this.policy.get().enabled) {
         emit({
           type: "error",
-          error: rcError(403, "rc_denied", `${req.actor?.principal ?? "this caller"} may not watch this window`, "only the owner's own calls are applied in this version"),
+          error: rcError(403, "rc_denied", "Remote control is turned off in Settings", "enable Remote control in Settings > Remote control"),
         });
         return;
+      }
+      const actor = parseActor(req.actor);
+      if (!actor) {
+        emit({
+          type: "error",
+          error: rcError(403, "rc_denied", `${req.actor?.principal ?? "this caller"} may not watch this window`, "only the owner or a bot run may watch"),
+        });
+        return;
+      }
+      if (actor.kind === "bot") {
+        const gate = this.ensureBotLease(actor, req.reason);
+        if (!gate.ok) {
+          emit({ type: "error", error: gate.result.error });
+          return;
+        }
       }
       const requested = req.paths.length ? req.paths : undefined;
       const entries = this.manifest(requested).filter((e) => !e.action);
@@ -140,11 +398,24 @@ export class RcHost {
         emit({ type: "error", error: this.unknownError(requested[0], false) });
         return;
       }
-      const watchPaths = entries.map((e) => e.name);
+      if (actor.kind === "bot") {
+        // Explicit request for a private path -> rc_denied; wildcard omits private paths.
+        if (requested) {
+          const priv = entries.find((e) => e.private);
+          if (priv) {
+            emit({ type: "error", error: rcError(403, "rc_denied", `${priv.name} is owner-only`) });
+            return;
+          }
+        }
+      }
+      const visible = actor.kind === "owner" ? entries : entries.filter((e) => !e.private);
+      const watchPaths = visible.map((e) => e.name);
       // Replace any stale watcher on the same sid before awaiting UI.
       this.unwatch(req.sid);
       const entry: WatchEntry = {
         sid: req.sid,
+        actorKind: actor.kind,
+        run: actor.kind === "bot" ? actor.run : null,
         paths: new Set(watchPaths),
         emit,
         ready: false,
@@ -153,9 +424,14 @@ export class RcHost {
         timer: null,
       };
       this.watches.set(req.sid, entry);
-      const state = watchPaths.length ? await this.ui({ op: "read", paths: watchPaths }) : { ok: true as const, value: {} };
-      // If unwatched or reset while waiting for the window, drop silently.
+      const state = await this.readPaths(watchPaths);
+      // If unwatched, reset, or lease ended while waiting for the window, drop cleanly.
       if (this.watches.get(req.sid) !== entry) return;
+      if (actor.kind === "bot" && !this.leases.has(actor.run)) {
+        this.watches.delete(req.sid);
+        emit({ type: "error", error: rcError(403, "rc_ended", "lease ended", undefined, { reason: this.endedRuns.get(actor.run) ?? "ended" }) });
+        return;
+      }
       if (!state.ok) {
         this.watches.delete(req.sid);
         emit({ type: "error", error: state.error });
@@ -185,6 +461,155 @@ export class RcHost {
       if (w.timer !== null) this.timers.clearTimeout(w.timer);
     }
     this.watches.clear();
+  }
+
+  /** Owner answered a consent prompt in the app modal. */
+  respondConsent(promptId: string, decision: RcConsentDecision): boolean {
+    const prompt = this.prompts.get(promptId);
+    if (!prompt) return false;
+    this.prompts.delete(promptId);
+    if (prompt.kind === "lease") {
+      const lease = this.leases.get(prompt.run);
+      if (!lease) {
+        this.emitDriveChange();
+        return true;
+      }
+      if (decision === "deny") {
+        const count = (this.refusals.get(prompt.bot) ?? 0) + 1;
+        this.refusals.set(prompt.bot, count);
+        if (count >= RC_MUTE_AFTER_REFUSALS) {
+          const cur = this.policy.get();
+          if (!cur.mutedBots.includes(prompt.bot)) {
+            this.policy.set({ mutedBots: [...cur.mutedBots, prompt.bot].sort() });
+          }
+        }
+        this.endLease(prompt.run, "denied", false);
+      } else {
+        this.refusals.delete(prompt.bot);
+        if (decision === "always_allow") {
+          const cur = this.policy.get();
+          const allowedBots = cur.allowedBots.includes(prompt.bot) ? cur.allowedBots : [...cur.allowedBots, prompt.bot].sort();
+          const mutedBots = cur.mutedBots.filter((b) => b !== prompt.bot);
+          this.policy.set({ allowedBots, mutedBots });
+        }
+        lease.state = "watching";
+        lease.lastActivityAt = this.now();
+        this.armIdle(lease);
+        this.emitLeaseEvent(this.leaseView(lease));
+        this.emitDriveChange();
+      }
+      return true;
+    }
+    // Individual consent for a settings or destructive entry (no Always allow).
+    const grants = this.actionGrants.get(prompt.run) ?? new Map<string, "approved" | "denied">();
+    if (prompt.fingerprint) {
+      grants.set(prompt.fingerprint, decision === "deny" ? "denied" : "approved");
+      this.actionGrants.set(prompt.run, grants);
+    }
+    this.emitDriveChange();
+    return true;
+  }
+
+  /** Owner pressed ⌘., clicked Take over / Stop, or chose Take over in ⌘K. */
+  takeOver(): boolean {
+    const active = [...this.leases.values()].filter((l) => l.state !== "pending");
+    if (!active.length) return false;
+    // Prefer the driver for the taken-over notice, else the first watcher.
+    const primary = (this.driverRun !== null ? this.leases.get(this.driverRun) : undefined) ?? active[0];
+    this.endAllLeases("taken_over", true, primary);
+    if (primary) {
+      try {
+        this.deps.onTakeOverChat?.(primary.bot);
+      } catch {
+        // Best-effort chat notice; never blocks takeover.
+      }
+    }
+    return true;
+  }
+
+  /** Owner clicked Resume in the paused chrome pill. */
+  resumeDriver(): boolean {
+    if (this.driverRun === null) return false;
+    const lease = this.leases.get(this.driverRun);
+    if (!lease || lease.state !== "paused") return false;
+    if (this.pauseTimer !== null) {
+      this.timers.clearTimeout(this.pauseTimer);
+      this.pauseTimer = null;
+    }
+    this.pausedUntil = 0;
+    lease.state = "driving";
+    this.emitLeaseEvent(this.leaseView(lease));
+    this.emitDriveChange();
+    return true;
+  }
+
+  /** Owner pointer/keyboard input in the window pauses any active bot driver
+   * until 2 s after the last input. */
+  noteHumanInput(): void {
+    this.pauseDriver();
+  }
+
+  /** Reverts either one change (`changeId`) or all changes of the taken-over
+   * lease (`changeId === undefined`), newest first, preserving any path that
+   * was subsequently changed by the human. */
+  async undo(changeId?: number): Promise<{ ok: boolean; reverted: number }> {
+    const list: ChangeRecord[] = [];
+    if (changeId !== undefined) {
+      const rec = this.changesById.get(changeId);
+      if (rec && !rec.undone) list.push(rec);
+    } else {
+      const src =
+        this.takenOverHistory.length > 0
+          ? this.takenOverHistory
+          : this.driverRun !== null
+            ? (this.leases.get(this.driverRun)?.history ?? [])
+            : [];
+      for (let i = src.length - 1; i >= 0; i--) {
+        if (!src[i].undone) list.push(src[i]);
+      }
+    }
+    if (!list.length) return { ok: true, reverted: 0 };
+
+    // Read live state for all candidate paths before computing safe reverts.
+    const candidatePaths = new Set<string>();
+    for (const rec of list) {
+      for (const k of Object.keys(rec.inverse)) candidatePaths.add(k);
+    }
+    const current = await this.readPaths([...candidatePaths]);
+    const live: Record<string, unknown> =
+      current.ok && current.value && typeof current.value === "object"
+        ? { ...this.lastState, ...(current.value as Record<string, unknown>) }
+        : { ...this.lastState };
+
+    const toApply: Record<string, unknown> = {};
+    let reverted = 0;
+    for (const rec of list) {
+      let any = false;
+      for (const [k, prevVal] of Object.entries(rec.inverse)) {
+        // Preserve owner state if the human changed this path after the bot's write.
+        if (k in live && !Object.is(live[k], rec.applied[k])) continue;
+        toApply[k] = prevVal;
+        live[k] = prevVal;
+        any = true;
+      }
+      rec.undone = true;
+      if (any) reverted += 1;
+    }
+
+    if (Object.keys(toApply).length > 0) {
+      const r = await this.applyPatch(toApply);
+      if (!r.ok) return { ok: false, reverted: 0 };
+      if (r.value && typeof r.value === "object") {
+        this.notify(r.value as Record<string, unknown>);
+      }
+    }
+    if (changeId === undefined) {
+      this.clearTakenOver();
+    } else if (this.lastChange?.id === changeId) {
+      this.lastChange = { ...this.lastChange, canUndo: false };
+    }
+    this.emitDriveChange();
+    return { ok: true, reverted };
   }
 
   /** Records a state change from the window (local UI or `rc set`),
@@ -217,6 +642,335 @@ export class RcHost {
         w.timer = this.timers.setTimeout(() => this.flush(w), this.coalesceMs);
       }
     }
+  }
+
+  // ---- internal lease & policy helpers -----------------------------------
+
+  private leaseView(l: LeaseRecord, stateOverride?: RcLeaseState, endReason?: RcLeaseEndReason): RcLeaseView {
+    const state = stateOverride ?? l.state;
+    const reason = endReason ?? l.endReason;
+    return {
+      run: l.run,
+      bot: l.bot,
+      state,
+      reason: l.reason,
+      since: l.since,
+      changes: l.changes,
+      ...(reason ? { end_reason: reason } : {}),
+    };
+  }
+
+  private ensureBotLease(
+    actor: { bot: string; run: number; principal: string },
+    reason?: string,
+  ): { ok: true; lease: LeaseRecord } | { ok: false; result: { ok: false; error: RcError } } {
+    const ended = this.endedRuns.get(actor.run);
+    if (ended) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          error: rcError(403, "rc_ended", `lease for run ${actor.run} has ended (${ended})`, "start a new run to request control again", { reason: ended }),
+        },
+      };
+    }
+    const existing = this.leases.get(actor.run);
+    if (existing) {
+      if (existing.state === "pending") {
+        return {
+          ok: false,
+          result: {
+            ok: false,
+            error: rcError(409, "rc_consent_pending", `waiting for the owner's consent for ${actor.bot}`, "retry after the owner answers the prompt"),
+          },
+        };
+      }
+      existing.lastActivityAt = this.now();
+      this.armIdle(existing);
+      return { ok: true, lease: existing };
+    }
+    const pol = this.policy.get();
+    if (pol.mutedBots.includes(actor.bot)) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          error: rcError(403, "rc_denied", `prompts for ${actor.bot} are muted`, "re-enable in Settings > Remote control"),
+        },
+      };
+    }
+    const cleanReason = reason?.trim() || "";
+    if (pol.allowedBots.includes(actor.bot)) {
+      // W1: Always allow this bot -> mint fresh per-run lease immediately.
+      this.refusals.delete(actor.bot);
+      const lease: LeaseRecord = {
+        run: actor.run,
+        bot: actor.bot,
+        principal: actor.principal,
+        state: "watching",
+        reason: cleanReason,
+        since: new Date(this.now()).toISOString(),
+        lastActivityAt: this.now(),
+        changes: 0,
+        idleTimer: null,
+        writeTimes: [],
+        history: [],
+      };
+      this.leases.set(actor.run, lease);
+      this.armIdle(lease);
+      this.emitLeaseEvent(this.leaseView(lease));
+      this.emitDriveChange();
+      return { ok: true, lease };
+    }
+    // One open prompt per bot at a time (prompt-spam protection).
+    for (const p of this.prompts.values()) {
+      if (p.bot === actor.bot) {
+        return {
+          ok: false,
+          result: {
+            ok: false,
+            error: rcError(409, "rc_consent_pending", `consent prompt already open for ${actor.bot}`, "retry after the owner answers the prompt"),
+          },
+        };
+      }
+    }
+    const lease: LeaseRecord = {
+      run: actor.run,
+      bot: actor.bot,
+      principal: actor.principal,
+      state: "pending",
+      reason: cleanReason,
+      since: new Date(this.now()).toISOString(),
+      lastActivityAt: this.now(),
+      changes: 0,
+      idleTimer: null,
+      writeTimes: [],
+      history: [],
+    };
+    this.leases.set(actor.run, lease);
+    const id = `rcp-${this.nextPromptId++}`;
+    this.prompts.set(id, { id, kind: "lease", run: actor.run, bot: actor.bot, reason: cleanReason });
+    this.emitLeaseEvent(this.leaseView(lease));
+    this.emitDriveChange();
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        error: rcError(409, "rc_consent_pending", `waiting for the owner's consent for ${actor.bot}`, "retry after the owner answers the prompt"),
+      },
+    };
+  }
+
+  private armIdle(lease: LeaseRecord): void {
+    if (lease.idleTimer !== null) this.timers.clearTimeout(lease.idleTimer);
+    lease.idleTimer = this.timers.setTimeout(() => {
+      lease.idleTimer = null;
+      if (this.leases.get(lease.run) !== lease) return;
+      this.endLease(lease.run, "idle", false);
+    }, this.idleTimeoutMs);
+  }
+
+  private pauseDriver(): void {
+    if (this.driverRun === null) return;
+    const lease = this.leases.get(this.driverRun);
+    if (!lease || (lease.state !== "driving" && lease.state !== "paused")) return;
+    const wasDriving = lease.state === "driving";
+    lease.state = "paused";
+    this.pausedUntil = this.now() + this.pauseResumeMs;
+    if (this.pauseTimer !== null) this.timers.clearTimeout(this.pauseTimer);
+    const runId = lease.run;
+    this.pauseTimer = this.timers.setTimeout(() => {
+      this.pauseTimer = null;
+      this.pausedUntil = 0;
+      const cur = this.leases.get(runId);
+      if (!cur || cur.state !== "paused") return;
+      cur.state = "driving";
+      this.emitLeaseEvent(this.leaseView(cur));
+      this.emitDriveChange();
+    }, this.pauseResumeMs);
+    if (wasDriving) {
+      this.emitLeaseEvent(this.leaseView(lease));
+      this.emitDriveChange();
+    }
+  }
+
+  private endLease(run: number, reason: RcLeaseEndReason, showTakenOver: boolean): boolean {
+    const lease = this.leases.get(run);
+    if (!lease) return false;
+    if (lease.idleTimer !== null) {
+      this.timers.clearTimeout(lease.idleTimer);
+      lease.idleTimer = null;
+    }
+    this.leases.delete(run);
+    this.endedRuns.set(run, reason);
+    this.actionGrants.delete(run);
+    for (const [pid, p] of [...this.prompts.entries()]) {
+      if (p.run === run) this.prompts.delete(pid);
+    }
+    if (this.driverRun === run) {
+      this.driverRun = null;
+      if (this.pauseTimer !== null) {
+        this.timers.clearTimeout(this.pauseTimer);
+        this.pauseTimer = null;
+      }
+      this.pausedUntil = 0;
+    }
+    const endedView = this.leaseView(lease, "ended", reason);
+    this.emitLeaseEvent(endedView);
+    // Close all watch streams owned by this run so no post-revocation data leaks.
+    for (const [sid, w] of [...this.watches.entries()]) {
+      if (w.run === run) {
+        if (w.timer !== null) this.timers.clearTimeout(w.timer);
+        this.watches.delete(sid);
+        w.emit({
+          type: "error",
+          error: rcError(403, "rc_ended", `lease ended (${reason})`, undefined, { reason }),
+        });
+      }
+    }
+    if (showTakenOver) {
+      this.setTakenOver(lease);
+    }
+    this.emitDriveChange();
+    return true;
+  }
+
+  private endAllLeases(reason: RcLeaseEndReason, showTakenOver: boolean, primary?: LeaseRecord): void {
+    const runs = [...this.leases.keys()];
+    for (const run of runs) {
+      this.endLease(run, reason, showTakenOver && primary?.run === run);
+    }
+    if (!runs.length) this.emitDriveChange();
+  }
+
+  private setTakenOver(lease: LeaseRecord): void {
+    this.clearTakenOver();
+    const reversible = lease.history.filter((h) => !h.undone && Object.keys(h.inverse).length > 0);
+    this.takenOverHistory = [...lease.history];
+    this.takenOver = {
+      bot: lease.bot,
+      run: lease.run,
+      changes: lease.changes,
+      canUndoAll: reversible.length > 0,
+      until: this.now() + this.undoWindowMs,
+    };
+    this.takenOverTimer = this.timers.setTimeout(() => {
+      this.clearTakenOver();
+      this.emitDriveChange();
+    }, this.undoWindowMs);
+  }
+
+  private clearTakenOver(): void {
+    if (this.takenOverTimer !== null) {
+      this.timers.clearTimeout(this.takenOverTimer);
+      this.takenOverTimer = null;
+    }
+    for (const rec of this.takenOverHistory) {
+      this.changesById.delete(rec.id);
+    }
+    this.takenOver = null;
+    this.takenOverHistory = [];
+  }
+
+  private emitLeaseEvent(lease: RcLeaseView): void {
+    for (const w of this.watches.values()) {
+      if (!w.ready) continue;
+      if (w.actorKind === "owner" || w.run === lease.run) {
+        w.emit({ type: "lease", lease });
+      }
+    }
+  }
+
+  private emitDriveChange(): void {
+    this.deps.onDriveChange?.(this.driveView());
+  }
+
+  private endVerb(actor: { kind: "owner" } | { kind: "bot"; bot: string; run: number }): RcResult {
+    if (actor.kind === "bot") {
+      const ended = this.endLease(actor.run, "ended", false);
+      return { ok: true, body: { ended, reason: "ended" } };
+    }
+    // Owner `axe rc end`: ends active bot lease(s).
+    const had = this.leases.size > 0;
+    this.endAllLeases("ended", false);
+    return { ok: true, body: { ended: had, reason: "ended" } };
+  }
+
+  private checkBotWriteLimits(lease: LeaseRecord): RcResult | null {
+    if (this.inFlightWrites >= RC_MAX_IN_FLIGHT_WRITES) {
+      return err(429, "rc_busy", `too many writes in flight (max ${RC_MAX_IN_FLIGHT_WRITES})`, "wait for in-flight writes to finish");
+    }
+    const t = this.now();
+    lease.writeTimes = lease.writeTimes.filter((ts) => t - ts < 1000);
+    if (lease.writeTimes.length >= RC_RATE_LIMIT_PER_SEC) {
+      return err(429, "rc_busy", `rate limit exceeded (${RC_RATE_LIMIT_PER_SEC} writes/s)`, "slow down and retry");
+    }
+    return null;
+  }
+
+  private checkDriverAndPause(lease: LeaseRecord): RcResult | null {
+    if (this.driverRun !== null && this.driverRun !== lease.run) {
+      const cur = this.leases.get(this.driverRun);
+      return err(
+        409,
+        "rc_in_use",
+        `${cur?.bot ?? "another bot"} is already driving this window`,
+        "wait for it to finish, then retry",
+        cur ? { driver: { run: cur.run, bot: cur.bot } } : undefined,
+      );
+    }
+    if (lease.state === "paused") {
+      const retry = Math.max(100, this.pausedUntil - this.now());
+      return err(409, "rc_user_active", "paused while the owner is active", "retry after retry_after_ms", { retry_after_ms: retry });
+    }
+    return null;
+  }
+
+  private checkScopeConsent(
+    entries: RcEntry[],
+    lease: LeaseRecord,
+    verb: "set" | "do",
+    path: string | undefined,
+    body: unknown,
+    reason?: string,
+  ): RcResult | null {
+    for (const e of entries) {
+      if (e.scope === "data") {
+        return err(403, "rc_denied", `${e.name} is a data entry and never bot-writable`);
+      }
+    }
+    const sensitive = entries.filter((e) => e.scope === "settings" || e.kind === "destructive");
+    if (!sensitive.length) return null;
+    const fp = JSON.stringify({ verb, path: path ?? null, body });
+    const grants = this.actionGrants.get(lease.run);
+    const existing = grants?.get(fp);
+    if (existing === "approved") {
+      grants?.delete(fp);
+      return null;
+    }
+    if (existing === "denied") {
+      grants?.delete(fp);
+      return err(403, "rc_denied", `the owner refused ${sensitive.map((e) => e.name).join(", ")}`);
+    }
+    for (const p of this.prompts.values()) {
+      if (p.bot === lease.bot) {
+        return err(409, "rc_consent_pending", `consent prompt already open for ${lease.bot}`, "retry after the owner answers the prompt");
+      }
+    }
+    const kind: RcConsentKind = sensitive.some((e) => e.kind === "destructive") ? "destructive" : "settings";
+    const detail = verb === "set" ? Object.entries(body as Record<string, unknown>).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ") : `${path ?? ""}`;
+    const id = `rcp-${this.nextPromptId++}`;
+    this.prompts.set(id, {
+      id,
+      kind,
+      run: lease.run,
+      bot: lease.bot,
+      reason: reason?.trim() || lease.reason,
+      detail,
+      fingerprint: fp,
+    });
+    this.emitDriveChange();
+    return err(409, "rc_consent_pending", `waiting for the owner's consent for ${detail}`, "retry after the owner answers the prompt");
   }
 
   private flush(w: WatchEntry): void {
@@ -252,13 +1006,62 @@ export class RcHost {
     return pending;
   }
 
-  private async show(body: unknown): Promise<RcResult> {
+  private isMainPath(name: string): boolean {
+    return name === "rc.leases" || name === "profile.active" || name === "settings.theme";
+  }
+
+  private readMainPath(name: string): unknown {
+    if (name === "rc.leases") return [...this.leases.values()].map((l) => this.leaseView(l));
+    if (name === "profile.active") return this.deps.activeProfile ? this.deps.activeProfile() : (this.deps.info().profile ?? null);
+    if (name === "settings.theme") return this.deps.theme ? this.deps.theme.get() : "system";
+    return undefined;
+  }
+
+  private async readPaths(paths: string[]): Promise<RcUiReply> {
+    const out: Record<string, unknown> = {};
+    const uiPaths: string[] = [];
+    for (const p of paths) {
+      if (this.isMainPath(p)) out[p] = this.readMainPath(p);
+      else uiPaths.push(p);
+    }
+    if (uiPaths.length) {
+      const r = await this.ui({ op: "read", paths: uiPaths });
+      if (!r.ok) return r;
+      if (r.value && typeof r.value === "object") Object.assign(out, r.value as Record<string, unknown>);
+    }
+    return { ok: true, value: out };
+  }
+
+  private async applyPatch(patch: Record<string, unknown>): Promise<RcUiReply> {
+    const out: Record<string, unknown> = {};
+    const uiPatch: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(patch)) {
+      if (k === "settings.theme") {
+        this.deps.theme?.set(v as Theme);
+        out[k] = this.deps.theme ? this.deps.theme.get() : v;
+      } else {
+        uiPatch[k] = v;
+      }
+    }
+    if (Object.keys(uiPatch).length) {
+      const r = await this.ui({ op: "apply", patch: uiPatch });
+      if (!r.ok) return r;
+      if (r.value && typeof r.value === "object") Object.assign(out, r.value as Record<string, unknown>);
+    }
+    return { ok: true, value: out };
+  }
+
+  private async show(body: unknown, actor: { kind: "owner" } | { kind: "bot"; bot: string; run: number }): Promise<RcResult> {
     const raw = (body as { paths?: unknown } | null)?.paths;
     const paths = Array.isArray(raw) ? raw.filter((p): p is string => typeof p === "string") : undefined;
     const entries = this.manifest(paths);
     if (paths?.length && !entries.length) return this.unknown(paths[0], false);
-    const readable = entries.filter((e) => !e.action).map((e) => e.name);
-    const state = readable.length ? await this.ui({ op: "read", paths: readable }) : { ok: true as const, value: {} };
+    if (actor.kind === "bot" && paths?.length) {
+      const priv = entries.find((e) => e.private);
+      if (priv) return err(403, "rc_denied", `${priv.name} is owner-only`);
+    }
+    const readable = entries.filter((e) => !e.action && (actor.kind === "owner" || !e.private)).map((e) => e.name);
+    const state = readable.length ? await this.readPaths(readable) : { ok: true as const, value: {} };
     if (!state.ok) return { ok: false, error: state.error };
     if (state.value && typeof state.value === "object") {
       Object.assign(this.lastState, state.value as Record<string, unknown>);
@@ -266,34 +1069,187 @@ export class RcHost {
     return { ok: true, body: { client: this.deps.info(), schema_rev: this.schemaRev, rev: this.rev, manifest: entries, state: state.value } };
   }
 
-  private async set(body: unknown): Promise<RcResult> {
+  private async set(
+    body: unknown,
+    actor: { kind: "owner" } | { kind: "bot"; bot: string; run: number },
+    lease: LeaseRecord | null,
+    ifRev?: number,
+    reason?: string,
+  ): Promise<RcResult> {
     if (typeof body !== "object" || body === null || Array.isArray(body) || !Object.keys(body).length) {
       return err(400, "rc_invalid", "set takes an object of path -> value");
     }
     const patch = body as Record<string, unknown>;
+    const touched: RcEntry[] = [];
     for (const [name, value] of Object.entries(patch)) {
       const e = this.entries.get(name);
       if (!e || e.action) return this.unknown(name, false);
       if (e.kind === "read") return err(403, "rc_denied", `${name} is read-only`);
       const bad = this.invalid(name, value);
       if (bad) return bad;
+      touched.push(e);
     }
-    const r = await this.ui({ op: "apply", patch });
-    if (!r.ok) return { ok: false, error: r.error };
-    if (r.value && typeof r.value === "object") {
-      this.notify(r.value as Record<string, unknown>);
+    if (actor.kind === "bot" && lease) {
+      const scopeErr = this.checkScopeConsent(touched, lease, "set", undefined, patch, reason);
+      if (scopeErr) return scopeErr;
+      const driveErr = this.checkDriverAndPause(lease);
+      if (driveErr) return driveErr;
+      const limitErr = this.checkBotWriteLimits(lease);
+      if (limitErr) return limitErr;
     }
-    return { ok: true, body: { state: r.value, rev: this.rev } };
+    if (ifRev !== undefined && ifRev !== this.rev) {
+      return err(409, "rc_conflict", `state changed (expected rev ${ifRev}, current rev ${this.rev})`, "run axe rc show, then retry", { rev: this.rev });
+    }
+    // Capture pre-values for inverse patch (Undo / Undo all).
+    const preRead = await this.readPaths(Object.keys(patch));
+    const preValues: Record<string, unknown> =
+      preRead.ok && preRead.value && typeof preRead.value === "object"
+        ? { ...this.lastState, ...(preRead.value as Record<string, unknown>) }
+        : { ...this.lastState };
+
+    if (actor.kind === "bot" && lease) {
+      // Re-check after async preRead in case human took over or paused meanwhile.
+      if (!this.leases.has(lease.run)) {
+        const endR = this.endedRuns.get(lease.run) ?? "ended";
+        return err(403, "rc_ended", `lease ended (${endR})`, undefined, { reason: endR });
+      }
+      const postDriveErr = this.checkDriverAndPause(lease);
+      if (postDriveErr) return postDriveErr;
+      this.inFlightWrites += 1;
+      lease.writeTimes.push(this.now());
+      if (lease.state === "watching") {
+        lease.state = "driving";
+        this.driverRun = lease.run;
+        this.emitLeaseEvent(this.leaseView(lease));
+      } else {
+        this.driverRun = lease.run;
+      }
+    }
+    try {
+      const r = await this.applyPatch(patch);
+      if (!r.ok) return { ok: false, error: r.error };
+      const applied = (r.value && typeof r.value === "object" ? r.value : patch) as Record<string, unknown>;
+      const inverse: Record<string, unknown> = {};
+      for (const k of Object.keys(applied)) {
+        if (k in preValues && !Object.is(preValues[k], applied[k])) {
+          inverse[k] = preValues[k];
+        }
+      }
+      this.notify(applied);
+      const { summary, target } = summarizePatch(applied);
+      const rec: ChangeRecord = {
+        id: this.nextChangeId++,
+        run: actor.kind === "bot" ? actor.run : null,
+        actor: actor.kind === "bot" ? actor.bot : "owner",
+        isOwner: actor.kind === "owner",
+        summary,
+        paths: Object.keys(applied),
+        at: new Date(this.now()).toISOString(),
+        target,
+        inverse,
+        applied: { ...applied },
+        undone: false,
+      };
+      this.changesById.set(rec.id, rec);
+      if (actor.kind === "bot" && lease && this.leases.has(lease.run)) {
+        lease.changes += 1;
+        lease.history.push(rec);
+      }
+      this.lastChange = {
+        id: rec.id,
+        actor: rec.actor,
+        isOwner: rec.isOwner,
+        summary: rec.summary,
+        paths: rec.paths,
+        at: rec.at,
+        canUndo: Object.keys(inverse).length > 0,
+        target: rec.target,
+      };
+      if (actor.kind === "owner") {
+        // Owner CLI write also pauses any active bot driver.
+        this.pauseDriver();
+      }
+      this.emitDriveChange();
+      return { ok: true, body: { state: applied, rev: this.rev } };
+    } finally {
+      if (actor.kind === "bot") this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);
+    }
   }
 
-  private async act(name: string, body: unknown): Promise<RcResult> {
+  private async act(
+    name: string,
+    body: unknown,
+    actor: { kind: "owner" } | { kind: "bot"; bot: string; run: number },
+    lease: LeaseRecord | null,
+    ifRev?: number,
+    reason?: string,
+  ): Promise<RcResult> {
     const e = this.entries.get(name);
     if (!e?.action) return this.unknown(name, true);
     const args = body ?? {};
     const bad = this.invalid(name, args);
     if (bad) return bad;
-    const r = await this.ui({ op: "act", name, args: args as Record<string, unknown> });
-    if (!r.ok) return { ok: false, error: r.error };
-    return { ok: true, body: r.value ?? {} };
+    if (actor.kind === "bot" && lease) {
+      const scopeErr = this.checkScopeConsent([e], lease, "do", name, args, reason);
+      if (scopeErr) return scopeErr;
+      const driveErr = this.checkDriverAndPause(lease);
+      if (driveErr) return driveErr;
+      const limitErr = this.checkBotWriteLimits(lease);
+      if (limitErr) return limitErr;
+    }
+    if (ifRev !== undefined && ifRev !== this.rev) {
+      return err(409, "rc_conflict", `state changed (expected rev ${ifRev}, current rev ${this.rev})`, "run axe rc show, then retry", { rev: this.rev });
+    }
+    if (actor.kind === "bot" && lease) {
+      this.inFlightWrites += 1;
+      lease.writeTimes.push(this.now());
+      if (lease.state === "watching") {
+        lease.state = "driving";
+        this.driverRun = lease.run;
+        this.emitLeaseEvent(this.leaseView(lease));
+      } else {
+        this.driverRun = lease.run;
+      }
+    }
+    try {
+      const r = await this.ui({ op: "act", name, args: args as Record<string, unknown> });
+      if (!r.ok) return { ok: false, error: r.error };
+      const { summary, target } = summarizeAction(name);
+      const rec: ChangeRecord = {
+        id: this.nextChangeId++,
+        run: actor.kind === "bot" ? actor.run : null,
+        actor: actor.kind === "bot" ? actor.bot : "owner",
+        isOwner: actor.kind === "owner",
+        summary,
+        paths: [name],
+        at: new Date(this.now()).toISOString(),
+        target,
+        inverse: {},
+        applied: {},
+        undone: false,
+      };
+      this.changesById.set(rec.id, rec);
+      if (actor.kind === "bot" && lease && this.leases.has(lease.run)) {
+        lease.changes += 1;
+        lease.history.push(rec);
+      }
+      this.lastChange = {
+        id: rec.id,
+        actor: rec.actor,
+        isOwner: rec.isOwner,
+        summary: rec.summary,
+        paths: rec.paths,
+        at: rec.at,
+        canUndo: false,
+        target: rec.target,
+      };
+      if (actor.kind === "owner") {
+        this.pauseDriver();
+      }
+      this.emitDriveChange();
+      return { ok: true, body: r.value ?? {} };
+    } finally {
+      if (actor.kind === "bot") this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);
+    }
   }
 }

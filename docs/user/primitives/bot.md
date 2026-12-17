@@ -240,11 +240,19 @@ a task's `AGENTS.md` carries the same line.
 
 ## Driving a client
 
-The bot role holds `rc.read` and `rc.drive`, so a bot's `axe rc` call
-reaches the owner's connected client (Axe Desktop) with the bot as its
-caller ([Remote control](../reference/api.md#remote-control)). The client
-decides: Axe Desktop applies only the owner's own calls for now and answers
-a bot's or a task run's with `rc_denied`.
+The bot role holds `rc.read` and `rc.drive`, so a bot run's `axe rc` call
+reaches the owner's connected client (Axe Desktop) with the verified bot
+and run id attached ([Remote control](../reference/api.md#remote-control)).
+When at least one Axe Desktop with Remote control enabled is connected, the
+server reports those eligible clients on `bot_claim` (never for task runs):
+the node injects the `rc` protocol block into the bot run's system prompt
+and exports `AXE_RC_CLIENT` when exactly one eligible client is connected.
+Desktop enforces per-run leases locally: the first call prompts the owner
+for consent (**Allow once** for this run, or **Always allow** locally on
+that Desktop), `private` reads stay owner-only, `view` writes are permitted
+under the lease, `settings`/`destructive` changes ask individually, and
+`data` writes are denied. Ending the lease (`axe rc end`, `⌘.` takeover,
+2 min idle, Remote control Off, or Desktop restart) is final for that run.
 
 ## Voice notes
 

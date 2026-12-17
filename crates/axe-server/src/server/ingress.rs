@@ -1033,6 +1033,12 @@ async fn rc_watch(
                 .collect()
         })
         .unwrap_or_default();
+    let reason = req
+        .query
+        .get("reason")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && s.chars().count() <= 200 && !s.chars().any(char::is_control))
+        .map(str::to_string);
     let target = req.path[3].clone();
     let path_for_metrics = req.path.clone();
     let st_auth = Arc::clone(&st);
@@ -1042,7 +1048,7 @@ async fn rc_watch(
             Ok(Err(e)) => return rc_watch_error(&st, &path_for_metrics, start, cors, e),
             Err(_) => return internal("auth task failed"),
         };
-    let mut watch = match st.rc.watch(&target, actor, paths) {
+    let mut watch = match st.rc.watch(&target, actor, paths, reason) {
         Ok(w) => w,
         Err(e) => return rc_watch_error(&st, &path_for_metrics, start, cors, e),
     };

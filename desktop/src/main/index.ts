@@ -409,9 +409,42 @@ app.whenReady().then(async () => {
       app_version: app.getVersion(),
     };
   };
-  const rcHost = new RcHost({ ui: (call) => rcUi.call(call), info: rcInfo });
+  const rcHost = new RcHost({
+    ui: (call) => rcUi.call(call),
+    info: rcInfo,
+    policy: {
+      get: () => settings.app.rc,
+      set: (patch) => {
+        const next = settings.set({ rc: patch });
+        notify();
+        bridge.refreshRcHello();
+        return next.rc;
+      },
+    },
+    theme: {
+      get: () => settings.app.theme,
+      set: (theme) => {
+        settings.set({ theme });
+        notify();
+      },
+    },
+    activeProfile: () => (store.activeId ? (store.get(store.activeId)?.name ?? null) : null),
+    onDriveChange: (view) => send(CH.rcDrive, view),
+    onTakeOverChat: (bot) => {
+      void (async () => {
+        const paired = await bridge.pairChat(bot);
+        if (!paired.ok) return;
+        await bridge.sendMessage({
+          chatId: paired.value.id,
+          text: `Took over the window from ${bot}`,
+          attachments: [],
+          idempotencyKey: `rc-takeover-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        });
+      })();
+    },
+  });
   bridge.setRc({
-    hello: () => ({ ...rcInfo(), rc: RC_LEVEL }),
+    hello: () => ({ ...rcInfo(), rc: RC_LEVEL, enabled: rcHost.enabled }),
     handle: (req) => rcHost.handle(req),
     watch: (req, emit) => rcHost.watch(req, emit),
     unwatch: (sid) => rcHost.unwatch(sid),
@@ -443,7 +476,16 @@ app.whenReady().then(async () => {
   registerIpc(ipcMain, {
     bridge,
     hub: hubBridge,
-    rc: { reply: (id, r) => rcUi.reply(id, r), state: (p) => rcHost.notify(p) },
+    rc: {
+      reply: (id, r) => rcUi.reply(id, r),
+      state: (p) => rcHost.notify(p),
+      drive: () => rcHost.driveView(),
+      respondConsent: (id, dec) => rcHost.respondConsent(id, dec),
+      takeOver: () => rcHost.takeOver(),
+      resume: () => rcHost.resumeDriver(),
+      undo: (cid) => rcHost.undo(cid),
+      humanInput: () => rcHost.noteHumanInput(),
+    },
     drafts,
     copy: (t) => clipboard.writeText(t),
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
@@ -454,7 +496,11 @@ app.whenReady().then(async () => {
       store,
       activator,
       settings,
-      settingsChanged: () => updates.channelChanged(),
+      settingsChanged: () => {
+        updates.channelChanged();
+        rcHost.onPolicyChanged();
+        bridge.refreshRcHello();
+      },
       probe: (cfg) => probeServer(cfg, fetcher),
       detectLocal: (listen) => healthy(fetcher, `http://${listen}`),
       reveal: (dir) => shell.showItemInFolder(dir),

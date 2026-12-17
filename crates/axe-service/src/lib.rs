@@ -121,6 +121,7 @@ pub static OPS: &[&Op] = &[
     &rc_ops::SHOW,
     &rc_ops::SET,
     &rc_ops::DO,
+    &rc_ops::END,
     &doc_ops::LIST,
     &doc_ops::SHOW,
     &doc_ops::LOG,
@@ -276,7 +277,7 @@ pub mod ops {
     }
     pub mod rc {
         pub use crate::rc_ops::{
-            actor, client_error, parse_timeout, rc_error, DO, LIST, ONLY, SET, SHOW, TIMEOUT,
+            actor, client_error, parse_timeout, rc_error, DO, END, LIST, ONLY, SET, SHOW, TIMEOUT,
         };
     }
     pub mod routine {

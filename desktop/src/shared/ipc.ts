@@ -10,7 +10,7 @@ import type { HubAction, HubActionResult, TouchScope, ViewPatch, ViewSnapshot, V
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { RuleBody, RuleTarget } from "./notify-rules";
-import type { RcError, RcUiCall, RcUiReply } from "./rc";
+import type { RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
@@ -181,11 +181,18 @@ export type AxeApi = {
   onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void): () => void;
 
   // Remote control: Main's RcHost asks the window to read or apply a
-  // validated request (main/rc/rc-host.ts), and the window answers or
-  // pushes local UI state changes for active watch streams.
+  // validated request (main/rc/rc-host.ts), pushes drive/consent state,
+  // and accepts the owner's consent, takeover, resume, undo and input signals.
   onRcCall(cb: (id: number, call: RcUiCall) => void): () => void;
   rcReply(id: number, reply: RcUiReply): void;
   rcState(patch: Record<string, unknown>): void;
+  getRcDrive(): Promise<RcDriveView>;
+  onRcDrive(cb: (view: RcDriveView) => void): () => void;
+  rcRespondConsent(id: string, decision: RcConsentDecision): Promise<Result<null>>;
+  rcTakeOver(): Promise<Result<null>>;
+  rcResume(): Promise<Result<null>>;
+  rcUndo(changeId?: number): Promise<Result<null>>;
+  rcHumanInput(): void;
   /** Whether to offer notifications: the owner, connected, with no
    * subscriptions yet and the card not dismissed on this Mac. */
   notificationOffer(): Promise<Result<{ offer: boolean }>>;
@@ -282,6 +289,13 @@ export const CH = {
   rcCall: "axe:rc-call",
   rcReply: "axe:rc-reply",
   rcState: "axe:rc-state",
+  rcGetDrive: "axe:rc-get-drive",
+  rcDrive: "axe:rc-drive",
+  rcRespondConsent: "axe:rc-respond-consent",
+  rcTakeOver: "axe:rc-take-over",
+  rcResume: "axe:rc-resume",
+  rcUndo: "axe:rc-undo",
+  rcHumanInput: "axe:rc-human-input",
   notificationOffer: "axe:notification-offer",
   enableNotifications: "axe:enable-notifications",
   getNotificationRules: "axe:get-notification-rules",
@@ -541,6 +555,17 @@ export const validate = {
     if (JSON.stringify(p).length > 64 * 1024) throw new InvalidPayload("patch: at most 64 KiB");
     for (const k of keys) text(k, "path", 128);
     return [p] as const;
+  },
+  rcConsent(promptId: unknown, decision: unknown) {
+    const pid = text(promptId, "id", 64);
+    if (!/^rcp-[0-9]+$/.test(pid)) throw new InvalidPayload("id: a consent prompt id");
+    if (decision !== "allow_once" && decision !== "always_allow" && decision !== "deny") {
+      throw new InvalidPayload("decision: allow_once, always_allow or deny");
+    }
+    return [pid, decision as RcConsentDecision] as const;
+  },
+  rcUndo(changeId: unknown) {
+    return [optId(changeId, "changeId")] as const;
   },
   viewing(ids: unknown) {
     if (!Array.isArray(ids) || ids.length > 2) throw new InvalidPayload("chatIds: at most 2 chat ids");

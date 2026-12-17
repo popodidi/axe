@@ -8,7 +8,8 @@ nest) are kept only when every named fact holds for the bot (`!FACT`: when
 it does not; `bot::protocol`): `control_plane` (the server has a portal domain),
 `telegram` (the bot has an active Telegram channel), `tg_here` (it has, and
 the run answers on Telegram rather than in an `axe_chat` chat), `retro`
-(retro on and Telegram) and `tunnels`. The `axe_chat` block is
+(retro on and Telegram), `tunnels` and `rc` (an eligible Axe Desktop client
+is connected). The `axe_chat` block is
 synthesized per run after this file (`bot::messaging_section`). -->
 
 ## Runs and wakes
@@ -89,6 +90,16 @@ synthesized per run after this file (`bot::messaging_section`). -->
   declare it on its service with `axe service set NAME --command "..."
   --tunnel PORT` (the address is in `AXE_TUNNEL_URL`). `--public` on either
   opens it to anyone with the address, no sign-in: only when the owner asks.
+<!-- end -->
+
+<!-- if rc -->
+## Axe Desktop remote control
+- You can read and change the owner's open Axe Desktop UI with `axe rc`
+  (`axe rc show` lists what it supports and who is driving; `axe rc set`,
+  `axe rc do`, `axe rc end` when done). Your first call asks the owner for
+  permission for this run. The owner sees a frame while you drive and can
+  take over at any time; if they do, stop. Change the view only when asked
+  or clearly helpful, and say what you changed.
 <!-- end -->
 
 ## Memory

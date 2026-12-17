@@ -2551,6 +2551,14 @@ pub struct Session {
     pub resume_count: i64,
 }
 
+/// A connected remote-control client eligible for bot injection
+/// (self-reported Remote control enabled; ephemeral, never stored in the DB).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RcClientSummary {
+    pub client_id: String,
+    pub name: String,
+}
+
 /// What a claim hands the node. A replayed claim returns the same payload.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claimed {
@@ -2587,6 +2595,10 @@ pub struct Claimed {
     /// chat with the owner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chat_bots: Vec<String>,
+    /// Connected remote-control clients that self-reported Remote control on.
+    /// Populated by the server from its in-memory relay list; never for tasks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rc_clients: Vec<RcClientSummary>,
 }
 
 /// Whether bot `bot_id` has an active Telegram channel.
@@ -2859,6 +2871,7 @@ pub fn claimed_run(conn: &Connection, run: i64) -> Result<Claimed> {
         other_contexts,
         chat_title,
         chat_bots,
+        rc_clients: Vec::new(),
     })
 }
 
@@ -3879,6 +3892,11 @@ pub struct Facts {
     pub chat_title: Option<String>,
     /// The other bots in the run's `axe_chat` chat; none: the owner's.
     pub chat_bots: Vec<String>,
+    /// An eligible remote-control client (Axe Desktop with Remote control on)
+    /// is connected to the server. Never true for task runs.
+    pub rc: bool,
+    /// Names of eligible connected remote-control clients, for the prompt line.
+    pub rc_clients: Vec<String>,
 }
 
 impl Facts {
@@ -3892,7 +3910,16 @@ impl Facts {
             context: None,
             chat_title: None,
             chat_bots: Vec::new(),
+            rc: false,
+            rc_clients: Vec::new(),
         }
+    }
+
+    /// These facts for a run when these eligible rc clients are connected.
+    pub fn with_rc(mut self, clients: &[RcClientSummary]) -> Facts {
+        self.rc = !clients.is_empty();
+        self.rc_clients = clients.iter().map(|c| c.name.clone()).collect();
+        self
     }
 
     /// These facts for a run whose `axe_chat` chat has these other bots
@@ -3935,6 +3962,8 @@ impl Facts {
             context: None,
             chat_title: None,
             chat_bots: Vec::new(),
+            rc: true,
+            rc_clients: Vec::new(),
         }
     }
 
@@ -3949,6 +3978,7 @@ impl Facts {
             "tg_here" => self.tg_here(),
             "retro" => self.retro,
             "tunnels" => self.server.tunnels,
+            "rc" => self.rc,
             other => panic!("bot_protocol.md names an unknown fact {other:?}"),
         }
     }
@@ -3998,6 +4028,24 @@ pub fn system_prompt(b: &Bot, facts: &Facts, parts: &[String]) -> String {
     s.push_str(messaging_section(facts).trim_end());
     s.push_str("\n\n## Environment\n- ");
     s.push_str(&facts.server.portal_line(facts.telegram));
+    if facts.rc && !facts.rc_clients.is_empty() {
+        if facts.rc_clients.len() == 1 {
+            s.push_str(&format!(
+                "\n- Axe Desktop {:?} is open (`AXE_RC_CLIENT` is set).",
+                facts.rc_clients[0]
+            ));
+        } else {
+            let names = facts
+                .rc_clients
+                .iter()
+                .map(|n| format!("{n:?}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            s.push_str(&format!(
+                "\n- Axe Desktop clients open: {names} (pass `--client <name|id>`)."
+            ));
+        }
+    }
     s.push_str("\n\n");
     for p in parts {
         s.push_str(p.trim_end());

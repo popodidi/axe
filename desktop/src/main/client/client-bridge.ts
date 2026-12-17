@@ -453,6 +453,18 @@ export class ClientBridge {
     this.rc = rc;
   }
 
+  /** Re-sends `rc_hello` on the live socket (e.g. when the owner toggles
+   * Remote control On/Off in Settings, updating the server's in-memory
+   * eligibility list without reconnecting). */
+  refreshRcHello() {
+    if (!this.ws || !this.rc || this.state.status !== "connected" || !this.state.capabilities.includes(CAP.rc)) return;
+    try {
+      this.ws.send?.(JSON.stringify({ type: "rc_hello", ...this.rc.hello() }));
+    } catch {
+      // Socket closing: next connect will register.
+    }
+  }
+
   /** Answers a relayed request on the socket it came on; a reply for an
    * older socket is dropped (the server already failed it). */
   private answerRc(ws: WsLike, epoch: number, req: RcRequest) {

@@ -439,29 +439,58 @@ queued: with Desktop closed or disconnected, a call fails at once with
 axe rc list                                  # connected clients: name, id, version
 axe rc show                                  # what it supports, with the current state
 axe rc set companion.form=side companion.width=420
+axe rc set companion.form=card --if-rev 3    # optimistic revision check
 axe rc do search.open
-axe rc watch                                 # stream snapshot + coalesced state patches
+axe rc end                                   # end the active remote-control lease
+axe rc watch                                 # stream snapshot, coalesced patches and lease events
 axe rc watch companion.form --json           # NDJSON stream for one path
 ```
 
 | Path or action | Values | What it does |
 |---|---|---|
-| `companion.form` | `pill`, `card`, `focus`, `side` | the companion's form, as the keys get there |
-| `companion.side` | `left`, `right` | the docking side, saved with the profile |
-| `companion.width` | 320 to 560 | the docked width in px, saved with the profile |
-| `search.open` (action) | none | opens ⌘K search |
+| `companion.form` | `pill`, `card`, `focus`, `side` | the companion's form, as the keys get there (`view`) |
+| `companion.side` | `left`, `right` | the docking side, saved with the profile (`settings`) |
+| `companion.width` | 320 to 560 | the docked width in px, saved with the profile (`view`) |
+| `companion.messages` | read-only, owner-only | visible chat/thread ids (`private`) |
+| `settings.theme` | `system`, `dark`, `light` | color theme (`settings`) |
+| `profile.active` | read-only | active profile name (`view`) |
+| `rc.leases` | read-only | active per-run bot leases (`view`) |
+| `search.open` (action) | none | opens ⌘K search (`view`) |
+| `ui.toast` (action) | `text` (≤ 200 chars) | shows a short status toast (`view`) |
 
 - With several Macs connected, name one: `axe rc show --client NAME` (its
   name or id from `axe rc list`, or `$AXE_RC_CLIENT`).
 - A value Desktop's schema refuses fails with `rc_invalid` and the allowed
   values; an unknown path with `rc_unknown` and the nearest names.
-- Only the owner's own calls are applied; a bot's gets `rc_denied`.
+- **Owner calls** apply immediately without a lease (no window frame,
+  attribution line only) and pause any active bot driver. Task runs and
+  non-run credentials are refused with `rc_denied`.
+- **Bot per-run leases and consent:** a bot run's first `axe rc` call opens
+  a consent dialog (**Don't allow**, **Always allow `<bot>`**, **Allow
+  once** for this run only) and returns `rc_consent_pending` until answered.
+  **Always allow** is stored locally on this Mac and revocable in
+  **Settings → Remote Control**. Three consecutive refusals mute that bot's
+  prompts until re-enabled in Settings. `private` reads are owner-only,
+  `view` writes are permitted under a lease, `settings` and `destructive`
+  entries always ask individually, and `data` entries are never bot-writable.
+- **Driving indicator, pause, takeover and undo:** a reading bot shows a
+  neutral Watching pill (**Stop**); a writing bot shows an inset info-blue
+  window frame, a Driving pill with `⌘.` and **Take over**, a one-shot
+  touched flash (disabled under reduced motion), and an attribution line
+  with **Undo**. Any owner pointer/keyboard input (or owner CLI write)
+  pauses the bot driver (`rc_user_active` with `retry_after_ms`) until 2 s
+  after the last input or **Resume**. Pressing **⌘.**, clicking **Take
+  over**/**Stop**, or choosing **Take over** in ⌘K ends the lease
+  permanently for that run, posts a short notice in the bot's chat, and
+  offers **Undo all** for 10 s (preserving any path you edited afterward).
+  Leases also end on `axe rc end`, after 2 min without an rc call, when
+  **Settings → Remote Control** is turned Off, or when Desktop restarts.
 - Each call waits up to 5 s for Desktop (`--timeout`, at most 30 s); with
   the window closed it fails with `rc_unavailable`.
 - `axe rc watch [PATH…]` streams an initial `snapshot` followed by
-  revisioned `patch` events coalesced at 50 ms on Desktop (for both
-  `axe rc set` and local UI changes), ending with `offline` if Desktop
-  disconnects.
+  revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
+  lifecycle events, ending with `offline` if Desktop disconnects or
+  `rc_ended` if the watcher's lease ends.
 
 ## 6. Update channel and Check for Updates
 
