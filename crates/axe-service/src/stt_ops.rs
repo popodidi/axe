@@ -106,6 +106,12 @@ fn set(c: &Call) -> Result<Value, ServiceError> {
     #[serde(deny_unknown_fields)]
     struct Set {
         model: Option<String>,
+        // Every client's write names its writer; the audit row takes the
+        // credential's (`Caller::by`).
+        #[serde(default, rename = "actor")]
+        _actor: Option<String>,
+        #[serde(default, rename = "session")]
+        _session: Option<String>,
     }
     let b: Set = c.req.json()?;
     let name = node(c)?;
@@ -158,6 +164,10 @@ fn job(c: &Call, action: &str) -> Result<Value, ServiceError> {
     #[serde(deny_unknown_fields)]
     struct Pick {
         model: String,
+        #[serde(default, rename = "actor")]
+        _actor: Option<String>,
+        #[serde(default, rename = "session")]
+        _session: Option<String>,
     }
     let b: Pick = c.req.json()?;
     let name = node(c)?;
