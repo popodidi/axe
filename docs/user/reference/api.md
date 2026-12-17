@@ -312,6 +312,39 @@ a restored backup) is refused, as is a register from another machine, and
 a second control link while the live one answers a probe is refused (409)
 instead of replacing it; each conflict is told to the owner once.
 
+### Speech-to-text models
+
+Each node has its own speech-to-text model, the one its bots' voice messages
+are transcribed with: `nodes.stt_model`, unset for the built-in
+`sensevoice-small` (store doc harvis/docs/decisions/axe-stt-model-choice.md).
+A node reports the models its OS and CPU support on register and with each
+admission report (`crates/axe-node/src/stt.rs`), and `GET /api/nodes` and
+`GET /api/nodes/<id>` show them as `stt`: `configured` (the setting, `null`
+for the default), `active`, `default`, `reported` and `models`, each with
+`id`, `label`, `blurb`, `engine`, `accelerator` (`cpu`, `metal`, `ane`),
+`size_bytes`, `languages` and `status` (`not_installed`, `downloading` with
+`downloaded_bytes` and `total_bytes`, `installed`, `error` with `error`).
+The catalog is `MODELS` in `crates/axe-core/src/transcribe.rs`:
+`sensevoice-small`, `whisper-small` and `whisper-large-v3-turbo` everywhere
+(Linux x86_64 and aarch64, macOS arm64), `apple-speech` on macOS 26 or
+later. Nothing is downloaded until a model is picked; a node's first voice
+message on a default it has not installed downloads it, shown in `stt` like
+any other download.
+
+These routes are operations of the service layer (`stt.*`,
+`crates/axe-service/src/stt_ops.rs`; [Service operations](#service-operations)): they take
+`node.manage`, are audited (`iam_events`: `node_stt`,
+`node_stt_install`, `node_stt_cancel`, `node_stt_rm`) and are the portal's
+one per-node setting (its Nodes view; a same-origin portal session may call
+them):
+
+| HTTP | What it does |
+|---|---|
+| `PATCH /api/nodes/<id>/stt` (`{"model": "whisper-small"}`, or `null` for the default) | Sets the node's model: 400 unless the node supports it (what it reported, else the catalog for the OS and CPU it last registered with). Saved while the node is away. A connected node starts downloading a model it has not installed (`install` in the reply); one that was away does on its next report. A cancelled or failed download is not retried until the setting changes or an install is asked for |
+| `POST /api/nodes/<id>/stt/install` (`{"model": ...}`) | Downloads a model without switching to it (503 when the node is not connected, 501 from a node too old to) |
+| `POST /api/nodes/<id>/stt/cancel` (`{"model": ...}`) | Stops a download; its partial files are removed |
+| `DELETE /api/nodes/<id>/stt/<model>` (`?force=1`) | Removes a cached model, and its engine when no other installed model uses it; refused for the active model without `force`, and while it downloads |
+
 A bot never moves by itself: it waits on a drained or offline node. The
 owner moves it with `axe bot set NAME --node ID --why …` (to an active node
 that has its runtimes; refused while it runs unless `--stop`), or binds a new
@@ -393,6 +426,10 @@ CLI and the registry against each other.
 | `repo.show` | Read | `GET /api/repos/{name}` | | `axe repo show` | `stats.read` | |
 | `repo.set` | Write | `PUT /api/repos/{name}` | | `axe repo set` | `repo.rw` | Security |
 | `repo.rm` | Destructive | `DELETE /api/repos/{name}` | | `axe repo rm` | `repo.rw` | Security |
+| `stt.use` | Write | `PATCH /api/nodes/{node}/stt` | | | `node.manage` | Security |
+| `stt.install` | Write | `POST /api/nodes/{node}/stt/install` | | | `node.manage` | Security |
+| `stt.cancel` | Write | `POST /api/nodes/{node}/stt/cancel` | | | `node.manage` | Security |
+| `stt.rm` | Destructive | `DELETE /api/nodes/{node}/stt/{model}` | | | `node.manage` | Security |
 
 `rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
 `?before=<event id>` (100 per page, newest first); `rule.explain` takes

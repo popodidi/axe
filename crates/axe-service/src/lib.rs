@@ -22,6 +22,7 @@ mod host;
 mod op;
 mod repo_ops;
 mod rule_ops;
+mod stt_ops;
 
 pub use caller::{Caller, Class, Work};
 pub use error::ServiceError;
@@ -39,6 +40,10 @@ pub static OPS: &[&Op] = &[
     &repo_ops::SHOW,
     &repo_ops::SET,
     &repo_ops::RM,
+    &stt_ops::USE,
+    &stt_ops::INSTALL,
+    &stt_ops::CANCEL,
+    &stt_ops::RM,
 ];
 
 /// The operations by noun, for the CLI: `ops::rule::ADD.url(&[])`.
@@ -48,6 +53,9 @@ pub mod ops {
     }
     pub mod repo {
         pub use crate::repo_ops::{LIST, RM, SET, SHOW};
+    }
+    pub mod stt {
+        pub use crate::stt_ops::{CANCEL, INSTALL, RM, USE};
     }
 }
 

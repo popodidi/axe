@@ -22,3 +22,5 @@ libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tar.workspace = true
+bzip2.workspace = true

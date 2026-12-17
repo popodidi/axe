@@ -312,8 +312,6 @@ pub struct Dispatcher {
     /// Voice messages queued for live bot runs being transcribed on arrival,
     /// one worker at a time (`dispatch/bots.rs`, `poll_queued_voices`).
     queued_voices: Option<bots::VoiceWorker>,
-    /// Where the speech engine and model are cached (`transcribe.rs`).
-    pub stt_dir: Option<PathBuf>,
     /// The server refused bot operations (an older server); logged once.
     bots_unsupported: bool,
     drain: Option<Drain>,
@@ -590,7 +588,6 @@ impl Dispatcher {
             bots: Vec::new(),
             preparing: Vec::new(),
             queued_voices: None,
-            stt_dir: crate::transcribe::default_dir(),
             bots_unsupported: false,
             drain: None,
             drain_since: None,
@@ -1486,7 +1483,9 @@ impl Dispatcher {
             runtimes,
             draining,
             skew,
-            self.server_drain().stop_services
+            self.server_drain().stop_services,
+            // A speech model download's progress, or another model change.
+            self.store.stt.version()
         ]);
         // A due node sample rides on the report (`node_metrics.rs`).
         let sample = self.node_sample();
@@ -1539,6 +1538,7 @@ impl Dispatcher {
         view["pools"] = self.pools();
         view["runtimes"] = runtimes;
         view["forms"] = self.form_key.clone();
+        view["stt"] = self.store.stt.report();
         let mut body = json!({"id":id,"generation":generation,"admission":view});
         if let Some(s) = sample {
             body["sample"] = json!(s);
@@ -1547,12 +1547,16 @@ impl Dispatcher {
             self.store
                 .client
                 .send::<serde_json::Value>("POST", "/api/dispatcher/admission", body);
-        // The server's drain rides on its reply.
+        // The server's drain rides on its reply, and the speech model it
+        // set for this node (absent from a server before per-node models).
         if let Ok(v) = &sent {
             crate::node_link::set_drain(
                 &self.store.server_drain,
                 crate::node_link::ServerDrain::of(v),
             );
+            if let Some(m) = v.get("stt_model") {
+                self.store.stt.set_configured(m.as_str().map(String::from));
+            }
         }
         if !self.draining() {
             self.drain_since = None;

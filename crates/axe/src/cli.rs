@@ -1638,8 +1638,24 @@ fn transcribe_file(file: &std::path::Path, language: &str) -> Result<transcribe:
         );
     }
     let cache = transcribe::default_dir().context("no cache folder for the speech engine")?;
-    let mut engine = transcribe::SenseVoice::new(cache);
-    engine.language = transcribe::LANGUAGES.into_iter().find(|l| *l == language);
+    let spec = transcribe::model(transcribe::DEFAULT_MODEL).expect("the default model");
+    let platform = transcribe::Platform::current();
+    if !transcribe::installed(&cache, spec, &platform) {
+        let no = std::sync::atomic::AtomicBool::new(false);
+        transcribe::install_model(
+            &cache,
+            spec,
+            &platform,
+            &transcribe::download,
+            &no,
+            &|_, _| {},
+        )?;
+    }
+    let mut engine = transcribe::Local::new(spec, cache);
+    engine.language = transcribe::LANGUAGES
+        .into_iter()
+        .find(|l| *l == language)
+        .map(String::from);
     Ok(transcribe::transcribe(&engine, &audio))
 }
 

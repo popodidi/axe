@@ -71,7 +71,8 @@ CREATE TABLE IF NOT EXISTS nodes (
  machine_id TEXT,
  reconnect_epoch INTEGER NOT NULL DEFAULT 0,
  removed_at TEXT,
- drain_stop_services INTEGER NOT NULL DEFAULT 0
+ drain_stop_services INTEGER NOT NULL DEFAULT 0,
+ stt_model TEXT
 );
 CREATE TABLE IF NOT EXISTS node_join_codes (
  code_hash TEXT PRIMARY KEY,
@@ -114,6 +115,50 @@ pub fn migrate_meta(tx: &Transaction) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// v56: `nodes.stt_model`, the node's speech-to-text model (store doc
+/// harvis/docs/decisions/axe-stt-model-choice.md; `NULL`: the built-in
+/// default, `transcribe::DEFAULT_MODEL`). Additive: a v55 binary never
+/// names it.
+pub fn migrate_stt(tx: &Transaction) -> Result<()> {
+    let has: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('nodes') WHERE name='stt_model')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        tx.execute_batch("ALTER TABLE nodes ADD COLUMN stt_model TEXT")?;
+    }
+    Ok(())
+}
+
+/// Node `name`'s speech-to-text model (`None`: the built-in default).
+pub fn stt_model(conn: &Connection, name: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT stt_model FROM nodes WHERE name=?1", [name], |r| {
+            r.get::<_, Option<String>>(0)
+        })
+        .optional()?
+        .flatten())
+}
+
+/// Sets node `name`'s speech-to-text model (`None`: back to the default);
+/// returns the one it had. The caller checks the model against what the
+/// node supports.
+pub fn set_stt_model(tx: &Transaction, name: &str, model: Option<&str>) -> Result<Option<String>> {
+    let Some(st) = state(tx, name)? else {
+        bail!("node {name} not found");
+    };
+    if st == "removed" {
+        bail!("node {name} is removed");
+    }
+    let before = stt_model(tx, name)?;
+    tx.execute(
+        "UPDATE nodes SET stt_model=?2 WHERE name=?1",
+        params![name, model],
+    )?;
+    Ok(before)
 }
 
 /// The node principal of dispatcher `id`.
@@ -461,6 +506,9 @@ pub struct Node {
     /// Its drain stops its services too (`axe node drain --stop-services`).
     #[serde(default)]
     pub stop_services: bool,
+    /// Its speech-to-text model (v56); `None`: the built-in default.
+    #[serde(default)]
+    pub stt_model: Option<String>,
 }
 
 /// Node `name`'s lifecycle state; `None` for a node never enrolled.
@@ -595,6 +643,7 @@ fn view(conn: &Connection, name: &str, bots: &[crate::bot::Bot]) -> Result<Node>
         reconnect_epoch: meta.reconnect_epoch,
         removed_at: meta.removed_at,
         stop_services: meta.stop_services,
+        stt_model: stt_model(conn, name)?,
     })
 }
 

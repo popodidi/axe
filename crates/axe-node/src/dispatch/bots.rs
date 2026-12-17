@@ -134,16 +134,16 @@ pub fn transcribe_voices(
         .collect()
 }
 
-/// A transcript for every input of `voices` when the speech model has no
-/// cache folder.
-fn no_cache<T: Clone>(voices: &[T]) -> Vec<(T, Transcript)> {
+/// A transcript for every input of `voices` when the speech model cannot
+/// run (no cache folder, or its download failed or was cancelled).
+fn unavailable<T: Clone>(voices: &[T], e: &anyhow::Error) -> Vec<(T, Transcript)> {
     voices
         .iter()
         .map(|v| {
             (
                 v.clone(),
                 Transcript {
-                    error: Some("no cache folder for the speech model".into()),
+                    error: Some(format!("{e:#}")),
                     ..Default::default()
                 },
             )
@@ -358,19 +358,16 @@ impl Dispatcher {
             .clone()
             .retrying(std::time::Duration::from_secs(15));
         let bot = c.bot.name.clone();
-        let cache = self.stt_dir.clone();
+        let stt = self.store.stt.clone();
         axe_core::info!(
             "axe node: bot {bot} run {}: transcribing voice message(s) of wake(s) {:?}",
             c.run,
             voices.iter().map(|v| v.wake).collect::<Vec<_>>(),
         );
         std::thread::spawn(move || {
-            let results = match cache {
-                Some(dir) => {
-                    let engine = transcribe::SenseVoice::new(dir);
-                    transcribe_voices(&client, &engine, &bot, &voices)
-                }
-                None => no_cache(&voices),
+            let results = match stt.engine() {
+                Ok(engine) => transcribe_voices(&client, &engine, &bot, &voices),
+                Err(e) => unavailable(&voices, &e),
             };
             let _ = tx.send(results);
         });
@@ -434,7 +431,7 @@ impl Dispatcher {
             .client
             .clone()
             .retrying(std::time::Duration::from_secs(15));
-        let cache = self.stt_dir.clone();
+        let stt = self.store.stt.clone();
         axe_core::info!(
             "axe node: transcribing voice message(s) {:?} queued for live bot runs",
             voices.iter().map(|v| v.message).collect::<Vec<_>>()
@@ -456,15 +453,15 @@ impl Dispatcher {
             let results = jobs
                 .into_iter()
                 .map(|(v, input)| {
-                    let t = match &cache {
-                        Some(dir) => {
-                            let engine = transcribe::SenseVoice::new(dir.clone());
-                            transcribe_voices(&client, &engine, &v.bot, &[input])
-                                .pop()
-                                .map(|(_, t)| t)
-                                .unwrap_or_default()
-                        }
-                        None => no_cache(&[()]).pop().map(|(_, t)| t).unwrap_or_default(),
+                    let t = match stt.engine() {
+                        Ok(engine) => transcribe_voices(&client, &engine, &v.bot, &[input])
+                            .pop()
+                            .map(|(_, t)| t)
+                            .unwrap_or_default(),
+                        Err(e) => unavailable(&[()], &e)
+                            .pop()
+                            .map(|(_, t)| t)
+                            .unwrap_or_default(),
                     };
                     (v, t)
                 })
