@@ -189,6 +189,8 @@ jobs:
         if: inputs.full || steps.scope.outputs.desktop == 'true'
         run: |
           npm ci
+          npm run typecheck -w @axe-os/api-types -w @axe-os/data-hub
+          npm test -w @axe-os/data-hub
           npm run lint -w desktop
           npm run typecheck -w desktop
           npm test -w desktop

@@ -46,12 +46,12 @@
  * slides over the primary chat from the right. Reduced motion: at once.
  */
 import { SlidePane, usePaneMotion } from "@axe-os/ui";
-import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, flagsOf, isReadOnly, isThread, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
-import { hasReplies, keys, loadUntil, threadOf, useMessages } from "../chat-data";
+import { hasReplies, useMessages } from "../chat-data";
+import { hubLoadUntil, hubThreadOf } from "../hub-client";
 import { StatusLine } from "./bot-status";
 import { Composer } from "./composer";
 import { MessageView, type Decision } from "./message-view";
@@ -223,7 +223,6 @@ function MessageList({
   onShowInChat?: (id: number) => void;
 }) {
   const api = useAxe();
-  const qc = useQueryClient();
   const q = useMessages(draft ? null : chat.id);
   const box = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
@@ -346,7 +345,7 @@ function MessageList({
   const attended = useWindowAttended();
   useEffect(() => {
     if (!attended || !last || readOnly || last.sender === me) return;
-    void api.markRead(chat.id, last.id);
+    void api.hubAction({ type: "markRead", chatId: chat.id, seq: last.id });
   }, [api, attended, chat.id, last, me, readOnly]);
   // A jump: older pages may arrive first, and must not pull the list to its end.
   useEffect(() => {
@@ -355,13 +354,13 @@ function MessageList({
     atEnd.current = false;
     stopGlide();
     burst.current = null;
-    void loadUntil(api, qc, chat.id, goto.id)
+    void hubLoadUntil(api, chat.id, goto.id)
       .then((found) => live && found && setTarget(goto.id))
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [api, qc, chat.id, goto, stopGlide]);
+  }, [api, chat.id, goto, stopGlide]);
   useLayoutEffect(() => {
     if (target === null) return;
     const el = box.current?.querySelector<HTMLElement>(`[data-message-id="${target}"]`);
@@ -639,7 +638,6 @@ export function ChatSurface({
   onChat,
 }: ChatSurfaceProps) {
   const api = useAxe();
-  const qc = useQueryClient();
   const [error, setError] = useState("");
   const readOnly = isReadOnly(chat, me);
   const canThread = capabilities.includes(CAP.threads) && !isThread(chat);
@@ -661,8 +659,8 @@ export function ChatSurface({
   const rootMissing = !!parent.data && rootId !== null && !root;
   // A root older than the latest page: load history until it is there.
   useEffect(() => {
-    if (rootMissing && rootId !== null) void loadUntil(api, qc, chat.id, rootId).catch(() => {});
-  }, [api, qc, chat.id, rootId, rootMissing]);
+    if (rootMissing && rootId !== null) void hubLoadUntil(api, chat.id, rootId).catch(() => {});
+  }, [api, chat.id, rootId, rootMissing]);
   // A jump belongs to its chat: a later chat's list never replays it.
   const [jump, setJump] = useState<(Jump & { chat: number }) | null>(null);
   const showInChat = (id: number) => {
@@ -678,10 +676,7 @@ export function ChatSurface({
     const r = shown?.root;
     if (r == null) throw new Error("No message to start a thread on");
     try {
-      created.current = await threadOf(api, qc, chat.id, parent.data?.find((m) => m.id === r) ?? { id: r, thread: null });
-      // A thread with no message yet: its list starts empty, so the first
-      // send counts once (from the reply, or else from the socket).
-      if (created.current.last_message == null) qc.setQueryData<ChatMessage[]>(keys.messages(created.current.id), (l) => l ?? []);
+      created.current = await hubThreadOf(api, chat.id, r);
     } catch (e) {
       throw e instanceof ApiError && e.status === 403 ? new Error("Only members can start a thread here") : e;
     }
@@ -703,7 +698,7 @@ export function ChatSurface({
     // No replies yet: a draft; the thread is created by the first send.
     if (!hasReplies(m)) return onDraftThread(m.id, opener);
     try {
-      onOpenThread(await threadOf(api, qc, chat.id, m), opener);
+      onOpenThread(await hubThreadOf(api, chat.id, m.id), opener);
     } catch (e) {
       setError(e instanceof ApiError && e.status === 403 ? "Only members can start a thread here" : e instanceof Error ? e.message : "Could not open the thread");
     }

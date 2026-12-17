@@ -31,7 +31,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type
 import type { Attachment } from "../../shared/api-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { newKey, unwrap, useAxe } from "../api";
-import { putSent } from "../chat-data";
 import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";
 import { voicePrefs } from "../voice-prefs";
@@ -222,7 +221,7 @@ export function Composer({
     setError("");
     try {
       const to = chatId ?? (await create!());
-      putSent(qc, await unwrap(api.sendMessage({ chatId: to, text, attachments, idempotencyKey: key.current.key, ...(replyTo ? { replyTo } : {}) })));
+      await unwrap(api.hubAction({ type: "sendMessage", chatId: to, text, attachments, idempotencyKey: key.current.key, ...(replyTo ? { replyTo } : {}) }));
       key.current = null;
       if (replyTo) hud.getState().replyTo(to, null);
       touched.current = true;

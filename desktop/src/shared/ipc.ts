@@ -5,7 +5,8 @@
  * Main runs on every payload before it touches the network or the disk.
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
-import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
+import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
+import type { HubAction, HubActionResult, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { RuleBody, RuleTarget } from "./notify-rules";
@@ -15,7 +16,7 @@ import type { UpdateState } from "./updates";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
-export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
+export type { MessageEditBody, Result };
 
 /** The connection as the renderer sees it. */
 export type ConnStatus =
@@ -44,12 +45,17 @@ export type ConnState = {
   detail?: string;
 };
 
-export type MessageEditBody = { text: string } | { react: string } | { delete: true };
-
 export type AxeApi = {
   getState(): Promise<ConnState>;
   onState(cb: (s: ConnState) => void): () => void;
   onChatEvent(cb: (e: BridgeEvent) => void): () => void;
+  // Main-hosted data hub (packages/data-hub): bounded per-view subscriptions.
+  hubSubscribe(view: ViewSpec): Promise<Result<{ subId: string; rev: number; snapshot: ViewSnapshot }>>;
+  hubUnsubscribe(subId: string): void;
+  hubTouch(scope: TouchScope, opts?: { force?: boolean }): void;
+  hubAction<A extends HubAction>(action: A): Promise<HubActionResult<A>>;
+  hubResync(subId: string): Promise<Result<{ rev: number; snapshot: ViewSnapshot }>>;
+  onHubPatch(cb: (patch: ViewPatch) => void): () => void;
   retry(): Promise<Result<null>>;
   listChats(): Promise<Result<Chat[]>>;
   /** A page of chats by last activity whose title or bot matches `q`. */
@@ -200,6 +206,12 @@ export const CH = {
   getState: "axe:get-state",
   state: "axe:state",
   event: "axe:event",
+  hubSubscribe: "axe:hub-subscribe",
+  hubUnsubscribe: "axe:hub-unsubscribe",
+  hubTouch: "axe:hub-touch",
+  hubAction: "axe:hub-action",
+  hubResync: "axe:hub-resync",
+  hubPatch: "axe:hub-patch",
   retry: "axe:retry",
   listChats: "axe:list-chats",
   pageChats: "axe:page-chats",
@@ -547,5 +559,106 @@ export const validate = {
     for (const k of Object.keys(r)) if (k !== "node") throw new InvalidPayload(`connectPairing: unknown field ${k}`);
     if (typeof r.node !== "boolean") throw new InvalidPayload("node: true or false");
     return [r.node] as const;
+  },
+  hubSubscribe(view: unknown): readonly [ViewSpec] {
+    const r = record(view, "view");
+    switch (r.kind) {
+      case "chats.summary":
+        return [{ kind: "chats.summary" }] as const;
+      case "chats.search": {
+        const q = text(r.q, "q", 200);
+        const limit = id(r.limit, "limit");
+        if (limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
+        return [{ kind: "chats.search", q, limit }] as const;
+      }
+      case "chat.messages": {
+        const chatId = id(r.chatId, "chatId");
+        const limit = id(r.limit, "limit");
+        if (limit > 500) throw new InvalidPayload("limit: at most 500");
+        return [{ kind: "chat.messages", chatId, limit }] as const;
+      }
+      case "refs.batch": {
+        if (!Array.isArray(r.refs) || r.refs.length > RESOLVE_CAP) throw new InvalidPayload(`refs: at most ${RESOLVE_CAP} refs`);
+        return [{ kind: "refs.batch", refs: r.refs.map((x) => text(x, "ref", 300)) }] as const;
+      }
+      default:
+        throw new InvalidPayload("view.kind: unknown view");
+    }
+  },
+  hubSubId(subId: unknown): readonly [string] {
+    const s = text(subId, "subId", 64);
+    if (!/^[a-z0-9_-]+$/i.test(s)) throw new InvalidPayload("subId: invalid id");
+    return [s] as const;
+  },
+  hubTouch(scope: unknown, opts: unknown): readonly [TouchScope, { force?: boolean } | undefined] {
+    let parsedScope: TouchScope;
+    if (scope === "subscribed" || scope === "chats" || scope === "refs") {
+      parsedScope = scope;
+    } else {
+      const r = record(scope, "scope");
+      if (r.kind === "chat.messages") {
+        parsedScope = { kind: "chat.messages", chatId: id(r.chatId, "chatId") };
+      } else if (r.kind === "chats.search") {
+        const limit = optId(r.limit, "limit");
+        if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
+        parsedScope = { kind: "chats.search", q: text(r.q, "q", 200), ...(limit !== undefined ? { limit } : {}) };
+      } else {
+        throw new InvalidPayload("scope: unknown touch scope");
+      }
+    }
+    if (opts === undefined) return [parsedScope, undefined] as const;
+    const o = record(opts, "opts");
+    if (o.force !== undefined && typeof o.force !== "boolean") throw new InvalidPayload("opts.force: boolean");
+    return [parsedScope, o.force !== undefined ? { force: o.force } : undefined] as const;
+  },
+  hubAction(action: unknown): readonly [HubAction] {
+    const r = record(action, "action");
+    switch (r.type) {
+      case "sendMessage": {
+        const [m] = validate.sendMessage(r);
+        return [{ type: "sendMessage", ...m }] as const;
+      }
+      case "editMessage": {
+        const [chatId, msgId, body] = validate.editMessage(r.chatId, r.msgId, r.body);
+        return [{ type: "editMessage", chatId, msgId, body }] as const;
+      }
+      case "pressButton": {
+        const [chatId, msgId, data, idempotencyKey] = validate.pressButton(r.chatId, r.msgId, r.data, r.idempotencyKey);
+        return [{ type: "pressButton", chatId, msgId, data, idempotencyKey }] as const;
+      }
+      case "openThread": {
+        const [chatId, msgId] = validate.chatMsg(r.chatId, r.msgId);
+        return [{ type: "openThread", chatId, msgId }] as const;
+      }
+      case "pairChat": {
+        const [bot] = validate.pairChat(r.bot);
+        return [{ type: "pairChat", bot }] as const;
+      }
+      case "markRead": {
+        const [chatId, seq] = validate.markRead(r.chatId, r.seq);
+        return [{ type: "markRead", chatId, seq }] as const;
+      }
+      case "loadOlderMessages": {
+        const chatId = id(r.chatId, "chatId");
+        const limit = optId(r.limit, "limit");
+        if (limit !== undefined && limit > 500) throw new InvalidPayload("limit: at most 500");
+        return [{ type: "loadOlderMessages", chatId, ...(limit !== undefined ? { limit } : {}) }] as const;
+      }
+      case "loadMessagesUntil": {
+        const chatId = id(r.chatId, "chatId");
+        const targetId = id(r.targetId, "targetId");
+        const limit = optId(r.limit, "limit");
+        if (limit !== undefined && limit > 500) throw new InvalidPayload("limit: at most 500");
+        return [{ type: "loadMessagesUntil", chatId, targetId, ...(limit !== undefined ? { limit } : {}) }] as const;
+      }
+      case "loadMoreChats": {
+        const q = text(r.q, "q", 200);
+        const limit = optId(r.limit, "limit");
+        if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
+        return [{ type: "loadMoreChats", q, ...(limit !== undefined ? { limit } : {}) }] as const;
+      }
+      default:
+        throw new InvalidPayload("action.type: unknown hub action");
+    }
   },
 };

@@ -34,7 +34,7 @@ import { useCompanionLayout } from "../companion-motion";
 import { clampWidth } from "../hud-store";
 import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
-import { keys, putChat, useBots, useBotsRefresh, useChats, useRuntimes } from "../chat-data";
+import { keys, useBots, useBotsRefresh, useChats, useRuntimes } from "../chat-data";
 import { runtimeReady } from "../../shared/api-types";
 import { SIDE_WIDTH } from "../../shared/profiles";
 import { FRAME as FRAME_PX } from "../companion-geometry";
@@ -139,8 +139,13 @@ export function Hud({
   const returnFocus = useCallback((typing: boolean) => {
     const o = opener.current;
     const main = () => card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea')?.focus();
-    requestAnimationFrame(() => (!typing && o?.isConnected ? o.focus() : main()));
-  }, []);
+    requestAnimationFrame(() => {
+      const s = store.getState();
+      if (s.threadId !== null || s.threadDraft !== null) return;
+      if (!typing && o?.isConnected) o.focus();
+      else main();
+    });
+  }, [store]);
 
   /** Opens (or finds) the owner's chat with `name` and shows it, composer focused. */
   const openBot = useCallback(
@@ -148,8 +153,7 @@ export function Hud({
       setPairing(name);
       setPairError(null);
       try {
-        const c = await unwrap(api.pairChat(name));
-        putChat(qc, c);
+        const c = await unwrap(api.hubAction({ type: "pairChat", bot: name }));
         const s = store.getState();
         s.open();
         s.setChat(c.id);
@@ -160,7 +164,7 @@ export function Hud({
         setPairing(null);
       }
     },
-    [api, qc, store],
+    [api, store],
   );
 
   /** Step 2: creates the first bot (`POST /api/bots`), then opens its

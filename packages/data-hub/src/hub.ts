@@ -1,0 +1,1671 @@
+/**
+ * `AxeDataHub`: plain TypeScript normalized client-side store for axe chats,
+ * messages, threads, and refs. Zero React or Electron dependencies.
+ *
+ * - Normalized entity tables (`chats`, `messages`, `refs`) + collection indices.
+ * - Monotonic `epoch` (bumped on profile/node reset and WS resync) + `liveSeq`
+ *   guard so stale REST responses never overwrite newer WS deltas and late
+ *   old-profile responses are dropped.
+ * - Stale-while-revalidate freshness + debounced `touch()` coalescing (`250 ms`).
+ * - Observer-aware LRU eviction (`30 s` linger) for unbounded slices.
+ * - Bounded view projections (`chats.summary`, `chats.search`, `chat.messages`,
+ *   `refs.batch`) with monotonic per-subscription `rev`.
+ */
+import {
+  RESOLVE_CAP,
+  type Chat,
+  type ChatMessage,
+  type ResolvedRef,
+  type Result,
+} from "@axe-os/api-types";
+import type {
+  AxeTransport,
+  ChatMessagesSnapshot,
+  ChatsSearchSnapshot,
+  ChatsSummarySnapshot,
+  HubAction,
+  HubActionResult,
+  HubClock,
+  HubEvent,
+  HubOptions,
+  RefsBatchSnapshot,
+  TouchScope,
+  ViewSnapshot,
+  ViewSnapshotFor,
+  ViewSpec,
+  ViewStatus,
+} from "./types";
+
+export const DEFAULT_FRESH_MS = {
+  chats: Infinity,
+  messages: Infinity,
+  refs: 60_000,
+  search: 0,
+} as const;
+
+export const DEFAULT_COALESCE_MS = 250;
+export const DEFAULT_LINGER_MS = 30_000;
+export const DEFAULT_HISTORY_LIMIT = 100;
+export const DEFAULT_SEARCH_LIMIT = 50;
+
+const realClock: HubClock = {
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+};
+
+type EntityRecord<T> = {
+  data: T;
+  rev: number;
+  liveRev: number;
+};
+
+type RefRecord = {
+  data: ResolvedRef | null | undefined;
+  updatedAt: number;
+  rev: number;
+  status: ViewStatus;
+  error: string | null;
+  refCount: number;
+  lastUnobservedAt: number | null;
+};
+
+type InFlight = {
+  epoch: number;
+  startSeq: number;
+  controller: AbortController;
+  promise: Promise<void>;
+};
+
+type ChatsListSlice = {
+  ids: number[];
+  status: ViewStatus;
+  error: string | null;
+  updatedAt: number;
+  rev: number;
+  inFlight: InFlight | null;
+  refCount: number;
+};
+
+type MessagesSlice = {
+  chatId: number;
+  limit: number;
+  ids: number[];
+  status: ViewStatus;
+  error: string | null;
+  hasMore: boolean;
+  loadingOlder: boolean;
+  updatedAt: number;
+  rev: number;
+  inFlight: InFlight | null;
+  refCount: number;
+  lastUnobservedAt: number | null;
+};
+
+type SearchSlice = {
+  key: string;
+  q: string;
+  limit: number;
+  ids: number[];
+  next: string | null;
+  status: ViewStatus;
+  loadingMore: boolean;
+  error: string | null;
+  updatedAt: number;
+  rev: number;
+  inFlight: InFlight | null;
+  refCount: number;
+  lastUnobservedAt: number | null;
+};
+
+type SubscriptionRecord = {
+  id: number;
+  spec: ViewSpec;
+  rev: number;
+  snapshot: ViewSnapshot;
+  listener: (snapshot: ViewSnapshot, rev: number) => void;
+};
+
+function searchKey(q: string, limit: number): string {
+  return `${limit}:${q.trim()}`;
+}
+
+export class AxeDataHub {
+  private readonly transport: AxeTransport;
+  private readonly clock: HubClock;
+  private readonly freshMs: { chats: number; messages: number; refs: number; search: number };
+  private readonly coalesceMs: number;
+  private readonly lingerMs: number;
+  private readonly maxUnobservedChats: number;
+  private readonly maxUnobservedSearches: number;
+  private readonly maxUnobservedRefs: number;
+
+  private epoch = 1;
+  private liveSeq = 0;
+  private entityRev = 0;
+  private nextSubId = 1;
+  private connected: boolean;
+  private principal: string;
+  private viewing = new Set<number>();
+
+  // Normalized entity tables
+  private chats = new Map<number, EntityRecord<Chat>>();
+  private messages = new Map<number, EntityRecord<ChatMessage>>();
+  private refs = new Map<string, RefRecord>();
+  private removedChats = new Map<number, number>(); // chatId -> liveSeq when removed
+
+  // Collection indices
+  private chatsList: ChatsListSlice = {
+    ids: [],
+    status: "idle",
+    error: null,
+    updatedAt: 0,
+    rev: 0,
+    inFlight: null,
+    refCount: 0,
+  };
+  private messagesByChat = new Map<number, MessagesSlice>();
+  private chatSearches = new Map<string, SearchSlice>();
+
+  // Active subscriptions
+  private subs = new Map<number, SubscriptionRecord>();
+
+  // Timers
+  private touchTimers = new Map<string, { handle: unknown; force: boolean; scope: TouchScope }>();
+  private pendingRefs = new Set<string>();
+  private refBatchTimer: unknown = null;
+  private refInFlight = new Set<string>();
+  private refControllers = new Set<AbortController>();
+  private pruneTimer: unknown = null;
+  private disposed = false;
+
+  constructor(opts: HubOptions) {
+    this.transport = opts.transport;
+    this.clock = opts.clock ?? realClock;
+    this.connected = opts.connected ?? true;
+    this.principal = opts.principal ?? "owner";
+    this.freshMs = { ...DEFAULT_FRESH_MS, ...opts.freshMs };
+    this.coalesceMs = opts.coalesceMs ?? DEFAULT_COALESCE_MS;
+    this.lingerMs = opts.lingerMs ?? DEFAULT_LINGER_MS;
+    this.maxUnobservedChats = opts.maxUnobservedChats ?? 20;
+    this.maxUnobservedSearches = opts.maxUnobservedSearches ?? 10;
+    this.maxUnobservedRefs = opts.maxUnobservedRefs ?? 500;
+  }
+
+  /** Current epoch (increments on `reset()` and WS `resync`). */
+  get currentEpoch(): number {
+    return this.epoch;
+  }
+
+  /** Number of active view subscriptions. */
+  get subscriptionCount(): number {
+    return this.subs.size;
+  }
+
+  /** Direct read of a cached chat (for Main consumers and tests). */
+  getChat(chatId: number): Chat | undefined {
+    return this.chats.get(chatId)?.data;
+  }
+
+  /** Direct read of cached chats list (for Main consumers and tests). */
+  getChats(): Chat[] {
+    const out: Chat[] = [];
+    for (const id of this.chatsList.ids) {
+      const c = this.chats.get(id);
+      if (c) out.push(c.data);
+    }
+    return out;
+  }
+
+  /** Direct read of cached messages for a chat (for Main consumers and tests). */
+  getMessages(chatId: number): ChatMessage[] {
+    const slice = this.messagesByChat.get(chatId);
+    if (!slice) return [];
+    const out: ChatMessage[] = [];
+    for (const id of slice.ids) {
+      const m = this.messages.get(id);
+      if (m) out.push(m.data);
+    }
+    return out;
+  }
+
+  /** Direct read of cache sizes (for eviction & memory tests). */
+  stats() {
+    return {
+      epoch: this.epoch,
+      chats: this.chats.size,
+      messages: this.messages.size,
+      messageSlices: this.messagesByChat.size,
+      searchSlices: this.chatSearches.size,
+      refs: this.refs.size,
+      subscriptions: this.subs.size,
+    };
+  }
+
+  /** Updates the current principal (used for unread counting and read cursors). */
+  setPrincipal(principal: string): void {
+    this.principal = principal;
+  }
+
+  /** Updates the chat IDs currently visible in a focused window (suppresses unread increments). */
+  setViewing(chatIds: Iterable<number>): void {
+    this.viewing = new Set(chatIds);
+  }
+
+  /** Updates connection state; transitioning to `true` loads any cold subscribed views. */
+  setConnected(connected: boolean): void {
+    const was = this.connected;
+    this.connected = connected;
+    if (connected && !was) {
+      this.refreshSubscribed(false);
+    }
+  }
+
+  /**
+   * Atomically resets all normalized state (e.g. on profile or node switch).
+   * Aborts in-flight requests, bumps epoch, clears tables and indices, and
+   * notifies all active subscriptions with fresh empty/idle snapshots.
+   */
+  reset(): void {
+    this.epoch++;
+    this.abortAllInFlight();
+    this.clearTimers();
+
+    this.chats.clear();
+    this.messages.clear();
+    this.refs.clear();
+    this.removedChats.clear();
+
+    const chatsRefCount = this.chatsList.refCount;
+    this.chatsList = {
+      ids: [],
+      status: "idle",
+      error: null,
+      updatedAt: 0,
+      rev: 0,
+      inFlight: null,
+      refCount: chatsRefCount,
+    };
+
+    // Preserve refCounts for currently subscribed slices so active views stay tracked.
+    const nextMessages = new Map<number, MessagesSlice>();
+    for (const [chatId, slice] of this.messagesByChat) {
+      if (slice.refCount > 0) {
+        nextMessages.set(chatId, {
+          chatId,
+          limit: slice.limit,
+          ids: [],
+          status: "idle",
+          error: null,
+          hasMore: true,
+          loadingOlder: false,
+          updatedAt: 0,
+          rev: 0,
+          inFlight: null,
+          refCount: slice.refCount,
+          lastUnobservedAt: null,
+        });
+      }
+    }
+    this.messagesByChat = nextMessages;
+
+    const nextSearches = new Map<string, SearchSlice>();
+    for (const [k, slice] of this.chatSearches) {
+      if (slice.refCount > 0) {
+        nextSearches.set(k, {
+          key: k,
+          q: slice.q,
+          limit: slice.limit,
+          ids: [],
+          next: null,
+          status: "idle",
+          loadingMore: false,
+          error: null,
+          updatedAt: 0,
+          rev: 0,
+          inFlight: null,
+          refCount: slice.refCount,
+          lastUnobservedAt: null,
+        });
+      }
+    }
+    this.chatSearches = nextSearches;
+
+    // Re-seed refCounts for subscribed refs.batch views
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "refs.batch") {
+        for (const r of new Set(sub.spec.refs)) {
+          const rec = this.ensureRef(r);
+          rec.refCount++;
+          rec.lastUnobservedAt = null;
+        }
+      }
+    }
+
+    // Notify all active subscriptions with cleared snapshots
+    this.notifyAll();
+
+    // If still connected (e.g. hard reset without disconnect), fetch cold views
+    if (this.connected) {
+      this.refreshSubscribed(true);
+    }
+  }
+
+  /** Stops all timers and aborts in-flight requests. */
+  dispose(): void {
+    this.disposed = true;
+    this.epoch++;
+    this.abortAllInFlight();
+    this.clearTimers();
+    this.subs.clear();
+  }
+
+  // ---- Subscriptions -----------------------------------------------------
+
+  /**
+   * Subscribes to a bounded view. Increments refCounts on underlying slice(s),
+   * triggers lazy loading if cold or stale, and returns the initial snapshot,
+   * revision, and unsubscribe function.
+   */
+  subscribe<S extends ViewSpec>(
+    spec: S,
+    listener: (snapshot: ViewSnapshotFor<S>, rev: number) => void,
+  ): { snapshot: ViewSnapshotFor<S>; rev: number; unsubscribe: () => void } {
+    const id = this.nextSubId++;
+    this.retainSpec(spec);
+    const initial = this.project(spec);
+    const rec: SubscriptionRecord = {
+      id,
+      spec,
+      rev: 1,
+      snapshot: initial,
+      listener: listener as (snapshot: ViewSnapshot, rev: number) => void,
+    };
+    this.subs.set(id, rec);
+
+    if (this.connected) {
+      this.loadForSpec(spec, false);
+    }
+
+    // Snapshot may have transitioned from idle -> loading synchronously.
+    const afterLoad = this.project(spec);
+    rec.snapshot = afterLoad;
+
+    return {
+      snapshot: afterLoad as ViewSnapshotFor<S>,
+      rev: rec.rev,
+      unsubscribe: () => {
+        if (!this.subs.delete(id)) return;
+        this.releaseSpec(spec);
+      },
+    };
+  }
+
+  /** Projects a fresh snapshot for `spec` without subscribing. */
+  snapshot<S extends ViewSpec>(spec: S): ViewSnapshotFor<S> {
+    return this.project(spec) as ViewSnapshotFor<S>;
+  }
+
+  // ---- Touch & Freshness -------------------------------------------------
+
+  /**
+   * Requests a debounced stale-while-revalidate refresh for `scope`.
+   * Skips if fresh (unless `force: true`), coalesces bursts over `coalesceMs`,
+   * and joins in-flight requests.
+   */
+  touch(scope: TouchScope, opts: { force?: boolean; immediate?: boolean } = {}): void {
+    if (this.disposed || !this.connected) return;
+    const force = opts.force === true;
+    if (opts.immediate || this.coalesceMs <= 0) {
+      this.executeTouch(scope, force);
+      return;
+    }
+    const key = touchKey(scope);
+    const existing = this.touchTimers.get(key);
+    if (existing) {
+      this.clock.clearTimeout(existing.handle);
+      existing.force = existing.force || force;
+    }
+    const entry = {
+      force: existing ? existing.force : force,
+      scope,
+      handle: null as unknown,
+    };
+    entry.handle = this.clock.setTimeout(() => {
+      this.touchTimers.delete(key);
+      if (!this.disposed && this.connected) {
+        this.executeTouch(entry.scope, entry.force);
+      }
+    }, this.coalesceMs);
+    this.touchTimers.set(key, entry);
+  }
+
+  private executeTouch(scope: TouchScope, force: boolean): void {
+    if (scope === "subscribed") {
+      this.refreshSubscribed(force);
+      return;
+    }
+    if (scope === "chats") {
+      void this.fetchChatsList(force);
+      for (const slice of this.chatSearches.values()) {
+        if (slice.refCount > 0) void this.fetchSearch(slice.q, slice.limit, force);
+      }
+      return;
+    }
+    if (scope === "refs") {
+      const wanted: string[] = [];
+      const now = this.clock.now();
+      for (const [r, rec] of this.refs) {
+        if (rec.refCount > 0 && (force || now - rec.updatedAt >= this.freshMs.refs)) {
+          wanted.push(r);
+        }
+      }
+      if (wanted.length) this.queueRefs(wanted, force);
+      return;
+    }
+    if (scope.kind === "chat.messages") {
+      const slice = this.messagesByChat.get(scope.chatId);
+      if (slice) void this.fetchMessages(scope.chatId, slice.limit, force);
+      return;
+    }
+    if (scope.kind === "chats.search") {
+      void this.fetchSearch(scope.q, scope.limit ?? DEFAULT_SEARCH_LIMIT, force);
+    }
+  }
+
+  private refreshSubscribed(force: boolean): void {
+    if (!this.connected) return;
+    if (this.chatsList.refCount > 0) {
+      void this.fetchChatsList(force);
+    }
+    for (const slice of this.messagesByChat.values()) {
+      if (slice.refCount > 0) {
+        void this.fetchMessages(slice.chatId, slice.limit, force);
+      }
+    }
+    for (const slice of this.chatSearches.values()) {
+      if (slice.refCount > 0) {
+        void this.fetchSearch(slice.q, slice.limit, force);
+      }
+    }
+    const staleRefs: string[] = [];
+    const now = this.clock.now();
+    for (const [r, rec] of this.refs) {
+      if (rec.refCount > 0 && (force || rec.status === "idle" || now - rec.updatedAt >= this.freshMs.refs)) {
+        staleRefs.push(r);
+      }
+    }
+    if (staleRefs.length) this.queueRefs(staleRefs, force);
+  }
+
+  // ---- Live Events (from WS) ---------------------------------------------
+
+  /** Applies a live WebSocket event (or `resync`) atomically to the store. */
+  applyEvent(e: HubEvent): void {
+    if (this.disposed) return;
+    switch (e.type) {
+      case "resync": {
+        this.epoch++;
+        this.abortAllInFlight();
+        if (this.connected) {
+          this.refreshSubscribed(true);
+        }
+        return;
+      }
+      case "message": {
+        this.applyIncomingMessage(e.message, e.parent_chat_id, e.root_message_id, false);
+        return;
+      }
+      case "message_updated":
+      case "message_deleted": {
+        const seq = ++this.liveSeq;
+        this.upsertMessage(e.message, seq);
+        this.notifyMessages(e.chat_id);
+        return;
+      }
+      case "chat_changed": {
+        const seq = ++this.liveSeq;
+        this.upsertChat(e.chat, seq);
+        this.addChatToList(e.chat.id);
+        this.notifyChatsAndSearches();
+        return;
+      }
+      case "chat_removed": {
+        const seq = ++this.liveSeq;
+        this.removedChats.set(e.chat_id, seq);
+        this.chats.delete(e.chat_id);
+        this.chatsList.ids = this.chatsList.ids.filter((id) => id !== e.chat_id);
+        this.chatsList.rev++;
+        for (const slice of this.chatSearches.values()) {
+          if (slice.ids.includes(e.chat_id)) {
+            slice.ids = slice.ids.filter((id) => id !== e.chat_id);
+            slice.rev++;
+          }
+        }
+        const msgSlice = this.messagesByChat.get(e.chat_id);
+        if (msgSlice) {
+          for (const mid of msgSlice.ids) this.messages.delete(mid);
+          msgSlice.ids = [];
+          msgSlice.rev++;
+          if (msgSlice.refCount === 0) this.messagesByChat.delete(e.chat_id);
+        }
+        this.notifyChatsAndSearches();
+        this.notifyMessages(e.chat_id);
+        return;
+      }
+      case "thread_created": {
+        const seq = ++this.liveSeq;
+        this.upsertChat(e.thread, seq);
+        this.addChatToList(e.thread.id);
+        this.bumpThreadSummary(e.chat_id, e.root_message_id, e.thread.id, null, seq);
+        this.notifyChatsAndSearches();
+        this.notifyMessages(e.chat_id);
+        return;
+      }
+      case "read_cursor_updated": {
+        if (e.principal === this.principal) {
+          const existing = this.chats.get(e.chat_id);
+          if (existing && existing.data.unread !== 0) {
+            const seq = ++this.liveSeq;
+            this.upsertChat({ ...existing.data, unread: 0 }, seq);
+            this.notifyChatsAndSearches();
+          }
+        }
+        return;
+      }
+      case "context_state_changed": {
+        this.touch("chats", { force: true });
+        return;
+      }
+    }
+  }
+
+  private applyIncomingMessage(
+    m: ChatMessage,
+    parentChatId: number | undefined,
+    rootMessageId: number | undefined,
+    fromSelfAction: boolean,
+  ): void {
+    const seq = ++this.liveSeq;
+    const slice = this.messagesByChat.get(m.chat_id);
+    const hadInSlice = slice ? slice.ids.includes(m.id) : false;
+    const hadInTable = this.messages.has(m.id);
+    const had = hadInSlice || hadInTable;
+
+    this.upsertMessage(m, seq);
+    if (slice && !hadInSlice) {
+      slice.ids = insertSortedUnique(slice.ids, m.id);
+      slice.rev++;
+    }
+
+    let parentTouched: number | null = null;
+    if (!had) {
+      const chat = this.chats.get(m.chat_id)?.data;
+      const pId = parentChatId ?? chat?.parent_chat_id ?? undefined;
+      const rId = rootMessageId ?? chat?.root_message_id ?? undefined;
+      if (pId != null && rId != null) {
+        this.bumpThreadSummary(pId, rId, m.chat_id, m, seq);
+        parentTouched = pId;
+      }
+      if (chat) {
+        const isViewing = fromSelfAction || this.viewing.has(chat.id);
+        const addUnread = m.sender !== this.principal && !isViewing ? 1 : 0;
+        this.upsertChat(
+          {
+            ...chat,
+            last_message: m.id,
+            updated_at: m.at,
+            unread: chat.unread + addUnread,
+          },
+          seq,
+        );
+        this.notifyChatsAndSearches();
+      }
+    }
+
+    this.notifyMessages(m.chat_id);
+    if (parentTouched !== null) this.notifyMessages(parentTouched);
+  }
+
+  // ---- Typed Actions -----------------------------------------------------
+
+  /** Executes a typed write or pagination action via transport and reconciles the store atomically. */
+  async action<A extends HubAction>(a: A): Promise<HubActionResult<A>> {
+    switch (a.type) {
+      case "sendMessage": {
+        const res = await this.transport.sendMessage({
+          chatId: a.chatId,
+          text: a.text,
+          attachments: a.attachments,
+          idempotencyKey: a.idempotencyKey,
+          ...(a.replyTo !== undefined ? { replyTo: a.replyTo } : {}),
+        });
+        if (res.ok) {
+          const c = this.chats.get(res.value.chat_id)?.data;
+          this.applyIncomingMessage(
+            res.value,
+            c?.parent_chat_id ?? undefined,
+            c?.root_message_id ?? undefined,
+            true,
+          );
+        }
+        return res as HubActionResult<A>;
+      }
+      case "editMessage": {
+        const res = await this.transport.editMessage(a.chatId, a.msgId, a.body);
+        if (res.ok) {
+          const seq = ++this.liveSeq;
+          this.upsertMessage(res.value, seq);
+          this.notifyMessages(a.chatId);
+        }
+        return res as HubActionResult<A>;
+      }
+      case "pressButton": {
+        const res = await this.transport.pressButton(a.chatId, a.msgId, a.data, a.idempotencyKey);
+        if (res.ok) {
+          const c = this.chats.get(res.value.chat_id)?.data;
+          this.applyIncomingMessage(
+            res.value,
+            c?.parent_chat_id ?? undefined,
+            c?.root_message_id ?? undefined,
+            true,
+          );
+        }
+        return res as HubActionResult<A>;
+      }
+      case "openThread": {
+        const rootMsg = this.messages.get(a.msgId)?.data;
+        const known = rootMsg?.thread ? this.chats.get(rootMsg.thread.chat_id)?.data : undefined;
+        if (known) {
+          if (known.last_message == null) this.ensureEmptyThreadSlice(known.id);
+          return { ok: true, value: known } as HubActionResult<A>;
+        }
+        const res = await this.transport.openThread(a.chatId, a.msgId);
+        if (res.ok) {
+          const seq = ++this.liveSeq;
+          const t = res.value;
+          this.upsertChat(t, seq);
+          this.addChatToList(t.id);
+          this.bumpThreadSummary(a.chatId, a.msgId, t.id, null, seq);
+          if (t.last_message == null) this.ensureEmptyThreadSlice(t.id);
+          this.notifyChatsAndSearches();
+          this.notifyMessages(a.chatId);
+        }
+        return res as HubActionResult<A>;
+      }
+      case "pairChat": {
+        const res = await this.transport.pairChat(a.bot);
+        if (res.ok) {
+          const seq = ++this.liveSeq;
+          this.upsertChat(res.value, seq);
+          this.addChatToList(res.value.id);
+          this.notifyChatsAndSearches();
+        }
+        return res as HubActionResult<A>;
+      }
+      case "markRead": {
+        const res = await this.transport.markRead(a.chatId, a.seq);
+        if (res.ok) {
+          const existing = this.chats.get(a.chatId)?.data;
+          if (existing && existing.unread !== 0) {
+            const seq = ++this.liveSeq;
+            this.upsertChat({ ...existing, unread: 0 }, seq);
+            this.notifyChatsAndSearches();
+          }
+        }
+        return res as HubActionResult<A>;
+      }
+      case "loadOlderMessages": {
+        return (await this.loadOlderMessages(a.chatId, a.limit ?? DEFAULT_HISTORY_LIMIT)) as HubActionResult<A>;
+      }
+      case "loadMessagesUntil": {
+        return (await this.loadMessagesUntil(a.chatId, a.targetId, a.limit ?? DEFAULT_HISTORY_LIMIT)) as HubActionResult<A>;
+      }
+      case "loadMoreChats": {
+        return (await this.loadMoreChats(a.q, a.limit ?? DEFAULT_SEARCH_LIMIT)) as HubActionResult<A>;
+      }
+    }
+  }
+
+  private ensureEmptyThreadSlice(threadId: number): void {
+    const slice = this.messagesByChat.get(threadId);
+    if (!slice) {
+      this.messagesByChat.set(threadId, {
+        chatId: threadId,
+        limit: DEFAULT_HISTORY_LIMIT,
+        ids: [],
+        status: "ready",
+        error: null,
+        hasMore: false,
+        loadingOlder: false,
+        updatedAt: this.clock.now(),
+        rev: 1,
+        inFlight: null,
+        refCount: 0,
+        lastUnobservedAt: this.clock.now(),
+      });
+      this.schedulePrune();
+    } else if (slice.status === "idle") {
+      slice.status = "ready";
+      slice.hasMore = false;
+      slice.updatedAt = this.clock.now();
+      slice.rev++;
+    }
+  }
+
+  // ---- Fetching & Merging (with Epoch + liveSeq Race Safety) -------------
+
+  private async fetchChatsList(force: boolean): Promise<void> {
+    if (!this.connected || this.disposed) return;
+    const now = this.clock.now();
+    const slice = this.chatsList;
+    if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.chats) return;
+    if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      return slice.inFlight.promise;
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const controller = new AbortController();
+
+    if (slice.status === "idle") {
+      slice.status = "loading";
+      slice.error = null;
+      this.notifyChatsSummary();
+    }
+
+    const promise = (async () => {
+      let res: Result<Chat[]>;
+      try {
+        res = await this.transport.listChats(controller.signal);
+      } catch (e) {
+        res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      }
+      if (this.disposed || reqEpoch !== this.epoch) return;
+      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+
+      if (!res.ok) {
+        slice.status = "error";
+        slice.error = res.error;
+        slice.rev++;
+        this.notifyChatsSummary();
+        return;
+      }
+
+      const nextIds: number[] = [];
+      const seen = new Set<number>();
+      for (const c of res.value) {
+        const removedAt = this.removedChats.get(c.id);
+        if (removedAt !== undefined && removedAt > startSeq) continue;
+        this.mergeRestChat(c, startSeq);
+        if (!seen.has(c.id)) {
+          seen.add(c.id);
+          nextIds.push(c.id);
+        }
+      }
+      // Preserve any chats created/updated by WS after this REST fetch started.
+      for (const id of slice.ids) {
+        if (seen.has(id)) continue;
+        const rec = this.chats.get(id);
+        if (rec && rec.liveRev > startSeq) {
+          seen.add(id);
+          nextIds.push(id);
+        }
+      }
+
+      slice.ids = nextIds;
+      slice.status = "ready";
+      slice.error = null;
+      slice.updatedAt = this.clock.now();
+      slice.rev++;
+      this.notifyChatsAndSearches();
+    })();
+
+    slice.inFlight = { epoch: reqEpoch, startSeq, controller, promise };
+    return promise;
+  }
+
+  private async fetchMessages(chatId: number, limit: number, force: boolean): Promise<void> {
+    if (!this.connected || this.disposed) return;
+    const slice = this.ensureMessagesSlice(chatId, limit);
+    const now = this.clock.now();
+    if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.messages) return;
+    if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      return slice.inFlight.promise;
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const controller = new AbortController();
+
+    if (slice.status === "idle") {
+      slice.status = "loading";
+      slice.error = null;
+      this.notifyMessages(chatId);
+    }
+
+    const promise = (async () => {
+      let res: Result<ChatMessage[]>;
+      try {
+        res = await this.transport.listMessages(chatId, { limit: slice.limit }, controller.signal);
+      } catch (e) {
+        res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      }
+      if (this.disposed || reqEpoch !== this.epoch) return;
+      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+
+      if (!res.ok) {
+        slice.status = "error";
+        slice.error = res.error;
+        slice.rev++;
+        this.notifyMessages(chatId);
+        return;
+      }
+
+      const idSet = new Set<number>();
+      for (const m of res.value) {
+        this.mergeRestMessage(m, startSeq);
+        idSet.add(m.id);
+      }
+      // Preserve messages that arrived via WS while REST was in flight (or older pages loaded).
+      for (const id of slice.ids) {
+        const rec = this.messages.get(id);
+        if (rec && (rec.liveRev > startSeq || (res.value.length > 0 && id < res.value[0].id))) {
+          idSet.add(id);
+        }
+      }
+
+      slice.ids = [...idSet].sort((a, b) => a - b);
+      slice.hasMore = res.value.length >= slice.limit;
+      slice.status = "ready";
+      slice.error = null;
+      slice.updatedAt = this.clock.now();
+      slice.rev++;
+      this.notifyMessages(chatId);
+    })();
+
+    slice.inFlight = { epoch: reqEpoch, startSeq, controller, promise };
+    return promise;
+  }
+
+  private async loadOlderMessages(chatId: number, limit: number): Promise<Result<{ loaded: number; hasMore: boolean }>> {
+    const slice = this.messagesByChat.get(chatId);
+    if (!slice || slice.status !== "ready") {
+      return { ok: true, value: { loaded: 0, hasMore: false } };
+    }
+    const before = slice.ids[0];
+    if (before === undefined) {
+      slice.hasMore = false;
+      this.notifyMessages(chatId);
+      return { ok: true, value: { loaded: 0, hasMore: false } };
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    slice.loadingOlder = true;
+    this.notifyMessages(chatId);
+
+    let res: Result<ChatMessage[]>;
+    try {
+      res = await this.transport.listMessages(chatId, { before, limit });
+    } catch (e) {
+      res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+    }
+    if (this.disposed || reqEpoch !== this.epoch) {
+      return { ok: false, status: 0, error: "connection changed" };
+    }
+
+    slice.loadingOlder = false;
+    if (!res.ok) {
+      this.notifyMessages(chatId);
+      return res;
+    }
+
+    const existing = new Set(slice.ids);
+    let added = 0;
+    for (const m of res.value) {
+      this.mergeRestMessage(m, startSeq);
+      if (!existing.has(m.id)) {
+        existing.add(m.id);
+        added++;
+      }
+    }
+    slice.ids = [...existing].sort((a, b) => a - b);
+    slice.hasMore = res.value.length >= limit;
+    slice.rev++;
+    this.notifyMessages(chatId);
+    return { ok: true, value: { loaded: added, hasMore: slice.hasMore } };
+  }
+
+  private async loadMessagesUntil(chatId: number, targetId: number, limit: number): Promise<Result<{ found: boolean }>> {
+    const reqEpoch = this.epoch;
+    for (;;) {
+      if (this.disposed || reqEpoch !== this.epoch) {
+        return { ok: false, status: 0, error: "connection changed" };
+      }
+      const slice = this.messagesByChat.get(chatId);
+      if (!slice || slice.status !== "ready") return { ok: true, value: { found: false } };
+      if (slice.ids.includes(targetId)) return { ok: true, value: { found: true } };
+      const before = slice.ids[0];
+      if (before === undefined || before < targetId) return { ok: true, value: { found: false } };
+      const step = await this.loadOlderMessages(chatId, limit);
+      if (!step.ok) return step;
+      if (step.value.loaded === 0) return { ok: true, value: { found: slice.ids.includes(targetId) } };
+    }
+  }
+
+  private async fetchSearch(q: string, limit: number, force: boolean): Promise<void> {
+    if (!this.connected || this.disposed) return;
+    const key = searchKey(q, limit);
+    const slice = this.ensureSearchSlice(q, limit);
+    const now = this.clock.now();
+    if (!force && slice.status === "ready" && this.freshMs.search > 0 && now - slice.updatedAt < this.freshMs.search) {
+      return;
+    }
+    if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      return slice.inFlight.promise;
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const controller = new AbortController();
+
+    if (slice.status === "idle") {
+      slice.status = "loading";
+      slice.error = null;
+      this.notifySearch(key);
+    }
+
+    const promise = (async () => {
+      let res: Result<{ chats: Chat[]; next: string | null }>;
+      try {
+        const trimmed = q.trim();
+        res = await this.transport.pageChats(trimmed ? { q: trimmed, limit } : { limit }, controller.signal);
+      } catch (e) {
+        res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      }
+      if (this.disposed || reqEpoch !== this.epoch) return;
+      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+
+      if (!res.ok) {
+        slice.ids = [];
+        slice.next = null;
+        slice.status = "error";
+        slice.error = res.error;
+        slice.rev++;
+        this.notifySearch(key);
+        return;
+      }
+
+      const nextIds: number[] = [];
+      const seen = new Set<number>();
+      for (const c of res.value.chats) {
+        const removedAt = this.removedChats.get(c.id);
+        if (removedAt !== undefined && removedAt > startSeq) continue;
+        this.mergeRestChat(c, startSeq);
+        if (!seen.has(c.id)) {
+          seen.add(c.id);
+          nextIds.push(c.id);
+        }
+      }
+
+      slice.ids = nextIds;
+      slice.next = res.value.next;
+      slice.status = "ready";
+      slice.error = null;
+      slice.updatedAt = this.clock.now();
+      slice.rev++;
+      this.notifySearch(key);
+      // Also notify chats.summary in case normalized chat metadata updated
+      this.notifyChatsSummary();
+    })();
+
+    slice.inFlight = { epoch: reqEpoch, startSeq, controller, promise };
+    return promise;
+  }
+
+  private async loadMoreChats(q: string, limit: number): Promise<Result<{ loaded: number; next: string | null }>> {
+    const key = searchKey(q, limit);
+    const slice = this.chatSearches.get(key);
+    if (!slice || slice.status !== "ready" || !slice.next || slice.loadingMore) {
+      return { ok: true, value: { loaded: 0, next: slice?.next ?? null } };
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const cursor = slice.next;
+    slice.loadingMore = true;
+    this.notifySearch(key);
+
+    let res: Result<{ chats: Chat[]; next: string | null }>;
+    try {
+      const trimmed = q.trim();
+      res = await this.transport.pageChats(trimmed ? { q: trimmed, cursor, limit } : { cursor, limit });
+    } catch (e) {
+      res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+    }
+    if (this.disposed || reqEpoch !== this.epoch) {
+      return { ok: false, status: 0, error: "connection changed" };
+    }
+
+    slice.loadingMore = false;
+    if (!res.ok) {
+      // Stop pagination on failure and surface the error (no retry loop).
+      slice.next = null;
+      slice.error = res.error;
+      slice.rev++;
+      this.notifySearch(key);
+      return res;
+    }
+
+    const seen = new Set(slice.ids);
+    let added = 0;
+    for (const c of res.value.chats) {
+      const removedAt = this.removedChats.get(c.id);
+      if (removedAt !== undefined && removedAt > startSeq) continue;
+      this.mergeRestChat(c, startSeq);
+      if (!seen.has(c.id)) {
+        seen.add(c.id);
+        slice.ids.push(c.id);
+        added++;
+      }
+    }
+    slice.next = res.value.next;
+    slice.error = null;
+    slice.rev++;
+    this.notifySearch(key);
+    this.notifyChatsSummary();
+    return { ok: true, value: { loaded: added, next: slice.next } };
+  }
+
+  // ---- Ref Batching ------------------------------------------------------
+
+  private queueRefs(refs: string[], force = false): void {
+    const now = this.clock.now();
+    let queued = false;
+    for (const r of refs) {
+      const rec = this.ensureRef(r);
+      if (!force && rec.status === "ready" && now - rec.updatedAt < this.freshMs.refs) continue;
+      if (this.refInFlight.has(r)) continue;
+      if (rec.status === "idle") rec.status = "loading";
+      this.pendingRefs.add(r);
+      queued = true;
+    }
+    if (queued && this.refBatchTimer === null) {
+      this.refBatchTimer = this.clock.setTimeout(() => {
+        this.refBatchTimer = null;
+        void this.flushRefs();
+      }, 0);
+    }
+  }
+
+  private async flushRefs(): Promise<void> {
+    if (this.disposed || !this.connected || this.pendingRefs.size === 0) return;
+    const batch = [...this.pendingRefs];
+    this.pendingRefs.clear();
+    const reqEpoch = this.epoch;
+
+    for (let i = 0; i < batch.length; i += RESOLVE_CAP) {
+      const part = batch.slice(i, i + RESOLVE_CAP);
+      for (const r of part) this.refInFlight.add(r);
+      const controller = new AbortController();
+      this.refControllers.add(controller);
+
+      let res: Result<ResolvedRef[]>;
+      try {
+        res = await this.transport.resolveRefs(part, controller.signal);
+      } catch (e) {
+        res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      }
+
+      this.refControllers.delete(controller);
+      for (const r of part) this.refInFlight.delete(r);
+
+      if (this.disposed || reqEpoch !== this.epoch) return;
+
+      const now = this.clock.now();
+      if (!res.ok) {
+        for (const r of part) {
+          const rec = this.ensureRef(r);
+          rec.data = null;
+          rec.status = "error";
+          rec.error = res.error;
+          rec.updatedAt = now;
+          rec.rev++;
+        }
+      } else {
+        const byRef = new Map(res.value.map((x) => [x.ref, x]));
+        for (const r of part) {
+          const rec = this.ensureRef(r);
+          rec.data = byRef.get(r) ?? { ref: r, found: false, error: "not resolved" };
+          rec.status = "ready";
+          rec.error = null;
+          rec.updatedAt = now;
+          rec.rev++;
+        }
+      }
+      this.notifyRefs(new Set(part));
+    }
+  }
+
+  // ---- Normalized Entity Helpers -----------------------------------------
+
+  private upsertChat(c: Chat, liveRev: number): void {
+    const existing = this.chats.get(c.id);
+    this.chats.set(c.id, {
+      data: c,
+      rev: ++this.entityRev,
+      liveRev: Math.max(existing?.liveRev ?? 0, liveRev),
+    });
+  }
+
+  private mergeRestChat(c: Chat, startSeq: number): void {
+    const existing = this.chats.get(c.id);
+    if (existing && existing.liveRev > startSeq) return;
+    this.chats.set(c.id, {
+      data: c,
+      rev: ++this.entityRev,
+      liveRev: existing?.liveRev ?? 0,
+    });
+  }
+
+  private addChatToList(chatId: number): void {
+    if (!this.chatsList.ids.includes(chatId)) {
+      this.chatsList.ids = [...this.chatsList.ids, chatId];
+      this.chatsList.rev++;
+    }
+  }
+
+  private upsertMessage(m: ChatMessage, liveRev: number): void {
+    const existing = this.messages.get(m.id);
+    // Preserve thread summary if an edit/event payload omits it.
+    const merged: ChatMessage = existing?.data.thread && !m.thread ? { ...m, thread: existing.data.thread } : m;
+    this.messages.set(m.id, {
+      data: merged,
+      rev: ++this.entityRev,
+      liveRev: Math.max(existing?.liveRev ?? 0, liveRev),
+    });
+  }
+
+  private mergeRestMessage(m: ChatMessage, startSeq: number): void {
+    const existing = this.messages.get(m.id);
+    if (existing && existing.liveRev > startSeq) return;
+    const merged: ChatMessage = existing?.data.thread && !m.thread ? { ...m, thread: existing.data.thread } : m;
+    this.messages.set(m.id, {
+      data: merged,
+      rev: ++this.entityRev,
+      liveRev: existing?.liveRev ?? 0,
+    });
+  }
+
+  private bumpThreadSummary(
+    parentChatId: number,
+    rootMessageId: number,
+    threadChatId: number,
+    newReply: ChatMessage | null,
+    liveRev: number,
+  ): void {
+    const existing = this.messages.get(rootMessageId);
+    if (!existing || existing.data.chat_id !== parentChatId) return;
+    const prev = existing.data.thread;
+    this.upsertMessage(
+      {
+        ...existing.data,
+        thread: {
+          chat_id: threadChatId,
+          reply_count: (prev?.reply_count ?? 0) + (newReply ? 1 : 0),
+          last_at: newReply?.at ?? prev?.last_at ?? null,
+          unread: prev?.unread ?? 0,
+        },
+      },
+      liveRev,
+    );
+  }
+
+  // ---- Slice Lifecycle & Observer-Aware LRU Eviction ---------------------
+
+  private ensureMessagesSlice(chatId: number, limit: number): MessagesSlice {
+    let slice = this.messagesByChat.get(chatId);
+    if (!slice) {
+      slice = {
+        chatId,
+        limit,
+        ids: [],
+        status: "idle",
+        error: null,
+        hasMore: true,
+        loadingOlder: false,
+        updatedAt: 0,
+        rev: 0,
+        inFlight: null,
+        refCount: 0,
+        lastUnobservedAt: null,
+      };
+      this.messagesByChat.set(chatId, slice);
+    } else if (limit > slice.limit) {
+      slice.limit = limit;
+    }
+    return slice;
+  }
+
+  private ensureSearchSlice(q: string, limit: number): SearchSlice {
+    const key = searchKey(q, limit);
+    let slice = this.chatSearches.get(key);
+    if (!slice) {
+      slice = {
+        key,
+        q: q.trim(),
+        limit,
+        ids: [],
+        next: null,
+        status: "idle",
+        loadingMore: false,
+        error: null,
+        updatedAt: 0,
+        rev: 0,
+        inFlight: null,
+        refCount: 0,
+        lastUnobservedAt: null,
+      };
+      this.chatSearches.set(key, slice);
+    }
+    return slice;
+  }
+
+  private ensureRef(ref: string): RefRecord {
+    let rec = this.refs.get(ref);
+    if (!rec) {
+      rec = {
+        data: undefined,
+        updatedAt: 0,
+        rev: 0,
+        status: "idle",
+        error: null,
+        refCount: 0,
+        lastUnobservedAt: null,
+      };
+      this.refs.set(ref, rec);
+    }
+    return rec;
+  }
+
+  private retainSpec(spec: ViewSpec): void {
+    switch (spec.kind) {
+      case "chats.summary":
+        this.chatsList.refCount++;
+        return;
+      case "chats.search": {
+        const s = this.ensureSearchSlice(spec.q, spec.limit);
+        s.refCount++;
+        s.lastUnobservedAt = null;
+        return;
+      }
+      case "chat.messages": {
+        const s = this.ensureMessagesSlice(spec.chatId, spec.limit);
+        s.refCount++;
+        s.lastUnobservedAt = null;
+        return;
+      }
+      case "refs.batch": {
+        for (const r of new Set(spec.refs)) {
+          const rec = this.ensureRef(r);
+          rec.refCount++;
+          rec.lastUnobservedAt = null;
+        }
+        return;
+      }
+    }
+  }
+
+  private releaseSpec(spec: ViewSpec): void {
+    const now = this.clock.now();
+    switch (spec.kind) {
+      case "chats.summary":
+        this.chatsList.refCount = Math.max(0, this.chatsList.refCount - 1);
+        return;
+      case "chats.search": {
+        const s = this.chatSearches.get(searchKey(spec.q, spec.limit));
+        if (s) {
+          s.refCount = Math.max(0, s.refCount - 1);
+          if (s.refCount === 0) {
+            s.lastUnobservedAt = now;
+            this.schedulePrune();
+          }
+        }
+        return;
+      }
+      case "chat.messages": {
+        const s = this.messagesByChat.get(spec.chatId);
+        if (s) {
+          s.refCount = Math.max(0, s.refCount - 1);
+          if (s.refCount === 0) {
+            s.lastUnobservedAt = now;
+            this.schedulePrune();
+          }
+        }
+        return;
+      }
+      case "refs.batch": {
+        for (const r of new Set(spec.refs)) {
+          const rec = this.refs.get(r);
+          if (rec) {
+            rec.refCount = Math.max(0, rec.refCount - 1);
+            if (rec.refCount === 0) {
+              rec.lastUnobservedAt = now;
+              this.schedulePrune();
+            }
+          }
+        }
+        return;
+      }
+    }
+  }
+
+  private loadForSpec(spec: ViewSpec, force: boolean): void {
+    switch (spec.kind) {
+      case "chats.summary":
+        void this.fetchChatsList(force);
+        return;
+      case "chats.search":
+        void this.fetchSearch(spec.q, spec.limit, force);
+        return;
+      case "chat.messages":
+        void this.fetchMessages(spec.chatId, spec.limit, force);
+        return;
+      case "refs.batch":
+        if (spec.refs.length > 0) this.queueRefs([...new Set(spec.refs)], force);
+        return;
+    }
+  }
+
+  private schedulePrune(): void {
+    if (this.disposed || this.pruneTimer !== null) return;
+    this.pruneTimer = this.clock.setTimeout(() => {
+      this.pruneTimer = null;
+      this.prune();
+    }, this.lingerMs);
+  }
+
+  /**
+   * Observer-aware LRU eviction: evicts unobserved slices past `lingerMs` or
+   * exceeding per-slice unobserved caps. Never evicts observed slices.
+   */
+  prune(): void {
+    const now = this.clock.now();
+    let hasUnobservedRemaining = false;
+
+    // 1. Message slices
+    const unobservedChats: MessagesSlice[] = [];
+    for (const s of this.messagesByChat.values()) {
+      if (s.refCount > 0) continue;
+      if (s.lastUnobservedAt !== null && now - s.lastUnobservedAt >= this.lingerMs) {
+        s.inFlight?.controller.abort();
+        this.messagesByChat.delete(s.chatId);
+      } else {
+        unobservedChats.push(s);
+      }
+    }
+    if (unobservedChats.length > this.maxUnobservedChats) {
+      unobservedChats.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
+      const excess = unobservedChats.length - this.maxUnobservedChats;
+      for (let i = 0; i < excess; i++) {
+        unobservedChats[i].inFlight?.controller.abort();
+        this.messagesByChat.delete(unobservedChats[i].chatId);
+      }
+      if (unobservedChats.length > excess) hasUnobservedRemaining = true;
+    } else if (unobservedChats.length > 0) {
+      hasUnobservedRemaining = true;
+    }
+
+    // Reclaim unreferenced messages from the normalized table
+    const liveMsgIds = new Set<number>();
+    for (const s of this.messagesByChat.values()) {
+      for (const id of s.ids) liveMsgIds.add(id);
+    }
+    for (const id of this.messages.keys()) {
+      if (!liveMsgIds.has(id)) this.messages.delete(id);
+    }
+
+    // 2. Search slices
+    const unobservedSearches: SearchSlice[] = [];
+    for (const s of this.chatSearches.values()) {
+      if (s.refCount > 0) continue;
+      if (s.lastUnobservedAt !== null && now - s.lastUnobservedAt >= this.lingerMs) {
+        s.inFlight?.controller.abort();
+        this.chatSearches.delete(s.key);
+      } else {
+        unobservedSearches.push(s);
+      }
+    }
+    if (unobservedSearches.length > this.maxUnobservedSearches) {
+      unobservedSearches.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
+      const excess = unobservedSearches.length - this.maxUnobservedSearches;
+      for (let i = 0; i < excess; i++) {
+        unobservedSearches[i].inFlight?.controller.abort();
+        this.chatSearches.delete(unobservedSearches[i].key);
+      }
+      if (unobservedSearches.length > excess) hasUnobservedRemaining = true;
+    } else if (unobservedSearches.length > 0) {
+      hasUnobservedRemaining = true;
+    }
+
+    // 3. Refs
+    const unobservedRefs: [string, RefRecord][] = [];
+    for (const entry of this.refs.entries()) {
+      const [key, rec] = entry;
+      if (rec.refCount > 0) continue;
+      if (rec.lastUnobservedAt !== null && now - rec.lastUnobservedAt >= this.lingerMs) {
+        this.refs.delete(key);
+      } else {
+        unobservedRefs.push(entry);
+      }
+    }
+    if (unobservedRefs.length > this.maxUnobservedRefs) {
+      unobservedRefs.sort((a, b) => (a[1].lastUnobservedAt ?? 0) - (b[1].lastUnobservedAt ?? 0));
+      const excess = unobservedRefs.length - this.maxUnobservedRefs;
+      for (let i = 0; i < excess; i++) this.refs.delete(unobservedRefs[i][0]);
+      if (unobservedRefs.length > excess) hasUnobservedRemaining = true;
+    } else if (unobservedRefs.length > 0) {
+      hasUnobservedRemaining = true;
+    }
+
+    if (hasUnobservedRemaining) this.schedulePrune();
+  }
+
+  // ---- Projections & Notifications ---------------------------------------
+
+  private project(spec: ViewSpec): ViewSnapshot {
+    switch (spec.kind) {
+      case "chats.summary": {
+        const chats: Chat[] = [];
+        for (const id of this.chatsList.ids) {
+          const rec = this.chats.get(id);
+          if (rec) chats.push(rec.data);
+        }
+        const snap: ChatsSummarySnapshot = {
+          kind: "chats.summary",
+          status: this.chatsList.status,
+          chats,
+          error: this.chatsList.error,
+        };
+        return snap;
+      }
+      case "chats.search": {
+        const slice = this.chatSearches.get(searchKey(spec.q, spec.limit));
+        const chats: Chat[] = [];
+        if (slice) {
+          for (const id of slice.ids) {
+            const rec = this.chats.get(id);
+            if (rec) chats.push(rec.data);
+          }
+        }
+        const snap: ChatsSearchSnapshot = {
+          kind: "chats.search",
+          q: spec.q.trim(),
+          status: slice?.status ?? "idle",
+          chats,
+          next: slice?.next ?? null,
+          loadingMore: slice?.loadingMore ?? false,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "chat.messages": {
+        const slice = this.messagesByChat.get(spec.chatId);
+        const messages: ChatMessage[] = [];
+        if (slice) {
+          for (const id of slice.ids) {
+            const rec = this.messages.get(id);
+            if (rec) messages.push(rec.data);
+          }
+        }
+        const snap: ChatMessagesSnapshot = {
+          kind: "chat.messages",
+          chatId: spec.chatId,
+          status: slice?.status ?? "idle",
+          messages,
+          hasMore: slice?.hasMore ?? true,
+          loadingOlder: slice?.loadingOlder ?? false,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "refs.batch": {
+        const refs: Record<string, ResolvedRef | null | undefined> = {};
+        let anyLoading = false;
+        let anyError: string | null = null;
+        for (const r of spec.refs) {
+          const rec = this.refs.get(r);
+          if (!rec || rec.status === "idle" || rec.status === "loading") {
+            refs[r] = undefined;
+            anyLoading = true;
+          } else if (rec.status === "error") {
+            refs[r] = null;
+            anyError ??= rec.error;
+          } else {
+            refs[r] = rec.data;
+          }
+        }
+        const status: ViewStatus =
+          spec.refs.length === 0 ? "ready" : anyLoading ? "loading" : anyError ? "error" : "ready";
+        const snap: RefsBatchSnapshot = {
+          kind: "refs.batch",
+          status,
+          refs,
+          error: anyError,
+        };
+        return snap;
+      }
+    }
+  }
+
+  private emitSub(sub: SubscriptionRecord): void {
+    const next = this.project(sub.spec);
+    sub.rev++;
+    sub.snapshot = next;
+    sub.listener(next, sub.rev);
+  }
+
+  private notifyAll(): void {
+    for (const sub of this.subs.values()) this.emitSub(sub);
+  }
+
+  private notifyChatsSummary(): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "chats.summary") this.emitSub(sub);
+    }
+  }
+
+  private notifyChatsAndSearches(): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "chats.summary" || sub.spec.kind === "chats.search") {
+        this.emitSub(sub);
+      }
+    }
+  }
+
+  private notifySearch(key: string): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "chats.search" && searchKey(sub.spec.q, sub.spec.limit) === key) {
+        this.emitSub(sub);
+      }
+    }
+  }
+
+  private notifyMessages(chatId: number): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "chat.messages" && sub.spec.chatId === chatId) {
+        this.emitSub(sub);
+      }
+    }
+  }
+
+  private notifyRefs(changed: Set<string>): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "refs.batch" && sub.spec.refs.some((r) => changed.has(r))) {
+        this.emitSub(sub);
+      }
+    }
+  }
+
+  // ---- Cleanup Helpers ---------------------------------------------------
+
+  private abortAllInFlight(): void {
+    if (this.chatsList.inFlight) {
+      this.chatsList.inFlight.controller.abort();
+      this.chatsList.inFlight = null;
+    }
+    for (const s of this.messagesByChat.values()) {
+      if (s.inFlight) {
+        s.inFlight.controller.abort();
+        s.inFlight = null;
+      }
+    }
+    for (const s of this.chatSearches.values()) {
+      if (s.inFlight) {
+        s.inFlight.controller.abort();
+        s.inFlight = null;
+      }
+    }
+    for (const c of this.refControllers) c.abort();
+    this.refControllers.clear();
+    this.refInFlight.clear();
+    this.pendingRefs.clear();
+  }
+
+  private clearTimers(): void {
+    for (const t of this.touchTimers.values()) this.clock.clearTimeout(t.handle);
+    this.touchTimers.clear();
+    if (this.refBatchTimer !== null) {
+      this.clock.clearTimeout(this.refBatchTimer);
+      this.refBatchTimer = null;
+    }
+    if (this.pruneTimer !== null) {
+      this.clock.clearTimeout(this.pruneTimer);
+      this.pruneTimer = null;
+    }
+  }
+}
+
+function insertSortedUnique(sorted: number[], id: number): number[] {
+  if (sorted.length === 0 || id > sorted[sorted.length - 1]) {
+    return [...sorted, id];
+  }
+  const out = sorted.slice();
+  let lo = 0;
+  let hi = out.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (out[mid] < id) lo = mid + 1;
+    else hi = mid;
+  }
+  if (out[lo] === id) return sorted;
+  out.splice(lo, 0, id);
+  return out;
+}
+
+function touchKey(scope: TouchScope): string {
+  if (typeof scope === "string") return scope;
+  if (scope.kind === "chat.messages") return `chat.messages:${scope.chatId}`;
+  return `chats.search:${scope.limit ?? DEFAULT_SEARCH_LIMIT}:${scope.q.trim()}`;
+}

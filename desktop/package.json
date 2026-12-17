@@ -18,6 +18,8 @@
     "dist:mac": "electron-vite build && node scripts/dist_mac.mjs"
   },
   "dependencies": {
+    "@axe-os/api-types": "*",
+    "@axe-os/data-hub": "*",
     "@axe-os/ui": "*",
     "@axe/sealed-form": "*",
     "@base-ui/react": "^1.9.0",
