@@ -10,6 +10,31 @@ import { serverVersion } from "./fixtures";
 const now = Date.now();
 const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
 const build = (version: string) => ({ version, commit: null, artifact: "x" });
+/** A speech model as a node reports it (`axe_node::stt::Stt::report`). */
+const model = (id: string, label: string, size: number, status: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  label,
+  blurb: `${label}: synthetic blurb`,
+  engine: id.startsWith("whisper") ? "whisper-cpp" : id === "apple-speech" ? "apple-speech" : "sherpa-onnx",
+  accelerator: "cpu",
+  os_specific: id === "apple-speech",
+  size_bytes: size,
+  languages: ["zh", "en"],
+  status,
+  ...extra,
+});
+const sttOf = (configured: string | null, models: ReturnType<typeof model>[], reported = true) => ({
+  configured,
+  active: configured ?? "sensevoice-small",
+  default: "sensevoice-small",
+  reported,
+  models,
+});
+const crossPlatform = (whisper = "not_installed") => [
+  model("sensevoice-small", "SenseVoice-Small", 180_000_000, "installed"),
+  model("whisper-small", "Whisper Small", 200_000_000, whisper),
+  model("whisper-large-v3-turbo", "Whisper Large-v3-Turbo", 585_000_000, "not_installed"),
+];
 export const fleet = [
   {
     name: "cloud",
@@ -32,6 +57,7 @@ export const fleet = [
     pubkey: "3a9fQwErTyUiOpAsDf12d4",
     reconnect_epoch: 42,
     stop_services: false,
+    stt: sttOf(null, crossPlatform()),
   },
   {
     name: "macbook-pro",
@@ -54,6 +80,7 @@ export const fleet = [
     pubkey: "9b1cZxCvBnMmLkJh88e0",
     reconnect_epoch: 19,
     stop_services: false,
+    stt: sttOf("whisper-small", [...crossPlatform("installed").map((m) => (m.id === "whisper-large-v3-turbo" ? { ...m, accelerator: "metal", status: "downloading", downloaded_bytes: 234_000_000, total_bytes: 585_000_000 } : m.id === "whisper-small" ? { ...m, accelerator: "metal" } : m)), model("apple-speech", "Apple Speech", 0, "installed", { accelerator: "neural-engine" })]),
   },
   {
     name: "hlab-vm",
@@ -76,6 +103,7 @@ export const fleet = [
     pubkey: null,
     reconnect_epoch: 0,
     stop_services: false,
+    stt: sttOf(null, crossPlatform()),
   },
   {
     name: "old-box",
@@ -98,6 +126,7 @@ export const fleet = [
     pubkey: "1f77AaBbCcDdEeFf0c3a",
     reconnect_epoch: 7,
     stop_services: false,
+    stt: sttOf(null, [], false),
   },
 ];
 
@@ -231,7 +260,29 @@ export async function mockFleet(page: Page) {
     const path = url.pathname;
     if (req.method() === "OPTIONS") return reply(route, {});
     if (req.method() === "GET" && path === "/api/nodes") return reply(route, nodes);
-    const [, , , name, action] = path.split("/");
+    const [, , , name, action, sub] = path.split("/");
+    const n0 = nodes.find((x) => x.name === name);
+    if (action === "stt" && n0) {
+      // The scoped speech-model write (`/api/nodes/<name>/stt*`).
+      const body = req.postData() ? req.postDataJSON() : {};
+      writes.push({ method: req.method(), path, body });
+      const s = n0.stt;
+      const set = (id: string, status: string) => {
+        const m = s.models.find((x) => x.id === id);
+        if (m) Object.assign(m, { status }, status === "downloading" ? { downloaded_bytes: 0, total_bytes: m.size_bytes } : {});
+      };
+      if (req.method() === "PATCH") {
+        s.configured = body.model;
+        s.active = body.model ?? s.default;
+        if (body.model && s.models.find((x) => x.id === body.model)?.status !== "installed") set(body.model, "downloading");
+      } else if (sub === "install") set(body.model, "downloading");
+      else if (sub === "cancel") set(body.model, "not_installed");
+      else if (req.method() === "DELETE") {
+        if (sub === s.active) return reply(route, { error: `${sub} is the active model` }, 409);
+        set(decodeURIComponent(sub), "not_installed");
+      }
+      return reply(route, { ...n0 });
+    }
     if (req.method() === "GET" && action === "logs") {
       if (name === "old-box") return reply(route, { error: "node old-box is not connected" }, 503);
       return reply(route, {

@@ -350,8 +350,10 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Speech-to-text models: each node's (set on the server, downloaded on
-    /// the node when picked) or this machine's (--local, for `axe transcribe`)
+    /// Speech-to-text models: each node's, or this machine's (--local)
+    ///
+    /// A node's model is set on the server and downloaded on the node when
+    /// picked; --local works on this machine's cache, for `axe transcribe`.
     Stt {
         #[command(subcommand)]
         command: SttCmd,
