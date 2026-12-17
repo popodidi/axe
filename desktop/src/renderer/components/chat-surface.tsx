@@ -13,7 +13,9 @@
  * default); the width is kept across restarts (`THREAD_WIDTH_KEY`).
  *
  * The message lane spans the card. Scrolled up, a ↓ button returns to the
- * end and counts messages that arrived meanwhile. One's own new message
+ * end and counts messages that arrived meanwhile. At the end, the lane stays
+ * pinned there while content grows late (an image or preview loading after
+ * its message renders); only scrolling up unpins it. One's own new message
  * rises into place while the list glides to it (instant under reduced
  * motion). Above the composer, a status line shows what the bot is doing.
  *
@@ -39,6 +41,25 @@ import { Composer } from "./composer";
 import { MessageView, type Decision } from "./message-view";
 import styles from "./chat-surface.module.css";
 
+/** Whether the window has focus and shows: only then does reading mark
+ * read (a hidden or background window leaves the notification unread). */
+export function useWindowAttended(): boolean {
+  const now = () => document.hasFocus() && document.visibilityState === "visible";
+  const [on, setOn] = useState(now);
+  useEffect(() => {
+    const update = () => setOn(now());
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, []);
+  return on;
+}
+
 export function chatTitle(chat: Chat, me: string) {
   const bots = botsOf(chat);
   if (isReadOnly(chat, me) && bots.length >= 2) return `${bots[0]} ↔ ${bots[1]}`;
@@ -55,10 +76,17 @@ export type Jump = { id: number; n: number };
 
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+/** Scrolls to the end; true when a glide (smooth) is under way to get there. */
 function toEnd(el: HTMLElement, smooth: boolean) {
   const top = el.scrollHeight;
-  if (smooth && !reduced() && typeof el.scrollTo === "function") el.scrollTo({ top, behavior: "smooth" });
-  else el.scrollTop = top;
+  // Already there: no glide, so no scroll event would ever end one.
+  if (top - el.scrollTop - el.clientHeight < 1) return false;
+  if (smooth && !reduced() && typeof el.scrollTo === "function") {
+    el.scrollTo({ top, behavior: "smooth" });
+    return true;
+  }
+  el.scrollTop = top;
+  return false;
 }
 
 function MessageList({
@@ -93,7 +121,13 @@ function MessageList({
   const qc = useQueryClient();
   const q = useMessages(chat.id);
   const box = useRef<HTMLDivElement>(null);
+  const column = useRef<HTMLDivElement>(null);
+  /** Pinned to the end: new messages and late-growing content keep it there. */
   const atEnd = useRef(true);
+  /** A glide to the end is under way (its scroll events must not unpin). */
+  const gliding = useRef(false);
+  /** The last scroll offset seen: a smaller one is the user scrolling up. */
+  const lastTop = useRef(0);
   const [away, setAway] = useState(false);
   const [unseen, setUnseen] = useState(0);
   /** Ids already on screen: only messages after the first load are new. */
@@ -120,14 +154,27 @@ function MessageList({
       atEnd.current = true;
       setAway(false);
       setUnseen(0);
-      toEnd(el, true);
+      gliding.current = toEnd(el, true);
     } else if (atEnd.current) toEnd(el, false);
     else if (fresh.length) setUnseen((n) => n + fresh.length);
   }, [list, me]);
+  // Late growth (an image loading, a ref card resolving, the lane resizing):
+  // pinned, follow it to the end, continuing a glide under way.
   useEffect(() => {
-    if (!last || readOnly || last.sender === me) return;
+    const el = box.current;
+    if (!el || typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(() => {
+      if (atEnd.current) gliding.current = toEnd(el, gliding.current);
+    });
+    ro.observe(el);
+    if (column.current) ro.observe(column.current);
+    return () => ro.disconnect();
+  }, []);
+  const attended = useWindowAttended();
+  useEffect(() => {
+    if (!attended || !last || readOnly || last.sender === me) return;
     void api.markRead(chat.id, last.id);
-  }, [api, chat.id, last, me, readOnly]);
+  }, [api, attended, chat.id, last, me, readOnly]);
   // A jump: older pages may arrive first, and must not pull the list to its end.
   useEffect(() => {
     if (!jump) return;
@@ -202,12 +249,18 @@ function MessageList({
         aria-label={inThread ? "Thread messages" : "Messages"}
         onScroll={(e) => {
           const el = e.currentTarget;
-          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX;
+          const end = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX;
+          const up = el.scrollTop < lastTop.current;
+          lastTop.current = el.scrollTop;
+          if (end || up) gliding.current = false;
+          // Short of the end, only scrolling up unpins: a glide, or content
+          // growing under a pinned lane, leaves it pinned until it catches up.
+          if (end || up || !gliding.current) atEnd.current = end;
           setAway(!atEnd.current);
           if (atEnd.current) setUnseen(0);
         }}
       >
-        <div className={styles.column}>
+        <div ref={column} className={styles.column}>
           {root && (
             <MessageView
               chat={root.chat}
@@ -237,7 +290,7 @@ function MessageList({
             atEnd.current = true;
             setAway(false);
             setUnseen(0);
-            toEnd(el, true);
+            gliding.current = toEnd(el, true);
           }}
         >
           {unseen > 0 && <span className={styles.unseen}>{unseen} new</span>}

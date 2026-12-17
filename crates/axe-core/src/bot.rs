@@ -901,6 +901,15 @@ pub fn rename(
         "UPDATE services SET owner=?2 WHERE owner=?1",
         params![format!("bot:{}", b.name), format!("bot:{new}")],
     )?;
+    // Subscriptions are keyed by principal; an owner's `bot` rule names the bot.
+    tx.execute(
+        "UPDATE subscriptions SET principal=?2 WHERE principal=?1",
+        params![format!("bot:{}", b.name), format!("bot:{new}")],
+    )?;
+    tx.execute(
+        "UPDATE subscriptions SET target_id=?2 WHERE target_kind='bot' AND target_id=?1",
+        params![b.name, new],
+    )?;
     crate::messaging::rename(&tx, &b.name, new)?;
     let rules = crate::rule::rename_bot(&tx, actor, &b.name, new)?;
     let routines = crate::routine::rename_bot(&tx, actor, &b.name, new)?;
@@ -4623,6 +4632,55 @@ ALTER TABLE bot_feed_new RENAME TO bot_feed;
 CREATE INDEX IF NOT EXISTS bot_feed_wake ON bot_feed(wake_id);
 CREATE INDEX IF NOT EXISTS bot_feed_ride ON bot_feed(bot_id, mode, run_id);
 CREATE INDEX IF NOT EXISTS bot_feed_run ON bot_feed(run_id);",
+    )?;
+    Ok(())
+}
+
+/// The unified subscriptions table (v54, store doc
+/// harvis/docs/decisions/axe-desktop-notifications-design.md §4): one row
+/// per principal (`owner` or `bot:<name>`, kept in step with renames) and
+/// target. A bot's rows carry its `bot_id` and feed its wakes; the owner's
+/// (no `bot_id`) write notifications, and may also name a `chat` (an id or
+/// `*`) or a `bot` (a name: who sent a chat message).
+pub const SUBSCRIPTIONS: &str = "
+CREATE TABLE IF NOT EXISTS subscriptions (
+ id INTEGER PRIMARY KEY, principal TEXT NOT NULL, bot_id INTEGER REFERENCES bots(id),
+ target_kind TEXT NOT NULL
+   CHECK (target_kind IN ('label','task','service','routine','all','chat','bot')),
+ target_id TEXT NOT NULL,
+ wake_events TEXT NOT NULL, ride_events TEXT NOT NULL, batch_seconds INTEGER NOT NULL,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL, context_key TEXT,
+ CHECK ((principal = 'owner') = (bot_id IS NULL)),
+ UNIQUE (principal, target_kind, target_id),
+ UNIQUE (bot_id, target_kind, target_id)
+);
+CREATE INDEX IF NOT EXISTS subscriptions_target ON subscriptions(target_kind, target_id);
+";
+
+/// v54: `bot_subscriptions` becomes `subscriptions` keyed by principal
+/// ([`SUBSCRIPTIONS`]). Every bot row moves with its id, bot, target,
+/// events, batch and context, so a bot hears exactly what it heard before.
+/// The old table is still declared by [`SCHEMA`] for the earlier steps of
+/// the chain, so this runs last and drops it each time (empty after the
+/// first). One way: a v53 binary finds an empty `bot_subscriptions`, so
+/// going back means restoring the backup taken before the upgrade.
+pub(crate) fn migrate_principals(tx: &rusqlite::Transaction) -> Result<()> {
+    tx.execute_batch(SUBSCRIPTIONS)?;
+    let old: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_subscriptions')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !old {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "INSERT OR IGNORE INTO subscriptions (id, principal, bot_id, target_kind, target_id,
+   wake_events, ride_events, batch_seconds, created_at, updated_at, context_key)
+ SELECT s.id, 'bot:'||b.name, s.bot_id, s.target_kind, s.target_id, s.wake_events,
+   s.ride_events, s.batch_seconds, s.created_at, s.updated_at, s.context_key
+ FROM bot_subscriptions s JOIN bots b ON b.id=s.bot_id ORDER BY s.id;
+DROP TABLE bot_subscriptions;",
     )?;
     Ok(())
 }

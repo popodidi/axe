@@ -12,8 +12,10 @@
  * sent message shows from the send reply, not only from the chat socket. An
  * attached image shows a small local preview in its chip (an object URL,
  * released on remove, send and leave); other files show their name.
+ * Picking its chat (hud-store.ts `composerFocus`) focuses the field as soon
+ * as it renders for that chat.
  */
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { Attachment } from "../../shared/api-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { newKey, unwrap, useAxe } from "../api";
@@ -68,6 +70,7 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
   const recorder = useRecorder();
   const hud = useHudStore();
   const cancelled = useHud((s) => s.cancelRecording);
+  const focusWanted = useHud((s) => s.composerFocus === chatId);
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
   const [sending, setSending] = useState(false);
@@ -94,6 +97,13 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
   }, [voice]);
+  // Before paint, so the first key typed after the pick lands here.
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!focusWanted || voice || !el) return;
+    hud.getState().focusComposer(null);
+    el.focus();
+  }, [focusWanted, voice, hud]);
   const touched = useRef(false);
   const key = useRef<{ key: string; text: string } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);

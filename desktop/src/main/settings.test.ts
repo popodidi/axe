@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { ProfileStore } from "./profile/profile-store";
 import { memoryBox } from "./profile/secrets";
+import { DEFAULT_NOTIFICATIONS as N } from "../shared/profiles";
 import { AppSettingsStore } from "./settings";
 
 const dir = mkdtempSync(join(tmpdir(), "axe-settings-"));
@@ -18,10 +19,10 @@ describe("AppSettingsStore", () => {
   it("defaults, saves and reloads", () => {
     const file = join(dir, "a", "settings.json");
     const s = new AppSettingsStore(file);
-    expect(s.app).toEqual({ theme: "system", updateChannel: "beta" });
+    expect(s.app).toEqual({ theme: "system", updateChannel: "beta", notifications: N });
     expect(existsSync(file)).toBe(false);
-    expect(s.set({ updateChannel: "edge" })).toEqual({ theme: "system", updateChannel: "edge" });
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "system", updateChannel: "edge" });
+    expect(s.set({ updateChannel: "edge" })).toEqual({ theme: "system", updateChannel: "edge", notifications: N });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "system", updateChannel: "edge", notifications: N });
     expect(new AppSettingsStore(file).channel()).toEqual({ channel: "edge", from: "settings" });
   });
 
@@ -33,8 +34,8 @@ describe("AppSettingsStore", () => {
     const store = new ProfileStore({ file: profiles, root: join(dir, "b", "profiles"), box: memoryBox() });
     const file = join(dir, "b", "settings.json");
     const s = new AppSettingsStore(file, { legacy: () => store.legacyApp });
-    expect(s.app).toEqual({ theme: "light", updateChannel: "edge" });
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "light", updateChannel: "edge" });
+    expect(s.app).toEqual({ theme: "light", updateChannel: "edge", notifications: N });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "light", updateChannel: "edge", notifications: N });
     s.set({ updateChannel: "beta" });
     // settings.json wins from now on.
     expect(new AppSettingsStore(file, { legacy: () => store.legacyApp }).app.updateChannel).toBe("beta");
@@ -58,9 +59,18 @@ describe("AppSettingsStore", () => {
     const file = join(sub, "settings.json");
     new AppSettingsStore(file).set({ theme: "dark" });
     writeFileSync(file, "{nope");
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", updateChannel: "beta" });
+    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", updateChannel: "beta", notifications: N });
     expect(readdirSync(sub).some((f) => f.startsWith("settings.json.unreadable-"))).toBe(true);
     writeFileSync(file, JSON.stringify({ theme: "neon", updateChannel: "stable" }));
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", updateChannel: "beta" });
+    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", updateChannel: "beta", notifications: N });
+  });
+
+  it("notification prefs merge on a change; bad ones fall back one by one", () => {
+    const file = join(dir, "e", "settings.json");
+    const s = new AppSettingsStore(file);
+    expect(s.set({ notifications: { sound: "subtle", mutedUntil: 1_800_000_000_000 } }).notifications).toEqual({ ...N, sound: "subtle", mutedUntil: 1_800_000_000_000 });
+    expect(s.set({ theme: "dark" }).notifications.sound).toBe("subtle");
+    writeFileSync(file, JSON.stringify({ notifications: { sound: "loud", preview: false, mutedUntil: -1, badge: "yes" } }));
+    expect(new AppSettingsStore(file).app.notifications).toEqual({ ...N, preview: false });
   });
 });

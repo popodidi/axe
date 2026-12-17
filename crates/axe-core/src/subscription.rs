@@ -77,8 +77,12 @@ pub const RIDE_PREFIX: &str = "ride:";
 /// for `all`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Subscription {
-    /// `label`, `all`, `task`, `service` or `routine` (empty from a server
-    /// before v34).
+    /// Whose it is: `owner` or `bot:<name>` (empty from a server before
+    /// v54).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub principal: String,
+    /// `label`, `all`, `task`, `service` or `routine`, and for the owner
+    /// `chat` or `bot` (empty from a server before v34).
     #[serde(default)]
     pub target_kind: String,
     #[serde(default)]
@@ -93,6 +97,14 @@ pub struct Subscription {
     /// A routine subscription: its id, or `*` for every routine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine: Option<String>,
+    /// An owner chat subscription: a chat id, or `*` for every chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// An owner bot subscription: the bot whose chat messages it rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// The events that wake the bot, or for the owner the events that
+    /// notify (empty: muted).
     pub wake: Vec<String>,
     /// Events on tasks the bot owns that wake it on the follow batch.
     #[serde(default)]
@@ -126,6 +138,12 @@ pub struct Change {
     pub service: Option<String>,
     #[serde(default)]
     pub routine: Option<String>,
+    /// The owner's only: a chat id or `*` (chat events, [`crate::notification::CHAT_EVENTS`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// The owner's only: a bot, whose chat messages it rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
     pub wake: Option<Vec<String>>,
     #[serde(default)]
     pub owned: Option<Vec<String>>,
@@ -199,13 +217,13 @@ fn parse_list(s: String) -> Vec<String> {
 }
 
 const COLUMNS: &str = "target_kind, target_id, wake_events, ride_events, batch_seconds, \
-     created_at, updated_at, context_key";
+     created_at, updated_at, context_key, principal";
 
 fn stored(conn: &Connection, bot: i64, kind: &str, id: &str) -> Result<Option<Subscription>> {
     Ok(conn
         .query_row(
             &format!(
-                "SELECT {COLUMNS} FROM bot_subscriptions
+                "SELECT {COLUMNS} FROM subscriptions
                  WHERE bot_id=?1 AND target_kind=?2 AND target_id=?3"
             ),
             params![bot, kind, id],
@@ -226,6 +244,9 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Subscription> {
         task: one("task").and_then(|t| t.parse().ok()),
         service: one("service"),
         routine: one("routine"),
+        chat: one("chat"),
+        bot: one("bot"),
+        principal: r.get(8)?,
         target_kind: kind,
         target_id: id,
         wake,
@@ -245,7 +266,7 @@ pub fn list(conn: &Connection, name: &str) -> Result<Vec<Subscription>> {
     let b = bot::get(conn, name)?;
     let rows: Vec<Subscription> = conn
         .prepare(&format!(
-            "SELECT {COLUMNS} FROM bot_subscriptions WHERE bot_id=?1
+            "SELECT {COLUMNS} FROM subscriptions WHERE bot_id=?1
              ORDER BY instr('all label task service routine', target_kind), target_id"
         ))?
         .query_map([b.id], row)?
@@ -322,12 +343,15 @@ pub fn subscribe(
             return Ok(s);
         };
         tx.execute(
-            "UPDATE bot_subscriptions SET context_key=?4
+            "UPDATE subscriptions SET context_key=?4
              WHERE bot_id=?1 AND target_kind=?2 AND target_id=?3",
             params![b.id, s.target_kind, s.target_id, k],
         )?;
         stored(tx, b.id, &s.target_kind, &s.target_id)?.context("subscription not stored")
     };
+    if c.chat.is_some() || c.bot.is_some() {
+        bail!("chat and bot targets are the owner's (notifications); a bot hears its chats as a member");
+    }
     if [c.task.is_some(), c.service.is_some(), c.routine.is_some()]
         .iter()
         .filter(|x| **x)
@@ -378,9 +402,9 @@ pub fn subscribe(
     }
     let at = ts(now);
     tx.execute(
-        "INSERT INTO bot_subscriptions (bot_id, target_kind, target_id, wake_events, ride_events,
+        "INSERT INTO subscriptions (principal, bot_id, target_kind, target_id, wake_events, ride_events,
            batch_seconds, created_at, updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?7)
+         VALUES ((SELECT 'bot:'||name FROM bots WHERE id=?1),?1,?2,?3,?4,?5,?6,?7,?7)
          ON CONFLICT (bot_id, target_kind, target_id) DO UPDATE SET wake_events=?4,
            ride_events=?5, batch_seconds=?6, updated_at=?7",
         params![
@@ -484,9 +508,9 @@ fn put_source(
 ) -> Result<Subscription> {
     let at = ts(now);
     tx.execute(
-        "INSERT INTO bot_subscriptions (bot_id, target_kind, target_id, wake_events, ride_events,
+        "INSERT INTO subscriptions (principal, bot_id, target_kind, target_id, wake_events, ride_events,
            batch_seconds, created_at, updated_at)
-         VALUES (?1,?2,?3,?4,'[]',?5,?6,?6)
+         VALUES ((SELECT 'bot:'||name FROM bots WHERE id=?1),?1,?2,?3,?4,'[]',?5,?6,?6)
          ON CONFLICT (bot_id, target_kind, target_id) DO UPDATE SET wake_events=?4,
            batch_seconds=?5, updated_at=?6",
         params![bot_id, kind, id, json!(wake).to_string(), batch, at],
@@ -572,11 +596,14 @@ pub(crate) fn drop_source(
     why: &str,
 ) -> Result<()> {
     let bots: Vec<i64> = tx
-        .prepare("SELECT bot_id FROM bot_subscriptions WHERE target_kind=?1 AND target_id=?2")?
+        .prepare(
+            "SELECT bot_id FROM subscriptions
+             WHERE target_kind=?1 AND target_id=?2 AND bot_id IS NOT NULL",
+        )?
         .query_map([kind, id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     tx.execute(
-        "DELETE FROM bot_subscriptions WHERE target_kind=?1 AND target_id=?2",
+        "DELETE FROM subscriptions WHERE target_kind=?1 AND target_id=?2",
         [kind, id],
     )?;
     for b in bots {
@@ -635,9 +662,9 @@ fn watch(
     }
     let at = ts(now);
     tx.execute(
-        "INSERT INTO bot_subscriptions (bot_id, target_kind, target_id, wake_events, ride_events,
+        "INSERT INTO subscriptions (principal, bot_id, target_kind, target_id, wake_events, ride_events,
            batch_seconds, created_at, updated_at)
-         VALUES (?1,'task',?2,?3,'[]',?4,?5,?5)
+         VALUES ((SELECT 'bot:'||name FROM bots WHERE id=?1),?1,'task',?2,?3,'[]',?4,?5,?5)
          ON CONFLICT (bot_id, target_kind, target_id) DO UPDATE SET wake_events=?3,
            batch_seconds=?4, updated_at=?5",
         params![b.id, id, json!(wake).to_string(), batch, at],
@@ -675,7 +702,7 @@ pub fn unwatch(
 
 fn drop_watch(conn: &Connection, bot_id: i64, actor: &Actor, task: i64, why: &str) -> Result<()> {
     conn.execute(
-        "DELETE FROM bot_subscriptions WHERE bot_id=?1 AND target_kind='task' AND target_id=?2",
+        "DELETE FROM subscriptions WHERE bot_id=?1 AND target_kind='task' AND target_id=?2",
         params![bot_id, task.to_string()],
     )?;
     bot::event(
@@ -710,6 +737,12 @@ pub enum Target<'a> {
     Service(&'a str),
     /// A routine id or `*`.
     Routine(&'a str),
+    /// A watch on one task.
+    Task(i64),
+    /// The owner's: a chat id or `*`.
+    Chat(&'a str),
+    /// The owner's: a bot's chat messages.
+    Bot(&'a str),
 }
 
 /// Removes one label, all, service or routine subscription.
@@ -728,6 +761,10 @@ pub fn unsubscribe_from(
         Target::All => ("all", ALL.to_string()),
         Target::Service(s) => ("service", service_key(&tx, s)?),
         Target::Routine(r) => ("routine", r.trim_start_matches('#').to_string()),
+        Target::Task(t) => ("task", t.to_string()),
+        Target::Chat(_) | Target::Bot(_) => {
+            bail!("chat and bot targets are the owner's (notifications)")
+        }
     };
     let Some(old) = stored(&tx, b.id, kind, &id)? else {
         match kind {
@@ -736,7 +773,7 @@ pub fn unsubscribe_from(
         }
     };
     tx.execute(
-        "DELETE FROM bot_subscriptions WHERE bot_id=?1 AND target_kind=?2 AND target_id=?3",
+        "DELETE FROM subscriptions WHERE bot_id=?1 AND target_kind=?2 AND target_id=?3",
         params![b.id, kind, id],
     )?;
     bot::event(
@@ -855,7 +892,7 @@ pub(crate) fn fan_out(conn: &Connection, e: &crate::db::NewEvent) -> Result<()> 
         .prepare_cached(
             "SELECT s.bot_id, b.name, instr('task label all', s.target_kind), s.wake_events,
                s.ride_events, s.batch_seconds, s.context_key
-             FROM bot_subscriptions s JOIN bots b ON b.id=s.bot_id
+             FROM subscriptions s JOIN bots b ON b.id=s.bot_id
              WHERE (s.target_kind='task' AND s.target_id=?1)
                 OR (s.target_kind='label' AND s.target_id IN (SELECT value FROM json_each(?2)))
                 OR s.target_kind='all'
@@ -900,6 +937,9 @@ pub(crate) fn fan_out(conn: &Connection, e: &crate::db::NewEvent) -> Result<()> 
             })
         },
     )?;
+    let label_vec = label_list(Some(&labels));
+    let hears = owner_hears_task(conn, task_id, &labels, event)?;
+    crate::notification::task_event(conn, actor, task_id, event, &title, &label_vec, hears)?;
     for ((bot_id, name, .., context), (mode, batch)) in decided {
         if actor == format!("bot:{name}") {
             continue;
@@ -1066,7 +1106,7 @@ fn fan_out_source(
             "SELECT s.bot_id, b.name, CASE WHEN s.target_kind=?1 AND s.target_id=?2 THEN 0
                  WHEN s.target_kind=?1 THEN 1 WHEN s.target_kind='label' THEN 2 ELSE 3 END AS tier,
                s.wake_events, '[]', s.batch_seconds, s.context_key
-             FROM bot_subscriptions s JOIN bots b ON b.id=s.bot_id
+             FROM subscriptions s JOIN bots b ON b.id=s.bot_id
              WHERE (s.target_kind=?1 AND s.target_id IN (?2, '*'))
                 OR (s.target_kind='label' AND s.target_id IN (SELECT value FROM json_each(?3)))
                 OR s.target_kind='all'
@@ -1095,6 +1135,11 @@ fn fan_out_source(
     .filter(|((_, name, ..), _)| actor != format!("bot:{name}"))
     .map(|((bot_id, .., context), batch)| (*bot_id, batch, context.clone()))
     .collect();
+    if !crate::notification::is_owner_actor(actor)
+        && owner_hears_source(conn, kind, id, &labels, event)?
+    {
+        crate::notification::source_event(conn, kind, id, event, line, task_id)?;
+    }
     if targets.is_empty() {
         return Ok(());
     }
@@ -1368,4 +1413,325 @@ pub(crate) fn detach_ride(conn: &Connection, run: i64) -> Result<()> {
         [run],
     )?;
     Ok(())
+}
+
+/// The subscriptions of `principal` (`owner` or `bot:<name>`).
+pub fn list_of(conn: &Connection, principal: &str) -> Result<Vec<Subscription>> {
+    if let Some(name) = principal.strip_prefix("bot:") {
+        return list(conn, name);
+    }
+    check_owner(principal)?;
+    let rows: Vec<Subscription> = conn
+        .prepare(&format!(
+            "SELECT {COLUMNS} FROM subscriptions WHERE principal=?1
+             ORDER BY instr('all label task service routine chat bot', target_kind), target_id"
+        ))?
+        .query_map([principal], row)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+fn check_owner(principal: &str) -> Result<()> {
+    if principal != crate::notification::OWNER {
+        bail!("unknown principal {principal:?}: owner or bot:<name>");
+    }
+    Ok(())
+}
+
+/// Creates or changes one subscription of `principal`: a bot's goes
+/// through [`subscribe`] (wakes); the owner's through [`subscribe_owner`]
+/// (notifications).
+pub fn subscribe_as(
+    conn: &mut Connection,
+    actor: &Actor,
+    principal: &str,
+    c: &Change,
+    why: &str,
+    now: i64,
+) -> Result<Subscription> {
+    match principal.strip_prefix("bot:") {
+        Some(name) => subscribe(conn, actor, name, c, why, now),
+        None => {
+            check_owner(principal)?;
+            subscribe_owner(conn, c, now)
+        }
+    }
+}
+
+/// Removes one subscription of `principal`.
+pub fn unsubscribe_as(
+    conn: &mut Connection,
+    actor: &Actor,
+    principal: &str,
+    target: &Target,
+    why: &str,
+) -> Result<()> {
+    if let Some(name) = principal.strip_prefix("bot:") {
+        return match target {
+            Target::Task(t) => unwatch(conn, actor, name, *t, why),
+            t => unsubscribe_from(conn, actor, name, t, why),
+        };
+    }
+    check_owner(principal)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (kind, id) = match target {
+        Target::Label(Some(l)) if *l != ALL => ("label", l.to_string()),
+        Target::Label(_) | Target::All => ("all", ALL.to_string()),
+        Target::Service(s) if *s == ALL => ("service", ALL.to_string()),
+        Target::Service(s) => ("service", s.to_string()),
+        Target::Routine(r) => ("routine", r.trim_start_matches('#').to_string()),
+        Target::Task(t) => ("task", t.to_string()),
+        Target::Chat(c) => ("chat", c.trim_start_matches('#').to_string()),
+        Target::Bot(b) => ("bot", b.trim_start_matches("bot:").to_string()),
+    };
+    let n = tx.execute(
+        "DELETE FROM subscriptions WHERE principal=?1 AND target_kind=?2 AND target_id=?3",
+        params![principal, kind, id],
+    )?;
+    if n == 0 {
+        bail!("the owner has no subscription for {kind} {id}");
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// The owner's subscription to one target (store doc
+/// harvis/docs/decisions/axe-desktop-notifications-design.md §4): exactly
+/// one of `label`, `all`, `task`, `service`, `routine`, `chat` or `bot`, and
+/// the events that notify (`wake`; empty mutes the target). New ones
+/// default to escalations (`label`, `all`), a watch's events (`task`),
+/// failures (`service`, `routine`) and every message (`chat`, `bot`).
+/// Owner subscriptions take no ride-along, owned, batch or context.
+pub fn subscribe_owner(conn: &mut Connection, c: &Change, now: i64) -> Result<Subscription> {
+    use crate::notification::CHAT_EVENTS;
+    if c.owned.is_some()
+        || c.ride.as_ref().is_some_and(|r| !r.is_empty())
+        || c.batch_seconds.is_some()
+        || c.context.is_some()
+    {
+        bail!(
+            "an owner subscription takes only events (wake): its matches notify, they never wake"
+        );
+    }
+    let given = [
+        c.label.is_some() || c.all,
+        c.task.is_some(),
+        c.service.is_some(),
+        c.routine.is_some(),
+        c.chat.is_some(),
+        c.bot.is_some(),
+    ];
+    if given.iter().filter(|x| **x).count() != 1 {
+        bail!("give one target: a label, all, a task, a service, a routine, a chat or a bot");
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let task_events: Vec<&str> = any_events();
+    let (kind, id, known, default): (&str, String, &[&str], &[&str]) = if let Some(t) = c.task {
+        let state: Option<String> = tx
+            .query_row("SELECT state FROM tasks WHERE id=?1", [t], |r| r.get(0))
+            .optional()?;
+        match state.as_deref() {
+            None => bail!("no task #{t}"),
+            Some("done") => bail!("task #{t} is already done"),
+            Some(_) => {}
+        }
+        ("task", t.to_string(), &EVENTS, &WATCH_EVENTS)
+    } else if let Some(sv) = &c.service {
+        (
+            "service",
+            service_key(&tx, sv)?,
+            &SERVICE_EVENTS,
+            &SERVICE_DEFAULT,
+        )
+    } else if let Some(r) = &c.routine {
+        (
+            "routine",
+            routine_key(&tx, r)?,
+            &ROUTINE_EVENTS,
+            &ROUTINE_DEFAULT,
+        )
+    } else if let Some(ch) = &c.chat {
+        let ch = ch.trim_start_matches('#');
+        let id = if ch == ALL {
+            ALL.to_string()
+        } else {
+            let n: i64 = ch
+                .parse()
+                .with_context(|| format!("chat {ch:?} must be an id or *"))?;
+            let found: bool =
+                tx.query_row("SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)", [n], |r| {
+                    r.get(0)
+                })?;
+            if !found {
+                bail!("no chat {n}");
+            }
+            n.to_string()
+        };
+        ("chat", id, &CHAT_EVENTS, &["message"])
+    } else if let Some(b) = &c.bot {
+        let b = bot::get(&tx, b.trim_start_matches("bot:"))?;
+        ("bot", b.name, &CHAT_EVENTS, &["message"])
+    } else {
+        let l = c.label.as_deref();
+        let (kind, id) = if c.all || l == Some(ALL) {
+            if l.is_some_and(|l| l != ALL) {
+                bail!("give a label or all, not both");
+            }
+            ("all", ALL.to_string())
+        } else {
+            let l = l.expect("checked above");
+            crate::db::validate_name("label", l)?;
+            ("label", l.to_string())
+        };
+        (kind, id, &task_events[..], &["escalated"])
+    };
+    let old = stored_of(&tx, crate::notification::OWNER, kind, &id)?;
+    let wake = match (&c.wake, &old) {
+        (Some(v), _) => clean_from("wake", v, known)?,
+        (None, Some(o)) => o.wake.clone(),
+        (None, None) => default.iter().map(|e| e.to_string()).collect(),
+    };
+    let at = ts(now);
+    tx.execute(
+        "INSERT INTO subscriptions (principal, bot_id, target_kind, target_id, wake_events,
+           ride_events, batch_seconds, created_at, updated_at)
+         VALUES (?1,NULL,?2,?3,?4,'[]',0,?5,?5)
+         ON CONFLICT (principal, target_kind, target_id) DO UPDATE SET wake_events=?4,
+           updated_at=?5",
+        params![
+            crate::notification::OWNER,
+            kind,
+            id,
+            json!(wake).to_string(),
+            at
+        ],
+    )?;
+    let new = stored_of(&tx, crate::notification::OWNER, kind, &id)?
+        .context("subscription not stored")?;
+    tx.commit()?;
+    Ok(new)
+}
+
+fn stored_of(
+    conn: &Connection,
+    principal: &str,
+    kind: &str,
+    id: &str,
+) -> Result<Option<Subscription>> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {COLUMNS} FROM subscriptions
+                 WHERE principal=?1 AND target_kind=?2 AND target_id=?3"
+            ),
+            params![principal, kind, id],
+            row,
+        )
+        .optional()?)
+}
+
+/// The owner's rows among `(tier, wake events)` decide: the most specific
+/// tier with a row decides, by whether any of its rows names one of
+/// `events`; `pass_tier`'s rows fall through when none does (a watch on
+/// another event), as for bots.
+fn owner_decides(rows: &[(i64, String)], pass_tier: Option<i64>, events: &[&str]) -> bool {
+    let mut tiers: Vec<i64> = rows.iter().map(|r| r.0).collect();
+    tiers.sort_unstable();
+    tiers.dedup();
+    for t in tiers {
+        let hit = rows.iter().filter(|r| r.0 == t).any(|r| {
+            parse_list(r.1.clone())
+                .iter()
+                .any(|e| events.contains(&e.as_str()))
+        });
+        if hit {
+            return true;
+        }
+        if Some(t) != pass_tier {
+            return false;
+        }
+    }
+    false
+}
+
+fn owner_rows(
+    conn: &Connection,
+    sql: &str,
+    p: impl rusqlite::Params,
+) -> Result<Vec<(i64, String)>> {
+    let rows = conn
+        .prepare_cached(sql)?
+        .query_map(p, |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// Whether the owner's subscriptions notify on task event `event` of task
+/// `task_id` (`labels` a JSON list): a watch, then a label, then all. A
+/// watch is dropped when its task is done.
+fn owner_hears_task(conn: &Connection, task_id: i64, labels: &str, event: &str) -> Result<bool> {
+    let rows = owner_rows(
+        conn,
+        "SELECT instr('task label all', target_kind), wake_events FROM subscriptions
+         WHERE principal='owner' AND ((target_kind='task' AND target_id=?1)
+            OR (target_kind='label' AND target_id IN (SELECT value FROM json_each(?2)))
+            OR target_kind='all')",
+        params![task_id.to_string(), labels],
+    )?;
+    let hears = owner_decides(&rows, Some(1), &[event]);
+    if event == "done" {
+        conn.execute(
+            "DELETE FROM subscriptions WHERE principal='owner' AND target_kind='task'
+               AND target_id=?1",
+            [task_id.to_string()],
+        )?;
+    }
+    Ok(hears)
+}
+
+/// Whether the owner's subscriptions notify on service or routine event
+/// `event` (`kind` `id`, `labels` a JSON list): that one, every one of its
+/// kind, a label, then all.
+fn owner_hears_source(
+    conn: &Connection,
+    kind: &str,
+    id: &str,
+    labels: &str,
+    event: &str,
+) -> Result<bool> {
+    let rows = owner_rows(
+        conn,
+        "SELECT CASE WHEN target_kind=?1 AND target_id=?2 THEN 0 WHEN target_kind=?1 THEN 1
+                 WHEN target_kind='label' THEN 2 ELSE 3 END, wake_events
+         FROM subscriptions
+         WHERE principal='owner' AND ((target_kind=?1 AND target_id IN (?2, '*'))
+            OR (target_kind='label' AND target_id IN (SELECT value FROM json_each(?3)))
+            OR target_kind='all')",
+        params![kind, id, labels],
+    )?;
+    Ok(owner_decides(&rows, None, &[event]))
+}
+
+/// Whether the owner's subscriptions notify on a chat message of `bot` in
+/// one of `chats` (the chat, then its parent for a thread) that is each of
+/// `events` (`notification::CHAT_EVENTS`): that chat, then the sender
+/// bot, then every chat. An empty list at the deciding tier mutes.
+pub(crate) fn owner_hears_chat(
+    conn: &Connection,
+    chats: &[String],
+    bot: &str,
+    events: &[&str],
+) -> Result<bool> {
+    let rows = owner_rows(
+        conn,
+        "SELECT CASE WHEN target_kind='chat' AND target_id<>'*'
+                   THEN (SELECT key FROM json_each(?1) WHERE value=target_id)
+                 WHEN target_kind='bot' THEN 10 ELSE 11 END, wake_events
+         FROM subscriptions
+         WHERE principal='owner' AND ((target_kind='chat'
+              AND (target_id='*' OR target_id IN (SELECT value FROM json_each(?1))))
+            OR (target_kind='bot' AND target_id=?2))",
+        params![json!(chats).to_string(), bot],
+    )?;
+    Ok(owner_decides(&rows, None, events))
 }

@@ -41,6 +41,9 @@ import {
   type RuntimesView,
   type ServerVersion,
   type WebLogin,
+  type AxeNotification,
+  type NotificationSink,
+  type Subscription,
 } from "../../shared/api-types";
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import type { ConnState, MessageEditBody, Result } from "../../shared/ipc";
@@ -125,6 +128,10 @@ export class ClientBridge {
   /** The newest message id delivered: the reconnect cursor (null until
    * the first `hello` of this server). */
   private last: number | null = null;
+  /** The newest notification id delivered: `after_notif=` on a reconnect,
+   * so the unread ones missed meanwhile replay (null until the first
+   * `hello` that names the log). */
+  private notif: number | null = null;
   private stateListeners = new Set<(s: ConnState) => void>();
   private eventListeners = new Set<(e: BridgeEvent) => void>();
   state: ConnState;
@@ -199,6 +206,7 @@ export class ClientBridge {
     this.stop();
     this.cfg = cfg;
     this.last = null;
+    this.notif = null;
     this.attempt = 0;
     this.dropped = false;
     this.state = this.blank("connecting");
@@ -421,7 +429,10 @@ export class ClientBridge {
 
   private openSocket(epoch: number) {
     const base = this.serverUrl.replace(/^http/, "ws");
-    const url = `${base}/api/chat/ws${this.last !== null ? `?after=${this.last}` : ""}`;
+    const q = new URLSearchParams();
+    if (this.last !== null) q.set("after", String(this.last));
+    if (this.notif !== null) q.set("after_notif", String(this.notif));
+    const url = `${base}/api/chat/ws${q.size ? `?${q}` : ""}`;
     let ws: WsLike;
     try {
       ws = this.deps.openWs(url, this.headers(false));
@@ -456,6 +467,10 @@ export class ClientBridge {
           this.dropped = false;
           this.set({ status: "connected", principal: f.principal, capabilities: f.capabilities, detail: undefined });
           if (resumed) this.emit({ type: "resync" });
+          if (f.notifications) {
+            if (this.notif === null) this.notif = f.notifications.last;
+            this.emit({ type: "notifications_sync", cursor: f.notifications });
+          }
           return;
         case "ready":
           this.last = Math.max(this.last ?? 0, f.last);
@@ -465,6 +480,10 @@ export class ClientBridge {
           // below the cursor is a duplicate or a stale reordering.
           if (this.last !== null && f.message.id <= this.last) return;
           this.last = f.message.id;
+          this.emit(f);
+          return;
+        case "notification":
+          this.notif = Math.max(this.notif ?? 0, f.notification.id);
           this.emit(f);
           return;
         default:
@@ -491,6 +510,42 @@ export class ClientBridge {
     }
     this.set({ status: "reconnecting" });
     this.schedule(epoch);
+  }
+
+  // ---- notifications (the owner's) ---------------------------------------
+
+  /** `GET /api/notifications?unread=1`: the unread ones, newest first. */
+  async unreadNotifications(): Promise<Result<AxeNotification[]>> {
+    const r = await this.request<{ notifications?: unknown }>("GET", "/api/notifications?unread=1");
+    return r.ok ? { ok: true, value: Array.isArray(r.value?.notifications) ? (r.value.notifications as AxeNotification[]) : [] } : r;
+  }
+
+  /** Marks one read on the server: every surface hears it. */
+  readNotification(id: number) {
+    return this.request<{ read: number[] }>("POST", `/api/notifications/${id}/read`, {});
+  }
+
+  async listSubscriptions(): Promise<Result<Subscription[]>> {
+    const r = await this.request<{ subscriptions?: unknown }>("GET", "/api/subscriptions");
+    return r.ok ? { ok: true, value: Array.isArray(r.value?.subscriptions) ? (r.value.subscriptions as Subscription[]) : [] } : r;
+  }
+
+  /** Creates or changes one of the caller's subscriptions. */
+  setSubscription(body: Record<string, unknown>) {
+    return this.request<Subscription>("POST", "/api/subscriptions", body);
+  }
+
+  removeSubscription(body: Record<string, unknown>) {
+    return this.request<{ removed: boolean }>("POST", "/api/subscriptions/remove", body);
+  }
+
+  async listSinks(): Promise<Result<NotificationSink[]>> {
+    const r = await this.request<{ sinks?: unknown }>("GET", "/api/notification-sinks");
+    return r.ok ? { ok: true, value: Array.isArray(r.value?.sinks) ? (r.value.sinks as NotificationSink[]) : [] } : r;
+  }
+
+  setSink(body: Record<string, unknown>) {
+    return this.request<NotificationSink>("POST", "/api/notification-sinks", body);
   }
 
   // ---- the chat API ------------------------------------------------------

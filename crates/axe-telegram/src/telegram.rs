@@ -25,6 +25,7 @@ use crate::board;
 use crate::bot::{self, MessageWake, NewMessage};
 pub use crate::core::Axe;
 use crate::db::{Actor, Forbidden};
+use crate::notification;
 use crate::routing::{self, Account, Routing};
 use crate::runtime_views::Clock;
 use crate::tg_board;
@@ -1084,6 +1085,9 @@ const LOGIN_CHAT_TTL: i64 = crate::runtime::ADD_LOGIN_WAIT + 600;
 
 /// How often the retro send checks whether a bot's slot came.
 const RETRO_TICK: Duration = Duration::from_secs(10);
+/// How often the owner's due Telegram notifications are sent
+/// ([`Gateway::notify_loop`]).
+const NOTIFY_TICK: Duration = Duration::from_secs(15);
 
 fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
@@ -1435,8 +1439,74 @@ impl Gateway {
         for b in self.running() {
             self.spawn(&b, Arc::clone(&store));
         }
+        let (gw, retro) = (Arc::clone(self), Arc::clone(&store));
+        spawn_named("tg-retro", move || gw.retro_loop(retro.as_ref()));
         let (gw, store) = (Arc::clone(self), Arc::clone(&store));
-        spawn_named("tg-retro", move || gw.retro_loop(store.as_ref()));
+        spawn_named("tg-notify", move || gw.notify_loop(store.as_ref()));
+    }
+
+    /// The Telegram delivery subscriber of the owner's notifications
+    /// (`notification::due_telegram`): each one still unread after its
+    /// delay goes to the owner's private chat through the bot the
+    /// subscriber names. Read on another surface first, it never goes.
+    fn notify_loop(&self, store: &dyn Axe) {
+        while !store.stopping() {
+            if let Err(e) = self.notify_tick(store) {
+                axe_core::warn!("telegram: notifications: {e:#}");
+            }
+            let until = Instant::now() + NOTIFY_TICK;
+            while !store.stopping() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+
+    fn notify_tick(&self, store: &dyn Axe) -> Result<()> {
+        for d in store.due_notifications()? {
+            // Not connected (yet, or another server's): it stays due.
+            let Ok(b) = self.bot(&d.bot) else {
+                continue;
+            };
+            let owner = self.owner();
+            if owner == 0 || !b.chats().contains(&owner) {
+                store.settle_notification(
+                    d.delivery,
+                    "failed: the bot has no chat with the owner",
+                )?;
+                continue;
+            }
+            let text = notification::telegram_text(&d.notification);
+            let p = json!({"chat_id": owner, "text": text});
+            match b.paced(store, owner, || b.api.call("sendMessage", &p)) {
+                Ok(sent) => {
+                    store.settle_notification(d.delivery, "sent")?;
+                    let flags = json!({"system": true, "notification": d.notification.id});
+                    let r = record_out(
+                        store,
+                        &b.name(),
+                        &sent,
+                        "text",
+                        &text,
+                        None,
+                        json!([]),
+                        flags,
+                    );
+                    if let Err(e) = r {
+                        axe_core::warn!("telegram: bot {}: record notification: {e:#}", b.name());
+                    }
+                }
+                // Refused for good (blocked, a bad chat): not retried.
+                Err(e) if matches!(e.code, Some(400 | 403)) => {
+                    store.settle_notification(d.delivery, &format!("failed: {}", e.description))?
+                }
+                Err(e) => axe_core::warn!(
+                    "telegram: bot {}: notification #{}: {e}",
+                    b.name(),
+                    d.notification.id
+                ),
+            }
+        }
+        Ok(())
     }
 
     /// Sends each bot's retro card at its own slots (`bots.retro`, read

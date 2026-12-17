@@ -24,7 +24,14 @@
 //!   `<msg_id>` (none: from now on), then `{"type":"ready","last":N}`, then
 //!   live frames, each naming its `chat_id`: new messages, edits and
 //!   deletes, read cursors, context states, chat changes (`chat_removed`
-//!   when the caller stops seeing one) and new threads. [`HubSink`]
+//!   when the caller stops seeing one) and new threads. The owner's stream
+//!   also carries its notifications (store doc
+//!   harvis/docs/decisions/axe-desktop-notifications-design.md §4):
+//!   `hello` names the log's cursor (`notifications`: `last`, `read_seq`,
+//!   `unread`); `?after_notif=<id>` replays the unread ones after that id
+//!   (`"replay":true`) after `ready`; then `{"type":"notification",...}`
+//!   for each new one and `{"type":"notification_read","ids":[...],
+//!   "read_seq":N}` when any is read on any surface. [`HubSink`]
 //!   publishes each committed `messaging` event to one topic ([`CHATS`]);
 //!   each session filters it for its caller and reads messages from the
 //!   read-only connections after its cursor (`messaging::Feed`), so a
@@ -70,6 +77,9 @@ pub(super) const CHANGES: &str = "changes";
 /// The topic of every chat event (`CoreEvent`), which each user stream
 /// filters for its caller.
 pub(super) const CHATS: &str = "chats";
+/// The delta on [`CHATS`] that tells the owner's streams the notification
+/// log moved (`Signal::nudge_notifications`): each looks for its frames.
+pub(super) const NOTIFICATIONS: &str = "{\"type\":\"notifications\"}";
 
 /// The [`messaging::EventSink`] of the server: each committed chat event
 /// to [`CHATS`], as JSON (`CoreEvent`). Writers emit while they hold the
@@ -290,12 +300,22 @@ pub(super) async fn serve(
             ))),
             None,
         ),
-        Topic::User { who, after, gate } => {
+        Topic::User {
+            who,
+            after,
+            after_notif,
+            gate,
+        } => {
             let sub = st.changes.hub.subscribe(CHATS);
             let reader = Arc::clone(&st);
             let started = tokio::task::spawn_blocking(move || {
                 crate::metrics::with_thread_cpu(|| {
-                    reading(|| messaging::Feed::start(&reader.conn(), &who, after))
+                    reading(|| {
+                        let conn = reader.conn();
+                        let f = messaging::Feed::start(&conn, &who, after)?;
+                        let n = Notifs::start(&conn, &who, after_notif)?;
+                        Ok::<_, anyhow::Error>((f, n))
+                    })
                 })
             })
             .await;
@@ -304,12 +324,12 @@ pub(super) async fn serve(
                 f
             });
             match started {
-                Ok(Ok(f)) => {
-                    let hello = hello(&st, &f);
+                Ok(Ok((f, n))) => {
+                    let hello = hello(&st, &f, n.as_ref());
                     (
                         sub,
                         Some(hello),
-                        Some(Follower::new(Arc::clone(&st), f, *gate)),
+                        Some(Follower::new(Arc::clone(&st), f, n, *gate)),
                     )
                 }
                 Ok(Err(e)) => {
@@ -353,15 +373,17 @@ enum Topic {
     User {
         who: String,
         after: Option<i64>,
+        /// Replay the owner's unread notifications after this id.
+        after_notif: Option<i64>,
         gate: Box<Request>,
     },
 }
 
 /// The first frame of a user stream: the protocol, capabilities and build
 /// this server speaks, the caller, and where its cursor starts.
-fn hello(st: &State, f: &messaging::Feed) -> Delta {
+fn hello(st: &State, f: &messaging::Feed, n: Option<&Notifs>) -> Delta {
     let v = crate::version::server_version(st.min_protocol, st.blobs.max_bytes);
-    let hello = serde_json::json!({
+    let mut hello = serde_json::json!({
         "type": "hello",
         "protocol": v.protocol,
         "min_protocol": v.min_protocol,
@@ -370,7 +392,94 @@ fn hello(st: &State, f: &messaging::Feed) -> Delta {
         "principal": f.who(),
         "last": f.last(),
     });
+    if let Some(n) = n {
+        hello["notifications"] = serde_json::json!(n.start);
+    }
     Utf8Bytes::from(hello.to_string())
+}
+
+/// The owner's place in its notification log: the newest id and read sent,
+/// and the replay `after_notif` asked for, sent after `ready`.
+pub(super) struct Notifs {
+    start: crate::notification::Cursor,
+    after: i64,
+    read_seq: i64,
+    replay: Vec<Delta>,
+}
+
+/// A notification as a stream frame.
+fn notification_frame(n: &crate::notification::Notification, replay: bool) -> Delta {
+    let mut v = serde_json::to_value(n).unwrap_or_default();
+    v["type"] = "notification".into();
+    if replay {
+        v["replay"] = true.into();
+    }
+    Utf8Bytes::from(v.to_string())
+}
+
+impl Notifs {
+    /// The owner's log (no other principal has one in v1) as it stands,
+    /// with the unread notifications after `after` to replay.
+    fn start(
+        conn: &rusqlite::Connection,
+        who: &str,
+        after: Option<i64>,
+    ) -> anyhow::Result<Option<Notifs>> {
+        use crate::notification as n;
+        if who != n::OWNER {
+            return Ok(None);
+        }
+        let start = n::cursor(conn, who)?;
+        let replay = match after {
+            Some(a) => n::list(
+                conn,
+                who,
+                &n::Query {
+                    unread: true,
+                    after: Some(a),
+                    limit: None,
+                },
+            )?
+            .iter()
+            .map(|x| notification_frame(x, true))
+            .collect(),
+            None => Vec::new(),
+        };
+        Ok(Some(Notifs {
+            start,
+            after: start.last,
+            read_seq: start.read_seq,
+            replay,
+        }))
+    }
+
+    /// The frames since the last look: new notifications, then reads.
+    fn pull(&mut self, conn: &rusqlite::Connection, who: &str) -> anyhow::Result<Vec<Delta>> {
+        use crate::notification as n;
+        let mut out = Vec::new();
+        let new = n::list(
+            conn,
+            who,
+            &n::Query {
+                unread: false,
+                after: Some(self.after),
+                limit: None,
+            },
+        )?;
+        for x in &new {
+            self.after = self.after.max(x.id);
+            out.push(notification_frame(x, false));
+        }
+        let reads = n::reads_after(conn, who, self.read_seq)?;
+        if let Some(last) = reads.last() {
+            self.read_seq = last.read_seq;
+            let ids: Vec<i64> = reads.iter().map(|r| r.id).collect();
+            let frame = serde_json::json!({"type": "notification_read", "ids": ids,
+                "read_seq": self.read_seq});
+            out.push(Utf8Bytes::from(frame.to_string()));
+        }
+        Ok(out)
+    }
 }
 
 /// `req` as a request for `path` (`/api/chats`): how a user stream is
@@ -434,9 +543,17 @@ fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), supe
                 },
             };
             let who = chat_api::principal(st, req, None).map_err(|e| super::error_response(&e))?;
+            let after_notif = match req.query("after_notif") {
+                None | Some("") => None,
+                Some(a) => match a.parse::<i64>() {
+                    Ok(a) => Some(a),
+                    Err(_) => return Err(error(400, &format!("invalid after_notif {a:?}"))),
+                },
+            };
             Topic::User {
                 who,
                 after,
+                after_notif,
                 gate: Box::new(as_path(req, &["api", "chats"])),
             }
         }
@@ -488,6 +605,8 @@ impl Default for Limits {
 pub(super) struct Follower {
     st: Arc<State>,
     f: Option<messaging::Feed>,
+    /// The owner's notification log, if this is the owner's stream.
+    n: Option<Notifs>,
     /// The stream's request, gated again while it lasts.
     gate: Request,
     /// When the credential was last checked.
@@ -503,10 +622,11 @@ const RECHECK: Duration = Duration::from_secs(1);
 struct Gone;
 
 impl Follower {
-    fn new(st: Arc<State>, f: messaging::Feed, gate: Request) -> Follower {
+    fn new(st: Arc<State>, f: messaging::Feed, n: Option<Notifs>, gate: Request) -> Follower {
         Follower {
             st,
             f: Some(f),
+            n,
             gate,
             checked: Instant::now(),
         }
@@ -563,6 +683,9 @@ impl Follower {
                 return Err(Gone);
             }
         }
+        if d.as_str() == NOTIFICATIONS {
+            return Ok((self.notifications().await?, false));
+        }
         let Ok(ev) = serde_json::from_str::<messaging::CoreEvent>(d.as_str()) else {
             return Ok((Vec::new(), false));
         };
@@ -581,6 +704,36 @@ impl Follower {
 
     fn last(&self) -> i64 {
         self.f.as_ref().map_or(0, messaging::Feed::last)
+    }
+
+    /// The owner's notification frames since the last look (none for
+    /// anyone else).
+    async fn notifications(&mut self) -> Result<Vec<Delta>, Gone> {
+        let Some(mut n) = self.n.take() else {
+            return Ok(Vec::new());
+        };
+        let st = Arc::clone(&self.st);
+        let who = self
+            .f
+            .as_ref()
+            .map(|f| f.who().to_string())
+            .unwrap_or_default();
+        let (n, r) = tokio::task::spawn_blocking(move || {
+            let r = reading(|| n.pull(&st.conn(), &who));
+            (n, r)
+        })
+        .await
+        .map_err(|_| Gone)?;
+        self.n = Some(n);
+        r.map_err(|_| Gone)
+    }
+
+    /// The replay `after_notif` asked for, once.
+    fn take_replay(&mut self) -> Vec<Delta> {
+        self.n
+            .as_mut()
+            .map(|n| std::mem::take(&mut n.replay))
+            .unwrap_or_default()
     }
 }
 
@@ -655,7 +808,10 @@ where
         let sent = match catch_up(&mut ws, &sub, f).await {
             Ok(Sent::Ok) => {
                 let ready = format!("{{\"type\":\"ready\",\"last\":{}}}", f.last());
-                deliver(&mut ws, &sub, ready.into()).await
+                match deliver(&mut ws, &sub, ready.into()).await {
+                    Sent::Ok => deliver_all(&mut ws, &sub, f.take_replay()).await,
+                    other => other,
+                }
             }
             Ok(sent) => sent,
             Err(Gone) => {

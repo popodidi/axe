@@ -299,7 +299,7 @@ pub struct CardNeed {
 /// one of the task's labels, or watches it.
 fn follows(conn: &Connection, bot: i64, task: &Escalated) -> Result<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM bot_subscriptions WHERE bot_id=?1 AND (target_kind='all'
+        "SELECT EXISTS(SELECT 1 FROM subscriptions WHERE bot_id=?1 AND (target_kind='all'
            OR (target_kind='task' AND target_id=?2)
            OR (target_kind='label' AND target_id IN (SELECT value FROM json_each(?3)))))",
         params![

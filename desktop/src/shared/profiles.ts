@@ -12,8 +12,38 @@ import { InvalidPayload } from "./ipc";
 export type HudMode = "collapsed" | "compact" | "expanded";
 export type Theme = "system" | "dark" | "light";
 export type UpdateChannel = "beta" | "edge";
-export type AppSettings = { theme: Theme; updateChannel: UpdateChannel };
-export const DEFAULT_APP: AppSettings = { theme: "system", updateChannel: "beta" };
+/** How this Mac presents the owner's notifications (Settings → Axe
+ * Desktop → Notifications): which ones arrive is the server's
+ * (subscriptions). `mutedUntil`: epoch ms, or null. `offerDismissed`: the
+ * opt-in card was closed on this Mac. */
+export type NotificationPrefs = {
+  sound: "silent" | "subtle";
+  quietWhenViewing: boolean;
+  preview: boolean;
+  badge: boolean;
+  mutedUntil: number | null;
+  offerDismissed: boolean;
+};
+export const DEFAULT_NOTIFICATIONS: NotificationPrefs = { sound: "silent", quietWhenViewing: true, preview: true, badge: true, mutedUntil: null, offerDismissed: false };
+export type AppSettings = { theme: Theme; updateChannel: UpdateChannel; notifications: NotificationPrefs };
+/** A Settings change: `notifications` merges into the stored one. */
+export type AppSettingsPatch = Partial<Omit<AppSettings, "notifications">> & { notifications?: Partial<NotificationPrefs> };
+export const DEFAULT_APP: AppSettings = { theme: "system", updateChannel: "beta", notifications: DEFAULT_NOTIFICATIONS };
+
+/** The stored notification prefs, each bad or missing value its default. */
+export function notificationPrefs(v: unknown): NotificationPrefs {
+  const r = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  const d = DEFAULT_NOTIFICATIONS;
+  const bool = (k: keyof NotificationPrefs) => (typeof r[k] === "boolean" ? (r[k] as boolean) : (d[k] as boolean));
+  return {
+    sound: r.sound === "subtle" || r.sound === "silent" ? r.sound : d.sound,
+    quietWhenViewing: bool("quietWhenViewing"),
+    preview: bool("preview"),
+    badge: bool("badge"),
+    mutedUntil: typeof r.mutedUntil === "number" && Number.isSafeInteger(r.mutedUntil) && r.mutedUntil > 0 ? r.mutedUntil : null,
+    offerDismissed: bool("offerDismissed"),
+  };
+}
 
 export const DEFAULT_LISTEN = "127.0.0.1:8790";
 
@@ -321,8 +351,8 @@ export const validateProfile = {
   },
   app(v: unknown) {
     const r = record(v, "settings");
-    only(r, "settings", ["theme", "updateChannel"]);
-    const p: Partial<AppSettings> = {};
+    only(r, "settings", ["theme", "updateChannel", "notifications"]);
+    const p: AppSettingsPatch = {};
     if (r.theme !== undefined) {
       if (r.theme !== "system" && r.theme !== "dark" && r.theme !== "light") throw new InvalidPayload("theme: system, dark or light");
       p.theme = r.theme;
@@ -330,6 +360,26 @@ export const validateProfile = {
     if (r.updateChannel !== undefined) {
       if (r.updateChannel !== "beta" && r.updateChannel !== "edge") throw new InvalidPayload("updateChannel: beta or edge");
       p.updateChannel = r.updateChannel;
+    }
+    if (r.notifications !== undefined) {
+      const n = record(r.notifications, "notifications");
+      only(n, "notifications", ["sound", "quietWhenViewing", "preview", "badge", "mutedUntil", "offerDismissed"]);
+      const out: Partial<NotificationPrefs> = {};
+      if (n.sound !== undefined) {
+        if (n.sound !== "silent" && n.sound !== "subtle") throw new InvalidPayload("notifications.sound: silent or subtle");
+        out.sound = n.sound;
+      }
+      for (const k of ["quietWhenViewing", "preview", "badge", "offerDismissed"] as const) {
+        if (n[k] === undefined) continue;
+        if (typeof n[k] !== "boolean") throw new InvalidPayload(`notifications.${k}: a boolean`);
+        out[k] = n[k] as boolean;
+      }
+      if (n.mutedUntil !== undefined) {
+        if (n.mutedUntil !== null && (typeof n.mutedUntil !== "number" || !Number.isSafeInteger(n.mutedUntil) || n.mutedUntil <= 0))
+          throw new InvalidPayload("notifications.mutedUntil: epoch milliseconds or null");
+        out.mutedUntil = n.mutedUntil as number | null;
+      }
+      p.notifications = out;
     }
     return [p] as const;
   },

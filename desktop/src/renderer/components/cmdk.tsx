@@ -7,7 +7,8 @@
  * (`GET /api/chats?q=&cursor=&limit=`): the first page on open, the next
  * as the list nears its end, and a new search ~200 ms after typing stops
  * (a reply to an older query is dropped). ↑/↓ and Enter jump, Esc closes
- * (the HUD's layer stack). Focus returns to where it was. Each row is one
+ * (the HUD's layer stack). Closing gives focus back to where it was; a
+ * pick then moves it to the picked chat's composer (hud.tsx). Each row is one
  * line (label and hint end in an ellipsis) and shows the bot's activity
  * there: the working glyph while it runs, unread messages and the time of
  * the last activity (the chat's `updated_at`). The search row keeps one

@@ -716,6 +716,12 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "setup", ..] => "setup.rw",
         // Membership is checked per chat (`messaging`).
         ["api", "chats", ..] => "chat.member",
+        // A principal's own subscriptions and notifications (store doc
+        // harvis/docs/decisions/axe-desktop-notifications-design.md §1):
+        // the principal is checked per request (`notify_api`) and, on a
+        // write, by the owned-work gate (`Work::Principal`).
+        ["api", "subscriptions" | "notifications" | "notification-sinks", ..] if read => "bot.read",
+        ["api", "subscriptions" | "notifications" | "notification-sinks", ..] => "bot.self",
         // Preview cards of chat refs; a chat ref resolves per membership.
         ["api", "refs"] => "chat.member",
         ["api", "owner", "identities", ..] => "owner.identity",
@@ -774,6 +780,9 @@ pub enum Work<'a> {
     /// and wakes: [`route_perm`]'s `bot:<name>` resource is its owner check
     /// (`bot.self`, which on another bot needs `bot.control`).
     Bot,
+    /// A principal's subscriptions, notifications and delivery
+    /// subscribers: the body's `principal` (none: the caller's own).
+    Principal,
 }
 
 /// The owned item a write changes; `None` for reads and for routes that
@@ -799,6 +808,7 @@ pub fn work_of<'a>(method: &str, path: &[&'a str]) -> Option<Work<'a>> {
         ["api", "tunnels", id, ..] => Work::Tunnel(id),
         ["api", "rules"] => Work::NewRule,
         ["api", "rules", id, "remove"] => Work::Rule(id),
+        ["api", "subscriptions" | "notifications" | "notification-sinks", ..] => Work::Principal,
         ["api", "bots", _, "access" | "channels" | "wakes", ..] => return None,
         ["api", "bots", _, ..] | ["api", "bot-wakes", ..] | ["api", "bot-runs", ..] => Work::Bot,
         _ => return None,
@@ -960,6 +970,20 @@ pub(super) fn work_denial(
     });
     Ok(match *work {
         Work::Bot => None,
+        Work::Principal => {
+            let target = field(body, "principal").map(|p| match p.as_str() {
+                "human" => iam::OWNER.to_string(),
+                _ => p,
+            });
+            match target {
+                Some(t) if !may(&t)? => Some(refuse(
+                    t.clone(),
+                    format!("{t}'s subscriptions and notifications"),
+                    format!("change {t}'s subscriptions or notifications"),
+                )),
+                _ => None,
+            }
+        }
         Work::NewTask => give(field(body, "owner"), "create a task")?,
         Work::AnyTask => Some(refuse(
             "the node".into(),

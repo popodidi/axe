@@ -3,7 +3,7 @@
 //! A label has no table of its own: it is a name in the label lists of
 //! tasks, bots, goals and services, routine templates and their occurrence
 //! snapshots, the bot feed's snapshots, label subscriptions
-//! (`bot_subscriptions` `label OLD`), selection rules (`match label=OLD`)
+//! (`subscriptions` `label OLD`), selection rules (`match label=OLD`)
 //! and the doc store (the `OLD/` folder and the `label:OLD` scope). A rename
 //! moves every one of those in one database transaction, and the doc store's
 //! `OLD/` folder, the attachments naming paths under it and the `label:OLD`
@@ -135,11 +135,11 @@ fn uses(tx: &Transaction, name: &str) -> Result<BTreeMap<String, usize>> {
     }
     let n = count(
         tx,
-        "SELECT COUNT(*) FROM bot_subscriptions WHERE target_kind='label' AND target_id=?1",
+        "SELECT COUNT(*) FROM subscriptions WHERE target_kind='label' AND target_id=?1",
         name,
     )?;
     if n > 0 {
-        out.insert("bot_subscriptions".into(), n);
+        out.insert("subscriptions".into(), n);
     }
     for (table, sql, f) in [
         (
@@ -297,7 +297,7 @@ pub fn rename(
         }
     }
     tx.execute(
-        "UPDATE bot_subscriptions SET target_id=?2 WHERE target_kind='label' AND target_id=?1",
+        "UPDATE subscriptions SET target_id=?2 WHERE target_kind='label' AND target_id=?1",
         params![from, to],
     )?;
     for (id, text) in rewrites(&tx, ROUTINES, |v| rename_template(v, from, to))? {

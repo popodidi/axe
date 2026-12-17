@@ -477,6 +477,9 @@ const CHANNEL_ONLY: &[&str] = &[
     "last_retro",
     "previous_retro",
     "form_close",
+    // Notification deliveries (the Telegram subscriber).
+    "due_notifications",
+    "settle_notification",
     // Board pins.
     "board_home",
     "board_pins",

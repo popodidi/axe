@@ -8,6 +8,7 @@
     "routines-bots-goals",
     "blobs",
     "sealed-forms",
+    "notifications",
     "docs-store"
   ]
 }

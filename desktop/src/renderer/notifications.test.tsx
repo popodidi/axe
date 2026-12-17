@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+/**
+ * Notifications in the real renderer on a MockApi: the opt-in card (Main
+ * decides when; Enable writes the defaults, Not now hides it on this
+ * Mac), the chats the window reports as viewed (none collapsed), a
+ * clicked notification opening its chat, and reading marking read only
+ * while the window has focus.
+ */
+import { act, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { MockApi } from "../test/mock-api";
+import { eventually, mountApp } from "../test/render";
+import { openSettings } from "../test/settings";
+
+describe("notifications", () => {
+  it("offers to turn them on; Enable writes the defaults through Main", async () => {
+    const api = new MockApi();
+    api.notifyOffer = true;
+    const { user } = mountApp(api);
+    const card = await screen.findByTestId("notify-offer");
+    await user.click(within(card).getByRole("button", { name: "Enable notifications" }));
+    expect(api.notifyEnabled).toBe(true);
+    await eventually(() => expect(screen.queryByTestId("notify-offer")).toBeNull());
+  });
+
+  it("Not now hides it on this Mac", async () => {
+    const api = new MockApi();
+    api.notifyOffer = true;
+    const { user } = mountApp(api);
+    const card = await screen.findByTestId("notify-offer");
+    await user.click(within(card).getByRole("button", { name: "Not now" }));
+    expect(api.profiles.app.notifications.offerDismissed).toBe(true);
+    expect(screen.queryByTestId("notify-offer")).toBeNull();
+    mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    expect(screen.queryByTestId("notify-offer")).toBeNull();
+  });
+
+  it("reports the chat it shows, none collapsed; a click in Main opens the chat", async () => {
+    const api = new MockApi();
+    const { hud } = mountApp(api);
+    await eventually(() => expect(api.viewing).toEqual([1]));
+    act(() => hud.getState().collapse());
+    await eventually(() => expect(api.viewing).toEqual([]));
+    act(() => api.emitOpenChat({ chatId: 1, threadId: null }));
+    await eventually(() => expect(hud.getState().mode).toBe("compact"));
+    expect(api.viewing).toEqual([1]);
+  });
+
+  it("marks read only while the window has focus", async () => {
+    const api = new MockApi();
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    mountApp(api);
+    await eventually(() => expect(document.querySelector("article")).toBeTruthy());
+    act(() => void api.say(1, "bot:cos", "while away"));
+    await eventually(() => expect(document.body.textContent).toContain("while away"));
+    expect(api.calls.filter((c) => c.method === "markRead")).toEqual([]);
+    focus.mockReturnValue(true);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await eventually(() => expect(api.calls.some((c) => c.method === "markRead")).toBe(true));
+    focus.mockRestore();
+  });
+});
+
+describe("Settings: notifications", () => {
+  it("Notification Rules edits the owner's subscriptions on the server", async () => {
+    const api = new MockApi();
+    api.subscriptions = [
+      { principal: "owner", target_kind: "chat", target_id: "*", wake: ["message", "mention"] },
+      { principal: "owner", target_kind: "label", target_id: "infra", wake: ["escalated"] },
+    ];
+    const { user } = mountApp(api);
+    const dialog = await openSettings(user, "Notification Rules");
+    const chats = await within(dialog).findByRole("radiogroup", { name: "Every chat" });
+    expect((within(chats).getByRole("radio", { name: "All" }) as HTMLInputElement).checked).toBe(true);
+    expect(within(dialog).getByText("label infra: escalated")).toBeTruthy();
+    await user.click(within(chats).getByRole("radio", { name: "@ Mentions" }));
+    await eventually(() => expect(api.subscriptions.find((s) => s.target_kind === "chat")?.wake).toEqual(["mention"]));
+    // One bot muted; Default drops its rule again.
+    const radio = (group: string, name: string) => within(within(dialog).getByRole("radiogroup", { name: group })).getByRole("radio", { name }) as HTMLInputElement;
+    const sw = (name: string) => within(dialog).getByRole("switch", { name }) as HTMLInputElement;
+    // Each change reloads the rules; the next waits for the section to show it.
+    await eventually(() => expect(radio("Every chat", "@ Mentions").checked).toBe(true));
+    await user.click(radio("Bot cos", "Mute"));
+    await eventually(() => expect(api.subscriptions.find((s) => s.target_kind === "bot")).toMatchObject({ target_id: "cos", wake: [] }));
+    await eventually(() => expect(radio("Bot cos", "Mute").checked && !radio("Bot cos", "Mute").disabled).toBe(true));
+    await user.click(radio("Bot cos", "Default"));
+    await eventually(() => expect(api.subscriptions.some((s) => s.target_kind === "bot")).toBe(false));
+    // Work: escalations on, then off removes the rule.
+    await eventually(() => expect(radio("Bot cos", "Default").checked).toBe(true));
+    await user.click(sw("Escalations and decisions"));
+    await eventually(() => expect(api.subscriptions.find((s) => s.target_kind === "all")?.wake).toEqual(["escalated"]));
+    await eventually(() => expect(sw("Escalations and decisions").checked).toBe(true));
+    await user.click(sw("Escalations and decisions"));
+    await eventually(() => expect(api.subscriptions.some((s) => s.target_kind === "all")).toBe(false));
+    await eventually(() => expect(sw("Escalations and decisions").checked).toBe(false));
+    await user.click(sw("Service failures"));
+    await eventually(() => expect(api.subscriptions.find((s) => s.target_kind === "service")?.wake).toEqual(["failed", "crash_loop"]));
+    // Telegram fallback through the first bot, after 5 minutes.
+    await eventually(() => expect(sw("Service failures").checked).toBe(true));
+    await user.click(sw("Telegram fallback"));
+    await eventually(() => expect(api.sinks[1]).toEqual({ sink: "telegram", enabled: true, config: { bot: "cos", delay_seconds: 300 } }));
+    expect(await within(dialog).findByRole("combobox", { name: "Telegram delay" })).toBeTruthy();
+  });
+
+  it("Axe Desktop → Notifications sets how this Mac shows them", async () => {
+    const api = new MockApi();
+    const { user } = mountApp(api);
+    const dialog = await openSettings(user, "Notifications");
+    await user.click(within(dialog).getByRole("radio", { name: "Subtle" }));
+    await user.click(within(dialog).getByRole("switch", { name: "Show message preview" }));
+    await eventually(() => expect(api.profiles.app.notifications).toMatchObject({ sound: "subtle", preview: false }));
+    await user.click(within(dialog).getByRole("button", { name: "1 hour" }));
+    await eventually(() => expect(api.profiles.app.notifications.mutedUntil).toBeGreaterThan(Date.now()));
+    await user.click(await within(dialog).findByRole("button", { name: "Unmute" }));
+    await eventually(() => expect(api.profiles.app.notifications.mutedUntil).toBeNull());
+    await user.click(within(dialog).getByRole("button", { name: "Open System Settings ↗" }));
+    expect(api.calls.map((c) => c.method)).toContain("openNotificationSettings");
+  });
+});

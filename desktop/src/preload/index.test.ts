@@ -20,7 +20,9 @@ describe("preload", () => {
        "createBot", "listNodes", "getRuntimes", "addRuntime", "installRuntime", "loginRuntime", "submitForm", "getForm",
        "getProfiles", "onProfiles", "createProfile", "updateProfile", "deleteProfile", "switchProfile", "restartDaemons", "getPairing", "onPairing", "dismissPairing", "connectPairing", "testConnection", "detectLocalServer", "setAppSettings", "revealDir",
        "getCli", "installCli", "repairCli", "copyShellEnv", "copyPathLine",
-       "getUpdates", "onUpdates", "checkUpdates", "downloadUpdate", "installUpdate"].sort(),
+       "getUpdates", "onUpdates", "checkUpdates", "downloadUpdate", "installUpdate",
+       "setViewing", "onOpenChat", "notificationOffer", "enableNotifications",
+       "getNotificationRules", "setNotificationRule", "removeNotificationRule", "setNotificationSink", "openNotificationSettings"].sort(),
     );
     for (const v of Object.values(api)) expect(typeof v).toBe("function");
     await api.sendMessage({ chatId: 1, text: "x", attachments: [], idempotencyKey: "k" });

@@ -39,7 +39,7 @@ deadline; it resumes in the same session), `kill` (`axe task abort`),
 `node_stopped` (its node stopped and killed it), `reconciled` (its node went
 away without reporting it; `axe node reconcile` or `axe node --reconcile-note`
 ended it) or `spawn_failed` (it never started). Runs that ended before
-schema v54 have none. Code: `db::END_REASONS`.
+schema v55 have none. Code: `db::END_REASONS`.
 
 Tasks may declare prerequisites (`blocked_by`, `axe task deps`). A dependency wait
 is never stored: a task is ready when it is `pending`, every prerequisite is

@@ -1,7 +1,9 @@
 /**
  * The menu bar item itself: an Electron `Tray` with the Template icon for
  * how things stand, rebuilt from `trayMenu` on every change. An update
- * to download or install adds a badge beside the icon (its title, `•`).
+ * to download or install adds a badge beside the icon (its title, `•`);
+ * unread notifications put their count there (Settings: Dock & menu bar
+ * unread count).
  */
 import { Menu, Tray, nativeImage, type NativeImage } from "electron";
 import { updateBadge } from "../../shared/updates";
@@ -22,6 +24,7 @@ export class AppTray {
   private look: TrayLook | null = null;
   private menu: Menu | null = null;
   private badge = false;
+  private title = "";
 
   constructor(private readonly actions: TrayActions) {
     this.tray = new Tray(this.icon("offline"));
@@ -40,10 +43,14 @@ export class AppTray {
       this.look = look;
     }
     const badge = updateBadge(m.update);
-    if (badge !== this.badge) {
-      this.tray.setTitle(badge ? "•" : "");
-      this.badge = badge;
+    const n = m.notifications;
+    const count = n?.unread && n.badge ? String(n.unread) : "";
+    const title = [count, badge ? "•" : ""].filter(Boolean).join(" ");
+    if (title !== this.title) {
+      this.tray.setTitle(title);
+      this.title = title;
     }
+    this.badge = badge;
     const p = m.profiles.find((x) => x.id === m.activation.activeId);
     this.tray.setToolTip(p ? `Axe OS — ${p.name}` : "Axe OS");
     this.menu = Menu.buildFromTemplate(trayMenu(m, this.actions));

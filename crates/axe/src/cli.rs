@@ -147,6 +147,16 @@ enum Cmd {
         #[command(subcommand)]
         command: AskCmd,
     },
+    /// Subscriptions of a principal: the owner's notify, a bot's wake it
+    ///
+    /// The owner's subscriptions write notifications (Axe Desktop shows
+    /// them); a bot's are the ones `axe bot subscribe` sets. PRINCIPAL is
+    /// `owner` or `bot:<name>` (default: your own). Only the owner reads or
+    /// changes another principal's (a bot: another bot's with bot.control)
+    Subscription {
+        #[command(subcommand)]
+        command: SubscriptionCmd,
+    },
     /// Run token usage: fill it in from local run logs and report coverage
     Usage {
         #[command(subcommand)]
@@ -5128,6 +5138,145 @@ const REC_VALUES: [&str; 5] = [
     "should_not_exist",
 ];
 
+/// The target of an `axe subscription set` or `rm`: one of them.
+#[derive(clap::Args, Debug)]
+#[group(required = true, multiple = false)]
+struct SubTarget {
+    /// A label: tasks, routines and services carrying it
+    #[arg(long)]
+    label: Option<String>,
+    /// Everything (every task; routine and service events it names)
+    #[arg(long)]
+    all: bool,
+    /// One task (a watch, dropped when it is done)
+    #[arg(long)]
+    task: Option<i64>,
+    /// A service's events: its NAME
+    #[arg(long)]
+    service: Option<String>,
+    /// Every service's events
+    #[arg(long)]
+    all_services: bool,
+    /// A routine's events: its id
+    #[arg(long)]
+    routine: Option<String>,
+    /// Every routine's events
+    #[arg(long)]
+    all_routines: bool,
+    /// The owner's: one chat's messages (its id)
+    #[arg(long)]
+    chat: Option<String>,
+    /// The owner's: every chat's messages
+    #[arg(long)]
+    all_chats: bool,
+    /// The owner's: one bot's chat messages (its NAME)
+    #[arg(long)]
+    bot: Option<String>,
+}
+
+impl SubTarget {
+    fn body(&self) -> Value {
+        json!({
+            "label": self.label,
+            "all": self.all,
+            "task": self.task,
+            "service": all_or(&self.service, self.all_services),
+            "routine": all_or(&self.routine, self.all_routines),
+            "chat": all_or(&self.chat, self.all_chats),
+            "bot": self.bot,
+        })
+    }
+}
+
+#[derive(Subcommand)]
+enum SubscriptionCmd {
+    /// List a principal's subscriptions
+    List {
+        /// owner or bot:<name> (default: your own)
+        #[arg(long)]
+        principal: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create or change one subscription. The owner's notify on --events
+    /// (task: new, pending, blocked, escalated, done; service: started,
+    /// stopped, failed, crash_loop, run_finished; routine: fired, failed;
+    /// chat and bot: message, mention, observed; "" mutes the target).
+    /// Defaults on creation: escalated (label, all), done,escalated,blocked
+    /// (task), failures (service, routine), message (chat, bot). A bot's
+    /// take the same events as `axe bot subscribe --wake` and need --why
+    Set {
+        #[arg(long)]
+        principal: Option<String>,
+        #[command(flatten)]
+        target: SubTarget,
+        /// Events, comma separated ("" for none)
+        #[arg(long)]
+        events: Option<String>,
+        #[arg(long)]
+        why: Option<String>,
+    },
+    /// Remove one subscription
+    Rm {
+        #[arg(long)]
+        principal: Option<String>,
+        #[command(flatten)]
+        target: SubTarget,
+        #[arg(long)]
+        why: Option<String>,
+    },
+}
+
+fn run_subscription(c: &Client, command: &SubscriptionCmd) -> Result<()> {
+    use crate::subscription::Subscription;
+    match command {
+        SubscriptionCmd::List { principal, json } => {
+            let mut q: Vec<(&str, &str)> = Vec::new();
+            if let Some(p) = principal {
+                q.push(("principal", p));
+            }
+            let v: Value = c.get("/api/subscriptions", &q)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                return Ok(());
+            }
+            let subs: Vec<Subscription> =
+                serde_json::from_value(v["subscriptions"].clone()).unwrap_or_default();
+            if subs.is_empty() {
+                println!("no subscriptions");
+            }
+            for s in &subs {
+                println!("{}", format_subscription(s));
+            }
+        }
+        SubscriptionCmd::Set {
+            principal,
+            target,
+            events,
+            why,
+        } => {
+            let mut body = target.body();
+            body["principal"] = json!(principal);
+            body["wake"] = json!(event_list(events));
+            body["why"] = json!(why);
+            let s: Subscription = c.send("POST", "/api/subscriptions", body)?;
+            println!("{}", format_subscription(&s));
+        }
+        SubscriptionCmd::Rm {
+            principal,
+            target,
+            why,
+        } => {
+            let mut body = target.body();
+            body["principal"] = json!(principal);
+            body["why"] = json!(why);
+            let _: Value = c.send("POST", "/api/subscriptions/remove", body)?;
+            println!("unsubscribed");
+        }
+    }
+    Ok(())
+}
+
 #[derive(Subcommand)]
 enum AskCmd {
     /// List asks made in a window, oldest first
@@ -7024,6 +7173,17 @@ fn format_subscription_target(s: &crate::subscription::Subscription) -> String {
             s.batch_seconds
         );
     }
+    if let Some(chat) = &s.chat {
+        let chat = if chat == "*" {
+            "*".to_string()
+        } else {
+            format!("#{chat}")
+        };
+        return format!("chat {chat}\tevents={}", join(&s.wake));
+    }
+    if let Some(bot) = &s.bot {
+        return format!("bot {bot}\tevents={}", join(&s.wake));
+    }
     let source = match (&s.service, &s.routine) {
         (Some(svc), _) => Some(format!("service {svc}")),
         (_, Some(r)) if r == "*" => Some("routine *".to_string()),
@@ -7888,8 +8048,18 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
     (
         "Primitives",
         &[
-            "task", "bot", "chat", "tg", "service", "tunnel", "goal", "routine", "rule", "ask",
+            "task",
+            "bot",
+            "chat",
+            "tg",
+            "service",
+            "tunnel",
+            "goal",
+            "routine",
+            "rule",
+            "ask",
             "form",
+            "subscription",
         ],
     ),
     (
@@ -8595,6 +8765,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         }
         Cmd::Goal { command } => run_goal(&client(), command)?,
         Cmd::Ask { command } => run_ask(&client(), command)?,
+        Cmd::Subscription { command } => run_subscription(&client(), command)?,
         Cmd::Rule { command } => run_rule(&client(), command.clone())?,
         Cmd::Repo {
             command: RepoCmd::Sync { name, dir },

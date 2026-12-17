@@ -494,3 +494,14 @@
     text-align: left;
   }
 }
+/* Notification Rules: the subscriptions the section does not edit. */
+.ruleList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  margin: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  list-style: none;
+}

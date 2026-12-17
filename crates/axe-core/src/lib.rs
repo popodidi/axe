@@ -41,6 +41,7 @@ pub mod node_bind;
 pub mod node_identity;
 pub mod node_metrics;
 pub mod node_watch;
+pub mod notification;
 pub mod owner_views;
 pub mod provider;
 pub mod proxy;
@@ -77,3 +78,11 @@ pub mod voice;
 /// bot wakes. Bound here, at the composition root, so `db` never names its
 /// listeners.
 pub const EVENT_SINK: db::EventSink = subscription::fan_out;
+
+/// Who hears an `axe_chat` message as it is stored, and a member's read
+/// cursor as it moves, inside the writing transaction: notifications for
+/// the owner (store doc
+/// harvis/docs/decisions/axe-desktop-notifications-design.md §4). Bound
+/// here, so `messaging` never names its listeners.
+pub const MESSAGE_SINK: messaging::MessageSink = notification::message_posted;
+pub const READ_SINK: messaging::ReadSink = notification::chat_read;

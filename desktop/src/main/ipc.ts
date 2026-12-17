@@ -72,8 +72,18 @@ export type IpcDeps = {
   transcriber?: Transcriber;
   app: { rendererFile: string; devServer?: string };
   openExternal: (url: string) => Promise<void>;
+  /** The owner's notifications on this Mac; absent: the calls answer 404. */
+  notify?: NotifyIpc;
   /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
   trace?: (channel: string, reply: unknown) => void;
+};
+
+export type NotifyIpc = {
+  setViewing(chatIds: number[]): void;
+  offer(): Promise<Result<{ offer: boolean }>>;
+  enable(): Promise<Result<null>>;
+  /** Opens the system's notification settings (macOS only). */
+  openSettings(): Promise<Result<null>>;
 };
 
 /** What the renderer knows about profiles: redacted views only. */
@@ -152,6 +162,36 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // An invalid draft is dropped.
     }
   });
+  ipc.on(CH.setViewing, (e, ids) => {
+    if (!validSender(e.senderFrame, d.app)) return;
+    try {
+      d.notify?.setViewing(...validate.viewing(ids));
+    } catch {
+      // Invalid: dropped.
+    }
+  });
+  const noNotify = () => refused(404, "Notifications are not available in this build");
+  handle(CH.notificationOffer, guard(() => (d.notify ? d.notify.offer() : noNotify())));
+  handle(CH.enableNotifications, guard(() => (d.notify ? d.notify.enable() : noNotify())));
+  handle(
+    CH.getNotificationRules,
+    guard(async () => {
+      const [subs, sinks] = await Promise.all([b.listSubscriptions(), b.listSinks()]);
+      if (!subs.ok) return subs;
+      if (!sinks.ok) return sinks;
+      return ok({ subscriptions: subs.value, sinks: sinks.value });
+    }),
+  );
+  handle(CH.setNotificationRule, guard((r: unknown) => b.setSubscription(...validate.rule(r))));
+  handle(
+    CH.removeNotificationRule,
+    guard(async (t: unknown) => {
+      const r = await b.removeSubscription(...validate.removeRule(t));
+      return r.ok ? ok(null) : r;
+    }),
+  );
+  handle(CH.setNotificationSink, guard((c: unknown) => b.setSink(...validate.sink(c))));
+  handle(CH.openNotificationSettings, guard(() => (d.notify ? d.notify.openSettings() : noNotify())));
   const open = async (url: string): Promise<Result<null>> => {
     if (!allowedExternal(url, b.serverUrl)) return refused(403, "that link may not open outside the app");
     await d.openExternal(url);

@@ -354,3 +354,43 @@ export type FormState = FormSubmitted | null;
 export function formLinksIn(text: string): string[] {
   return [...text.matchAll(/https?:\/\/[^\s<>()]+#f=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g)].map((m) => m[0]);
 }
+
+/** One notification of the owner's log (`GET /api/notifications`, the
+ * chat socket's `notification` frame; store doc
+ * harvis/docs/decisions/axe-desktop-notifications-design.md). `data` holds
+ * what opens its source: `chat_id`, `message_id`, `parent_chat_id` for a
+ * chat message, `task_id` for a task. */
+export type AxeNotification = {
+  id: number;
+  principal?: string;
+  /** `task.escalated`, `service.failed`, `routine.failed`, `chat.message`, `chat.mention`, ... */
+  kind: string;
+  origin_channel: string;
+  /** `task:12`, `service:feed`, `routine:3`, `chat:<chat>:<message>`. */
+  source_ref: string;
+  title: string;
+  body: string;
+  severity: string;
+  data: Record<string, unknown>;
+  created_at: string;
+  read_at?: string | null;
+};
+
+/** Where the owner's notification log stands. */
+export type NotifCursor = { last: number; read_seq: number; unread: number };
+
+/** One subscription of a principal (`GET /api/subscriptions`). The owner's
+ * notify on `wake` (empty: muted). */
+export type Subscription = {
+  principal?: string;
+  target_kind: string;
+  target_id: string;
+  wake: string[];
+};
+
+/** A delivery subscriber (`GET /api/notification-sinks`). */
+export type NotificationSink = {
+  sink: "desktop" | "telegram";
+  enabled: boolean;
+  config: { bot?: string; delay_seconds?: number };
+};
