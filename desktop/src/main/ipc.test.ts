@@ -79,6 +79,8 @@ describe("IPC boundary", () => {
       [CH.sendMessage, [{ chatId: 1, text: "x".repeat(32 * 1024 + 1), idempotencyKey: "k" }]],
       [CH.sendMessage, [{ chatId: 1, text: "x", idempotencyKey: "" }]],
       [CH.sendMessage, [{ chatId: 1, text: "x", idempotencyKey: "k", attachments: [{ sha256: "nope", name: "f" }] }]],
+      [CH.sendMessage, [{ chatId: 1, text: "x", idempotencyKey: "k", replyTo: "7" }]],
+      [CH.sendMessage, [{ chatId: 1, text: "x", idempotencyKey: "k", replyTo: -1 }]],
       [CH.editMessage, [1, 2, { text: "x", delete: true }]],
       [CH.editMessage, [1, 2, { delete: false }]],
       [CH.pressButton, [1, 2, "x".repeat(65), "k"]],
@@ -100,6 +102,9 @@ describe("IPC boundary", () => {
     expect(bridge.uploadBlob).not.toHaveBeenCalled();
     await call(CH.sendMessage, APP, { chatId: 1, text: "hi", idempotencyKey: "k1", attachments: [{ sha256: sha, name: "f.png", mime: "image/png", size: 3 }] });
     expect(bridge.sendMessage).toHaveBeenCalledWith({ chatId: 1, text: "hi", attachments: [{ sha256: sha, name: "f.png", mime: "image/png", size: 3 }], idempotencyKey: "k1" });
+    // A reply names the quoted message.
+    await call(CH.sendMessage, APP, { chatId: 1, text: "yes", idempotencyKey: "k2", replyTo: 7 });
+    expect(bridge.sendMessage).toHaveBeenLastCalledWith({ chatId: 1, text: "yes", attachments: [], idempotencyKey: "k2", replyTo: 7 });
     await call(CH.uploadBlob, APP, { name: "../../etc/passwd", mime: "text/plain", bytes: new Uint8Array(3) });
     expect(bridge.uploadBlob).toHaveBeenCalledWith({ name: ".._.._etc_passwd", mime: "text/plain", bytes: new Uint8Array(3) });
   });

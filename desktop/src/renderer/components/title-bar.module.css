@@ -1,8 +1,11 @@
 /* The chrome strip on macOS (titleBarStyle "hiddenInset"): the window's
    top band, level with the traffic lights, that drags the window. It comes
    first in the document, so every control drawn over it later (its own
-   buttons, the banners, the First-Run card, dialogs) cuts itself out with
-   `no-drag` (Electron applies regions in document order). */
+   buttons, the profile pill, menus, dialog panels, the First-Run and
+   companion cards) cuts itself out with `no-drag` (Electron applies regions
+   in document order). Nothing else may: a full-window scrim (`data-scrim`:
+   ⌘K, the lightbox) leaves the strip alone, so the window drags on every
+   screen (tests/lab.spec.ts "top band"). */
 .bar {
   position: fixed;
   top: 0;
@@ -62,6 +65,6 @@
   stroke-linejoin: round;
 }
 
-:global(:is(button, input, select, textarea, a, label, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], [data-axe-layer], [data-no-drag])) {
+:global(:is(button, input, select, textarea, a, label, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], [data-axe-layer], [data-no-drag]):not([data-scrim])) {
   -webkit-app-region: no-drag;
 }

@@ -25,6 +25,9 @@
  * chat scrolls the main chat to it (loading older history until it is
  * there) and marks it briefly; narrow, the thread closes first.
  *
+ * A reply's quote (Reply, or a bot's `reply_to`) scrolls its own list to
+ * the original the same way, loading older history until it is there.
+ *
  * The thread pane opens and closes with the shared side-panel motion
  * (`@axe-os/ui` SlidePane): wide, the boundary moves; narrow, the pane
  * slides over the primary chat from the right. Reduced motion: at once.
@@ -111,7 +114,7 @@ function MessageList({
   onChat: (id: number) => void;
   empty: ReactNode;
   /** A thread's root message: first in the scroll, before the replies separator. */
-  root?: { chat: Chat; m: ChatMessage; readOnly: boolean };
+  root?: { chat: Chat; m: ChatMessage; readOnly: boolean; quoted?: ChatMessage };
   /** Scroll to this message (loading older history first) and mark it. */
   jump?: Jump | null;
   /** The root's Show in chat. */
@@ -133,6 +136,14 @@ function MessageList({
   /** Ids already on screen: only messages after the first load are new. */
   const seen = useRef<Set<number> | null>(null);
   const [entering, setEntering] = useState<number | null>(null);
+  /** A jump from the host (Show in chat) or from a reply's quote here. */
+  const [goto, setGoto] = useState<Jump | null>(jump);
+  const [hostJump, setHostJump] = useState(jump);
+  if (jump !== hostJump) {
+    setHostJump(jump);
+    if (jump) setGoto(jump);
+  }
+  const showQuoted = (id: number) => setGoto((g) => ({ id, n: (g?.n ?? 0) + 1 }));
   /** A jump's message once it is in the list, until it is scrolled to. */
   const [target, setTarget] = useState<number | null>(null);
   const [flash, setFlash] = useState<number | null>(null);
@@ -177,16 +188,16 @@ function MessageList({
   }, [api, attended, chat.id, last, me, readOnly]);
   // A jump: older pages may arrive first, and must not pull the list to its end.
   useEffect(() => {
-    if (!jump) return;
+    if (!goto) return;
     let live = true;
     atEnd.current = false;
-    void loadUntil(api, qc, chat.id, jump.id)
-      .then((found) => live && found && setTarget(jump.id))
+    void loadUntil(api, qc, chat.id, goto.id)
+      .then((found) => live && found && setTarget(goto.id))
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [api, qc, chat.id, jump]);
+  }, [api, qc, chat.id, goto]);
   useLayoutEffect(() => {
     if (target === null) return;
     const el = box.current?.querySelector<HTMLElement>(`[data-message-id="${target}"]`);
@@ -202,6 +213,7 @@ function MessageList({
     return () => clearTimeout(t);
   }, [flash]);
   // The press each message got (a `button` message names it): its buttons show as decided.
+  const byId = useMemo(() => new Map((list ?? []).map((x) => [x.id, x])), [list]);
   const decided = useMemo(() => {
     const out = new Map<number, Decision>();
     for (const x of list ?? []) {
@@ -236,6 +248,8 @@ function MessageList({
         follows={i > 0 && list[i - 1].sender === m.sender}
         flash={m.id === flash}
         decided={decided.get(m.id)}
+        quoted={m.reply_to != null ? byId.get(m.reply_to) : undefined}
+        onShowQuoted={showQuoted}
         onOpenThread={onOpenThread}
         onChat={onChat}
       />
@@ -269,6 +283,8 @@ function MessageList({
               inThread
               readOnly={root.readOnly}
               canThread={false}
+              quoted={root.quoted}
+              onShowQuoted={onShowInChat}
               onShowInChat={onShowInChat && (() => onShowInChat(root.m.id))}
               onOpenThread={() => {}}
               onChat={onChat}
@@ -505,7 +521,7 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
         />
         <div className={styles.dock} data-variant="primary">
           {!readOnly && <StatusLine chat={chat} bot={title} />}
-          {readOnly ? <ReadOnlyFooter chat={chat} /> : <Composer chatId={chat.id} variant="primary" placeholder={`Message ${title}…`} />}
+          {readOnly ? <ReadOnlyFooter chat={chat} /> : <Composer chatId={chat.id} me={me} variant="primary" placeholder={`Message ${title}…`} />}
         </div>
       </div>
       {thread && <ThreadResizer width={threadWidth} onWidth={resize} />}
@@ -539,12 +555,12 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
             onOpenThread={() => {}}
             onChat={onChat}
             empty="No replies yet"
-            root={root && { chat, m: root, readOnly }}
+            root={root && { chat, m: root, readOnly, quoted: parent.data?.find((m) => m.id === root.reply_to) }}
             onShowInChat={showInChat}
           />
           <div className={styles.dock} data-variant="thread">
             {!threadReadOnly && <StatusLine chat={shown} bot={title} />}
-            {threadReadOnly ? <ReadOnlyFooter chat={shown} /> : <Composer chatId={shown.id} variant="thread" placeholder="Reply in thread…" />}
+            {threadReadOnly ? <ReadOnlyFooter chat={shown} /> : <Composer chatId={shown.id} me={me} variant="thread" placeholder="Reply in thread…" />}
           </div>
         </SlidePane>
       )}

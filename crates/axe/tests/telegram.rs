@@ -7630,9 +7630,9 @@ fn command_menu_lists_the_routed_commands_for_the_owner_only() {
         .iter()
         .map(|(c, _)| *c)
         .collect();
-    assert_eq!(names.len(), 10, "{names:?}");
+    assert_eq!(names.len(), 11, "{names:?}");
     for c in [
-        "runtimes", "node", "cost", "goals", "services", "routines", "board", "cancel",
+        "runtimes", "node", "cost", "goals", "services", "routines", "stt", "board", "cancel",
     ] {
         assert!(names.contains(&c), "{c} in {names:?}");
     }

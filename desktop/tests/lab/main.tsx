@@ -13,6 +13,9 @@
 // `?state=forms`: sealed form cards in chat (see below).
 // `?state=history`: cos's greeting has a thread, and 240 newer messages
 // put it far past the latest page (Show in chat loads older history).
+// `?state=replies`: quote replies (task 3821) in cos's chat: the owner and
+// cos discuss several things, cos answers earlier messages with `reply_to`
+// (one long, one a file, one deleted since), and the owner replies too.
 // `?state=multinode`: the multi-node contract's screens: a local profile
 // whose node has no signed-in runtime (the HUD's banner), and a remote
 // profile whose node enrolled as `macbook-pro-2`.
@@ -122,6 +125,21 @@ if (state === "buttons") {
   const asked = api.say(1, "bot:cos", "Merge PR 512 now that CI is green? See task:42.", { refs: ["task:42"], buttons: [["Merge", "merge"], ["Hold", "hold"]] });
   api.say(1, "owner", "hold", { kind: "button", flags: { press: { message: asked.id, data: "hold", label: "Hold" } } });
   api.say(3, "bot:cos", "ops, restart the runner?", { buttons: [["Restart", "restart"], ["Leave it", "leave"]] });
+}
+if (state === "replies") {
+  api.messages.set(1, []);
+  const say = (sender: string, text: string, o: Parameters<typeof api.say>[3] = {}) => api.say(1, sender, text, o);
+  const deploy = say("owner", "Three things today: the staging deploy, the flaky metrics test, and the release notes for 0.13.");
+  const shot = say("owner", "", { attachments: [{ sha256: "a".repeat(64), name: "release-notes-0.13.md", mime: "text/markdown", size: 4200 }] });
+  const flaky = say("owner", "The metrics test failed twice on main this morning; the healthz probe timed out after the server restarted under load, which looks like the same race we saw last week in server.rs.");
+  const gone = say("owner", "Also, can you rename the runner?");
+  say("bot:cos", "Staging deploy is green: 4fadc8b is live and the node followed in about three minutes.", { replyTo: deploy.id });
+  say("bot:cos", "Same race: the probe starts before the listener binds. I will add a readiness wait and rerun it ten times.", { replyTo: flaky.id });
+  say("bot:cos", "The notes read well; I would move the Desktop section first.", { replyTo: shot.id });
+  say("bot:cos", "Which runner did you mean?", { replyTo: gone.id });
+  gone.flags = { deleted: true };
+  gone.text = "";
+  say("owner", "Great, thanks.", { replyTo: deploy.id + 4 });
 }
 // A voice-like level, so the recording meter moves as it does on a Mac.
 setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);
