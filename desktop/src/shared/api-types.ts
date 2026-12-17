@@ -105,7 +105,8 @@ export type MessageFlags = {
   transcript?: { text?: string; error?: string; lang?: string };
   hop_capped?: boolean;
   throttled?: string;
-  press?: { message: number; data: string };
+  /** A button press (`kind: "button"`, messaging.rs `press`): the message and button it pressed. */
+  press?: { message: number; data: string; label?: string };
   /** A sealed form's card (`axe form ask --channel chat`): the server keeps `state` current. */
   form?: FormCard;
 };
@@ -141,7 +142,11 @@ export function flagsOf(m: Pick<ChatMessage, "flags">): MessageFlags {
   if (f.hop_capped === true) out.hop_capped = true;
   if (typeof f.throttled === "string") out.throttled = f.throttled;
   if (isObject(f.press) && typeof f.press.message === "number" && typeof f.press.data === "string")
-    out.press = { message: f.press.message, data: f.press.data };
+    out.press = {
+      message: f.press.message,
+      data: f.press.data,
+      ...(typeof f.press.label === "string" ? { label: f.press.label } : {}),
+    };
   if (isObject(f.form)) {
     const c = f.form;
     if (typeof c.id === "string" && /^[0-9a-f]{32}$/.test(c.id) && typeof c.link === "string")

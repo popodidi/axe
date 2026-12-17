@@ -29,14 +29,14 @@
  */
 import { SlidePane, usePaneMotion } from "@axe-os/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { botsOf, isReadOnly, isThread, type Chat, type ChatMessage } from "../../shared/api-types";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { botsOf, flagsOf, isReadOnly, isThread, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
 import { loadUntil, threadOf, useMessages } from "../chat-data";
 import { StatusLine } from "./bot-status";
 import { Composer } from "./composer";
-import { MessageView } from "./message-view";
+import { MessageView, type Decision } from "./message-view";
 import styles from "./chat-surface.module.css";
 
 export function chatTitle(chat: Chat, me: string) {
@@ -154,6 +154,15 @@ function MessageList({
     const t = setTimeout(() => setFlash(null), FLASH_MS);
     return () => clearTimeout(t);
   }, [flash]);
+  // The press each message got (a `button` message names it): its buttons show as decided.
+  const decided = useMemo(() => {
+    const out = new Map<number, Decision>();
+    for (const x of list ?? []) {
+      const p = x.kind === "button" ? flagsOf(x).press : undefined;
+      if (p) out.set(p.message, { data: p.data });
+    }
+    return out;
+  }, [list]);
   let content: ReactNode;
   if (q.isPending) content = <p className={styles.note}>Loading…</p>;
   else if (q.isError)
@@ -179,6 +188,7 @@ function MessageList({
         entering={m.id === entering}
         follows={i > 0 && list[i - 1].sender === m.sender}
         flash={m.id === flash}
+        decided={decided.get(m.id)}
         onOpenThread={onOpenThread}
         onChat={onChat}
       />

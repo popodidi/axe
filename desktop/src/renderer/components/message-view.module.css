@@ -172,7 +172,91 @@
   align-items: center;
   gap: var(--button-row-gap);
 }
-.botButton,
+/* The message's actions (option A, task 3755): 12px from the text or the
+   ref cards above (with the column's 4px), more than within a group, so the group
+   reads as the message's foot, never as more chips. */
+.buttons {
+  margin-top: var(--space-1);
+}
+/* Controls, not chips: the control height, the control radius (chips are
+   pills, cards are wells), a medium label, and the control edge. The first
+   is the one solid action; a long label wraps inside its button. */
+.botButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-height-default);
+  padding: var(--space-4px) var(--space-12px);
+  border: var(--border-control);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  line-height: var(--lh-control);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+/* On a bubble (surface-1 dark, surface-2 light) the hover fill and the
+   chosen fill are the stronger neutral, so both stay visible. */
+.botButton:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--surface-3);
+}
+.botButton[data-primary] {
+  border-color: var(--action-bg);
+  background: var(--action-bg);
+  color: var(--action-fg);
+}
+.botButton[data-primary]:is(:hover, :focus-visible):not(:disabled) {
+  border-color: var(--action-hover);
+  background: var(--action-hover);
+}
+.botLabel {
+  overflow-wrap: anywhere;
+}
+/* Pressed or decided: the others are disabled (a quiet edge, disabled
+   text); the chosen one keeps the neutral selected fill, its weight and a
+   check (a spinner while the press is in flight). */
+.botButton:disabled {
+  border-color: var(--border-color);
+  color: var(--text-disabled);
+  cursor: default;
+}
+.botButton[aria-pressed="true"] {
+  border-color: var(--border-control-color);
+  background: var(--surface-3);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.botButton .icon {
+  flex-shrink: 0;
+  stroke-width: 1.6;
+}
+.spinner {
+  flex-shrink: 0;
+  width: var(--space-2);
+  height: var(--space-2);
+  border: 1px solid currentcolor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin calc(var(--duration-layout) * 3) linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
 .reaction,
 .threadPill {
   height: var(--control-height-compact);
@@ -186,18 +270,8 @@
   cursor: pointer;
   transition: border-color var(--duration-fast) var(--ease-standard);
 }
-.botButton:hover:not(:disabled),
 .reaction:hover:not(:disabled) {
   border: var(--border-control);
-}
-.botButton:disabled {
-  cursor: default;
-  color: var(--text-secondary);
-}
-.botButton[aria-pressed="true"] {
-  background: var(--surface-selected);
-  color: var(--text-primary);
-  font-weight: var(--weight-semibold);
 }
 .reaction {
   height: var(--chip-height);
@@ -210,9 +284,18 @@
   font-variant-numeric: tabular-nums;
 }
 /* The ref dock under the text (RefDock: cards or chips), at most media
-   width so a card never stretches a wide bubble. */
+   width so a card never stretches a wide bubble, and 8px under the text
+   (the scale's group step; the column's 4px is for lines within a group). */
 .refs {
   max-width: var(--media-max-width);
+  margin-top: var(--space-4px);
+}
+/* A bubble that ends in a block (ref cards or the buttons) insets it from
+   the bottom edge as from the sides: text has its own leading, so 8px reads
+   even under a line of text, but a card's edge needs the full side inset
+   (task 3755, owner #288: 12px left vs 8px bottom before). */
+.message:has(> .refs, > .buttons):not(:has(> .reactions, > .threadPill, > .error)) {
+  padding-bottom: var(--space-12px);
 }
 /* An inline ref chip sits in a line of prose: no taller than the line. */
 .inlineRef {
