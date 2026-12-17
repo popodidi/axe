@@ -172,17 +172,22 @@ test("reduced motion: no rise, no glide, the same top-anchoring at once", async 
 
 test("threads follow the same rules", async ({ page }) => {
   await open(page);
-  // Open a thread on the last visible message.
+  // Open a draft thread on the last visible message, then send its first
+  // message so the thread exists before incoming replies arrive (task 3826).
   const lastArticle = lane(page).locator("article").last();
+  const rootId = Number(await lastArticle.getAttribute("data-message-id"));
   await lastArticle.hover();
   await lastArticle.getByRole("button", { name: "Reply in thread" }).click();
   const pane = page.locator('[data-pane="thread"] [role="log"]');
   await expect(pane).toBeVisible();
-  const thread = await page.evaluate(() => {
-    const { api } = (window as unknown as { lab: Lab & { api: { chats: { id: number; kind: string }[] } } }).lab;
-    const threads = api.chats.filter((c) => c.kind === "thread");
-    return threads[threads.length - 1]!.id;
-  });
+  const composer = page.locator('[data-pane="thread"] textarea[data-composer="thread"]');
+  await composer.fill("Opening this thread.");
+  await composer.press("Enter");
+  await expect(pane).toContainText("Opening this thread.");
+  const thread = await page.evaluate((root) => {
+    const { api } = (window as unknown as { lab: Lab & { api: { chats: { id: number; kind: string; root_message_id?: number | null }[] } } }).lab;
+    return api.chats.find((c) => c.kind === "thread" && c.root_message_id === root)!.id;
+  }, rootId);
   await page.waitForTimeout(400);
   const stop = await startRecord(pane);
   const id = await say(page, thread, "bot:cos", tall(40));

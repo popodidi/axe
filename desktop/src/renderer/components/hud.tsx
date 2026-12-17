@@ -133,14 +133,33 @@ export function Hud({
     (card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea') ?? null)?.focus();
   /** Focus left the thread's composer: writing goes on in the chat's. */
   const typingInThread = () => !!document.activeElement?.matches('[data-pane="thread"] textarea');
+  const focusReturnRaf = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (focusReturnRaf.current !== null) cancelAnimationFrame(focusReturnRaf.current);
+    },
+    [],
+  );
   /** After a thread closes: the chat's composer when one was writing in
    * the thread (task 3826: the thread's composer had taken focus on open),
-   * else what opened the thread. */
-  const returnFocus = useCallback((typing: boolean) => {
-    const o = opener.current;
-    const main = () => card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea')?.focus();
-    requestAnimationFrame(() => (!typing && o?.isConnected ? o.focus() : main()));
-  }, []);
+   * else what opened the thread. Dropped if another thread or overlay
+   * opens before the next frame so stale focus return never steals focus. */
+  const returnFocus = useCallback(
+    (typing: boolean) => {
+      const o = opener.current;
+      const closingChat = store.getState().chatId;
+      if (focusReturnRaf.current !== null) cancelAnimationFrame(focusReturnRaf.current);
+      const main = () => card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea')?.focus();
+      focusReturnRaf.current = requestAnimationFrame(() => {
+        focusReturnRaf.current = null;
+        const s = store.getState();
+        if (s.threadId !== null || s.threadDraft !== null || s.chatId !== closingChat || s.form === "pill" || s.cmdk || s.lightbox) return;
+        if (!typing && o?.isConnected) o.focus();
+        else main();
+      });
+    },
+    [store],
+  );
 
   /** Opens (or finds) the owner's chat with `name` and shows it, composer focused. */
   const openBot = useCallback(
