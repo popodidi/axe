@@ -5812,10 +5812,19 @@ fn run_ask(c: &Client, command: &AskCmd) -> Result<()> {
 
 fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
     use crate::goal::{Detail, Event, Goal};
-    let action = |name: &str, action: &str, body: Value| -> Result<()> {
-        let g: Goal = c.send("POST", &format!("/api/goals/{name}/{action}"), body)?;
+    use axe_service::ops::goal as op;
+    let action = |name: &str, op: &axe_service::Op, body: Value| -> Result<()> {
+        let g: Goal = c.send(op.method(), &op.url(&[name]), body)?;
         println!("{}", format_goal_line(&g));
         Ok(())
+    };
+    // A state or membership change's body.
+    let change = |why: &str, owner_ref: &Option<String>, bot: Option<&String>| -> Result<Value> {
+        Ok(serde_json::to_value(op::Change {
+            why: why.to_string(),
+            owner_ref: owner_ref.clone(),
+            bot: bot.cloned(),
+        })?)
     };
     match command {
         GoalCmd::Add {
@@ -5829,10 +5838,14 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
             if let Some(o) = owner {
                 goal.owner = Some(o.clone());
             }
+            let add = op::Add {
+                goal,
+                owner_ref: owner_ref.clone(),
+            };
             let g: Goal = c.send(
-                "POST",
-                "/api/goals",
-                json!({"goal": goal, "owner_ref": owner_ref}),
+                op::ADD.method(),
+                &op::ADD.url(&[]),
+                serde_json::to_value(add)?,
             )?;
             println!("{}", format_goal_line(&g));
         }
@@ -5853,7 +5866,7 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
             if let Some(s) = state {
                 q.push(("state", s));
             }
-            let goals: Vec<Goal> = c.get("/api/goals", &q)?;
+            let goals: Vec<Goal> = c.get(&op::LIST.url(&[]), &q)?;
             if *json {
                 return print_json(&goals);
             }
@@ -5866,7 +5879,7 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
             }
         }
         GoalCmd::Show { name, json } => {
-            let d: Detail = c.get(&format!("/api/goals/{name}"), &[])?;
+            let d: Detail = c.get(&op::SHOW.url(&[name]), &[])?;
             if *json {
                 return print_json(&d);
             }
@@ -5927,10 +5940,8 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
             full,
             json,
         } => {
-            let events: Vec<Event> = c.get(
-                &format!("/api/goals/{name}/events"),
-                &[("limit", &limit.to_string())],
-            )?;
+            let events: Vec<Event> =
+                c.get(&op::LOG.url(&[name]), &[("limit", &limit.to_string())])?;
             if *json {
                 return print_json(&events);
             }
@@ -5950,14 +5961,22 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
             owner_ref,
         } => {
             let intent = intent_file.as_ref().map(read_file).transpose()?;
+            let set = op::Set {
+                edit: crate::goal::Edit {
+                    intent,
+                    deadline: deadline.clone(),
+                    budget_cost_week: budget_cost_week.clone(),
+                    budget_attention_week: budget_attention_week.clone(),
+                    add_labels: label.clone(),
+                    remove_labels: unlabel.clone(),
+                },
+                why: why.clone(),
+                owner_ref: owner_ref.clone(),
+            };
             let g: Goal = c.send(
-                "PATCH",
-                &format!("/api/goals/{name}"),
-                json!({"intent": intent, "deadline": deadline,
-                    "budget_cost_week": budget_cost_week,
-                    "budget_attention_week": budget_attention_week,
-                    "add_labels": label, "remove_labels": unlabel,
-                    "why": why, "owner_ref": owner_ref}),
+                op::SET.method(),
+                &op::SET.url(&[name]),
+                serde_json::to_value(set)?,
             )?;
             // A server from before goal labels ignores the fields.
             if label.iter().any(|l| !g.labels.contains(l))
@@ -5973,71 +5992,67 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
             name,
             why,
             owner_ref,
-        } => action(
-            name,
-            "activate",
-            json!({"why": why, "owner_ref": owner_ref}),
-        )?,
+        } => action(name, &op::ACTIVATE, change(why, owner_ref, None)?)?,
         GoalCmd::Pause {
             name,
             why,
             owner_ref,
-        } => action(name, "pause", json!({"why": why, "owner_ref": owner_ref}))?,
+        } => action(name, &op::PAUSE, change(why, owner_ref, None)?)?,
         GoalCmd::Resume {
             name,
             why,
             owner_ref,
-        } => action(name, "resume", json!({"why": why, "owner_ref": owner_ref}))?,
+        } => action(name, &op::RESUME, change(why, owner_ref, None)?)?,
         GoalCmd::Done {
             name,
             why,
             owner_ref,
-        } => action(name, "done", json!({"why": why, "owner_ref": owner_ref}))?,
+        } => action(name, &op::DONE, change(why, owner_ref, None)?)?,
         GoalCmd::Rm {
             name,
             why,
             owner_ref,
-        } => action(name, "drop", json!({"why": why, "owner_ref": owner_ref}))?,
+        } => action(name, &op::RM, change(why, owner_ref, None)?)?,
         GoalCmd::Rename {
             name,
             new_name,
             why,
             owner_ref,
-        } => action(
-            name,
-            "rename",
-            json!({"to": new_name, "why": why, "owner_ref": owner_ref}),
-        )?,
+        } => {
+            let rename = op::Rename {
+                to: new_name.clone(),
+                why: why.clone(),
+                owner_ref: owner_ref.clone(),
+            };
+            action(name, &op::RENAME, serde_json::to_value(rename)?)?
+        }
         GoalCmd::Join {
             name,
             bot,
             why,
             owner_ref,
-        } => action(
-            name,
-            "join",
-            json!({"bot": bot, "why": why, "owner_ref": owner_ref}),
-        )?,
+        } => action(name, &op::JOIN, change(why, owner_ref, Some(bot))?)?,
         GoalCmd::Leave {
             name,
             bot,
             why,
             owner_ref,
-        } => action(
-            name,
-            "leave",
-            json!({"bot": bot, "why": why, "owner_ref": owner_ref}),
-        )?,
+        } => action(name, &op::LEAVE, change(why, owner_ref, Some(bot))?)?,
         GoalCmd::Record {
             name,
             kind,
             task,
             text,
         } => {
+            let record = op::Record {
+                kind: kind.clone(),
+                task_id: *task,
+                body: text.clone(),
+            };
             let v: Value = c.send(
-                "POST",
-                &format!("/api/goals/{name}/events"),
-                json!({"kind": kind, "task_id": task, "body": text}),
+                op::RECORD.method(),
+                &op::RECORD.url(&[name]),
+                serde_json::to_value(record)?,
             )?;
             println!("event {}", v["event"]);
         }
@@ -7272,7 +7287,8 @@ fn task_inbox_hook(c: &Client, id: i64) {
         return;
     };
     let dir = PathBuf::from(dir);
-    let events: Vec<db::Event> = match c.get(&format!("/api/tasks/{id}/events"), &[]) {
+    let url = axe_service::ops::task::LOG.url(&[&id.to_string()]);
+    let events: Vec<db::Event> = match c.get(&url, &[]) {
         Ok(v) => v,
         Err(e) => return eprintln!("axe task inbox: {e:#}"),
     };
@@ -8776,7 +8792,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 return Ok(());
             }
             let id = id.expect("clap requires an id without --bot");
-            let t: db::Task = c.get(&format!("/api/tasks/{id}"), &[])?;
+            let t: db::Task = c.get(&axe_service::ops::task::SHOW.url(&[&id.to_string()]), &[])?;
             // The repos' own skills are read from the run workspace when it is
             // on this machine; without a config only the store is consulted.
             let cfg = config::default_path()
@@ -8839,6 +8855,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             }
         }
         Cmd::Routine { command } => {
+            use axe_service::ops::routine as op;
             let c = client();
             let value: Value = match command {
                 RoutineCmd::List { owner, label, repo } => {
@@ -8852,9 +8869,9 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                             q.push((k, v));
                         }
                     }
-                    c.get("/api/routines", &q)?
+                    c.get(&op::LIST.url(&[]), &q)?
                 }
-                RoutineCmd::Show { id } => c.get(&format!("/api/routines/{id}"), &[])?,
+                RoutineCmd::Show { id } => c.get(&op::SHOW.url(&[&id.to_string()]), &[])?,
                 RoutineCmd::Add { file, uses, owner }
                 | RoutineCmd::Set {
                     file, uses, owner, ..
@@ -8868,35 +8885,40 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     if let Some(o) = owner {
                         template.owner = Some(o.clone());
                     }
-                    let (method, path) = match command {
-                        RoutineCmd::Set { id, .. } => ("PUT", format!("/api/routines/{id}")),
-                        _ => ("POST", "/api/routines".to_string()),
+                    let (op, url) = match command {
+                        RoutineCmd::Set { id, .. } => (&op::SET, op::SET.url(&[&id.to_string()])),
+                        _ => (&op::ADD, op::ADD.url(&[])),
                     };
-                    c.send(method, &path, json!({"template":template}))?
+                    let save = op::Save {
+                        template: serde_json::to_value(template)?,
+                    };
+                    c.send(op.method(), &url, serde_json::to_value(save)?)?
                 }
                 RoutineCmd::Tasks { id, before } | RoutineCmd::Log { id, before } => {
-                    let kind = if matches!(command, RoutineCmd::Tasks { .. }) {
-                        "history"
+                    let op = if matches!(command, RoutineCmd::Tasks { .. }) {
+                        &op::TASKS
                     } else {
-                        "events"
+                        &op::LOG
                     };
                     c.get(
-                        &format!("/api/routines/{id}/{kind}"),
+                        &op.url(&[&id.to_string()]),
                         &[("before", &before.unwrap_or(i64::MAX).to_string())],
                     )?
                 }
                 RoutineCmd::Trigger { id, key } => c.send(
-                    "POST",
-                    &format!("/api/routines/{id}/trigger"),
-                    json!({"key":key}),
+                    op::TRIGGER.method(),
+                    &op::TRIGGER.url(&[&id.to_string()]),
+                    serde_json::to_value(op::Trigger {
+                        key: Some(key.clone()),
+                    })?,
                 )?,
                 RoutineCmd::Pause { id } | RoutineCmd::Resume { id } | RoutineCmd::Rm { id } => {
-                    let action = match command {
-                        RoutineCmd::Pause { .. } => "pause",
-                        RoutineCmd::Resume { .. } => "resume",
-                        _ => "archive",
+                    let op = match command {
+                        RoutineCmd::Pause { .. } => &op::PAUSE,
+                        RoutineCmd::Resume { .. } => &op::RESUME,
+                        _ => &op::RM,
                     };
-                    c.send("POST", &format!("/api/routines/{id}/{action}"), json!({}))?
+                    c.send(op.method(), &op.url(&[&id.to_string()]), json!({}))?
                 }
             };
             println!("{}", serde_json::to_string_pretty(&value)?);
@@ -9367,6 +9389,11 @@ fn run_cmd(cli: &Cli) -> Result<()> {
 }
 
 fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
+    use axe_service::ops::task as op;
+    /// A typed request body as the client sends it.
+    fn body(b: impl serde::Serialize) -> Result<Value> {
+        Ok(serde_json::to_value(b)?)
+    }
     match command {
         TaskCmd::Abort { id, run, timeout } => {
             let c = client();
@@ -9381,9 +9408,9 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(*timeout);
             loop {
                 let v: Value = c.send(
-                    "POST",
-                    &format!("/api/tasks/{id}/abort"),
-                    json!({"run":run}),
+                    op::ABORT.method(),
+                    &op::ABORT.url(&[&id.to_string()]),
+                    body(op::Abort { run })?,
                 )?;
                 if v["status"] == "confirmed" {
                     println!(
@@ -9415,22 +9442,20 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
         } => {
             let detail = detail_arg(detail.clone(), detail_file.clone())?.unwrap_or_default();
             let repos = (*no_repos || !repo.is_empty()).then_some(repo);
-            let mut body = json!({
-                    "title": title,
-                    "detail": detail,
-                    "state": state,
-                    "blocked_by": blocked_by,
-                    "agent": agent,
-                    "workload": workload,
-                    "goal": goal,
-                    "owner": owner,
-                    "repos": repos,
-                    "labels": label,
-            });
-            if let Some(u) = use_arg(uses, false)? {
-                body["use"] = json!(u);
-            }
-            let v: Value = client().send("POST", "/api/tasks", body)?;
+            let add = op::Add {
+                agent: agent.clone(),
+                title: title.clone(),
+                detail,
+                state: Some(state.clone()),
+                blocked_by: blocked_by.clone(),
+                workload: workload.clone(),
+                goal: goal.clone(),
+                owner: owner.clone(),
+                repos: repos.cloned(),
+                labels: label.clone(),
+                uses: use_arg(uses, false)?,
+            };
+            let v: Value = client().send(op::ADD.method(), &op::ADD.url(&[]), body(add)?)?;
             println!("{}", v["id"]);
         }
         TaskCmd::Deps {
@@ -9440,12 +9465,16 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             json,
         } => {
             let t: db::Task = if add.is_empty() && remove.is_empty() {
-                client().get(&format!("/api/tasks/{id}"), &[])?
+                client().get(&op::SHOW.url(&[&id.to_string()]), &[])?
             } else {
+                let deps = op::Deps {
+                    add: add.clone(),
+                    remove: remove.clone(),
+                };
                 let v: Value = client().send(
-                    "POST",
-                    &format!("/api/tasks/{id}/deps"),
-                    json!({ "add": add, "remove": remove }),
+                    op::DEPS.method(),
+                    &op::DEPS.url(&[&id.to_string()]),
+                    body(deps)?,
                 )?;
                 serde_json::from_value(v["task"].clone())?
             };
@@ -9479,7 +9508,7 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             if *all {
                 q.push(("all", "1"));
             }
-            let tasks: Vec<db::Task> = client().get("/api/tasks", &q)?;
+            let tasks: Vec<db::Task> = client().get(&op::LIST.url(&[]), &q)?;
             if *json {
                 print_json(&tasks)?;
             } else {
@@ -9496,7 +9525,7 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             }
         }
         TaskCmd::Show { id, json } => {
-            let t: db::Task = client().get(&format!("/api/tasks/{id}"), &[])?;
+            let t: db::Task = client().get(&op::SHOW.url(&[&id.to_string()]), &[])?;
             if *json {
                 print_json(&t)?;
             } else {
@@ -9513,7 +9542,7 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
         }
         TaskCmd::Inbox { id, hook: _ } => task_inbox_hook(&client(), *id),
         TaskCmd::Log { id, json, full } => {
-            let events: Vec<db::Event> = client().get(&format!("/api/tasks/{id}/events"), &[])?;
+            let events: Vec<db::Event> = client().get(&op::LOG.url(&[&id.to_string()]), &[])?;
             if *json {
                 print_json(&events)?;
             } else {
@@ -9544,29 +9573,32 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             let detail = detail_arg(detail.clone(), detail_file.clone())?;
             let repos = (*no_repos || !repo.is_empty()).then_some(repo);
             let not_before = not_before.as_deref().map(db::parse_wake).transpose()?;
-            let mut body = json!({
-                    "state": state,
-                    "title": title,
-                    "detail": detail,
-                    "note": note,
-                    "reset_runs": reset_runs,
-                    "not_before": not_before,
-                    "goal": goal,
-                    "owner": owner,
-                    "repos": repos,
-                    "add_labels": label,
-                    "remove_labels": unlabel,
-            });
-            if let Some(u) = use_arg(uses, *no_use)? {
-                body["use"] = json!(u);
-            }
-            let _: Value = client().send("PATCH", &format!("/api/tasks/{id}"), body)?;
+            let set = op::Set {
+                reset_runs: *reset_runs,
+                state: state.clone(),
+                title: title.clone(),
+                detail,
+                note: note.clone(),
+                not_before,
+                escalation_class: None,
+                goal: goal.clone(),
+                owner: owner.clone(),
+                repos: repos.cloned(),
+                add_labels: label.clone(),
+                remove_labels: unlabel.clone(),
+                uses: use_arg(uses, *no_use)?,
+            };
+            let _: Value = client().send(
+                op::SET.method(),
+                &op::SET.url(&[&id.to_string()]),
+                body(set)?,
+            )?;
         }
         TaskCmd::Done { id, note } => {
             let _: Value = client().send(
-                "PATCH",
-                &format!("/api/tasks/{id}"),
-                json!({"state": "done", "note": note}),
+                op::DONE.method(),
+                &op::DONE.url(&[&id.to_string()]),
+                body(op::Done { note: note.clone() })?,
             )?;
         }
         TaskCmd::Escalate {
@@ -9576,11 +9608,16 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             resume,
             class,
         } => {
+            let escalate = op::Escalate {
+                blocked: blocked.clone(),
+                resolver: resolver.clone(),
+                resume: resume.clone(),
+                class: class.clone(),
+            };
             let _: Value = client().send(
-                "POST",
-                &format!("/api/tasks/{id}/escalate"),
-                json!({ "blocked": blocked, "resolver": resolver, "resume": resume,
-                        "class": class }),
+                op::ESCALATE.method(),
+                &op::ESCALATE.url(&[&id.to_string()]),
+                body(escalate)?,
             )?;
         }
         TaskCmd::Classify {
@@ -9589,10 +9626,15 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             episode,
             workload,
         } => {
+            let classify = op::Classify {
+                escalation: escalation.clone(),
+                episode: *episode,
+                workload: workload.clone(),
+            };
             let _: Value = client().send(
-                "POST",
-                &format!("/api/tasks/{id}/classify"),
-                json!({ "escalation": escalation, "episode": episode, "workload": workload }),
+                op::CLASSIFY.method(),
+                &op::CLASSIFY.url(&[&id.to_string()]),
+                body(classify)?,
             )?;
         }
         TaskCmd::Wait {
@@ -9608,10 +9650,15 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
                 (None, Some(d)) => Some(format!("+{}", d.trim_start_matches('+'))),
                 (None, None) => unreachable!("clap requires --on, --until or --for"),
             };
+            let wait = op::Wait {
+                on: on.clone(),
+                until,
+                note: note.clone(),
+            };
             let _: Value = client().send(
-                "POST",
-                &format!("/api/tasks/{id}/wait"),
-                json!({ "on": on, "until": until, "note": note }),
+                op::WAIT.method(),
+                &op::WAIT.url(&[&id.to_string()]),
+                body(wait)?,
             )?;
         }
         TaskCmd::Note { id, text, file } => {
@@ -9621,23 +9668,29 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
                 (None, None) => unreachable!("clap requires text or --file"),
             };
             let _: Value = client().send(
-                "POST",
-                &format!("/api/tasks/{id}/notes"),
-                json!({ "body": body }),
+                op::NOTE.method(),
+                &op::NOTE.url(&[&id.to_string()]),
+                serde_json::to_value(op::Note { body })?,
             )?;
         }
         TaskCmd::Protect { id, clear, note } => {
+            let protect = op::Protect {
+                clear: *clear,
+                note: note.clone(),
+            };
             let _: Value = client().send(
-                "POST",
-                &format!("/api/tasks/{id}/protect"),
-                json!({ "clear": clear, "note": note }),
+                op::PROTECT.method(),
+                &op::PROTECT.url(&[&id.to_string()]),
+                body(protect)?,
             )?;
         }
         TaskCmd::Artifact { id, value } => {
             let _: Value = client().send(
-                "POST",
-                &format!("/api/tasks/{id}/artifacts"),
-                json!({ "value": value }),
+                op::ARTIFACT.method(),
+                &op::ARTIFACT.url(&[&id.to_string()]),
+                body(op::Artifact {
+                    value: value.clone(),
+                })?,
             )?;
         }
         TaskCmd::Approve {
@@ -9647,10 +9700,16 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             note,
             approval_ref,
         } => {
+            let approve = op::Approve {
+                sha: sha.clone(),
+                scope: scope.clone(),
+                note: note.clone(),
+                approval_ref: approval_ref.clone(),
+            };
             let _: Value = client().send(
-                "POST",
-                &format!("/api/tasks/{id}/approve"),
-                json!({ "sha": sha, "scope": scope, "note": note, "approval_ref": approval_ref }),
+                op::APPROVE.method(),
+                &op::APPROVE.url(&[&id.to_string()]),
+                body(approve)?,
             )?;
         }
         TaskCmd::Claim { by } => {

@@ -1,8 +1,16 @@
 /**
- * HUD geometry and layers (Zustand; server data lives in TanStack Query).
- * Esc closes only the topmost layer, in this order: lightbox, ⌘K, a voice
- * recording, the thread, Expanded (back to Compact), Compact (back to the
- * Pill). Each open layer also marks itself in the DOM with `data-axe-layer`.
+ * The companion store (Zustand; server data lives in TanStack Query): one
+ * companion surface in one of four forms, `pill`, `card`, `focus` (the
+ * large floating card) and `side` (docked beside the workspace on
+ * `side`, `width` px wide), and the layers over it.
+ *
+ * Keys (hud.tsx): ⌘B docks a floating form and floats the side back to
+ * `lastFloat` (Card, or Focus if it was Focus); ⌘⇧F toggles Card and
+ * Focus (from the Pill: Focus; docked: nothing); ⌘. takes control back
+ * from an agent (`takeOver`). Esc closes only the topmost layer, in this
+ * order: lightbox, ⌘K, a voice recording, the thread, Focus (back to
+ * Card), Card (back to the Pill). Docked, Esc closes only the thread. Each
+ * open layer also marks itself in the DOM with `data-axe-layer`.
  *
  * `composerFocus` is a chat (or thread) whose composer takes focus the
  * next time it renders for that chat: set when a chat is picked (⌘K, the
@@ -13,12 +21,22 @@
  */
 import { createContext, useContext } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
+import { SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
 
-export type HudMode = "collapsed" | "compact" | "expanded";
-export type Layer = "lightbox" | "cmdk" | "recording" | "thread" | "expanded" | "compact";
+export type Form = "pill" | "card" | "focus" | "side";
+export type FloatForm = "card" | "focus";
+export type Layer = "lightbox" | "cmdk" | "recording" | "thread" | "focus" | "card";
+
+export const clampWidth = (w: number) => Math.round(Math.min(SIDE_WIDTH.max, Math.max(SIDE_WIDTH.min, w)));
 
 export type HudState = {
-  mode: HudMode;
+  form: Form;
+  /** The floating form ⌘B floats the side back to. */
+  lastFloat: FloatForm;
+  side: CompanionSide;
+  width: number;
+  /** The side is being dragged to a new width: no glide, pointer-exact. */
+  resizing: boolean;
   chatId: number | null;
   threadId: number | null;
   cmdk: boolean;
@@ -27,9 +45,20 @@ export type HudState = {
   recording: boolean;
   /** Bumped when Esc cancels a recording. */
   cancelRecording: number;
+  /** From the Pill: the Card. Other forms stay. */
   open(): void;
+  /** Back to the Pill. */
   collapse(): void;
-  toggleExpand(): void;
+  /** ⌘⇧F: Card and Focus (the Pill opens in Focus; docked: nothing). */
+  toggleFocus(): void;
+  /** ⌘B: dock a floating form, or float the side back to `lastFloat`. */
+  toggleDock(): void;
+  setSide(side: CompanionSide): void;
+  setWidth(width: number): void;
+  setResizing(on: boolean): void;
+  /** ⌘.: ends an agent's control of the window. Remote control is not
+   * built yet, so there is nothing to end: false. The seam for it. */
+  takeOver(): boolean;
   setChat(id: number | null): void;
   openThread(id: number): void;
   closeThread(): void;
@@ -38,13 +67,17 @@ export type HudState = {
   setCmdk(open: boolean): void;
   setLightbox(l: { src: string; name: string } | null): void;
   setRecording(on: boolean): void;
-  /** Closes the topmost layer; which one, or null at the Pill. */
+  /** Closes the topmost layer; which one, or null when there is none. */
   escape(): Layer | null;
 };
 
-export function createHud(init: Partial<Pick<HudState, "mode" | "chatId" | "threadId">> = {}) {
+export function createHud(init: Partial<Pick<HudState, "form" | "lastFloat" | "side" | "width" | "chatId" | "threadId">> = {}) {
   return createStore<HudState>()((set, get) => ({
-    mode: "compact",
+    form: "card",
+    lastFloat: "card",
+    side: "right",
+    width: SIDE_WIDTH.default,
+    resizing: false,
     chatId: null,
     threadId: null,
     cmdk: false,
@@ -53,9 +86,20 @@ export function createHud(init: Partial<Pick<HudState, "mode" | "chatId" | "thre
     recording: false,
     cancelRecording: 0,
     ...init,
-    open: () => set((s) => (s.mode === "collapsed" ? { mode: "compact" } : {})),
-    collapse: () => set({ mode: "collapsed", cmdk: false, lightbox: null }),
-    toggleExpand: () => set((s) => ({ mode: s.mode === "expanded" ? "compact" : "expanded" })),
+    open: () => set((s) => (s.form === "pill" ? { form: "card" } : {})),
+    collapse: () => set({ form: "pill", cmdk: false, lightbox: null }),
+    toggleFocus: () =>
+      set((s) => {
+        if (s.form === "side") return {};
+        const form = s.form === "focus" ? "card" : "focus";
+        return { form, lastFloat: form };
+      }),
+    toggleDock: () =>
+      set((s) => (s.form === "side" ? { form: s.lastFloat } : { form: "side", lastFloat: s.form === "focus" ? "focus" : "card" })),
+    setSide: (side) => set({ side }),
+    setWidth: (width) => set({ width: clampWidth(width) }),
+    setResizing: (resizing) => set({ resizing }),
+    takeOver: () => false,
     setChat: (id) => set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, composerFocus: null })),
     openThread: (id) => set({ threadId: id }),
     closeThread: () => set({ threadId: null }),
@@ -68,10 +112,11 @@ export function createHud(init: Partial<Pick<HudState, "mode" | "chatId" | "thre
       if (s.lightbox) return set({ lightbox: null }), "lightbox";
       if (s.cmdk) return set({ cmdk: false }), "cmdk";
       if (s.recording) return set({ recording: false, cancelRecording: s.cancelRecording + 1 }), "recording";
-      if (s.mode === "collapsed") return null;
+      if (s.form === "pill") return null;
       if (s.threadId !== null) return set({ threadId: null }), "thread";
-      if (s.mode === "expanded") return set({ mode: "compact" }), "expanded";
-      return set({ mode: "collapsed" }), "compact";
+      if (s.form === "side") return null;
+      if (s.form === "focus") return set({ form: "card", lastFloat: "card" }), "focus";
+      return set({ form: "pill" }), "card";
     },
   }));
 }

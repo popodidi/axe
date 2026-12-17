@@ -1923,6 +1923,18 @@ fn get_task_in(conn: &Connection, id: i64) -> Result<Option<Task>> {
     Ok(t)
 }
 
+/// Task `id`'s owner (`None`: no task, or one with no owner), for the
+/// owned-work gate.
+pub fn task_owner(conn: &Connection, id: i64) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT owner FROM tasks WHERE id=?1", [id], |r| {
+            r.get::<_, Option<String>>(0)
+        })
+        .optional()?
+        .flatten()
+        .filter(|o| !o.is_empty()))
+}
+
 pub fn get_task(conn: &Connection, id: i64) -> Result<Task> {
     get_task_in(conn, id)?.with_context(|| format!("task {id} not found"))
 }

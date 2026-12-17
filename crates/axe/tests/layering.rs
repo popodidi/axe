@@ -497,6 +497,29 @@ const CHANNEL_ONLY: &[&str] = &[
     "board_passed",
 ];
 
+/// Whether an operation of the service layer serves `arm`, a route arm
+/// as `TWINS` writes it (`("GET", ["api", "tasks", id])`): a migrated
+/// route has no arm in server.rs.
+fn op_serves(arm: &str) -> bool {
+    let Some((method, path)) = arm
+        .trim_start_matches('(')
+        .trim_end_matches(')')
+        .split_once(", [")
+    else {
+        return false;
+    };
+    let method = method.trim_matches('"');
+    let path: Vec<&str> = path
+        .trim_end_matches(']')
+        .split(", ")
+        .map(|p| match p.strip_prefix('"') {
+            Some(lit) => lit.trim_end_matches('"'),
+            None => "1",
+        })
+        .collect();
+    axe_service::route(method, &path).is_some()
+}
+
 #[test]
 fn every_core_action_telegram_calls_has_an_api_route() {
     // Route arms, rustfmt's line breaks and trailing commas aside.
@@ -515,7 +538,7 @@ fn every_core_action_telegram_calls_has_an_api_route() {
                  and to TWINS (or, if it is channel bookkeeping, to CHANNEL_ONLY)"
             )),
             (Some((_, route)), false) => {
-                if !server.contains(&flat(route)) {
+                if !server.contains(&flat(route)) && !op_serves(route) {
                     errors.push(format!(
                         "Axe::{m}, which telegram.rs calls, has no route {route} in server.rs"
                     ));

@@ -20,7 +20,11 @@ use clap::CommandFactory;
 
 /// Legacy routes kept as aliases whose method does not match their
 /// operation's kind: `"<op id> <METHOD> <path>"`.
-const LEGACY_ALIASES: &[&str] = &["rule.rm POST /api/rules/{id}/remove"];
+const LEGACY_ALIASES: &[&str] = &[
+    "rule.rm POST /api/rules/{id}/remove",
+    "goal.rm POST /api/goals/{name}/drop",
+    "routine.rm POST /api/routines/{id}/archive",
+];
 
 fn workspace() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -421,9 +425,6 @@ const UNMIGRATED: &[&str] = &[
     "GET /api/docs/log",
     "GET /api/forms",
     "GET /api/forms/x",
-    "GET /api/goals",
-    "GET /api/goals/x",
-    "GET /api/goals/x/events",
     "GET /api/node",
     "GET /api/node/identity",
     "GET /api/node/metrics",
@@ -437,9 +438,6 @@ const UNMIGRATED: &[&str] = &[
     "GET /api/overview",
     "GET /api/owner/identities",
     "GET /api/refs",
-    "GET /api/routines",
-    "GET /api/routines/x",
-    "GET /api/routines/x/history",
     "GET /api/routing",
     "GET /api/runs",
     "GET /api/runs/x/log",
@@ -456,10 +454,6 @@ const UNMIGRATED: &[&str] = &[
     "GET /api/stats/flow",
     "GET /api/stats/history",
     "GET /api/subscriptions",
-    "GET /api/tasks",
-    "GET /api/tasks/x",
-    "GET /api/tasks/x/events",
-    "GET /api/tasks/x/routine",
     "GET /api/tunnels",
     "GET /api/tunnels/x",
     "GET /api/usage/catalog",
@@ -473,9 +467,7 @@ const UNMIGRATED: &[&str] = &[
     "PATCH /api/bots/x/schedules/x",
     "PATCH /api/chats/x",
     "PATCH /api/chats/x/messages/x",
-    "PATCH /api/goals/x",
     "PATCH /api/nodes/x",
-    "PATCH /api/tasks/x",
     "POST /api/admission/hold",
     "POST /api/admission/lapsed",
     "POST /api/asks/accept",
@@ -529,10 +521,6 @@ const UNMIGRATED: &[&str] = &[
     "POST /api/docs/rm",
     "POST /api/forms",
     "POST /api/forms/x/submit",
-    "POST /api/goals",
-    "POST /api/goals/x/events",
-    "POST /api/goals/x/join",
-    "POST /api/goals/x/rename",
     "POST /api/labels/x/rename",
     "POST /api/login-links",
     "POST /api/nodes",
@@ -545,7 +533,6 @@ const UNMIGRATED: &[&str] = &[
     "POST /api/notification-sinks",
     "POST /api/notifications/read",
     "POST /api/notifications/x/read",
-    "POST /api/routines",
     "POST /api/runtimes",
     "POST /api/runtimes/upgrade",
     "POST /api/runtimes/x/check",
@@ -556,15 +543,6 @@ const UNMIGRATED: &[&str] = &[
     "POST /api/setup/dismissals",
     "POST /api/subscriptions",
     "POST /api/subscriptions/remove",
-    "POST /api/tasks",
-    "POST /api/tasks/x/abort",
-    "POST /api/tasks/x/approve",
-    "POST /api/tasks/x/classify",
-    "POST /api/tasks/x/deps",
-    "POST /api/tasks/x/escalate",
-    "POST /api/tasks/x/notes",
-    "POST /api/tasks/x/protect",
-    "POST /api/tasks/x/wait",
     "POST /api/tunnels",
     "POST /api/tunnels/x/extend",
     "POST /api/usage/ingest",
@@ -572,6 +550,5 @@ const UNMIGRATED: &[&str] = &[
     "PUT /api/bots/x/channels/x",
     "PUT /api/bots/x/notes",
     "PUT /api/bots/x/services/x",
-    "PUT /api/routines/x",
     "PUT /api/services/x",
 ];

@@ -37,6 +37,8 @@ export type NodeView = {
   removed_at?: string | null;
   /** Its drain stops its services too (`--stop-services`). */
   stop_services?: boolean;
+  /** Its speech-to-text models and setting (`lib/stt.ts`). */
+  stt?: unknown;
 };
 
 /** The server's own build and protocol levels (`GET /api/version`). */

@@ -6,7 +6,8 @@ use serde_json::{json, Map, Value};
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServiceError {
     pub status: u16,
-    /// `bad_request`, `forbidden`, `not_found`, `conflict` or `internal`.
+    /// `bad_request`, `forbidden`, `not_found`, `conflict`, `unavailable` or
+    /// `internal`.
     pub code: &'static str,
     pub message: String,
     pub extra: Map<String, Value>,
@@ -19,6 +20,7 @@ impl ServiceError {
             403 => "forbidden",
             404 => "not_found",
             409 => "conflict",
+            503 => "unavailable",
             _ => "internal",
         };
         ServiceError {
@@ -65,16 +67,24 @@ impl std::fmt::Display for ServiceError {
 
 impl std::error::Error for ServiceError {}
 
-/// A core error as the API has always answered it: a refusal is 403, a
-/// database error 500, a missing item 404, anything else the caller's 400.
+/// A core error as the API has always answered it: a refusal is 403, an
+/// expired node operation 409, a lapsed node lease 503, a database error
+/// 500, a missing item 404, anything else the caller's 400.
 impl From<anyhow::Error> for ServiceError {
     fn from(e: anyhow::Error) -> ServiceError {
         if let Some(s) = e.downcast_ref::<ServiceError>() {
             return s.clone();
         }
         let msg = format!("{e:#}");
-        let status = if e.downcast_ref::<axe_core::db::Forbidden>().is_some() {
+        let status = if e.to_string() == "dispatcher lease expired" {
+            503
+        } else if e.downcast_ref::<axe_core::db::Forbidden>().is_some() {
             403
+        } else if e
+            .downcast_ref::<axe_core::remote::OperationExpired>()
+            .is_some()
+        {
+            409
         } else if axe_core::db::is_sql_error(&e) {
             500
         } else if e.to_string().ends_with("not found") {
