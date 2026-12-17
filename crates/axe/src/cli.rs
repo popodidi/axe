@@ -2732,7 +2732,7 @@ fn run_stt_cmd(client: &dyn Fn() -> Client, command: SttCmd) -> Result<()> {
             let name = stt_node(&c, node)?;
             let v: Value = c.send(
                 "PATCH",
-                &format!("/api/nodes/{name}/stt"),
+                &axe_service::ops::stt::USE.url(&[&name]),
                 json!({"model": model}),
             )?;
             let active = v["stt"]["active"].as_str().unwrap_or("?");
@@ -2831,7 +2831,7 @@ fn run_stt_cmd(client: &dyn Fn() -> Client, command: SttCmd) -> Result<()> {
             let name = stt_node(&c, node)?;
             let v: Value = c.send(
                 "POST",
-                &format!("/api/nodes/{name}/stt/install"),
+                &axe_service::ops::stt::INSTALL.url(&[&name]),
                 json!({"model": model}),
             )?;
             if no_wait {
@@ -2852,7 +2852,7 @@ fn run_stt_cmd(client: &dyn Fn() -> Client, command: SttCmd) -> Result<()> {
             let name = stt_node(&c, node)?;
             let _: Value = c.send(
                 "POST",
-                &format!("/api/nodes/{name}/stt/cancel"),
+                &axe_service::ops::stt::CANCEL.url(&[&name]),
                 json!({"model": model}),
             )?;
             println!("{name}: {model} download cancelled");
@@ -2875,7 +2875,7 @@ fn run_stt_cmd(client: &dyn Fn() -> Client, command: SttCmd) -> Result<()> {
             let force = if force { "?force=1" } else { "" };
             let _: Value = c.send(
                 "DELETE",
-                &format!("/api/nodes/{name}/stt/{model}{force}"),
+                &format!("{}{force}", axe_service::ops::stt::RM.url(&[&name, &model])),
                 json!({}),
             )?;
             println!("{name}: {model} removed");
