@@ -136,11 +136,20 @@ export function Hud({
   /** After a thread closes: the chat's composer when one was writing in
    * the thread (task 3826: the thread's composer had taken focus on open),
    * else what opened the thread. */
-  const returnFocus = useCallback((typing: boolean) => {
-    const o = opener.current;
-    const main = () => card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea')?.focus();
-    requestAnimationFrame(() => (!typing && o?.isConnected ? o.focus() : main()));
-  }, []);
+  const returnFocus = useCallback(
+    (typing: boolean) => {
+      const o = opener.current;
+      const main = () => card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea')?.focus();
+      requestAnimationFrame(() => {
+        // A thread opened again before this frame ran owns focus now.
+        const s = store.getState();
+        if (s.threadId !== null || s.threadDraft !== null) return;
+        if (!typing && o?.isConnected) o.focus();
+        else main();
+      });
+    },
+    [store],
+  );
 
   /** Opens (or finds) the owner's chat with `name` and shows it, composer focused. */
   const openBot = useCallback(

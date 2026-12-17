@@ -172,17 +172,26 @@ test("reduced motion: no rise, no glide, the same top-anchoring at once", async 
 
 test("threads follow the same rules", async ({ page }) => {
   await open(page);
-  // Open a thread on the last visible message.
+  // Open a thread on the last visible message and send the first reply so the thread exists.
   const lastArticle = lane(page).locator("article").last();
   await lastArticle.hover();
   await lastArticle.getByRole("button", { name: "Reply in thread" }).click();
   const pane = page.locator('[data-pane="thread"] [role="log"]');
   await expect(pane).toBeVisible();
-  const thread = await page.evaluate(() => {
+  const before = await page.evaluate(() => {
+    const { api } = (window as unknown as { lab: Lab & { api: { chats: { id: number; kind: string }[] } } }).lab;
+    return api.chats.filter((c) => c.kind === "thread").length;
+  });
+  const composer = page.locator('[data-pane="thread"] textarea[data-composer="thread"]');
+  await composer.fill("Opening the thread.");
+  await composer.press("Enter");
+  await expect(pane).toContainText("Opening the thread.");
+  const thread = await page.evaluate((prev) => {
     const { api } = (window as unknown as { lab: Lab & { api: { chats: { id: number; kind: string }[] } } }).lab;
     const threads = api.chats.filter((c) => c.kind === "thread");
+    if (threads.length <= prev) throw new Error("expected a newly created thread");
     return threads[threads.length - 1]!.id;
-  });
+  }, before);
   await page.waitForTimeout(400);
   const stop = await startRecord(pane);
   const id = await say(page, thread, "bot:cos", tall(40));
