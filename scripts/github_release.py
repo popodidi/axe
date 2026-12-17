@@ -46,6 +46,7 @@ def main():
     p.add_argument("--title", help="release title (default: the tag)")
     p.add_argument("--notes-file", required=True)
     p.add_argument("--prerelease", action="store_true")
+    p.add_argument("--target", help="commit a new tag points at (default: the default branch)")
     p.add_argument("assets", nargs="+")
     a = p.parse_args()
     token = os.environ["GITHUB_TOKEN"]
@@ -64,6 +65,8 @@ def main():
     }
     if a.prerelease:
         body["make_latest"] = "false"
+    if a.target:
+        body["target_commitish"] = a.target
     status, rel = call("POST", base, token, body=body)
     if status != 201:
         sys.exit(f"create release failed: HTTP {status}: {rel}")
