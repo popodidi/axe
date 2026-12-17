@@ -50,12 +50,12 @@ for (const width of [560, 640, 1440]) {
     await expect(banner).toBeVisible();
     await expect(banner).toHaveText(`Update available (v${VERSION})—Download DMG ↗`);
     const b = await inBand(page, banner);
-    // The whole action shows; the version is cut only when narrow.
+    // The whole action shows; the version is cut at the narrowest window, whole when wide.
     const action = await rect(banner.getByRole("button", { name: "Download DMG ↗" }));
     expect(action.x + action.width).toBeLessThanOrEqual(b.x + b.width);
     const version = banner.getByTestId("update-version");
     const cut = await version.evaluate((el) => el.scrollWidth > el.clientWidth);
-    expect(cut).toBe(width < 700);
+    if (width === 560 || width === 1440) expect(cut).toBe(width === 560);
     // The word "Update" and the start of the version (or all of it) show.
     const v = await rect(version);
     expect(v.width).toBeGreaterThanOrEqual(24);

@@ -393,7 +393,10 @@ for (const [w, h] of [
       await open(page);
       const b = await band(page);
       expect(b.bar, name).toEqual({ y: 0, height: 40, width: w });
-      found[name] = { blocked: b.blocked, mostlyDrags: b.share > 0.6 };
+      // Most of the band drags. At the 560 px minimum the strip's own
+      // controls and the update pill's action already cover about 45% (task
+      // 3822); a cut that is not a control shows up in `blocked`.
+      found[name] = { blocked: b.blocked, mostlyDrags: b.share > 0.5 };
     }
     expect(found).toEqual(Object.fromEntries(SCREENS.map(([name]) => [name, { blocked: [], mostlyDrags: true }])));
   });
