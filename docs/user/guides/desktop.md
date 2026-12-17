@@ -110,6 +110,14 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   nothing stored. Your first send creates the thread with that message;
   closing the draft leaves no thread. A thread opened earlier and never
   written in shows as none (`desktop/src/renderer/components/chat-surface.tsx`).
+- Attach files in the main chat or thread composer by pasting, dragging and
+  dropping, or clicking **+** (`desktop/src/renderer/components/composer.tsx`).
+  Image attachments appear as pills with a local thumbnail: click the thumbnail
+  or filename (or press **Enter**/**Space** while focused) to inspect a larger
+  preview in the in-app lightbox before sending. **Esc** or **Close** dismisses
+  the preview and returns focus to the pill while keeping your draft and
+  attachments intact; **×** removes the attachment without opening the preview.
+  Non-image attachments show their filename and remove button.
 - Clicking a ref opens it in your browser: a task, routine, doc, goal, bot
   or service opens its portal page; a blob opens a link the server signs
   for it (valid one hour, the same signature as `axe blob add --link`), so
@@ -432,6 +440,8 @@ axe rc list                                  # connected clients: name, id, vers
 axe rc show                                  # what it supports, with the current state
 axe rc set companion.form=side companion.width=420
 axe rc do search.open
+axe rc watch                                 # stream snapshot + coalesced state patches
+axe rc watch companion.form --json           # NDJSON stream for one path
 ```
 
 | Path or action | Values | What it does |
@@ -448,6 +458,10 @@ axe rc do search.open
 - Only the owner's own calls are applied; a bot's gets `rc_denied`.
 - Each call waits up to 5 s for Desktop (`--timeout`, at most 30 s); with
   the window closed it fails with `rc_unavailable`.
+- `axe rc watch [PATH…]` streams an initial `snapshot` followed by
+  revisioned `patch` events coalesced at 50 ms on Desktop (for both
+  `axe rc set` and local UI changes), ending with `offline` if Desktop
+  disconnects.
 
 ## 6. Update channel and Check for Updates
 

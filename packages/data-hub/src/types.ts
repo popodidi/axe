@@ -5,13 +5,21 @@
  */
 import type {
   Attachment,
+  BotSummary,
   Chat,
   ChatMessage,
   ChatPage,
   ChatQuery,
+  FormState,
+  FormSubmitted,
   MessageEditBody,
+  NewBot,
+  NodeSummary,
   ResolvedRef,
   Result,
+  RuntimesView,
+  SttView,
+  WebLogin,
 } from "@axe-os/api-types";
 
 export type HubClock = {
@@ -32,6 +40,20 @@ export type AxeTransport = {
   openThread(chatId: number, msgId: number): Promise<Result<Chat>>;
   pairChat(bot: string): Promise<Result<Chat>>;
   markRead(chatId: number, seq: number): Promise<Result<null>>;
+  listBots?(signal?: AbortSignal): Promise<Result<BotSummary[]>>;
+  createBot?(b: NewBot): Promise<Result<BotSummary>>;
+  listNodes?(signal?: AbortSignal): Promise<Result<NodeSummary[]>>;
+  getRuntimes?(signal?: AbortSignal): Promise<Result<RuntimesView>>;
+  addRuntime?(harness: string): Promise<Result<{ runtime: string }>>;
+  installRuntime?(harness: string): Promise<Result<unknown>>;
+  loginRuntime?(name: string, opts: { method: string; provider?: string }): Promise<Result<WebLogin>>;
+  getForm?(id: string, signal?: AbortSignal): Promise<Result<FormState>>;
+  submitForm?(id: string, sealed: string): Promise<Result<FormSubmitted>>;
+  getNodeStt?(node: string, signal?: AbortSignal): Promise<Result<SttView>>;
+  setNodeStt?(node: string, model: string | null): Promise<Result<SttView>>;
+  installNodeStt?(node: string, model: string): Promise<Result<null>>;
+  cancelNodeStt?(node: string, model: string): Promise<Result<null>>;
+  removeNodeStt?(node: string, model: string): Promise<Result<null>>;
 };
 
 type Tagged = { chat_id: number; parent_chat_id?: number; root_message_id?: number };
@@ -51,7 +73,12 @@ export type ViewSpec =
   | { kind: "chats.summary" }
   | { kind: "chats.search"; q: string; limit: number }
   | { kind: "chat.messages"; chatId: number; limit: number }
-  | { kind: "refs.batch"; refs: string[] };
+  | { kind: "refs.batch"; refs: string[] }
+  | { kind: "bots.list" }
+  | { kind: "nodes.list" }
+  | { kind: "runtimes.list" }
+  | { kind: "form.detail"; formId: string }
+  | { kind: "node.stt"; node: string };
 
 export type ViewStatus = "idle" | "loading" | "ready" | "error";
 
@@ -90,11 +117,54 @@ export type RefsBatchSnapshot = {
   error: string | null;
 };
 
+export type BotsListSnapshot = {
+  kind: "bots.list";
+  status: ViewStatus;
+  bots: BotSummary[];
+  error: string | null;
+};
+
+export type NodesListSnapshot = {
+  kind: "nodes.list";
+  status: ViewStatus;
+  nodes: NodeSummary[];
+  error: string | null;
+};
+
+export type RuntimesListSnapshot = {
+  kind: "runtimes.list";
+  status: ViewStatus;
+  view: RuntimesView | null;
+  error: string | null;
+};
+
+export type FormDetailSnapshot = {
+  kind: "form.detail";
+  formId: string;
+  status: ViewStatus;
+  /** `undefined` = not yet loaded; `null` = server returned 404 (forgotten); `FormSubmitted` = current server state. */
+  form: FormState | undefined;
+  error: string | null;
+};
+
+export type NodeSttSnapshot = {
+  kind: "node.stt";
+  node: string;
+  status: ViewStatus;
+  stt: SttView | null;
+  error: string | null;
+};
+
 export type ViewSnapshot =
   | ChatsSummarySnapshot
   | ChatsSearchSnapshot
   | ChatMessagesSnapshot
-  | RefsBatchSnapshot;
+  | RefsBatchSnapshot
+  | BotsListSnapshot
+  | NodesListSnapshot
+  | RuntimesListSnapshot
+  | FormDetailSnapshot
+  | NodeSttSnapshot;
 
 export type ViewSnapshotFor<S extends ViewSpec> =
   S extends { kind: "chats.summary" }
@@ -105,7 +175,17 @@ export type ViewSnapshotFor<S extends ViewSpec> =
         ? ChatMessagesSnapshot
         : S extends { kind: "refs.batch" }
           ? RefsBatchSnapshot
-          : never;
+          : S extends { kind: "bots.list" }
+            ? BotsListSnapshot
+            : S extends { kind: "nodes.list" }
+              ? NodesListSnapshot
+              : S extends { kind: "runtimes.list" }
+                ? RuntimesListSnapshot
+                : S extends { kind: "form.detail" }
+                  ? FormDetailSnapshot
+                  : S extends { kind: "node.stt" }
+                    ? NodeSttSnapshot
+                    : never;
 
 export type ChatsSummaryDiff = {
   kind: "chats.summary";
@@ -147,11 +227,31 @@ export type RefsBatchDiff = {
   remove: string[];
 };
 
+export type BotsListDiff = {
+  kind: "bots.list";
+  status: ViewStatus;
+  error: string | null;
+  upsert: BotSummary[];
+  remove: string[];
+  order: string[];
+};
+
+export type NodesListDiff = {
+  kind: "nodes.list";
+  status: ViewStatus;
+  error: string | null;
+  upsert: NodeSummary[];
+  remove: string[];
+  order: string[];
+};
+
 export type ViewDiff =
   | ChatsSummaryDiff
   | ChatsSearchDiff
   | ChatMessagesDiff
-  | RefsBatchDiff;
+  | RefsBatchDiff
+  | BotsListDiff
+  | NodesListDiff;
 
 export type ViewPatch =
   | { subId: string; prevRev: number; rev: number; kind: "snapshot"; data: ViewSnapshot }
@@ -161,8 +261,13 @@ export type TouchScope =
   | "subscribed"
   | "chats"
   | "refs"
+  | "bots"
+  | "nodes"
+  | "runtimes"
   | { kind: "chat.messages"; chatId: number }
-  | { kind: "chats.search"; q: string; limit?: number };
+  | { kind: "chats.search"; q: string; limit?: number }
+  | { kind: "form.detail"; formId: string }
+  | { kind: "node.stt"; node: string };
 
 export type HubAction =
   | { type: "sendMessage"; chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }
@@ -173,7 +278,16 @@ export type HubAction =
   | { type: "markRead"; chatId: number; seq: number }
   | { type: "loadOlderMessages"; chatId: number; limit?: number }
   | { type: "loadMessagesUntil"; chatId: number; targetId: number; limit?: number }
-  | { type: "loadMoreChats"; q: string; limit?: number };
+  | { type: "loadMoreChats"; q: string; limit?: number }
+  | { type: "createBot"; bot: NewBot }
+  | { type: "addRuntime"; harness: string }
+  | { type: "installRuntime"; harness: string }
+  | { type: "loginRuntime"; name: string; method: string; provider?: string }
+  | { type: "submitForm"; formId: string; sealed: string }
+  | { type: "setNodeStt"; node: string; model: string | null }
+  | { type: "installNodeStt"; node: string; model: string }
+  | { type: "cancelNodeStt"; node: string; model: string }
+  | { type: "removeNodeStt"; node: string; model: string };
 
 export type HubActionResult<A extends HubAction = HubAction> =
   A extends { type: "sendMessage" }
@@ -194,7 +308,21 @@ export type HubActionResult<A extends HubAction = HubAction> =
                   ? Result<{ found: boolean }>
                   : A extends { type: "loadMoreChats" }
                     ? Result<{ loaded: number; next: string | null }>
-                    : Result<unknown>;
+                    : A extends { type: "createBot" }
+                      ? Result<BotSummary>
+                      : A extends { type: "addRuntime" }
+                        ? Result<{ runtime: string }>
+                        : A extends { type: "installRuntime" }
+                          ? Result<unknown>
+                          : A extends { type: "loginRuntime" }
+                            ? Result<WebLogin>
+                            : A extends { type: "submitForm" }
+                              ? Result<FormSubmitted>
+                              : A extends { type: "setNodeStt" }
+                                ? Result<SttView>
+                                : A extends { type: "installNodeStt" | "cancelNodeStt" | "removeNodeStt" }
+                                  ? Result<null>
+                                  : Result<unknown>;
 
 export type HubOptions = {
   transport: AxeTransport;
@@ -204,7 +332,17 @@ export type HubOptions = {
   /** Current principal (default: "owner"). */
   principal?: string;
   /** Freshness windows in ms per slice. */
-  freshMs?: Partial<{ chats: number; messages: number; refs: number; search: number }>;
+  freshMs?: Partial<{
+    chats: number;
+    messages: number;
+    refs: number;
+    search: number;
+    bots: number;
+    nodes: number;
+    runtimes: number;
+    forms: number;
+    nodeStt: number;
+  }>;
   /** Coalescing window in ms for burst `touch()` calls (default: 250). */
   coalesceMs?: number;
   /** How long unobserved slices linger before LRU eviction (default: 30_000). */
@@ -215,4 +353,8 @@ export type HubOptions = {
   maxUnobservedSearches?: number;
   /** Max unobserved refs to retain during linger (default: 500). */
   maxUnobservedRefs?: number;
+  /** Max unobserved forms to retain during linger (default: 50). */
+  maxUnobservedForms?: number;
+  /** Max unobserved node STT slices to retain during linger (default: 10). */
+  maxUnobservedNodeStt?: number;
 };

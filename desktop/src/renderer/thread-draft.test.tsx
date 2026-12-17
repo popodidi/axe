@@ -55,8 +55,10 @@ describe("draft thread", () => {
     expect(api.calls.filter((c) => c.method === "setDraft").some((c) => c.args[1] === "never mind")).toBe(false);
 
     // Esc closes a draft the same way.
-    await app.user.click(within(hello()!).getByRole("button", { name: "Reply in thread" }));
+    const replyBtn = within(hello()!).getByRole("button", { name: "Reply in thread" });
+    await app.user.click(replyBtn);
     await eventually(() => expect(pane()).toBeTruthy());
+    await app.user.unhover(replyBtn);
     fireEvent.keyDown(document.body, { key: "Escape" });
     await eventually(() => expect(pane()).toBeNull());
     expect(methods(api)).toEqual([]);

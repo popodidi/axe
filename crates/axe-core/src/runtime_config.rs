@@ -151,6 +151,11 @@ pub struct RuntimeConfig {
     /// The use layer's and matched rule's entries, which set the model and
     /// effort of a pinned or resumed runtime's harness; `None` with neither.
     pub rule_uses: Option<Vec<Use>>,
+    /// Entries from the task's own `--use` override (`source == "task"`),
+    /// which take precedence over a routine template's legacy `model`/`effort`
+    /// profile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub task_uses: Vec<Use>,
     /// The matched rule (`rule:N (match)`), or `no rule`; with a use layer,
     /// `<source> use (<entries>) > <rule>`.
     pub rule_key: String,
@@ -196,6 +201,7 @@ impl RuntimeConfig {
             backup: None,
             uses: rule.map_or_else(default_uses, |r| r.uses.clone()),
             rule_uses: rule.map(|r| r.uses.clone()),
+            task_uses: Vec::new(),
             why: rule_key.clone(),
             rule_key,
             max_runs: limits.max_runs,
@@ -222,6 +228,9 @@ impl RuntimeConfig {
             }
             c.uses = uses.clone();
             c.rule_uses = Some(uses);
+            if u.source == "task" {
+                c.task_uses = u.uses.clone();
+            }
             c.rule_key = format!("{} > {}", u.key(), c.rule_key);
             c.why = c.rule_key.clone();
             c.runtime = None;
@@ -245,6 +254,12 @@ impl RuntimeConfig {
             .iter()
             .find(|u| u.fits(harness, providers))
             .cloned()
+    }
+
+    /// Whether `u` came from the task's own `--use` override (more specific
+    /// than a routine template's `model`/`effort` profile).
+    pub fn is_task_use(&self, u: Option<&Use>) -> bool {
+        u.is_some_and(|e| self.task_uses.contains(e))
     }
 
     /// What a bot run on a runtime of `harness` holding `providers` driven

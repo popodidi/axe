@@ -663,6 +663,7 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         [first, ..] if *first != "api" => "meta.read",
         [] => "meta.read",
         ["api", "version"] | ["api", "session" | "session-end"] => "meta.read",
+        ["api", "rc", "clients", _, "watch"] if read => "rc.read",
         ["api", "login-links"] => "login_link.create",
         ["api", "tokens", ..] | ["api", "iam", ..] => "iam.admin",
         // Node lifecycle is the human's (store doc

@@ -48,6 +48,9 @@ struct Pick {
     agent: String,
     rule: String,
     with: Option<Use>,
+    /// True when `with` came from the task's own `--use` override, so a
+    /// routine template's legacy `model`/`effort` profile must not replace it.
+    task_use: bool,
     /// The cost controls of the routine that created the task, if any.
     profile: Option<crate::routine::Profile>,
 }
@@ -192,6 +195,7 @@ impl Run {
                 agent: h.agent,
                 rule: h.rule,
                 with,
+                task_use: false,
                 profile: h.profile,
             },
             child,
@@ -770,11 +774,16 @@ impl Dispatcher {
         let now = now_unix();
         // A pinned runtime takes the rule's first entry it serves, else
         // runs on its own default model.
-        let pick = |rt: &runtime::Runtime, why: String| Pick {
-            agent: rt.name.clone(),
-            rule: why,
-            with: c.with(&rt.harness, &rt.providers()),
-            profile: None,
+        let pick = |rt: &runtime::Runtime, why: String| {
+            let with = c.with(&rt.harness, &rt.providers());
+            let task_use = c.is_task_use(with.as_ref());
+            Pick {
+                agent: rt.name.clone(),
+                rule: why,
+                with,
+                task_use,
+                profile: None,
+            }
         };
         match (&c.runtime, bot) {
             (Some(primary), true) => {
@@ -853,6 +862,7 @@ impl Dispatcher {
                         return Ok(Pick {
                             agent: rt.name.clone(),
                             rule: key.clone(),
+                            task_use: c.is_task_use(Some(u)),
                             with: Some(u.clone()),
                             profile: None,
                         });
@@ -949,6 +959,7 @@ impl Dispatcher {
             agent: rt.name.clone(),
             rule: format!("{} failover ({states})", c.rule_key),
             with,
+            task_use: false,
             profile: None,
         })
     }
@@ -1952,10 +1963,12 @@ impl Dispatcher {
                 .runtimes
                 .get(&name)
                 .and_then(|r| config.with(&r.harness, &r.providers()));
+            let task_use = config.is_task_use(with.as_ref());
             Ok(Pick {
                 agent: name,
                 rule: config.rule_key.clone(),
                 with,
+                task_use,
                 profile: None,
             })
         } else {
@@ -2141,6 +2154,7 @@ impl Dispatcher {
             pick.with.as_ref().filter(|u| u.harness == rt.harness),
             pick.profile.as_ref(),
             &rt.harness,
+            pick.task_use,
         );
         let with = with.as_ref();
         let template = match with {
@@ -2625,13 +2639,19 @@ fn stop_notice_for(
 }
 
 /// The `use` entry a run starts with: the rule's (or none), its model and
-/// effort replaced by the routine profile's where it sets them. A profile
-/// applies only to a harness axe knows how to pass them to.
+/// effort replaced by the routine profile's where it sets them — unless
+/// `task_use` is true (the entry came from the task's own `--use` override,
+/// which is more specific than the routine template). A profile applies only
+/// to a harness axe knows how to pass them to.
 fn with_profile(
     with: Option<&Use>,
     profile: Option<&crate::routine::Profile>,
     harness: &str,
+    task_use: bool,
 ) -> Option<Use> {
+    if task_use {
+        return with.cloned();
+    }
     let Some(p) = profile.filter(|p| p.model.is_some() || p.effort.is_some()) else {
         return with.cloned();
     };
@@ -3142,27 +3162,75 @@ session = "jsonl:thread_id"
         let rule = u("claude-code:opus:high");
         // No profile, or one without model or effort: the rule's entry.
         assert_eq!(
-            with_profile(Some(&rule), None, "claude-code"),
+            with_profile(Some(&rule), None, "claude-code", false),
             Some(rule.clone())
         );
         assert_eq!(
-            with_profile(Some(&rule), Some(&p(None, None)), "claude-code"),
+            with_profile(Some(&rule), Some(&p(None, None)), "claude-code", false),
             Some(rule.clone())
         );
         assert_eq!(
-            with_profile(Some(&rule), Some(&p(None, Some("low"))), "claude-code"),
+            with_profile(
+                Some(&rule),
+                Some(&p(None, Some("low"))),
+                "claude-code",
+                false
+            ),
             Some(u("claude-code:opus:low"))
         );
         assert_eq!(
-            with_profile(Some(&rule), Some(&p(Some("sonnet"), None)), "claude-code"),
+            with_profile(
+                Some(&rule),
+                Some(&p(Some("sonnet"), None)),
+                "claude-code",
+                false
+            ),
             Some(u("claude-code:sonnet:high"))
         );
         // A pinned agent has no rule entry: the profile alone.
         assert_eq!(
-            with_profile(None, Some(&p(Some("gpt-5"), Some("low"))), "codex"),
+            with_profile(None, Some(&p(Some("gpt-5"), Some("low"))), "codex", false),
             Some(u("codex:gpt-5:low"))
         );
         // A harness axe cannot pass them to: unchanged.
-        assert_eq!(with_profile(None, Some(&p(Some("m"), None)), ""), None);
+        assert_eq!(
+            with_profile(None, Some(&p(Some("m"), None)), "", false),
+            None
+        );
+        // An explicit task `--use` overrides the routine template's legacy
+        // model and effort (including leaving effort unset when the task use
+        // omitted it).
+        let task_neon = u("antigravity:gemini-4-neon-medium");
+        assert_eq!(
+            with_profile(
+                Some(&task_neon),
+                Some(&p(Some("claude-sonnet-5-5"), Some("low"))),
+                "antigravity",
+                true,
+            ),
+            Some(task_neon)
+        );
+        let task_with_effort = u("antigravity:gemini-4-neon-medium:high");
+        assert_eq!(
+            with_profile(
+                Some(&task_with_effort),
+                Some(&p(Some("claude-sonnet-5-5"), Some("low"))),
+                "antigravity",
+                true,
+            ),
+            Some(task_with_effort)
+        );
+        // Harness-only task `--use` uses the harness default, not the
+        // routine's legacy model/effort.
+        let task_harness_only = u("antigravity");
+        assert_eq!(
+            with_profile(
+                Some(&task_harness_only),
+                Some(&p(Some("claude-sonnet-5-5"), Some("low"))),
+                "antigravity",
+                true,
+            ),
+            Some(task_harness_only)
+        );
     }
 }

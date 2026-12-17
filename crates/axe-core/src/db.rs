@@ -2275,6 +2275,8 @@ pub fn stats_history(conn: &Connection) -> Result<serde_json::Value> {
 #[derive(Debug, Default, Clone)]
 pub struct Changes {
     pub reset_runs: bool,
+    /// Clear the task's legacy agent/runtime pin (refused under a live node claim).
+    pub clear_agent: bool,
     pub state: Option<String>,
     pub title: Option<String>,
     pub detail: Option<String>,
@@ -2351,6 +2353,15 @@ pub fn apply_changes(
     {
         bail!("cannot reset runs for an in_progress task under a node claim");
     }
+    if c.clear_agent
+        && task.state == "in_progress"
+        && task
+            .claimed_by
+            .as_deref()
+            .is_some_and(|claim| claim.starts_with("dispatch:"))
+    {
+        bail!("cannot clear agent pin for an in_progress task under a node claim");
+    }
 
     let mut changed = false;
     if c.reset_runs {
@@ -2365,6 +2376,13 @@ pub fn apply_changes(
             None,
         )?;
         changed = true;
+    }
+    if c.clear_agent {
+        if let Some(prev) = task.agent.as_deref() {
+            tx.execute("UPDATE tasks SET agent = NULL WHERE id = ?1", [id])?;
+            write_event(tx, actor, id, "agent", Some(prev), None, None)?;
+            changed = true;
+        }
     }
     if let Some(s) = c.state.as_deref().filter(|s| *s != task.state) {
         tx.execute("UPDATE tasks SET state = ?1 WHERE id = ?2", params![s, id])?;

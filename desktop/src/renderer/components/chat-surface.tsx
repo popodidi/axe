@@ -50,7 +50,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { botsOf, flagsOf, isReadOnly, isThread, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
-import { hasReplies, useMessages } from "../chat-data";
+import { hasReplies, useHubMessages as useMessages } from "../hub-client";
 import { hubLoadUntil, hubThreadOf } from "../hub-client";
 import { StatusLine } from "./bot-status";
 import { Composer } from "./composer";

@@ -1,51 +1,57 @@
-/* A reply's quote: one compact line, a straight accent bar on its left. */
-.quote,
-.chip {
-  position: relative;
-  display: flex;
-  min-width: 0;
-  font-size: var(--text-control);
-  line-height: var(--lh-control);
-}
-.quote::before,
-.chip::before {
-  content: "";
-  position: absolute;
-  inset-block: var(--space-4px);
-  left: var(--space-4px);
-  width: var(--space-2px);
-  border-radius: var(--radius-pill);
-  background: var(--border-control-color);
-  transition: background var(--duration-fast) var(--ease-standard);
-}
+/* A reply's preview: a smaller, dimmer bubble sitting just above the message
+   bubble, content-sized up to a compact cap so it stays low-key and never
+   stretches a short reply. */
 .quote {
-  align-items: baseline;
+  display: inline-flex;
+  align-items: center;
   gap: var(--space-6px);
-  max-width: 100%;
-  padding: var(--space-2px) var(--space-1) var(--space-2px) var(--space-12px);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--surface-hover);
-  color: var(--text-secondary);
+  min-width: 0;
+  max-width: min(100%, var(--reply-bubble-max));
+  padding: var(--space-4px) var(--space-10px);
+  border: var(--reply-bubble-border);
+  border-radius: var(--reply-bubble-radius);
+  background: var(--reply-bubble-bg);
+  color: var(--text-tertiary);
   font-family: inherit;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 .quote:hover,
 .quote:focus-visible {
-  color: var(--text-primary);
+  background: var(--reply-bubble-hover);
+  color: var(--text-secondary);
 }
-.quote:hover::before,
-.quote:focus-visible::before {
-  background: var(--text-secondary);
+.quote .name {
+  flex-shrink: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+.quote:hover .name,
+.quote:focus-visible .name {
+  color: var(--text-primary);
 }
 .quote[data-missing] .text {
   font-style: italic;
 }
-.name {
+.icon {
   flex-shrink: 0;
-  color: var(--text-primary);
-  font-weight: var(--weight-semibold);
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
 }
 .text {
   min-width: 0;
@@ -56,14 +62,31 @@
 /* The composer's chip, above the field: "Replying to <name>", the
    original's first line below, × on the right. */
 .chip {
+  position: relative;
+  display: flex;
   align-items: center;
   gap: var(--space-1);
+  min-width: 0;
   margin-inline: var(--space-1);
   padding: var(--space-4px) var(--space-4px) var(--space-4px) var(--space-12px);
   color: var(--text-secondary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
 }
 .chip::before {
+  content: "";
+  position: absolute;
   inset-block: var(--space-6px);
+  left: var(--space-4px);
+  width: var(--space-2px);
+  border-radius: var(--radius-pill);
+  background: var(--border-control-color);
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+.chip .name {
+  flex-shrink: 0;
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
 }
 .chipBody {
   display: flex;

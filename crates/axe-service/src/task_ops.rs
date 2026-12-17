@@ -239,6 +239,9 @@ pub struct Add {
 pub struct Set {
     #[serde(default)]
     pub reset_runs: bool,
+    /// Clear the task's legacy agent/runtime pin (refused for live node claims).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear_agent: bool,
     pub state: Option<String>,
     pub title: Option<String>,
     pub detail: Option<String>,
@@ -483,6 +486,7 @@ fn set(c: &Call) -> Result<Reply, ServiceError> {
         c,
         &Changes {
             reset_runs: b.reset_runs,
+            clear_agent: b.clear_agent,
             state: b.state,
             title: b.title,
             detail: b.detail,

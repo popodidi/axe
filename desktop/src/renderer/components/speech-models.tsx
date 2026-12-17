@@ -14,11 +14,11 @@
  *   downloads it there.
  */
 import { Alert, Button, Panel, PanelHead, Select } from "@axe-os/ui";
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { megabytes, percent, type SttModel, type SttView } from "../../shared/stt";
 import { unwrap, useAxe } from "../api";
-import { LOCAL_STT_KEY, nodeSttKey, useLocalStt, useNodeStt } from "../stt";
+import { useHubNodes } from "../hub-client";
+import { refreshLocalStt, useLocalStt, useNodeStt } from "../stt";
 import { Row } from "./settings-parts";
 import styles from "./speech-models.module.css";
 import settings from "./settings-dialog.module.css";
@@ -123,7 +123,6 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** Settings → Voice: this Mac's models for voice input. */
 export function VoiceModels() {
   const api = useAxe();
-  const qc = useQueryClient();
   const q = useLocalStt();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -136,7 +135,7 @@ export function VoiceModels() {
       setError(message(e));
     } finally {
       setBusy(false);
-      void qc.invalidateQueries({ queryKey: LOCAL_STT_KEY });
+      void refreshLocalStt(api);
     }
   };
   if (q.isError) return <Alert>{message(q.error)}</Alert>;
@@ -176,28 +175,16 @@ export function VoiceModels() {
 /** Settings → Profile → Speech-to-Text: a node's model on the active profile's server. */
 export function NodeModels({ active, preferred }: { active: boolean; preferred?: string }) {
   const api = useAxe();
-  const qc = useQueryClient();
   const [picked, setPicked] = useState<string | null>(null);
-  const [nodes, setNodes] = useState<{ name: string; connected: boolean }[] | null>(null);
+  const nodesView = useHubNodes(active, false);
+  const nodes = nodesView.data ?? null;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!active) return;
-    let live = true;
-    void api.listNodes().then((r) => {
-      if (!live) return;
-      setNodes(r.ok ? r.value : []);
-      if (!r.ok) setError(r.error);
-    });
-    return () => {
-      live = false;
-    };
-  }, [api, active]);
   const node = picked ?? (nodes?.find((n) => n.name === preferred)?.name || nodes?.[0]?.name) ?? null;
   const q = useNodeStt(active ? node : null);
   if (!active) return <p className={settings.hint}>A node&apos;s speech model is set on its server: switch to this profile to change it.</p>;
-  if (!nodes) return <p className={settings.hint}>Loading…</p>;
-  if (!nodes.length) return error ? <Alert>{error}</Alert> : <p className={settings.hint}>No nodes on this server yet.</p>;
+  if (!nodes && !nodesView.isError) return <p className={settings.hint}>Loading…</p>;
+  if (!nodes?.length) return nodesView.isError ? <Alert>{message(nodesView.error)}</Alert> : error ? <Alert>{error}</Alert> : <p className={settings.hint}>No nodes on this server yet.</p>;
   const connected = nodes.find((n) => n.name === node)?.connected ?? false;
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -208,7 +195,6 @@ export function NodeModels({ active, preferred }: { active: boolean; preferred?:
       setError(message(e));
     } finally {
       setBusy(false);
-      if (node) void qc.invalidateQueries({ queryKey: nodeSttKey(node) });
     }
   };
   const v = q.data;
@@ -233,15 +219,15 @@ export function NodeModels({ active, preferred }: { active: boolean; preferred?:
             busy={busy}
             label={`Speech model on ${node}`}
             actions={{
-              onUse: (id) => void run(() => unwrap(api.setNodeStt(node, id === v.default && v.configured === null ? null : id))),
-              onDownload: (id) => void run(() => unwrap(api.installNodeStt(node, id))),
-              onCancel: (id) => void run(() => unwrap(api.cancelNodeStt(node, id))),
-              onRemove: (id) => void run(() => unwrap(api.removeNodeStt(node, id))),
+              onUse: (id) => void run(() => unwrap(api.hubAction({ type: "setNodeStt", node, model: id === v.default && v.configured === null ? null : id }))),
+              onDownload: (id) => void run(() => unwrap(api.hubAction({ type: "installNodeStt", node, model: id }))),
+              onCancel: (id) => void run(() => unwrap(api.hubAction({ type: "cancelNodeStt", node, model: id }))),
+              onRemove: (id) => void run(() => unwrap(api.hubAction({ type: "removeNodeStt", node, model: id }))),
             }}
           />
           {v.configured !== null && (
             <Row label="Default" hint={`Back to ${v.models.find((m) => m.id === v.default)?.label ?? v.default}, the built-in model`}>
-              <Button variant="ghost" disabled={busy} onClick={() => void run(() => unwrap(api.setNodeStt(node, null)))}>
+              <Button variant="ghost" disabled={busy} onClick={() => void run(() => unwrap(api.hubAction({ type: "setNodeStt", node, model: null })))}>
                 Use default
               </Button>
             </Row>

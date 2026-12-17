@@ -7,6 +7,14 @@
   inset: 0;
   z-index: var(--z-sticky);
   pointer-events: none;
+  --composer-radius: calc(var(--companion-radius-card) - var(--composer-inset));
+}
+.stage[data-form="focus"] {
+  --composer-radius: calc(var(--companion-radius-focus) - var(--composer-inset));
+}
+.stage[data-form="side"] {
+  --composer-inset: var(--composer-inset-side);
+  --composer-radius: calc(var(--companion-radius-side) - var(--composer-inset));
 }
 
 /* The frame: the surface, its edge, radius and shadow. Its rect glides on

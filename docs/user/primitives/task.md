@@ -35,6 +35,7 @@ the workflow: axe has no pipelines.
 | `axe task wait ID --for 15m --note …` / `--on IDS` | Wait for a time or other tasks, then resume on its own |
 | `axe task deps ID` | Show or edit prerequisites |
 | `axe task set ID --use codex:gpt-5:high` / `--no-use` | Pick the harness, model and effort of its runs (repeat `--use` for fallbacks; the matching rule's entries follow); `axe rule explain --task ID` shows it |
+| `axe task set ID --no-agent` | Clear a legacy `--agent` pin so `--use` and selection rules pick the runtime (refused while a node claim is live; preserves state and spec; API: `PATCH /api/tasks/{id}` with `{"clear_agent": true}`) |
 
 Every task is owned by an active [bot](bot.md), `bot:<name>`, which follows
 it up and whose node runs it. `axe task add` without `--owner` gives it the

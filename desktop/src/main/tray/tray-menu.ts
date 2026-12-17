@@ -35,7 +35,19 @@ export type TrayModel = {
   home: string;
   /** The active profile's unread notifications (none when not connected). */
   notifications?: NotifyView;
+  /** Unread chat count read directly from Main's AxeDataHub (live while window is hidden). */
+  chatUnread?: number;
+  /** Whether to display unread counts in the tray title when `notifications` is absent. */
+  unreadBadge?: boolean;
 };
+
+/** Computes the unread count shown in the menu bar / Dock badge from Main state. */
+export function trayUnreadCount(m: Pick<TrayModel, "notifications" | "chatUnread" | "unreadBadge">): number {
+  const n = m.notifications;
+  const showBadge = n ? n.badge : (m.unreadBadge ?? true);
+  if (!showBadge) return 0;
+  return Math.max(n?.unread ?? 0, m.chatUnread ?? 0);
+}
 
 export type MuteFor = "hour" | "tomorrow" | "off";
 

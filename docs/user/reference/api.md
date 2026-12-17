@@ -583,22 +583,29 @@ restart forgets the list until the clients reconnect.
 - `rc.set` takes `{"state": {"<path>": value}}` (a merge of desired values)
   and returns the client's `{"state", "rev"}`.
 - `rc.do` takes `{"args": {...}}` and returns what the action returns.
+- `GET /api/rc/clients/{client}/watch` (`axe rc watch [PATH…]`, `?paths=a,b`, `?timeout_ms=`, perm `rc.read`) is an SSE stream adapter (not a unary Op): it waits up to `timeout_ms` for the client's initial `snapshot` (or a client `error` such as `rc_denied` / `rc_unknown` / `rc_unavailable` as a 4xx JSON reply before sending 200 headers), then streams `event: snapshot`, `event: patch` (coalesced at 50 ms on the client), `: keepalive`, and ends with `event: offline` when the client disconnects or `event: error` (`rc_slow`) if the subscriber falls behind.
 - Every call takes `?timeout_ms=` (default 5000, at most 30000).
 
 A client connects `GET /api/chat/ws?rc=1` (the user stream; the owner's
 credential only, else 403) on a server with capability `rc`. After the
 server's `hello` it sends `{"type": "rc_hello", "client_id", "name",
 "profile", "rc": 1, "app_version"}`; a second connection with the same
-`client_id` replaces the first, and a malformed hello gets
-`{"type": "rc_error", "error"}`. For each call the server sends
+`client_id` replaces the first (closing its open watch streams with
+`offline`), and a malformed hello gets `{"type": "rc_error", "error"}`.
+For each unary call the server sends
 `{"type": "rc_req", "rid", "actor", "verb", "path", "body"}`: `verb` is
 `show`, `set` or `do`, `path` the action of a `do`, and `actor` the
 verified caller (`{"principal", "kind": "owner" | "bot" | "task" |
 "other", "run"}`, `run` from a run credential). The client answers
 `{"type": "rc_res", "rid", "ok": true, "body"}` or `{"type": "rc_res",
-"rid", "ok": false, "error": {"status", "code", "message", "hint"}}`. Its
-frames may be up to 1 MiB (other chat frames 64 KiB); 16 requests may wait
-on one client at once.
+"rid", "ok": false, "error": {"status", "code", "message", "hint"}}`.
+For each watch stream the server sends `{"type": "rc_watch", "sid",
+"actor", "paths"}` and cancels it with `{"type": "rc_unwatch", "sid"}`;
+the client streams `{"type": "rc_event", "sid", "body"}` (`snapshot`,
+`patch`, or `error`). Its frames may be up to 1 MiB (other chat frames
+64 KiB); 16 requests may wait on one client at once, and up to 32 watch
+streams may be open per client (64 buffered events per subscriber before
+eviction with `rc_unwatch`).
 
 Errors carry `code` and, from a client, `hint`; `error` reads
 `<code>: <message> (<hint>)`. The server's own:
@@ -607,7 +614,7 @@ Errors carry `code` and, from a client, `hint`; `error` reads
 |---|---|---|
 | `rc_offline` | 409 | No such client is connected: nothing is queued, retry once it is |
 | `rc_ambiguous` | 409 | Several clients and none named, or several with that name |
-| `rc_busy` | 429 | 16 requests already wait on the client |
+| `rc_busy` | 429 | 16 requests already wait on the client, or 32 watch streams are open |
 | `rc_timeout` | 408 | No answer in time |
 | `forbidden` | 403 | The caller lacks `rc.read` or `rc.drive` |
 
@@ -616,8 +623,8 @@ A client's error passes through with its `code` (an `rc_` name, else
 server fault. Axe Desktop's: `rc_unknown` (no such path or action),
 `rc_invalid` (a value its schema refuses), `rc_denied` (the caller may not;
 in this version only the owner's own calls are applied) and
-`rc_unavailable` (no window to apply it to). `axe_rc_clients` and
-`axe_rc_in_flight` on `/metrics` count them
+`rc_unavailable` (no window to apply it to). `axe_rc_clients`,
+`axe_rc_in_flight` and `axe_rc_watches` on `/metrics` count them
 (`crates/axe-server/src/server/rc_hub.rs`).
 
 ## Task list

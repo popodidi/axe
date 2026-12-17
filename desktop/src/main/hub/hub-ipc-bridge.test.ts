@@ -92,6 +92,9 @@ class FakeWindow extends EventEmitter implements WindowLike {
     this.minimized = false;
     this.emit("show");
   }
+  focus() {
+    this.emit("focus");
+  }
 }
 
 function makeChat(id: number, status = "idle"): Chat {
@@ -311,5 +314,81 @@ describe("HubIpcBridge", () => {
     expect(okSub.ok).toBe(true);
     const okResync = await call(CH.hubResync, APP, okSub.value.subId);
     expect(okResync).toMatchObject({ ok: true });
+
+    // PR 2 views & actions validation: sealed form rejects plaintext secrets
+    expect(await call(CH.hubSubscribe, APP, { kind: "bots.list" })).toMatchObject({ ok: true });
+    expect(await call(CH.hubSubscribe, APP, { kind: "nodes.list" })).toMatchObject({ ok: true });
+    expect(await call(CH.hubSubscribe, APP, { kind: "runtimes.list" })).toMatchObject({ ok: true });
+    expect(await call(CH.hubSubscribe, APP, { kind: "form.detail", formId: "bad-id" })).toMatchObject({ ok: false, status: 400 });
+    expect(await call(CH.hubSubscribe, APP, { kind: "node.stt", node: "bad node!" })).toMatchObject({ ok: false, status: 400 });
+    expect(
+      await call(CH.hubAction, APP, { type: "submitForm", formId: "a".repeat(32), sealed: "plaintext-secret-must-fail" }),
+    ).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("refreshes stale subscribed bots on window focus even when window was not hidden, and tracks hidden-window unread", async () => {
+    const clock = new FakeClock();
+    const listBots = vi.fn(async () => ({
+      ok: true as const,
+      value: [{ name: "cos", agent: "claude-1", state: "active", archived: false, live_run: null }],
+    }));
+    const listChats = vi.fn(async () => ({ ok: true as const, value: [makeChat(1)] }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listBots, listChats }), clock, coalesceMs: 0 });
+    const bridge = new HubIpcBridge({ hub, clock, flushMs: 0 });
+    const wc = new FakeWebContents(5);
+    const win = new FakeWindow();
+    bridge.attachWindow(wc.id, win);
+
+    // Main tray subscribes directly to chats.summary
+    let trayUnread = 0;
+    hub.subscribe({ kind: "chats.summary" }, () => {
+      trayUnread = hub.getUnreadCount();
+    });
+    bridge.subscribe(wc, { kind: "bots.list" });
+    bridge.subscribe(wc, { kind: "chats.summary" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listBots).toHaveBeenCalledTimes(1);
+
+    // Focus while already visible & fresh -> skips fetch
+    win.focus();
+    expect(listBots).toHaveBeenCalledTimes(1);
+
+    // Focus after BOTS_FRESH_MS (30s) while still visible -> refreshes bots
+    clock.advance(30_001);
+    win.focus();
+    await Promise.resolve();
+    expect(listBots).toHaveBeenCalledTimes(2);
+
+    // Hide window: unread message arrives -> Main tray updates live while renderer is suspended
+    wc.sent = [];
+    win.hide();
+    hub.setViewing([]);
+    hub.applyEvent({
+      type: "message",
+      chat_id: 1,
+      message: {
+        id: 77,
+        chat_id: 1,
+        sender: "bot:cos",
+        kind: "text",
+        text: "hi",
+        at: "2026-12-17T00:01:00Z",
+        attachments: [],
+        refs: [],
+        reply_to: null,
+        edit_of: null,
+        cause: null,
+        hops: 0,
+        client: "test",
+        flags: {},
+      },
+    });
+    expect(trayUnread).toBe(1);
+    expect(wc.sent).toHaveLength(0);
+
+    // Reopen window -> renderer receives fresh snapshot with unread: 1
+    win.show();
+    expect(wc.sent.some((p) => p.payload.kind === "snapshot" && p.payload.data.kind === "chats.summary" && p.payload.data.chats[0]?.unread === 1)).toBe(true);
   });
 });

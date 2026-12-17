@@ -6,35 +6,12 @@
  * `crates/axe-server/src/server/nodes_api.rs` `stt_view`); a picker shows
  * only the models listed, which are the ones that machine supports.
  */
+import type { SttModel, SttStatus, SttView } from "@axe-os/api-types";
+export type { SttModel, SttStatus, SttView } from "@axe-os/api-types";
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export const DEFAULT_STT_MODEL = "sensevoice-small";
-
-export type SttStatus = "not_installed" | "downloading" | "installed" | "error";
-
-export type SttModel = {
-  id: string;
-  label: string;
-  /** One line on the tradeoff. */
-  blurb: string;
-  /** Download size in bytes (engine and weights not yet on disk count). */
-  sizeBytes: number;
-  status: SttStatus;
-  /** While downloading. */
-  downloaded?: number;
-  total?: number;
-  /** After a failed or cancelled download. */
-  error?: string;
-};
-
-export type SttView = {
-  /** The model set (`null`: the default). */
-  configured: string | null;
-  /** The model in use. */
-  active: string;
-  default: string;
-  models: SttModel[];
-};
 
 /** This Mac's voice input models, and the one voice input uses. */
 export type LocalStt = SttView & {

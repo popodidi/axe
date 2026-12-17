@@ -15,11 +15,10 @@
  * A two-step strip (Runtime → First bot) shows once a node is online.
  */
 import { Alert, Button, Input, Select } from "@axe-os/ui";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { botNameProblem, runtimeReady, type Harness, type LoginMethod, type LoginProvider, type NewBot, type RuntimeReport, type RuntimesView, type WebLogin } from "../../shared/api-types";
 import { ApiError, unwrap, useAxe } from "../api";
-import { keys, useNodes, useRuntimes } from "../chat-data";
+import { useHubNodes, useHubRuntimes, useHubTouch } from "../hub-client";
 import { useProfiles } from "../profiles";
 import { complete as allValid, openLoginForm, sealForm, type FormValue, type LoginForm } from "../sealing";
 import { SealedFormFields } from "./sealed-form-fields";
@@ -76,9 +75,9 @@ function Card({
 }
 
 export function Onboarding({ actions, onCreate }: { actions?: ReactNode; onCreate: (bot: NewBot) => Promise<void> }) {
-  const nodes = useNodes(true);
+  const nodes = useHubNodes(true);
   const online = (nodes.data ?? []).filter((n) => n.connected);
-  const runtimes = useRuntimes(online.length > 0);
+  const runtimes = useHubRuntimes(online.length > 0);
   const view = runtimes.data;
   const ready = view?.runtimes.find(runtimeReady) ?? null;
 
@@ -193,7 +192,7 @@ const ROLE_HINT = "Chief of staff — coordinates tasks and answers questions";
  * and opens the chat with the composer focused.
  */
 export function FirstBotStep({ view, actions, onCreate }: { view: RuntimesView; actions?: ReactNode; onCreate: (bot: NewBot) => Promise<void> }) {
-  const qc = useQueryClient();
+  const touch = useHubTouch();
   const id = useId();
   const ready = view.runtimes.filter(runtimeReady);
   const [name, setName] = useState("cos");
@@ -217,8 +216,8 @@ export function FirstBotStep({ view, actions, onCreate }: { view: RuntimesView; 
       if (p.kind === "taken") setTaken(name);
       else setError(p);
       // A node that went away shows as the waiting gate on the next read.
-      void qc.invalidateQueries({ queryKey: keys.nodes });
-      void qc.invalidateQueries({ queryKey: keys.runtimes });
+      touch("nodes", { force: true });
+      touch("runtimes", { force: true });
     } finally {
       setBusy(false);
     }
@@ -326,7 +325,7 @@ const failedSince = (r: RuntimeReport | undefined, prior: number | null) =>
 
 export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: ReactNode }) {
   const api = useAxe();
-  const qc = useQueryClient();
+  const touch = useHubTouch();
   const id = useId();
   // Resume: a runtime added earlier and not signed in yet is picked again.
   const unfinished = view.runtimes.find((r) => !runtimeReady(r));
@@ -334,7 +333,7 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
   const [stage, setStage] = useState<Stage>({ k: "pick" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const refresh = () => void qc.invalidateQueries({ queryKey: keys.runtimes });
+  const refresh = () => touch("runtimes", { force: true });
   const report = (name: string) => view.runtimes.find((r) => r.name === name);
 
   const run = async (fn: () => Promise<void>) => {
@@ -352,7 +351,7 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
   /** Adds (or reuses) the harness's runtime, then shows its sign-in choices. */
   const addFor = async (harness: string) => {
     const existing = view.runtimes.find((r) => r.harness === harness && !runtimeReady(r));
-    const runtime = existing?.name ?? (await unwrap(api.addRuntime(harness))).runtime;
+    const runtime = existing?.name ?? (await unwrap(api.hubAction({ type: "addRuntime", harness }))).runtime;
     refresh();
     setStage({ k: "method", harness, runtime });
   };
@@ -360,7 +359,7 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
   const choose = (harness: string) =>
     run(async () => {
       if (view.not_installed.includes(harness)) {
-        await unwrap(api.installRuntime(harness));
+        await unwrap(api.hubAction({ type: "installRuntime", harness }));
         refresh();
         setStage({ k: "install", harness });
         return;
@@ -371,13 +370,13 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
   const start = (harness: string, runtime: string, how: How) =>
     run(async () => {
       let name = runtime;
-      let r = await api.loginRuntime(name, { method: how.method, provider: how.provider });
+      let r = await api.hubAction({ type: "loginRuntime", name, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}) });
       // The node dropped the unfinished runtime meanwhile ("the node reports
       // no runtime …"): add it again.
       if (!r.ok && (r.status === 404 || /no runtime/.test(r.error))) {
-        name = (await unwrap(api.addRuntime(harness))).runtime;
+        name = (await unwrap(api.hubAction({ type: "addRuntime", harness }))).runtime;
         refresh();
-        r = await api.loginRuntime(name, { method: how.method, provider: how.provider });
+        r = await api.hubAction({ type: "loginRuntime", name, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}) });
       }
       const login = await unwrap(Promise.resolve(r));
       let form: LoginForm | null = null;
@@ -645,7 +644,7 @@ function SignIn({
     try {
       if (Date.now() > form.expires) throw new Error(`this sign-in form expired at ${form.spec.expires}`);
       const sealed = await sealForm(form, values);
-      const done = await unwrap(api.submitForm(login.form.form, sealed));
+      const done = await unwrap(api.hubAction({ type: "submitForm", formId: login.form.form, sealed }));
       if (done.error) throw new Error(done.error);
       setValues({});
       onSent();

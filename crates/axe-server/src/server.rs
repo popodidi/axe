@@ -1100,6 +1100,33 @@ fn service_call(
     }
 }
 
+/// Checks `rc.read` for a watch stream (`GET /api/rc/clients/{client}/watch`)
+/// and returns the verified `actor` payload to send in `rc_watch`.
+fn rc_watch_auth(
+    st: &State,
+    req: &Request,
+) -> std::result::Result<serde_json::Value, axe_service::ServiceError> {
+    let caller = access::caller_of(st, req);
+    if let Some(ctx) = &caller.checked {
+        let ok = iam::check(&st.conn(), ctx, "rc.read", "*")
+            .map_err(|e| axe_service::ServiceError::forbidden(format!("checking access: {e:#}")))?;
+        if !ok {
+            let why = format!(
+                "{} lacks rc.read on *{}",
+                ctx.principal,
+                ctx.role_override
+                    .as_deref()
+                    .map(|r| format!(" (this credential carries only {r})"))
+                    .unwrap_or_default()
+            );
+            return Err(axe_service::ServiceError::forbidden(why)
+                .with("missing_perm", "rc.read")
+                .with("blocked_by", "*"));
+        }
+    }
+    Ok(axe_service::ops::rc::actor(st, &caller))
+}
+
 /// Node `node` (`node:<id>`) as errors name it.
 fn node_shown(node: &str) -> String {
     match node_bind::dispatcher_of(node) {

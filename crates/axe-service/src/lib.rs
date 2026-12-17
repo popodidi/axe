@@ -163,7 +163,9 @@ pub mod ops {
         pub use crate::chat_ops::{EMPTY, PRUNE};
     }
     pub mod rc {
-        pub use crate::rc_ops::{client_error, rc_error, DO, LIST, ONLY, SET, SHOW, TIMEOUT};
+        pub use crate::rc_ops::{
+            actor, client_error, parse_timeout, rc_error, DO, LIST, ONLY, SET, SHOW, TIMEOUT,
+        };
     }
     pub mod routine {
         pub use crate::routine_ops::{

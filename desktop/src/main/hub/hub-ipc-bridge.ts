@@ -118,29 +118,32 @@ export class HubIpcBridge {
         }
       }
     };
-    const resume = () => {
+    const resume = (alwaysTouch: boolean) => {
       if (win.isDestroyed()) return;
       const wasSuspended = this.suspended.delete(ownerId);
-      if (!wasSuspended) return;
-      const ids = this.byOwner.get(ownerId);
-      if (ids) {
-        for (const subId of ids) {
-          const sub = this.subs.get(subId);
-          if (!sub) continue;
-          if (sub.latestRev > sub.lastSentRev) {
-            sub.dirty = true;
-            sub.forceSnapshot = true;
-            this.flushSub(sub);
+      if (wasSuspended) {
+        const ids = this.byOwner.get(ownerId);
+        if (ids) {
+          for (const subId of ids) {
+            const sub = this.subs.get(subId);
+            if (!sub) continue;
+            if (sub.latestRev > sub.lastSentRev) {
+              sub.dirty = true;
+              sub.forceSnapshot = true;
+              this.flushSub(sub);
+            }
           }
         }
       }
-      this.hub.touch("subscribed");
+      if (wasSuspended || alwaysTouch) {
+        this.hub.touch("subscribed");
+      }
     };
     win.on("hide", suspend);
     win.on("minimize", suspend);
-    win.on("show", resume);
-    win.on("restore", resume);
-    win.on("focus", resume);
+    win.on("show", () => resume(true));
+    win.on("restore", () => resume(true));
+    win.on("focus", () => resume(true));
     win.on("closed", () => {
       this.suspended.delete(ownerId);
       this.cleanupOwner(ownerId);

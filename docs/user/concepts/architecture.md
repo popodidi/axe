@@ -52,7 +52,8 @@ routine's (template `use`), or for a bot the first due wake carrying one
 default harness) after them, so a down or missing runtime falls back down
 the same list with the same health handling and failover; it lifts a bot's
 primary and backup for that run, and a task's `--agent` pin still picks the
-runtime and takes the list's model and effort. Runs record it as their
+runtime and takes the list's model and effort (clear a legacy pin with
+`axe task set ID --no-agent`, or `PATCH /api/tasks/{id}` with `{"clear_agent": true}`). When a task carries its own `--use` entry and that entry is picked, its model and effort win over a routine template's legacy `model`/`effort` fields (leaving the routine and occurrences without a task `--use` unchanged). Runs record it as their
 rule: `task use (codex:gpt-5) > rule:1 (default)`.
 `axe rule explain --task N | --bot NAME` shows what a task or bot resolves to,
 with the use layer's source.
