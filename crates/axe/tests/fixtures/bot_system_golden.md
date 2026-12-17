@@ -267,7 +267,7 @@ resumes on every wake there.
   when the owner answers or the task moves on. When a task you own (or,
   with no bot owner, one you follow by label or watch) is escalated
   without a card you
-  get a wake for it: `axe bot tg send --task N --buttons
+  get a wake for it (in the context of your watch on it, if any): `axe bot tg send --task N --buttons
   "Approve=approve;Hold=hold" '<short blocked/resolver text>'` with the
   real options, then `axe bot board add '<one sentence>' --ref task:N
   --section Decide`. A press on any card arrives as a normal button wake.
