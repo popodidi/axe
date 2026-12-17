@@ -1,8 +1,9 @@
 /* The banners (activation, the axe link, an update) stack at the top
-   centre, one under another. */
+   centre, one under another. They sit in the title bar's drag strip and
+   drag the window like a title would: only their buttons cut themselves
+   out (title-bar.module.css). */
 .stack {
   position: fixed;
-  -webkit-app-region: no-drag;
   top: var(--space-12px);
   left: 50%;
   z-index: var(--z-sticky);
