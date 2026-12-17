@@ -1,47 +1,90 @@
+/* The companion layer: over the whole window, letting the pointer through
+   except on the companion itself. companion-motion.ts sets --x, --y, --w and
+   --h (the form's rect) on the frame and the content, and --face-w and
+   --face-h on each face. */
 .stage {
   position: fixed;
   inset: 0;
   z-index: var(--z-sticky);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--hud-top) var(--hud-edge) var(--hud-edge);
   pointer-events: none;
 }
 
-/* 1. The Collapsed Pill. */
-.pill {
+/* The frame: the surface, its edge, radius and shadow. Its rect glides on
+   the layout clock; docked it rounds less and its shadow lightens. */
+.frame {
   position: fixed;
+  top: var(--y);
+  left: var(--x);
+  width: var(--w);
+  height: var(--h);
+  border: var(--border-subtle);
+  border-radius: var(--companion-radius-card);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-companion);
+  transition:
+    top var(--companion-duration) var(--companion-ease),
+    left var(--companion-duration) var(--companion-ease),
+    width var(--companion-duration) var(--companion-ease),
+    height var(--companion-duration) var(--companion-ease),
+    border-radius var(--companion-duration) var(--companion-ease),
+    box-shadow var(--companion-duration) var(--companion-ease);
+}
+.stage[data-form="pill"] .frame {
+  border-radius: var(--companion-radius-pill);
+  box-shadow: var(--shadow-pill);
+}
+.stage[data-form="focus"] .frame {
+  border-radius: var(--companion-radius-focus);
+}
+.stage[data-form="side"] .frame {
+  border-radius: var(--companion-radius-side);
+  box-shadow: var(--shadow-docked);
+}
+.stage[data-resizing] .frame {
+  transition: none;
+}
+
+/* The content: laid out at the form's rect at once, moved there by a
+   transform and a clip (FLIP). Each face keeps its own size, anchored to
+   the bottom center, and cross-fades, the entering one a beat late. */
+.content {
+  position: fixed;
+  top: var(--y);
+  left: var(--x);
+  width: var(--w);
+  height: var(--h);
+  -webkit-app-region: no-drag;
+}
+.face {
+  position: absolute;
+  bottom: 0;
   left: 50%;
-  bottom: var(--pill-bottom);
+  width: var(--face-w);
+  height: var(--face-h);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity var(--companion-fade) var(--ease-standard);
+}
+.face[data-on] {
+  opacity: 1;
+  pointer-events: auto;
+  transition-delay: var(--companion-fade-delay);
+}
+
+/* 1. The Pill. */
+.pill {
+  composes: face;
   display: flex;
   align-items: center;
   gap: var(--space-10px);
-  width: min(var(--pill-width), calc(100vw - 2 * var(--hud-edge)));
-  height: var(--pill-height);
-  padding: 0 var(--space-2);
-  border: var(--border-subtle);
-  border-radius: var(--hud-radius);
-  background: var(--surface-overlay);
-  box-shadow: var(--shadow-pill);
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border: 0;
+  border-radius: var(--companion-radius-pill);
+  background: transparent;
   color: var(--text-primary);
   font: inherit;
   cursor: text;
-  opacity: 0;
-  pointer-events: none;
-  transform: translate(-50%, var(--pill-rise));
-  transition:
-    opacity var(--hud-fade) var(--hud-ease),
-    transform var(--hud-duration) var(--hud-ease),
-    border-color var(--duration-fast) var(--ease-standard);
-}
-.stage[data-mode="collapsed"] .pill {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translate(-50%, 0);
-}
-.pill:hover {
-  border: var(--border-control);
 }
 .pillBot {
   font-size: var(--text-control);
@@ -83,37 +126,55 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 2 and 3. The card: Compact (default) and Expanded. */
+/* 2-4. The chat face: Card, Focus and Side. */
+/* A transparent border the frame's edge shows through. */
 .card {
-  position: relative;
-  -webkit-app-region: no-drag;
+  composes: face;
   display: flex;
   flex-direction: column;
-  width: min(var(--hud-compact-width), calc(100vw - 2 * var(--hud-edge)));
-  height: var(--hud-compact-height);
   border: var(--border-subtle);
-  border-radius: var(--hud-radius);
-  background: var(--surface-overlay);
-  box-shadow: var(--shadow-hud);
+  border-color: transparent;
+  border-radius: var(--companion-radius-card);
   overflow: hidden;
+}
+.stage[data-form="focus"] .card {
+  border-radius: var(--companion-radius-focus);
+}
+.stage[data-form="side"] .card {
+  border-radius: var(--companion-radius-side);
+}
+
+/* Docked: the inner edge drags the width. */
+.resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--resizer-hit);
+  cursor: col-resize;
   pointer-events: auto;
-  transform-origin: center bottom;
-  transition:
-    width var(--hud-duration) var(--hud-ease),
-    height var(--hud-duration) var(--hud-ease),
-    border-radius var(--hud-duration) var(--hud-ease),
-    opacity var(--hud-fade) var(--hud-ease),
-    transform var(--hud-duration) var(--hud-ease);
+  touch-action: none;
 }
-.stage[data-mode="expanded"] .card {
-  width: var(--hud-expanded-width);
-  height: var(--hud-expanded-height);
-  border-radius: var(--hud-radius-expanded);
+.stage[data-side="right"] .resizer {
+  left: calc(var(--resizer-hit) / -2);
 }
-.stage[data-mode="collapsed"] .card {
+.stage[data-side="left"] .resizer {
+  right: calc(var(--resizer-hit) / -2);
+}
+.resizer::before {
+  content: "";
+  position: absolute;
+  inset: var(--space-2) auto var(--space-2) 50%;
+  border-left: var(--border-control);
   opacity: 0;
-  pointer-events: none;
-  transform: translateY(var(--space-5)) scale(0.92);
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.resizer:hover::before,
+.resizer:focus-visible::before,
+.resizer:active::before {
+  opacity: 1;
+}
+.resizer:focus-visible {
+  outline: none;
 }
 
 .icon {

@@ -58,6 +58,22 @@ describe("ProfileStore (real profiles.json)", () => {
     expect(again.views().find((v) => v.id === remote.id)).toMatchObject({ server: { mode: "remote", hasKey: true }, node: { enabled: true, hasKey: true } });
   });
 
+  it("keeps each profile's companion side and width, and shows only those client settings", () => {
+    const { file, make } = setup();
+    const s = make();
+    const a = s.create({ server: { mode: "local" }, node: { enabled: false } });
+    const b = s.create({ name: "B", server: { mode: "remote", url: "https://axe.example.com" }, node: { enabled: false } });
+    s.update(a.id, { companionSide: "left", sideWidth: 440 });
+    const views = make().views();
+    expect(views.find((v) => v.id === a.id)?.client).toEqual({ companionSide: "left", sideWidth: 440 });
+    expect(views.find((v) => v.id === b.id)?.client).toEqual({});
+    // An older build's client keys stay on disk but never reach a view.
+    const raw = JSON.parse(readFileSync(file, "utf8"));
+    raw.profiles[1].client = { hudMode: "expanded", lastChatId: "7" };
+    writeFileSync(file, JSON.stringify(raw));
+    expect(make().views().find((v) => v.id === b.id)?.client).toEqual({});
+  });
+
   it("allocates a directory per profile and part, 0700", () => {
     const { dir, make } = setup();
     const s = make();

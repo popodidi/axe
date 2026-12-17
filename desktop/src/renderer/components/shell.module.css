@@ -1,0 +1,28 @@
+/* The Shell frame: the chrome (the window's own surface, its strip on top
+   and a thin frame), and the workspace inset in it as a card. A docked
+   companion takes room beside the workspace: the shell sets --ws-left and
+   --ws-right, and the workspace's edges glide on the companion's clock. */
+.root {
+  position: fixed;
+  inset: 0;
+  background: var(--surface-nav);
+}
+.workspace {
+  position: fixed;
+  top: var(--titlebar-height);
+  right: var(--ws-right, var(--frame));
+  bottom: var(--frame);
+  left: var(--ws-left, var(--frame));
+  border-radius: var(--workspace-radius);
+  background: var(--bg);
+  box-shadow: var(--workspace-edge);
+  /* No clip: the canvas's first dots sit inside the corner radius, and a
+     rounded clip over a canvas that redraws every frame repaints only near
+     the pointer in some compositors. */
+  transition:
+    left var(--companion-duration) var(--companion-ease),
+    right var(--companion-duration) var(--companion-ease);
+}
+.root[data-resizing] .workspace {
+  transition: none;
+}

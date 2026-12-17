@@ -2,9 +2,8 @@
 //! (`axe_core::rule`).
 use axe_core::rule::{self, NewRule};
 use serde::Deserialize;
-use serde_json::Value;
 
-use crate::op::Call;
+use crate::op::{Call, Reply, Who};
 use crate::{Class, Op, OpKind, Request, Route, ServiceError, Work};
 
 pub static LIST: Op = Op {
@@ -90,13 +89,6 @@ pub static EXPLAIN: Op = Op {
     handler: explain,
 };
 
-/// A write's `actor` and `session`.
-#[derive(Deserialize, Default)]
-pub(crate) struct Who {
-    pub actor: Option<String>,
-    pub session: Option<String>,
-}
-
 fn new_rule(req: &Request) -> Work {
     Work::NewRule(
         req.body
@@ -106,15 +98,11 @@ fn new_rule(req: &Request) -> Work {
     )
 }
 
-fn to_value(v: impl serde::Serialize) -> Result<Value, ServiceError> {
-    serde_json::to_value(v).map_err(|e| ServiceError::new(500, format!("{e:#}")))
+fn list(c: &Call) -> Result<Reply, ServiceError> {
+    Reply::ok(rule::list(&c.host.conn(true))?)
 }
 
-fn list(c: &Call) -> Result<Value, ServiceError> {
-    to_value(rule::list(&c.host.conn(true))?)
-}
-
-fn add(c: &Call) -> Result<Value, ServiceError> {
+fn add(c: &Call) -> Result<Reply, ServiceError> {
     #[derive(Deserialize)]
     struct Add {
         rule: NewRule,
@@ -130,7 +118,7 @@ fn add(c: &Call) -> Result<Value, ServiceError> {
         c.host.rule_runtimes_ok(o, &b.rule.checked()?)?;
     }
     let actor = c.caller.actor(b.who.actor, b.who.session);
-    to_value(rule::add_owned(
+    Reply::ok(rule::add_owned(
         &mut c.host.conn(false),
         &actor,
         &b.rule,
@@ -138,7 +126,7 @@ fn add(c: &Call) -> Result<Value, ServiceError> {
     )?)
 }
 
-fn rm(c: &Call) -> Result<Value, ServiceError> {
+fn rm(c: &Call) -> Result<Reply, ServiceError> {
     let id = c.req.param("id");
     let id: i64 = id
         .parse()
@@ -146,7 +134,7 @@ fn rm(c: &Call) -> Result<Value, ServiceError> {
     let b: Who = c.req.json()?;
     let by = c.caller.acts_as(&c.host.conn(true))?;
     let actor = c.caller.actor(b.actor, b.session);
-    to_value(rule::remove_owned(
+    Reply::ok(rule::remove_owned(
         &mut c.host.conn(false),
         &actor,
         id,
@@ -154,17 +142,17 @@ fn rm(c: &Call) -> Result<Value, ServiceError> {
     )?)
 }
 
-fn log(c: &Call) -> Result<Value, ServiceError> {
+fn log(c: &Call) -> Result<Reply, ServiceError> {
     let before = match c.req.query("before") {
         Some(b) => b
             .parse()
             .map_err(|_| ServiceError::bad_request(format!("invalid before {b:?}")))?,
         None => i64::MAX,
     };
-    to_value(rule::events(&c.host.conn(true), before)?)
+    Reply::ok(rule::events(&c.host.conn(true), before)?)
 }
 
-fn explain(c: &Call) -> Result<Value, ServiceError> {
+fn explain(c: &Call) -> Result<Reply, ServiceError> {
     let task = match c.req.query("task") {
         Some(t) => Some(
             t.parse()
@@ -176,5 +164,5 @@ fn explain(c: &Call) -> Result<Value, ServiceError> {
     if task.is_some() == bot.is_some() {
         return Err(ServiceError::bad_request("give exactly one of task or bot"));
     }
-    c.host.runtime_config(task, bot)
+    Reply::ok(c.host.runtime_config(task, bot)?)
 }

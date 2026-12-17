@@ -9,7 +9,13 @@
  */
 import { InvalidPayload } from "./ipc";
 
-export type HudMode = "collapsed" | "compact" | "expanded";
+/** Where the docked companion sits, and how wide it is (per profile). */
+export type CompanionSide = "left" | "right";
+/** The docked companion's drag range and default (desktop-tokens.css
+ * `--side-width`, `--side-min`, `--side-max` mirror it). */
+export const SIDE_WIDTH = { default: 380, min: 320, max: 560 } as const;
+/** Per-profile client settings: the companion's side and docked width. */
+export type ClientSettings = { companionSide?: CompanionSide; sideWidth?: number };
 export type Theme = "system" | "dark" | "light";
 export type UpdateChannel = "beta" | "edge";
 /** How this Mac presents the owner's notifications (Settings → Axe
@@ -66,7 +72,7 @@ export type ProfileView = {
   name: string;
   server: ServerView;
   node: NodeView;
-  client: { hudMode?: HudMode };
+  client: ClientSettings;
 };
 
 /** Where the keys are kept, as the setup text names it. */
@@ -138,6 +144,8 @@ export type ProfilePatch = {
   nodeKey?: string;
   /** With `nodeEnabled: false`: also remove the node on its server. */
   removeNode?: boolean;
+  companionSide?: CompanionSide;
+  sideWidth?: number;
 };
 
 /** An `axe-desktop://connect?server=…&pair=…` link (`axe token pair`, the
@@ -315,7 +323,7 @@ export const validateProfile = {
   },
   update(id: unknown, v: unknown) {
     const r = record(v, "patch");
-    only(r, "patch", ["name", "url", "apiKey", "listen", "nodeEnabled", "nodeKey", "removeNode"]);
+    only(r, "patch", ["name", "url", "apiKey", "listen", "nodeEnabled", "nodeKey", "removeNode", "companionSide", "sideWidth"]);
     const p: ProfilePatch = {};
     if (r.name !== undefined) p.name = name(r.name);
     if (r.url !== undefined) p.url = serverUrl(r.url);
@@ -330,6 +338,16 @@ export const validateProfile = {
       if (typeof r.removeNode !== "boolean") throw new InvalidPayload("removeNode: a boolean");
       if (r.removeNode && p.nodeEnabled !== false) throw new InvalidPayload("removeNode: only with nodeEnabled false");
       p.removeNode = r.removeNode;
+    }
+    if (r.companionSide !== undefined) {
+      if (r.companionSide !== "left" && r.companionSide !== "right") throw new InvalidPayload("companionSide: left or right");
+      p.companionSide = r.companionSide;
+    }
+    if (r.sideWidth !== undefined) {
+      const w = r.sideWidth;
+      if (typeof w !== "number" || !Number.isInteger(w) || w < SIDE_WIDTH.min || w > SIDE_WIDTH.max)
+        throw new InvalidPayload(`sideWidth: an integer from ${SIDE_WIDTH.min} to ${SIDE_WIDTH.max}`);
+      p.sideWidth = w;
     }
     return [profileId(id), p] as const;
   },

@@ -21,7 +21,7 @@ use crate::blob;
 use crate::bot;
 use crate::channel;
 use crate::config::Config;
-use crate::db::{self, Actor, Changes, Claim, Filter, NewTask, RunFilter};
+use crate::db::{self, Actor, Changes, Claim, RunFilter};
 use crate::doc;
 use crate::doc_comment;
 use crate::form;
@@ -891,6 +891,10 @@ impl axe_service::Host for State {
         runtime_config_view(self, task, bot).map_err(service_error)
     }
 
+    fn check_agent(&self, agent: Option<&str>) -> Result<(), axe_service::ServiceError> {
+        State::check_agent(self, |c| c.validate_agent(agent)).map_err(service_error)
+    }
+
     fn node_stt(&self, node: &str) -> Result<serde_json::Value, axe_service::ServiceError> {
         nodes_api::node_stt(self, node).map_err(service_error)
     }
@@ -955,7 +959,10 @@ fn service_call(
     };
     let caller = access::caller_of(st, req);
     match axe_service::Service::new(st).dispatch(op, &caller, &call) {
-        Ok(v) => ok(200, &v),
+        Ok(r) => Ok(Response {
+            status: r.status,
+            body: r.bytes(),
+        }),
         Err(e) => Ok(Response {
             status: e.status,
             body: serde_json::to_vec(&e.body())?,
@@ -3633,37 +3640,6 @@ impl Who {
     }
 }
 
-/// A body's `use` entries, parsed as `--use` takes them and checked to save.
-fn uses_of(entries: Option<&[String]>) -> Result<Option<Vec<crate::rule::Use>>> {
-    entries.map(crate::rule::checked_uses).transpose()
-}
-
-#[derive(Deserialize)]
-struct AddBody {
-    agent: Option<String>,
-    title: String,
-    #[serde(default)]
-    detail: String,
-    state: Option<String>,
-    /// Prerequisite task ids, created atomically with the task.
-    #[serde(default)]
-    blocked_by: Vec<i64>,
-    workload: Option<String>,
-    /// Goal name to link the task to.
-    goal: Option<String>,
-    owner: Option<String>,
-    /// The run workspace's repos; omitted, null or empty: none.
-    repos: Option<Vec<String>>,
-    #[serde(default)]
-    labels: Vec<String>,
-    /// The task's `use` list (`HARNESS[:MODEL[:EFFORT]]` entries), the most
-    /// specific input of the rule resolver.
-    #[serde(rename = "use")]
-    uses: Option<Vec<String>>,
-    #[serde(flatten)]
-    who: Who,
-}
-
 #[derive(Deserialize)]
 struct RuntimeAddBody {
     harness: String,
@@ -3882,106 +3858,6 @@ fn hold_lapsed(st: &State, b: LapsedBody) -> Result<serde_json::Value> {
 }
 
 #[derive(Deserialize)]
-struct WaitBody {
-    #[serde(default)]
-    on: Vec<i64>,
-    until: Option<String>,
-    #[serde(default)]
-    note: String,
-    #[serde(flatten)]
-    who: Who,
-}
-
-#[derive(Deserialize)]
-struct EscalateBody {
-    blocked: String,
-    resolver: String,
-    resume: String,
-    class: String,
-    #[serde(flatten)]
-    who: Who,
-}
-
-#[derive(Deserialize)]
-struct DepsBody {
-    #[serde(default)]
-    add: Vec<i64>,
-    #[serde(default)]
-    remove: Vec<i64>,
-    #[serde(flatten)]
-    who: Who,
-}
-
-#[derive(Deserialize)]
-struct PatchBody {
-    #[serde(default)]
-    reset_runs: bool,
-    state: Option<String>,
-    title: Option<String>,
-    detail: Option<String>,
-    note: Option<String>,
-    not_before: Option<String>,
-    escalation_class: Option<String>,
-    goal: Option<String>,
-    /// New owner, or "none" to clear it.
-    owner: Option<String>,
-    /// Replaces the repo list.
-    repos: Option<Vec<String>>,
-    #[serde(default)]
-    add_labels: Vec<String>,
-    #[serde(default)]
-    remove_labels: Vec<String>,
-    /// Replaces the task's `use` list (`HARNESS[:MODEL[:EFFORT]]` entries);
-    /// `[]` clears it.
-    #[serde(rename = "use")]
-    uses: Option<Vec<String>>,
-    #[serde(flatten)]
-    who: Who,
-}
-
-#[derive(Deserialize)]
-struct ClassifyBody {
-    escalation: Option<String>,
-    episode: Option<i64>,
-    workload: Option<String>,
-    #[serde(flatten)]
-    who: Who,
-}
-
-#[derive(Deserialize)]
-struct ProtectBody {
-    #[serde(default)]
-    clear: bool,
-    note: Option<String>,
-    #[serde(flatten)]
-    who: Who,
-}
-
-#[derive(Deserialize)]
-struct NoteBody {
-    body: String,
-    #[serde(flatten)]
-    who: Who,
-}
-
-#[derive(Deserialize)]
-struct ArtifactBody {
-    value: String,
-    #[serde(flatten)]
-    who: Who,
-}
-
-#[derive(Deserialize)]
-struct ApproveBody {
-    sha: String,
-    scope: String,
-    note: Option<String>,
-    approval_ref: Option<String>,
-    #[serde(flatten)]
-    who: Who,
-}
-
-#[derive(Deserialize)]
 struct ClaimBody {
     by: String,
     #[serde(flatten)]
@@ -4058,79 +3934,11 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
     if req.method == "GET" && path == ["api", "store", "stats"] {
         return store_stats(st);
     }
-    if path.get(1) == Some(&"goals") && path[0] == "api" {
-        if let Some(r) = goal_route(st, req, &path)? {
-            return Ok(r);
-        }
-    }
     if path.get(1) == Some(&"forms") && path[0] == "api" {
         return form_route(st, req, &path);
     }
     match (req.method.as_str(), path.as_slice()) {
         ("GET", ["api", "refs"]) => refs_route(st, req),
-        ("GET", ["api", "routines"]) => {
-            let labels = db::label_filter(req.query("label"))?;
-            let mut list = routine::list(&st.conn())?;
-            list.retain(|r| r.matches(req.query("owner"), &labels, req.query("repo")));
-            ok(200, &list)
-        }
-        ("GET", ["api", "routines", id]) => ok(200, &routine::get(&st.conn(), task_id(id)?)?),
-        ("GET", ["api", "routines", id, kind @ ("history" | "events")]) => {
-            let before = req
-                .query("before")
-                .map(str::parse)
-                .transpose()?
-                .unwrap_or(i64::MAX);
-            let conn = st.conn();
-            let rows = if *kind == "history" {
-                routine::history(&conn, task_id(id)?, before)?
-            } else {
-                routine::events(&conn, task_id(id)?, before)?
-            };
-            ok(200, &rows)
-        }
-        ("GET", ["api", "tasks", id, "routine"]) => {
-            ok(200, &routine::backlink(&st.conn(), task_id(id)?)?)
-        }
-        ("POST", ["api", "routines"]) | ("PUT", ["api", "routines", _]) => {
-            #[derive(Deserialize)]
-            struct Save {
-                template: serde_json::Value,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Save = req.json()?;
-            let template = routine::parse_template(b.template)?;
-            st.check_agent(|c| c.validate_agent(template.agent.as_deref()))?;
-            let id = path.get(2).map(|id| task_id(id)).transpose()?;
-            let mut conn = st.conn();
-            let id = routine::save(&mut conn, &b.who.actor(), id, &template, routine::now())?;
-            ok(200, &routine::get(&conn, id)?)
-        }
-        (
-            "POST",
-            ["api", "routines", id, action @ ("pause" | "resume" | "archive" | "trigger")],
-        ) => {
-            #[derive(Deserialize)]
-            struct Action {
-                key: Option<String>,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Action = req.json()?;
-            let mut conn = st.conn();
-            let id = task_id(id)?;
-            if *action == "trigger" {
-                let key = b.key.context("manual trigger requires a retry key")?;
-                ok(
-                    200,
-                    &json!({"task_id":routine::trigger(&mut conn,&b.who.actor(),id,&key)?}),
-                )
-            } else {
-                routine::change(&mut conn, &b.who.actor(), id, action, routine::now())?;
-                ok(200, &routine::get(&conn, id)?)
-            }
-        }
         ("GET", ["healthz"]) => ok(200, &json!({ "ok": true })),
         ("GET", ["api", "version"]) => ok(
             200,
@@ -4180,73 +3988,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 &json!({"url": st.links().page(&path), "path": path,
                     "expires_at": crate::sealed::format_time(expires)}),
             )
-        }
-        ("GET", ["api", "tasks"]) => {
-            let state = req.query("state");
-            if let Some(s) = state {
-                db::validate_state(s)?;
-            }
-            let mut labels = db::label_filter(req.query("label"))?;
-            // `project` is the deprecated name of `label`.
-            labels.extend(db::label_filter(req.query("project"))?);
-            let filter = Filter {
-                state,
-                include_done: req.flag("all"),
-                labels: &labels,
-                owner: req.query("owner"),
-                repo: req.query("repo"),
-            };
-            // `fields` picks the portal's shapes (task 3549); without it the
-            // full array the CLI and scripts read.
-            let fields = req.query("fields");
-            let q = req.query("q").filter(|q| !q.is_empty());
-            if q.is_some() && fields != Some("id") {
-                return Err(HttpError(400, "q needs fields=id".into()).into());
-            }
-            let since = match req.query("since") {
-                None => None,
-                Some(s) => {
-                    let whole = filter.include_done
-                        && state.is_none()
-                        && labels.is_empty()
-                        && filter.owner.is_none()
-                        && filter.repo.is_none();
-                    if fields != Some("list") || !whole {
-                        return Err(HttpError(
-                            400,
-                            "since needs fields=list and all=1 with no other filter".into(),
-                        )
-                        .into());
-                    }
-                    Some(
-                        s.parse::<i64>()
-                            .ok()
-                            .filter(|n| *n >= 0)
-                            .ok_or_else(|| HttpError(400, format!("invalid since: {s}")))?,
-                    )
-                }
-            };
-            let shape = match fields {
-                None => db::ListShape::Full,
-                Some("list") => db::ListShape::Summary,
-                Some("id") => {
-                    let ids = db::search_task_ids(&st.conn(), &filter, q.unwrap_or(""))?;
-                    return ok(200, &ids);
-                }
-                Some(f) => {
-                    return Err(HttpError(400, format!("invalid fields: {f} (list or id)")).into())
-                }
-            };
-            let mut body = Vec::new();
-            db::write_task_list(&st.conn(), &filter, shape, since, &mut body)?;
-            Ok(Response { status: 200, body })
-        }
-        ("GET", ["api", "tasks", id]) => ok(200, &db::get_task(&st.conn(), task_id(id)?)?),
-        ("GET", ["api", "tasks", id, "events"]) => {
-            let conn = st.conn();
-            let id = task_id(id)?;
-            db::get_task(&conn, id)?;
-            ok(200, &db::events(&conn, id)?)
         }
         ("GET", ["api", "stats", "history"]) => ok(200, &db::stats_history(&st.conn())?),
         ("GET", ["api", "stats", "cost"]) => {
@@ -4551,21 +4292,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 )
             };
             ok(200, &meta)
-        }
-
-        ("POST", ["api", "tasks", id, "abort"]) => {
-            let b: serde_json::Value = req.json()?;
-            let who: Who = req.json()?;
-            let run = b["run"].as_i64().context("missing run")?;
-            let result = remote::abort(&st.conn(), id.parse()?, run, &who.actor())?;
-            ok(
-                if result["status"] == "confirmed" {
-                    200
-                } else {
-                    202
-                },
-                &result,
-            )
         }
 
         ("POST", ["api", "dispatcher", "recovery"]) => {
@@ -5071,155 +4797,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 ));
             }
             ok(200, &json!({"renamed": renamed, "warnings": warnings}))
-        }
-        ("POST", ["api", "tasks"]) => {
-            let b: AddBody = req.json_folded(None)?;
-            st.check_agent(|c| c.validate_agent(b.agent.as_deref()))?;
-            let mut conn = st.conn();
-            let id = db::add_task_full(
-                &mut conn,
-                &b.who.actor(),
-                &NewTask {
-                    agent: b.agent.as_deref(),
-                    title: &b.title,
-                    detail: &b.detail,
-                    state: b.state.as_deref().unwrap_or("pending"),
-                },
-                &b.blocked_by,
-                b.workload.as_deref(),
-                b.goal.as_deref(),
-                &db::Fields {
-                    owner: b.owner,
-                    repos: b.repos,
-                    labels: b.labels,
-                    uses: uses_of(b.uses.as_deref())?,
-                },
-            )?;
-            ok(201, &json!({ "id": id, "task": db::get_task(&conn, id)? }))
-        }
-        ("PATCH", ["api", "tasks", id]) => {
-            let id = task_id(id)?;
-            let b: PatchBody = req.json()?;
-            let c = Changes {
-                reset_runs: b.reset_runs,
-                state: b.state,
-                title: b.title,
-                detail: b.detail,
-                note: b.note,
-                not_before: b.not_before,
-                escalation_class: b.escalation_class,
-                goal: b.goal,
-                owner: b.owner,
-                repos: b.repos,
-                add_labels: b.add_labels,
-                remove_labels: b.remove_labels,
-                uses: match b.uses.as_deref() {
-                    Some([]) => Some(Vec::new()),
-                    u => uses_of(u)?,
-                },
-            };
-            let mut conn = st.conn();
-            let changed = db::set_task(&mut conn, &b.who.actor(), id, &c)?;
-            ok(
-                200,
-                &json!({ "changed": changed, "task": db::get_task(&conn, id)? }),
-            )
-        }
-        ("POST", ["api", "tasks", id, kind @ ("notes" | "artifacts")]) => {
-            let id = task_id(id)?;
-            let (kind, body, who) = if *kind == "notes" {
-                let b: NoteBody = req.json()?;
-                ("note", b.body, b.who)
-            } else {
-                let b: ArtifactBody = req.json()?;
-                ("artifact", b.value, b.who)
-            };
-            let mut conn = st.conn();
-            db::append(&mut conn, &who.actor(), id, kind, &body)?;
-            ok(201, &json!({ "task": db::get_task(&conn, id)? }))
-        }
-        ("POST", ["api", "tasks", id, "classify"]) => {
-            let id = task_id(id)?;
-            let b: ClassifyBody = req.json()?;
-            let mut conn = st.conn();
-            db::classify(
-                &mut conn,
-                &b.who.actor(),
-                id,
-                b.escalation.as_deref(),
-                b.workload.as_deref(),
-                b.episode,
-            )?;
-            ok(200, &json!({ "task": db::get_task(&conn, id)? }))
-        }
-        ("POST", ["api", "tasks", id, "protect"]) => {
-            let id = task_id(id)?;
-            let b: ProtectBody = req.json()?;
-            let result =
-                remote::protect(&st.conn(), id, b.clear, b.note.as_deref(), &b.who.actor())?;
-            ok(200, &result)
-        }
-        ("POST", ["api", "tasks", id, "wait"]) => {
-            let id = task_id(id)?;
-            let b: WaitBody = req.json()?;
-            let mut conn = st.conn();
-            db::wait(
-                &mut conn,
-                &b.who.actor(),
-                id,
-                &b.on,
-                b.until.as_deref(),
-                &b.note,
-            )?;
-            ok(200, &json!({ "task": db::get_task(&conn, id)? }))
-        }
-        ("POST", ["api", "tasks", id, "escalate"]) => {
-            let id = task_id(id)?;
-            let b: EscalateBody = req.json()?;
-            let mut conn = st.conn();
-            let changed = db::escalate(
-                &mut conn,
-                &b.who.actor(),
-                id,
-                &b.blocked,
-                &b.resolver,
-                &b.resume,
-                &b.class,
-            )?;
-            ok(
-                200,
-                &json!({ "changed": changed, "task": db::get_task(&conn, id)? }),
-            )
-        }
-        ("POST", ["api", "tasks", id, "deps"]) => {
-            let id = task_id(id)?;
-            let b: DepsBody = req.json()?;
-            let mut conn = st.conn();
-            let changed = db::edit_deps(&mut conn, &b.who.actor(), id, &b.add, &b.remove)?;
-            ok(
-                200,
-                &json!({ "changed": changed, "task": db::get_task(&conn, id)? }),
-            )
-        }
-        ("POST", ["api", "tasks", id, "approve"]) => {
-            let id = task_id(id)?;
-            // Who may change the task is the owned-work gate's; the node
-            // only runs work and never approves it.
-            if access::node_caller(req, st) {
-                return Err(HttpError(403, "the node cannot approve a task".into()).into());
-            }
-            let b: ApproveBody = req.json()?;
-            let mut conn = st.conn();
-            db::approve(
-                &mut conn,
-                &b.who.actor(),
-                id,
-                &b.sha,
-                &b.scope,
-                b.note.as_deref(),
-                b.approval_ref.as_deref(),
-            )?;
-            ok(200, &json!({ "task": db::get_task(&conn, id)? }))
         }
         ("POST", ["api", "claim"]) => {
             let b: ClaimBody = req.json()?;
@@ -5909,158 +5486,6 @@ fn limit(req: &Request, default: i64) -> Result<i64> {
         None => default,
     }
     .clamp(1, MAX_RUNS_LIMIT))
-}
-
-/// `/api/goals` routes (`goal.rs`); `None` when the path is not a goal route.
-fn goal_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
-    #[derive(Deserialize)]
-    struct Propose {
-        goal: goal::NewGoal,
-        owner_ref: Option<String>,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct EditBody {
-        #[serde(flatten)]
-        edit: goal::Edit,
-        why: String,
-        owner_ref: Option<String>,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct ChangeBody {
-        why: String,
-        owner_ref: Option<String>,
-        /// The bot to attach or detach (`join`, `leave`).
-        bot: Option<String>,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct RenameBody {
-        to: String,
-        why: String,
-        owner_ref: Option<String>,
-        #[serde(flatten)]
-        who: Who,
-    }
-    #[derive(Deserialize)]
-    struct RecordBody {
-        kind: String,
-        task_id: Option<i64>,
-        body: String,
-        #[serde(flatten)]
-        who: Who,
-    }
-    let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "goals"]) => {
-            let labels = db::label_filter(req.query("label"))?;
-            ok(
-                200,
-                &goal::list_labeled(&st.conn(), req.query("bot"), req.query("state"), &labels)?,
-            )
-        }
-        ("GET", ["api", "goals", name]) => ok(200, &goal::detail(&st.conn(), name)?),
-        ("GET", ["api", "goals", name, "events"]) => ok(
-            200,
-            &goal::events(
-                &st.conn(),
-                name,
-                limit(req, DEFAULT_RUNS_LIMIT)?,
-                req.flag("trajectory"),
-            )?,
-        ),
-        ("POST", ["api", "goals"]) => {
-            let b: Propose = req.json_folded(Some("goal"))?;
-            ok(
-                201,
-                &goal::propose(
-                    &mut st.conn(),
-                    &b.who.actor(),
-                    &b.goal,
-                    b.owner_ref.as_deref(),
-                    remote::epoch(),
-                )?,
-            )
-        }
-        ("PATCH", ["api", "goals", name]) => {
-            let b: EditBody = req.json()?;
-            ok(
-                200,
-                &goal::edit(
-                    &mut st.conn(),
-                    &b.who.actor(),
-                    name,
-                    &b.edit,
-                    &b.why,
-                    b.owner_ref.as_deref(),
-                )?,
-            )
-        }
-        (
-            "POST",
-            ["api", "goals", name, action @ ("activate" | "pause" | "resume" | "done" | "drop")],
-        ) => {
-            let b: ChangeBody = req.json()?;
-            ok(
-                200,
-                &goal::change(
-                    &mut st.conn(),
-                    &b.who.actor(),
-                    name,
-                    action,
-                    &b.why,
-                    b.owner_ref.as_deref(),
-                )?,
-            )
-        }
-        ("POST", ["api", "goals", name, action @ ("join" | "leave")]) => {
-            let b: ChangeBody = req.json()?;
-            let bot = b.bot.as_deref().context("bot is required")?;
-            ok(
-                200,
-                &goal::membership(
-                    &mut st.conn(),
-                    &b.who.actor(),
-                    name,
-                    action,
-                    bot,
-                    &b.why,
-                    b.owner_ref.as_deref(),
-                )?,
-            )
-        }
-        ("POST", ["api", "goals", name, "rename"]) => {
-            let b: RenameBody = req.json()?;
-            ok(
-                200,
-                &goal::rename(
-                    &mut st.conn(),
-                    &b.who.actor(),
-                    name,
-                    b.to.trim(),
-                    &b.why,
-                    b.owner_ref.as_deref(),
-                )?,
-            )
-        }
-        ("POST", ["api", "goals", name, "events"]) => {
-            let b: RecordBody = req.json()?;
-            let id = goal::record(
-                &mut st.conn(),
-                &b.who.actor(),
-                name,
-                &b.kind,
-                b.task_id,
-                &b.body,
-            )?;
-            ok(201, &json!({"event": id}))
-        }
-        _ => return Ok(None),
-    };
-    r.map(Some)
 }
 
 /// `/api/bots` and `/api/bot-runs` routes; `None` when the path is not a bot route.

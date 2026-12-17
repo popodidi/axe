@@ -4,8 +4,10 @@
  * `<ChatSurface />`, composer, ⌘K, lightbox) on a mock server API
  * (src/test/mock-api.ts), the boundary whose answers and connection state
  * the sequences generate. A reference model predicts, after every step:
- * the HUD mode and which layers are open (Esc closes only the topmost:
- * lightbox > ⌘K > recording > thread > expanded > compact), the chat shown,
+ * the companion's form (pill, card, focus, side; ⌘B docks and floats back
+ * to the last floating form) and which layers are open (Esc closes only
+ * the topmost: lightbox > ⌘K > recording > thread > focus > card; docked,
+ * only the thread), the chat shown,
  * the drafts on "disk" (they survive a full restart and are cleared only by
  * a send), that a bot-to-bot chat never has a composer, that a thread never
  * offers Reply in thread, that a bot button sends one press however often
@@ -18,9 +20,10 @@ import type { ConnStatus } from "../shared/ipc";
 import { MockApi } from "../test/mock-api";
 import { COMMAND, SEED, eventually, mountApp, settle } from "../test/render";
 
-type Mode = "collapsed" | "compact" | "expanded";
+type Form = "pill" | "card" | "focus" | "side";
 type Model = {
-  mode: Mode;
+  form: Form;
+  lastFloat: "card" | "focus";
   chat: 1 | 2 | 3;
   thread: boolean;
   cmdk: boolean;
@@ -33,18 +36,18 @@ type Real = { api: MockApi; app: ReturnType<typeof mountApp> };
 
 const config = mbtConfig({ cases: 100, seed: SEED });
 const cov = new Coverage("chat-surface", {
-  states: ["collapsed", "compact", "expanded", "thread", "cmdk", "lightbox", "recording", "blocked"],
-  transitions: ["esc", "pill", "expand", "thread", "cmdk", "pick", "type", "send", "restart", "press", "lightbox", "record", "stop_voice", "conn", "html"],
+  states: ["pill", "card", "focus", "side", "thread", "cmdk", "lightbox", "recording", "blocked"],
+  transitions: ["esc", "pill", "expand", "dock", "thread", "cmdk", "pick", "type", "send", "restart", "press", "lightbox", "record", "stop_voice", "conn", "html"],
   guards: ["press:single_submit", "composer:writable"],
-  invariants: ["mode", "layers", "drafts_on_disk", "readonly_no_composer", "thread_no_reply_action", "no_raw_html", "composer_shows_draft"],
+  invariants: ["form", "layers", "drafts_on_disk", "readonly_no_composer", "thread_no_reply_action", "no_raw_html", "composer_shows_draft"],
   faults: ["offline", "unauthorized", "client_too_old", "server_too_old", "reconnecting"],
 });
 
 const blocked = (m: Model) => ["offline", "unauthorized", "client_too_old", "server_too_old"].includes(m.conn);
-const open = (m: Model) => m.mode !== "collapsed";
+const open = (m: Model) => m.form !== "pill";
 const surface = (m: Model) => open(m) && !blocked(m);
 const stateOf = (m: Model) =>
-  blocked(m) ? "blocked" : m.lightbox ? "lightbox" : m.cmdk ? "cmdk" : m.recording ? "recording" : m.thread ? "thread" : m.mode;
+  blocked(m) ? "blocked" : m.lightbox ? "lightbox" : m.cmdk ? "cmdk" : m.recording ? "recording" : m.thread ? "thread" : m.form;
 const key = (chat: number) => `this-mac\u0000owner\u0000${chat}`;
 const HTML = '<img src=x onerror="window.pwned=1"><script>window.pwned=2</script> **bold**';
 
@@ -57,8 +60,8 @@ const primaryComposer = () => document.querySelector<HTMLTextAreaElement>('[data
 const rootMessage = () => [...document.querySelectorAll("article")].find((a) => a.textContent?.includes("Hello, I am"));
 
 async function check(m: Model, r: Real) {
-  await eventually(() => expect(hud().dataset.mode).toBe(m.mode));
-  cov.invariant("mode");
+  await eventually(() => expect(hud().dataset.form).toBe(m.form));
+  cov.invariant("form");
   await eventually(() => {
     expect(!!screen.queryByTestId("cmdk")).toBe(m.cmdk);
     expect(!!document.querySelector('[role="dialog"][aria-label="shot.png"]')).toBe(m.lightbox);
@@ -115,20 +118,20 @@ class Esc extends Cmd {
     if (m.lightbox) m.lightbox = false;
     else if (m.cmdk) m.cmdk = false;
     else if (m.recording) m.recording = false;
-    else if (m.mode === "collapsed") return;
-    else if (m.thread && !blocked(m)) m.thread = false;
+    else if (m.form === "pill") return;
     else if (m.thread) m.thread = false;
-    else if (m.mode === "expanded") m.mode = "compact";
-    else m.mode = "collapsed";
+    else if (m.form === "side") return;
+    else if (m.form === "focus") Object.assign(m, { form: "card", lastFloat: "card" });
+    else m.form = "pill";
   }
 }
 
 class Pill extends Cmd {
   name = "pill";
-  check = (m: Readonly<Model>) => m.mode === "collapsed" && !m.cmdk;
+  check = (m: Readonly<Model>) => m.form === "pill" && !m.cmdk;
   async apply(m: Model, r: Real) {
     await r.app.user.click(screen.getByTestId("hud-pill"));
-    m.mode = "compact";
+    m.form = "card";
   }
 }
 
@@ -137,7 +140,18 @@ class Expand extends Cmd {
   check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox;
   async apply(m: Model) {
     fireEvent.keyDown(document.body, { key: "f", ctrlKey: true, shiftKey: true });
-    m.mode = m.mode === "expanded" ? "compact" : "expanded";
+    if (m.form === "side") return;
+    m.form = m.lastFloat = m.form === "focus" ? "card" : "focus";
+  }
+}
+
+class Dock extends Cmd {
+  name = "dock";
+  check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox;
+  async apply(m: Model) {
+    fireEvent.keyDown(document.body, { key: "b", ctrlKey: true });
+    if (m.form === "side") m.form = m.lastFloat;
+    else Object.assign(m, { form: "side", lastFloat: m.form === "focus" ? "focus" : "card" });
   }
 }
 
@@ -173,7 +187,7 @@ class Pick extends Cmd {
     const opt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === label)!;
     await r.app.user.click(opt);
     m.cmdk = false;
-    if (m.mode === "collapsed") m.mode = "compact";
+    if (m.form === "pill") m.form = "card";
     if (m.chat !== this.chat) Object.assign(m, { thread: false, recording: false });
     m.chat = this.chat;
   }
@@ -216,7 +230,7 @@ class Restart extends Cmd {
   async apply(m: Model, r: Real) {
     r.app.unmount();
     r.app = mountApp(r.api);
-    Object.assign(m, { mode: "compact", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false });
+    Object.assign(m, { form: "card", lastFloat: "card", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false });
   }
 }
 
@@ -325,6 +339,7 @@ const commands = [
   fc.constant(new Esc()),
   fc.constant(new Pill()),
   fc.constant(new Expand()),
+  fc.constant(new Dock()),
   fc.constant(new OpenThread()),
   fc.constant(new Cmdk()),
   fc.constantFrom(1 as const, 2 as const, 3 as const).map((c) => new Pick(c)),
@@ -344,7 +359,7 @@ const commands = [
   fc.constant(new RawHtml()),
 ];
 
-describe("ChatSurface in the floating HUD (MBT)", () => {
+describe("ChatSurface in the companion (MBT)", () => {
   it(
     "matches the model over generated sequences",
     async () => {
@@ -354,7 +369,7 @@ describe("ChatSurface in the floating HUD (MBT)", () => {
           const api = new MockApi();
           seed(api);
           const real: Real = { api, app: mountApp(api) };
-          const model: Model = { mode: "compact", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false, conn: "connected", drafts: new Map() };
+          const model: Model = { form: "card", lastFloat: "card", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false, conn: "connected", drafts: new Map() };
           await settle();
           await check(model, real);
           await fc.asyncModelRun(() => ({ model, real }), cmds);

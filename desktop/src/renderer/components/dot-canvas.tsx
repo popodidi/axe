@@ -1,9 +1,10 @@
 /**
- * The full-screen canvas: a calm dot grid that breathes (a ~12 s period,
+ * The workspace's canvas: a calm dot grid that breathes (a ~12 s period,
  * under 1.5% opacity) and brightens faintly near the pointer. The loop
  * pauses while the window is hidden or unfocused; under
  * `prefers-reduced-motion: reduce` the grid is drawn once, static, with no
- * animation loop at all. Dot values come from the desktop tokens.
+ * animation loop at all. Dot values come from the desktop tokens. It fills
+ * its parent (the workspace card) and follows its size.
  */
 import { useEffect, useRef } from "react";
 import styles from "./dot-canvas.module.css";
@@ -43,19 +44,23 @@ export function DotCanvas() {
     const still = reducedMotion();
     canvas.dataset.motion = still ? "static" : "animated";
 
+    let w = 0;
+    let h = 0;
     const size = () => {
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.round(innerWidth * dpr);
-      canvas.height = Math.round(innerHeight * dpr);
+      w = canvas.clientWidth || innerWidth;
+      h = canvas.clientHeight || innerHeight;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     const draw = (t: number) => {
-      ctx.clearRect(0, 0, innerWidth, innerHeight);
+      ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = dots.color;
       // Breathing: at most 12% of the dot alpha (under 1% absolute opacity).
       const breath = still ? 1 : 1 + 0.12 * Math.sin((t / dots.breath) * Math.PI * 2);
-      for (let y = dots.gap / 2; y < innerHeight; y += dots.gap) {
-        for (let x = dots.gap / 2; x < innerWidth; x += dots.gap) {
+      for (let y = dots.gap / 2; y < h; y += dots.gap) {
+        for (let x = dots.gap / 2; x < w; x += dots.gap) {
           let a = dots.alpha * breath;
           if (pointer) {
             const d = Math.hypot(x - pointer.x, y - pointer.y);
@@ -79,7 +84,8 @@ export function DotCanvas() {
       if (!raf && running()) raf = requestAnimationFrame(loop);
     };
     const onMove = (e: PointerEvent) => {
-      pointer = { x: e.clientX, y: e.clientY };
+      const r = canvas.getBoundingClientRect();
+      pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
       wake();
     };
     const onLeave = () => {
@@ -99,6 +105,9 @@ export function DotCanvas() {
     draw(0);
     wake();
     addEventListener("resize", onResize);
+    // The workspace yields to a docked companion: follow its size.
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
+    ro?.observe(canvas);
     addEventListener("pointermove", onMove);
     document.addEventListener("pointerleave", onLeave);
     addEventListener("focus", wake);
@@ -106,6 +115,7 @@ export function DotCanvas() {
     return () => {
       cancelAnimationFrame(raf);
       theme.disconnect();
+      ro?.disconnect();
       removeEventListener("resize", onResize);
       removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerleave", onLeave);
