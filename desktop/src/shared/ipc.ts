@@ -5,10 +5,11 @@
  * Main runs on every payload before it touches the network or the disk.
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
-import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
+import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
-import type { Activation, AppSettings, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
+import type { RuleBody, RuleTarget } from "./notify-rules";
+import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
@@ -117,7 +118,7 @@ export type AxeApi = {
   testConnection(t: { url?: string; apiKey?: string; profileId?: string }): Promise<Result<ProbeResult>>;
   /** Whether an axe server already answers on a loopback address. */
   detectLocalServer(listen?: string): Promise<Result<{ running: boolean }>>;
-  setAppSettings(patch: Partial<AppSettings>): Promise<Result<AppSettings>>;
+  setAppSettings(patch: AppSettingsPatch): Promise<Result<AppSettings>>;
   /** Shows a profile's allocated server or node directory in the file manager. */
   revealDir(id: string, part: "server" | "node"): Promise<Result<null>>;
 
@@ -142,7 +143,30 @@ export type AxeApi = {
   downloadUpdate(): Promise<Result<null>>;
   /** "Restart to install" (a signed build with the update downloaded). */
   installUpdate(): Promise<Result<null>>;
+
+  // The owner's notifications (Main shows them; the server decides which).
+  /** The chats the window shows (a thread and its parent; none collapsed):
+   * Main keeps banners quiet for them while the window is focused. */
+  setViewing(chatIds: number[]): void;
+  /** A notification was clicked: open this chat (a thread over its parent). */
+  onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void): () => void;
+  /** Whether to offer notifications: the owner, connected, with no
+   * subscriptions yet and the card not dismissed on this Mac. */
+  notificationOffer(): Promise<Result<{ offer: boolean }>>;
+  /** Writes the quiet default subscriptions and shows one confirming
+   * banner (macOS then asks to allow notifications). */
+  enableNotifications(): Promise<Result<null>>;
+  /** The owner's subscriptions and delivery subscribers on the active profile's server. */
+  getNotificationRules(): Promise<Result<{ subscriptions: Subscription[]; sinks: NotificationSink[] }>>;
+  setNotificationRule(rule: RuleBody): Promise<Result<Subscription>>;
+  removeNotificationRule(target: RuleTarget): Promise<Result<null>>;
+  setNotificationSink(change: SinkChange): Promise<Result<NotificationSink>>;
+  /** macOS System Settings → Notifications (allow, banners, Focus). */
+  openNotificationSettings(): Promise<Result<null>>;
 };
+
+/** A delivery subscriber change: Desktop on or off; Telegram's bot and delay. */
+export type SinkChange = { sink: "desktop" | "telegram"; enabled?: boolean; config?: { bot?: string; delay_seconds?: number } };
 
 export const CH = {
   getState: "axe:get-state",
@@ -199,7 +223,19 @@ export const CH = {
   checkUpdates: "axe:check-updates",
   downloadUpdate: "axe:download-update",
   installUpdate: "axe:install-update",
+  setViewing: "axe:set-viewing",
+  openChat: "axe:open-chat",
+  notificationOffer: "axe:notification-offer",
+  enableNotifications: "axe:enable-notifications",
+  getNotificationRules: "axe:get-notification-rules",
+  setNotificationRule: "axe:set-notification-rule",
+  removeNotificationRule: "axe:remove-notification-rule",
+  setNotificationSink: "axe:set-notification-sink",
+  openNotificationSettings: "axe:open-notification-settings",
 } as const;
+
+/** Events a notification rule may name (task, chat, service, routine). */
+export const RULE_EVENTS = ["new", "pending", "blocked", "escalated", "done", "message", "mention", "observed", "started", "stopped", "failed", "crash_loop", "run_finished", "fired"];
 
 export const BLOB_SCHEME = "axe-blob";
 export const blobUrl = (sha256: string) => `${BLOB_SCHEME}://blob/${sha256}`;
@@ -365,6 +401,58 @@ export const validate = {
     const language = VOICE_LANGUAGES.find((l) => l.id === r.language)?.id;
     if (!language) throw new InvalidPayload("language: one of the voice languages");
     return [{ bytes: r.bytes, mime: r.mime, language: language as VoiceLanguage }] as const;
+  },
+  ruleTarget(t: unknown): RuleTarget {
+    const r = record(t, "target");
+    const keys = Object.keys(r).filter((k) => k !== "wake");
+    if (keys.length !== 1) throw new InvalidPayload("target: one of all, chat, bot, service, routine");
+    const [k] = keys;
+    if (k === "all" && r.all === true) return { all: true };
+    if (k === "chat" && typeof r.chat === "string" && /^(\*|[1-9][0-9]{0,15})$/.test(r.chat)) return { chat: r.chat };
+    if (k === "bot" && typeof r.bot === "string" && !botNameProblem(r.bot)) return { bot: r.bot };
+    if (k === "service" && r.service === "*") return { service: "*" };
+    if (k === "routine" && r.routine === "*") return { routine: "*" };
+    throw new InvalidPayload("target: one of all, chat (an id or *), bot (a name), service *, routine *");
+  },
+  rule(b: unknown) {
+    const target = validate.ruleTarget(b);
+    const wake = (record(b, "rule") as { wake?: unknown }).wake;
+    if (!Array.isArray(wake) || wake.length > 6 || !wake.every((w) => typeof w === "string" && RULE_EVENTS.includes(w)))
+      throw new InvalidPayload(`wake: at most 6 of ${RULE_EVENTS.join(", ")}`);
+    return [{ ...target, wake: wake as string[] }] as const;
+  },
+  removeRule(t: unknown) {
+    return [validate.ruleTarget(t)] as const;
+  },
+  sink(c: unknown) {
+    const r = record(c, "sink");
+    for (const k of Object.keys(r)) if (!["sink", "enabled", "config"].includes(k)) throw new InvalidPayload(`sink: unknown field ${k}`);
+    if (r.sink !== "desktop" && r.sink !== "telegram") throw new InvalidPayload("sink: desktop or telegram");
+    const out: SinkChange = { sink: r.sink };
+    if (r.enabled !== undefined) {
+      if (typeof r.enabled !== "boolean") throw new InvalidPayload("enabled: a boolean");
+      out.enabled = r.enabled;
+    }
+    if (r.config !== undefined) {
+      const c2 = record(r.config, "config");
+      const cfg: SinkChange["config"] = {};
+      for (const k of Object.keys(c2)) if (k !== "bot" && k !== "delay_seconds") throw new InvalidPayload(`config: unknown field ${k}`);
+      if (c2.bot !== undefined) {
+        if (typeof c2.bot !== "string" || botNameProblem(c2.bot)) throw new InvalidPayload("config.bot: a bot name");
+        cfg.bot = c2.bot;
+      }
+      if (c2.delay_seconds !== undefined) {
+        const d = c2.delay_seconds;
+        if (typeof d !== "number" || !Number.isSafeInteger(d) || d < 0 || d > 86400) throw new InvalidPayload("config.delay_seconds: 0 to 86400");
+        cfg.delay_seconds = d;
+      }
+      out.config = cfg;
+    }
+    return [out] as const;
+  },
+  viewing(ids: unknown) {
+    if (!Array.isArray(ids) || ids.length > 2) throw new InvalidPayload("chatIds: at most 2 chat ids");
+    return [ids.map((v) => id(v, "chatId"))] as const;
   },
   chatId(chatId: unknown) {
     return [id(chatId, "chatId")] as const;

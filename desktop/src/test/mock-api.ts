@@ -8,12 +8,13 @@
  * test can "restart" the app on the same disk.
  */
 import type { Field } from "@axe/sealed-form";
-import type { Attachment, BotSummary, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, ResolvedRef, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
+import type { Attachment, BotSummary, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, NotificationSink, Subscription, ResolvedRef, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
-import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
+import type { RuleBody, RuleTarget } from "../shared/notify-rules";
+import type { AxeApi, ConnState, MessageEditBody, Result, SinkChange } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
-import type { Activation, AppSettings, NewProfile, NodeEnrollment, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "../shared/profiles";
+import { DEFAULT_NOTIFICATIONS, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
 import { CAP } from "../shared/protocol";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
 import type { Transcribed, VoiceAudio } from "../shared/voice";
@@ -135,7 +136,7 @@ export class MockApi implements AxeApi {
     this.profiles = {
       profiles: [localView("this-mac", "This Mac")],
       activation: { activeId: "this-mac", phase: "ready", server: "external", node: "unmanaged" },
-      app: { theme: "system", updateChannel: "beta" },
+      app: { theme: "system", updateChannel: "beta", notifications: { ...DEFAULT_NOTIFICATIONS } },
       keyStore: "keychain",
     };
     if (seed) this.seed();
@@ -711,9 +712,10 @@ export class MockApi implements AxeApi {
   detectLocalServer() {
     return this.reply("detectLocalServer", [], () => ({ ok: true as const, value: { running: this.localRunning } }));
   }
-  setAppSettings(patch: Partial<AppSettings>) {
+  setAppSettings(patch: AppSettingsPatch) {
     return this.reply("setAppSettings", [patch], () => {
-      this.setProfiles({ app: { ...this.profiles.app, ...patch } });
+      const app = this.profiles.app;
+      this.setProfiles({ app: { ...app, ...patch, notifications: { ...app.notifications, ...patch.notifications } } });
       if (patch.updateChannel && patch.updateChannel !== this.updates.channel) this.setUpdates({ ...UPDATE_IDLE(this.updates.mode, patch.updateChannel, this.updates.current) });
       return { ok: true as const, value: this.profiles.app };
     });
@@ -795,6 +797,78 @@ export class MockApi implements AxeApi {
   }
   installUpdate() {
     return this.reply("installUpdate", [], () => ({ ok: true as const, value: null }));
+  }
+
+  /** The chats the renderer last said it shows (not in `calls`: it reports often). */
+  viewing: number[] = [];
+  /** Whether Main would offer notifications (the opt-in card). */
+  notifyOffer = false;
+  /** Whether the default subscriptions were written. */
+  notifyEnabled = false;
+  private openChatCbs = new Set<(t: { chatId: number; threadId: number | null }) => void>();
+  setViewing(chatIds: number[]) {
+    this.viewing = [...chatIds];
+  }
+  onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void) {
+    this.openChatCbs.add(cb);
+    return () => void this.openChatCbs.delete(cb);
+  }
+  /** A notification click in Main. */
+  emitOpenChat(t: { chatId: number; threadId: number | null }) {
+    for (const cb of this.openChatCbs) cb(t);
+  }
+  notificationOffer() {
+    return this.reply("notificationOffer", [], () => ({ ok: true as const, value: { offer: this.notifyOffer && !this.profiles.app.notifications.offerDismissed } }));
+  }
+  /** The owner's subscriptions and delivery subscribers on the server. */
+  subscriptions: Subscription[] = [];
+  sinks: NotificationSink[] = [
+    { sink: "desktop", enabled: true, config: {} },
+    { sink: "telegram", enabled: false, config: {} },
+  ];
+  getNotificationRules() {
+    return this.reply("getNotificationRules", [], () => ({ ok: true as const, value: structuredClone({ subscriptions: this.subscriptions, sinks: this.sinks }) }));
+  }
+  private targetOf(t: RuleTarget): [string, string] {
+    if ("all" in t) return ["all", "*"];
+    if ("chat" in t) return ["chat", t.chat];
+    if ("bot" in t) return ["bot", t.bot];
+    if ("service" in t) return ["service", "*"];
+    return ["routine", "*"];
+  }
+  setNotificationRule(rule: RuleBody) {
+    return this.reply("setNotificationRule", [rule], () => {
+      const [target_kind, target_id] = this.targetOf(rule);
+      const s: Subscription = { principal: "owner", target_kind, target_id, wake: [...rule.wake] };
+      this.subscriptions = [...this.subscriptions.filter((x) => !(x.target_kind === target_kind && x.target_id === target_id)), s];
+      return { ok: true as const, value: s };
+    });
+  }
+  removeNotificationRule(t: RuleTarget) {
+    return this.reply("removeNotificationRule", [t], () => {
+      const [k, id] = this.targetOf(t);
+      this.subscriptions = this.subscriptions.filter((x) => !(x.target_kind === k && x.target_id === id));
+      return { ok: true as const, value: null };
+    });
+  }
+  setNotificationSink(c: SinkChange) {
+    return this.reply("setNotificationSink", [c], (): Result<NotificationSink> => {
+      if (c.sink === "telegram" && c.enabled && !(c.config?.bot ?? this.sinks[1].config.bot)) return { ok: false, status: 400, error: "the telegram sink needs a bot to send through (config.bot)" };
+      const i = c.sink === "desktop" ? 0 : 1;
+      const old = this.sinks[i];
+      this.sinks[i] = { ...old, enabled: c.enabled ?? old.enabled, config: c.config ?? old.config };
+      return { ok: true, value: structuredClone(this.sinks[i]) };
+    });
+  }
+  openNotificationSettings() {
+    return this.reply("openNotificationSettings", [], () => ({ ok: true as const, value: null }));
+  }
+  enableNotifications() {
+    return this.reply("enableNotifications", [], () => {
+      this.notifyEnabled = true;
+      this.notifyOffer = false;
+      return { ok: true as const, value: null };
+    });
   }
 }
 

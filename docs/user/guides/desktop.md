@@ -308,6 +308,50 @@ The first use downloads the engine and model (about 180 MB) into
 `~/.cache/axe/stt`, so it takes longer once. The audio never leaves the Mac,
 and only the text you send is posted.
 
+## 5d. Notifications
+
+Desktop shows the owner's notifications as macOS banners, a Dock badge and
+unread rows in the menu bar, also while the window is hidden (**⌘W**); it
+stops at **⌘Q**. Which ones exist is decided on the server by the owner's
+subscriptions ([Notifications](../concepts/notifications.md)); Desktop only
+presents them (`desktop/src/main/notify/notification-center.ts`).
+
+1. Once you are connected and have a chat, a card above the HUD offers
+   **Turn on notifications**. **Enable notifications** subscribes the owner
+   to escalated tasks, bot replies and mentions, and failed services and
+   routines (`desktop/src/main/notify/offer.ts`), then shows one banner, which
+   makes macOS ask to allow notifications. **Not now** hides the card on
+   this Mac.
+2. A banner per chat collects a burst of messages (2.5 seconds) into one.
+   None shows for the chat the focused window is showing, or while muted.
+3. Clicking a chat banner opens that chat (a thread over its parent);
+   anything else opens its Portal page. Either marks it read on the server,
+   so Telegram and other Macs do not repeat it.
+
+**What you should see:**
+- The Dock icon and the menu bar item carry the unread count; the menu
+  lists the newest (`Escalated · task #12`, `Unread · cos (2)`). Picking one
+  opens it.
+- **Mute This Mac** in the menu bar silences banners for an hour or until
+  08:00 tomorrow; the count still updates.
+- Reading a chat in the window marks its notifications read only while the
+  window has focus: a message that arrives while you are away stays unread.
+
+Two Settings sections change them
+(`desktop/src/renderer/components/notification-settings.tsx`):
+
+- **Profile → Notification Rules**, on the active profile's server (shared
+  with every Mac and `axe subscription`): **Every chat** (All, @ Mentions or
+  Off), **Bot-to-bot chats**, a Default, All, @ or Mute per bot, the work
+  switches (**Escalations and decisions**, **New and done tasks**, **Service
+  failures**, **Routine failures**), other rules listed as they are, and
+  **Delivery**: **Axe Desktop** and the **Telegram fallback** (the bot that
+  sends and how long a notification waits unread first).
+- **Axe Desktop → Notifications**, this Mac only: **Open System Settings ↗**
+  (allow, banner style, Focus), **Sound** (Silent or Subtle), **Quiet when
+  viewing the chat**, **Show message preview**, **Dock and menu bar unread
+  count**, and **Mute this Mac**.
+
 ## 6. Update channel and Check for Updates
 
 Update settings live in `~/Library/Application Support/Axe Desktop/settings.json`

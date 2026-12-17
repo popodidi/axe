@@ -162,6 +162,23 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
     if (chatId === null && list.length) store.getState().setChat(pickDefault(list, me));
   }, [chatId, list, me, store]);
 
+  // Main keeps notification banners quiet for what the window shows; the
+  // collapsed pill shows no chat.
+  useEffect(() => {
+    api.setViewing(mode === "collapsed" ? [] : [chatId, threadId].filter((v): v is number => v !== null));
+  }, [api, mode, chatId, threadId]);
+  // A notification clicked: its chat (a thread over its parent).
+  useEffect(
+    () =>
+      api.onOpenChat((t) => {
+        const s = store.getState();
+        s.open();
+        s.setChat(t.chatId);
+        if (t.threadId !== null) s.openThread(t.threadId);
+      }),
+    [api, store],
+  );
+
   // A data load after a (re)connect; the bot list through its refresh.
   useEffect(() => {
     if (conn.status === "connected") {

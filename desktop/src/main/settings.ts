@@ -1,6 +1,7 @@
 /**
  * App-level settings, independent of the active profile:
- * `<userData>/settings.json` (theme, update channel; written atomically).
+ * `<userData>/settings.json` (theme, update channel, how notifications
+ * show on this Mac; written atomically).
  * Earlier builds kept them in `profiles.json` under `app`: that copy seeds
  * a missing `settings.json` once (`legacy`).
  *
@@ -9,14 +10,14 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { DEFAULT_APP, type AppSettings, type UpdateChannel } from "../shared/profiles";
+import { DEFAULT_APP, notificationPrefs, type AppSettings, type AppSettingsPatch, type UpdateChannel } from "../shared/profiles";
 
 const channelOf = (v: unknown): UpdateChannel | null => (v === "beta" || v === "edge" ? v : null);
 
 function clean(v: unknown): AppSettings {
   const r = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
   const theme = r.theme === "system" || r.theme === "dark" || r.theme === "light" ? r.theme : DEFAULT_APP.theme;
-  return { theme, updateChannel: channelOf(r.updateChannel) ?? DEFAULT_APP.updateChannel };
+  return { theme, updateChannel: channelOf(r.updateChannel) ?? DEFAULT_APP.updateChannel, notifications: notificationPrefs(r.notifications) };
 }
 
 export class AppSettingsStore {
@@ -61,7 +62,7 @@ export class AppSettingsStore {
 
   /** The stored settings (the update channel as Settings chose it). */
   get stored(): AppSettings {
-    return { ...this.data };
+    return { ...this.data, notifications: { ...this.data.notifications } };
   }
 
   /** What applies now: the stored settings, the channel overridden by the environment. */
@@ -73,8 +74,8 @@ export class AppSettingsStore {
     return this.envChannel ? { channel: this.envChannel, from: "env" } : { channel: this.data.updateChannel, from: "settings" };
   }
 
-  set(patch: Partial<AppSettings>): AppSettings {
-    const next = { ...this.data, ...patch };
+  set(patch: AppSettingsPatch): AppSettings {
+    const next = { ...this.data, ...patch, notifications: { ...this.data.notifications, ...patch.notifications } };
     this.write(next);
     this.data = next;
     return this.app;

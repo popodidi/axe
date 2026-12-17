@@ -3,24 +3,39 @@
  * validated before anything acts on them: a malformed frame is dropped,
  * never half-applied.
  */
-import type { Chat, ChatMessage } from "./api-types";
+import type { Chat, ChatMessage, AxeNotification, NotifCursor } from "./api-types";
 
 type Tagged = { chat_id: number; parent_chat_id?: number; root_message_id?: number };
 
 export type Frame =
-  | { type: "hello"; protocol: number; min_protocol: number; capabilities: string[]; server_version: string; principal: string; last: number }
+  | {
+      type: "hello";
+      protocol: number;
+      min_protocol: number;
+      capabilities: string[];
+      server_version: string;
+      principal: string;
+      last: number;
+      /** The owner's notification log (a server with notifications). */
+      notifications?: NotifCursor;
+    }
   | { type: "ready"; last: number }
   | (Tagged & { type: "message" | "message_updated" | "message_deleted"; message: ChatMessage })
   | (Tagged & { type: "chat_changed"; chat: Chat })
   | (Tagged & { type: "chat_removed" })
   | (Tagged & { type: "thread_created"; root_message_id: number; thread: Chat })
   | (Tagged & { type: "read_cursor_updated"; principal: string; seq: number })
-  | (Tagged & { type: "context_state_changed"; bot: string; context: string });
+  | (Tagged & { type: "context_state_changed"; bot: string; context: string })
+  | { type: "notification"; notification: AxeNotification; replay: boolean }
+  | { type: "notification_read"; ids: number[]; read_seq: number };
 
-/** What the bridge tells the renderer besides frames. */
+/** What the bridge tells the renderer besides frames. `notifications_sync`:
+ * a (re)connect to a server with notifications, whose unread set to read
+ * again over the API. */
 export type BridgeEvent =
   | Exclude<Frame, { type: "hello" } | { type: "ready" }>
-  | { type: "resync" };
+  | { type: "resync" }
+  | { type: "notifications_sync"; cursor: NotifCursor };
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const str = (v: unknown): v is string => typeof v === "string";
@@ -28,6 +43,26 @@ const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" 
 
 export function isMessage(v: unknown): v is ChatMessage {
   return obj(v) && num(v.id) && num(v.chat_id) && str(v.sender) && str(v.kind) && str(v.text) && str(v.at);
+}
+
+export function isNotification(v: unknown): v is AxeNotification {
+  return (
+    obj(v) &&
+    num(v.id) &&
+    str(v.kind) &&
+    str(v.title) &&
+    str(v.body) &&
+    str(v.source_ref) &&
+    str(v.origin_channel) &&
+    str(v.severity) &&
+    str(v.created_at) &&
+    obj(v.data) &&
+    (v.read_at === undefined || v.read_at === null || str(v.read_at))
+  );
+}
+
+function cursorOf(v: unknown): NotifCursor | undefined {
+  return obj(v) && num(v.last) && num(v.read_seq) && num(v.unread) ? { last: v.last, read_seq: v.read_seq, unread: v.unread } : undefined;
 }
 
 export function isChat(v: unknown): v is Chat {
@@ -62,6 +97,7 @@ export function parseFrame(text: string): Frame | null {
             server_version: str(v.server_version) ? v.server_version : "",
             principal: v.principal,
             last: num(v.last) ? v.last : 0,
+            notifications: cursorOf(v.notifications),
           }
         : null;
     case "ready":
@@ -80,6 +116,15 @@ export function parseFrame(text: string): Frame | null {
       return tagged && str(v.principal) && num(v.seq) ? (v as unknown as Frame) : null;
     case "context_state_changed":
       return tagged && str(v.bot) && str(v.context) ? (v as unknown as Frame) : null;
+    case "notification": {
+      // The record's fields, flattened into the frame.
+      const { type: _t, replay, ...rest } = v;
+      return isNotification(rest) ? { type: "notification", notification: rest, replay: replay === true } : null;
+    }
+    case "notification_read":
+      return Array.isArray(v.ids) && v.ids.every(num) && num(v.read_seq)
+        ? { type: "notification_read", ids: v.ids as number[], read_seq: v.read_seq }
+        : null;
     default:
       return null;
   }

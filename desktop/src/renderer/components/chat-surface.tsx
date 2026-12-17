@@ -41,6 +41,25 @@ import { Composer } from "./composer";
 import { MessageView, type Decision } from "./message-view";
 import styles from "./chat-surface.module.css";
 
+/** Whether the window has focus and shows: only then does reading mark
+ * read (a hidden or background window leaves the notification unread). */
+export function useWindowAttended(): boolean {
+  const now = () => document.hasFocus() && document.visibilityState === "visible";
+  const [on, setOn] = useState(now);
+  useEffect(() => {
+    const update = () => setOn(now());
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, []);
+  return on;
+}
+
 export function chatTitle(chat: Chat, me: string) {
   const bots = botsOf(chat);
   if (isReadOnly(chat, me) && bots.length >= 2) return `${bots[0]} ↔ ${bots[1]}`;
@@ -151,10 +170,11 @@ function MessageList({
     if (column.current) ro.observe(column.current);
     return () => ro.disconnect();
   }, []);
+  const attended = useWindowAttended();
   useEffect(() => {
-    if (!last || readOnly || last.sender === me) return;
+    if (!attended || !last || readOnly || last.sender === me) return;
     void api.markRead(chat.id, last.id);
-  }, [api, chat.id, last, me, readOnly]);
+  }, [api, attended, chat.id, last, me, readOnly]);
   // A jump: older pages may arrive first, and must not pull the list to its end.
   useEffect(() => {
     if (!jump) return;

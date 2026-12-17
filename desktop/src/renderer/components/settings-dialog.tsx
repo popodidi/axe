@@ -35,6 +35,7 @@ import { CliSettings, copiedText } from "./cli-path";
 import { probeMessage } from "./profile-setup";
 import { Row, Segmented, SwitchRow } from "./settings-parts";
 import styles from "./settings-dialog.module.css";
+import { NotificationPrefsPanel, NotificationRules } from "./notification-settings";
 import { UpdateSettings } from "./update-settings";
 
 export function partText(s: PartStatus, part: "server" | "node"): string {
@@ -56,18 +57,20 @@ export function partText(s: PartStatus, part: "server" | "node"): string {
   }
 }
 
-export type SettingsSection = "connection" | "node" | "general" | "cli" | "updates";
+export type SettingsSection = "connection" | "node" | "rules" | "general" | "notifications" | "cli" | "updates";
 const PROFILE_SECTIONS: [SettingsSection, string][] = [
   ["connection", "Connection"],
   ["node", "Local Node"],
+  ["rules", "Notification Rules"],
 ];
 const APP_SECTIONS: [SettingsSection, string][] = [
   ["general", "General"],
+  ["notifications", "Notifications"],
   ["cli", "CLI"],
   ["updates", "Updates"],
 ];
 const TITLES = Object.fromEntries([...PROFILE_SECTIONS, ...APP_SECTIONS]) as Record<SettingsSection, string>;
-const isProfileSection = (s: SettingsSection) => s === "connection" || s === "node";
+const isProfileSection = (s: SettingsSection) => s === "connection" || s === "node" || s === "rules";
 
 type Form = { name: string; url: string; listen: string; apiKey: string; nodeEnabled: boolean; nodeKey: string };
 const formOf = (p: ProfileView): Form => ({
@@ -459,7 +462,9 @@ export function SettingsDialog({
             )}
             {section === "connection" && connection}
             {section === "node" && node}
+            {section === "rules" && <NotificationRules key={p.id} active={isActive} />}
             {section === "general" && general}
+            {section === "notifications" && <NotificationPrefsPanel prefs={state.app.notifications} />}
             {section === "cli" && (
               <Panel aria-label="axe command">
                 <PanelHead label="axe command" />
@@ -474,7 +479,9 @@ export function SettingsDialog({
             )}
           </div>
           <footer className={styles.footer} data-dirty={(profileView && dirty) || undefined}>
-            {profileView ? (
+            {section === "rules" ? (
+              <span className={styles.hint}>Rules apply immediately, on every Mac and the CLI</span>
+            ) : profileView ? (
               <>
                 <div className={styles.footerNote}>
                   {note ? (

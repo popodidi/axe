@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CH } from "../shared/ipc";
+import { DEFAULT_NOTIFICATIONS } from "../shared/profiles";
 import type { ClientBridge } from "./client/client-bridge";
 import { DraftStore } from "./drafts";
 import { fakeBox } from "../test/fake-box";
@@ -357,7 +358,7 @@ describe("IPC boundary: profiles", () => {
     expect(await call(CH.revealDir, APP, local.value.id, "server")).toEqual({ ok: true, value: null });
     expect(await call(CH.revealDir, APP, remote.value.id, "server")).toMatchObject({ ok: false, status: 404 });
     expect(revealed).toEqual([local.value.server.dir]);
-    expect(await call(CH.setAppSettings, APP, { theme: "light", updateChannel: "edge" })).toEqual({ ok: true, value: { theme: "light", updateChannel: "edge" } });
+    expect(await call(CH.setAppSettings, APP, { theme: "light", updateChannel: "edge" })).toEqual({ ok: true, value: { theme: "light", updateChannel: "edge", notifications: DEFAULT_NOTIFICATIONS } });
     // Deleting the active profile leaves none active.
     expect(await call(CH.deleteProfile, APP, remote.value.id)).toEqual({ ok: true, value: null });
     expect(activator.state.activeId).toBeNull();

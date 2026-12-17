@@ -6,6 +6,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { BridgeEvent } from "../shared/frames";
 import { CH, blobUrl, type AxeApi, type ConnState } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
+type ChatTarget = { chatId: number; threadId: number | null };
 import type { UpdateState } from "../shared/updates";
 
 const listen = <T>(channel: string, cb: (v: T) => void) => {
@@ -70,6 +71,15 @@ const api: AxeApi = {
   checkUpdates: () => ipcRenderer.invoke(CH.checkUpdates),
   downloadUpdate: () => ipcRenderer.invoke(CH.downloadUpdate),
   installUpdate: () => ipcRenderer.invoke(CH.installUpdate),
+  setViewing: (chatIds) => ipcRenderer.send(CH.setViewing, chatIds),
+  onOpenChat: (cb) => listen<ChatTarget>(CH.openChat, cb),
+  notificationOffer: () => ipcRenderer.invoke(CH.notificationOffer),
+  enableNotifications: () => ipcRenderer.invoke(CH.enableNotifications),
+  getNotificationRules: () => ipcRenderer.invoke(CH.getNotificationRules),
+  setNotificationRule: (rule) => ipcRenderer.invoke(CH.setNotificationRule, rule),
+  removeNotificationRule: (target) => ipcRenderer.invoke(CH.removeNotificationRule, target),
+  setNotificationSink: (change) => ipcRenderer.invoke(CH.setNotificationSink, change),
+  openNotificationSettings: () => ipcRenderer.invoke(CH.openNotificationSettings),
 };
 
 contextBridge.exposeInMainWorld("axe", api);

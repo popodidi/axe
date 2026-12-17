@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { flagsOf, isReadOnly, isVoice, refsOf } from "./api-types";
 import { parseFrame } from "./frames";
+import { InvalidPayload, validate } from "./ipc";
+import { chatWake, ruleText, rulesOf, workWake } from "./notify-rules";
 import { nodeSkew } from "../main/node/node-controller";
 import { joinCode, pairingLink, shortKey, validateProfile } from "./profiles";
 import { compat, maxBlobBytes, NODE_PROTOCOL } from "./protocol";
@@ -114,5 +116,31 @@ describe("multi-node contract (decision D, axe-multi-node-ux.md)", () => {
     expect(nodeSkew("running", { ...conn, minProtocol: NODE_PROTOCOL }, "0.12.0")).toBeNull();
     expect(nodeSkew("off", conn, "0.12.0")).toBeNull();
     expect(nodeSkew("unmanaged", conn, "0.12.0")).toBeNull();
+  });
+});
+
+describe("notification rules", () => {
+  it("validates rule bodies and sink changes before they leave Main", () => {
+    expect(validate.rule({ chat: "*", wake: ["message", "mention"] })).toEqual([{ chat: "*", wake: ["message", "mention"] }]);
+    expect(validate.rule({ all: true, wake: [] })).toEqual([{ all: true, wake: [] }]);
+    expect(validate.removeRule({ bot: "cos" })).toEqual([{ bot: "cos" }]);
+    for (const bad of [{ chat: "x", wake: [] }, { all: true, chat: "*", wake: [] }, { service: "db", wake: ["failed"] }, { all: true, wake: ["explode"] }, { label: "p", wake: [] }])
+      expect(() => validate.rule(bad)).toThrow(InvalidPayload);
+    expect(validate.sink({ sink: "telegram", enabled: true, config: { bot: "cos", delay_seconds: 300 } })).toEqual([{ sink: "telegram", enabled: true, config: { bot: "cos", delay_seconds: 300 } }]);
+    for (const bad of [{ sink: "email" }, { sink: "telegram", config: { delay_seconds: 90000 } }, { sink: "telegram", config: { token: "x" } }])
+      expect(() => validate.sink(bad)).toThrow(InvalidPayload);
+  });
+
+  it("reads the section's rules out of the subscriptions", () => {
+    const r = rulesOf([
+      { target_kind: "chat", target_id: "*", wake: ["mention", "observed"] },
+      { target_kind: "bot", target_id: "ci", wake: [] },
+      { target_kind: "all", target_id: "*", wake: ["new", "escalated", "done"] },
+      { target_kind: "service", target_id: "*", wake: ["failed", "crash_loop"] },
+      { target_kind: "task", target_id: "12", wake: ["done"] },
+    ]);
+    expect(r).toMatchObject({ chats: "mentions", observed: true, bots: { ci: "mute" }, escalations: true, newDone: true, services: true, routines: false });
+    expect(r.other.map(ruleText)).toEqual(["task 12: done"]);
+    expect([workWake(true, false), workWake(false, false), chatWake("all", true)]).toEqual([["escalated"], null, ["message", "mention", "observed"]]);
   });
 });

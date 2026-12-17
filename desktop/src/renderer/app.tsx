@@ -16,6 +16,7 @@ import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
 import { SettingsDialog } from "./components/settings-dialog";
 import { TitleBar } from "./components/title-bar";
+import { NotifyOffer } from "./components/notify-offer";
 import { UpdateBanner, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
 import { createHud, HudContext, type HudStore } from "./hud-store";
@@ -81,6 +82,7 @@ function Shell() {
         <ActivationBanner state={state} onSettings={openSettings} />
         {!state.activation.error && <CliBanner />}
         <UpdateBanner state={updates} />
+        <NotifyOffer profile={activeId ?? null} />
       </div>
       {activeId && (
         <Hud

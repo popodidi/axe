@@ -33,7 +33,7 @@ function model(active: ProfileView | null, a: Partial<Activation> = {}, over: Pa
 
 type Mocked = { [K in keyof TrayActions]: ReturnType<typeof vi.fn> };
 const actions = (): Mocked & TrayActions =>
-  ({ open: vi.fn(), openPortal: vi.fn(), switchTo: vi.fn(), restart: vi.fn(), stop: vi.fn(), logs: vi.fn(), checkUpdates: vi.fn(), downloadUpdate: vi.fn(), installUpdate: vi.fn(), quit: vi.fn(), quitAndStop: vi.fn() }) as never;
+  ({ open: vi.fn(), openPortal: vi.fn(), switchTo: vi.fn(), restart: vi.fn(), stop: vi.fn(), logs: vi.fn(), checkUpdates: vi.fn(), downloadUpdate: vi.fn(), installUpdate: vi.fn(), quit: vi.fn(), quitAndStop: vi.fn(), openNotification: vi.fn(), mute: vi.fn() }) as never;
 
 const flat = (items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] =>
   items.flatMap((i) => [i, ...(Array.isArray(i.submenu) ? flat(i.submenu) : [])]);
@@ -42,6 +42,26 @@ const labels = (items: MenuItemConstructorOptions[]) => items.filter((i) => i.ty
 const click = (i: MenuItemConstructorOptions | undefined) => (i!.click as () => void)();
 
 describe("menu bar menu", () => {
+  it("notifications: the unread count, jump rows and Mute This Mac", () => {
+    const act = actions();
+    const n = { unread: 3, rows: [{ id: 9, label: "Escalated · task #12" }, { id: 8, label: "Unread · cos (2)" }], mutedUntil: null, badge: true };
+    const m = trayMenu(model(REMOTE, { server: "remote" }, { notifications: n }), act);
+    const l = labels(m);
+    expect(l.slice(l.indexOf("Switch Profile…") + 1, l.indexOf("Switch Profile…") + 5)).toEqual(["3 unread notifications", "Escalated · task #12", "Unread · cos (2)", "Mute This Mac"]);
+    click(byId(m, "notif:8"));
+    expect(act.openNotification).toHaveBeenCalledWith(8);
+    click(byId(m, "mute:tomorrow"));
+    expect(act.mute).toHaveBeenCalledWith("tomorrow");
+    expect(byId(m, "mute:off")).toBeUndefined();
+    const muted = trayMenu(model(REMOTE, { server: "remote" }, { notifications: { ...n, unread: 0, rows: [], mutedUntil: 1_800_000_000_000 } }), act);
+    expect(byId(muted, "unread")!.label).toBe("No unread notifications");
+    expect(byId(muted, "mute")!.label).toMatch(/^Muted Until /);
+    click(byId(muted, "mute:off"));
+    expect(act.mute).toHaveBeenCalledWith("off");
+    // Not connected: no notification items.
+    expect(byId(trayMenu(model(REMOTE, { server: "remote" }), act), "mute")).toBeUndefined();
+  });
+
   it("Local Server + Local Node: the summary, the daemon items and both quits", () => {
     const act = actions();
     const m = trayMenu(model(LOCAL, { server: "running", node: "running", runs: 1 }), act);

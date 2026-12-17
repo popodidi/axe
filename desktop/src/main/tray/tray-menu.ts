@@ -11,6 +11,9 @@
  *   item per saved profile; picking one runs the safe one-active switch).
  * - With local daemons Desktop runs: Restart / Stop Local Daemons, View
  *   Logs, and Quit Desktop & Stop Local Daemons.
+ * - With notifications on the active profile: the unread count and the
+ *   newest jump rows (`Escalated · task #12`, `Unread · cos`), and Mute
+ *   This Mac (1 hour, until tomorrow).
  * - Check for Updates (<channel>)… and, with an update, its action: Update
  *   Available (vX) — Download DMG ↗ (unsigned) or Update Ready (vX) —
  *   Restart to Install (signed); the icon then carries a badge
@@ -21,6 +24,7 @@ import type { CliStatus } from "../../shared/cli";
 import type { ConnState } from "../../shared/ipc";
 import type { Activation, ProfileView } from "../../shared/profiles";
 import type { UpdateState } from "../../shared/updates";
+import type { NotifyView } from "../notify/notification-center";
 
 export type TrayModel = {
   profiles: ProfileView[];
@@ -29,7 +33,11 @@ export type TrayModel = {
   cli: CliStatus | null;
   update: Pick<UpdateState, "channel" | "phase" | "release" | "mode"> & { nodeSkew?: UpdateState["nodeSkew"] };
   home: string;
+  /** The active profile's unread notifications (none when not connected). */
+  notifications?: NotifyView;
 };
+
+export type MuteFor = "hour" | "tomorrow" | "off";
 
 export type TrayActions = {
   open(): void;
@@ -43,7 +51,11 @@ export type TrayActions = {
   installUpdate(): void;
   quit(): void;
   quitAndStop(): void;
+  openNotification(id: number): void;
+  mute(how: MuteFor): void;
 };
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** How the icon looks: connected, not connected, or something failed. */
 export type TrayLook = "ok" | "offline" | "failed";
@@ -150,6 +162,20 @@ export function trayMenu(m: TrayModel, act: TrayActions): MenuItemConstructorOpt
       })),
     },
   );
+  const n = m.notifications;
+  if (n) {
+    items.push({ type: "separator" }, info("unread", n.unread ? plural(n.unread, "unread notification") : "No unread notifications"));
+    for (const r of n.rows) items.push({ id: `notif:${r.id}`, label: r.label, click: () => act.openNotification(r.id) });
+    items.push({
+      id: "mute",
+      label: n.mutedUntil ? `Muted Until ${clock(n.mutedUntil)}` : "Mute This Mac",
+      submenu: [
+        { id: "mute:hour", label: "For 1 Hour", click: () => act.mute("hour") },
+        { id: "mute:tomorrow", label: "Until Tomorrow", click: () => act.mute("tomorrow") },
+        ...(n.mutedUntil ? [{ id: "mute:off", label: "Unmute", click: () => act.mute("off") }] : []),
+      ],
+    });
+  }
   if (managed) {
     const busy = a.phase === "switching";
     items.push(

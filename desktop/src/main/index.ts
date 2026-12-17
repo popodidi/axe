@@ -15,6 +15,10 @@
  * `axe-desktop://connect?server=…&pair=…` links (`axe token pair`, the
  * Portal; older ones `&code=…`) open the pairing dialog.
  *
+ * The owner's notifications (`NotificationCenter`): macOS banners, the
+ * Dock badge and the menu bar's unread rows, heard on the same WebSocket
+ * while the window is hidden.
+ *
  * Closing the window hides it (the menu bar item stays); Quit Desktop
  * (⌘Q) leaves the local daemons running; Quit Desktop & Stop Local
  * Daemons drains and stops them first.
@@ -22,7 +26,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { homedir, hostname } from "node:os";
-import { BrowserWindow, app, clipboard, dialog, ipcMain, net, powerMonitor, protocol, safeStorage, session, shell, systemPreferences } from "electron";
+import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, net, powerMonitor, protocol, safeStorage, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { BLOB_SCHEME, CH } from "../shared/ipc";
@@ -47,6 +51,8 @@ import { AppSettingsStore } from "./settings";
 import { coreVersion, type BaseEnv } from "./supervisor/daemon-files";
 import type { DaemonSupervisor } from "./supervisor/daemon-supervisor";
 import { LaunchctlSupervisor } from "./supervisor/launchctl-supervisor";
+import { NotificationCenter, type ChatTarget } from "./notify/notification-center";
+import { enableDefaults, muteUntil, notificationOffer } from "./notify/offer";
 import { AppTray } from "./tray/app-tray";
 import { readBuildInfo, updateMode } from "./updater/build-info";
 import { localSchema } from "./updater/local-schema";
@@ -56,6 +62,7 @@ import { UpdateService, type SignedUpdater } from "./updater/update-service";
 import { Transcriber } from "./voice/transcriber";
 import type { CliStatus } from "../shared/cli";
 import { PAIRING_SCHEME, pairingLink, type PairingRequest } from "../shared/profiles";
+import { portalPath } from "../shared/refs";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: BLOB_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -112,7 +119,7 @@ async function confirmDrain(q: DrainQuestion): Promise<StopHow | "cancel"> {
 }
 
 /** The macOS end-to-end check's handle on Main (`AXE_DESKTOP_TEST_HOOKS=1`). */
-type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService };
+type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter };
 const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? { asked: [] } : null;
 if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
 
@@ -200,6 +207,36 @@ app.whenReady().then(async () => {
     : new ProfileStore({ file: join(userData, "profiles.json"), root: join(userData, "profiles"), box: safeStorageBox(safeStorage) });
   if (env) store.setActive(store.create(env).id);
   const settings = new AppSettingsStore(env ? null : join(userData, "settings.json"), { legacy: () => store.legacyApp, env: process.env });
+  // What the window shows (setViewing): banners stay quiet for it while focused.
+  let viewing: number[] = [];
+  const openChat = (t: ChatTarget) => {
+    const fresh = !win;
+    showWindow();
+    if (fresh) win?.webContents.once("did-finish-load", () => send(CH.openChat, t));
+    else send(CH.openChat, t);
+  };
+  let notificationsChanged = () => {};
+  const center = new NotificationCenter({
+    prefs: () => settings.app.notifications,
+    now: Date.now,
+    show: (b, onClick) => {
+      if (!Notification.isSupported()) return null;
+      const n = new Notification({ title: b.title, body: b.body, silent: b.silent });
+      n.on("click", onClick);
+      n.show();
+      return { close: () => n.close() };
+    },
+    viewing: () => (win && win.isVisible() && win.isFocused() ? viewing : []),
+    unread: () => bridge.unreadNotifications(),
+    read: (id) => bridge.readNotification(id),
+    openChat,
+    openRef: (ref) => {
+      const path = portalPath(ref);
+      if (path && bridge.serverUrl) void shell.openExternal(bridge.serverUrl + path);
+    },
+    changed: () => notificationsChanged(),
+  });
+  if (hooks) hooks.notifications = center;
   // The packaged app's own axe (electron-builder.yml extraResources);
   // a development run may name one with AXE_DESKTOP_BUNDLED_AXE.
   const bundled = app.isPackaged ? join(process.resourcesPath, "bin", "axe") : process.env.AXE_DESKTOP_BUNDLED_AXE || null;
@@ -224,7 +261,16 @@ app.whenReady().then(async () => {
     store,
     server: servers,
     node: nodes,
-    client: { disconnect: () => bridge.stop(), connect: (cfg) => bridge.configure(cfg) },
+    client: {
+      disconnect: () => {
+        center.reset();
+        bridge.stop();
+      },
+      connect: (cfg) => {
+        center.reset();
+        return bridge.configure(cfg);
+      },
+    },
     pointers: env ? () => {} : filePointers(join(userData, "active")),
     beforeSwitch: () => drafts.flush(),
     confirmDrain,
@@ -258,11 +304,20 @@ app.whenReady().then(async () => {
   if (hooks) hooks.updates = updates;
   let cli: CliStatus | null = null;
   const updateTray = () => {
-    tray?.update({ profiles: store.views(), activation: activator.state, conn: bridge.state, cli, update: updates.state, home: homedir() });
+    const notifications = bridge.state.status === "connected" && bridge.state.principal === "owner" ? center.view() : undefined;
+    tray?.update({ profiles: store.views(), activation: activator.state, conn: bridge.state, cli, update: updates.state, home: homedir(), notifications });
+  };
+  // The Dock's count (macOS; Linux launchers that show one).
+  let badged = -1;
+  notificationsChanged = () => {
+    const v = center.view();
+    const n = v.badge ? v.unread : 0;
+    if (n !== badged) badged = app.setBadgeCount(n) ? n : badged;
+    updateTray();
   };
   const notify = () => {
+    notificationsChanged();
     send(CH.profiles, profilesState(store, activator, settings));
-    updateTray();
   };
   updates.onChange((s) => {
     send(CH.updates, s);
@@ -326,6 +381,35 @@ app.whenReady().then(async () => {
     },
     app: appRef,
     openExternal: (url) => shell.openExternal(url),
+    notify: {
+      setViewing: (ids) => (viewing = ids),
+      offer: () =>
+        notificationOffer({
+          state: () => bridge.state,
+          dismissed: () => settings.app.notifications.offerDismissed,
+          hasChat: async () => {
+            const r = await bridge.listChats();
+            return r.ok && r.value.length > 0;
+          },
+          listSubscriptions: () => bridge.listSubscriptions(),
+          setSubscription: (b) => bridge.setSubscription(b),
+        }),
+      openSettings: async () => {
+        if (process.platform !== "darwin") return { ok: false, status: 404, error: "Notification settings open on macOS only" };
+        await shell.openExternal("x-apple.systempreferences:com.apple.preference.notifications");
+        return { ok: true, value: null };
+      },
+      enable: async () => {
+        const r = await enableDefaults({ setSubscription: (b) => bridge.setSubscription(b) });
+        if (!r.ok) return r;
+        settings.set({ notifications: { offerDismissed: true } });
+        notify();
+        // One benign banner: macOS asks to allow notifications on the first.
+        if (Notification.isSupported())
+          new Notification({ title: "Notifications are on", body: "Escalations, bot replies and failures arrive here.", silent: true }).show();
+        return r;
+      },
+    },
     trace,
   });
   bridge.onState((s) => {
@@ -333,7 +417,10 @@ app.whenReady().then(async () => {
     updateTray();
     checkSkew();
   });
-  bridge.onEvent((e) => send(CH.event, e));
+  bridge.onEvent((e) => {
+    send(CH.event, e);
+    center.onEvent(e);
+  });
 
   // The menu bar item (macOS; AXE_DESKTOP_TRAY=1 elsewhere).
   if (process.platform === "darwin" || process.env.AXE_DESKTOP_TRAY === "1") {
@@ -364,6 +451,11 @@ app.whenReady().then(async () => {
         } catch {
           // Nothing ready: the menu offers it only when it is.
         }
+      },
+      openNotification: (id) => center.open(id),
+      mute: (how) => {
+        settings.set({ notifications: { mutedUntil: how === "off" ? null : muteUntil(how, Date.now()) } });
+        notify();
       },
       quit: () => app.quit(),
       quitAndStop: () =>

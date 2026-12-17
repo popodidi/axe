@@ -66,6 +66,10 @@
   color: var(--status-danger);
   font-weight: var(--weight-semibold);
 }
+.calmTitle {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
 .detail {
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
