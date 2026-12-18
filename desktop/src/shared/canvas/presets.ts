@@ -1,8 +1,8 @@
 /**
- * Bundled Axe component presets (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`)
- * registered under the unified `canvas.component.v1` contract, plus the
- * `ops-pulse` generated-component contract fixture proving shared schema
- * validation without shipping generated execution before Phase 3.
+ * Bundled Axe component presets (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`,
+ * `axe.browser`) registered under the unified `canvas.component.v1` contract,
+ * plus the `ops-pulse` generated-component contract fixture proving shared
+ * schema validation without shipping generated execution before Phase 3.
  */
 import { CANVAS_COMPONENT_SCHEMA_VERSION, ComponentRegistry, type ComponentManifest } from "./contract";
 
@@ -129,11 +129,40 @@ export const AXE_CHAT_MANIFEST: ComponentManifest = {
   defaults: { showHeader: true },
 };
 
+export const AXE_BROWSER_MANIFEST: ComponentManifest = {
+  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+  id: "axe.browser",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Browser",
+  entry: { kind: "bundled", preset: "axe.browser" },
+  sizing: { minWidth: 320, minHeight: 200, preferredRatio: 0.55 },
+  requestedCapabilities: [{ view: "tunnels.detail", access: "read" }],
+  bindingsSchema: {
+    type: "object",
+    additionalProperties: false,
+    oneOf: [{ required: ["url"] }, { required: ["tunnelId"] }],
+    properties: {
+      url: { type: "string", minLength: 1, maxLength: 2048 },
+      tunnelId: { type: "string", minLength: 1, maxLength: 128 },
+    },
+  },
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      zoomFactor: { type: "number", minimum: 0.5, maximum: 2.0 },
+    },
+  },
+  defaults: { zoomFactor: 1 },
+};
+
 export const BUNDLED_PRESETS: readonly ComponentManifest[] = [
   AXE_DOC_MANIFEST,
   AXE_BLOB_MANIFEST,
   AXE_TASK_MANIFEST,
   AXE_CHAT_MANIFEST,
+  AXE_BROWSER_MANIFEST,
 ];
 
 /**
@@ -178,7 +207,7 @@ export const OPS_PULSE_CONTRACT_FIXTURE: ComponentManifest = {
 export function createDefaultRegistry(): ComponentRegistry {
   const registry = new ComponentRegistry();
   for (const manifest of BUNDLED_PRESETS) {
-    registry.registerBundled(manifest, 1);
+    registry.registerBundled(manifest, manifest.id === "axe.browser" ? 3 : 1);
   }
   return registry;
 }

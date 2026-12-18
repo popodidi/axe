@@ -17,6 +17,7 @@ import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
 import type { AxeApi, ConnState, MessageEditBody, Result, SettingsSection, SinkChange } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
+import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
 import { CAP } from "../shared/protocol";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
@@ -140,6 +141,9 @@ export class MockApi implements AxeApi {
   private stateCbs = new Set<(s: ConnState) => void>();
   private eventCbs = new Set<(e: BridgeEvent) => void>();
   private hubPatchCbs = new Set<(p: ViewPatch) => void>();
+  private browserEventCbs = new Set<(e: BrowserEvent) => void>();
+  browserViews = new Map<string, BrowserPaneState>();
+  browserOccluded = false;
   /** Real Main-hosted data hub backing `hub*` IPC methods in tests and the browser lab. */
   readonly hub: AxeDataHub;
   readonly hubBridge: HubIpcBridge;
@@ -151,6 +155,7 @@ export class MockApi implements AxeApi {
   blobs = new Map<string, Uint8Array>();
   tasks = new Map<number, import("@axe-os/api-types").Task>();
   taskEvents = new Map<number, import("@axe-os/api-types").TaskEvent[]>();
+  tunnels = new Map<string, import("@axe-os/api-types").TunnelDetail>();
   workspaces = new Map<string, unknown>();
   /** Optional persistence key (used by browser lab reload tests). */
   workspaceStorageKey: string | null = null;
@@ -238,6 +243,17 @@ export class MockApi implements AxeApi {
           const key = `task.events:${taskId}`;
           this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
           return { ok: true, value: structuredClone(this.taskEvents.get(taskId) ?? []) };
+        },
+        listTunnels: async () => {
+          const key = "tunnels.list";
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          return { ok: true, value: structuredClone([...this.tunnels.values()]) };
+        },
+        getTunnel: async (tunnelId) => {
+          const key = `tunnels.detail:${tunnelId}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          const t = this.tunnels.get(tunnelId);
+          return t ? { ok: true, value: structuredClone(t) } : { ok: false, status: 404, error: `Tunnel ${tunnelId} not found` };
         },
       },
       connected: true,
@@ -453,6 +469,96 @@ export class MockApi implements AxeApi {
         // Ignore storage errors.
       }
     }
+  }
+  emitBrowserEvent(event: BrowserEvent): void {
+    for (const cb of this.browserEventCbs) cb(event);
+  }
+  async browserMount(paneId: string, opts: BrowserMountOptions): Promise<Result<BrowserPaneState>> {
+    this.calls.push({ method: "browserMount", args: [paneId, opts] });
+    const profileId = this.profiles.activation.activeId ?? "default";
+    const partition = browserPartitionForProfile(profileId);
+    const url = opts.url ?? (opts.tunnelId ? `http://t-${opts.tunnelId}.${this.state.host || "axe.example.com"}/` : "");
+    const st: BrowserPaneState = {
+      paneId,
+      url,
+      title: opts.tunnelId ? `Tunnel ${opts.tunnelId}` : url,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      zoomFactor: clampBrowserZoom(opts.zoomFactor ?? 1),
+      partition,
+      visible: (opts.visible ?? true) && !this.browserOccluded,
+      attached: (opts.visible ?? true) && !this.browserOccluded,
+      error: null,
+      blocked: null,
+    };
+    this.browserViews.set(paneId, st);
+    this.emitBrowserEvent({ type: "state", state: st });
+    return { ok: true, value: st };
+  }
+  async browserNavigate(paneId: string, target: BrowserNavigateTarget): Promise<Result<BrowserPaneState>> {
+    this.calls.push({ method: "browserNavigate", args: [paneId, target] });
+    const cur = this.browserViews.get(paneId);
+    if (!cur) return { ok: false, status: 404, error: `no browser view for ${paneId}` };
+    if (target.url) {
+      const checked = validateBrowserUrl(target.url);
+      if (!checked.ok) {
+        const next: BrowserPaneState = { ...cur, blocked: { kind: "scheme", url: target.url, reason: checked.reason, at: Date.now() } };
+        this.browserViews.set(paneId, next);
+        this.emitBrowserEvent({ type: "state", state: next });
+        return { ok: false, status: 403, error: checked.reason };
+      }
+      const next: BrowserPaneState = { ...cur, url: checked.url, title: checked.url, canGoBack: true, error: null, blocked: null };
+      this.browserViews.set(paneId, next);
+      this.emitBrowserEvent({ type: "state", state: next });
+      return { ok: true, value: next };
+    }
+    const url = `http://t-${target.tunnelId}.${this.state.host || "axe.example.com"}/`;
+    const next: BrowserPaneState = { ...cur, url, title: `Tunnel ${target.tunnelId}`, error: null, blocked: null };
+    this.browserViews.set(paneId, next);
+    this.emitBrowserEvent({ type: "state", state: next });
+    return { ok: true, value: next };
+  }
+  async browserAction(paneId: string, action: BrowserNavAction): Promise<Result<BrowserPaneState>> {
+    this.calls.push({ method: "browserAction", args: [paneId, action] });
+    const cur = this.browserViews.get(paneId);
+    if (!cur) return { ok: false, status: 404, error: `no browser view for ${paneId}` };
+    this.emitBrowserEvent({ type: "state", state: cur });
+    return { ok: true, value: cur };
+  }
+  browserSetBounds(paneId: string, bounds: BrowserBounds, visible: boolean): void {
+    this.calls.push({ method: "browserSetBounds", args: [paneId, bounds, visible] });
+    const cur = this.browserViews.get(paneId);
+    if (!cur) return;
+    const show = visible && !this.browserOccluded && bounds.width > 0 && bounds.height > 0;
+    const next: BrowserPaneState = { ...cur, visible: show, attached: show };
+    this.browserViews.set(paneId, next);
+  }
+  async browserSetZoom(paneId: string, zoomFactor: number): Promise<Result<BrowserPaneState>> {
+    this.calls.push({ method: "browserSetZoom", args: [paneId, zoomFactor] });
+    const cur = this.browserViews.get(paneId);
+    if (!cur) return { ok: false, status: 404, error: `no browser view for ${paneId}` };
+    const next: BrowserPaneState = { ...cur, zoomFactor: clampBrowserZoom(zoomFactor) };
+    this.browserViews.set(paneId, next);
+    this.emitBrowserEvent({ type: "state", state: next });
+    return { ok: true, value: next };
+  }
+  browserDestroy(paneId: string): void {
+    this.calls.push({ method: "browserDestroy", args: [paneId] });
+    this.browserViews.delete(paneId);
+    this.emitBrowserEvent({ type: "destroyed", paneId });
+  }
+  browserSetOccluded(occluded: boolean): void {
+    this.calls.push({ method: "browserSetOccluded", args: [occluded] });
+    this.browserOccluded = occluded;
+    for (const [id, cur] of this.browserViews) {
+      const next: BrowserPaneState = { ...cur, attached: !occluded && cur.visible, visible: !occluded && cur.visible };
+      this.browserViews.set(id, next);
+    }
+  }
+  onBrowserEvent(cb: (event: BrowserEvent) => void): () => void {
+    this.browserEventCbs.add(cb);
+    return () => void this.browserEventCbs.delete(cb);
   }
   hubTouch(scope: TouchScope, opts?: { force?: boolean }) {
     this.hubBridge.touch(scope, opts);

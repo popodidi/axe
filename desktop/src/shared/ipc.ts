@@ -13,6 +13,7 @@ import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
+import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
@@ -59,6 +60,15 @@ export type AxeApi = {
   onHubPatch(cb: (patch: ViewPatch) => void): () => void;
   getWorkspace?(): Promise<unknown | null>;
   setWorkspace?(state: unknown | null): void;
+  // Main-managed isolated WebContentsView browser panes (`axe.browser`, Phase 2).
+  browserMount?(paneId: string, opts: BrowserMountOptions): Promise<Result<BrowserPaneState>>;
+  browserNavigate?(paneId: string, target: BrowserNavigateTarget): Promise<Result<BrowserPaneState>>;
+  browserAction?(paneId: string, action: BrowserNavAction): Promise<Result<BrowserPaneState>>;
+  browserSetBounds?(paneId: string, bounds: BrowserBounds, visible: boolean): void;
+  browserSetZoom?(paneId: string, zoomFactor: number): Promise<Result<BrowserPaneState>>;
+  browserDestroy?(paneId: string): void;
+  browserSetOccluded?(occluded: boolean): void;
+  onBrowserEvent?(cb: (event: BrowserEvent) => void): () => void;
   retry(): Promise<Result<null>>;
   listChats(): Promise<Result<Chat[]>>;
   /** A page of chats by last activity whose title or bot matches `q`. */
@@ -232,6 +242,14 @@ export const CH = {
   hubPatch: "axe:hub-patch",
   getWorkspace: "axe:get-workspace",
   setWorkspace: "axe:set-workspace",
+  browserMount: "axe:browser-mount",
+  browserNavigate: "axe:browser-navigate",
+  browserAction: "axe:browser-action",
+  browserSetBounds: "axe:browser-set-bounds",
+  browserSetZoom: "axe:browser-set-zoom",
+  browserDestroy: "axe:browser-destroy",
+  browserSetOccluded: "axe:browser-set-occluded",
+  browserEvent: "axe:browser-event",
   retry: "axe:retry",
   listChats: "axe:list-chats",
   pageChats: "axe:page-chats",
@@ -779,6 +797,80 @@ export const validate = {
     const r = record(state, "workspace");
     if (JSON.stringify(r).length > 512 * 1024) throw new InvalidPayload("workspace: at most 512 KiB");
     return [r] as const;
+  },
+  browserPaneId(paneId: unknown): readonly [string] {
+    const p = text(paneId, "paneId", 64);
+    if (!/^[a-z0-9_-]+$/i.test(p)) throw new InvalidPayload("paneId: invalid id");
+    return [p] as const;
+  },
+  browserBounds(bounds: unknown): BrowserBounds {
+    const r = record(bounds, "bounds");
+    const dim = (v: unknown, field: string) => {
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 16384) {
+        throw new InvalidPayload(`bounds.${field}: finite number between 0 and 16384`);
+      }
+      return Math.round(v);
+    };
+    return { x: dim(r.x, "x"), y: dim(r.y, "y"), width: dim(r.width, "width"), height: dim(r.height, "height") };
+  },
+  browserMount(paneId: unknown, opts: unknown): readonly [string, BrowserMountOptions] {
+    const [pid] = validate.browserPaneId(paneId);
+    const r = opts === undefined ? {} : record(opts, "opts");
+    const out: BrowserMountOptions = {};
+    if (r.url !== undefined) out.url = text(r.url, "url", 2048);
+    if (r.tunnelId !== undefined) {
+      const tid = text(r.tunnelId, "tunnelId", 128);
+      if (!/^[a-z0-9][a-z0-9-]*$/i.test(tid)) throw new InvalidPayload("tunnelId: invalid id");
+      out.tunnelId = tid;
+    }
+    if (r.zoomFactor !== undefined) {
+      if (typeof r.zoomFactor !== "number" || !Number.isFinite(r.zoomFactor) || r.zoomFactor < 0.5 || r.zoomFactor > 2.0) {
+        throw new InvalidPayload("zoomFactor: number between 0.5 and 2.0");
+      }
+      out.zoomFactor = r.zoomFactor;
+    }
+    if (r.bounds !== undefined) out.bounds = validate.browserBounds(r.bounds);
+    if (r.visible !== undefined) {
+      if (typeof r.visible !== "boolean") throw new InvalidPayload("visible: boolean");
+      out.visible = r.visible;
+    }
+    return [pid, out] as const;
+  },
+  browserNavigate(paneId: unknown, target: unknown): readonly [string, BrowserNavigateTarget] {
+    const [pid] = validate.browserPaneId(paneId);
+    const r = record(target, "target");
+    const out: BrowserNavigateTarget = {};
+    if (r.url !== undefined) out.url = text(r.url, "url", 2048);
+    if (r.tunnelId !== undefined) {
+      const tid = text(r.tunnelId, "tunnelId", 128);
+      if (!/^[a-z0-9][a-z0-9-]*$/i.test(tid)) throw new InvalidPayload("tunnelId: invalid id");
+      out.tunnelId = tid;
+    }
+    if (!out.url && !out.tunnelId) throw new InvalidPayload("target: url or tunnelId required");
+    return [pid, out] as const;
+  },
+  browserAction(paneId: unknown, action: unknown): readonly [string, BrowserNavAction] {
+    const [pid] = validate.browserPaneId(paneId);
+    if (action !== "back" && action !== "forward" && action !== "reload" && action !== "stop") {
+      throw new InvalidPayload("action: back, forward, reload, or stop");
+    }
+    return [pid, action] as const;
+  },
+  browserSetBounds(paneId: unknown, bounds: unknown, visible: unknown): readonly [string, BrowserBounds, boolean] {
+    const [pid] = validate.browserPaneId(paneId);
+    if (typeof visible !== "boolean") throw new InvalidPayload("visible: boolean");
+    return [pid, validate.browserBounds(bounds), visible] as const;
+  },
+  browserSetZoom(paneId: unknown, zoomFactor: unknown): readonly [string, number] {
+    const [pid] = validate.browserPaneId(paneId);
+    if (typeof zoomFactor !== "number" || !Number.isFinite(zoomFactor) || zoomFactor < 0.5 || zoomFactor > 2.0) {
+      throw new InvalidPayload("zoomFactor: number between 0.5 and 2.0");
+    }
+    return [pid, zoomFactor] as const;
+  },
+  browserOccluded(occluded: unknown): readonly [boolean] {
+    if (typeof occluded !== "boolean") throw new InvalidPayload("occluded: boolean");
+    return [occluded] as const;
   },
   hubTouch(scope: unknown, opts: unknown): readonly [TouchScope, { force?: boolean } | undefined] {
     let parsedScope: TouchScope;

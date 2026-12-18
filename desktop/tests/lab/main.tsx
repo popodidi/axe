@@ -342,6 +342,56 @@ if (state === "canvas") {
   api.taskEvents.set(4102, [
     { id: 3, task_id: 4102, at: "2026-12-18T08:20:00Z", actor: "bot:ops", session: null, kind: "escalate", from_value: "in_progress", to_value: "escalated", body: "Needs threshold sign-off." },
   ]);
+  api.tunnels.set("demo-poc", {
+    id: "demo-poc",
+    name: "Staging Preview POC",
+    owner: "bot:cos",
+    node: "node-1",
+    target: "http://127.0.0.1:4173",
+    host_header: "target",
+    expires_at: new Date(Date.now() + 45 * 60_000).toISOString(),
+    created_by: "bot:cos",
+    created_at: "2026-12-18T08:00:00Z",
+    closed_at: null,
+    state: "open",
+    bytes_in: 1024,
+    bytes_out: 8192,
+    visibility: "private",
+  });
+  api.tunnels.set("expired-poc", {
+    id: "expired-poc",
+    name: "Expired Preview POC",
+    owner: "bot:cos",
+    node: "node-1",
+    target: "http://127.0.0.1:4174",
+    host_header: "target",
+    expires_at: "2026-12-18T07:00:00Z",
+    created_by: "bot:cos",
+    created_at: "2026-12-18T06:00:00Z",
+    closed_at: "2026-12-18T07:00:00Z",
+    state: "expired",
+    bytes_in: 512,
+    bytes_out: 2048,
+    visibility: "private",
+  });
+  api.refs.set("tunnel:demo-poc", {
+    ref: "tunnel:demo-poc",
+    kind: "tunnel",
+    id: "demo-poc",
+    found: true,
+    title: "Staging Preview POC",
+    state: "open",
+    owner: "bot:cos",
+  });
+  api.refs.set("tunnel:expired-poc", {
+    ref: "tunnel:expired-poc",
+    kind: "tunnel",
+    id: "expired-poc",
+    found: true,
+    title: "Expired Preview POC",
+    state: "expired",
+    owner: "bot:cos",
+  });
 
   api.say(
     1,
@@ -354,9 +404,10 @@ if (state === "canvas") {
       "- [Task 4102](/tasks/4102)",
       "- [Canary Blob](/b/" + BLOB_A + "/canary-summary.txt)",
       "- [External Docs](https://example.com/docs)",
+      "- [Live POC](tunnel:demo-poc) and [Expired POC](tunnel:expired-poc)",
     ].join("\n"),
     {
-      refs: ["doc:guides/release-checklist.md", "task:4101", `blob:${BLOB_A}`],
+      refs: ["doc:guides/release-checklist.md", "task:4101", `blob:${BLOB_A}`, "tunnel:demo-poc", "tunnel:expired-poc"],
     },
   );
 }

@@ -12,10 +12,10 @@
  *   anchoring to `originPaneId` (or focused/last-active pane), unzooming if
  *   zoomed, and switching Full-Area Chat (`form: "full"`) to Side Chat
  *   (`form: "side"`) without losing conversation, draft, or scroll.
- * - Ordinary `http:`/`https:` URLs pass through `BrowserLinkResolver` (Phase 2
- *   extension hook for `axe.browser`). Until Phase 2 lands, the default
- *   resolver preserves usable existing `api.openExternal(url)` behavior without
- *   advancing the automatic split sequence.
+ * - Ordinary `http:`/`https:` URLs and `tunnel:<id>` refs open in the bundled
+ *   `axe.browser` preset (Phase 2) through the same alternating `right -> bottom`
+ *   canvas split sequence (unless an explicit `browserResolver` override handles
+ *   them). `mailto:` and explicit external/download actions still use `openExternal`.
  */
 import type { AxeApi } from "../shared/ipc";
 import { parseRef } from "../shared/refs";
@@ -27,7 +27,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/i;
 
 export type ParsedAppLink =
   | { kind: "anchor"; hash: string }
-  | { kind: "preset"; componentId: "axe.doc" | "axe.task" | "axe.blob" | "axe.chat"; bindings: Record<string, unknown> }
+  | { kind: "preset"; componentId: "axe.doc" | "axe.task" | "axe.blob" | "axe.chat" | "axe.browser"; bindings: Record<string, unknown> }
   | { kind: "portal_ref"; ref: string }
   | { kind: "external"; url: string }
   | { kind: "denied"; reason: "unsafe_protocol" | "invalid_target" };
@@ -107,6 +107,10 @@ export function parseAppLink(rawTarget: string, serverHost?: string): ParsedAppL
         const chatId = Number(ref.id);
         if (!Number.isSafeInteger(chatId) || chatId <= 0) return { kind: "denied", reason: "invalid_target" };
         return { kind: "preset", componentId: "axe.chat", bindings: { chatId } };
+      }
+      case "tunnel": {
+        if (!/^[a-z0-9][a-z0-9-]*$/i.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
+        return { kind: "preset", componentId: "axe.browser", bindings: { tunnelId: ref.id } };
       }
       default:
         return { kind: "portal_ref", ref: `${ref.kind}:${ref.id}` };
@@ -239,6 +243,15 @@ export async function dispatchAppLink(
       return { ok: true, action: "portal", ref: parsed.ref };
     }
     if (parsed.kind === "preset") {
+      if (parsed.componentId === "axe.browser") {
+        if (typeof parsed.bindings.url === "string") {
+          await ctx.api.openExternal(parsed.bindings.url);
+          return { ok: true, action: "external", url: parsed.bindings.url };
+        }
+        const tunnelRef = `tunnel:${String(parsed.bindings.tunnelId)}`;
+        await ctx.api.openPortal(tunnelRef);
+        return { ok: true, action: "portal", ref: tunnelRef };
+      }
       const refStr =
         parsed.componentId === "axe.doc"
           ? `doc:${String(parsed.bindings.path)}`
@@ -270,7 +283,7 @@ export async function dispatchAppLink(
     return { ok: true, action: "portal", ref: parsed.ref };
   }
 
-  // Ordinary http(s) / mailto URL: invoke Phase 2 browser resolver hook if installed.
+  // Ordinary http(s) URL: open in bundled `axe.browser` preset via alternating canvas splits.
   if (parsed.url.startsWith("http:") || parsed.url.startsWith("https:")) {
     if (ctx.browserResolver) {
       const handled = await ctx.browserResolver(parsed.url, {
@@ -283,10 +296,19 @@ export async function dispatchAppLink(
         return { ok: true, action: "browser_hook", url: parsed.url };
       }
     }
+    const opened = ctx.workspace.getState().openAutoSplitPane({
+      componentId: "axe.browser",
+      bindings: { url: parsed.url },
+      originPaneId: opts.originPaneId,
+    });
+    if (!opened.ok) {
+      return { ok: false, reason: "open_failed", message: opened.error.message };
+    }
+    revealCanvasFromFullChat(ctx.hud);
+    return { ok: true, action: "pane", paneId: opened.value.pane.paneId, position: opened.value.position };
   }
 
-  // Temporary Phase 1 handoff until Phase 2 (`axe.browser`) lands:
-  // preserve usable existing external-link behavior without advancing split alternation.
+  // Non-HTTP safe schemes (e.g. `mailto:`) open via OS handler without advancing split alternation.
   await ctx.api.openExternal(parsed.url);
   return { ok: true, action: "external", url: parsed.url };
 }

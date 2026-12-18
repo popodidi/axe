@@ -8,6 +8,7 @@
  */
 import type { CanvasBoxHost, PaneInstance } from "../../shared/canvas/contract";
 import { BlobPreset } from "./presets/blob-preset";
+import { BrowserPreset } from "./presets/browser-preset";
 import { ChatPreset } from "./presets/chat-preset";
 import { DocPreset } from "./presets/doc-preset";
 import { TaskPreset } from "./presets/task-preset";
@@ -23,6 +24,8 @@ export function PaneContent({ pane, host }: { pane: PaneInstance; host: CanvasBo
       return <TaskPreset pane={pane} host={host} />;
     case "axe.chat":
       return <ChatPreset pane={pane} host={host} />;
+    case "axe.browser":
+      return <BrowserPreset pane={pane} host={host} />;
     default:
       return (
         <div className={styles.unsupported} role="status">

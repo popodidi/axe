@@ -18,9 +18,10 @@ import {
   type SplitNode,
 } from "../../shared/canvas/split-tree";
 import { DotCanvas } from "../components/dot-canvas";
+import { useAxe } from "../api";
 import { useWorkspace, useWorkspaceStore } from "../workspace-store";
 import { useCanvasBoxHost } from "./box-host";
-import { LinkDispatchProvider } from "./link-context";
+import { LinkDispatchProvider, useLinkDispatch } from "./link-context";
 import { PaneContent } from "./pane-renderer";
 import styles from "./canvas-workspace.module.css";
 
@@ -41,6 +42,7 @@ const KIND_LABEL: Record<string, string> = {
   "axe.blob": "Blob",
   "axe.task": "Task",
   "axe.chat": "Chat",
+  "axe.browser": "Browser",
 };
 
 function defaultTitle(pane: PaneInstance): string {
@@ -53,6 +55,10 @@ function defaultTitle(pane: PaneInstance): string {
       return `Task #${String(pane.bindings.taskId ?? "")}`;
     case "axe.chat":
       return `Chat #${String(pane.bindings.chatId ?? "")}`;
+    case "axe.browser":
+      return typeof pane.bindings.tunnelId === "string"
+        ? `Tunnel ${pane.bindings.tunnelId}`
+        : String(pane.bindings.url ?? "Browser");
     default:
       return pane.componentId;
   }
@@ -344,6 +350,8 @@ export function CanvasWorkspace({
   theme?: "dark" | "light";
   reducedMotion?: boolean;
 }) {
+  const api = useAxe();
+  const links = useLinkDispatch();
   const store = useWorkspaceStore();
   const root = useWorkspace((s) => s.root);
   const panes = useWorkspace((s) => s.panes);
@@ -374,6 +382,18 @@ export function CanvasWorkspace({
   const paneIds = useMemo(() => collectPaneIds(root), [root]);
   const minSize = useMemo(() => computeMinCanvasSize(root, panes, registry), [root, panes, registry]);
   const narrowOverflow = paneIds.length > 1 && !zoomedPaneId && (size.width < minSize.minWidth || size.height < minSize.minHeight);
+
+  // Coordinate Main-managed browser view events (focus sync & safe new-window routing).
+  useEffect(() => {
+    if (!api.onBrowserEvent) return;
+    return api.onBrowserEvent((ev) => {
+      if (ev.type === "focus") {
+        store.getState().focusPane(ev.paneId);
+      } else if (ev.type === "new_window") {
+        void links?.openLink(ev.url, { originPaneId: ev.paneId });
+      }
+    });
+  }, [api, links, store]);
 
   // Keyboard shortcuts for canvas split, focus, resize, zoom, close.
   useEffect(() => {

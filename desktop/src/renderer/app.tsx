@@ -17,7 +17,7 @@ import { CliBanner } from "./components/cli-path";
 import { DotCanvas } from "./components/dot-canvas";
 import { CanvasWorkspace } from "./canvas/canvas-workspace";
 import { LinkDispatchProvider } from "./canvas/link-context";
-import { createWorkspaceStore, WorkspaceContext, useWorkspaceStore, type WorkspaceStoreApi } from "./workspace-store";
+import { createWorkspaceStore, WorkspaceContext, useWorkspace, useWorkspaceStore, type WorkspaceStoreApi } from "./workspace-store";
 import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
@@ -164,6 +164,7 @@ function Shell() {
   const win = useWindowSize();
   const isNarrowFull = win.w < 760;
   const railVisible = form === "full" && (isNarrowFull ? narrowRailOpen : !railCollapsed);
+  const lightbox = useHud((s) => s.lightbox);
   const lastActive = useRef(activeId);
   useEffect(() => {
     if (lastActive.current === activeId) return;
@@ -206,6 +207,50 @@ function Shell() {
   useClientSettings(active);
   useRcUi(api, store, activeId ?? undefined);
   const { drive, flashTarget } = useRcDrive();
+  // Layer-3/4 modal & floating-overlay occlusion guard for native `WebContentsView`s:
+  // Native Electron views paint above DOM, so hide them whenever a modal dialog,
+  // menu/popover, RC consent prompt, lightbox, ⌘K search, or floating/full companion
+  // covers the canvas. Only attach the DOM observer while a browser pane is mounted
+  // so chat-heavy views incur zero MutationObserver overhead.
+  const hasBrowserPane = useWorkspace((s) => Object.values(s.panes).some((p) => p.componentId === "axe.browser"));
+  const [domOverlayOpen, setDomOverlayOpen] = useState(false);
+  useEffect(() => {
+    if (!hasBrowserPane || typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+    let queued = false;
+    const check = () => {
+      queued = false;
+      const found = !!document.querySelector(
+        '[role="dialog"], [role="alertdialog"], [role="menu"], [data-base-ui-backdrop]',
+      );
+      setDomOverlayOpen(found);
+    };
+    const schedule = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(check);
+    };
+    check();
+    const mo = new MutationObserver(schedule);
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      mo.disconnect();
+      setDomOverlayOpen(false);
+    };
+  }, [hasBrowserPane]);
+  const nativeBrowserOccluded =
+    !activeId ||
+    form === "full" ||
+    form === "focus" ||
+    cmdk ||
+    settings ||
+    adding ||
+    !!pairing ||
+    !!lightbox ||
+    !!drive.prompt ||
+    (hasBrowserPane && domOverlayOpen);
+  useEffect(() => {
+    api.browserSetOccluded?.(nativeBrowserOccluded);
+  }, [api, nativeBrowserOccluded]);
   if (!state) return <Frame>{null}</Frame>;
   const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.pair ?? pairing.code ?? ""}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
   if (!state.profiles.length)

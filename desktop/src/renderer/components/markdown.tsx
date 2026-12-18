@@ -9,9 +9,9 @@
  * ref chip (`renderRef`); inside a link or code it stays text.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { refWords } from "../../shared/refs";
+import { parseRef, refWords } from "../../shared/refs";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import styles from "./markdown.module.css";
@@ -131,7 +131,12 @@ export function Markdown({ text, refs, renderRef }: { text: string; refs?: Reado
   const plugins = refs?.size && renderRef ? [remarkGfm, remarkBreaks, remarkRefs(refs)] : [remarkGfm, remarkBreaks];
   return (
     <div className={styles.prose}>
-      <ReactMarkdown remarkPlugins={plugins} skipHtml components={components}>
+      <ReactMarkdown
+        remarkPlugins={plugins}
+        skipHtml
+        urlTransform={(url) => (parseRef(url) ? url : defaultUrlTransform(url))}
+        components={components}
+      >
         {text}
       </ReactMarkdown>
     </div>

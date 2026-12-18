@@ -42,6 +42,7 @@ import { probeServer } from "./client/probe";
 import { envProfile } from "./config";
 import { DraftStore } from "./drafts";
 import { WorkspaceStore } from "./workspace-store";
+import { BrowserViewManager } from "./browser-views";
 import { profilesState, registerIpc } from "./ipc";
 import { RcHost } from "./rc/rc-host";
 import { RcUiChannel } from "./rc/rc-ui-channel";
@@ -98,6 +99,7 @@ const traceFile = process.env.AXE_DESKTOP_IPC_TRACE;
 const trace = traceFile ? (channel: string, v: unknown) => appendFileSync(traceFile, JSON.stringify({ channel, v }) + "\n", { mode: 0o600 }) : undefined;
 let drafts: DraftStore;
 let workspaces: WorkspaceStore;
+let browserViews: BrowserViewManager;
 let activator: ProfileActivator;
 let hub: AxeDataHub;
 let hubBridge: HubIpcBridge;
@@ -135,7 +137,7 @@ async function confirmDrain(q: DrainQuestion): Promise<StopHow | "cancel"> {
 }
 
 /** The macOS end-to-end check's handle on Main (`AXE_DESKTOP_TEST_HOOKS=1`). */
-type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; appMenu?: AppMenu | null; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter };
+type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; appMenu?: AppMenu | null; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter; browserViews?: BrowserViewManager };
 const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? { asked: [] } : null;
 if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
 
@@ -201,10 +203,15 @@ function createWindow() {
       win?.hide();
     }
   });
-  win.on("closed", () => (win = null));
+  win.on("closed", () => {
+    browserViews?.attachWindow(null);
+    browserViews?.destroyAll();
+    win = null;
+  });
   // Back at the window: a chat socket that died meanwhile is found now.
   win.on("focus", () => bridge.wake());
   hubBridge.attachWindow(contents.id, win);
+  browserViews?.attachWindow(win);
 }
 
 app.whenReady().then(async () => {
@@ -290,12 +297,14 @@ app.whenReady().then(async () => {
     client: {
       disconnect: () => {
         center.reset();
+        browserViews?.destroyAll();
         hub.setConnected(false);
         hub.reset();
         bridge.stop();
       },
       connect: (cfg) => {
         center.reset();
+        browserViews?.setActiveProfile(activator.state.activeId ?? store.activeId ?? null);
         hub.setConnected(false);
         hub.reset();
         return bridge.configure(cfg);
@@ -424,6 +433,7 @@ app.whenReady().then(async () => {
   const checkSkew = () =>
     void coreOf().then((version) => updates.setNodeSkew(activator.state.phase === "ready" ? nodeSkew(activator.state.node, bridge.state, version) : null));
   activator.onChange(() => {
+    browserViews?.setActiveProfile(activator.state.activeId ?? store.activeId ?? null);
     notify();
     checkSkew();
   });
@@ -538,9 +548,17 @@ app.whenReady().then(async () => {
     },
     changed: () => send(CH.localStt, null),
   });
+  browserViews = new BrowserViewManager({
+    getActiveProfileId: () => activator.state.activeId ?? store.activeId ?? null,
+    getServerUrl: () => bridge.serverUrl,
+    requestTunnelAuthHandoff: (tunnelId, next) => bridge.requestTunnelAuthHandoff(tunnelId, next),
+    emit: (event) => send(CH.browserEvent, event),
+  });
+  if (hooks) hooks.browserViews = browserViews;
   registerIpc(ipcMain, {
     bridge,
     hub: hubBridge,
+    browserViews,
     rc: {
       reply: (id, r) => rcUi.reply(id, r),
       state: (p) => rcHost.notify(p),
@@ -706,6 +724,7 @@ app.on("before-quit", () => {
   localStt?.stop();
   drafts?.flush();
   workspaces?.flush();
+  browserViews?.destroyAll();
   trayHubUnsub?.();
   trayHubUnsub = null;
   hubBridge?.dispose();

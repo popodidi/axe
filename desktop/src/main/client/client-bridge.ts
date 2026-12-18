@@ -974,6 +974,33 @@ export class ClientBridge {
     return this.request<import("@axe-os/api-types").TunnelDetail>("GET", `/api/tunnels/${encodeURIComponent(tunnelId)}`, undefined, signal);
   }
 
+  /**
+   * Requests a one-time tunnel auth handoff URL from the portal's `/tunnel/auth`
+   * using the profile's bearer token in Main (the token never enters any
+   * browser `WebContentsView` or its session partition).
+   */
+  async requestTunnelAuthHandoff(tunnelId: string, next = "/"): Promise<Result<{ location: string }>> {
+    if (!this.serverUrl) return fail(503, "not connected to a server");
+    const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/";
+    const url = `${this.serverUrl}/tunnel/auth?tunnel=${encodeURIComponent(tunnelId)}&next=${encodeURIComponent(safeNext)}`;
+    try {
+      const res = await this.deps.fetch(url, {
+        method: "GET",
+        headers: this.headers(false),
+        redirect: "manual",
+      });
+      if (res.status === 302 || res.status === 303) {
+        const location = res.headers.get("location");
+        if (location) return { ok: true, value: { location } };
+      }
+      if (res.status === 404) return fail(404, "tunnel is closed, expired, or unavailable");
+      if (res.status === 401 || res.status === 403) return fail(res.status, "tunnel authentication failed");
+      return fail(res.status || 502, `tunnel handoff failed (${res.status})`);
+    } catch (err) {
+      return fail(502, err instanceof Error ? err.message : "tunnel handoff unreachable");
+    }
+  }
+
   getStats(metric: "cost" | "history" | "attention" | "flow", q?: import("@axe-os/api-types").StatsQuery, signal?: AbortSignal) {
     const p = new URLSearchParams();
     if (q?.since) p.set("since", q.since);

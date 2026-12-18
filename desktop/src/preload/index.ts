@@ -9,6 +9,7 @@ import { CH, blobUrl, type AxeApi, type ConnState, type SettingsSection } from "
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
 type ChatTarget = { chatId: number; threadId: number | null };
 import type { UpdateState } from "../shared/updates";
+import type { BrowserEvent } from "../shared/browser";
 import type { RcDriveView, RcUiCall } from "../shared/rc";
 
 const listen = <T>(channel: string, cb: (v: T) => void) => {
@@ -30,6 +31,14 @@ const api: AxeApi = {
   onHubPatch: (cb) => listen<ViewPatch>(CH.hubPatch, cb),
   getWorkspace: () => ipcRenderer.invoke(CH.getWorkspace),
   setWorkspace: (state) => ipcRenderer.send(CH.setWorkspace, state),
+  browserMount: (paneId, opts) => ipcRenderer.invoke(CH.browserMount, paneId, opts),
+  browserNavigate: (paneId, target) => ipcRenderer.invoke(CH.browserNavigate, paneId, target),
+  browserAction: (paneId, action) => ipcRenderer.invoke(CH.browserAction, paneId, action),
+  browserSetBounds: (paneId, bounds, visible) => ipcRenderer.send(CH.browserSetBounds, paneId, bounds, visible),
+  browserSetZoom: (paneId, zoomFactor) => ipcRenderer.invoke(CH.browserSetZoom, paneId, zoomFactor),
+  browserDestroy: (paneId) => ipcRenderer.send(CH.browserDestroy, paneId),
+  browserSetOccluded: (occluded) => ipcRenderer.send(CH.browserSetOccluded, occluded),
+  onBrowserEvent: (cb) => listen<BrowserEvent>(CH.browserEvent, cb),
   retry: () => ipcRenderer.invoke(CH.retry),
   listChats: () => ipcRenderer.invoke(CH.listChats),
   pageChats: (q) => ipcRenderer.invoke(CH.pageChats, q),

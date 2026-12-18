@@ -179,3 +179,41 @@ test("persists and restores layout across reload, handles narrow overflow & Cont
   const subsAfter = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.api.hubBridge.activeSubscriptionCount);
   expect(subsAfter).toBeLessThan(subsBefore);
 });
+
+test("axe.browser preset opens ordinary web URLs and tunnel POCs in alternating splits with read-only metadata and modal occlusion", async ({ page }) => {
+  await openCanvasLab(page);
+  await page.keyboard.press(`${mod}+B`);
+
+  // 1. Click ordinary external URL -> opens axe.browser pane (fill) with trusted chrome and zoom controls.
+  await page.getByTestId("hud").getByRole("link", { name: "External Docs" }).click();
+  await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1);
+  const firstAddr = page.locator('[data-component-id="axe.browser"] input[aria-label="Address"]').first();
+  await expect(firstAddr).toHaveValue("https://example.com/docs");
+
+  // Zoom button updates zoom indicator cleanly.
+  await page.locator('[data-component-id="axe.browser"] button[aria-label="Zoom in"]').first().click();
+  await expect(page.locator('[data-testid^="browser-zoom-"]').first()).toHaveText("110%");
+
+  // 2. Click live POC tunnel link -> splits right, renders read-only hub metadata, zero Extend/write controls.
+  await page.getByTestId("hud").getByRole("link", { name: "Live POC" }).click();
+  await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(2);
+  await expect(page.locator('[data-testid^="browser-tunnel-meta-"]').first()).toContainText("t-demo-poc");
+  await expect(page.locator('[data-testid^="browser-tunnel-meta-"]').first()).toContainText("open");
+  await expect(page.getByRole("button", { name: /extend/i })).toHaveCount(0);
+
+  // 3. Click expired POC tunnel link -> splits bottom and displays read-only Tunnel expired card.
+  await page.getByTestId("hud").getByRole("link", { name: "Expired POC" }).click();
+  await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(3);
+  await expect(page.locator('[data-testid^="browser-expired-"]').first()).toContainText("Tunnel expired");
+
+  // 4. Opening ⌘K triggers global occlusion guard for native WebContentsViews; Escape restores it.
+  await page.getByTestId("chrome-search").click();
+  await expect(page.getByTestId("cmdk-panel")).toBeVisible();
+  const occludedDuringCmdk = await page.evaluate(() => (window as unknown as { lab: { api: { browserOccluded: boolean } } }).lab.api.browserOccluded);
+  expect(occludedDuringCmdk).toBe(true);
+
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("cmdk-panel")).toBeHidden();
+  const occludedAfterCmdk = await page.evaluate(() => (window as unknown as { lab: { api: { browserOccluded: boolean } } }).lab.api.browserOccluded);
+  expect(occludedAfterCmdk).toBe(false);
+});

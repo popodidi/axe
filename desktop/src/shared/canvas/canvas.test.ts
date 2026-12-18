@@ -8,7 +8,7 @@ import { dispatchAppLink, parseAppLink } from "../../renderer/link-router";
 import { createWorkspaceStore } from "../../renderer/workspace-store";
 import { MockApi } from "../../test/mock-api";
 import { CANVAS_COMPONENT_SCHEMA_VERSION, validateManifest } from "./contract";
-import { AXE_DOC_MANIFEST, createDefaultRegistry, OPS_PULSE_CONTRACT_FIXTURE } from "./presets";
+import { AXE_BROWSER_MANIFEST, AXE_DOC_MANIFEST, createDefaultRegistry, OPS_PULSE_CONTRACT_FIXTURE } from "./presets";
 import { collectPaneIds, computeMinCanvasSize, findDirectionalNeighbor } from "./split-tree";
 
 describe("canvas.component.v1 unified contract", () => {
@@ -16,6 +16,14 @@ describe("canvas.component.v1 unified contract", () => {
     const registry = createDefaultRegistry();
     expect(registry.get("axe.doc")?.manifest).toEqual(AXE_DOC_MANIFEST);
     expect(registry.get("axe.doc")?.trustTier).toBe(1);
+    expect(registry.get("axe.browser")?.manifest).toEqual(AXE_BROWSER_MANIFEST);
+    expect(registry.get("axe.browser")?.trustTier).toBe(3);
+
+    // axe.browser validates oneOf bindings (url OR tunnelId, not both or neither).
+    expect(registry.createInstance("b1", "axe.browser", { url: "https://example.com" }).ok).toBe(true);
+    expect(registry.createInstance("b2", "axe.browser", { tunnelId: "7a2" }).ok).toBe(true);
+    expect(registry.createInstance("b3", "axe.browser", {}).ok).toBe(false);
+    expect(registry.createInstance("b4", "axe.browser", { url: "https://example.com", tunnelId: "7a2" }).ok).toBe(false);
 
     // Store manifest validates under the exact same schema and gets host-assigned Tier 2.
     const reg = registry.registerStore(OPS_PULSE_CONTRACT_FIXTURE);
@@ -176,14 +184,32 @@ describe("central link dispatch & alternating split-tree UX", () => {
     expect(p2).toMatchObject({ ok: true, action: "pane", position: "right" });
     expect(workspace.getState().zoomedPaneId).toBeNull();
 
-    // Default Phase 1 external URL handoff calls openExternal without advancing autoSplitCount.
+    // Default Phase 2 ordinary http(s) URL opens an `axe.browser` canvas sibling and advances autoSplitCount.
     const countBefore = workspace.getState().autoSplitCount;
-    const ext = await dispatchAppLink("https://example.com/docs", ctx);
-    expect(ext).toEqual({ ok: true, action: "external", url: "https://example.com/docs" });
-    expect(api.calls.some((c) => c.method === "openExternal" && c.args[0] === "https://example.com/docs")).toBe(true);
-    expect(workspace.getState().autoSplitCount).toBe(countBefore);
+    const browserPane = await dispatchAppLink("https://example.com/docs", ctx);
+    expect(browserPane).toMatchObject({ ok: true, action: "pane", position: "bottom" });
+    expect(workspace.getState().autoSplitCount).toBe(countBefore + 1);
+    if (browserPane.ok && browserPane.action === "pane") {
+      expect(workspace.getState().panes[browserPane.paneId]?.componentId).toBe("axe.browser");
+      expect(workspace.getState().panes[browserPane.paneId]?.bindings).toEqual({ url: "https://example.com/docs" });
+    }
 
-    // Custom Phase 2 browserResolver hook intercepts http(s) URLs cleanly.
+    // tunnel:<id> ref opens `axe.browser` bound to tunnelId.
+    const tunnelPane = await dispatchAppLink("tunnel:7a2", ctx);
+    expect(tunnelPane).toMatchObject({ ok: true, action: "pane", position: "right" });
+    if (tunnelPane.ok && tunnelPane.action === "pane") {
+      expect(workspace.getState().panes[tunnelPane.paneId]?.componentId).toBe("axe.browser");
+      expect(workspace.getState().panes[tunnelPane.paneId]?.bindings).toEqual({ tunnelId: "7a2" });
+    }
+
+    // Explicit external-open retains openExternal semantics without advancing autoSplitCount.
+    const countBeforeExt = workspace.getState().autoSplitCount;
+    const ext = await dispatchAppLink("https://example.com/external", ctx, { explicitExternal: true });
+    expect(ext).toEqual({ ok: true, action: "external", url: "https://example.com/external" });
+    expect(api.calls.some((c) => c.method === "openExternal" && c.args[0] === "https://example.com/external")).toBe(true);
+    expect(workspace.getState().autoSplitCount).toBe(countBeforeExt);
+
+    // Custom browserResolver override still works when supplied.
     const browserResolver = vi.fn(() => true);
     const hooked = await dispatchAppLink("https://example.com/preview", { ...ctx, browserResolver });
     expect(hooked).toEqual({ ok: true, action: "browser_hook", url: "https://example.com/preview" });
