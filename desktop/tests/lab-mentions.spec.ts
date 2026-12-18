@@ -139,4 +139,123 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     expect(threadPicker!.x + threadPicker!.width).toBeLessThanOrEqual(520);
     await shot(page, "05-light-thread-doc-picker.png");
   });
+
+  test("inline mention pills align vertically with surrounding composer prose across wrapped lines", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 920, height: 700 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/?theme=light");
+
+    await page.evaluate(() => {
+      const api = (window as unknown as { lab: { api: { refs: Map<string, unknown> } } }).lab.api;
+      api.refs.set("doc:design/workspace-sync.md", {
+        ref: "doc:design/workspace-sync.md",
+        kind: "doc",
+        id: "design/workspace-sync.md",
+        found: true,
+        title: "Workspace Sync Engine: Client-Owned Consolidation, Native Pipeline Architecture",
+      });
+      api.refs.set("task:1042", {
+        ref: "task:1042",
+        kind: "task",
+        id: "1042",
+        found: true,
+        title: "Task 1042 isolated live pin-clear fixture",
+        state: "in_progress",
+      });
+      api.refs.set("bot:demo-bot", {
+        ref: "bot:demo-bot",
+        kind: "bot",
+        id: "demo-bot",
+        found: true,
+        name: "demo-bot",
+        title: "demo-bot",
+      });
+    });
+
+    const primary = page.locator('[data-pane="primary"] [data-composer="primary"]');
+    await expect(primary).toBeVisible();
+    await primary.click();
+
+    const docTok = "doc:design/workspace-sync.md";
+    const taskTok = "task:1042";
+    const botTok = "bot:demo-bot";
+    const text = `testing ${docTok} inline input ${taskTok} ${botTok} really good?`;
+    const mentions = [
+      { offset: text.indexOf(docTok), length: docTok.length, kind: "doc", id: "design/workspace-sync.md" },
+      { offset: text.indexOf(taskTok), length: taskTok.length, kind: "task", id: "1042" },
+      { offset: text.indexOf(botTok), length: botTok.length, kind: "bot", id: "demo-bot" },
+    ];
+
+    await page.evaluate(
+      (payload) => {
+        const target = document.querySelector('[data-pane="primary"] [data-composer="primary"]')!;
+        const dt = new DataTransfer();
+        dt.setData("text/plain", payload.text);
+        dt.setData("application/x-axe-composer+json", JSON.stringify(payload));
+        target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      },
+      { text, mentions },
+    );
+
+    await expect(primary.locator("[data-mention-ref]")).toHaveCount(3);
+    await expect(primary.locator('[data-mention-ref="doc:design/workspace-sync.md"]')).toHaveAttribute(
+      "data-resolved",
+      "true",
+    );
+
+    const metrics = await page.evaluate(() => {
+      const p = document.querySelector('[data-pane="primary"] [data-composer="primary"] p')!;
+      const range = document.createRange();
+      const nodes = [...p.childNodes];
+      const t1 = nodes.find((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.includes("testing"))!;
+      const t2 = nodes.find((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.includes("really good"))!;
+      const docPill = p.querySelector<HTMLElement>('[data-mention-ref="doc:design/workspace-sync.md"]')!;
+      const taskPill = p.querySelector<HTMLElement>('[data-mention-ref="task:1042"]')!;
+      const botPill = p.querySelector<HTMLElement>('[data-mention-ref="bot:demo-bot"]')!;
+
+      const textRect = (n: Node) => {
+        range.selectNodeContents(n);
+        const r = range.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, midY: (r.top + r.bottom) / 2 };
+      };
+      const pillMetrics = (el: HTMLElement) => {
+        const box = el.getBoundingClientRect();
+        const span = el.querySelector("span")!;
+        range.selectNodeContents(span.firstChild!);
+        const tr = range.getBoundingClientRect();
+        return {
+          top: box.top,
+          bottom: box.bottom,
+          textMidY: (tr.top + tr.bottom) / 2,
+          textBottom: tr.bottom,
+          truncated: span.scrollWidth > span.clientWidth,
+        };
+      };
+
+      const r1 = textRect(t1);
+      const r2 = textRect(t2);
+      const doc = pillMetrics(docPill);
+      const task = pillMetrics(taskPill);
+      const bot = pillMetrics(botPill);
+      return {
+        line1TextDelta: Math.abs(doc.textMidY - r1.midY),
+        line1BottomDelta: Math.abs(doc.textBottom - r1.bottom),
+        line2TextDelta: Math.abs(bot.textMidY - r2.midY),
+        line2BottomDelta: Math.abs(bot.textBottom - r2.bottom),
+        wrappedLineGap: task.top - doc.bottom,
+        docTruncated: doc.truncated,
+      };
+    });
+
+    // Pill label text stays visually aligned with surrounding prose (within ~1px)
+    // and wrapped pill rows maintain clear vertical separation while keeping ellipsis truncation.
+    expect(metrics.line1TextDelta).toBeLessThanOrEqual(1.25);
+    expect(metrics.line1BottomDelta).toBeLessThanOrEqual(1.0);
+    expect(metrics.line2TextDelta).toBeLessThanOrEqual(1.25);
+    expect(metrics.line2BottomDelta).toBeLessThanOrEqual(1.0);
+    expect(metrics.wrappedLineGap).toBeGreaterThanOrEqual(2);
+    expect(metrics.docTruncated).toBe(true);
+  });
 });

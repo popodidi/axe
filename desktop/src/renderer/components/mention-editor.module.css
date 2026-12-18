@@ -38,15 +38,15 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-4px);
-  vertical-align: baseline;
+  vertical-align: middle;
   max-width: min(calc(var(--space-8) * 3 + var(--space-6)), 85%);
   padding: 0 var(--space-6px);
-  margin: 0 var(--space-2px);
+  margin: var(--space-2px);
   border-radius: var(--radius-pill);
   background: var(--surface-2);
   border: var(--border-subtle);
   font-size: var(--text-control);
-  line-height: var(--lh-control);
+  line-height: calc(var(--lh-control) - var(--space-2px));
   color: var(--text-primary);
   user-select: none;
   white-space: nowrap;
