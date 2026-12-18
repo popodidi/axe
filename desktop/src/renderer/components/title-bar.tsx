@@ -8,9 +8,26 @@
  */
 import styles from "./title-bar.module.css";
 
-export function TitleBar({ start, middle, end }: { start?: React.ReactNode; middle?: React.ReactNode; end?: React.ReactNode }) {
+export function TitleBar({
+  start,
+  middle,
+  end,
+  fullscreen = false,
+  trafficLightsInset = true,
+}: {
+  start?: React.ReactNode;
+  middle?: React.ReactNode;
+  end?: React.ReactNode;
+  fullscreen?: boolean;
+  trafficLightsInset?: boolean;
+}) {
   return (
-    <header className={styles.bar} data-testid="title-bar">
+    <header
+      className={styles.bar}
+      data-testid="title-bar"
+      data-fullscreen={fullscreen ? "true" : undefined}
+      data-traffic-lights-inset={trafficLightsInset ? "true" : "false"}
+    >
       <div className={styles.group}>{start}</div>
       <div className={styles.middle}>{middle}</div>
       <div className={styles.group}>{end}</div>

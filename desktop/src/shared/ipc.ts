@@ -48,9 +48,18 @@ export type ConnState = {
   detail?: string;
 };
 
+export type WindowState = {
+  /** Whether the native window is currently in OS fullscreen mode. */
+  fullscreen: boolean;
+  /** Whether the chrome strip must reserve leading space for macOS traffic lights. */
+  trafficLightsInset: boolean;
+};
+
 export type AxeApi = {
   getState(): Promise<ConnState>;
   onState(cb: (s: ConnState) => void): () => void;
+  getWindowState?(): Promise<WindowState>;
+  onWindowState?(cb: (s: WindowState) => void): () => void;
   onChatEvent(cb: (e: BridgeEvent) => void): () => void;
   // Main-hosted data hub (packages/data-hub): bounded per-view subscriptions.
   hubSubscribe(view: ViewSpec): Promise<Result<{ subId: string; rev: number; snapshot: ViewSnapshot }>>;
@@ -254,6 +263,8 @@ export type SinkChange = { sink: "desktop" | "telegram"; enabled?: boolean; conf
 export const CH = {
   getState: "axe:get-state",
   state: "axe:state",
+  getWindowState: "axe:get-window-state",
+  windowState: "axe:window-state",
   event: "axe:event",
   hubSubscribe: "axe:hub-subscribe",
   hubUnsubscribe: "axe:hub-unsubscribe",

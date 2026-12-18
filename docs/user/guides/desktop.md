@@ -194,7 +194,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 
 - **Chrome:** the strip across the top (it drags the window) owns all window
   and layout controls: the **Sidebar toggle** (in Full area mode) and **Search
-  (⌘K)** after the traffic lights; on the right, the profile menu,
+  (⌘K)** after the traffic lights (or aligned left with the normal small inset
+  while in native macOS fullscreen, where the traffic lights reveal from the
+  top edge); on the right, the profile menu,
   **Open Portal**, the **Theme** toggle (switches light/dark appearance
   directly), and the unified layout group (**Side chat / Full-area chat (⌘B)**,
   **Full-area chat / Side chat (⌘⇧F)**, and **Collapse to HUD pill (—)**).

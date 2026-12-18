@@ -26,7 +26,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { homedir, hostname } from "node:os";
-import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, net, powerMonitor, protocol, safeStorage, session, shell, systemPreferences } from "electron";
+import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
@@ -46,6 +46,7 @@ import { DraftStore } from "./drafts";
 import { WorkspaceStore } from "./workspace-store";
 import { BrowserViewManager } from "./browser-views";
 import { ComponentViewManager } from "./component-views";
+import { applyNativeTheme, attachWindowChrome, computeWindowState, windowChromeOptions, type WindowChromeHandle } from "./window-chrome";
 import { profilesState, registerIpc } from "./ipc";
 import { RcHost } from "./rc/rc-host";
 import { captureScopedScreenshot, type MeasuredScreenshotTarget } from "./rc/rc-screenshot";
@@ -117,6 +118,7 @@ let hub: AxeDataHub;
 let hubBridge: HubIpcBridge;
 let trayHubUnsub: (() => void) | null = null;
 let win: BrowserWindow | null = null;
+let windowChrome: WindowChromeHandle | null = null;
 let appMenu: AppMenu | null = null;
 let tray: AppTray | null = null;
 let localStt: LocalStt | undefined;
@@ -194,12 +196,15 @@ function createWindow() {
     minWidth: 560,
     minHeight: 480,
     show: false,
-    backgroundColor: "#181818",
     // Linux and Windows take the window's icon from here (taskbar, window
     // switcher); macOS from the bundle's icon.icns (scripts/make_icons.mjs).
     ...(process.platform === "darwin" ? {} : { icon: appIcon }),
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    ...windowChromeOptions(process.platform, nativeTheme.shouldUseDarkColors),
     webPreferences: { ...WEB_PREFERENCES, preload: join(import.meta.dirname, "../preload/index.cjs") },
+  });
+  windowChrome = attachWindowChrome(win, {
+    platform: process.platform,
+    onChange: (state) => send(CH.windowState, state),
   });
   const contents = win.webContents;
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -227,6 +232,7 @@ function createWindow() {
     browserViews?.destroyAll();
     componentViews?.attachWindow(null);
     componentViews?.destroyAll();
+    windowChrome = null;
     win = null;
   });
   // Back at the window: a chat socket that died meanwhile is found now.
@@ -256,6 +262,12 @@ app.whenReady().then(async () => {
     : new ProfileStore({ file: join(userData, "profiles.json"), root: join(userData, "profiles"), box: safeStorageBox(safeStorage) });
   if (env) store.setActive(store.create(env).id);
   const settings = new AppSettingsStore(env ? null : join(userData, "settings.json"), { legacy: () => store.legacyApp, env: process.env });
+  const syncNativeTheme = () => {
+    const dark = applyNativeTheme(nativeTheme, settings.app.theme);
+    windowChrome?.syncTheme(dark);
+  };
+  syncNativeTheme();
+  nativeTheme.on("updated", () => windowChrome?.syncTheme(nativeTheme.shouldUseDarkColors));
   // What the window shows (setViewing): banners stay quiet for it while focused.
   let viewing: number[] = [];
   const openChat = (t: ChatTarget) => {
@@ -548,6 +560,7 @@ app.whenReady().then(async () => {
       get: () => settings.app.theme,
       set: (theme) => {
         settings.set({ theme });
+        syncNativeTheme();
         notify();
       },
     },
@@ -648,6 +661,7 @@ app.whenReady().then(async () => {
   }
   registerIpc(ipcMain, {
     bridge,
+    windowState: () => windowChrome?.getState() ?? computeWindowState(process.platform, false),
     hub: hubBridge,
     browserViews,
     componentViews,
@@ -673,6 +687,7 @@ app.whenReady().then(async () => {
       activator,
       settings,
       settingsChanged: () => {
+        syncNativeTheme();
         updates.channelChanged();
         rcHost.onPolicyChanged();
         bridge.refreshRcHello();

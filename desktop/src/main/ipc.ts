@@ -6,7 +6,7 @@
  * across the boundary.
  */
 import { validateInstall } from "../shared/cli";
-import { CH, InvalidPayload, validate, type Result } from "../shared/ipc";
+import { CH, InvalidPayload, validate, type Result, type WindowState } from "../shared/ipc";
 import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
 import { parseRef, portalPath } from "../shared/refs";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
@@ -67,6 +67,8 @@ export type CliDeps = {
 
 export type IpcDeps = {
   bridge: ClientBridge;
+  /** Current native window chrome/fullscreen state; absent defaults to windowed without inset. */
+  windowState?: () => WindowState;
   /** Main-hosted data hub IPC bridge; absent: hub calls answer 404. */
   hub?: HubIpcBridge;
   drafts: DraftStore;
@@ -157,6 +159,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   const key = (chat: number) => draftKey(P.activator.state.activeId ?? "none", d.bridge.state.principal, chat);
   const b = d.bridge;
   handle(CH.getState, guard(() => b.state));
+  handle(CH.getWindowState, guard(() => d.windowState?.() ?? { fullscreen: false, trafficLightsInset: false }));
   handle(CH.retry, guard(async () => (await b.retry(), { ok: true, value: null })));
   const noHub = () => refused(404, "Data hub is not available in this build");
   handle(CH.hubSubscribe, async (e, view) => {

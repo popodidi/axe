@@ -1,6 +1,6 @@
 @value titleBarNarrow from "../styles/breakpoints.module.css";
 
-/* The chrome strip on macOS (titleBarStyle "hiddenInset"): the window's
+/* The chrome strip on macOS (titleBarStyle "hidden" + explicit trafficLightPosition): the window's
    top band, level with the traffic lights, that drags the window. It comes
    first in the document, so every control drawn over it later (its own
    buttons, the profile pill, menus, dialog panels, the First-Run and
@@ -35,6 +35,10 @@
 }
 .group:first-child {
   padding-left: calc(var(--chrome-lights) - var(--space-12px));
+  transition: padding-left var(--duration-fast) var(--ease-standard);
+}
+.bar[data-traffic-lights-inset="false"] .group:first-child {
+  padding-left: 0;
 }
 .group:last-child {
   justify-content: flex-end;
@@ -115,11 +119,20 @@
   .group:first-child {
     padding-left: calc(var(--chrome-lights) - var(--space-1));
   }
+  .bar[data-traffic-lights-inset="false"] .group:first-child {
+    padding-left: 0;
+  }
   .button {
     width: var(--chrome-button-compact);
     height: var(--chrome-button-compact);
   }
   .divider {
     margin: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group:first-child {
+    transition: none;
   }
 }

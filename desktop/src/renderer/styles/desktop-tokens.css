@@ -37,7 +37,7 @@
   --canvas-doc-toc-width: 204px;
   --canvas-doc-meta-width: 224px;
   --canvas-doc-body-max: 760px;
-  /* The traffic lights' room at the chrome strip's start (hiddenInset). */
+  /* The traffic lights' room at the chrome strip's start (macOS windowed). */
   --chrome-lights: 84px;
   --chrome-button: 28px;
   --chrome-button-compact: 24px;
@@ -127,7 +127,7 @@
   --hud-expanded-height: min(89vh, calc(100vh - var(--hud-top) - var(--hud-edge)));
   --hud-edge: 24px;
   --hud-top: 60px;
-  /* The macOS title bar strip: the traffic lights' band (hiddenInset). */
+  /* The macOS title bar strip: the traffic lights' band (titleBarStyle "hidden"). */
   --titlebar-height: 40px;
   --hud-header-height: 42px;
   --hud-reading-width: 680px;

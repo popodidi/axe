@@ -15,7 +15,7 @@ import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from ".
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
-import type { AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, Result, SettingsSection, SinkChange } from "../shared/ipc";
+import type { AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
@@ -139,6 +139,9 @@ export class MockApi implements AxeApi {
   private updateCbs = new Set<(s: UpdateState) => void>();
   private profileCbs = new Set<(s: ProfilesState) => void>();
   private stateCbs = new Set<(s: ConnState) => void>();
+  private windowStateCbs = new Set<(s: WindowState) => void>();
+  /** Native window chrome state (macOS windowed default: inset traffic lights). */
+  windowState: WindowState = { fullscreen: false, trafficLightsInset: true };
   private eventCbs = new Set<(e: BridgeEvent) => void>();
   private hubPatchCbs = new Set<(p: ViewPatch) => void>();
   private browserEventCbs = new Set<(e: BrowserEvent) => void>();
@@ -319,6 +322,13 @@ export class MockApi implements AxeApi {
     for (const cb of this.stateCbs) cb(this.state);
   }
 
+  setWindowState(patch: Partial<WindowState>) {
+    const fullscreen = patch.fullscreen ?? this.windowState.fullscreen;
+    const trafficLightsInset = patch.trafficLightsInset ?? !fullscreen;
+    this.windowState = { fullscreen, trafficLightsInset };
+    for (const cb of this.windowStateCbs) cb({ ...this.windowState });
+  }
+
   /** The chat socket is half-open: no event reaches the renderer. */
   deaf = false;
 
@@ -432,6 +442,13 @@ export class MockApi implements AxeApi {
   onState(cb: (s: ConnState) => void) {
     this.stateCbs.add(cb);
     return () => void this.stateCbs.delete(cb);
+  }
+  async getWindowState() {
+    return { ...this.windowState };
+  }
+  onWindowState(cb: (s: WindowState) => void) {
+    this.windowStateCbs.add(cb);
+    return () => void this.windowStateCbs.delete(cb);
   }
   onChatEvent(cb: (e: BridgeEvent) => void) {
     this.eventCbs.add(cb);

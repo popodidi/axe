@@ -383,4 +383,26 @@ describe("IPC boundary: profiles", () => {
     expect(s.profiles.map((p) => p.id)).toEqual([local.value.id]);
     expect(s.app.theme).toBe("light");
   });
+
+  it("returns window chrome state only to the app's renderer frame", async () => {
+    const handlers = new Map<string, (e: never, ...a: unknown[]) => unknown>();
+    let current = { fullscreen: false, trafficLightsInset: true };
+    const drafts = new DraftStore(join(mkdtempSync(join(tmpdir(), "axe-ipc-")), "drafts.json"));
+    registerIpc(
+      { handle: (c, fn) => void handlers.set(c, fn), on: () => {} },
+      {
+        bridge: { serverUrl: "http://127.0.0.1:8790", state: { principal: "owner", maxBlobBytes: 100 } } as unknown as ClientBridge,
+        windowState: () => current,
+        drafts,
+        profiles: { activator: { state: { activeId: "p1" } } } as unknown as ProfileDeps,
+        app: { rendererFile },
+        openExternal: async () => {},
+      },
+    );
+    const call = (frame: unknown) => handlers.get(CH.getWindowState)!({ senderFrame: frame } as never);
+    expect(await call(APP)).toEqual({ fullscreen: false, trafficLightsInset: true });
+    current = { fullscreen: true, trafficLightsInset: false };
+    expect(await call(APP)).toEqual({ fullscreen: true, trafficLightsInset: false });
+    expect(await call({ url: "https://evil.example/" })).toMatchObject({ ok: false, status: 403 });
+  });
 });

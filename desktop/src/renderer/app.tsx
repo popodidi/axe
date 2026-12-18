@@ -48,6 +48,7 @@ import { createDraftStore, DraftContext, ProfileIdContext, useDraftStore, type D
 import { useAxe } from "./api";
 import { RAIL_WIDTH, SIDE_WIDTH, type ProfileView } from "../shared/profiles";
 import { useProfiles, useTheme } from "./profiles";
+import { useWindowState } from "./window-state";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
 import { useRcUi } from "./rc-ui";
 import { RcAttributionBar, RcConsentDialog, RcDriveFrame, RcDrivePill, useRcDrive } from "./components/rc-drive";
@@ -114,11 +115,25 @@ function Frame({
   const side = useHud((s) => s.side);
   const width = useHud((s) => s.width);
   const resizing = useHud((s) => s.resizing);
+  const windowState = useWindowState();
   const i = workspaceInsets(form, side, width);
   const vars = { "--ws-left": `${i.left}px`, "--ws-right": `${i.right}px` } as React.CSSProperties;
   return (
-    <div className={shell.root} style={vars} data-form={form} data-side={side} data-resizing={resizing || undefined}>
-      <TitleBar start={start} middle={middle} end={end} />
+    <div
+      className={shell.root}
+      style={vars}
+      data-form={form}
+      data-side={side}
+      data-resizing={resizing || undefined}
+      data-fullscreen={windowState.fullscreen ? "true" : undefined}
+    >
+      <TitleBar
+        start={start}
+        middle={middle}
+        end={end}
+        fullscreen={windowState.fullscreen}
+        trafficLightsInset={windowState.trafficLightsInset}
+      />
       <main className={shell.workspace} data-testid="workspace" aria-label="Workspace">
         {showCanvas ? <CanvasWorkspace theme={theme} profileId={profileId} flashedPaneIds={flashedPaneIds} loading={canvasLoading} /> : <DotCanvas />}
       </main>
