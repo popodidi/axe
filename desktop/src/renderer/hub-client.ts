@@ -82,7 +82,7 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
         error: null,
       };
     case "search.resources":
-      return { kind: "search.resources", q: spec.q.trim(), status: "loading", items: [], facets: {}, nextCursor: null, unsupported: false, error: null };
+      return { kind: "search.resources", q: spec.q.trim(), status: "loading", items: [], facets: {}, nextCursor: null, loadingMore: false, unsupported: false, error: null };
     case "chat.messages":
       return { kind: "chat.messages", chatId: spec.chatId, status: "loading", messages: [], hasMore: true, loadingOlder: false, error: null };
     case "refs.batch":
@@ -585,10 +585,12 @@ export function useHubResourceSearch(opts: {
   scope?: string;
   limit?: number;
   debounceMs?: number;
+  allowEmpty?: boolean;
 }) {
-  const { enabled, q, kinds, scope, limit, debounceMs = 120 } = opts;
+  const api = useAxe();
+  const { enabled, q, kinds, scope, limit, debounceMs = 120, allowEmpty = true } = opts;
   const trimmed = q.trim();
-  const kindsKey = kinds && kinds.length > 0 ? [...new Set(kinds)].sort().join(",") : "";
+  const kindsKey = kinds && kinds.length > 0 ? [...new Set(kinds)].join(",") : "";
   const [debounced, setDebounced] = useState<{ q: string; kindsKey: string }>({ q: trimmed, kindsKey });
 
   useEffect(() => {
@@ -605,6 +607,7 @@ export function useHubResourceSearch(opts: {
 
   const spec = useMemo<ViewSpec | null>(() => {
     if (!enabled) return null;
+    if (!allowEmpty && activeQ === "") return null;
     return {
       kind: "search.resources",
       q: activeQ,
@@ -612,7 +615,7 @@ export function useHubResourceSearch(opts: {
       ...(scope ? { scope } : {}),
       ...(limit !== undefined ? { limit } : {}),
     };
-  }, [enabled, activeQ, activeKinds, scope, limit]);
+  }, [enabled, allowEmpty, activeQ, activeKinds, scope, limit]);
 
   const snap = useHubView(spec) as SearchResourcesSnapshot | null;
   const [settled, setSettled] = useState<SearchResourcesSnapshot | null>(null);
@@ -626,14 +629,37 @@ export function useHubResourceSearch(opts: {
   }
   const shown = enabled ? (currentReady ? snap : (settled ?? snap)) : null;
 
+  const hasMore = useMemo(() => {
+    if (!shown || shown.status !== "ready" || shown.unsupported) return false;
+    if (shown.nextCursor) return true;
+    return Object.values(shown.facets).some((f) => f.has_more && !!f.next_cursor);
+  }, [shown]);
+
+  const more = useCallback(() => {
+    if (!enabled || trimmed !== activeQ || kindsKey !== debounced.kindsKey) return;
+    if (!snap || snap.status !== "ready" || snap.unsupported || snap.loadingMore) return;
+    const canMore = !!snap.nextCursor || Object.values(snap.facets).some((f) => f.has_more && !!f.next_cursor);
+    if (!canMore) return;
+    void api.hubAction({
+      type: "loadMoreResources",
+      q: activeQ,
+      ...(activeKinds ? { kinds: activeKinds } : {}),
+      ...(scope ? { scope } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
+  }, [api, enabled, trimmed, activeQ, kindsKey, debounced.kindsKey, snap, activeKinds, scope, limit]);
+
   return {
     q: shown?.q ?? activeQ,
     items: (shown?.items ?? []) as SearchItem[],
     facets: (shown?.facets ?? {}) as Record<string, SearchFacet>,
+    hasMore,
+    loadingMore: shown?.loadingMore ?? false,
     unsupported: shown?.unsupported ?? false,
     loaded: shown ? shown.status === "ready" || shown.status === "error" : false,
     loading: enabled && (!currentReady || trimmed !== activeQ || kindsKey !== debounced.kindsKey),
     error: shown?.error ?? null,
+    more,
   };
 }
 

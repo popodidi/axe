@@ -196,6 +196,13 @@
   background: transparent;
   color: var(--text-tertiary);
 }
+.icon[data-kind="task"],
+.icon[data-kind="doc"],
+.icon[data-kind="blob"] {
+  border: var(--border-subtle);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
 .icon[data-kind="action"] {
   border: var(--drive-pill-border);
   background: var(--drive-pill-bg);
@@ -204,8 +211,11 @@
 .item[aria-selected="true"] .icon[data-kind="bot"] {
   background: var(--surface-3);
 }
-.item[aria-selected="true"] .icon[data-kind="thread"] {
-  background: var(--surface-2);
+.item[aria-selected="true"] .icon[data-kind="thread"],
+.item[aria-selected="true"] .icon[data-kind="task"],
+.item[aria-selected="true"] .icon[data-kind="doc"],
+.item[aria-selected="true"] .icon[data-kind="blob"] {
+  background: var(--surface-3);
   color: var(--text-primary);
 }
 .glyph {

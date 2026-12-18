@@ -309,8 +309,13 @@ test("single-boundary split/close motion preserves pane identity, keeps unrelate
     return p;
   };
 
-  // 1. Manual split right: assert intermediate & final bounds + exact 7px shared gutter.
-  const rightFrames = await sampleMotion(() => page.getByRole("button", { name: /Split .* right/i }).first().click());
+  // 1. Manual split right via header button -> ⌘K pick: assert intermediate & final bounds + exact 7px shared gutter.
+  await page.getByRole("button", { name: /Split .* right/i }).first().click();
+  await expect(page.getByTestId("cmdk")).toBeVisible();
+  const firstOpt = page.getByRole("option").first();
+  await expect(firstOpt).toBeVisible();
+  await page.getByTestId("cmdk").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  const rightFrames = await sampleMotion(() => firstOpt.click());
   const secondId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
   const fullW = rightFrames[0]!.panes[firstId]!.w;
   const finalRight = rightFrames[rightFrames.length - 1]!;
@@ -330,7 +335,12 @@ test("single-boundary split/close motion preserves pane identity, keeps unrelate
   });
   await page.waitForTimeout(350);
 
-  const downFrames = await sampleMotion(() => page.getByRole("button", { name: /Split .* down/i }).last().click());
+  await page.getByRole("button", { name: /Split .* down/i }).last().click();
+  await expect(page.getByTestId("cmdk")).toBeVisible();
+  const downOpt = page.getByRole("option").first();
+  await expect(downOpt).toBeVisible();
+  await page.getByTestId("cmdk").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  const downFrames = await sampleMotion(() => downOpt.click());
   const thirdId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
   const finalDown = downFrames[downFrames.length - 1]!;
   // Unrelated left branch (firstId) must stay completely still across every frame.
@@ -388,11 +398,13 @@ test("rapid reversal retargets from current presentation, reduced motion snaps a
   const fullBox = await page.getByTestId(`canvas-pane-${firstId}`).boundingBox();
   expect(fullBox).toBeTruthy();
 
-  // Rapid reversal: split right, then reverse (close new pane) after ~50ms mid-flight.
+  // Rapid reversal: split right via ⌘K pick, then reverse (close new pane) after ~70ms mid-flight.
   await page.evaluate(() => {
     document.documentElement.style.setProperty("--canvas-motion-duration", "450ms");
   });
   await page.getByRole("button", { name: /Split .* right/i }).first().click();
+  await expect(page.getByTestId("cmdk")).toBeVisible();
+  await page.getByRole("option").first().click();
   await page.waitForTimeout(70);
   const midWidthBeforeReverse = (await page.getByTestId(`canvas-pane-${firstId}`).boundingBox())!.width;
   expect(midWidthBeforeReverse).toBeLessThan(fullBox!.width - 10);
@@ -421,6 +433,8 @@ test("rapid reversal retargets from current presentation, reduced motion snaps a
     document.documentElement.style.removeProperty("--canvas-motion-duration");
   });
   await page.getByRole("button", { name: /Split .* right/i }).first().click();
+  await expect(page.getByTestId("cmdk")).toBeVisible();
+  await page.getByRole("option").first().click();
   await page.waitForTimeout(350);
 
   const gutter = page.locator('[role="separator"][aria-label="Resize split"]').first();
@@ -438,6 +452,8 @@ test("rapid reversal retargets from current presentation, reduced motion snaps a
   await page.emulateMedia({ reducedMotion: "reduce" });
   const beforeCount = await page.locator('[data-testid^="canvas-pane-"]').count();
   await page.getByRole("button", { name: /Split .* down/i }).last().click();
+  await expect(page.getByTestId("cmdk")).toBeVisible();
+  await page.getByRole("option").first().click();
   await expect(page.locator('[data-testid^="canvas-pane-"]')).toHaveCount(beforeCount + 1);
   await expect(page.locator("[data-animating]")).toHaveCount(0);
   const newestId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);

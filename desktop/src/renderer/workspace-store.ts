@@ -91,6 +91,8 @@ export type WorkspaceState = {
     ratio?: number;
     focus?: boolean;
     manifestRef?: string;
+    /** When true, fails honestly if `targetPaneId` is no longer present in `root` instead of falling back. */
+    requireAnchor?: boolean;
   }): ContractResult<{ pane: PaneInstance }>;
 
   /** Validates and applies `replace` or `patch` config/bindings with optimistic concurrency & rollback. */
@@ -202,8 +204,18 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
       return { ok: true, value: { pane, position, anchorPaneId: anchor } };
     },
 
-    splitPaneManual({ targetPaneId, position, componentId, bindings, config = {}, ratio = DEFAULT_SPLIT_RATIO, focus = true, manifestRef }) {
+    splitPaneManual({ targetPaneId, position, componentId, bindings, config = {}, ratio = DEFAULT_SPLIT_RATIO, focus = true, manifestRef, requireAnchor = false }) {
       const s = get();
+      if (requireAnchor && (!s.root || !targetPaneId || !hasPane(s.root, targetPaneId))) {
+        return {
+          ok: false,
+          error: {
+            status: 404,
+            code: "rc_not_found",
+            message: "Target split pane is no longer available",
+          },
+        };
+      }
       if (position === "replace" && targetPaneId && s.root && hasPane(s.root, targetPaneId)) {
         const created = s.registry.createInstance(targetPaneId, componentId, bindings, config, manifestRef);
         if (!created.ok) return created;
@@ -214,7 +226,6 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         });
         return { ok: true, value: { pane } };
       }
-
       const paneId = nextId("pane", s.panes);
       const created = s.registry.createInstance(paneId, componentId, bindings, config, manifestRef);
       if (!created.ok) return created;

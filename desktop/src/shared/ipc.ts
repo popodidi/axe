@@ -1052,6 +1052,31 @@ export const validate = {
           },
         ] as const;
       }
+      case "loadMoreResources": {
+        const q = text(r.q, "q", 200);
+        let kinds: ("bot" | "task" | "doc" | "blob")[] | undefined;
+        if (r.kinds !== undefined) {
+          if (!Array.isArray(r.kinds) || r.kinds.length > 4) throw new InvalidPayload("kinds: array of up to 4 kinds");
+          kinds = r.kinds.map((k) => {
+            if (k !== "bot" && k !== "task" && k !== "doc" && k !== "blob") {
+              throw new InvalidPayload("kinds: expected bot, task, doc, or blob");
+            }
+            return k;
+          });
+        }
+        const scope = r.scope === undefined ? undefined : text(r.scope, "scope", 64);
+        const limit = optId(r.limit, "limit");
+        if (limit !== undefined && limit > 25) throw new InvalidPayload("limit: at most 25");
+        return [
+          {
+            type: "loadMoreResources",
+            q,
+            ...(kinds ? { kinds } : {}),
+            ...(scope ? { scope } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+          },
+        ] as const;
+      }
       case "createBot": {
         const [bot] = validate.createBot(r.bot);
         return [{ type: "createBot", bot }] as const;

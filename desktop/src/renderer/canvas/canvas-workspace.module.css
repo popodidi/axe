@@ -353,6 +353,70 @@
   font-weight: var(--weight-medium);
 }
 
+.emptyCanvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.emptyHintLayer {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.emptyHint {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--canvas-empty-hint-min-width);
+  height: var(--canvas-empty-hint-height);
+  padding: 0 var(--space-10px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  opacity: 0.72;
+  transition:
+    opacity var(--transition-hover),
+    background-color var(--transition-hover),
+    border-color var(--transition-hover),
+    color var(--transition-hover),
+    transform var(--transition-hover);
+}
+
+.emptyHint:hover {
+  opacity: 1;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.emptyHint:active {
+  opacity: 1;
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  transform: scale(var(--press-scale));
+}
+
+.emptyHint:focus-visible {
+  opacity: 1;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  box-shadow: var(--canvas-action-focus-edge);
+}
+
+.emptyHintKey {
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-label);
+}
+
 .unsupported {
   padding: var(--space-3);
   color: var(--text-secondary);

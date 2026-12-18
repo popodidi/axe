@@ -11,11 +11,13 @@
  */
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type DragEvent,
   type PointerEvent,
 } from "react";
@@ -28,6 +30,7 @@ import {
 } from "../../shared/canvas/split-tree";
 import { useAxe } from "../api";
 import { DotCanvas, reducedMotion as systemReducedMotion } from "../components/dot-canvas";
+import { HudContext, type Form, type HudStore } from "../hud-store";
 import { useWorkspace, useWorkspaceStore } from "../workspace-store";
 import { useCanvasBoxHost } from "./box-host";
 import {
@@ -149,6 +152,14 @@ function notifyCanvasBounds() {
   }
 }
 
+function useOptionalHudForm(hudStore: HudStore | null): Form | null {
+  return useSyncExternalStore(
+    (onStoreChange) => (hudStore ? hudStore.subscribe(onStoreChange) : () => {}),
+    () => (hudStore ? hudStore.getState().form : null),
+    () => (hudStore ? hudStore.getState().form : null),
+  );
+}
+
 function PaneBox({
   pane,
   theme,
@@ -173,6 +184,7 @@ function PaneBox({
   draggedPaneId: string | null;
 }) {
   const store = useWorkspaceStore();
+  const hudStore = useContext(HudContext);
   const titleInfo = useWorkspace((s) => s.titles[pane.paneId]);
   const readiness = useWorkspace((s) => s.readiness[pane.paneId]);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -220,7 +232,10 @@ function PaneBox({
         data-drop-target={dropOver ? "" : undefined}
         aria-label={`${kindText}: ${label}`}
         onPointerDown={() => store.getState().focusPane(pane.paneId)}
-        onFocusCapture={() => store.getState().focusPane(pane.paneId)}
+        onFocusCapture={(e) => {
+          if ((e.target as HTMLElement | null)?.closest?.("[data-split-trigger]")) return;
+          store.getState().focusPane(pane.paneId);
+        }}
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
         onDrop={onDrop}
@@ -244,34 +259,30 @@ function PaneBox({
             <button
               type="button"
               className={styles.actionBtn}
+              data-split-trigger=""
               aria-label={`Split ${label} right`}
               title="Split right (⌘D)"
-              onClick={() =>
-                store.getState().splitPaneManual({
-                  targetPaneId: pane.paneId,
-                  position: "right",
-                  componentId: pane.componentId,
-                  bindings: pane.bindings,
-                  config: pane.config,
-                })
-              }
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                if (hudStore) {
+                  hudStore.getState().openCmdkForSplit(pane.paneId, "right");
+                }
+              }}
             >
               <SplitRightIcon className={styles.actionIcon} />
             </button>
             <button
               type="button"
               className={styles.actionBtn}
+              data-split-trigger=""
               aria-label={`Split ${label} down`}
               title="Split down (⌘⇧D)"
-              onClick={() =>
-                store.getState().splitPaneManual({
-                  targetPaneId: pane.paneId,
-                  position: "bottom",
-                  componentId: pane.componentId,
-                  bindings: pane.bindings,
-                  config: pane.config,
-                })
-              }
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                if (hudStore) {
+                  hudStore.getState().openCmdkForSplit(pane.paneId, "bottom");
+                }
+              }}
             >
               <SplitDownIcon className={styles.actionIcon} />
             </button>
@@ -314,14 +325,18 @@ export function CanvasWorkspace({
   theme = "dark",
   reducedMotion = false,
   flashedPaneIds,
+  loading = false,
 }: {
   theme?: "dark" | "light";
   reducedMotion?: boolean;
   flashedPaneIds?: ReadonlySet<string>;
+  loading?: boolean;
 }) {
   const api = useAxe();
   const links = useLinkDispatch();
   const store = useWorkspaceStore();
+  const hudStore = useContext(HudContext);
+  const hudForm = useOptionalHudForm(hudStore);
   const root = useWorkspace((s) => s.root);
   const panes = useWorkspace((s) => s.panes);
   const focusedPaneId = useWorkspace((s) => s.focusedPaneId);
@@ -457,14 +472,16 @@ export function CanvasWorkspace({
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
+      if (document.querySelector("[data-axe-layer]")) return;
       const s = store.getState();
       if (!s.root) return;
 
       // Avoid hijacking text inputs unless it's a canvas-specific chord with Alt/Shift.
       const target = e.target as HTMLElement | null;
       const inEditable =
-        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
-      const inWorkspace = target && canvasRef.current?.contains(target);
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+      const inWorkspace = target instanceof Node && !!canvasRef.current?.contains(target);
 
       const key = e.key.toLowerCase();
 
@@ -475,18 +492,14 @@ export function CanvasWorkspace({
         return;
       }
 
-      // ⌘D / ⌘⇧D: manual split right / down (does not advance autoSplitCount)
+      // ⌘D / ⌘⇧D: open global ⌘K search anchored to the focused pane (does not advance autoSplitCount)
       if (!e.altKey && key === "d" && !inEditable) {
-        const cur = s.focusedPaneId ? s.panes[s.focusedPaneId] : undefined;
-        if (cur) {
+        const anchorId =
+          (s.focusedPaneId && s.panes[s.focusedPaneId] ? s.focusedPaneId : null) ??
+          (s.lastActivePaneId && s.panes[s.lastActivePaneId] ? s.lastActivePaneId : null);
+        if (anchorId && hudStore) {
           e.preventDefault();
-          s.splitPaneManual({
-            targetPaneId: cur.paneId,
-            position: e.shiftKey ? "bottom" : "right",
-            componentId: cur.componentId,
-            bindings: cur.bindings,
-            config: cur.config,
-          });
+          hudStore.getState().openCmdkForSplit(anchorId, e.shiftKey ? "bottom" : "right");
         }
         return;
       }
@@ -532,7 +545,7 @@ export function CanvasWorkspace({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [store]);
+  }, [store, hudStore]);
 
   const startResize = useCallback(
     (gutter: GutterLayout, e: PointerEvent<HTMLDivElement>) => {
@@ -722,7 +735,27 @@ export function CanvasWorkspace({
   );
 
   if (!root || paneIds.length === 0) {
-    return <DotCanvas />;
+    const showEmptyHint = !loading && hudForm !== "full" && hudStore !== null;
+    return (
+      <div className={styles.emptyCanvas} data-testid="canvas-empty">
+        <DotCanvas />
+        {showEmptyHint && (
+          <div className={styles.emptyHintLayer}>
+            <button
+              type="button"
+              className={styles.emptyHint}
+              aria-label="Open global search"
+              data-testid="canvas-empty-hint"
+              onClick={() => hudStore.getState().setCmdk(true)}
+            >
+              <kbd className={styles.emptyHintKey} aria-hidden="true">
+                ⌘K
+              </kbd>
+            </button>
+          </div>
+        )}
+      </div>
+    );
   }
 
   return (

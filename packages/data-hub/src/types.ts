@@ -221,6 +221,7 @@ export type SearchResourcesSnapshot = {
   items: SearchItem[];
   facets: Record<string, SearchFacet>;
   nextCursor: string | null;
+  loadingMore: boolean;
   unsupported: boolean;
   error: string | null;
 };
@@ -539,6 +540,7 @@ export type HubAction =
   | { type: "loadMessagesUntil"; chatId: number; targetId: number; limit?: number }
   | { type: "loadMoreChats"; q: string; chatKind?: ChatSearchKind; limit?: number }
   | { type: "loadMoreThreads"; parentChatId: number; q?: string; archived?: boolean; limit?: number }
+  | { type: "loadMoreResources"; q: string; kinds?: SearchKind[]; scope?: string; limit?: number }
   | { type: "createBot"; bot: NewBot }
   | { type: "addRuntime"; harness: string }
   | { type: "installRuntime"; harness: string }
@@ -570,6 +572,8 @@ export type HubActionResult<A extends HubAction = HubAction> =
                   ? Result<{ found: boolean }>
                   : A extends { type: "loadMoreChats" | "loadMoreThreads" }
                     ? Result<{ loaded: number; next: string | null }>
+                    : A extends { type: "loadMoreResources" }
+                      ? Result<{ loaded: number; hasMore: boolean }>
                     : A extends { type: "createBot" }
                       ? Result<BotSummary>
                       : A extends { type: "addRuntime" }

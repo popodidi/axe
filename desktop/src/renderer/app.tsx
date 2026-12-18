@@ -98,6 +98,7 @@ function Frame({
   theme = "dark",
   showCanvas = false,
   flashedPaneIds,
+  canvasLoading = false,
   children,
 }: {
   start?: React.ReactNode;
@@ -106,6 +107,7 @@ function Frame({
   theme?: "dark" | "light";
   showCanvas?: boolean;
   flashedPaneIds?: ReadonlySet<string>;
+  canvasLoading?: boolean;
   children: React.ReactNode;
 }) {
   const form = useHud((s) => s.form);
@@ -118,7 +120,7 @@ function Frame({
     <div className={shell.root} style={vars} data-form={form} data-side={side} data-resizing={resizing || undefined}>
       <TitleBar start={start} middle={middle} end={end} />
       <main className={shell.workspace} data-testid="workspace" aria-label="Workspace">
-        {showCanvas ? <CanvasWorkspace theme={theme} flashedPaneIds={flashedPaneIds} /> : <DotCanvas />}
+        {showCanvas ? <CanvasWorkspace theme={theme} flashedPaneIds={flashedPaneIds} loading={canvasLoading} /> : <DotCanvas />}
       </main>
       {children}
     </div>
@@ -183,13 +185,15 @@ function Shell() {
   useEffect(() => {
     if (lastActive.current === activeId) return;
     lastActive.current = activeId;
-    store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, lightbox: null });
+    store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, cmdkIntent: null, lightbox: null });
   }, [activeId, store]);
 
   // Hydrate and persist per-profile canvas layout/config/UI state via Main.
+  const [hydratedProfileId, setHydratedProfileId] = useState<string | null>(null);
   useEffect(() => {
     if (!activeId) {
       workspace.getState().reset();
+      store.getState().clearCmdkIntent();
       return;
     }
     let live = true;
@@ -197,7 +201,9 @@ function Shell() {
     void Promise.resolve(api.getWorkspace?.()).then((saved) => {
       if (!live) return;
       workspace.getState().hydrate(saved ?? null);
+      store.getState().clearCmdkIntent();
       hydrated = true;
+      setHydratedProfileId(activeId);
     });
     const unsub = workspace.subscribe((cur, prev) => {
       if (!hydrated) return;
@@ -216,7 +222,8 @@ function Shell() {
       live = false;
       unsub();
     };
-  }, [activeId, api, workspace]);
+  }, [activeId, api, workspace, store]);
+  const workspaceLoading = !!activeId && hydratedProfileId !== activeId;
   const resolvedTheme = useTheme(state?.app.theme);
   useClientSettings(active);
   useRcUi(api, store, activeId ?? undefined, workspace);
@@ -290,6 +297,7 @@ function Shell() {
       theme={resolvedTheme}
       showCanvas={!!activeId}
       flashedPaneIds={flashedPaneIds}
+      canvasLoading={workspaceLoading}
       middle={
         <div className={banners.pills}>
           <RcDrivePill drive={drive} />

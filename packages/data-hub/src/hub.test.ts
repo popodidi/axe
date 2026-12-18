@@ -885,6 +885,78 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("search.resources paginates via loadMoreResources and deduplicates items across pages", async () => {
+    const clock = new FakeClock();
+    const searchResources = vi.fn(async (q: { q?: string; kinds?: string[]; cursor?: string }): Promise<Result<import("@axe-os/api-types").SearchResponse>> => {
+      if (!q.cursor) {
+        return {
+          ok: true as const,
+          value: {
+            q: q.q ?? "",
+            items: [
+              { ref: "task:1", kind: "task" as const, id: "1", title: "Canary alpha", subtitle: "#1 · pending", path_or_id: "1", owner: "bot:cos", archived: false, updated_at: "2026-12-18T00:00:00Z" },
+              { ref: "doc:a.md", kind: "doc" as const, id: "a.md", title: "Canary doc", subtitle: "", path_or_id: "a.md", owner: "", archived: false, updated_at: "2026-12-18T00:00:00Z" },
+            ],
+            next_cursor: null,
+            facets: {
+              task: { status: "ok" as const, has_more: true, next_cursor: "t-cur-1", hint: null },
+              doc: { status: "ok" as const, has_more: false, next_cursor: null, hint: null },
+              blob: { status: "ok" as const, has_more: false, next_cursor: null, hint: null },
+            },
+          },
+        };
+      }
+      return {
+        ok: true as const,
+        value: {
+          q: q.q ?? "",
+          items: [
+            // Duplicate of task:1 should be deduplicated; task:2 should be appended.
+            { ref: "task:1", kind: "task" as const, id: "1", title: "Canary alpha", subtitle: "#1 · pending", path_or_id: "1", owner: "bot:cos", archived: false, updated_at: "2026-12-18T00:00:00Z" },
+            { ref: "task:2", kind: "task" as const, id: "2", title: "Canary beta", subtitle: "#2 · done", path_or_id: "2", owner: "bot:cos", archived: false, updated_at: "2026-12-18T00:01:00Z" },
+          ],
+          next_cursor: null,
+          facets: {
+            task: { status: "ok" as const, has_more: false, next_cursor: null, hint: null },
+          },
+        },
+      };
+    });
+    const transport: AxeTransport = {
+      listChats: async () => ({ ok: true, value: [] }),
+      pageChats: async () => ({ ok: true, value: { chats: [], next: null } }),
+      listMessages: async () => ({ ok: true, value: [] }),
+      resolveRefs: async () => ({ ok: true, value: [] }),
+      listBots: async () => ({ ok: true, value: [] }),
+      sendMessage: async () => ({ ok: false, status: 500, error: "unused" }),
+      editMessage: async () => ({ ok: false, status: 500, error: "unused" }),
+      pressButton: async () => ({ ok: false, status: 500, error: "unused" }),
+      openThread: async () => ({ ok: false, status: 500, error: "unused" }),
+      pairChat: async () => ({ ok: false, status: 500, error: "unused" }),
+      markRead: async () => ({ ok: true, value: null }),
+      searchResources,
+    };
+    const hub = new AxeDataHub({ transport, clock });
+    hub.setConnected(true);
+    const seen: ViewSnapshot[] = [];
+    const sub = hub.subscribe({ kind: "search.resources", q: "canary", kinds: ["task", "doc", "blob"] }, (s) => seen.push(s));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const moreRes = await hub.action({ type: "loadMoreResources", q: "canary", kinds: ["task", "doc", "blob"] });
+    expect(moreRes).toEqual({ ok: true, value: { loaded: 1, hasMore: false } });
+    const last = seen[seen.length - 1];
+    expect(last?.kind).toBe("search.resources");
+    if (last?.kind === "search.resources") {
+      expect(last.items.map((i) => i.ref)).toEqual(["task:1", "doc:a.md", "task:2"]);
+      expect(last.loadingMore).toBe(false);
+      expect(last.facets.task?.has_more).toBe(false);
+    }
+
+    sub.unsubscribe();
+    hub.dispose();
+  });
+
   it("scopes chat.threads by parent_chat_id, paginates, handles archived toggle, and updates unread rollups live", async () => {
     const parent = makeChat(3, {
       title: "ops-bot",

@@ -124,6 +124,7 @@ type ResourceSearchSlice = {
   items: SearchItem[];
   facets: Record<string, SearchFacet>;
   nextCursor: string | null;
+  loadingMore: boolean;
   unsupported: boolean;
   status: ViewStatus;
   error: string | null;
@@ -730,6 +731,7 @@ export class AxeDataHub {
           items: [],
           facets: {},
           nextCursor: null,
+          loadingMore: false,
           unsupported: false,
           status: "idle",
           error: null,
@@ -1392,6 +1394,14 @@ export class AxeDataHub {
           a.archived ?? false,
           a.limit ?? DEFAULT_SEARCH_LIMIT,
         )) as HubActionResult<A>;
+      }
+      case "loadMoreResources": {
+        return (await this.loadMoreResources({
+          q: a.q,
+          ...(a.kinds ? { kinds: a.kinds } : {}),
+          ...(a.scope ? { scope: a.scope } : {}),
+          ...(a.limit !== undefined ? { limit: a.limit } : {}),
+        })) as HubActionResult<A>;
       }
       case "createBot": {
         if (!this.transport.createBot) {
@@ -3155,6 +3165,7 @@ export class AxeDataHub {
           items: slice?.items ?? [],
           facets: slice?.facets ?? {},
           nextCursor: slice?.nextCursor ?? null,
+          loadingMore: slice?.loadingMore ?? false,
           unsupported: slice?.unsupported ?? false,
           error: slice?.error ?? null,
         };
@@ -3475,6 +3486,7 @@ export class AxeDataHub {
         items: [],
         facets: {},
         nextCursor: null,
+        loadingMore: false,
         unsupported: false,
         status: "idle",
         error: null,
@@ -3552,6 +3564,7 @@ export class AxeDataHub {
         slice.items = res.value.items ?? [];
         slice.facets = (res.value.facets as Record<string, SearchFacet>) ?? {};
         slice.nextCursor = res.value.next_cursor ?? null;
+        slice.loadingMore = false;
         slice.unsupported = false;
         slice.status = "ready";
         slice.error = null;
@@ -3562,12 +3575,14 @@ export class AxeDataHub {
         slice.items = [];
         slice.facets = {};
         slice.nextCursor = null;
+        slice.loadingMore = false;
         slice.unsupported = true;
         slice.status = "ready";
         slice.error = null;
         slice.updatedAt = this.clock.now();
         slice.rev++;
       } else {
+        slice.loadingMore = false;
         slice.status = "error";
         slice.error = res.error;
         slice.rev++;
@@ -3580,6 +3595,103 @@ export class AxeDataHub {
       this.notifyResourceSearch(slice.key);
     }
     await promise;
+  }
+
+  private async loadMoreResources(
+    spec: { q: string; kinds?: SearchKind[]; scope?: string; limit?: number },
+  ): Promise<Result<{ loaded: number; hasMore: boolean }>> {
+    if (!this.connected || this.disposed) return { ok: false, status: 503, error: "not connected" };
+    if (!this.transport.searchResources) return { ok: true, value: { loaded: 0, hasMore: false } };
+    const key = resourceSearchKey(spec);
+    const slice = this.resourceSearches.get(key);
+    if (!slice || slice.status !== "ready" || slice.unsupported || slice.loadingMore || slice.inFlight) {
+      const hasMore = slice ? Object.values(slice.facets).some((f) => f.has_more && !!f.next_cursor) || !!slice.nextCursor : false;
+      return { ok: true, value: { loaded: 0, hasMore } };
+    }
+
+    // Collect paginated requests: single-kind uses top-level nextCursor; multi-kind uses each kind's facet next_cursor.
+    const requests: Array<{ kind?: SearchKind; cursor: string; kinds?: SearchKind[]; limit?: number }> = [];
+    if (slice.kinds?.length === 1 && slice.nextCursor) {
+      requests.push({ kind: slice.kinds[0], kinds: slice.kinds, cursor: slice.nextCursor, limit: slice.limit });
+    } else {
+      const order: SearchKind[] = slice.kinds && slice.kinds.length > 0 ? slice.kinds : ["bot", "task", "doc", "blob"];
+      for (const k of order) {
+        const facet = slice.facets[k];
+        if (facet?.has_more && facet.next_cursor) {
+          requests.push({ kind: k, kinds: [k], cursor: facet.next_cursor, limit: 15 });
+        }
+      }
+    }
+
+    if (requests.length === 0) {
+      return { ok: true, value: { loaded: 0, hasMore: false } };
+    }
+
+    const epoch = this.epoch;
+    slice.loadingMore = true;
+    slice.rev++;
+    this.notifyResourceSearch(slice.key);
+
+    const results = await Promise.all(
+      requests.map(async (req) => ({
+        req,
+        res: await this.transport.searchResources!({
+          q: slice.q,
+          ...(req.kinds ? { kinds: req.kinds } : {}),
+          ...(slice.scope ? { scope: slice.scope } : {}),
+          ...(req.limit !== undefined ? { limit: req.limit } : {}),
+          cursor: req.cursor,
+        }),
+      })),
+    );
+
+    if (this.disposed || epoch !== this.epoch || this.resourceSearches.get(key) !== slice) {
+      return { ok: false, status: 499, error: "superseded" };
+    }
+
+    slice.loadingMore = false;
+    const seen = new Set(slice.items.map((it) => it.ref));
+    let loaded = 0;
+    let firstError: { status: number; error: string } | null = null;
+    const nextFacets: Record<string, SearchFacet> = { ...slice.facets };
+
+    for (const { req, res } of results) {
+      if (!res.ok) {
+        if (!firstError) firstError = { status: res.status, error: res.error };
+        continue;
+      }
+      for (const it of res.value.items ?? []) {
+        if (!seen.has(it.ref)) {
+          seen.add(it.ref);
+          slice.items = [...slice.items, it];
+          loaded++;
+        }
+      }
+      if (req.kind && res.value.facets?.[req.kind]) {
+        nextFacets[req.kind] = res.value.facets[req.kind];
+      } else if (res.value.facets) {
+        Object.assign(nextFacets, res.value.facets);
+      }
+      if (slice.kinds?.length === 1) {
+        slice.nextCursor = res.value.next_cursor ?? null;
+      }
+    }
+
+    slice.facets = nextFacets;
+    if (firstError && loaded === 0) {
+      slice.error = firstError.error;
+      slice.rev++;
+      this.notifyResourceSearch(slice.key);
+      return { ok: false, status: firstError.status, error: firstError.error };
+    }
+    slice.error = null;
+    slice.updatedAt = this.clock.now();
+    slice.rev++;
+    this.notifyResourceSearch(slice.key);
+    const hasMore =
+      (slice.kinds?.length === 1 && !!slice.nextCursor) ||
+      Object.values(slice.facets).some((f) => f.has_more && !!f.next_cursor);
+    return { ok: true, value: { loaded, hasMore } };
   }
 
   private notifyResourceSearch(key: string): void {

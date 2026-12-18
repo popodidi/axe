@@ -29,11 +29,13 @@
  * above the chat, with "Connect runtime ↗" to the Portal's Runtimes.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useToast } from "@axe-os/ui";
 import { useCompanionLayout, useWindowSize } from "../companion-motion";
 import { clampRailWidth, clampWidth } from "../hud-store";
 import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
+import type { AppLinkOptions } from "../link-router";
 import { useHubBots, useHubChats, useHubRuntimes, useHubTouch } from "../hub-client";
 import { runtimeReady } from "../../shared/api-types";
 import { RAIL_WIDTH, SIDE_WIDTH } from "../../shared/profiles";
@@ -109,6 +111,7 @@ export function Hud({
 } = {}) {
   const api = useAxe();
   const links = useLinkDispatch();
+  const toast = useToast();
   const touch = useHubTouch();
   const conn = useConnection();
   const me = conn.principal;
@@ -126,6 +129,7 @@ export function Hud({
   const narrowRailOpen = useHud((s) => s.narrowRailOpen);
   const titlePopoverOpen = useHud((s) => s.titlePopoverOpen);
   const cmdk = useHud((s) => s.cmdk);
+  const cmdkIntent = useHud((s) => s.cmdkIntent);
   const lightbox = useHud((s) => s.lightbox);
   const connected = conn.status === "connected" || conn.status === "reconnecting";
   const chats = useHubChats();
@@ -710,17 +714,42 @@ export function Hud({
           me={me}
           fresh={fresh}
           activeDriver={drive?.driver ?? drive?.watcher ?? null}
+          splitIntent={cmdkIntent ? { position: cmdkIntent.position } : null}
           onTakeOver={() => void api.rcTakeOver()}
           onClose={() => store.getState().setCmdk(false)}
           onPick={(i) => {
             const s = store.getState();
+            const intent = s.cmdkIntent;
             s.setCmdk(false);
             if (links) {
-              if (i.bot !== null) {
-                void links.openLink(`bot:${i.bot}`);
-              } else {
-                void links.openLink(`chat:${i.chat}`, i.thread !== null ? { threadId: i.thread } : undefined);
+              const opts: AppLinkOptions = {};
+              if (intent) {
+                opts.splitPlacement = {
+                  anchorPaneId: intent.anchorPaneId,
+                  position: intent.position,
+                };
               }
+              let target: string;
+              if (i.resource) {
+                target = i.resource.ref;
+                if (i.resource.kind === "blob" && i.resource.name) {
+                  opts.name = i.resource.name;
+                }
+              } else if (i.bot !== null) {
+                target = `bot:${i.bot}`;
+              } else {
+                target = `chat:${i.chat}`;
+                if (i.thread !== null) opts.threadId = i.thread;
+              }
+              void links.openLink(target, opts).then((res) => {
+                if (!res.ok && res.message) {
+                  toast.error("Could not open item", res.message);
+                }
+              });
+              return;
+            }
+            if (i.resource) {
+              void api.openPortal(i.resource.ref);
               return;
             }
             s.open();
@@ -728,7 +757,7 @@ export function Hud({
             s.setChat(i.chat);
             if (i.thread !== null) s.openThread(i.thread);
             // Read-only items have no composer: focus goes back where it was.
-            if (i.rank === 0) s.focusComposer(i.thread ?? i.chat);
+            if (!i.readonly) s.focusComposer(i.thread ?? i.chat);
           }}
         />
       )}

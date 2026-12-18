@@ -42,6 +42,12 @@ export type FloatForm = "focus" | "full";
 export type LegacyForm = Form | "card";
 export type Layer = "lightbox" | "cmdk" | "recording" | "title_popover" | "reply" | "thread" | "full" | "focus";
 export type LightboxItem = { src: string; name: string; download?: boolean };
+/** One-shot placement intent when ⌘K is opened from a canvas split trigger (`⌘D` / `⌘⇧D` / pane header). */
+export type CmdkPlacementIntent = {
+  anchorPaneId: string;
+  position: "right" | "bottom";
+  token: number;
+};
 
 /** Maps any form (including legacy small-modal `"card"`) safely to a current `Form`. */
 export function normalizeForm(v: unknown): Form {
@@ -83,6 +89,8 @@ export type HudState = {
   /** Anchored local chat/thread title popover open state. */
   titlePopoverOpen: boolean;
   cmdk: boolean;
+  /** Transient one-shot split placement intent for the current ⌘K invocation (cleared on commit/dismiss/reset). */
+  cmdkIntent: CmdkPlacementIntent | null;
   composerFocus: number | null;
   lightbox: LightboxItem | null;
   recording: boolean;
@@ -118,6 +126,10 @@ export type HudState = {
   /** Focuses chat (or thread) `id`'s composer once it renders; null drops it. */
   focusComposer(id: number | null): void;
   setCmdk(open: boolean): void;
+  /** Opens global ⌘K search with a one-shot split placement intent anchored to `anchorPaneId`. */
+  openCmdkForSplit(anchorPaneId: string, position: "right" | "bottom"): void;
+  /** Clears any active split placement intent without toggling ⌘K visibility. */
+  clearCmdkIntent(): void;
   toggleRail(narrow: boolean): void;
   setRailCollapsed(collapsed: boolean): void;
   setNarrowRailOpen(open: boolean): void;
@@ -139,6 +151,7 @@ export function createHud(init: HudInit = {}) {
   const form = init.form !== undefined ? normalizeForm(init.form) : "focus";
   const lastFloat =
     init.lastFloat !== undefined ? normalizeFloatForm(init.lastFloat) : form === "full" ? "full" : "focus";
+  let intentToken = 0;
   return createStore<HudState>()((set, get) => ({
     form,
     lastFloat,
@@ -154,13 +167,14 @@ export function createHud(init: HudInit = {}) {
     narrowRailOpen: false,
     titlePopoverOpen: false,
     cmdk: false,
+    cmdkIntent: null,
     composerFocus: null,
     lightbox: null,
     recording: false,
     reply: null,
     cancelRecording: 0,
     open: () => set((s) => (s.form === "pill" ? { form: "focus", lastFloat: "focus" } : {})),
-    collapse: () => set({ form: "pill", cmdk: false, lightbox: null, titlePopoverOpen: false, narrowRailOpen: false }),
+    collapse: () => set({ form: "pill", cmdk: false, cmdkIntent: null, lightbox: null, titlePopoverOpen: false, narrowRailOpen: false }),
     toggleFocus: () =>
       set((s) => {
         if (s.form === "side") return {};
@@ -199,7 +213,14 @@ export function createHud(init: HudInit = {}) {
     draftThread: (root) => set({ threadId: null, threadDraft: root, titlePopoverOpen: false }),
     closeThread: () => set((s) => ({ threadId: null, threadDraft: null, ...(s.reply && s.reply.chat === s.threadId ? { reply: null } : {}) })),
     focusComposer: (composerFocus) => set({ composerFocus }),
-    setCmdk: (open) => set((s) => ({ cmdk: open, ...(open && s.titlePopoverOpen ? { titlePopoverOpen: false } : {}) })),
+    setCmdk: (open) => set((s) => ({ cmdk: open, cmdkIntent: null, ...(open && s.titlePopoverOpen ? { titlePopoverOpen: false } : {}) })),
+    openCmdkForSplit: (anchorPaneId, position) =>
+      set((s) => ({
+        cmdk: true,
+        cmdkIntent: { anchorPaneId, position, token: ++intentToken },
+        ...(s.titlePopoverOpen ? { titlePopoverOpen: false } : {}),
+      })),
+    clearCmdkIntent: () => set({ cmdkIntent: null }),
     toggleRail: (narrow) =>
       set((s) => (narrow ? { narrowRailOpen: !s.narrowRailOpen } : { railCollapsed: !s.railCollapsed })),
     setRailCollapsed: (railCollapsed) => set({ railCollapsed }),
@@ -214,7 +235,7 @@ export function createHud(init: HudInit = {}) {
     escape: () => {
       const s = get();
       if (s.lightbox) return set({ lightbox: null }), "lightbox";
-      if (s.cmdk) return set({ cmdk: false }), "cmdk";
+      if (s.cmdk) return set({ cmdk: false, cmdkIntent: null }), "cmdk";
       if (s.recording) return set({ recording: false, cancelRecording: s.cancelRecording + 1 }), "recording";
       if (s.titlePopoverOpen) return set({ titlePopoverOpen: false }), "title_popover";
       if (s.form === "pill") return null;

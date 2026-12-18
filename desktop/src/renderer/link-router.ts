@@ -18,6 +18,7 @@
  *   them). `mailto:` and explicit external/download actions still use `openExternal`.
  */
 import type { AxeApi } from "../shared/ipc";
+import { hasPane } from "../shared/canvas/split-tree";
 import { parseRef } from "../shared/refs";
 import type { HudStore } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
@@ -58,8 +59,17 @@ export type AppLinkContext = {
   browserResolver?: BrowserLinkResolver;
 };
 
+export type SplitPlacementOverride = {
+  anchorPaneId: string;
+  position: "right" | "bottom";
+};
+
 export type AppLinkOptions = {
   originPaneId?: string | null;
+  /** Optional one-shot manual split placement override (e.g. from `⌘D` / `⌘⇧D` -> `⌘K`).
+   *  Overrides placement only without advancing `autoSplitCount`, and fails honestly if
+   *  `anchorPaneId` is no longer present in the workspace tree. */
+  splitPlacement?: SplitPlacementOverride;
   explicitExternal?: boolean;
   download?: boolean;
   /** Optional display filename forwarded when opening a `blob:` in `axe.blob`. */
@@ -242,6 +252,37 @@ function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
   return null;
 }
 
+/** Opens a pane either via a strict one-shot manual split override or normal alternating auto-split. */
+function openPaneWithPlacement(
+  workspace: WorkspaceStoreApi,
+  input: {
+    componentId: string;
+    bindings: Record<string, unknown>;
+    originPaneId?: string | null;
+    splitPlacement?: SplitPlacementOverride;
+  },
+): { ok: true; paneId: string; position: "fill" | "right" | "bottom" } | { ok: false; message: string } {
+  const ws = workspace.getState();
+  if (input.splitPlacement) {
+    const res = ws.splitPaneManual({
+      targetPaneId: input.splitPlacement.anchorPaneId,
+      position: input.splitPlacement.position,
+      componentId: input.componentId,
+      bindings: input.bindings,
+      requireAnchor: true,
+    });
+    if (!res.ok) return { ok: false, message: res.error.message };
+    return { ok: true, paneId: res.value.pane.paneId, position: input.splitPlacement.position };
+  }
+  const res = ws.openAutoSplitPane({
+    componentId: input.componentId,
+    bindings: input.bindings,
+    originPaneId: input.originPaneId,
+  });
+  if (!res.ok) return { ok: false, message: res.error.message };
+  return { ok: true, paneId: res.value.pane.paneId, position: res.value.position };
+}
+
 /** Switches Full-Area Chat (`form: "full"`) to Side Chat (`form: "side"`) while preserving chat/draft/scroll. */
 function revealCanvasFromFullChat(hud: HudStore): void {
   const s = hud.getState();
@@ -308,20 +349,24 @@ export async function dispatchAppLink(
   }
 
   if (parsed.kind === "bot") {
+    if (opts.splitPlacement && !hasPane(ctx.workspace.getState().root, opts.splitPlacement.anchorPaneId)) {
+      return { ok: false, reason: "open_failed", message: "Target split pane is no longer available" };
+    }
     const paired = await ctx.api.hubAction({ type: "pairChat", bot: parsed.bot });
     if (!paired.ok) {
       return { ok: false, reason: "open_failed", message: paired.error };
     }
-    const opened = ctx.workspace.getState().openAutoSplitPane({
+    const opened = openPaneWithPlacement(ctx.workspace, {
       componentId: "axe.chat",
       bindings: { chatId: paired.value.id },
       originPaneId: opts.originPaneId,
+      splitPlacement: opts.splitPlacement,
     });
     if (!opened.ok) {
-      return { ok: false, reason: "open_failed", message: opened.error.message };
+      return { ok: false, reason: "open_failed", message: opened.message };
     }
     revealCanvasFromFullChat(ctx.hud);
-    return { ok: true, action: "pane", paneId: opened.value.pane.paneId, position: opened.value.position };
+    return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position };
   }
 
   if (parsed.kind === "preset") {
@@ -338,16 +383,17 @@ export async function dispatchAppLink(
     ) {
       bindings.threadId = opts.threadId;
     }
-    const opened = ctx.workspace.getState().openAutoSplitPane({
+    const opened = openPaneWithPlacement(ctx.workspace, {
       componentId: parsed.componentId,
       bindings,
       originPaneId: opts.originPaneId,
+      splitPlacement: opts.splitPlacement,
     });
     if (!opened.ok) {
-      return { ok: false, reason: "open_failed", message: opened.error.message };
+      return { ok: false, reason: "open_failed", message: opened.message };
     }
     revealCanvasFromFullChat(ctx.hud);
-    return { ok: true, action: "pane", paneId: opened.value.pane.paneId, position: opened.value.position };
+    return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position };
   }
 
   if (parsed.kind === "portal_ref") {
@@ -357,7 +403,7 @@ export async function dispatchAppLink(
 
   // Ordinary http(s) URL: open in bundled `axe.browser` preset via alternating canvas splits.
   if (parsed.url.startsWith("http:") || parsed.url.startsWith("https:")) {
-    if (ctx.browserResolver) {
+    if (ctx.browserResolver && !opts.splitPlacement) {
       const handled = await ctx.browserResolver(parsed.url, {
         originPaneId: opts.originPaneId,
         workspace: ctx.workspace,
@@ -368,16 +414,17 @@ export async function dispatchAppLink(
         return { ok: true, action: "browser_hook", url: parsed.url };
       }
     }
-    const opened = ctx.workspace.getState().openAutoSplitPane({
+    const opened = openPaneWithPlacement(ctx.workspace, {
       componentId: "axe.browser",
       bindings: { url: parsed.url },
       originPaneId: opts.originPaneId,
+      splitPlacement: opts.splitPlacement,
     });
     if (!opened.ok) {
-      return { ok: false, reason: "open_failed", message: opened.error.message };
+      return { ok: false, reason: "open_failed", message: opened.message };
     }
     revealCanvasFromFullChat(ctx.hud);
-    return { ok: true, action: "pane", paneId: opened.value.pane.paneId, position: opened.value.position };
+    return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position };
   }
 
   // Non-HTTP safe schemes (e.g. `mailto:`) open via OS handler without advancing split alternation.

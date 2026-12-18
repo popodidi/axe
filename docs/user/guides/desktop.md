@@ -218,14 +218,18 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     panes), an **Open in Browser ↗** fallback, and automatic modal/overlay
     occlusion hiding so dialogs, ⌘K, and RC consent are never obscured.
   - **Pane interactions & persistence:** drag split gutters to resize (double-click
-    for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** for manual split
-    right/down, **⌘⌥←/→/↑/↓** or **⌘[** / **⌘]** for focus, **⌘⌃←/→/↑/↓** for
+    for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** (or the pane header
+    split buttons) to open global **⌘K** search and place the chosen resource to
+    the right or below that pane without cloning or advancing the automatic split
+    counter, **⌘⌥←/→/↑/↓** or **⌘[** / **⌘]** for focus, **⌘⌃←/→/↑/↓** for
     5% keyboard resize, **⌘⇧Z** for non-destructive **canvas-only** pane zoom
-    (keeping Side Chat visible; opening a link restores the split layout), and
-    **⌘W** to close the focused pane (UI view only). Narrow windows switch to a
-    focused reading pane with top switcher pills. Layout, component configs, and
-    bounded pane UI state persist per profile.
->>>>>>> origin/main
+    (keeping Side Chat visible; opening a link or split result restores the split
+    layout), and **⌘W** to close the focused pane (UI view only). When the canvas
+    is empty (including after closing the last pane, and outside Full-area chat),
+    a quiet centered **⌘K** button opens global search so the first selected
+    resource fills the canvas. Narrow windows switch to a focused reading pane
+    with top switcher pills. Layout, component configs, and bounded pane UI state
+    persist per profile.
 - **Companion:** the chat, one surface above or beside the workspace in four
   forms that glide into each other (`desktop/src/renderer/hud-store.ts`,
   `companion-motion.ts`):
@@ -263,23 +267,32 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   a pushed sidebar thread page, a narrow chat-list drawer, a local title
   popover, a reply quote, the thread, then Full (to Focus) and Focus (to the
   Pill). Docked, Esc closes only the reply and the thread.
-- **⌘K** opens search, always centered across the full window (whether the
+- **⌘K** opens global search, always centered across the full window (whether the
   companion is floating, docked left/right, or resized) over a scrim; the
   companion stays as it is underneath, and blocking app dialogs stay above it.
-  - Type any text to search bots, threads and chats together, or start a query
-    with a scope prefix (case-insensitive):
+  - Type any text to search bots, threads, chats, tasks, docs, and blobs
+    together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
+    metadata-only search, including identifier lookups like `task:3927`,
+    `#3927`, `doc:path`, or `blob:<sha>`), or start a query with a chat scope
+    prefix (case-insensitive):
     - `bot:` lists bot/direct chats (including bots with no chat yet);
       `bot:alex` or `bot: alex` narrows by bot name.
     - `thread:` lists threads; `thread:canvas` or `thread: canvas` searches
       thread titles and parent-bot context.
-  - Only a single leading `bot:` or `thread:` prefix is treated as a filter:
+  - Only a single leading `bot:` or `thread:` prefix restricts results to chats;
     URLs (`https://…`), colons inside ordinary text (`error: timeout`), and
-    other prefixes (`task:3927`) are searched literally without dropping terms,
-    and repeated or combined prefixes (such as `bot: thread:foo`) apply the
-    first scope and search the remainder literally.
-  - Filters paginate through the server (`GET /api/chats?kind=direct|thread` on
-    servers advertising `chat_kind_filter`; older servers fall back to
-    client-side filtering across pages).
+    resource identifier lookups (`task:3927`) keep searching without dropping
+    terms, and repeated or combined prefixes (such as `bot: thread:foo`) apply
+    the first scope and search the remainder literally.
+  - Filters and global resources paginate through the server
+    (`GET /api/chats?kind=direct|thread` and `GET /api/search?cursor=…`; older
+    servers without `/api/search` keep chat search working and note the missing
+    resource search honestly).
+  - Opening **⌘K** from a pane's split button or **⌘D** / **⌘⇧D** attaches a
+    one-shot split placement intent for that pane and direction; choosing a
+    resource splits that pane directly, while **Esc**, clicking away, failing,
+    switching workspaces, or running a shell command (such as **Take over**)
+    clears the intent without altering the layout or automatic split counter.
 - **⌘.** takes control back from a bot driving the window
   ([Remote control](#5e-remote-control)).
 - With **Reduce motion** on in macOS, forms change at once.

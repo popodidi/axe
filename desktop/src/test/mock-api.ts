@@ -596,32 +596,45 @@ export class MockApi implements AxeApi {
     { ref: "blob:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", kind: "blob", id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", title: "quarterly-設計文件.pdf", subtitle: "application/pdf · 24 KB", path_or_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", owner: "", archived: false, updated_at: "2026-12-18T00:01:00Z" },
   ];
   searchUnsupported = false;
+  deniedSearchKinds = new Set<import("../shared/api-types").SearchKind>();
 
   searchResources(q: import("../shared/api-types").SearchQuery) {
     return this.reply("searchResources", [q], (): Result<import("../shared/api-types").SearchResponse> => {
       if (this.searchUnsupported) return { ok: false, status: 404, error: "Not Found" };
       const needle = (q.q ?? "").normalize("NFKC").toLowerCase().trim();
       const kinds = q.kinds && q.kinds.length > 0 ? q.kinds : (["bot", "task", "doc", "blob"] as const);
-      const limit = q.limit ?? (kinds.length === 1 ? 15 : 5);
+      const singleKind = kinds.length === 1;
+      const limit = q.limit ?? (singleKind ? 15 : 5);
+      const offset = q.cursor && /^\d+$/.test(q.cursor) ? Number(q.cursor) : 0;
       const items: import("../shared/api-types").SearchItem[] = [];
       const facets: Record<string, import("../shared/api-types").SearchFacet> = {};
+      let topNextCursor: string | null = null;
       for (const k of kinds) {
+        if (this.deniedSearchKinds.has(k)) {
+          facets[k] = { status: "denied", has_more: false, next_cursor: null, hint: null };
+          continue;
+        }
         const matches = this.searchCatalog.filter((it) => {
           if (it.kind !== k) return false;
           if (!needle) return true;
           const hay = `${it.title} ${it.path_or_id} ${it.subtitle}`.normalize("NFKC").toLowerCase();
-          return needle.length === 1 ? it.title.normalize("NFKC").toLowerCase().startsWith(needle) || it.id.startsWith(needle) : hay.includes(needle);
+          return needle.length === 1
+            ? it.title.normalize("NFKC").toLowerCase().startsWith(needle) || it.id.startsWith(needle)
+            : hay.includes(needle);
         });
-        const page = matches.slice(0, limit);
+        const page = matches.slice(offset, offset + limit);
+        const hasMore = offset + limit < matches.length;
+        const nextCursor = hasMore ? String(offset + limit) : null;
+        if (singleKind) topNextCursor = nextCursor;
         items.push(...page);
         facets[k] = {
           status: "ok",
-          has_more: matches.length > limit,
-          next_cursor: null,
+          has_more: hasMore,
+          next_cursor: nextCursor,
           hint: needle.length === 1 && page.length === 0 ? "Keep typing for substring matches" : null,
         };
       }
-      return { ok: true, value: { q: q.q ?? "", items, facets, next_cursor: null } };
+      return { ok: true, value: { q: q.q ?? "", items, facets, next_cursor: topNextCursor } };
     });
   }
 
@@ -1613,7 +1626,10 @@ export class FakeMic implements Recorder {
 export const fakeRecorder = new FakeMic();
 
 /** Wraps a minimal `{ pageChats }` mock in a real `AxeDataHub` + `HubIpcBridge` for unit tests. */
-export function withMockHub(api: Pick<AxeApi, "pageChats"> & Partial<AxeApi>): AxeApi {
+export function withMockHub(
+  api: Pick<AxeApi, "pageChats"> &
+    Partial<AxeApi> & { searchResources?: (q: import("../shared/api-types").SearchQuery) => Promise<Result<import("../shared/api-types").SearchResponse>> },
+): AxeApi {
   if (api.hubSubscribe) return api as AxeApi;
   const patchCbs = new Set<(p: ViewPatch) => void>();
   const nope = async () => ({ ok: false as const, status: 501, error: "unused" });
@@ -1621,6 +1637,7 @@ export function withMockHub(api: Pick<AxeApi, "pageChats"> & Partial<AxeApi>): A
     transport: {
       listChats: nope,
       pageChats: (q) => api.pageChats(q),
+      ...(api.searchResources ? { searchResources: (q) => api.searchResources!(q) } : {}),
       listMessages: nope,
       resolveRefs: nope,
       sendMessage: nope,
