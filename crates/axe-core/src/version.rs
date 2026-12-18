@@ -26,9 +26,10 @@ pub const PROTOCOL: u32 = 2;
 /// (`chat_ws_topics`, `?topics=1`), threads (`chat_threads`), button presses
 /// (`chat_press`), transcribed WebM/Opus voice notes (`chat_voice_webm`),
 /// and a `client_version` beside every `client` (`client_version`: a
-/// button press may name it) and remote control of a client that connects
-/// the chat WebSocket with `?rc=1` (`rc`: the `rc_*` frames, envelope level 1).
-pub const CAPABILITIES: [&str; 7] = [
+/// button press may name it), remote control of a client that connects
+/// the chat WebSocket with `?rc=1` (`rc`: the `rc_*` frames, envelope level 1),
+/// and server-side `kind` filtering on `GET /api/chats` (`chat_kind_filter`).
+pub const CAPABILITIES: [&str; 8] = [
     "chat_ws_user",
     "chat_ws_topics",
     "chat_threads",
@@ -36,6 +37,7 @@ pub const CAPABILITIES: [&str; 7] = [
     "chat_voice_webm",
     "rc",
     "client_version",
+    "chat_kind_filter",
 ];
 
 /// The oldest node or CLI protocol level the server still serves; below it,

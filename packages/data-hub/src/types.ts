@@ -10,6 +10,7 @@ import type {
   ChatMessage,
   ChatPage,
   ChatQuery,
+  ChatSearchKind,
   FormState,
   FormSubmitted,
   MessageEditBody,
@@ -72,7 +73,7 @@ export type HubEvent =
 /** Bounded view specifications that renderers (or Main consumers) subscribe to. */
 export type ViewSpec =
   | { kind: "chats.summary" }
-  | { kind: "chats.search"; q: string; limit: number }
+  | { kind: "chats.search"; q: string; chatKind?: ChatSearchKind; limit: number }
   | { kind: "chat.messages"; chatId: number; limit: number }
   | { kind: "refs.batch"; refs: string[] }
   | { kind: "bots.list" }
@@ -93,6 +94,7 @@ export type ChatsSummarySnapshot = {
 export type ChatsSearchSnapshot = {
   kind: "chats.search";
   q: string;
+  chatKind: ChatSearchKind | null;
   status: ViewStatus;
   chats: Chat[];
   next: string | null;
@@ -200,6 +202,7 @@ export type ChatsSummaryDiff = {
 export type ChatsSearchDiff = {
   kind: "chats.search";
   q: string;
+  chatKind: ChatSearchKind | null;
   status: ViewStatus;
   next: string | null;
   loadingMore: boolean;
@@ -266,7 +269,7 @@ export type TouchScope =
   | "nodes"
   | "runtimes"
   | { kind: "chat.messages"; chatId: number }
-  | { kind: "chats.search"; q: string; limit?: number }
+  | { kind: "chats.search"; q: string; chatKind?: ChatSearchKind; limit?: number }
   | { kind: "form.detail"; formId: string }
   | { kind: "node.stt"; node: string };
 
@@ -279,7 +282,7 @@ export type HubAction =
   | { type: "markRead"; chatId: number; seq: number }
   | { type: "loadOlderMessages"; chatId: number; limit?: number }
   | { type: "loadMessagesUntil"; chatId: number; targetId: number; limit?: number }
-  | { type: "loadMoreChats"; q: string; limit?: number }
+  | { type: "loadMoreChats"; q: string; chatKind?: ChatSearchKind; limit?: number }
   | { type: "createBot"; bot: NewBot }
   | { type: "addRuntime"; harness: string }
   | { type: "installRuntime"; harness: string }

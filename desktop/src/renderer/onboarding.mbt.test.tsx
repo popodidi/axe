@@ -85,8 +85,8 @@ async function check(m: Model, r: Real) {
     const list = screen.getByRole("listbox", { name: "Results" });
     const fresh = within(list)
       .queryAllByRole("option")
-      .filter((o) => o.querySelectorAll("span")[1]?.textContent === "Start a chat")
-      .map((o) => o.querySelector("span")!.textContent);
+      .filter((o) => o.querySelector("[data-hint]")?.textContent === "Start a chat")
+      .map((o) => o.querySelector("[data-label]")!.textContent);
     expect(fresh.sort()).toEqual(unchatted(m).map((b) => b.name).sort());
     cov.invariant("cmdk_lists_unchatted");
   } else expect(screen.queryByTestId("cmdk")).toBeNull();

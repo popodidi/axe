@@ -419,6 +419,45 @@ describe("AxeDataHub", () => {
     expect(latest?.kind === "chats.search" ? latest.error : null).toBe("bad cursor");
   });
 
+  it("isolates chats.search caches by chatKind, deduplicates identical queries, and paginates with kind", async () => {
+    const pageChats = vi.fn(async (q: { q?: string; kind?: string; cursor?: string; limit?: number }) => {
+      if (q.kind === "direct") {
+        if (!q.cursor) return { ok: true as const, value: { chats: [makeChat(1)], next: "1@2026-12-17T00:00:00Z" } };
+        return { ok: true as const, value: { chats: [makeChat(2)], next: null } };
+      }
+      if (q.kind === "thread") {
+        return { ok: true as const, value: { chats: [makeChat(3)], next: null } };
+      }
+      return { ok: true as const, value: { chats: [makeChat(1), makeChat(3)], next: null } };
+    });
+    const hub = new AxeDataHub({ transport: makeTransport({ pageChats }) });
+
+    let allSnap: ViewSnapshot | null = null as ViewSnapshot | null;
+    let botSnap1: ViewSnapshot | null = null as ViewSnapshot | null;
+    let botSnap2: ViewSnapshot | null = null as ViewSnapshot | null;
+    let threadSnap: ViewSnapshot | null = null as ViewSnapshot | null;
+    hub.subscribe({ kind: "chats.search", q: "ops", limit: 10 }, (s) => (allSnap = s));
+    hub.subscribe({ kind: "chats.search", q: "ops", chatKind: "direct", limit: 10 }, (s) => (botSnap1 = s));
+    // Duplicate subscription to same canonical key should share one request.
+    hub.subscribe({ kind: "chats.search", q: " ops ", chatKind: "direct", limit: 10 }, (s) => (botSnap2 = s));
+    hub.subscribe({ kind: "chats.search", q: "ops", chatKind: "thread", limit: 10 }, (s) => (threadSnap = s));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(pageChats).toHaveBeenCalledTimes(3);
+    expect(allSnap?.kind === "chats.search" ? [allSnap.chatKind, allSnap.chats.map((c) => c.id)] : null).toEqual([null, [1, 3]]);
+    expect(botSnap1?.kind === "chats.search" ? [botSnap1.chatKind, botSnap1.chats.map((c) => c.id)] : null).toEqual(["direct", [1]]);
+    expect(botSnap2?.kind === "chats.search" ? [botSnap2.chatKind, botSnap2.chats.map((c) => c.id)] : null).toEqual(["direct", [1]]);
+    expect(threadSnap?.kind === "chats.search" ? [threadSnap.chatKind, threadSnap.chats.map((c) => c.id)] : null).toEqual(["thread", [3]]);
+
+    // Paginating direct keeps thread and unfiltered caches isolated.
+    await hub.action({ type: "loadMoreChats", q: "ops", chatKind: "direct", limit: 10 });
+    expect(botSnap1?.kind === "chats.search" ? botSnap1.chats.map((c) => c.id) : null).toEqual([1, 2]);
+    expect(threadSnap?.kind === "chats.search" ? threadSnap.chats.map((c) => c.id) : null).toEqual([3]);
+    expect(allSnap?.kind === "chats.search" ? allSnap.chats.map((c) => c.id) : null).toEqual([1, 3]);
+    expect(pageChats).toHaveBeenLastCalledWith({ q: "ops", kind: "direct", cursor: "1@2026-12-17T00:00:00Z", limit: 10 });
+  });
+
   it("refreshes bots on external create/rename/archive, enforces freshness+debounce, and keeps cache on error", async () => {
     const clock = new FakeClock();
     let serverBots = [

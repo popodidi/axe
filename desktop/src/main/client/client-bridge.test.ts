@@ -230,6 +230,13 @@ describe("ClientBridge.pageChats", () => {
     expect(await b.pageChats({ q: "  " })).toEqual({ ok: true, value: { chats: [], next: null } });
     expect(seen[0].path).toBe("/api/chats?limit=50");
   });
+
+  it("serializes kind=direct and kind=thread when filtering search scope", async () => {
+    const { b, seen } = recorder(() => Response.json({ chats: [], next: null }));
+    await b.pageChats({ kind: "direct", q: "alex", limit: 50 });
+    await b.pageChats({ kind: "thread", limit: 50 });
+    expect(seen.map((s) => s.path)).toEqual(["/api/chats?q=alex&kind=direct&limit=50", "/api/chats?kind=thread&limit=50"]);
+  });
 });
 
 describe("ClientBridge.sendMessage", () => {

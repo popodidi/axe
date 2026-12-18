@@ -2,31 +2,95 @@
  * The global ⌘K hot search: one list ranked by a sort key, writable first
  * (bots' primary chats, threads, bots with no chat yet: picking one opens
  * it), read-only bot-to-bot chats after; last activity (newest first)
- * orders within a rank. No sections: the rank is only a key, so other kinds
- * of item can join the list later. The list is the server's
- * (`GET /api/chats?q=&cursor=&limit=`): the first page on open, the next
- * as the list nears its end, and a new search ~200 ms after typing stops
- * (a reply to an older query is dropped). ↑/↓ and Enter jump, Esc closes
- * (the HUD's layer stack), and so does a press outside the panel. Closing gives focus back to where it was; a
- * pick then moves it to the picked chat's composer (hud.tsx). Each row is one
- * line (label and hint end in an ellipsis) and shows the bot's activity
- * there: the working glyph while it runs, unread messages and the time of
- * the last activity (the chat's `updated_at`). The search row keeps one
- * height whether empty or typed in, and the panel is as tall as what it
- * lists (up to its cap), easing to a new height when the list changes.
+ * orders within a rank.
+ *
+ * Small documented query grammar (`parseCmdkQuery`):
+ * - `bot:` / `bot:alex` / `bot: alex` restricts to bot/direct chats (including
+ *   unchatted bots).
+ * - `thread:` / `thread:canvas` / `thread: canvas` restricts to threads
+ *   (matching thread title, parent bot or parent chat title).
+ * - Prefixes are case-insensitive and only recognized at the start of the
+ *   query. Ordinary text (including URLs like `https://...`, `error: 500`, or
+ *   unsupported prefixes like `task:3927`) is searched literally as unprefixed
+ *   text. Repeated or combined prefixes (e.g. `bot: thread:foo`) apply the
+ *   first scope and keep the remainder literally as the search term without
+ *   silently dropping tokens.
+ *
+ * The list is the server's (`GET /api/chats?q=&kind=&cursor=&limit=`): the
+ * first page on open (or on bare `bot:` / `thread:`), the next as the list
+ * nears its end, and a new search ~200 ms after typing stops (stale replies
+ * dropped). For backward compatibility with older servers that ignore `kind`,
+ * `cmdkItems` also enforces the active filter client-side and auto-pages while
+ * the viewport is unfilled.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { botsOf, isReadOnly, isThread, type BotSummary, type Chat } from "../../shared/api-types";
+import { botsOf, isReadOnly, isThread, type BotSummary, type Chat, type ChatSearchKind } from "../../shared/api-types";
 import { useHubChatSearch } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { chatTitle } from "./chat-surface";
 import styles from "./cmdk.module.css";
 
+/** Supported ⌘K scope filters. */
+export type CmdkFilter = "bot" | "thread";
+
+/** Parsed ⌘K query: optional single leading scope prefix + remaining search term. */
+export type ParsedCmdkQuery = {
+  filter: CmdkFilter | null;
+  chatKind: ChatSearchKind | undefined;
+  term: string;
+};
+
+const PREFIX_RE = /^\s*(bot|thread):(?:\s*(.*))?$/is;
+
+/** Parses a ⌘K input string into an optional leading `bot:`/`thread:` filter
+ * and trimmed search term. Colons in ordinary text, URLs, or unknown prefixes
+ * are never treated as operators, and repeated/combined prefixes preserve the
+ * remainder literally as the search term. */
+export function parseCmdkQuery(raw: string): ParsedCmdkQuery {
+  const m = PREFIX_RE.exec(raw);
+  if (!m) return { filter: null, chatKind: undefined, term: raw.trim() };
+  const filter = m[1].toLowerCase() as CmdkFilter;
+  const term = (m[2] ?? "").trim();
+  return { filter, chatKind: filter === "bot" ? "direct" : "thread", term };
+}
+
+/** Strips inline/prefix markdown syntax from display titles without mutating
+ * stored content, while preserving plain/explicit titles (including snake_case
+ * identifiers, math expressions, and punctuation). */
+export function cleanDisplayTitle(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+  let s = trimmed;
+  s = s.replace(/^(?:>\s*)+/, "");
+  s = s.replace(/^#{1,6}\s+/, "");
+  s = s.replace(/!?\[([^\]]+)\]\([^)]*\)?/g, "$1");
+  for (let pass = 0; pass < 2; pass++) {
+    s = s.replace(/`([^`]+)`/g, "$1");
+    s = s.replace(/\*\*([^*]+)\*\*/g, "$1");
+    s = s.replace(/(^|[\s([{"'“‘])__([^_\s](?:[^_]*[^_\s])?)__(?=$|[\s.,;:!?)\]}"'”’])/g, "$1$2");
+    s = s.replace(/~~([^~]+)~~/g, "$1");
+    s = s.replace(/(^|[\s([{"'“‘])\*([^*\s](?:[^*]*[^*\s])?)\*(?=$|[\s.,;:!?)\]}"'”’])/g, "$1$2");
+    s = s.replace(/(^|[\s([{"'“‘])_([^_\s](?:[^_]*[^_\s])?)_(?=$|[\s.,;:!?)\]}"'”’])/g, "$1$2");
+  }
+  // Unclosed trailing bold/code markers from 80-char auto-derived truncation.
+  s = s.replace(/(^|[\s([{"'“‘])\*\*([^*\s][^*]*)$/, "$1$2");
+  s = s.replace(/(^|[\s([{"'“‘])`([^`\s][^`]*)$/, "$1$2");
+  s = s.replace(/\s+/g, " ").trim();
+  return s || trimmed;
+}
+
+/** Visual item kind for leading icon and metadata treatment. */
+export type CmdkItemKind = "bot" | "thread" | "readonly" | "action";
+
 /** A chat (and thread) to show, or a bot (`bot`) whose chat to open first. */
 export type CmdkItem = {
   id: string;
+  kind: CmdkItemKind;
   label: string;
+  /** Accessible / tooltip metadata (e.g. `Bot`, `Thread · cos`, `Read-only`, `⌘.`). */
   hint: string;
+  /** Compact inline metadata shown in the row (parent bot for threads, else `hint`). */
+  meta: string;
   chat: number;
   thread: number | null;
   bot: string | null;
@@ -65,35 +129,124 @@ const activity = (c: Chat) => ({ state: botState(c.status), unread: c.unread, at
 /** Writable items first, read-only ones after, each rank in the order
  * given: `chats` in the server's order (it ranks the same way, then last
  * activity), then `fresh`, bots without a primary chat (`unchatted`), last
- * among the writable. A thread's members are its parent chat's, so its hint
- * names the parent's bot. */
-export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = []): CmdkItem[] {
+ * among the writable. When `filter` is set, enforces the type client-side as
+ * defense-in-depth for older servers without `?kind=`. */
+export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = [], filter: CmdkFilter | null = null): CmdkItem[] {
   const out: CmdkItem[] = [];
   for (const c of chats) {
     if (c.archived_at) continue;
     if (isThread(c)) {
+      if (filter === "bot") continue;
       // Opened and never written in (task 3826): not a thread yet.
       if (!c.parent_chat_id || c.last_message == null) continue;
-      out.push({ id: `t${c.id}`, label: c.title || `Thread ${c.id}`, hint: `Thread · ${chatTitle(c, me)}`, chat: c.parent_chat_id, thread: c.id, bot: null, rank: isReadOnly(c, me) ? 1 : 0, ...activity(c) });
+      const parent = chatTitle(c, me);
+      const ro = isReadOnly(c, me);
+      const title = c.title ? cleanDisplayTitle(c.title) : `Thread ${c.id}`;
+      out.push({
+        id: `t${c.id}`,
+        kind: "thread",
+        label: title,
+        hint: ro ? `Thread · ${parent} · Read-only` : `Thread · ${parent}`,
+        meta: ro ? `${parent} · Read-only` : parent,
+        chat: c.parent_chat_id,
+        thread: c.id,
+        bot: null,
+        rank: ro ? 1 : 0,
+        ...activity(c),
+      });
     } else if (isReadOnly(c, me)) {
+      if (filter === "thread") continue;
       if (botsOf(c).length < 2) continue;
-      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Read-only", chat: c.id, thread: null, bot: null, rank: 1, ...activity(c), unread: 0 });
+      out.push({
+        id: `c${c.id}`,
+        kind: "readonly",
+        label: chatTitle(c, me),
+        hint: "Read-only",
+        meta: "Read-only",
+        chat: c.id,
+        thread: null,
+        bot: null,
+        rank: 1,
+        ...activity(c),
+        unread: 0,
+      });
     } else if (c.kind === "direct") {
-      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Bot", chat: c.id, thread: null, bot: null, rank: 0, ...activity(c) });
+      if (filter === "thread") continue;
+      out.push({
+        id: `c${c.id}`,
+        kind: "bot",
+        label: chatTitle(c, me),
+        hint: "Bot",
+        meta: "Bot",
+        chat: c.id,
+        thread: null,
+        bot: null,
+        rank: 0,
+        ...activity(c),
+      });
     }
   }
-  for (const b of fresh)
-    out.push({ id: `b${b.name}`, label: b.name, hint: "Start a chat", chat: 0, thread: null, bot: b.name, rank: 0, state: b.live_run !== null ? "working" : "idle", unread: 0, at: null });
+  if (filter !== "thread") {
+    for (const b of fresh) {
+      out.push({
+        id: `b${b.name}`,
+        kind: "bot",
+        label: b.name,
+        hint: "Start a chat",
+        meta: "Start a chat",
+        chat: 0,
+        thread: null,
+        bot: b.name,
+        rank: 0,
+        state: b.live_run !== null ? "working" : "idle",
+        unread: 0,
+        at: null,
+      });
+    }
+  }
   // Stable: each rank keeps the order above.
   return out.sort((a, b) => a.rank - b.rank);
 }
 
-/** The server's chats for `query`, page by page, hosted in Main's data hub:
- * the first page at once for an empty query, else after `CMDK_DEBOUNCE_MS` of
- * no typing; `more()` loads the next. A reply for anything but the latest
- * query is dropped, and the shown list stays until the new one arrives. */
-export function useChatPages(query: string) {
-  return useHubChatSearch(query, CMDK_DEBOUNCE_MS, CMDK_PAGE);
+/** Distinct geometric glyphs per item type (recognizable without color). */
+function KindGlyph({ kind }: { kind: CmdkItemKind }) {
+  switch (kind) {
+    case "bot":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <rect x="2.75" y="4.5" width="10.5" height="8.25" rx="2.5" />
+          <path d="M8 2.25v2.25M6 8.5h.01M10 8.5h.01" />
+        </svg>
+      );
+    case "thread":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <path d="M4.25 3.25v5.5a2 2 0 0 0 2 2h5.5" />
+          <path d="M9.5 8.5 11.75 10.75 9.5 13" />
+        </svg>
+      );
+    case "readonly":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <path d="M2.5 8s2.25-3.5 5.5-3.5S13.5 8 13.5 8s-2.25 3.5-5.5 3.5S2.5 8 2.5 8Z" />
+          <circle cx="8" cy="8" r="1.5" />
+        </svg>
+      );
+    case "action":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <path d="M8.75 2.25 4.25 9h3.75l-.75 4.75L11.75 7H8l.75-4.75Z" />
+        </svg>
+      );
+  }
+}
+
+/** The server's chats for `query` (and optional `chatKind`), page by page,
+ * hosted in Main's data hub: the first page at once when the term is empty
+ * (including bare `bot:` / `thread:`), else after `CMDK_DEBOUNCE_MS` of no
+ * typing; `more()` loads the next. */
+export function useChatPages(query: string, chatKind?: ChatSearchKind) {
+  return useHubChatSearch(query, CMDK_DEBOUNCE_MS, CMDK_PAGE, chatKind);
 }
 
 /** The panel follows its content's height: set it in px (so it can ease),
@@ -122,6 +275,12 @@ function useFitHeight() {
   return { panel, content };
 }
 
+function filterFromChatKind(kind: ChatSearchKind | null): CmdkFilter | null {
+  if (kind === "direct") return "bot";
+  if (kind === "thread") return "thread";
+  return null;
+}
+
 export function Cmdk({
   me,
   fresh = [],
@@ -142,21 +301,27 @@ export function Cmdk({
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const { panel, content } = useFitHeight();
-  const pages = useChatPages(q);
+  const parsed = useMemo(() => parseCmdkQuery(q), [q]);
+  const pages = useChatPages(parsed.term, parsed.chatKind);
+  const settledFilter = filterFromChatKind(pages.chatKind);
   const done = pages.loaded && pages.next === null && pages.error === null;
   const shown = useMemo(() => {
     // Bots with no chat come after the last page, matched as the server
-    // matches a bot member.
+    // matches a bot member (excluded when filtering to threads).
     const term = pages.q.toLowerCase();
-    const bots = done ? fresh.filter((b) => b.name.toLowerCase().includes(term)) : [];
-    const items = cmdkItems(pages.chats, me, bots);
-    if (activeDriver && onTakeOver) {
+    const bots = done && settledFilter !== "thread" ? fresh.filter((b) => b.name.toLowerCase().includes(term)) : [];
+    const items = cmdkItems(pages.chats, me, bots, settledFilter);
+    // Preserve global RC takeover action only in unfiltered search so it is
+    // never misclassified as a bot or thread result.
+    if (settledFilter === null && activeDriver && onTakeOver) {
       const label = `Take over from ${activeDriver.bot}`;
       if (!term || label.toLowerCase().includes(term)) {
         items.unshift({
           id: "rc-take-over",
+          kind: "action",
           label,
           hint: "⌘.",
+          meta: "⌘.",
           chat: 0,
           thread: null,
           bot: null,
@@ -169,7 +334,7 @@ export function Cmdk({
       }
     }
     return items;
-  }, [pages.chats, pages.q, me, fresh, done, activeDriver, onTakeOver]);
+  }, [pages.chats, pages.q, settledFilter, me, fresh, done, activeDriver, onTakeOver]);
   const { more } = pages;
   /** Loads the next page when the list's end is in (or near) view: on
    * scroll, and after a page that does not fill the list. */
@@ -185,7 +350,8 @@ export function Cmdk({
       if (prev?.isConnected) prev.focus();
     };
   }, []);
-  const active = shown[sel];
+  const activeIndex = shown.length > 0 ? Math.min(sel, shown.length - 1) : -1;
+  const active = activeIndex >= 0 ? shown[activeIndex] : undefined;
   useEffect(() => {
     if (active) document.getElementById(`cmdk-${active.id}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
@@ -198,6 +364,25 @@ export function Cmdk({
     }
     onPick(i);
   };
+  const applyPrefix = (prefix: "bot:" | "thread:") => {
+    setQ(prefix);
+    setSel(0);
+    input.current?.focus();
+  };
+  const clearFilter = () => {
+    setQ(parsed.term);
+    setSel(0);
+    input.current?.focus();
+  };
+  const emptyMessage = useMemo(() => {
+    if (settledFilter === "bot") {
+      return pages.q ? `No bots matching “${pages.q}”` : "No bots found";
+    }
+    if (settledFilter === "thread") {
+      return pages.q ? `No threads matching “${pages.q}”` : "No threads found";
+    }
+    return "No matches";
+  }, [settledFilter, pages.q]);
   return (
     <div
       className={styles.scrim}
@@ -215,47 +400,109 @@ export function Cmdk({
     >
       <div ref={panel} className={styles.modal} role="dialog" aria-modal="true" aria-label="Go to chat" data-testid="cmdk-panel">
         <div ref={content} className={styles.content}>
-          <input
-            ref={input}
-            className={styles.input}
-            role="combobox"
-            aria-expanded="true"
-            aria-controls="cmdk-list"
-            aria-activedescendant={active ? `cmdk-${active.id}` : undefined}
-            placeholder="Search bots, threads and chats…"
-            value={q}
-            onChange={(e) => {
-              setQ(e.target.value);
-              setSel(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setSel((s) => Math.min(s + 1, shown.length - 1));
-                if (sel + 1 >= shown.length - NEAR_END_ROWS) more();
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setSel((s) => Math.max(s - 1, 0));
-              } else if (e.key === "Enter") {
-                e.preventDefault();
-                pick(active);
-              }
-            }}
-          />
-          <ul id="cmdk-list" ref={list} role="listbox" className={styles.list} aria-label="Results" aria-busy={!pages.loaded} onScroll={nearEnd}>
-            {pages.loaded && pages.error === null && shown.length === 0 && <li className={styles.empty}>No matches</li>}
+          <div className={styles.searchRow}>
+            <input
+              ref={input}
+              className={styles.input}
+              role="combobox"
+              aria-expanded="true"
+              aria-controls="cmdk-list"
+              aria-activedescendant={active ? `cmdk-${active.id}` : undefined}
+              placeholder="Search bots, threads and chats…"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setSel(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setSel((s) => Math.min(Math.min(s, Math.max(0, shown.length - 1)) + 1, Math.max(0, shown.length - 1)));
+                  if (activeIndex + 1 >= shown.length - NEAR_END_ROWS) more();
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSel((s) => Math.max(Math.min(s, Math.max(0, shown.length - 1)) - 1, 0));
+                } else if (e.key === "Enter") {
+                  e.preventDefault();
+                  pick(active);
+                }
+              }}
+            />
+            <div className={styles.searchAffordance}>
+              {parsed.filter ? (
+                <span className={styles.activeFilter} data-testid="cmdk-active-filter" data-filter={parsed.filter}>
+                  <span className={styles.activeFilterIcon} aria-hidden="true">
+                    <KindGlyph kind={parsed.filter} />
+                  </span>
+                  <span>{parsed.filter === "bot" ? "Bots" : "Threads"}</span>
+                  <button type="button" className={styles.clearFilter} aria-label="Clear filter" onClick={clearFilter}>
+                    ×
+                  </button>
+                </span>
+              ) : (
+                q.trim() === "" && (
+                  <>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      className={styles.filterHint}
+                      title="Filter to bots (bot:)"
+                      onClick={() => applyPrefix("bot:")}
+                    >
+                      bot:
+                    </button>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      className={styles.filterHint}
+                      title="Filter to threads (thread:)"
+                      onClick={() => applyPrefix("thread:")}
+                    >
+                      thread:
+                    </button>
+                  </>
+                )
+              )}
+            </div>
+          </div>
+          <ul id="cmdk-list" ref={list} role="listbox" className={styles.list} aria-label="Results" aria-busy={!pages.loaded || pages.loading} onScroll={nearEnd}>
+            {!pages.loaded && pages.error === null && shown.length === 0 && (
+              <li className={styles.empty} role="status">
+                <span>Loading…</span>
+              </li>
+            )}
+            {pages.loaded && pages.error === null && shown.length === 0 && (
+              <li className={styles.empty} data-testid="cmdk-empty">
+                <span>{emptyMessage}</span>
+                {parsed.filter && (
+                  <button type="button" className={styles.emptyAction} onClick={clearFilter}>
+                    Clear filter
+                  </button>
+                )}
+              </li>
+            )}
             {shown.map((i, n) => (
               <li
                 key={i.id}
                 id={`cmdk-${i.id}`}
                 role="option"
-                aria-selected={n === sel}
+                aria-selected={n === activeIndex}
+                data-kind={i.kind}
+                data-unread={i.unread > 0 ? "" : undefined}
+                data-readonly={i.rank === 1 ? "" : undefined}
                 className={styles.item}
                 title={`${i.label} · ${i.hint}`}
                 onMouseEnter={() => setSel(n)}
                 onClick={() => pick(i)}
               >
-                <span className={styles.label}>{i.label}</span>
+                <span className={styles.main}>
+                  <span className={styles.icon} data-kind={i.kind} aria-hidden="true">
+                    <KindGlyph kind={i.kind} />
+                  </span>
+                  <span className={styles.label} data-label="">
+                    {i.label}
+                  </span>
+                </span>
                 <span className={styles.side}>
                   {i.state === "working" && (
                     <span className={styles.working} aria-label="Working">
@@ -267,8 +514,8 @@ export function Cmdk({
                       {i.unread}
                     </span>
                   )}
-                  <span className={styles.hint} data-hint="">
-                    {i.hint}
+                  <span className={styles.hint} data-hint="" data-kind={i.kind}>
+                    {i.meta}
                   </span>
                   {ago(i.at) && (
                     <time className={styles.ago} dateTime={i.at ?? undefined}>
@@ -278,6 +525,11 @@ export function Cmdk({
                 </span>
               </li>
             ))}
+            {pages.loadingMore && (
+              <li className={styles.empty} role="status">
+                <span>Loading more…</span>
+              </li>
+            )}
             {pages.error !== null && <li className={styles.empty}>Could not load chats: {pages.error}</li>}
           </ul>
         </div>

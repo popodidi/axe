@@ -18,6 +18,8 @@ import {
   type BotSummary,
   type Chat,
   type ChatMessage,
+  type ChatQuery,
+  type ChatSearchKind,
   type FormState,
   type FormSubmitted,
   type NodeSummary,
@@ -123,6 +125,7 @@ type MessagesSlice = {
 type SearchSlice = {
   key: string;
   q: string;
+  chatKind: ChatSearchKind | null;
   limit: number;
   ids: number[];
   next: string | null;
@@ -189,8 +192,8 @@ type SubscriptionRecord = {
   listener: (snapshot: ViewSnapshot, rev: number) => void;
 };
 
-function searchKey(q: string, limit: number): string {
-  return `${limit}:${q.trim()}`;
+function searchKey(q: string, limit: number, chatKind?: ChatSearchKind | null): string {
+  return `${limit}:${chatKind ?? ""}:${q.trim()}`;
 }
 
 export class AxeDataHub {
@@ -546,6 +549,7 @@ export class AxeDataHub {
         nextSearches.set(k, {
           key: k,
           q: slice.q,
+          chatKind: slice.chatKind,
           limit: slice.limit,
           ids: [],
           next: null,
@@ -679,7 +683,7 @@ export class AxeDataHub {
     if (scope === "chats") {
       void this.fetchChatsList(force);
       for (const slice of this.chatSearches.values()) {
-        if (slice.refCount > 0) void this.fetchSearch(slice.q, slice.limit, force);
+        if (slice.refCount > 0) void this.fetchSearch(slice.q, slice.limit, force, slice.chatKind);
       }
       return;
     }
@@ -712,7 +716,7 @@ export class AxeDataHub {
       return;
     }
     if (scope.kind === "chats.search") {
-      void this.fetchSearch(scope.q, scope.limit ?? DEFAULT_SEARCH_LIMIT, force);
+      void this.fetchSearch(scope.q, scope.limit ?? DEFAULT_SEARCH_LIMIT, force, scope.chatKind ?? null);
       return;
     }
     if (scope.kind === "form.detail") {
@@ -755,7 +759,7 @@ export class AxeDataHub {
     }
     for (const slice of this.chatSearches.values()) {
       if (slice.refCount > 0) {
-        void this.fetchSearch(slice.q, slice.limit, force);
+        void this.fetchSearch(slice.q, slice.limit, force, slice.chatKind);
       }
     }
     const staleRefs: string[] = [];
@@ -1030,7 +1034,7 @@ export class AxeDataHub {
         return (await this.loadMessagesUntil(a.chatId, a.targetId, a.limit ?? DEFAULT_HISTORY_LIMIT)) as HubActionResult<A>;
       }
       case "loadMoreChats": {
-        return (await this.loadMoreChats(a.q, a.limit ?? DEFAULT_SEARCH_LIMIT)) as HubActionResult<A>;
+        return (await this.loadMoreChats(a.q, a.limit ?? DEFAULT_SEARCH_LIMIT, a.chatKind ?? null)) as HubActionResult<A>;
       }
       case "createBot": {
         if (!this.transport.createBot) {
@@ -1353,10 +1357,10 @@ export class AxeDataHub {
     }
   }
 
-  private async fetchSearch(q: string, limit: number, force: boolean): Promise<void> {
+  private async fetchSearch(q: string, limit: number, force: boolean, chatKind: ChatSearchKind | null = null): Promise<void> {
     if (!this.connected || this.disposed) return;
-    const key = searchKey(q, limit);
-    const slice = this.ensureSearchSlice(q, limit);
+    const key = searchKey(q, limit, chatKind);
+    const slice = this.ensureSearchSlice(q, limit, chatKind);
     const now = this.clock.now();
     if (!force && slice.status === "ready" && this.freshMs.search > 0 && now - slice.updatedAt < this.freshMs.search) {
       return;
@@ -1379,7 +1383,10 @@ export class AxeDataHub {
       let res: Result<{ chats: Chat[]; next: string | null }>;
       try {
         const trimmed = q.trim();
-        res = await this.transport.pageChats(trimmed ? { q: trimmed, limit } : { limit }, controller.signal);
+        const query: ChatQuery = { limit };
+        if (trimmed) query.q = trimmed;
+        if (chatKind) query.kind = chatKind;
+        res = await this.transport.pageChats(query, controller.signal);
       } catch (e) {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
@@ -1423,8 +1430,8 @@ export class AxeDataHub {
     return promise;
   }
 
-  private async loadMoreChats(q: string, limit: number): Promise<Result<{ loaded: number; next: string | null }>> {
-    const key = searchKey(q, limit);
+  private async loadMoreChats(q: string, limit: number, chatKind: ChatSearchKind | null = null): Promise<Result<{ loaded: number; next: string | null }>> {
+    const key = searchKey(q, limit, chatKind);
     const slice = this.chatSearches.get(key);
     if (!slice || slice.status !== "ready" || !slice.next || slice.loadingMore) {
       return { ok: true, value: { loaded: 0, next: slice?.next ?? null } };
@@ -1439,7 +1446,10 @@ export class AxeDataHub {
     let res: Result<{ chats: Chat[]; next: string | null }>;
     try {
       const trimmed = q.trim();
-      res = await this.transport.pageChats(trimmed ? { q: trimmed, cursor, limit } : { cursor, limit });
+      const query: ChatQuery = { cursor, limit };
+      if (trimmed) query.q = trimmed;
+      if (chatKind) query.kind = chatKind;
+      res = await this.transport.pageChats(query);
     } catch (e) {
       res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
     }
@@ -1955,13 +1965,14 @@ export class AxeDataHub {
     return slice;
   }
 
-  private ensureSearchSlice(q: string, limit: number): SearchSlice {
-    const key = searchKey(q, limit);
+  private ensureSearchSlice(q: string, limit: number, chatKind: ChatSearchKind | null = null): SearchSlice {
+    const key = searchKey(q, limit, chatKind);
     let slice = this.chatSearches.get(key);
     if (!slice) {
       slice = {
         key,
         q: q.trim(),
+        chatKind,
         limit,
         ids: [],
         next: null,
@@ -2041,7 +2052,7 @@ export class AxeDataHub {
         this.chatsList.refCount++;
         return;
       case "chats.search": {
-        const s = this.ensureSearchSlice(spec.q, spec.limit);
+        const s = this.ensureSearchSlice(spec.q, spec.limit, spec.chatKind ?? null);
         s.refCount++;
         s.lastUnobservedAt = null;
         return;
@@ -2091,7 +2102,7 @@ export class AxeDataHub {
         this.chatsList.refCount = Math.max(0, this.chatsList.refCount - 1);
         return;
       case "chats.search": {
-        const s = this.chatSearches.get(searchKey(spec.q, spec.limit));
+        const s = this.chatSearches.get(searchKey(spec.q, spec.limit, spec.chatKind ?? null));
         if (s) {
           s.refCount = Math.max(0, s.refCount - 1);
           if (s.refCount === 0) {
@@ -2165,7 +2176,7 @@ export class AxeDataHub {
         void this.fetchChatsList(force);
         return;
       case "chats.search":
-        void this.fetchSearch(spec.q, spec.limit, force);
+        void this.fetchSearch(spec.q, spec.limit, force, spec.chatKind ?? null);
         return;
       case "chat.messages":
         void this.fetchMessages(spec.chatId, spec.limit, force);
@@ -2350,7 +2361,7 @@ export class AxeDataHub {
         return snap;
       }
       case "chats.search": {
-        const slice = this.chatSearches.get(searchKey(spec.q, spec.limit));
+        const slice = this.chatSearches.get(searchKey(spec.q, spec.limit, spec.chatKind ?? null));
         const chats: Chat[] = [];
         if (slice) {
           for (const id of slice.ids) {
@@ -2361,6 +2372,7 @@ export class AxeDataHub {
         const snap: ChatsSearchSnapshot = {
           kind: "chats.search",
           q: spec.q.trim(),
+          chatKind: spec.chatKind ?? null,
           status: slice?.status ?? "idle",
           chats,
           next: slice?.next ?? null,
@@ -2504,7 +2516,7 @@ export class AxeDataHub {
 
   private notifySearch(key: string): void {
     for (const sub of this.subs.values()) {
-      if (sub.spec.kind === "chats.search" && searchKey(sub.spec.q, sub.spec.limit) === key) {
+      if (sub.spec.kind === "chats.search" && searchKey(sub.spec.q, sub.spec.limit, sub.spec.chatKind ?? null) === key) {
         this.emitSub(sub);
       }
     }
@@ -2641,5 +2653,5 @@ function touchKey(scope: TouchScope): string {
   if (scope.kind === "chat.messages") return `chat.messages:${scope.chatId}`;
   if (scope.kind === "form.detail") return `form.detail:${scope.formId}`;
   if (scope.kind === "node.stt") return `node.stt:${scope.node}`;
-  return `chats.search:${scope.limit ?? DEFAULT_SEARCH_LIMIT}:${scope.q.trim()}`;
+  return `chats.search:${scope.limit ?? DEFAULT_SEARCH_LIMIT}:${scope.chatKind ?? ""}:${scope.q.trim()}`;
 }

@@ -179,14 +179,15 @@ hovering a chip for 400 ms shows its preview card
 
 ## API
 
-`GET/POST /api/chats` (`?bot=`, `?archived=1`; with none of `q`, `limit`
-and `cursor`, every chat by latest message; with any of them, one page of
-the chats the caller is a member of, then the ones it only reads (the
+`GET/POST /api/chats` (`?bot=`, `?archived=1`; with none of `q`, `kind`,
+`limit` and `cursor`, every chat by latest message; with any of them, one page
+of the chats the caller is a member of, then the ones it only reads (the
 owner's view of a bot-to-bot chat), each by last activity (`updated_at`,
-newest first), of at most `limit` chats (default
-50, 1 to 200) whose title, bot member or (a thread's) parent title contains
-`q` (ASCII letters match either case), and `next`: the `cursor` of the following page, or
-`null` on the last), `GET/PATCH /api/chats/<id>`
+newest first), optionally restricted to `kind=direct` or `kind=thread`
+(capability `chat_kind_filter`; invalid values return 400), of at most `limit`
+chats (default 50, 1 to 200) whose title, bot member or (a thread's) parent
+title contains `q` (ASCII letters match either case), and `next`: the `cursor`
+of the following page, or `null` on the last), `GET/PATCH /api/chats/<id>`
 (`title`, `bot_wake`, `archived`), `GET/POST /api/chats/<id>/messages`
 (`?after=<id>` is the sync cursor, `?before=`, `?limit=`),
 `GET/PATCH /api/chats/<id>/messages/<msg>` (`text`, `buttons`, `react`,

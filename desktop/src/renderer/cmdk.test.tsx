@@ -12,7 +12,7 @@ import type { AxeApi, Result } from "../shared/ipc";
 import { botOf, chatOf, MockApi, withMockHub } from "../test/mock-api";
 import { eventually } from "../test/render";
 import { AxeContext } from "./api";
-import { CMDK_DEBOUNCE_MS, CMDK_PAGE, Cmdk, type CmdkItem } from "./components/cmdk";
+import { cleanDisplayTitle, CMDK_DEBOUNCE_MS, CMDK_PAGE, Cmdk, parseCmdkQuery, type CmdkItem } from "./components/cmdk";
 
 const at = (min: number) => new Date(Date.parse("2026-12-15T00:00:00Z") + min * 60_000).toISOString().replace(".000Z", "Z");
 
@@ -24,7 +24,7 @@ function mount(api: Pick<AxeApi, "pageChats"> & Partial<AxeApi>, fresh = [botOf(
   );
 }
 
-const labels = () => screen.queryAllByRole("option").map((o) => o.querySelector("span")!.textContent);
+const labels = () => screen.queryAllByRole("option").map((o) => o.querySelector("[data-label]")!.textContent);
 const flush = () => act(async () => {});
 
 /** Makes the list a 300 px window over 30 px rows, scrolled to `top`. */
@@ -268,5 +268,186 @@ describe("⌘K search", () => {
     await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
     await flush();
     expect(screen.getByRole("listbox").textContent).toBe("No matches");
+  });
+});
+
+describe("⌘K query grammar and title cleanup", () => {
+  it("parses bare, attached, spaced, and case-insensitive bot:/thread: prefixes without misparsing colons", () => {
+    expect(parseCmdkQuery("")).toEqual({ filter: null, chatKind: undefined, term: "" });
+    expect(parseCmdkQuery("ops")).toEqual({ filter: null, chatKind: undefined, term: "ops" });
+    expect(parseCmdkQuery("bot:")).toEqual({ filter: "bot", chatKind: "direct", term: "" });
+    expect(parseCmdkQuery("BOT:   ")).toEqual({ filter: "bot", chatKind: "direct", term: "" });
+    expect(parseCmdkQuery("bot:alex")).toEqual({ filter: "bot", chatKind: "direct", term: "alex" });
+    expect(parseCmdkQuery("bot: alex")).toEqual({ filter: "bot", chatKind: "direct", term: "alex" });
+    expect(parseCmdkQuery("Bot:  Alex  ")).toEqual({ filter: "bot", chatKind: "direct", term: "Alex" });
+    expect(parseCmdkQuery("thread:")).toEqual({ filter: "thread", chatKind: "thread", term: "" });
+    expect(parseCmdkQuery("THREAD:canvas")).toEqual({ filter: "thread", chatKind: "thread", term: "canvas" });
+    expect(parseCmdkQuery("thread: canvas plan")).toEqual({ filter: "thread", chatKind: "thread", term: "canvas plan" });
+    // Ordinary colons, URLs, and unknown prefixes remain literal unprefixed search.
+    expect(parseCmdkQuery("https://axe.example.com/d/spec")).toEqual({ filter: null, chatKind: undefined, term: "https://axe.example.com/d/spec" });
+    expect(parseCmdkQuery("error: timeout")).toEqual({ filter: null, chatKind: undefined, term: "error: timeout" });
+    expect(parseCmdkQuery("task:3927")).toEqual({ filter: null, chatKind: undefined, term: "task:3927" });
+    expect(parseCmdkQuery("foo bot:alex")).toEqual({ filter: null, chatKind: undefined, term: "foo bot:alex" });
+    // Repeated and combined prefixes apply only the leading scope and preserve the remainder literally.
+    expect(parseCmdkQuery("bot: bot:alex")).toEqual({ filter: "bot", chatKind: "direct", term: "bot:alex" });
+    expect(parseCmdkQuery("bot: thread:canvas")).toEqual({ filter: "bot", chatKind: "direct", term: "thread:canvas" });
+    expect(parseCmdkQuery("thread: bot:alex")).toEqual({ filter: "thread", chatKind: "thread", term: "bot:alex" });
+  });
+
+  it("cleans markdown syntax from auto-derived display titles while preserving explicit titles", () => {
+    expect(cleanDisplayTitle("**Confirmed: these reads bypass DataHub's dedup.** They are...")).toBe(
+      "Confirmed: these reads bypass DataHub's dedup. They are...",
+    );
+    expect(cleanDisplayTitle("The checked production DNS and certificate are valid. **Alex's ...")).toBe(
+      "The checked production DNS and certificate are valid. Alex's ...",
+    );
+    expect(cleanDisplayTitle("## Rollout checklist with `useHubChatSearch` and [PR #602](https://example.com)")).toBe(
+      "Rollout checklist with useHubChatSearch and PR #602",
+    );
+    expect(cleanDisplayTitle("> *Urgent* ~~old~~ update")).toBe("Urgent old update");
+    // Explicit plain titles and identifiers stay intact.
+    expect(cleanDisplayTitle("Deploy plan")).toBe("Deploy plan");
+    expect(cleanDisplayTitle("fix: auth_token_v2")).toBe("fix: auth_token_v2");
+    expect(cleanDisplayTitle("2 * 3 = 6")).toBe("2 * 3 = 6");
+    expect(cleanDisplayTitle("***")).toBe("***");
+  });
+});
+
+describe("⌘K bot: and thread: filters", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("filters bots (including unchatted) and threads via server kind, with active badge, clear button, and RC isolation", async () => {
+    const api = new MockApi(new Map(), false);
+    api.chats = [
+      chatOf(1, ["owner", "bot:alex"], { updated_at: at(50), unread: 2 }),
+      chatOf(2, ["owner", "bot:ops"], { updated_at: at(40) }),
+      chatOf(3, ["bot:alex", "bot:ops"], { updated_at: at(45) }),
+      chatOf(4, ["owner", "bot:alex"], {
+        kind: "thread",
+        title: "**Canvas** rollout checklist",
+        parent_chat_id: 1,
+        root_message_id: 9,
+        last_message: 10,
+        updated_at: at(60),
+      }),
+      // Empty and archived threads stay excluded.
+      chatOf(5, ["owner", "bot:alex"], { kind: "thread", title: "Empty thread", parent_chat_id: 1, root_message_id: 11, updated_at: at(70) }),
+      chatOf(6, ["owner", "bot:alex"], {
+        kind: "thread",
+        title: "Archived canvas",
+        parent_chat_id: 1,
+        root_message_id: 12,
+        last_message: 13,
+        updated_at: at(65),
+        archived_at: at(66),
+      }),
+    ];
+    const picked: CmdkItem[] = [];
+    const onTakeOver = vi.fn();
+    render(
+      <AxeContext.Provider value={withMockHub(api)}>
+        <Cmdk me="owner" fresh={[botOf("alex-fresh")]} activeDriver={{ bot: "alex" }} onTakeOver={onTakeOver} onPick={(i) => picked.push(i)} onClose={() => {}} />
+      </AxeContext.Provider>,
+    );
+    await flush();
+    // Unfiltered: RC takeover action first, then writable items (cleaned thread title), then fresh bot, then read-only.
+    expect(labels()).toEqual(["Take over from alex", "Canvas rollout checklist", "alex", "ops", "alex-fresh", "alex ↔ ops"]);
+    expect(document.getElementById("cmdk-rc-take-over")?.getAttribute("data-kind")).toBe("action");
+    expect(document.getElementById("cmdk-t4")?.getAttribute("data-kind")).toBe("thread");
+    expect(document.getElementById("cmdk-c1")?.getAttribute("data-kind")).toBe("bot");
+    expect(document.getElementById("cmdk-c1")?.hasAttribute("data-unread")).toBe(true);
+    expect(document.getElementById("cmdk-c3")?.getAttribute("data-kind")).toBe("readonly");
+
+    // Clicking the discoverability chip `bot:` activates the bot filter immediately without debounce.
+    fireEvent.click(screen.getByRole("button", { name: "bot:" }));
+    await flush();
+    expect(screen.getByTestId("cmdk-active-filter").textContent).toContain("Bots");
+    expect(labels()).toEqual(["alex", "ops", "alex-fresh", "alex ↔ ops"]);
+    // RC takeover is never misclassified as a bot result.
+    expect(labels()).not.toContain("Take over from alex");
+    expect(api.calls.filter((c) => c.method === "pageChats").at(-1)?.args[0]).toEqual({ kind: "direct", limit: CMDK_PAGE });
+
+    // `bot: alex` narrows bots (including unchatted fresh bots) after debounce.
+    const box = screen.getByRole("combobox");
+    fireEvent.change(box, { target: { value: "bot: alex" } });
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+    expect(labels()).toEqual(["alex", "alex-fresh", "alex ↔ ops"]);
+
+    // `thread:canvas` restricts to threads only (excludes direct chats and fresh bots).
+    fireEvent.change(box, { target: { value: "THREAD:canvas" } });
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+    expect(screen.getByTestId("cmdk-active-filter").textContent).toContain("Threads");
+    expect(labels()).toEqual(["Canvas rollout checklist"]);
+    expect(api.calls.filter((c) => c.method === "pageChats").at(-1)?.args[0]).toEqual({ q: "canvas", kind: "thread", limit: CMDK_PAGE });
+
+    // Enter picks the filtered thread and routes to its parent chat + thread id.
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(picked.map((i) => [i.chat, i.thread])).toEqual([[1, 4]]);
+
+    // Empty state for a filter with no matches offers Clear filter.
+    fireEvent.change(box, { target: { value: "thread: nonexistent" } });
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+    expect(screen.getByTestId("cmdk-empty").textContent).toContain("No threads matching");
+    fireEvent.click(screen.getByTestId("cmdk-empty").querySelector("button")!);
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+    expect((box as HTMLInputElement).value).toBe("nonexistent");
+  });
+
+  it("remains complete across multi-page older servers that ignore ?kind=", async () => {
+    // Simulate an older server that ignores `kind` and returns 50 threads on page 1, then 2 bots on page 2.
+    const page1 = Array.from({ length: CMDK_PAGE }, (_, i) =>
+      chatOf(i + 1, ["owner", "bot:cos"], {
+        kind: "thread",
+        title: `Thread ${i + 1}`,
+        parent_chat_id: 999,
+        root_message_id: i + 1,
+        last_message: i + 100,
+        updated_at: at(200 - i),
+      }),
+    );
+    const page2 = [chatOf(1001, ["owner", "bot:alex"], { updated_at: at(10) }), chatOf(1002, ["owner", "bot:ops"], { updated_at: at(5) })];
+    const pageChats = vi.fn(async (q: ChatQuery): Promise<Result<ChatPage>> => {
+      if (!q.cursor) return { ok: true, value: { chats: page1, next: "50@2026-12-15T00:00:00Z" } };
+      return { ok: true, value: { chats: page2, next: null } };
+    });
+    mount({ pageChats }, [botOf("fresh-bot")]);
+    await flush();
+    // Switch to `bot:`: page 1 has 0 bots after client-side guard, so nearEnd automatically fetches page 2!
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "bot:" } });
+    await flush();
+    await flush();
+    expect(labels()).toEqual(["alex", "ops", "fresh-bot"]);
+    expect(pageChats).toHaveBeenCalledWith({ kind: "direct", limit: CMDK_PAGE });
+    expect(pageChats).toHaveBeenCalledWith({ kind: "direct", cursor: "50@2026-12-15T00:00:00Z", limit: CMDK_PAGE });
+  });
+
+  it("drops stale replies across rapid filter switches and clamps keyboard selection when results shrink", async () => {
+    const { api, asked } = manual();
+    const picked: CmdkItem[] = [];
+    mount(api, [], (i) => picked.push(i));
+    await act(async () => asked[0].reply(page("alpha", "beta", "gamma")));
+    const box = screen.getByRole("combobox");
+    // Move selection to index 2 ("gamma").
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    // Rapidly switch from `bot:al` to `thread:deploy`.
+    fireEvent.change(box, { target: { value: "bot:al" } });
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    fireEvent.change(box, { target: { value: "thread:deploy" } });
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    const th = chatOf(9, ["owner", "bot:cos"], { kind: "thread", title: "Deploy plan", parent_chat_id: 1, root_message_id: 2, last_message: 3 });
+    await act(async () => asked[2].reply({ chats: [th], next: null }));
+    expect(labels()).toEqual(["Deploy plan"]);
+    // Late reply for `bot:al` must not replace `thread:deploy`.
+    await act(async () => asked[1].reply(page("alpha")));
+    expect(labels()).toEqual(["Deploy plan"]);
+    // Selection was at index 2, result set shrank to 1 -> Enter still picks the clamped item!
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(picked.map((i) => i.label)).toEqual(["Deploy plan"]);
   });
 });

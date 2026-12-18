@@ -26,6 +26,8 @@ export const CAP = {
   clientVersion: "client_version",
   /** Remote control: `?rc=1` on the chat socket, the `rc_*` frames. */
   rc: "rc",
+  /** Server-side `kind` filter on `GET /api/chats?kind=direct|thread`. */
+  chatKindFilter: "chat_kind_filter",
 } as const;
 
 export type Compat =

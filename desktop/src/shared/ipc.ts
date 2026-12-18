@@ -5,7 +5,7 @@
  * Main runs on every payload before it touches the network or the disk.
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
-import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
+import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
 import type { HubAction, HubActionResult, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
@@ -375,6 +375,12 @@ const key = (v: unknown) => {
   return k;
 };
 
+const optChatKind = (v: unknown): ChatSearchKind | undefined => {
+  if (v === undefined) return undefined;
+  if (v !== "direct" && v !== "thread") throw new InvalidPayload("chatKind: expected direct or thread");
+  return v;
+};
+
 /** Validators per invoke channel: each returns the checked arguments. */
 export const validate = {
   pageChats(q: unknown) {
@@ -383,6 +389,10 @@ export const validate = {
     if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
     const out: ChatQuery = { limit };
     if (r.q !== undefined) out.q = text(r.q, "q", 200);
+    if (r.kind !== undefined) {
+      if (r.kind !== "direct" && r.kind !== "thread") throw new InvalidPayload("kind: expected direct or thread");
+      out.kind = r.kind;
+    }
     if (r.cursor !== undefined) out.cursor = text(r.cursor, "cursor", 128);
     return [out] as const;
   },
@@ -611,7 +621,8 @@ export const validate = {
         const q = text(r.q, "q", 200);
         const limit = id(r.limit, "limit");
         if (limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
-        return [{ kind: "chats.search", q, limit }] as const;
+        const chatKind = optChatKind(r.chatKind);
+        return [{ kind: "chats.search", q, ...(chatKind ? { chatKind } : {}), limit }] as const;
       }
       case "chat.messages": {
         const chatId = id(r.chatId, "chatId");
@@ -657,7 +668,8 @@ export const validate = {
       } else if (r.kind === "chats.search") {
         const limit = optId(r.limit, "limit");
         if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
-        parsedScope = { kind: "chats.search", q: text(r.q, "q", 200), ...(limit !== undefined ? { limit } : {}) };
+        const chatKind = optChatKind(r.chatKind);
+        parsedScope = { kind: "chats.search", q: text(r.q, "q", 200), ...(chatKind ? { chatKind } : {}), ...(limit !== undefined ? { limit } : {}) };
       } else if (r.kind === "form.detail") {
         const [formId] = validate.form(r.formId);
         parsedScope = { kind: "form.detail", formId };
@@ -717,7 +729,8 @@ export const validate = {
         const q = text(r.q, "q", 200);
         const limit = optId(r.limit, "limit");
         if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
-        return [{ type: "loadMoreChats", q, ...(limit !== undefined ? { limit } : {}) }] as const;
+        const chatKind = optChatKind(r.chatKind);
+        return [{ type: "loadMoreChats", q, ...(chatKind ? { chatKind } : {}), ...(limit !== undefined ? { limit } : {}) }] as const;
       }
       case "createBot": {
         const [bot] = validate.createBot(r.bot);

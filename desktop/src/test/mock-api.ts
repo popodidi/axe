@@ -413,6 +413,7 @@ export class MockApi implements AxeApi {
       const after = q.cursor ? `${ro ? 0 : 1}|${at}#${id.padStart(12, "0")}` : null;
       const all = this.chats
         .filter((c) => !c.archived_at)
+        .filter((c) => !q.kind || c.kind === q.kind)
         .filter((c) => !term || has(c) || (c.kind === "thread" && this.chats.find((p) => p.id === c.parent_chat_id)?.title.toLowerCase().includes(term)))
         .sort((a, b) => (key(a) < key(b) ? 1 : -1))
         .filter((c) => after === null || key(c) < after);

@@ -1053,14 +1053,17 @@ pub const PAGE_MAX: i64 = 200;
 /// of (it can write there) first, then the read-only ones (the owner reading
 /// a bot-to-bot chat); within a rank by last activity (`updated_at`: a
 /// message, a rename, a member or archive change; newest first, ties by id).
-/// At most `limit` chats after `after`, and with `q` only the chats whose
+/// At most `limit` chats after `after`, optionally filtered to `kind`
+/// (`direct` or `thread`), and with `q` only the chats whose
 /// title, bot member's name or (a thread's) parent chat's title contains it,
 /// ignoring ASCII case (SQLite `lower`).
+#[allow(clippy::too_many_arguments)]
 pub fn page(
     conn: &Connection,
     who: &str,
     bot: Option<&str>,
     archived: bool,
+    kind: Option<&str>,
     q: &str,
     after: Option<&Cursor>,
     limit: i64,
@@ -1080,6 +1083,7 @@ pub fn page(
                       AND m.principal=?2 AND m.left_at IS NULL))
                  AND (?3 IS NULL OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
                       AND m.principal=?3 AND m.left_at IS NULL))
+                 AND (?9 IS NULL OR c.kind=?9)
                  AND (?4='' OR instr(lower(c.title), ?4) > 0
                       OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
                         AND m.left_at IS NULL AND m.principal LIKE 'bot:%'
@@ -1099,7 +1103,8 @@ pub fn page(
                 after.map(|a| &a.updated_at),
                 after.map(|a| a.id),
                 after.is_some_and(|a| a.read_only),
-                limit + 1
+                limit + 1,
+                kind
             ],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?

@@ -44,20 +44,90 @@
   flex-direction: column;
 }
 /* One compact row (48px, a standard palette input), empty or typed in:
-   fixed box and line, never shrunk by the list. The text sits midway
-   between the panel's top edge and the first row: the top padding matches
-   the list's, so the faint divider does not leave it looking high. */
-.input {
+   fixed box and line, never shrunk by the list. Filter discoverability
+   hints and the active-filter badge share this row without adding height. */
+.searchRow {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: var(--space-1);
   height: var(--cmdk-input-height);
-  padding: var(--space-6px) var(--space-2) 0;
-  border: 0;
+  padding-right: var(--space-12px);
   border-bottom: var(--border-subtle);
+}
+.input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--cmdk-input-height);
+  padding: var(--space-6px) var(--space-1) 0 var(--space-2);
+  border: 0;
   background: transparent;
   color: var(--text-primary);
   font: inherit;
   font-size: var(--text-h3);
   line-height: var(--lh-h3);
+}
+.searchAffordance {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-4px);
+  padding-top: var(--space-6px);
+}
+.filterHint {
+  display: inline-flex;
+  align-items: center;
+  height: var(--chip-height);
+  padding: 0 var(--space-6px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.filterHint:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.activeFilter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4px);
+  height: var(--chip-height);
+  padding: 0 var(--space-4px) 0 var(--space-6px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+.activeFilterIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+}
+.clearFilter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--unread-size);
+  height: var(--unread-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+  line-height: 1;
+  cursor: pointer;
+}
+.clearFilter:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 .list {
   max-height: var(--cmdk-list-height);
@@ -65,21 +135,80 @@
   padding: var(--space-6px);
   list-style: none;
 }
-/* One line per row: the label takes the room and ends in an ellipsis; the
-   side (activity, hint, time) keeps up to half the row, its hint ending in
-   one too. */
+/* One line per row: leading type icon + title take the room and end in an
+   ellipsis; the side (activity, unread, metadata, time) keeps up to half the
+   row, its metadata ending in an ellipsis too. */
 .item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-12px);
   min-width: 0;
-  padding: var(--space-1) var(--space-12px);
+  padding: var(--space-6px) var(--space-10px);
   border-radius: var(--radius-md);
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard);
 }
 .item[aria-selected="true"] {
   background: var(--surface-selected);
+}
+.item[data-readonly] {
+  opacity: var(--cmdk-readonly-opacity);
+}
+.item[data-readonly][aria-selected="true"] {
+  opacity: 1;
+}
+.main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-10px);
+  min-width: 0;
+}
+.icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: var(--cmdk-icon-well);
+  height: var(--cmdk-icon-well);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
+.icon[data-kind="bot"] {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+.icon[data-kind="thread"] {
+  border: var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+}
+.icon[data-kind="readonly"] {
+  border: var(--cmdk-border-dashed);
+  background: transparent;
+  color: var(--text-tertiary);
+}
+.icon[data-kind="action"] {
+  border: var(--drive-pill-border);
+  background: var(--drive-pill-bg);
+  color: var(--status-info);
+}
+.item[aria-selected="true"] .icon[data-kind="bot"] {
+  background: var(--surface-3);
+}
+.item[aria-selected="true"] .icon[data-kind="thread"] {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+.glyph {
+  width: var(--cmdk-icon-glyph);
+  height: var(--cmdk-icon-glyph);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .label,
 .hint {
@@ -90,7 +219,12 @@
 }
 .label {
   flex: 1 1 auto;
+  color: var(--text-primary);
   font-weight: var(--weight-medium);
+}
+.item[aria-selected="true"] .label,
+.item[data-unread] .label {
+  font-weight: var(--weight-semibold);
 }
 .side {
   display: inline-flex;
@@ -135,6 +269,36 @@
   color: var(--text-tertiary);
   font-size: var(--text-label);
 }
+.hint[data-kind="thread"] {
+  color: var(--text-secondary);
+}
+.hint[data-kind="action"] {
+  padding: 0 var(--space-4px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
 .empty {
-  padding: var(--space-1) var(--space-12px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: var(--space-10px) var(--space-12px);
+}
+.emptyAction {
+  padding: var(--space-2px) var(--space-1);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+.emptyAction:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }

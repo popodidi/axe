@@ -179,6 +179,20 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 - **⌘K** opens search, always centered across the full window (whether the
   companion is floating, docked left/right, or resized) over a scrim; the
   companion stays as it is underneath, and blocking app dialogs stay above it.
+  - Type any text to search bots, threads and chats together, or start a query
+    with a scope prefix (case-insensitive):
+    - `bot:` lists bot/direct chats (including bots with no chat yet);
+      `bot:alex` or `bot: alex` narrows by bot name.
+    - `thread:` lists threads; `thread:canvas` or `thread: canvas` searches
+      thread titles and parent-bot context.
+  - Only a single leading `bot:` or `thread:` prefix is treated as a filter:
+    URLs (`https://…`), colons inside ordinary text (`error: timeout`), and
+    other prefixes (`task:3927`) are searched literally without dropping terms,
+    and repeated or combined prefixes (such as `bot: thread:foo`) apply the
+    first scope and search the remainder literally.
+  - Filters paginate through the server (`GET /api/chats?kind=direct|thread` on
+    servers advertising `chat_kind_filter`; older servers fall back to
+    client-side filtering across pages).
 - **⌘.** will take control back from a bot driving the window; it does
   nothing until remote control ships.
 - With **Reduce motion** on in macOS, forms change at once.

@@ -34,7 +34,7 @@ import {
   type ViewSpec,
 } from "@axe-os/data-hub";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { BotSummary, Chat, ChatMessage, FormState, NodeSummary, ResolvedRef, RuntimesView, SttView } from "../shared/api-types";
+import type { BotSummary, Chat, ChatMessage, ChatSearchKind, FormState, NodeSummary, ResolvedRef, RuntimesView, SttView } from "../shared/api-types";
 import type { AxeApi } from "../shared/ipc";
 import { CAP } from "../shared/protocol";
 import { unwrap, useAxe } from "./api";
@@ -57,7 +57,7 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
     case "chats.summary":
       return { kind: "chats.summary", status: "loading", chats: [], error: null };
     case "chats.search":
-      return { kind: "chats.search", q: spec.q.trim(), status: "loading", chats: [], next: null, loadingMore: false, error: null };
+      return { kind: "chats.search", q: spec.q.trim(), chatKind: spec.chatKind ?? null, status: "loading", chats: [], next: null, loadingMore: false, error: null };
     case "chat.messages":
       return { kind: "chat.messages", chatId: spec.chatId, status: "loading", messages: [], hasMore: true, loadingOlder: false, error: null };
     case "refs.batch":
@@ -379,19 +379,24 @@ export function useHubRefs(refs: string[]): Map<string, ResolvedRef | null | und
  * debounce, keeping the previous query's list visible until the new query's
  * first page arrives, and paginating via `loadMoreChats`.
  */
-export function useHubChatSearch(query: string, debounceMs = 200, limit = DEFAULT_SEARCH_LIMIT) {
+export function useHubChatSearch(query: string, debounceMs = 200, limit = DEFAULT_SEARCH_LIMIT, chatKind?: ChatSearchKind) {
   const api = useAxe();
   const trimmed = query.trim();
-  const [debouncedQ, setDebouncedQ] = useState(trimmed);
+  const requestedKind = chatKind ?? null;
+  const [debounced, setDebounced] = useState<{ q: string; chatKind: ChatSearchKind | null }>({ q: trimmed, chatKind: requestedKind });
 
   useEffect(() => {
     if (!trimmed) return;
-    const t = setTimeout(() => setDebouncedQ(trimmed), debounceMs);
+    const t = setTimeout(() => setDebounced({ q: trimmed, chatKind: requestedKind }), debounceMs);
     return () => clearTimeout(t);
-  }, [trimmed, debounceMs]);
+  }, [trimmed, requestedKind, debounceMs]);
 
-  const activeQ = trimmed === "" ? "" : debouncedQ;
-  const spec = useMemo<ViewSpec>(() => ({ kind: "chats.search", q: activeQ, limit }), [activeQ, limit]);
+  const activeQ = trimmed === "" ? "" : debounced.q;
+  const activeKind = trimmed === "" ? requestedKind : debounced.chatKind;
+  const spec = useMemo<ViewSpec>(
+    () => (activeKind ? { kind: "chats.search", q: activeQ, chatKind: activeKind, limit } : { kind: "chats.search", q: activeQ, limit }),
+    [activeQ, activeKind, limit],
+  );
   const snap = useHubView(spec) as ChatsSearchSnapshot;
 
   // Keep the last settled snapshot visible while a new query is debouncing or loading.
@@ -403,16 +408,19 @@ export function useHubChatSearch(query: string, debounceMs = 200, limit = DEFAUL
   const shown = currentReady ? snap : (settled ?? snap);
 
   const more = useCallback(() => {
-    if (trimmed !== activeQ) return;
+    if (trimmed !== activeQ || requestedKind !== activeKind) return;
     if (snap.status !== "ready" || !snap.next || snap.loadingMore) return;
-    void api.hubAction({ type: "loadMoreChats", q: activeQ, limit });
-  }, [api, trimmed, activeQ, snap.status, snap.next, snap.loadingMore, limit]);
+    void api.hubAction({ type: "loadMoreChats", q: activeQ, ...(activeKind ? { chatKind: activeKind } : {}), limit });
+  }, [api, trimmed, activeQ, requestedKind, activeKind, snap.status, snap.next, snap.loadingMore, limit]);
 
   return {
     q: shown.q,
+    chatKind: shown.chatKind,
     chats: shown.chats,
     next: shown.next,
     loaded: shown.status === "ready" || shown.status === "error",
+    loading: !currentReady || trimmed !== activeQ || requestedKind !== activeKind,
+    loadingMore: shown.loadingMore,
     error: shown.error,
     more,
   };

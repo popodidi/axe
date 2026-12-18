@@ -23,7 +23,7 @@ test("⌘K with 240+ chats: one line per row, newest first, the next page on scr
   const rows = () =>
     page.$$eval('[role="option"]', (els) =>
       els.map((el) => {
-        const label = el.children[0] as HTMLElement;
+        const label = el.querySelector<HTMLElement>("[data-label]")!;
         const hint = el.querySelector<HTMLElement>("[data-hint]")!;
         return { h: el.getBoundingClientRect().height, lines: label.getClientRects().length + hint.getClientRects().length, cut: label.scrollWidth > label.clientWidth };
       }),
@@ -32,9 +32,11 @@ test("⌘K with 240+ chats: one line per row, newest first, the next page on scr
   expect(new Set(first.map((r) => r.h)).size).toBe(1);
   expect(first.every((r) => r.lines === 2)).toBe(true);
   expect(first.some((r) => r.cut)).toBe(true);
-  // A long label gives way: a thread's hint keeps its bot in full.
-  const hint = page.getByRole("option").filter({ hasText: "#240" }).locator("[data-hint]");
-  await expect(hint).toHaveText(/^Thread · /);
+  // A long label gives way: a thread's parent-bot context stays in full, with a distinct thread icon.
+  const threadRow = page.getByRole("option").filter({ hasText: "#240" });
+  await expect(threadRow).toHaveAttribute("data-kind", "thread");
+  const hint = threadRow.locator("[data-hint]");
+  await expect(hint).toHaveText(/^bot-\d+$/);
   expect(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   // Scrolling to the end loads the next page, still one line each.
   await page.getByRole("listbox").evaluate((el) => el.scrollTo(0, el.scrollHeight));
@@ -95,4 +97,36 @@ test("⌘K: a compact 48px search row, its text centred and midway between the p
   expect(Math.abs(g.text - g.centre)).toBeLessThanOrEqual(3);
   expect(Math.abs(g.text - g.mid)).toBeLessThanOrEqual(1);
   expect(g.width).toBe(600);
+});
+
+test("⌘K: bot: and thread: filters, distinct type glyphs, and narrow-width layout", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto("/?state=many");
+  await page.getByLabel("Message", { exact: true }).focus();
+  await page.keyboard.press(`${mod}+K`);
+  const options = page.getByRole("option");
+  await expect(options.first()).toBeVisible();
+  // Leading SVG glyphs for bot vs thread have distinct geometry (not color-only).
+  const glyphs = await page.evaluate(() => {
+    const bot = document.querySelector('[role="option"][data-kind="bot"] svg')?.innerHTML;
+    const thread = document.querySelector('[role="option"][data-kind="thread"] svg')?.innerHTML;
+    return { bot, thread };
+  });
+  expect(glyphs.bot).toBeTruthy();
+  expect(glyphs.thread).toBeTruthy();
+  expect(glyphs.bot).not.toBe(glyphs.thread);
+  // Narrow width: panel fits inside viewport without horizontal overflow.
+  const box = (await page.getByTestId("cmdk-panel").boundingBox())!;
+  expect(box.width).toBeLessThanOrEqual(390);
+  // Filter to threads: only thread rows appear, and active filter pill is visible.
+  await page.getByRole("combobox").fill("thread: #240");
+  await expect(page.getByTestId("cmdk-active-filter")).toContainText("Threads");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAttribute("data-kind", "thread");
+  // Filter to bots: only bot/readonly rows appear, no threads.
+  await page.getByRole("combobox").fill("bot: cos");
+  await expect(page.getByTestId("cmdk-active-filter")).toContainText("Bots");
+  await expect(options.first()).toHaveAttribute("data-kind", "bot");
+  const kinds = await options.evaluateAll((els) => els.map((e) => e.getAttribute("data-kind")));
+  expect(kinds.every((k) => k === "bot" || k === "readonly")).toBe(true);
 });

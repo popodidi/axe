@@ -2654,9 +2654,20 @@ fn a_bot_pair_chat_caps_a_wake_loop_but_not_the_next_ask() {
 /// Every page of `chat::page` for `who` and `q`, `limit` at a time: the
 /// chat ids in order, and how many pages it took.
 fn all_pages(c: &Connection, who: &str, q: &str, archived: bool, limit: i64) -> (Vec<i64>, usize) {
+    all_pages_kind(c, who, None, q, archived, limit)
+}
+
+fn all_pages_kind(
+    c: &Connection,
+    who: &str,
+    kind: Option<&str>,
+    q: &str,
+    archived: bool,
+    limit: i64,
+) -> (Vec<i64>, usize) {
     let (mut ids, mut pages, mut after) = (vec![], 0, None);
     loop {
-        let p = chat::page(c, who, None, archived, q, after.as_ref(), limit).unwrap();
+        let p = chat::page(c, who, None, archived, kind, q, after.as_ref(), limit).unwrap();
         assert!(p.chats.len() as i64 <= limit);
         pages += 1;
         ids.extend(p.chats.iter().map(|c| c.id));
@@ -2735,7 +2746,7 @@ fn chat_pages_go_by_last_activity_and_search_titles_and_bots() {
         );
     }
     // A page ends with a cursor only when more follow.
-    let p = chat::page(&c, "owner", None, false, "", None, 6).unwrap();
+    let p = chat::page(&c, "owner", None, false, None, "", None, 6).unwrap();
     assert_eq!(p.next, None);
 
     // Search: a title (any case), a bot member, a thread's parent title.
@@ -2782,6 +2793,54 @@ fn chat_pages_go_by_last_activity_and_search_titles_and_bots() {
     }
     assert_eq!(all_pages(&c, "owner", "b", false, 1).0, vec![cb, ab]);
     assert_eq!(all_pages(&c, "bot:a", "", false, 1).0, vec![ab, th.id, ca]);
+
+    // Kind filtering (`direct` / `thread`) is complete across pagination,
+    // preserves writable-before-read-only ranking, search, archived exclusion
+    // and non-owner permissions.
+    for limit in [1, 2, 50] {
+        assert_eq!(
+            all_pages_kind(&c, "owner", Some(chat::DIRECT), "", false, limit).0,
+            vec![cb, ca, cdz, ab],
+            "direct limit {limit}"
+        );
+        assert_eq!(
+            all_pages_kind(&c, "owner", Some(chat::THREAD), "", false, limit).0,
+            vec![th.id],
+            "thread limit {limit}"
+        );
+    }
+    assert_eq!(
+        all_pages_kind(&c, "owner", Some(chat::DIRECT), "alpha", false, 50).0,
+        vec![ca]
+    );
+    assert_eq!(
+        all_pages_kind(&c, "owner", Some(chat::THREAD), "alpha", false, 50).0,
+        vec![th.id]
+    );
+    assert_eq!(
+        all_pages_kind(&c, "owner", Some(chat::DIRECT), "deploy", false, 50).0,
+        Vec::<i64>::new()
+    );
+    assert_eq!(
+        all_pages_kind(&c, "owner", Some(chat::THREAD), "deploy", false, 50).0,
+        vec![th.id]
+    );
+    assert_eq!(
+        all_pages_kind(&c, "owner", Some(chat::DIRECT), "", true, 50).0[0],
+        ccy
+    );
+    assert_eq!(
+        all_pages_kind(&c, "bot:a", Some(chat::DIRECT), "", false, 1).0,
+        vec![ab, ca]
+    );
+    assert_eq!(
+        all_pages_kind(&c, "bot:a", Some(chat::THREAD), "", false, 1).0,
+        vec![th.id]
+    );
+    assert_eq!(
+        all_pages_kind(&c, "bot:b", Some(chat::THREAD), "", false, 50).0,
+        Vec::<i64>::new()
+    );
 
     // The cursor form, in either rank.
     for read_only in [false, true] {
@@ -2841,7 +2900,48 @@ fn the_chat_list_api_pages_only_when_asked() {
     assert_eq!(ids(&found), vec![made[1]], "{found}");
     assert_eq!(found["next"], Value::Null);
 
-    for bad in ["?cursor=nope", "?limit=0", "?limit=201", "?limit=x"] {
+    // Open a thread on p1 and verify `kind=direct` vs `kind=thread` over HTTP.
+    let (s, v) = send(
+        &srv,
+        "POST",
+        &format!("/api/chats/{}/messages", made[0]),
+        json!({"text": "Canvas rollout plan", "client": "test_api"}),
+    );
+    assert_eq!(s, 201, "{v}");
+    let root = v["id"].as_i64().unwrap();
+    let (s, v) = send(
+        &srv,
+        "POST",
+        &format!("/api/chats/{}/messages/{root}/thread", made[0]),
+        json!({}),
+    );
+    assert_eq!(s, 201, "{v}");
+    let th_id = v["id"].as_i64().unwrap();
+    let directs = srv.get("/api/chats?kind=direct&limit=2");
+    assert_eq!(ids(&directs).len(), 2, "{directs}");
+    let directs_next = directs["next"].as_str().unwrap().to_string();
+    let directs_rest = srv.get(&format!(
+        "/api/chats?kind=direct&limit=2&cursor={directs_next}"
+    ));
+    assert_eq!(ids(&directs_rest).len(), 1, "{directs_rest}");
+    assert_eq!(directs_rest["next"], Value::Null);
+    let mut direct_all = [ids(&directs), ids(&directs_rest)].concat();
+    direct_all.sort();
+    assert_eq!(direct_all, want);
+    assert!(!direct_all.contains(&th_id));
+
+    let threads = srv.get("/api/chats?kind=thread&q=canvas");
+    assert_eq!(ids(&threads), vec![th_id], "{threads}");
+    assert_eq!(threads["next"], Value::Null);
+
+    for bad in [
+        "?cursor=nope",
+        "?limit=0",
+        "?limit=201",
+        "?limit=x",
+        "?kind=bogus",
+        "?kind=group",
+    ] {
         assert_eq!(
             status(&srv, "GET", &format!("/api/chats{bad}")),
             400,

@@ -25,7 +25,7 @@ export function viewKey(spec: ViewSpec): string {
     case "chats.summary":
       return "chats.summary";
     case "chats.search":
-      return `chats.search:${spec.limit}:${spec.q.trim()}`;
+      return `chats.search:${spec.limit}:${spec.chatKind ?? ""}:${spec.q.trim()}`;
     case "chat.messages":
       return `chat.messages:${spec.chatId}:${spec.limit}`;
     case "refs.batch": {
@@ -122,7 +122,7 @@ export function computePatch(
     }
     case "chats.search": {
       const p = prev as ChatsSearchSnapshot;
-      if (p.q !== next.q) {
+      if (p.q !== next.q || p.chatKind !== next.chatKind) {
         return { subId, prevRev, rev, kind: "snapshot", data: next };
       }
       const { upsert, remove } = diffById(p.chats, next.chats);
@@ -137,6 +137,7 @@ export function computePatch(
         data: {
           kind: "chats.search",
           q: next.q,
+          chatKind: next.chatKind,
           status: next.status,
           next: next.next,
           loadingMore: next.loadingMore,
@@ -291,6 +292,7 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
       return {
         kind: "chats.search",
         q: d.q,
+        chatKind: d.chatKind,
         status: d.status,
         chats,
         next: d.next,

@@ -404,13 +404,24 @@ fn prune(c: &Call) -> Result<Reply, ServiceError> {
 fn list(c: &Call) -> Result<Reply, ServiceError> {
     let who = principal(c, None)?;
     let archived = matches!(c.req.query("archived"), Some("1" | "true"));
+    let kind = match c.req.query("kind") {
+        None | Some("") => None,
+        Some(k @ (messaging::DIRECT | messaging::THREAD)) => Some(k),
+        Some(other) => {
+            return Err(ServiceError::bad_request(format!(
+                "kind: expected {} or {} (got {other:?})",
+                messaging::DIRECT,
+                messaging::THREAD
+            )));
+        }
+    };
     let (q, cursor, limit) = (
         c.req.query("q"),
         c.req.query("cursor"),
         query_num(c, "limit")?,
     );
     let conn = c.host.conn(true);
-    if q.is_none() && cursor.is_none() && limit.is_none() {
+    if q.is_none() && cursor.is_none() && limit.is_none() && kind.is_none() {
         let all = messaging::list(&conn, &who, c.req.query("bot"), archived)?;
         return Reply::ok(json!({ "chats": all }));
     }
@@ -432,6 +443,7 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
         &who,
         c.req.query("bot"),
         archived,
+        kind,
         q.unwrap_or(""),
         after.as_ref(),
         limit,

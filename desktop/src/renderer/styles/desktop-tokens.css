@@ -123,6 +123,10 @@
   --cmdk-top: 16vh;
   --cmdk-input-height: 48px;
   --cmdk-list-height: 420px;
+  --cmdk-icon-well: 22px;
+  --cmdk-icon-glyph: 13px;
+  --cmdk-border-dashed: 1px dashed var(--border-color);
+  --cmdk-readonly-opacity: 0.78;
   --lightbox-inset: 48px;
   --unread-size: 18px;
   --status-dot: 7px;
