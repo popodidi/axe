@@ -21,7 +21,14 @@
 # `axe upgrade` refuses to replace it there (crates/axe/src/upgrade.rs);
 # the app updates it. Settings links it into PATH (src/main/cli/).
 appId: io.axe-os.desktop
-productName: Axe
+# Keep the on-disk bundle name (`Axe Desktop.app`) and unlocalized CFBundleName
+# (`Axe Desktop`) so upgrades replace `/Applications/Axe Desktop.app` in-place
+# (no second app) and Electron's `safeStorage` Keychain service (`Axe Desktop
+# Safe Storage`) + `userData` stay 100% continuous. The visible macOS display
+# name (`Axe`) is provided via `LSHasLocalizedDisplayName: true` + `InfoPlist.strings`
+# written by `afterPack` (scripts/after_pack.mjs).
+productName: Axe Desktop
+afterPack: ./scripts/after_pack.mjs
 copyright: Copyright © axe-os contributors
 directories:
   output: dist
@@ -60,6 +67,9 @@ mac:
   entitlementsInherit: build/entitlements.mac.plist
   minimumSystemVersion: "13.0"
   extendInfo:
+    # Display "Axe" in Finder, Dock, Spotlight, Launchpad, and the macOS menu bar
+    # via InfoPlist.strings while keeping the on-disk bundle `Axe Desktop.app`.
+    LSHasLocalizedDisplayName: true
     # Shown when macOS asks to allow Local Network access (macOS 15+): a
     # server on the LAN (http://<host>.lan, 192.168.x.x) needs it.
     NSLocalNetworkUsageDescription: Axe connects to axe servers on your local network.

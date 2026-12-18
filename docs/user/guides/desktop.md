@@ -23,19 +23,17 @@ in the same releases as Axe Core (the `axe` binary), in two channels (`desktop/e
 
 1. Download the `.dmg` for your chosen channel (Beta for tested releases; Edge
    for the latest `main` build).
-2. Open the `.dmg` and drag **Axe** into `/Applications`.
+2. Open the `.dmg` and drag **Axe** into `/Applications` (this replaces an existing installation in-place, preserving profiles, settings, and Keychain credentials).
 3. Eject the mounted disk image.
-4. If upgrading from an older `/Applications/Axe Desktop.app`, quit it and remove `/Applications/Axe Desktop.app` (profiles and settings stay in `~/Library/Application Support/Axe Desktop`).
 
-**What you should see:** `/Applications/Axe.app` exists and contains the
-bundled binary at `/Applications/Axe.app/Contents/Resources/bin/axe`.
+**What you should see:** **Axe** appears in `/Applications` (the underlying bundle path stays `/Applications/Axe Desktop.app` for in-place upgrade and Keychain continuity) and contains the bundled binary at `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
 
 ## 2. First open (unsigned builds)
 
 Until builds are signed with a Developer ID and notarized, macOS Gatekeeper
 blocks a double-click on first launch:
 
-1. In Finder, right-click (or Control-click) `/Applications/Axe.app`
+1. In Finder, right-click (or Control-click) **Axe** in `/Applications`
    and choose **Open**, then confirm **Open** in the dialog.
 2. If macOS still blocks it without an **Open** button, open **System Settings**
    → **Privacy & Security**, scroll to the Security section, and click
@@ -324,7 +322,7 @@ axe upgrade
   the symlink path, and the menu bar shows `CLI: /usr/local/bin/axe` (or
   `CLI: ~/.local/bin/axe`).
 - `readlink "$(which axe)"` points to
-  `/Applications/Axe.app/Contents/Resources/bin/axe`.
+  `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
 - `axe --version` prints the bundled binary's version and commit.
 - `axe upgrade` leaves the binary untouched and exits 1 with
   "Error: axe is managed by Axe; update via Axe → Check for
@@ -685,7 +683,7 @@ To remove Axe and all local state from a Mac:
 4. **Remove the app bundle:**
 
    ```sh
-   rm -rf "/Applications/Axe.app" "/Applications/Axe Desktop.app"
+   rm -rf "/Applications/Axe Desktop.app"
    ```
 
 5. **Remove app data** (optional — delete only if you do not want to keep local
@@ -702,5 +700,5 @@ To remove Axe and all local state from a Mac:
   not found, and `~/Library/LaunchAgents/io.axe-os.*.plist` does not exist.
 - `which axe` either returns nothing or resolves to your own manually installed
   `axe` (restored from `axe.bak` if applicable).
-- `/Applications/Axe.app` (and any older `/Applications/Axe Desktop.app`) and (if step 5 was run)
+- `/Applications/Axe Desktop.app` and (if step 5 was run)
   `~/Library/Application Support/Axe Desktop` no longer exist.

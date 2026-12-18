@@ -155,12 +155,32 @@ jobs:
           mnt=$(mktemp -d)
           hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
           trap 'hdiutil detach "$mnt" >/dev/null || true' EXIT
-          app="$mnt/Axe.app"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" = "Axe"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Contents/Info.plist")" = "Axe"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = "Axe"
+          app="$mnt/Axe Desktop.app"
+          # Unlocalized Info.plist keeps `Axe Desktop` so Finder replaces
+          # `/Applications/Axe Desktop.app` in-place (no second app) and
+          # Electron's `safeStorage` Keychain service (`Axe Desktop Safe Storage`)
+          # stays continuous; `LSHasLocalizedDisplayName` + `InfoPlist.strings`
+          # display "Axe" across macOS Finder, Dock, Spotlight and menu bar.
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" = "Axe Desktop"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Contents/Info.plist")" = "Axe Desktop"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = "Axe Desktop"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSHasLocalizedDisplayName' "$app/Contents/Info.plist")" = "true"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$VERSION"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = io.axe-os.desktop
+          swift - "$app" <<'SWIFT'
+          import Foundation
+          let appPath = CommandLine.arguments[1]
+          guard let bundle = Bundle(path: appPath) else { fatalError("cannot open bundle at \(appPath)") }
+          let unlocalized = bundle.infoDictionary?["CFBundleName"] as? String
+          let localizedName = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
+          let localizedDisplay = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+          let finderDisplay = FileManager.default.displayName(atPath: appPath)
+          print("macOS display verification: unlocalized=\(unlocalized ?? "nil") localizedName=\(localizedName ?? "nil") localizedDisplay=\(localizedDisplay ?? "nil") finderDisplay=\(finderDisplay)")
+          precondition(unlocalized == "Axe Desktop", "unlocalized CFBundleName must stay Axe Desktop for safeStorage continuity")
+          precondition(localizedName == "Axe", "localized CFBundleName must be Axe")
+          precondition(localizedDisplay == "Axe", "localized CFBundleDisplayName must be Axe")
+          precondition(finderDisplay == "Axe", "Finder displayName must be Axe")
+          SWIFT
           test "$("$app/Contents/Resources/bin/axe" --version)" = "$(target/release/axe --version)"
           # macOS asks for Local Network access with this text (a LAN server).
           /usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "$app/Contents/Info.plist"
@@ -186,7 +206,7 @@ jobs:
             codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^Signature=adhoc$'
             codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^Sealed Resources version=2 '
           fi
-          unzip -l "$zip" | grep -q 'Axe.app/Contents/Resources/bin/axe'
+          unzip -l "$zip" | grep -q 'Axe Desktop.app/Contents/Resources/bin/axe'
           out="$RUNNER_TEMP/desktop-$CHANNEL"
           mkdir -p "$out"
           cp "$dmg" "$zip" "$zip.blockmap" "$yml" "$out/"

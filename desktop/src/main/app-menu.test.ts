@@ -84,13 +84,15 @@ describe("appMenuTemplate", () => {
     expect(tpl.map((m) => m.role ?? m.label)).toEqual(["Axe", "fileMenu", "editMenu", "viewMenu", "windowMenu"]);
 
     const appSubmenu = tpl[0].submenu as MenuItemConstructorOptions[];
-    expect(appSubmenu[0]).toEqual({ role: "about" });
+    expect(appSubmenu[0]).toEqual({ role: "about", label: "About Axe" });
     expect(appSubmenu[1]).toMatchObject({
       id: "check-for-updates",
       label: "Check for Updates…",
       enabled: true,
     });
     expect(appSubmenu[2]).toEqual({ type: "separator" });
+    expect(appSubmenu[5]).toEqual({ role: "hide", label: "Hide Axe" });
+    expect(appSubmenu[9]).toEqual({ role: "quit", label: "Quit Axe" });
     expect(appSubmenu.map((i) => i.role ?? i.id ?? i.type)).toEqual([
       "about",
       "check-for-updates",

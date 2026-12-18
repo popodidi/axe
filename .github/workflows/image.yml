@@ -285,7 +285,7 @@ jobs:
             echo
             echo "## Axe"
             echo
-            echo "Axe for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$EDGE_VERSION-arm64.dmg\` and drag Axe into Applications. If upgrading from \`Axe Desktop.app\`, remove the old \`/Applications/Axe Desktop.app\` after dragging \`Axe.app\` into Applications (profiles and settings stay in \`~/Library/Application Support/Axe Desktop\`). Axe on the Edge channel (Settings → Updates) finds newer builds by itself."
+            echo "Axe for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$EDGE_VERSION-arm64.dmg\` and drag Axe into Applications (replaces an existing installation in-place, preserving profiles, settings, and Keychain credentials). Axe on the Edge channel (Settings → Updates) finds newer builds by itself."
             echo
             echo '```'
             (cd "$dist" && sha256sum "${desktop[@]}")

@@ -390,7 +390,7 @@ app.whenReady().then(async () => {
   };
   const updateAppMenu = () => {
     appMenu?.update({
-      appName: app.isPackaged ? app.name : APP_DISPLAY_NAME,
+      appName: APP_DISPLAY_NAME,
       update: updates.state,
     });
   };

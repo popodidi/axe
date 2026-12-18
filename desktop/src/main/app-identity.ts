@@ -1,12 +1,13 @@
 /**
- * User-visible app name and storage-path continuity across the rename from
- * `Axe Desktop` to `Axe`.
+ * User-visible app name and storage-path continuity across the display-name
+ * rename from `Axe Desktop` to `Axe`.
  *
- * `electron-builder.yml` sets `productName: Axe` (so the macOS bundle is
- * `Axe.app` and `CFBundleName` / `CFBundleDisplayName` are `Axe`), while
- * keeping `appId: io.axe-os.desktop`, the `axe-desktop://` URL scheme, and
- * the packaged `userData` directory at `<appData>/Axe Desktop` so existing
- * profiles, settings, local daemons, and launchd plists are never stranded.
+ * `electron-builder.yml` keeps `productName: Axe Desktop` (so the on-disk
+ * macOS bundle stays `Axe Desktop.app` for in-place replacement and Electron's
+ * unlocalized `infoDictionary["CFBundleName"]` stays `"Axe Desktop"` for
+ * macOS `safeStorage` Keychain continuity), while `LSHasLocalizedDisplayName`
+ * + `InfoPlist.strings` display `"Axe"` across Finder, Dock, Spotlight, and
+ * the macOS application menu.
  */
 import { join } from "node:path";
 

@@ -228,7 +228,7 @@ jobs:
             echo
             echo "## Axe"
             echo
-            echo "macOS on Apple Silicon: open \`Axe-Desktop-$VERSION-arm64.dmg\` and drag Axe into Applications. If upgrading from \`Axe Desktop.app\`, remove the old \`/Applications/Axe Desktop.app\` after dragging \`Axe.app\` into Applications (profiles and settings stay in \`~/Library/Application Support/Axe Desktop\`). It checks this repository's releases for updates (the beta channel; Settings → Updates)."
+            echo "macOS on Apple Silicon: open \`Axe-Desktop-$VERSION-arm64.dmg\` and drag Axe into Applications (replaces an existing installation in-place, preserving profiles, settings, and Keychain credentials). It checks this repository's releases for updates (the beta channel; Settings → Updates)."
             echo
             echo "## Assets (sha256)"
             echo
