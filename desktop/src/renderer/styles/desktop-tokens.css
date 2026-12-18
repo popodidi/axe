@@ -75,8 +75,8 @@
   --rail-mini-glyph: 12px;
   --rail-eye-glyph: 14px;
   --popover-thread-dot: 6px;
-  /* Scoped liquid-glass-like selected pill tokens (list-selection surfaces
-     only: sidebar, ⌘K, local title switchers, Settings rail). Pure CSS
+  /* Scoped liquid-glass-like selected pill tokens (expressive list-selection
+     surfaces only: chat sidebar, ⌘K, local title switchers). Pure CSS
      luminance gradient + top specular + rim + soft depth; zero backdrop blur. */
   --pill-selected-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.125) 0%, rgba(255, 255, 255, 0.058) 100%);
   --pill-selected-border: 1px solid rgba(255, 255, 255, 0.13);
@@ -212,6 +212,13 @@
   --settings-input-width: 288px;
   --settings-select-width: 224px;
   --settings-control-radius: 8px;
+  /* Quiet flat Settings rail tokens: scoped to settings-dialog so chat
+     sidebar keeps its expressive raised selection pill. */
+  --settings-nav-hover-bg: rgba(255, 255, 255, 0.045);
+  --settings-nav-selected-bg: rgba(255, 255, 255, 0.085);
+  --settings-nav-selected-border: 1px solid transparent;
+  --settings-nav-focus-border: 1px solid rgba(255, 255, 255, 0.18);
+  --settings-nav-selected-focus-border: 1px solid rgba(255, 255, 255, 0.28);
   --shadow-pill: 0 12px 32px #00000080, 0 1px 4px #0000004d;
   --shadow-hud: 0 24px 64px #00000094, 0 2px 12px #0000005c;
   --scrim: #00000085;
@@ -254,6 +261,11 @@
   --pill-focus-border: 1px solid rgba(0, 0, 0, 0.18);
   --pill-selected-focus-border: 1px solid rgba(0, 0, 0, 0.28);
   --pill-ancestor-bg: rgba(0, 0, 0, 0.04);
+  --settings-nav-hover-bg: rgba(0, 0, 0, 0.035);
+  --settings-nav-selected-bg: rgba(0, 0, 0, 0.065);
+  --settings-nav-selected-border: 1px solid transparent;
+  --settings-nav-focus-border: 1px solid rgba(0, 0, 0, 0.16);
+  --settings-nav-selected-focus-border: 1px solid rgba(0, 0, 0, 0.24);
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
@@ -263,6 +275,8 @@
     --pill-selected-highlight: inset 0 0 0 0 transparent;
     --pill-selected-shadow: none;
     --pill-ancestor-bg: var(--surface-2);
+    --settings-nav-selected-bg: var(--surface-selected);
+    --settings-nav-selected-border: 1px solid var(--border-control-color);
   }
   :root[data-theme="light"] {
     --pill-selected-bg: #ffffff;
@@ -270,6 +284,8 @@
     --pill-selected-highlight: inset 0 0 0 0 transparent;
     --pill-selected-shadow: none;
     --pill-ancestor-bg: var(--surface-2);
+    --settings-nav-selected-bg: var(--surface-selected);
+    --settings-nav-selected-border: 1px solid var(--border-control-color);
   }
 }
 

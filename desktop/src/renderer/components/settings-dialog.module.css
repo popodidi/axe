@@ -66,7 +66,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4px);
-  margin-bottom: var(--space-4px);
+  margin-bottom: var(--space-6px);
   padding: var(--space-1);
   border: var(--card-border);
   border-radius: var(--radius-md);
@@ -103,36 +103,51 @@
 .item {
   display: flex;
   align-items: center;
+  min-width: 0;
   min-height: var(--control-height-default);
   padding: 0 var(--space-1);
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--settings-control-radius);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
   text-align: left;
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+.itemLabel {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .item:hover {
-  background: var(--surface-hover);
+  background: var(--settings-nav-hover-bg);
   color: var(--text-primary);
 }
 .item:focus-visible {
-  border: var(--pill-focus-border);
-  background: var(--surface-hover);
+  border: var(--settings-nav-focus-border);
+  background: var(--settings-nav-hover-bg);
   color: var(--text-primary);
   outline: none;
 }
 .item[aria-current="page"] {
-  border: var(--pill-selected-border);
-  background: var(--pill-selected-bg);
-  box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
+  border: var(--settings-nav-selected-border);
+  background: var(--settings-nav-selected-bg);
   color: var(--text-primary);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
+}
+.item[aria-current="page"]:hover {
+  background: var(--settings-nav-selected-bg);
+  color: var(--text-primary);
 }
 .item[aria-current="page"]:focus-visible {
-  border: var(--pill-selected-focus-border);
+  border: var(--settings-nav-selected-focus-border);
 }
 
 /* The pane */

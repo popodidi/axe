@@ -672,7 +672,7 @@ export function SettingsDialog({
 function RailItem({ label, current, onClick }: { label: string; current: boolean; onClick: () => void }) {
   return (
     <button type="button" className={styles.item} aria-current={current ? "page" : undefined} onClick={onClick}>
-      {label}
+      <span className={styles.itemLabel}>{label}</span>
     </button>
   );
 }
