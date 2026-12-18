@@ -765,4 +765,123 @@ describe("AxeDataHub", () => {
     sStt.unsubscribe();
     hub.dispose();
   });
+
+  it("search.resources caches with TTL, cancels via AbortSignal on reset, falls back on 404, and invalidates on topics_changed", async () => {
+    const clock = new FakeClock();
+    const signals: AbortSignal[] = [];
+    let call = 0;
+    const first = deferred<Result<import("@axe-os/api-types").SearchResponse>>();
+    const okFacet = { status: "ok" as const, has_more: false, next_cursor: null, hint: null };
+    const searchResources = vi.fn<NonNullable<AxeTransport["searchResources"]>>(
+      async (q, signal) => {
+        if (signal) signals.push(signal);
+        call += 1;
+        if (q.q === "ship" && call === 1) return first.promise;
+        if (q.q === "old") {
+          return {
+            ok: false,
+            error: "Not Found",
+            status: 404,
+          };
+        }
+        return {
+          ok: true,
+          value: {
+            q: q.q ?? "",
+            items: [
+              {
+                ref: "task:42",
+                kind: "task",
+                id: "42",
+                title: "Ship mentions",
+                subtitle: "open",
+                owner: "bot:ops",
+                updated_at: "2026-12-18T00:00:00Z",
+                path_or_id: "42",
+                archived: false,
+                exact_id: false,
+              },
+            ],
+            next_cursor: null,
+            facets: {
+              bot: okFacet,
+              task: okFacet,
+              doc: okFacet,
+              blob: okFacet,
+            },
+          },
+        };
+      },
+    );
+
+    const transport = makeTransport({ searchResources });
+    const hub = new AxeDataHub({ transport, clock });
+    hub.setConnected(true);
+
+    const seen: ViewSnapshot[] = [];
+    const sub1 = hub.subscribe(
+      { kind: "search.resources", q: "ship", kinds: ["task"], scope: "chat:1" },
+      (s) => seen.push(s),
+    );
+    expect(searchResources).toHaveBeenCalledTimes(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    // Profile switch (reset) aborts in-flight search request and drops stale response.
+    hub.reset();
+    expect(signals[0]?.aborted).toBe(true);
+    first.resolve({
+      ok: true,
+      value: {
+        q: "ship",
+        items: [],
+        next_cursor: null,
+        facets: {
+          bot: okFacet,
+          task: okFacet,
+          doc: okFacet,
+          blob: okFacet,
+        },
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    sub1.unsubscribe();
+    hub.setConnected(true);
+
+    // Older server 404 -> graceful unsupported fallback (no error).
+    const seen404: ViewSnapshot[] = [];
+    const sub2 = hub.subscribe({ kind: "search.resources", q: "old" }, (s) => seen404.push(s));
+    await Promise.resolve();
+    await Promise.resolve();
+    const last404 = seen404[seen404.length - 1];
+    expect(last404?.kind).toBe("search.resources");
+    if (last404?.kind === "search.resources") {
+      expect(last404.unsupported).toBe(true);
+      expect(last404.error).toBeNull();
+    }
+    sub2.unsubscribe();
+
+    // Normal search populates snapshot and invalidates on topics_changed(["tasks"]).
+    const beforeSub3 = searchResources.mock.calls.length;
+    const seenOk: ViewSnapshot[] = [];
+    const sub3 = hub.subscribe({ kind: "search.resources", q: "mentions" }, (s) => seenOk.push(s));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(searchResources).toHaveBeenCalledTimes(beforeSub3 + 1);
+    const lastOk = seenOk[seenOk.length - 1];
+    expect(lastOk?.kind).toBe("search.resources");
+    if (lastOk?.kind === "search.resources") {
+      expect(lastOk.unsupported).toBe(false);
+      expect(lastOk.items[0]?.ref).toBe("task:42");
+    }
+
+    hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["tasks"] });
+    clock.advance(250);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(searchResources).toHaveBeenCalledTimes(beforeSub3 + 2);
+
+    sub3.unsubscribe();
+    hub.dispose();
+  });
 });

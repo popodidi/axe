@@ -577,6 +577,12 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
               }
             }
 
+            // When the mention picker is closed, let Escape bubble to the outer HUD/modal
+            // without ProseMirror's captureKeyDown calling preventDefault().
+            if (event.key === "Escape") {
+              return true;
+            }
+
             // Plain Enter sends the message when picker is closed.
             if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
               event.preventDefault();

@@ -125,7 +125,7 @@ for (const by of ["enter", "click"] as const) {
       const api = (window as unknown as { lab: { api: { chats: { id: number }[]; emit(e: unknown): void } } }).lab.api;
       api.emit({ type: "chat_changed", chat_id: 9, chat: structuredClone(api.chats.find((c) => c.id === 9)) });
     });
-    await expect(page.getByPlaceholder("Message tn…")).toBeVisible();
+    await expect(page.locator('[data-placeholder="Message tn…"]')).toBeVisible();
     await expectComposer(page, "Message tn…");
   });
 
