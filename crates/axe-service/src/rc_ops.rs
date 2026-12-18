@@ -107,10 +107,15 @@ pub static END: Op = Op {
 /// The `{client}` that names no client: the only one connected.
 pub const ONLY: &str = "-";
 
-/// How long a client has to answer, by default and at most
-/// (`?timeout_ms=`).
+/// How long a client has to answer after consent is granted (or not needed),
+/// by default and at most (`?timeout_ms=`).
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 pub const TIMEOUT_MAX: Duration = Duration::from_secs(30);
+
+/// How long a client may hold a bot consent prompt open, by default and at
+/// most (`?consent_timeout_ms=`; `0` means no wait / immediate `rc_consent_pending`).
+pub const CONSENT_TIMEOUT: Duration = Duration::from_secs(60);
+pub const CONSENT_TIMEOUT_MAX: Duration = Duration::from_secs(120);
 
 fn list(c: &Call) -> Result<Reply, ServiceError> {
     Reply::ok(json!({"clients": c.host.rc_clients()}))
@@ -153,7 +158,7 @@ fn end(c: &Call) -> Result<Reply, ServiceError> {
     relay(c, "end", None, json!({}), None, None)
 }
 
-fn parse_if_rev(raw: Option<&Value>) -> Result<Option<u64>, ServiceError> {
+pub fn parse_if_rev(raw: Option<&Value>) -> Result<Option<u64>, ServiceError> {
     match raw {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v
@@ -163,7 +168,7 @@ fn parse_if_rev(raw: Option<&Value>) -> Result<Option<u64>, ServiceError> {
     }
 }
 
-fn parse_reason(raw: Option<&str>) -> Result<Option<String>, ServiceError> {
+pub fn parse_reason(raw: Option<&str>) -> Result<Option<String>, ServiceError> {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
         None => Ok(None),
         Some(s) if s.chars().count() <= 200 && !s.chars().any(char::is_control) => {
@@ -175,7 +180,7 @@ fn parse_reason(raw: Option<&str>) -> Result<Option<String>, ServiceError> {
     }
 }
 
-fn parse_reason_val(raw: Option<&Value>) -> Result<Option<String>, ServiceError> {
+pub fn parse_reason_val(raw: Option<&Value>) -> Result<Option<String>, ServiceError> {
     match raw {
         None | Some(Value::Null) => Ok(None),
         Some(v) => match v.as_str() {
@@ -197,6 +202,19 @@ pub fn parse_timeout(raw: Option<&str>) -> Result<Duration, ServiceError> {
     }
 }
 
+/// Parses `?consent_timeout_ms=`, clamping to `[0, CONSENT_TIMEOUT_MAX]`
+/// (default [`CONSENT_TIMEOUT`]). `0` disables consent waiting (`--no-wait`).
+pub fn parse_consent_timeout(raw: Option<&str>) -> Result<Duration, ServiceError> {
+    match raw {
+        None => Ok(CONSENT_TIMEOUT),
+        Some(t) => Ok(t
+            .parse::<u64>()
+            .map(Duration::from_millis)
+            .map_err(|_| ServiceError::bad_request(format!("invalid consent_timeout_ms {t:?}")))?
+            .min(CONSENT_TIMEOUT_MAX)),
+    }
+}
+
 /// One request to the client the call names, and its answer: the client's
 /// reply as it sent it, or its error as a [`ServiceError`] (a 4xx: a
 /// client never reports a server fault).
@@ -209,7 +227,22 @@ fn relay(
     reason: Option<String>,
 ) -> Result<Reply, ServiceError> {
     let timeout = parse_timeout(c.req.query("timeout_ms"))?;
-    let mut req = json!({"verb": verb, "actor": actor(c.host, c.caller), "body": body});
+    let consent_timeout = if verb == "end" {
+        Duration::ZERO
+    } else {
+        parse_consent_timeout(c.req.query("consent_timeout_ms"))?
+    };
+    let actor_val = actor(c.host, c.caller);
+    let is_bot = actor_val["kind"].as_str() == Some("bot");
+    let mut req = json!({
+        "verb": verb,
+        "actor": actor_val,
+        "body": body,
+        "timeout_ms": timeout.as_millis() as u64,
+    });
+    if is_bot && verb != "end" {
+        req["consent_timeout_ms"] = json!(consent_timeout.as_millis() as u64);
+    }
     if let Some(p) = path {
         req["path"] = json!(p);
     }
@@ -219,7 +252,12 @@ fn relay(
     if let Some(reason) = reason {
         req["reason"] = json!(reason);
     }
-    let reply = c.host.rc_request(c.req.param("client"), req, timeout)?;
+    let overall = if is_bot && verb != "end" {
+        consent_timeout + timeout
+    } else {
+        timeout
+    };
+    let reply = c.host.rc_request(c.req.param("client"), req, overall)?;
     if reply["ok"].as_bool() == Some(true) {
         return Reply::ok(reply.get("body").cloned().unwrap_or(Value::Null));
     }

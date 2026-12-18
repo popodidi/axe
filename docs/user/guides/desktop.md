@@ -465,28 +465,36 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 - **Owner calls** apply immediately without a lease (no window frame,
   attribution line only) and pause any active bot driver. Task runs and
   non-run credentials are refused with `rc_denied`.
-- **Bot per-run leases and consent:** a bot run's first `axe rc` call opens
-  a consent dialog (**Don't allow**, **Always allow `<bot>`**, **Allow
-  once** for this run only) and returns `rc_consent_pending` until answered.
-  **Always allow** is stored locally on this Mac and revocable in
-  **Settings → Remote Control**. Three consecutive refusals mute that bot's
-  prompts until re-enabled in Settings. `private` reads are owner-only,
-  `view` writes are permitted under a lease, `settings` and `destructive`
-  entries always ask individually, and `data` entries are never bot-writable.
+- **Bot per-run leases and consent:** a bot run's first `axe rc` call validates
+  the request and opens a consent dialog (**Don't allow**, **Always allow `<bot>`**,
+  **Allow once** for this run only), waiting up to `--consent-timeout` (default 60 s,
+  max 120 s; `--no-wait` returns `rc_consent_pending` immediately). Clicking
+  **Allow once** executes that exact pending request immediately in the same live
+  run; **Always allow** executes it and also stores the bot locally on this Mac
+  (revocable in **Settings → Remote Control**). Unanswered prompts expire cleanly
+  with `rc_consent_timeout` without incrementing the refusal counter; three
+  consecutive refusals mute that bot's prompts until re-enabled in Settings.
+  `private` reads are owner-only, `view` writes are permitted under a lease,
+  `settings` and `destructive` entries always ask individually (and execute once
+  on approval), and `data` entries are never bot-writable.
 - **Driving indicator, pause, takeover and undo:** a reading bot shows a
-  neutral Watching pill (**Stop**); a writing bot shows an inset info-blue
-  window frame, a Driving pill with `⌘.` and **Take over**, a one-shot
+  compact neutral `<bot> · Watching` pill (**Stop**, full detail in tooltip);
+  a writing bot shows an inset info-blue window frame, a compact `<bot> · Driving`
+  pill with `⌘.` and **Take over** (full detail in tooltip), a one-shot
   touched flash (disabled under reduced motion), and an attribution line
-  with **Undo**. Any owner pointer/keyboard input (or owner CLI write)
-  pauses the bot driver (`rc_user_active` with `retry_after_ms`) until 2 s
-  after the last input or **Resume**. Pressing **⌘.**, clicking **Take
+  with **Undo**. Any owner pointer/keyboard input outside the pill/consent modal
+  (or owner CLI write) pauses the bot driver (`rc_user_active` with `retry_after_ms`)
+  until 2 s after the last input or **Resume**. Pressing **⌘.**, clicking **Take
   over**/**Stop**, or choosing **Take over** in ⌘K ends the lease
   permanently for that run, posts a short notice in the bot's chat, and
   offers **Undo all** for 10 s (preserving any path you edited afterward).
-  Leases also end on `axe rc end`, after 2 min without an rc call, when
+  Leases and pending prompts also clear immediately when the bot run ends,
+  on `axe rc end`, on disconnect, after 2 min without an rc call, when
   **Settings → Remote Control** is turned Off, or when Desktop restarts.
-- Each call waits up to 5 s for Desktop (`--timeout`, at most 30 s); with
-  the window closed it fails with `rc_unavailable`.
+- Each call waits up to 5 s (`--timeout`, at most 30 s) for Desktop to execute
+  after consent, plus up to 60 s (`--consent-timeout`, at most 120 s; or
+  `--no-wait`) for a bot consent prompt; with the window closed it fails with
+  `rc_unavailable`.
 - `axe rc watch [PATH…]` streams an initial `snapshot` followed by
   revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
   lifecycle events, ending with `offline` if Desktop disconnects or

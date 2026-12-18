@@ -706,8 +706,8 @@ restart forgets the list until the clients reconnect.
 - `rc.end` (`POST /api/rc/clients/{client}/lease/end`, perm `rc.read`) ends the
   caller's active lease on the client (final for that run) and returns
   `{"ended": true|false, "reason": "ended"}`.
-- `GET /api/rc/clients/{client}/watch` (`axe rc watch [PATH…]`, `?paths=a,b`, `?reason=`, `?timeout_ms=`, perm `rc.read`) is an SSE stream adapter (not a unary Op): it waits up to `timeout_ms` for the client's initial `snapshot` (or a client `error` such as `rc_denied` / `rc_consent_pending` / `rc_unknown` / `rc_unavailable` as a 4xx JSON reply before sending 200 headers), then streams `event: snapshot`, `event: patch` (coalesced at 50 ms on the client), `event: lease` (`pending` / `watching` / `driving` / `paused` / `ended`), `: keepalive`, and ends with `event: offline` when the client disconnects or `event: error` (`rc_slow` or `rc_ended`) if the subscriber falls behind or its lease ends.
-- Every call takes `?timeout_ms=` (default 5000, at most 30000).
+- `GET /api/rc/clients/{client}/watch` (`axe rc watch [PATH…]`, `?paths=a,b`, `?reason=`, `?timeout_ms=`, `?consent_timeout_ms=`, perm `rc.read`) is an SSE stream adapter (not a unary Op): for a bot run it waits up to `consent_timeout_ms + timeout_ms` for consent and the client's initial `snapshot` (or a client `error` such as `rc_denied` / `rc_consent_pending` / `rc_consent_timeout` / `rc_unknown` / `rc_unavailable` as a 4xx JSON reply before sending 200 headers), then streams `event: snapshot`, `event: patch` (coalesced at 50 ms on the client), `event: lease` (`pending` / `watching` / `driving` / `paused` / `ended`), `: keepalive`, and ends with `event: offline` when the client disconnects or `event: error` (`rc_slow` or `rc_ended`) if the subscriber falls behind or its lease ends.
+- Every call takes `?timeout_ms=` (default 5000, at most 30000) for UI execution after consent. Bot `show`, `set`, `do` and `watch` calls also take `?consent_timeout_ms=` (default 60000, at most 120000; `0` or `--no-wait` disables waiting and returns `rc_consent_pending` immediately). Unary `rc.*` relays run asynchronously on the server without holding blocking-pool threads; `axe rc` disables generic HTTP retries on relay calls so transport failures do not duplicate writes.
 
 A client connects `GET /api/chat/ws?rc=1` (the user stream; the owner's
 credential only, else 403) on a server with capability `rc`. After the
@@ -719,14 +719,19 @@ a second connection with the same `client_id` replaces the first (closing
 its open watch streams with `offline`), and a malformed hello gets
 `{"type": "rc_error", "error"}`.
 For each unary call the server sends
-`{"type": "rc_req", "rid", "actor", "verb", "path", "body", "if_rev"?, "reason"?}`:
+`{"type": "rc_req", "rid", "actor", "verb", "path", "body", "if_rev"?, "reason"?, "timeout_ms"?, "consent_timeout_ms"?}`:
 `verb` is `show`, `set`, `do` or `end`, `path` the action of a `do`, and
 `actor` the verified caller (`{"principal", "kind": "owner" | "bot" |
 "task" | "other", "run"}`, `run` from a run credential). The client answers
 `{"type": "rc_res", "rid", "ok": true, "body"}` or `{"type": "rc_res",
 "rid", "ok": false, "error": {"status", "code", "message", "hint", ...}}`.
+If the caller disconnects or times out before the client answers, the
+server sends `{"type": "rc_cancel", "rid"}` so the client dismisses any
+waiting consent prompt. When a bot run finishes (`bot_finish`), the server
+sends fire-and-forget `{"type": "rc_run_ended", "run"}` to connected
+clients that saw that run, clearing prompts and indicators immediately.
 For each watch stream the server sends `{"type": "rc_watch", "sid",
-"actor", "paths", "reason"?}` and cancels it with `{"type": "rc_unwatch",
+"actor", "paths", "reason"?, "timeout_ms"?, "consent_timeout_ms"?}` and cancels it with `{"type": "rc_unwatch",
 "sid"}`; the client streams `{"type": "rc_event", "sid", "body"}`
 (`snapshot`, `patch`, `lease`, or `error`). Its frames may be up to 1 MiB
 (other chat frames 64 KiB); 16 requests may wait on one client at once, and
@@ -750,11 +755,14 @@ A client's error passes through with its `code` (an `rc_` name, else
 server fault. Axe Desktop's: `rc_unknown` (no such path or action),
 `rc_invalid` (a value its schema refuses), `rc_denied` (task or non-run
 caller, `private` read, `data` write, Remote control Off, or refusal/muted
-bot), `rc_consent_pending` (consent prompt open; retry after the owner
-answers), `rc_in_use` (another bot run is driving), `rc_user_active`
+bot), `rc_consent_pending` (a consent prompt is already open for this bot,
+or `--no-wait` was passed), `rc_consent_timeout` (408; the owner did not
+answer the consent prompt within `consent_timeout_ms`; does not increment
+the refusal mute counter), `rc_in_use` (another bot run is driving), `rc_user_active`
 (paused by owner input; includes `retry_after_ms`), `rc_ended` (lease ended
 for this run; includes `reason`), `rc_conflict` (`if_rev` stale; includes
-current `rev`), `rc_busy` (rate limit 20 writes/s or 4 writes in flight),
+current `rev`), `rc_busy` (rate limit 20 writes/s, 4 writes in flight, or
+4 pending consent prompts),
 and `rc_unavailable` (no window to apply it to). `axe_rc_clients`,
 `axe_rc_in_flight` and `axe_rc_watches` on `/metrics` count them
 (`crates/axe-server/src/server/rc_hub.rs`).

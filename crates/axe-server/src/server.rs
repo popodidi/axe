@@ -1459,19 +1459,20 @@ fn service_call(
     }
 }
 
-/// Checks `rc.read` for a watch stream (`GET /api/rc/clients/{client}/watch`)
-/// and returns the verified `actor` payload to send in `rc_watch`.
-fn rc_watch_auth(
+/// Checks `perm` (`rc.read` or `rc.drive`) for an async rc route and returns
+/// the verified `actor` payload to send in `rc_req` / `rc_watch`.
+fn rc_auth(
     st: &State,
     req: &Request,
+    perm: &str,
 ) -> std::result::Result<serde_json::Value, axe_service::ServiceError> {
     let caller = access::caller_of(st, req);
     if let Some(ctx) = &caller.checked {
-        let ok = iam::check(&st.conn(), ctx, "rc.read", "*")
+        let ok = iam::check(&st.conn(), ctx, perm, "*")
             .map_err(|e| axe_service::ServiceError::forbidden(format!("checking access: {e:#}")))?;
         if !ok {
             let why = format!(
-                "{} lacks rc.read on *{}",
+                "{} lacks {perm} on *{}",
                 ctx.principal,
                 ctx.role_override
                     .as_deref()
@@ -1479,7 +1480,7 @@ fn rc_watch_auth(
                     .unwrap_or_default()
             );
             return Err(axe_service::ServiceError::forbidden(why)
-                .with("missing_perm", "rc.read")
+                .with("missing_perm", perm)
                 .with("blocked_by", "*"));
         }
     }
@@ -4452,6 +4453,14 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     if !eligible.is_empty() {
                         obj.insert("rc_clients".into(), json!(eligible));
                     }
+                }
+            }
+            // Bot finish (R7 = B): notify any connected rc client that saw this
+            // run so pending consent prompts and Watching/Driving pills clear
+            // immediately. In-memory, fire-and-forget; Desktop owns policy.
+            if op == "bot_finish" {
+                if let Some(run) = v["body"]["run"].as_i64().or_else(|| v["run"].as_i64()) {
+                    st.rc.notify_run_ended(run);
                 }
             }
             // A transcript stored on a chat message shows to its readers.

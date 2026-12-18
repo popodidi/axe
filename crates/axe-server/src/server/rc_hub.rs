@@ -8,9 +8,8 @@
 //! that goes away drops its waiters, which then answer `rc_offline`.
 //! Nothing here is written to the database: the list is who is connected
 //! now, and a restart forgets it.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,8 +17,8 @@ use axe_service::ops::rc::{rc_error, ONLY};
 use axe_service::ServiceError;
 use serde::Serialize;
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Utf8Bytes;
 
 /// Requests in flight to one client at once (`rc_busy` beyond).
@@ -28,8 +27,9 @@ pub(super) const IN_FLIGHT: usize = 16;
 pub(super) const WATCH_MAX: usize = 32;
 /// Events buffered for one watch subscriber before it is dropped as slow.
 pub(super) const WATCH_BUFFER: usize = 64;
-/// Outbound WebSocket queue capacity for one client (`rc_req`, `rc_watch`, `rc_unwatch`).
-pub(super) const OUTBOUND_CAP: usize = IN_FLIGHT + WATCH_MAX * 2;
+/// Outbound WebSocket queue capacity for one client (`rc_req`, `rc_cancel`,
+/// `rc_run_ended`, `rc_watch`, `rc_unwatch`).
+pub(super) const OUTBOUND_CAP: usize = IN_FLIGHT * 2 + WATCH_MAX * 2 + 32;
 /// The longest client id and name a client may register.
 const MAX_ID: usize = 64;
 const MAX_NAME: usize = 128;
@@ -68,8 +68,11 @@ struct Client {
     /// its own registration.
     conn: u64,
     tx: mpsc::Sender<Utf8Bytes>,
-    pending: HashMap<u64, SyncSender<Value>>,
+    pending: HashMap<u64, oneshot::Sender<Value>>,
     watches: HashMap<u64, Watch>,
+    /// Bot run IDs that have interacted with this client connection, for
+    /// in-memory `rc_run_ended` cleanup on `bot_finish` (R7 = B).
+    active_runs: HashSet<i64>,
 }
 
 #[derive(Default)]
@@ -78,6 +81,37 @@ struct Inner {
     next_conn: u64,
     next_rid: u64,
     next_sid: u64,
+}
+
+/// An in-flight unary request to one client connection. Dropping it before
+/// [`Self::finish`] removes it from the hub and sends `rc_cancel { rid }` to
+/// the client so any waiting consent prompt is dismissed immediately.
+pub(super) struct RcPending {
+    hub: Arc<RcHub>,
+    conn: u64,
+    rid: u64,
+    rx: oneshot::Receiver<Value>,
+    active: bool,
+}
+
+impl RcPending {
+    pub(super) async fn recv(&mut self) -> Option<Value> {
+        (&mut self.rx).await.ok()
+    }
+
+    /// Marks the request completed so dropping it will not send `rc_cancel`.
+    pub(super) fn finish(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for RcPending {
+    fn drop(&mut self) {
+        if self.active {
+            self.active = false;
+            self.hub.cancel_pending(self.conn, self.rid);
+        }
+    }
 }
 
 /// An open watch stream on one client connection. Dropping it removes the
@@ -203,6 +237,7 @@ impl RcHub {
                 tx,
                 pending: HashMap::new(),
                 watches: HashMap::new(),
+                active_runs: HashSet::new(),
             },
         );
         Ok(info)
@@ -227,7 +262,7 @@ impl RcHub {
             .find(|c| c.conn == conn)
             .and_then(|c| c.pending.remove(&rid));
         if let Some(w) = waiter {
-            let _ = w.try_send(res);
+            let _ = w.send(res);
         }
     }
 
@@ -262,13 +297,16 @@ impl RcHub {
     }
 
     /// Opens a watch stream on the client `target` names, sending `rc_watch`
-    /// with `actor`, `paths`, and optional `reason`.
+    /// with `actor`, `paths`, optional `reason`, `timeout_ms`, and optional
+    /// `consent_timeout_ms`.
     pub(super) fn watch(
         self: &Arc<Self>,
         target: &str,
         actor: Value,
         paths: Vec<String>,
         reason: Option<String>,
+        consent_timeout_ms: Option<u64>,
+        timeout_ms: u64,
     ) -> Result<RcWatch, ServiceError> {
         let (sid, rx, conn, lagged) = {
             let mut g = self.lock();
@@ -283,12 +321,17 @@ impl RcHub {
                     Some("close an existing watch stream, then retry"),
                 ));
             }
+            let bot_run = bot_run_of(&actor);
             let mut frame = json!({
                 "type": "rc_watch",
                 "sid": sid,
                 "actor": actor,
                 "paths": paths,
+                "timeout_ms": timeout_ms,
             });
+            if let Some(ms) = consent_timeout_ms {
+                frame["consent_timeout_ms"] = json!(ms);
+            }
             if let Some(r) = reason {
                 frame["reason"] = json!(r);
             }
@@ -309,6 +352,9 @@ impl RcHub {
                     lagged: Arc::clone(&lagged),
                 },
             );
+            if let Some(run) = bot_run {
+                c.active_runs.insert(run);
+            }
             c.info.active_at = axe_core::db::now();
             (sid, rx, c.conn, lagged)
         };
@@ -320,6 +366,29 @@ impl RcHub {
             lagged,
             active: true,
         })
+    }
+
+    /// Notifies every connected client that saw bot run `run` that the run
+    /// finished (`bot_finish` -> `rc_run_ended { run }`, fire-and-forget).
+    pub(super) fn notify_run_ended(&self, run: i64) {
+        let mut g = self.lock();
+        let frame = Utf8Bytes::from(json!({"type": "rc_run_ended", "run": run}).to_string());
+        for c in g.clients.values_mut() {
+            if c.active_runs.remove(&run) {
+                let _ = c.tx.try_send(frame.clone());
+            }
+        }
+    }
+
+    fn cancel_pending(&self, conn: u64, rid: u64) {
+        let mut g = self.lock();
+        if let Some(c) = g.clients.values_mut().find(|c| c.conn == conn) {
+            if c.pending.remove(&rid).is_some() {
+                let _ = c.tx.try_send(Utf8Bytes::from(
+                    json!({"type": "rc_cancel", "rid": rid}).to_string(),
+                ));
+            }
+        }
     }
 
     fn remove_watch(&self, conn: u64, sid: u64, send_unwatch: bool) {
@@ -416,14 +485,13 @@ impl RcHub {
         }
     }
 
-    /// Sends `req` to the client `target` names and waits up to `timeout`
-    /// for its `rc_res`.
-    pub(super) fn request(
-        &self,
+    /// Sends `req` to the client `target` names and returns an async waiter
+    /// ([`RcPending`]) that cancels the request on drop if unanswered.
+    pub(super) fn start_request(
+        self: &Arc<Self>,
         target: &str,
         mut req: Value,
-        timeout: Duration,
-    ) -> Result<Value, ServiceError> {
+    ) -> Result<RcPending, ServiceError> {
         let (rid, rx, conn) = {
             let mut g = self.lock();
             g.next_rid += 1;
@@ -437,6 +505,7 @@ impl RcHub {
                     Some("retry shortly"),
                 ));
             }
+            let bot_run = bot_run_of(&req["actor"]);
             req["type"] = json!("rc_req");
             req["rid"] = json!(rid);
             if c.tx.try_send(Utf8Bytes::from(req.to_string())).is_err() {
@@ -447,31 +516,64 @@ impl RcHub {
                     Some("retry shortly"),
                 ));
             }
-            let (tx, rx) = sync_channel(1);
+            let (tx, rx) = oneshot::channel();
             c.pending.insert(rid, tx);
+            if let Some(run) = bot_run {
+                c.active_runs.insert(run);
+            }
             c.info.active_at = axe_core::db::now();
             (rid, rx, c.conn)
         };
-        match rx.recv_timeout(timeout) {
-            Ok(res) => Ok(res),
-            Err(RecvTimeoutError::Disconnected) => {
-                Err(offline(&format!("rc client {target} disconnected")))
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                let mut g = self.lock();
-                if let Some(c) = g.clients.values_mut().find(|c| c.conn == conn) {
-                    c.pending.remove(&rid);
+        Ok(RcPending {
+            hub: Arc::clone(self),
+            conn,
+            rid,
+            rx,
+            active: true,
+        })
+    }
+
+    /// Sends `req` to the client `target` names and waits up to `timeout`
+    /// for its `rc_res` (synchronous fallback for `Host::rc_request`).
+    pub(super) fn request(
+        self: &Arc<Self>,
+        target: &str,
+        req: Value,
+        timeout: Duration,
+    ) -> Result<Value, ServiceError> {
+        let mut pending = self.start_request(target, req)?;
+        let fut = async {
+            tokio::select! {
+                res = pending.recv() => match res {
+                    Some(v) => {
+                        pending.finish();
+                        Ok(v)
+                    }
+                    None => {
+                        pending.finish();
+                        Err(offline(&format!("rc client {target} disconnected")))
+                    }
+                },
+                _ = tokio::time::sleep(timeout) => {
+                    Err(rc_error(
+                        408,
+                        "rc_timeout".into(),
+                        &format!(
+                            "no answer from rc client {target} in {} ms",
+                            timeout.as_millis()
+                        ),
+                        Some("retry, or give a longer --timeout"),
+                    ))
                 }
-                Err(rc_error(
-                    408,
-                    "rc_timeout".into(),
-                    &format!(
-                        "no answer from rc client {target} in {} ms",
-                        timeout.as_millis()
-                    ),
-                    Some("retry, or give a longer --timeout"),
-                ))
             }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(h) => h.block_on(fut),
+            Err(_) => tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .expect("tokio current_thread runtime")
+                .block_on(fut),
         }
     }
 
@@ -499,8 +601,17 @@ impl RcHub {
     }
 }
 
+/// Extracts a bot run id from an rc `actor` object (`kind == "bot"`).
+fn bot_run_of(actor: &Value) -> Option<i64> {
+    if actor["kind"].as_str() == Some("bot") {
+        actor["run"].as_i64().filter(|&r| r > 0)
+    } else {
+        None
+    }
+}
+
 /// `rc_offline` (R5: fail fast, nothing is queued).
-fn offline(message: &str) -> ServiceError {
+pub(super) fn offline(message: &str) -> ServiceError {
     rc_error(
         409,
         "rc_offline".into(),
@@ -519,7 +630,7 @@ mod tests {
 
     #[test]
     fn no_client_fails_fast_and_several_need_a_name() {
-        let hub = RcHub::default();
+        let hub = Arc::new(RcHub::default());
         let e = hub
             .request(ONLY, json!({}), Duration::from_secs(5))
             .unwrap_err();
@@ -638,12 +749,15 @@ mod tests {
                 json!({"principal": "owner", "kind": "owner", "run": null}),
                 vec!["companion.form".into()],
                 None,
+                None,
+                5000,
             )
             .unwrap();
         assert_eq!(hub.watches(), 1);
         let frame: Value = serde_json::from_str(rx.recv().await.unwrap().as_str()).unwrap();
         assert_eq!(frame["type"], "rc_watch");
         assert_eq!(frame["paths"], json!(["companion.form"]));
+        assert_eq!(frame["timeout_ms"], 5000);
         let sid = frame["sid"].as_u64().unwrap();
 
         hub.emit(
@@ -667,6 +781,8 @@ mod tests {
                 json!({"principal": "owner", "kind": "owner"}),
                 vec![],
                 None,
+                None,
+                5000,
             )
             .unwrap();
         let _ = rx.recv().await.unwrap();
@@ -689,6 +805,8 @@ mod tests {
                 json!({"principal": "owner", "kind": "owner"}),
                 vec![],
                 None,
+                None,
+                5000,
             )
             .unwrap();
         let f1: Value = serde_json::from_str(rx1.recv().await.unwrap().as_str()).unwrap();
@@ -709,6 +827,8 @@ mod tests {
                 json!({"principal": "owner", "kind": "owner"}),
                 vec![],
                 None,
+                None,
+                5000,
             )
             .unwrap();
         let f2: Value = serde_json::from_str(rx2.recv().await.unwrap().as_str()).unwrap();
@@ -749,6 +869,8 @@ mod tests {
                     json!({"principal": "owner", "kind": "owner"}),
                     vec![],
                     None,
+                    None,
+                    5000,
                 )
                 .unwrap(),
             );
@@ -759,9 +881,57 @@ mod tests {
                 json!({"principal": "owner", "kind": "owner"}),
                 vec![],
                 None,
+                None,
+                5000,
             )
             .err()
             .unwrap();
         assert_eq!((err.status, err.code.as_ref()), (429, "rc_busy"));
+    }
+
+    #[tokio::test]
+    async fn drop_pending_sends_rc_cancel_and_run_ended_targets_only_seeing_clients() {
+        let hub = Arc::new(RcHub::default());
+        let (tx_a, mut rx_a) = mpsc::channel(OUTBOUND_CAP);
+        let (tx_b, mut rx_b) = mpsc::channel(OUTBOUND_CAP);
+        let ca = hub.connection();
+        let cb = hub.connection();
+        hub.register(ca, &hello("id-a", "mac-a"), "axe_desktop_app", tx_a)
+            .unwrap();
+        hub.register(cb, &hello("id-b", "mac-b"), "axe_desktop_app", tx_b)
+            .unwrap();
+
+        let pending = hub
+            .start_request(
+                "id-a",
+                json!({
+                    "verb": "set",
+                    "actor": {"principal": "bot:cos", "kind": "bot", "run": 42},
+                    "body": {"companion.form": "side"},
+                    "consent_timeout_ms": 60000,
+                    "timeout_ms": 5000,
+                }),
+            )
+            .unwrap();
+        assert_eq!(hub.in_flight(), 1);
+        let req: Value = serde_json::from_str(rx_a.recv().await.unwrap().as_str()).unwrap();
+        assert_eq!(req["type"], "rc_req");
+        let rid = req["rid"].as_u64().unwrap();
+
+        // Dropping pending before finish sends rc_cancel { rid } and clears in_flight.
+        drop(pending);
+        assert_eq!(hub.in_flight(), 0);
+        let cancel: Value = serde_json::from_str(rx_a.recv().await.unwrap().as_str()).unwrap();
+        assert_eq!(cancel, json!({"type": "rc_cancel", "rid": rid}));
+
+        // notify_run_ended sends rc_run_ended only to client A (which saw run 42), not B.
+        hub.notify_run_ended(42);
+        let ended: Value = serde_json::from_str(rx_a.recv().await.unwrap().as_str()).unwrap();
+        assert_eq!(ended, json!({"type": "rc_run_ended", "run": 42}));
+        assert!(rx_b.try_recv().is_err());
+
+        // Calling notify_run_ended again for run 42 is a no-op (pruned from active_runs).
+        hub.notify_run_ended(42);
+        assert!(rx_a.try_recv().is_err());
     }
 }

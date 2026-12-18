@@ -725,3 +725,246 @@ fn rc_end_spoofed_actor_rejection_old_client_fail_closed_and_structured_errors()
     let _ = raw.shutdown(std::net::Shutdown::Both);
     let _ = responder.join();
 }
+
+/// Consent continuation relay: `consent_timeout_ms` / `timeout_ms` propagation,
+/// `--no-wait`, caller disconnect -> `rc_cancel { rid }`, `bot_finish` ->
+/// `rc_run_ended { run }` (only to clients that saw the run), no duplicate
+/// writes on transport drop, and backgrounded CLI termination on run end.
+#[test]
+fn rc_consent_continuation_cancel_run_ended_and_at_most_once() {
+    use std::process::Command;
+
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    srv.ok(&["bot", "add", "cos"]);
+
+    // Connect two fake clients: c-a (will see bot run) and c-b (will not).
+    let mut ws_a = socket(&srv, "rc=1", TOKEN).unwrap();
+    let _ = frame(&mut ws_a);
+    ws_a.send(tungstenite::Message::text(
+        json!({"type": "rc_hello", "client_id": "c-a", "name": "mac-a", "rc": 1, "app_version": "0.1.0", "enabled": true})
+            .to_string(),
+    ))
+    .unwrap();
+    let raw_a = ws_a.get_ref().try_clone().unwrap();
+
+    let mut ws_b = socket(&srv, "rc=1", TOKEN).unwrap();
+    let _ = frame(&mut ws_b);
+    ws_b.send(tungstenite::Message::text(
+        json!({"type": "rc_hello", "client_id": "c-b", "name": "mac-b", "rc": 1, "app_version": "0.1.0", "enabled": true})
+            .to_string(),
+    ))
+    .unwrap();
+    let raw_b = ws_b.get_ref().try_clone().unwrap();
+
+    wait_listed(&srv, "mac-a");
+    wait_listed(&srv, "mac-b");
+
+    // Register node and claim a real bot run.
+    let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({"id": "consent-node", "generation": ""}))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let gen = reg["generation"].as_str().unwrap().to_string();
+    srv.ok(&[
+        "bot",
+        "wake",
+        "cos",
+        "--at",
+        "2020-01-01T00:00:00Z",
+        "--note",
+        "consent",
+    ]);
+    let claim_resp: Value = ureq::post(&format!("{}/api/dispatcher/operation", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({
+            "op": "bot_claim",
+            "operation_id": "claim-consent-1",
+            "dispatcher": "consent-node",
+            "generation": gen,
+            "body": {"bot": "cos", "claim": "cc-1"},
+        }))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let bot_run = claim_resp["run"].as_i64().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let conn = axe::db::open(&srv.db).unwrap();
+    let bot_tok = axe::iam::mint_run(&conn, bot_run, None, now).unwrap();
+
+    let next_rc_frame = |ws: &mut Ws| -> Value {
+        loop {
+            let f = frame(ws);
+            if f["type"].as_str().is_some_and(|t| t.starts_with("rc_")) {
+                return f;
+            }
+        }
+    };
+
+    // 1. `--no-wait` sends consent_timeout_ms=0 and relays rc_consent_pending immediately.
+    let srv_url = srv.url.clone();
+    let tok1 = bot_tok.clone();
+    let cli_nowait = std::thread::spawn(move || {
+        Command::new(env!("CARGO_BIN_EXE_axe"))
+            .args(["rc", "--client", "c-a", "--no-wait", "show"])
+            .env("AXE_ACTOR", "bot:cos")
+            .env("AXE_SERVER", &srv_url)
+            .env("AXE_TOKEN", &tok1)
+            .output()
+            .unwrap()
+    });
+    let req1 = next_rc_frame(&mut ws_a);
+    assert_eq!(req1["type"], "rc_req");
+    assert_eq!(req1["consent_timeout_ms"], 0);
+    assert_eq!(req1["timeout_ms"], 5000);
+    ws_a.send(tungstenite::Message::text(
+        json!({"type": "rc_res", "rid": req1["rid"], "ok": false, "error": {
+            "status": 409, "code": "rc_consent_pending", "message": "waiting"
+        }})
+        .to_string(),
+    ))
+    .unwrap();
+    let out1 = cli_nowait.join().unwrap();
+    assert!(!out1.status.success());
+    assert!(String::from_utf8_lossy(&out1.stderr).contains("rc_consent_pending"));
+
+    // 2. Killing a waiting CLI sends `rc_cancel { rid }` immediately to client A.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_axe"))
+        .args([
+            "rc",
+            "--client",
+            "c-a",
+            "--consent-timeout",
+            "30",
+            "set",
+            "companion.form=side",
+        ])
+        .env("AXE_ACTOR", "bot:cos")
+        .env("AXE_SERVER", &srv.url)
+        .env("AXE_TOKEN", &bot_tok)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let req2 = next_rc_frame(&mut ws_a);
+    assert_eq!(req2["type"], "rc_req");
+    assert_eq!(req2["consent_timeout_ms"], 30_000);
+    let rid2 = req2["rid"].as_u64().unwrap();
+    // Kill the waiting CLI process -> TCP close -> gone(peer) -> rc_cancel { rid2 }.
+    child.kill().unwrap();
+    let _ = child.wait();
+    let cancel = next_rc_frame(&mut ws_a);
+    assert_eq!(cancel, json!({"type": "rc_cancel", "rid": rid2}));
+
+    // 3. `rc_consent_timeout` (408) is returned cleanly without CLI retry.
+    let srv_url = srv.url.clone();
+    let tok3 = bot_tok.clone();
+    let cli_to = std::thread::spawn(move || {
+        Command::new(env!("CARGO_BIN_EXE_axe"))
+            .args([
+                "rc",
+                "--client",
+                "c-a",
+                "--consent-timeout",
+                "10",
+                "set",
+                "companion.form=pill",
+            ])
+            .env("AXE_ACTOR", "bot:cos")
+            .env("AXE_SERVER", &srv_url)
+            .env("AXE_TOKEN", &tok3)
+            .env("AXE_RETRY_SECS", "10")
+            .output()
+            .unwrap()
+    });
+    let req3 = next_rc_frame(&mut ws_a);
+    assert_eq!(req3["type"], "rc_req");
+    ws_a.send(tungstenite::Message::text(
+        json!({"type": "rc_res", "rid": req3["rid"], "ok": false, "error": {
+            "status": 408, "code": "rc_consent_timeout", "message": "consent timed out"
+        }})
+        .to_string(),
+    ))
+    .unwrap();
+    let out3 = cli_to.join().unwrap();
+    assert!(!out3.status.success());
+    assert!(String::from_utf8_lossy(&out3.stderr).contains("rc_consent_timeout"));
+
+    // 4. `bot_finish` emits `rc_run_ended { run }` to client A (which saw bot_run),
+    //    NOT to client B, and revokes bot_run's token.
+    let _fin: Value = ureq::post(&format!("{}/api/dispatcher/operation", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({
+            "op": "bot_finish",
+            "operation_id": "fin-consent-1",
+            "dispatcher": "consent-node",
+            "generation": gen,
+            "body": {"run": bot_run, "code": 0, "reason": "ok"},
+        }))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let ended = next_rc_frame(&mut ws_a);
+    assert_eq!(ended, json!({"type": "rc_run_ended", "run": bot_run}));
+
+    // Client B should NOT have received rc_run_ended; send it an owner request to verify its next frame is rc_req.
+    let srv_url = srv.url.clone();
+    let owner_req = std::thread::spawn(move || {
+        Command::new(env!("CARGO_BIN_EXE_axe"))
+            .args(["rc", "--client", "c-b", "show", "--json"])
+            .env("AXE_SERVER", &srv_url)
+            .env("AXE_TOKEN", TOKEN)
+            .output()
+            .unwrap()
+    });
+    let req_b = next_rc_frame(&mut ws_b);
+    assert_eq!(
+        req_b["type"], "rc_req",
+        "client B should not receive rc_run_ended for unseen run"
+    );
+    ws_b.send(tungstenite::Message::text(
+        json!({"type": "rc_res", "rid": req_b["rid"], "ok": true, "body": {"manifest": [], "state": {}}})
+            .to_string(),
+    ))
+    .unwrap();
+    assert!(owner_req.join().unwrap().status.success());
+
+    // 5. After bot_finish, the revoked bot token is rejected (401) and never revives permission.
+    let after_fin = Command::new(env!("CARGO_BIN_EXE_axe"))
+        .args(["rc", "--client", "c-a", "show"])
+        .env("AXE_ACTOR", "bot:cos")
+        .env("AXE_SERVER", &srv.url)
+        .env("AXE_TOKEN", &bot_tok)
+        .env("AXE_RETRY_SECS", "0")
+        .output()
+        .unwrap();
+    assert!(!after_fin.status.success());
+
+    // 6. Transport drop during a write must NOT trigger generic HTTP retries (at-most-once).
+    let srv_url = srv.url.clone();
+    let cli_drop = std::thread::spawn(move || {
+        Command::new(env!("CARGO_BIN_EXE_axe"))
+            .args(["rc", "--client", "c-a", "set", "companion.form=focus"])
+            .env("AXE_SERVER", &srv_url)
+            .env("AXE_TOKEN", TOKEN)
+            .env("AXE_RETRY_SECS", "15")
+            .output()
+            .unwrap()
+    });
+    let req_drop = next_rc_frame(&mut ws_a);
+    assert_eq!(req_drop["verb"], "set");
+    // Drop client A's socket -> server replies 409 rc_offline immediately (no retry).
+    let _ = raw_a.shutdown(std::net::Shutdown::Both);
+    let t0 = Instant::now();
+    let out_drop = cli_drop.join().unwrap();
+    assert!(!out_drop.status.success());
+    assert!(String::from_utf8_lossy(&out_drop.stderr).contains("rc_offline"));
+    assert!(t0.elapsed() < Duration::from_secs(3));
+
+    let _ = raw_b.shutdown(std::net::Shutdown::Both);
+}

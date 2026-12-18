@@ -184,7 +184,34 @@ impl Client {
 
     /// A GET with the token: a server with a token refuses reads without it.
     pub fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T> {
-        self.get_private(path, query)
+        self.get_timeout(path, query, None)
+    }
+
+    /// [`Client::get`] with a per-request timeout (long-waiting calls such as
+    /// `axe rc show` waiting on an owner consent prompt).
+    pub fn get_timeout<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        timeout: Option<Duration>,
+    ) -> Result<T> {
+        let start = Instant::now();
+        let r = self.attempts(false, |_| {
+            let mut req = self.agent.get(&format!("{}{path}", self.base));
+            if let Some(n) = &self.node {
+                req = req.query("node", n);
+            }
+            if let Some(t) = timeout {
+                req = req.timeout(t);
+            }
+            for (k, v) in query {
+                req = req.query(k, v);
+            }
+            req = self.authed(req)?;
+            self.finish(req.call())
+        });
+        self.trace(start, "GET", path, query, r.is_ok());
+        r
     }
 
     /// Sends a write with the actor, session, and bearer token.
@@ -228,20 +255,7 @@ impl Client {
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T> {
-        let start = Instant::now();
-        let r = self.attempts(false, |_| {
-            let mut req = self.agent.get(&format!("{}{path}", self.base));
-            if let Some(n) = &self.node {
-                req = req.query("node", n);
-            }
-            for (k, v) in query {
-                req = req.query(k, v);
-            }
-            req = self.authed(req)?;
-            self.finish(req.call())
-        });
-        self.trace(start, "GET", path, query, r.is_ok());
-        r
+        self.get_timeout(path, query, None)
     }
 
     /// Opens a long-lived SSE stream (`Accept: text/event-stream`) with no

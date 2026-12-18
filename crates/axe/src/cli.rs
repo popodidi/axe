@@ -112,9 +112,15 @@ enum Cmd {
         /// The client: its name or id (`axe rc list`); default the only one
         #[arg(long, env = "AXE_RC_CLIENT", global = true)]
         client: Option<String>,
-        /// How long the client has to answer, in seconds (default 5, at most 30)
+        /// How long the client has to answer after consent, in seconds (default 5, at most 30)
         #[arg(long, global = true)]
         timeout: Option<f64>,
+        /// How long to wait for the owner's consent prompt, in seconds (default 60, at most 120; 0 for immediate rc_consent_pending)
+        #[arg(long, global = true)]
+        consent_timeout: Option<f64>,
+        /// Do not wait for the owner's consent prompt (same as --consent-timeout 0)
+        #[arg(long, global = true, conflicts_with = "consent_timeout")]
+        no_wait: bool,
         /// Short reason shown in the owner's consent prompt (for bots)
         #[arg(long, global = true)]
         reason: Option<String>,
@@ -4121,18 +4127,44 @@ fn run_rc(
     c: &Client,
     target: Option<&str>,
     timeout: Option<f64>,
+    consent_timeout: Option<f64>,
+    no_wait: bool,
     reason: Option<&str>,
     command: RcCmd,
 ) -> Result<()> {
     use axe_service::ops::rc as rc_op;
+    use std::time::Duration;
     let target = target.filter(|t| !t.is_empty()).unwrap_or(rc_op::ONLY);
     let reason = reason.map(str::trim).filter(|s| !s.is_empty());
-    let timeout_ms = match timeout {
-        Some(t) if t.is_finite() && t > 0.0 => ((t * 1000.0).round() as u64).to_string(),
+    let exec_dur = match timeout {
+        Some(t) if t.is_finite() && t > 0.0 => Duration::from_millis((t * 1000.0).round() as u64)
+            .clamp(Duration::from_millis(100), rc_op::TIMEOUT_MAX),
         Some(t) => anyhow::bail!("--timeout {t}: a number of seconds above 0"),
-        None => (rc_op::TIMEOUT.as_millis() as u64).to_string(),
+        None => rc_op::TIMEOUT,
     };
-    let q = |url: String| format!("{url}?timeout_ms={timeout_ms}");
+    let consent_dur = if no_wait {
+        Duration::ZERO
+    } else {
+        match consent_timeout {
+            Some(t) if t.is_finite() && t >= 0.0 => {
+                Duration::from_millis((t * 1000.0).round() as u64).min(rc_op::CONSENT_TIMEOUT_MAX)
+            }
+            Some(t) => anyhow::bail!("--consent-timeout {t}: a number of seconds >= 0"),
+            None => rc_op::CONSENT_TIMEOUT,
+        }
+    };
+    let timeout_ms = (exec_dur.as_millis() as u64).to_string();
+    let consent_timeout_ms = (consent_dur.as_millis() as u64).to_string();
+    // Per-request HTTP timeout exceeds the server's bounded wait so ureq never
+    // aborts early, and retries are disabled on rc relay calls so transport
+    // errors never duplicate writes or re-open consent prompts.
+    let rc_client = c.clone().retrying(Duration::ZERO);
+    let http_timeout = consent_dur + exec_dur + Duration::from_secs(5);
+    let end_http_timeout = exec_dur + Duration::from_secs(5);
+    let q_with_consent = |url: String| {
+        format!("{url}?timeout_ms={timeout_ms}&consent_timeout_ms={consent_timeout_ms}")
+    };
+    let q_end = |url: String| format!("{url}?timeout_ms={timeout_ms}");
     let print = |v: &Value| -> Result<()> {
         println!("{}", serde_json::to_string_pretty(v)?);
         Ok(())
@@ -4161,14 +4193,18 @@ fn run_rc(
             }
         }
         RcCmd::Show { path, json } => {
-            let mut query = vec![("timeout_ms", timeout_ms.as_str())];
+            let mut query = vec![
+                ("timeout_ms", timeout_ms.as_str()),
+                ("consent_timeout_ms", consent_timeout_ms.as_str()),
+            ];
             if let Some(p) = path.as_deref() {
                 query.push(("paths", p));
             }
             if let Some(r) = reason {
                 query.push(("reason", r));
             }
-            let v: Value = c.get(&rc_op::SHOW.url(&[target]), &query)?;
+            let v: Value =
+                rc_client.get_timeout(&rc_op::SHOW.url(&[target]), &query, Some(http_timeout))?;
             if json {
                 return print(&v);
             }
@@ -4187,7 +4223,12 @@ fn run_rc(
             if let Some(r) = reason {
                 body["reason"] = json!(r);
             }
-            let v: Value = c.send(rc_op::SET.method(), &q(rc_op::SET.url(&[target])), body)?;
+            let v: Value = rc_client.send_timeout(
+                rc_op::SET.method(),
+                &q_with_consent(rc_op::SET.url(&[target])),
+                body,
+                Some(http_timeout),
+            )?;
             if json {
                 return print(&v);
             }
@@ -4214,10 +4255,11 @@ fn run_rc(
             if let Some(r) = reason {
                 body["reason"] = json!(r);
             }
-            let v: Value = c.send(
+            let v: Value = rc_client.send_timeout(
                 rc_op::DO.method(),
-                &q(rc_op::DO.url(&[target, &action])),
+                &q_with_consent(rc_op::DO.url(&[target, &action])),
                 body,
+                Some(http_timeout),
             )?;
             if json {
                 return print(&v);
@@ -4228,10 +4270,11 @@ fn run_rc(
             }
         }
         RcCmd::End { json } => {
-            let v: Value = c.send(
+            let v: Value = rc_client.send_timeout(
                 rc_op::END.method(),
-                &q(rc_op::END.url(&[target])),
+                &q_end(rc_op::END.url(&[target])),
                 json!({}),
+                Some(end_http_timeout),
             )?;
             if json {
                 return print(&v);
@@ -4244,7 +4287,10 @@ fn run_rc(
         }
         RcCmd::Watch { paths, json } => {
             let joined = paths.join(",");
-            let mut query = vec![("timeout_ms", timeout_ms.as_str())];
+            let mut query = vec![
+                ("timeout_ms", timeout_ms.as_str()),
+                ("consent_timeout_ms", consent_timeout_ms.as_str()),
+            ];
             if !joined.is_empty() {
                 query.push(("paths", joined.as_str()));
             }
@@ -4252,7 +4298,7 @@ fn run_rc(
                 query.push(("reason", r));
             }
             let url = format!("{}/watch", rc_op::SHOW.url(&[target]));
-            let reader = c.stream(&url, &query)?;
+            let reader = rc_client.stream(&url, &query)?;
             rc_watch_read(reader, json)?;
         }
     }
@@ -9662,12 +9708,16 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Rc {
             client: target,
             timeout,
+            consent_timeout,
+            no_wait,
             reason,
             command,
         } => run_rc(
             &client(),
             target.as_deref(),
             *timeout,
+            *consent_timeout,
+            *no_wait,
             reason.as_deref(),
             command.clone(),
         )?,

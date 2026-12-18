@@ -247,12 +247,16 @@ When at least one Axe Desktop with Remote control enabled is connected, the
 server reports those eligible clients on `bot_claim` (never for task runs):
 the node injects the `rc` protocol block into the bot run's system prompt
 and exports `AXE_RC_CLIENT` when exactly one eligible client is connected.
-Desktop enforces per-run leases locally: the first call prompts the owner
-for consent (**Allow once** for this run, or **Always allow** locally on
-that Desktop), `private` reads stay owner-only, `view` writes are permitted
-under the lease, `settings`/`destructive` changes ask individually, and
-`data` writes are denied. Ending the lease (`axe rc end`, `⌘.` takeover,
-2 min idle, Remote control Off, or Desktop restart) is final for that run.
+Desktop enforces per-run leases locally: the first call waits up to
+`--consent-timeout` (default 60 s, max 120 s; `--no-wait` disables waiting)
+while prompting the owner for consent (**Allow once** executes the pending
+request for this run only, or **Always allow** executes it and remembers the
+bot locally on that Desktop), `private` reads stay owner-only, `view` writes
+are permitted under the lease, `settings`/`destructive` changes ask
+individually and execute once on approval, and `data` writes are denied.
+Ending the lease (when the bot run finishes, `axe rc end`, `⌘.` takeover,
+disconnect, 2 min idle, Remote control Off, or Desktop restart) clears
+prompts and indicators immediately and is final for that run.
 
 ## Voice notes
 

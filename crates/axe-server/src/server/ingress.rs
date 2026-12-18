@@ -507,6 +507,14 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
         }
         None => {}
     }
+    if let Some(matched) = rc_unary_op(&r) {
+        if streams_here(&st, &r) {
+            let peer = parts.extensions.get::<Peer>().map(|p| Arc::clone(&p.0));
+            let origin = r.headers.get("origin").map(String::as_str);
+            let cors = cors_of(&st, origin);
+            return rc_unary(st, r, matched, ctx.stop.clone(), peer, cors, start).await;
+        }
+    }
     let (tx, rx) = mpsc::channel(CHUNKS);
     let (accepted_tx, accepted) = oneshot::channel();
     let rt = Handle::current();
@@ -989,18 +997,33 @@ fn rc_sse_frame(body: &serde_json::Value) -> Bytes {
     Bytes::from(format!("event: {name}\ndata: {body}\n\n"))
 }
 
-fn rc_watch_error(
+fn rc_unary_op(r: &Request) -> Option<(&'static axe_service::Op, Vec<(String, String)>)> {
+    let p: Vec<&str> = r.path.iter().map(String::as_str).collect();
+    let (op, params) = axe_service::route(&r.method, &p)?;
+    if !matches!(op.id, "rc.show" | "rc.set" | "rc.do" | "rc.end") {
+        return None;
+    }
+    let owned = params
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    Some((op, owned))
+}
+
+fn rc_json_response(
     st: &State,
+    method: &str,
     path: &[String],
+    status: u16,
     start: Instant,
     cors: Option<String>,
-    err: axe_service::ServiceError,
+    body: &serde_json::Value,
 ) -> axum::response::Response {
     st.metrics
-        .observe("GET", crate::metrics::route(path), err.status, start, 0.0);
-    let body = serde_json::to_vec(&err.body()).unwrap_or_default();
+        .observe(method, crate::metrics::route(path), status, start, 0.0);
+    let bytes = serde_json::to_vec(body).unwrap_or_default();
     let mut resp = http::Response::builder()
-        .status(err.status)
+        .status(status)
         .header(http::header::CONTENT_TYPE, "application/json")
         .header(http::header::CACHE_CONTROL, "no-store");
     if let Some(origin) = cors {
@@ -1008,8 +1031,227 @@ fn rc_watch_error(
             .header(http::header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
             .header(http::header::VARY, "Origin");
     }
-    resp.body(Body::from(body))
+    resp.body(Body::from(bytes))
         .unwrap_or_else(|_| internal("malformed response"))
+}
+
+fn rc_http_error(
+    st: &State,
+    method: &str,
+    path: &[String],
+    start: Instant,
+    cors: Option<String>,
+    err: axe_service::ServiceError,
+) -> axum::response::Response {
+    rc_json_response(st, method, path, err.status, start, cors, &err.body())
+}
+
+/// Async unary remote-control relay (`rc.show`, `rc.set`, `rc.do`, `rc.end`).
+/// Runs on Tokio without holding a blocking-pool thread while waiting on
+/// consent or Desktop UI execution, and sends `rc_cancel { rid }` immediately
+/// if the HTTP client disconnects (`gone(peer)`), the server stops, or the
+/// bounded wait expires.
+async fn rc_unary(
+    st: Arc<State>,
+    req: Request,
+    matched: (&'static axe_service::Op, Vec<(String, String)>),
+    mut stop: watch::Receiver<bool>,
+    peer: Option<Arc<TcpStream>>,
+    cors: Option<String>,
+    start: Instant,
+) -> axum::response::Response {
+    use axe_service::ops::rc as rc_op;
+    let (op, params) = matched;
+    let method = req.method.clone();
+    let path_for_metrics = req.path.clone();
+    let fail = |e: axe_service::ServiceError, cors: Option<String>| {
+        rc_http_error(&st, &method, &path_for_metrics, start, cors, e)
+    };
+    let param = |k: &str| {
+        params
+            .iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    let timeout = match rc_op::parse_timeout(req.query.get("timeout_ms").map(String::as_str)) {
+        Ok(t) => t,
+        Err(e) => return fail(e, cors),
+    };
+    let target = param("client");
+    let (verb, action_path, body_val, if_rev, reason) = match op.id {
+        "rc.show" => {
+            let mut body = serde_json::json!({});
+            if let Some(paths_raw) = req.query.get("paths") {
+                let paths: Vec<&str> = paths_raw.split(',').filter(|s| !s.is_empty()).collect();
+                body["paths"] = serde_json::json!(paths);
+            }
+            let reason = match rc_op::parse_reason(req.query.get("reason").map(String::as_str)) {
+                Ok(r) => r,
+                Err(e) => return fail(e, cors),
+            };
+            ("show", None, body, None, reason)
+        }
+        "rc.set" => {
+            let parsed: serde_json::Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(e) => {
+                    return fail(
+                        axe_service::ServiceError::bad_request(format!("invalid json: {e}")),
+                        cors,
+                    );
+                }
+            };
+            let state = parsed
+                .get("state")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            if !state.as_object().is_some_and(|o| !o.is_empty()) {
+                return fail(
+                    axe_service::ServiceError::bad_request(
+                        "give `state`: an object of path -> value (`axe rc set companion.form=side`)",
+                    ),
+                    cors,
+                );
+            }
+            let if_rev = match rc_op::parse_if_rev(parsed.get("if_rev")) {
+                Ok(r) => r,
+                Err(e) => return fail(e, cors),
+            };
+            let reason = match rc_op::parse_reason_val(parsed.get("reason")) {
+                Ok(r) => r,
+                Err(e) => return fail(e, cors),
+            };
+            ("set", None, state, if_rev, reason)
+        }
+        "rc.do" => {
+            let parsed: serde_json::Value = if req.body.is_empty() {
+                serde_json::json!({})
+            } else {
+                match serde_json::from_slice(&req.body) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return fail(
+                            axe_service::ServiceError::bad_request(format!("invalid json: {e}")),
+                            cors,
+                        );
+                    }
+                }
+            };
+            let args = match parsed.get("args") {
+                None | Some(serde_json::Value::Null) => serde_json::json!({}),
+                Some(v @ serde_json::Value::Object(_)) => v.clone(),
+                Some(_) => {
+                    return fail(
+                        axe_service::ServiceError::bad_request("`args` is an object"),
+                        cors,
+                    );
+                }
+            };
+            let if_rev = match rc_op::parse_if_rev(parsed.get("if_rev")) {
+                Ok(r) => r,
+                Err(e) => return fail(e, cors),
+            };
+            let reason = match rc_op::parse_reason_val(parsed.get("reason")) {
+                Ok(r) => r,
+                Err(e) => return fail(e, cors),
+            };
+            ("do", Some(param("action")), args, if_rev, reason)
+        }
+        "rc.end" => ("end", None, serde_json::json!({}), None, None),
+        _ => return internal("unexpected rc route"),
+    };
+    let consent_timeout = if verb == "end" {
+        Duration::ZERO
+    } else {
+        match rc_op::parse_consent_timeout(req.query.get("consent_timeout_ms").map(String::as_str))
+        {
+            Ok(t) => t,
+            Err(e) => return fail(e, cors),
+        }
+    };
+    let st_auth = Arc::clone(&st);
+    let perm = op.perm;
+    let actor =
+        match tokio::task::spawn_blocking(move || super::rc_auth(&st_auth, &req, perm)).await {
+            Ok(Ok(a)) => a,
+            Ok(Err(e)) => return fail(e, cors),
+            Err(_) => return internal("auth task failed"),
+        };
+    let is_bot = actor["kind"].as_str() == Some("bot");
+    let mut rc_req = serde_json::json!({
+        "verb": verb,
+        "actor": actor,
+        "body": body_val,
+        "timeout_ms": timeout.as_millis() as u64,
+    });
+    if is_bot && verb != "end" {
+        rc_req["consent_timeout_ms"] = serde_json::json!(consent_timeout.as_millis() as u64);
+    }
+    if let Some(ap) = action_path {
+        rc_req["path"] = serde_json::json!(ap);
+    }
+    if let Some(r) = if_rev {
+        rc_req["if_rev"] = serde_json::json!(r);
+    }
+    if let Some(r) = reason {
+        rc_req["reason"] = serde_json::json!(r);
+    }
+    let overall = if is_bot && verb != "end" {
+        consent_timeout + timeout
+    } else {
+        timeout
+    };
+    let mut pending = match st.rc.start_request(&target, rc_req) {
+        Ok(p) => p,
+        Err(e) => return fail(e, cors),
+    };
+    let mut left: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(gone(peer));
+    let reply = tokio::select! {
+        _ = &mut left => {
+            return fail(axe_service::ServiceError::new(499, "client closed"), cors);
+        }
+        _ = stopped(&mut stop) => {
+            return fail(axe_service::ServiceError::new(503, "server stopping"), cors);
+        }
+        res = pending.recv() => match res {
+            Some(v) => {
+                pending.finish();
+                v
+            }
+            None => {
+                pending.finish();
+                return fail(super::rc_hub::offline(&format!("rc client {target} disconnected")), cors);
+            }
+        },
+        _ = tokio::time::sleep(overall) => {
+            let e = rc_op::rc_error(
+                408,
+                "rc_timeout".into(),
+                &format!("no answer from rc client {target} in {} ms", overall.as_millis()),
+                Some("retry, or give a longer --timeout"),
+            );
+            return fail(e, cors);
+        }
+    };
+    if reply["ok"].as_bool() == Some(true) {
+        let body = reply
+            .get("body")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        return rc_json_response(&st, &method, &path_for_metrics, 200, start, cors, &body);
+    }
+    fail(rc_op::client_error(&reply["error"]), cors)
+}
+
+fn rc_watch_error(
+    st: &State,
+    path: &[String],
+    start: Instant,
+    cors: Option<String>,
+    err: axe_service::ServiceError,
+) -> axum::response::Response {
+    rc_http_error(st, "GET", path, start, cors, err)
 }
 
 /// `GET /api/rc/clients/{client}/watch`, server-sent events relayed from
@@ -1031,6 +1273,12 @@ async fn rc_watch(
         Ok(t) => t,
         Err(e) => return rc_watch_error(&st, &req.path, start, cors, e),
     };
+    let consent_timeout = match axe_service::ops::rc::parse_consent_timeout(
+        req.query.get("consent_timeout_ms").map(String::as_str),
+    ) {
+        Ok(t) => t,
+        Err(e) => return rc_watch_error(&st, &req.path, start, cors, e),
+    };
     let paths: Vec<String> = req
         .query
         .get("paths")
@@ -1041,22 +1289,36 @@ async fn rc_watch(
                 .collect()
         })
         .unwrap_or_default();
-    let reason = req
-        .query
-        .get("reason")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty() && s.chars().count() <= 200 && !s.chars().any(char::is_control))
-        .map(str::to_string);
+    let reason =
+        match axe_service::ops::rc::parse_reason(req.query.get("reason").map(String::as_str)) {
+            Ok(r) => r,
+            Err(e) => return rc_watch_error(&st, &req.path, start, cors, e),
+        };
     let target = req.path[3].clone();
     let path_for_metrics = req.path.clone();
     let st_auth = Arc::clone(&st);
-    let actor =
-        match tokio::task::spawn_blocking(move || super::rc_watch_auth(&st_auth, &req)).await {
-            Ok(Ok(a)) => a,
-            Ok(Err(e)) => return rc_watch_error(&st, &path_for_metrics, start, cors, e),
-            Err(_) => return internal("auth task failed"),
-        };
-    let mut watch = match st.rc.watch(&target, actor, paths, reason) {
+    let actor = match tokio::task::spawn_blocking(move || super::rc_auth(&st_auth, &req, "rc.read"))
+        .await
+    {
+        Ok(Ok(a)) => a,
+        Ok(Err(e)) => return rc_watch_error(&st, &path_for_metrics, start, cors, e),
+        Err(_) => return internal("auth task failed"),
+    };
+    let is_bot = actor["kind"].as_str() == Some("bot");
+    let consent_ms = is_bot.then_some(consent_timeout.as_millis() as u64);
+    let overall = if is_bot {
+        consent_timeout + timeout
+    } else {
+        timeout
+    };
+    let mut watch = match st.rc.watch(
+        &target,
+        actor,
+        paths,
+        reason,
+        consent_ms,
+        timeout.as_millis() as u64,
+    ) {
         Ok(w) => w,
         Err(e) => return rc_watch_error(&st, &path_for_metrics, start, cors, e),
     };
@@ -1093,11 +1355,11 @@ async fn rc_watch(
                 return rc_watch_error(&st, &path_for_metrics, start, cors, e);
             }
         },
-        _ = tokio::time::sleep(timeout) => {
+        _ = tokio::time::sleep(overall) => {
             let e = axe_service::ops::rc::rc_error(
                 408,
                 "rc_timeout".into(),
-                &format!("no answer from rc client {target} in {} ms", timeout.as_millis()),
+                &format!("no answer from rc client {target} in {} ms", overall.as_millis()),
                 Some("retry, or give a longer --timeout"),
             );
             return rc_watch_error(&st, &path_for_metrics, start, cors, e);
