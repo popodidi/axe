@@ -19,6 +19,8 @@ export type RcKind = "read" | "write" | "destructive";
  * `data`: the server's data (never in this version). */
 export type RcScope = "view" | "settings" | "data";
 
+export type RcCapability = "screenshot";
+
 export type RcEntry = {
   /** `companion.form`; an action's is its verb (`search.open`). */
   name: string;
@@ -26,6 +28,8 @@ export type RcEntry = {
   action?: boolean;
   kind: RcKind;
   scope: RcScope;
+  /** Separate opt-in capability grant required beyond layout-only `view` leases. */
+  capability?: RcCapability;
   /** Owner-only to read. */
   private?: boolean;
   summary: string;
@@ -73,10 +77,11 @@ export type RcLeaseView = {
   reason: string;
   since: string;
   changes: number;
+  capabilities?: RcCapability[];
   end_reason?: RcLeaseEndReason;
 };
 
-export type RcConsentKind = "request" | "destructive";
+export type RcConsentKind = "request" | "destructive" | "screenshot";
 
 export type RcConsentPrompt = {
   id: string;
@@ -101,6 +106,8 @@ export type RcAttribution = {
   /** True when the change came from a one-shot Allow once grant (no active run lease). */
   oneShot?: boolean;
   target: "companion" | "window";
+  /** Canvas paneIds touched by this RC change (for per-pane 900ms highlight flash). */
+  paneIds?: string[];
 };
 
 export type RcTakenOverNotice = {
@@ -151,12 +158,16 @@ export type RcError = {
 export type RcResult = { ok: true; body: unknown } | { ok: false; error: RcError };
 
 /** What the renderer is asked to do: read paths, apply a validated patch,
- * or run a validated action. */
+ * run a validated action, restore a workspace undo snapshot, or measure a screenshot target. */
 export type RcUiCall =
   | { op: "read"; paths: string[] }
   | { op: "apply"; patch: Record<string, unknown> }
-  | { op: "act"; name: string; args: Record<string, unknown> };
-export type RcUiReply = { ok: true; value: unknown } | { ok: false; error: RcError };
+  | { op: "act"; name: string; args: Record<string, unknown> }
+  | { op: "restore_workspace"; snapshot: unknown }
+  | { op: "screenshot_measure"; target: string; waitReady: boolean; timeoutMs: number };
+export type RcUiReply =
+  | { ok: true; value: unknown; undoWorkspace?: unknown; touchedPaneIds?: string[] }
+  | { ok: false; error: RcError };
 
 /** The rc envelope level Desktop speaks (`rc_hello`'s `rc`). */
 export const RC_LEVEL = 1;

@@ -151,13 +151,13 @@ export function SealedFormCard({ card, readOnly }: { card: FormCard; readOnly: b
   const label = `Sealed form: ${purpose}`;
   if (state === "checking")
     return (
-      <section className={styles.card} data-state={state} aria-label={label} aria-busy="true">
+      <section className={styles.card} data-sealed-form="" data-testid="sealed-form-card" data-state={state} aria-label={label} aria-busy="true">
         <p className={styles.meta}>Checking the form’s signature…</p>
       </section>
     );
   if (state === "invalid")
     return (
-      <section className={styles.card} data-state={state} aria-label={label}>
+      <section className={styles.card} data-sealed-form="" data-testid="sealed-form-card" data-state={state} aria-label={label}>
         <Alert>{`This sealed form could not be verified: ${bad}. Nothing can be sent to it.`}</Alert>
       </section>
     );
@@ -177,7 +177,7 @@ export function SealedFormCard({ card, readOnly }: { card: FormCard; readOnly: b
   const open = (expanded ?? fields.length <= INLINE_FIELDS) && !readOnly;
   const meta = [target && `For ${target}`, plural(fields.length, "field"), closesIn(opened!.expires - now)].filter(Boolean).join(" · ");
   return (
-    <section className={styles.card} data-state={state} aria-label={label}>
+    <section className={styles.card} data-sealed-form="" data-testid="sealed-form-card" data-state={state} aria-label={label}>
       <header className={styles.head}>
         <span className={styles.lock} aria-hidden="true">
           <svg viewBox="0 0 16 16">

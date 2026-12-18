@@ -7,14 +7,17 @@
  * until Phase 3.
  */
 import type { CanvasBoxHost, PaneInstance } from "../../shared/canvas/contract";
+import { useWorkspaceStore } from "../workspace-store";
 import { BlobPreset } from "./presets/blob-preset";
 import { BrowserPreset } from "./presets/browser-preset";
 import { ChatPreset } from "./presets/chat-preset";
 import { DocPreset } from "./presets/doc-preset";
+import { GeneratedComponentPane } from "./presets/generated-component-pane";
 import { TaskPreset } from "./presets/task-preset";
 import styles from "./canvas-workspace.module.css";
 
 export function PaneContent({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+  const workspace = useWorkspaceStore();
   switch (pane.componentId) {
     case "axe.doc":
       return <DocPreset pane={pane} host={host} />;
@@ -26,11 +29,16 @@ export function PaneContent({ pane, host }: { pane: PaneInstance; host: CanvasBo
       return <ChatPreset pane={pane} host={host} />;
     case "axe.browser":
       return <BrowserPreset pane={pane} host={host} />;
-    default:
+    default: {
+      const reg = workspace.getState().registry.get(pane.componentId);
+      if (reg && reg.manifest.source === "store" && reg.trustTier === 2) {
+        return <GeneratedComponentPane pane={pane} host={host} />;
+      }
       return (
         <div className={styles.unsupported} role="status">
-          Component <code>{pane.componentId}</code> is validated under <code>canvas.component.v1</code>; sandboxed execution lands in Phase 3.
+          Component <code>{pane.componentId}</code> is not registered.
         </div>
       );
+    }
   }
 }

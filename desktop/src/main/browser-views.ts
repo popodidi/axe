@@ -19,7 +19,7 @@
  * - Layer-3/4 modal & floating-overlay occlusion hides all native views while
  *   preserving page state and restores exact bounds on dismiss.
  */
-import { WebContentsView, session, type BrowserWindow } from "electron";
+import { WebContentsView, session, type BrowserWindow, type NativeImage } from "electron";
 import {
   browserPartitionForProfile,
   clampBrowserZoom,
@@ -47,6 +47,7 @@ export interface BrowserWebContentsLike {
   reload(): void;
   stop(): void;
   isDestroyed(): boolean;
+  capturePage?(rect?: Electron.Rectangle): Promise<NativeImage>;
   close?: () => void;
   destroy?: () => void;
   navigationHistory?: {
@@ -448,6 +449,22 @@ export class BrowserViewManager {
         this.destroy(paneId);
       }
     }
+  }
+
+  /** Returns visible & attached browser views for composite RC screenshot capture. */
+  getVisibleViews(): { paneId: string; bounds: BrowserBounds; capturePage: () => Promise<NativeImage> }[] {
+    const out: { paneId: string; bounds: BrowserBounds; capturePage: () => Promise<NativeImage> }[] = [];
+    for (const m of this.views.values()) {
+      if (!m.attached || !m.state.visible) continue;
+      if (m.bounds.width <= 0 || m.bounds.height <= 0) continue;
+      if (m.view.webContents.isDestroyed() || typeof m.view.webContents.capturePage !== "function") continue;
+      out.push({
+        paneId: m.paneId,
+        bounds: m.bounds,
+        capturePage: () => m.view.webContents.capturePage!(),
+      });
+    }
+    return out;
   }
 
   inspect(): BrowserViewDiagnostics {

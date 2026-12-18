@@ -14,6 +14,8 @@ import type { RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } fro
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
+import type { ComponentManifest } from "./canvas/contract";
+import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneState } from "./component-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
@@ -69,6 +71,15 @@ export type AxeApi = {
   browserDestroy?(paneId: string): void;
   browserSetOccluded?(occluded: boolean): void;
   onBrowserEvent?(cb: (event: BrowserEvent) => void): () => void;
+  // Main-managed isolated WebContentsView Tier-2 generated components (Phase 3).
+  componentLoadManifest?(manifestRef: string): Promise<Result<ComponentManifest>>;
+  componentMount?(paneId: string, opts: ComponentMountOptions): Promise<Result<ComponentPaneState>>;
+  componentUpdateConfig?(paneId: string, next: { configRev: number; config: Record<string, unknown>; bindings: Record<string, unknown> }): void;
+  componentUpdateEnv?(paneId: string, patch: { theme?: "dark" | "light"; reducedMotion?: boolean; focused?: boolean; visible?: boolean }): void;
+  componentSetBounds?(paneId: string, bounds: ComponentBounds, visible: boolean): void;
+  componentDestroy?(paneId: string): void;
+  componentSetOccluded?(occluded: boolean): void;
+  onComponentEvent?(cb: (event: ComponentEvent) => void): () => void;
   retry(): Promise<Result<null>>;
   listChats(): Promise<Result<Chat[]>>;
   /** A page of chats by last activity whose title or bot matches `q`. */
@@ -250,6 +261,14 @@ export const CH = {
   browserDestroy: "axe:browser-destroy",
   browserSetOccluded: "axe:browser-set-occluded",
   browserEvent: "axe:browser-event",
+  componentLoadManifest: "axe:component-load-manifest",
+  componentMount: "axe:component-mount",
+  componentUpdateConfig: "axe:component-update-config",
+  componentUpdateEnv: "axe:component-update-env",
+  componentSetBounds: "axe:component-set-bounds",
+  componentDestroy: "axe:component-destroy",
+  componentSetOccluded: "axe:component-set-occluded",
+  componentEvent: "axe:component-event",
   retry: "axe:retry",
   listChats: "axe:list-chats",
   pageChats: "axe:page-chats",
@@ -1072,5 +1091,100 @@ export const validate = {
       default:
         throw new InvalidPayload("action.type: unknown hub action");
     }
+  },
+  componentLoadManifest(manifestRef: unknown): readonly [string] {
+    if (typeof manifestRef !== "string" || !manifestRef.trim() || manifestRef.length > 512) {
+      throw new InvalidPayload("manifestRef: non-empty string up to 512 chars");
+    }
+    return [manifestRef.trim()] as const;
+  },
+  componentMount(paneId: unknown, opts: unknown): readonly [string, ComponentMountOptions] {
+    if (typeof paneId !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(paneId)) {
+      throw new InvalidPayload("paneId: valid pane id");
+    }
+    if (!opts || typeof opts !== "object" || Array.isArray(opts)) {
+      throw new InvalidPayload("opts: an object");
+    }
+    const r = opts as Record<string, unknown>;
+    if (!r.manifest || typeof r.manifest !== "object" || Array.isArray(r.manifest)) {
+      throw new InvalidPayload("opts.manifest: an object");
+    }
+    if (typeof r.configRev !== "number" || !Number.isSafeInteger(r.configRev) || r.configRev < 1) {
+      throw new InvalidPayload("opts.configRev: positive integer");
+    }
+    if (!r.config || typeof r.config !== "object" || Array.isArray(r.config)) {
+      throw new InvalidPayload("opts.config: an object");
+    }
+    if (!r.bindings || typeof r.bindings !== "object" || Array.isArray(r.bindings)) {
+      throw new InvalidPayload("opts.bindings: an object");
+    }
+    const b = r.bounds as Record<string, unknown> | undefined;
+    if (!b || typeof b !== "object" || typeof b.x !== "number" || typeof b.y !== "number" || typeof b.width !== "number" || typeof b.height !== "number") {
+      throw new InvalidPayload("opts.bounds: {x, y, width, height}");
+    }
+    const theme = r.theme === "light" ? "light" : "dark";
+    return [
+      paneId,
+      {
+        manifest: r.manifest as ComponentManifest,
+        configRev: r.configRev,
+        config: r.config as Record<string, unknown>,
+        bindings: r.bindings as Record<string, unknown>,
+        ...(r.uiState && typeof r.uiState === "object" && !Array.isArray(r.uiState) ? { uiState: r.uiState as Record<string, unknown> } : {}),
+        theme,
+        reducedMotion: !!r.reducedMotion,
+        focused: !!r.focused,
+        visible: r.visible !== false,
+        bounds: {
+          x: Math.round(b.x),
+          y: Math.round(b.y),
+          width: Math.max(0, Math.round(b.width)),
+          height: Math.max(0, Math.round(b.height)),
+        },
+      },
+    ] as const;
+  },
+  componentUpdateConfig(
+    paneId: unknown,
+    next: unknown,
+  ): readonly [string, { configRev: number; config: Record<string, unknown>; bindings: Record<string, unknown> }] {
+    if (typeof paneId !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(paneId)) {
+      throw new InvalidPayload("paneId: valid pane id");
+    }
+    if (!next || typeof next !== "object" || Array.isArray(next)) {
+      throw new InvalidPayload("next: an object");
+    }
+    const r = next as Record<string, unknown>;
+    if (typeof r.configRev !== "number" || !Number.isSafeInteger(r.configRev) || r.configRev < 1) {
+      throw new InvalidPayload("next.configRev: positive integer");
+    }
+    if (!r.config || typeof r.config !== "object" || Array.isArray(r.config)) {
+      throw new InvalidPayload("next.config: an object");
+    }
+    if (!r.bindings || typeof r.bindings !== "object" || Array.isArray(r.bindings)) {
+      throw new InvalidPayload("next.bindings: an object");
+    }
+    return [paneId, { configRev: r.configRev, config: r.config as Record<string, unknown>, bindings: r.bindings as Record<string, unknown> }] as const;
+  },
+  componentUpdateEnv(
+    paneId: unknown,
+    patch: unknown,
+  ): readonly [string, { theme?: "dark" | "light"; reducedMotion?: boolean; focused?: boolean; visible?: boolean }] {
+    if (typeof paneId !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(paneId)) {
+      throw new InvalidPayload("paneId: valid pane id");
+    }
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+      throw new InvalidPayload("patch: an object");
+    }
+    const r = patch as Record<string, unknown>;
+    return [
+      paneId,
+      {
+        ...(r.theme === "dark" || r.theme === "light" ? { theme: r.theme } : {}),
+        ...(typeof r.reducedMotion === "boolean" ? { reducedMotion: r.reducedMotion } : {}),
+        ...(typeof r.focused === "boolean" ? { focused: r.focused } : {}),
+        ...(typeof r.visible === "boolean" ? { visible: r.visible } : {}),
+      },
+    ] as const;
   },
 };

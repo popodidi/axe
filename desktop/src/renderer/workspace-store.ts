@@ -12,6 +12,7 @@ import { createContext, useContext } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
 import {
   boundPaneUiState,
+  type ComponentManifest,
   type ComponentRegistry,
   type ConfigureInput,
   type ConfigureOutcome,
@@ -45,6 +46,7 @@ export type PersistedWorkspace = {
   lastActivePaneId: string | null;
   zoomedPaneId: string | null;
   autoSplitCount: number;
+  storeManifests?: ComponentManifest[];
 };
 
 export type PaneReadiness = {
@@ -79,14 +81,16 @@ export type WorkspaceState = {
     originPaneId?: string | null;
   }): ContractResult<{ pane: PaneInstance; position: "fill" | "right" | "bottom"; anchorPaneId: string | null }>;
 
-  /** Manual split (`⌘D` / `⌘⇧D` / header button): does NOT advance `autoSplitCount`. */
+  /** Manual split (`⌘D` / `⌘⇧D` / header button / RC): does NOT advance `autoSplitCount`. */
   splitPaneManual(input: {
     targetPaneId?: string | null;
-    position: SplitPosition;
+    position: SplitPosition | "replace";
     componentId: string;
     bindings: Record<string, unknown>;
     config?: Record<string, unknown>;
     ratio?: number;
+    focus?: boolean;
+    manifestRef?: string;
   }): ContractResult<{ pane: PaneInstance }>;
 
   /** Validates and applies `replace` or `patch` config/bindings with optimistic concurrency & rollback. */
@@ -198,10 +202,21 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
       return { ok: true, value: { pane, position, anchorPaneId: anchor } };
     },
 
-    splitPaneManual({ targetPaneId, position, componentId, bindings, config = {}, ratio = DEFAULT_SPLIT_RATIO }) {
+    splitPaneManual({ targetPaneId, position, componentId, bindings, config = {}, ratio = DEFAULT_SPLIT_RATIO, focus = true, manifestRef }) {
       const s = get();
+      if (position === "replace" && targetPaneId && s.root && hasPane(s.root, targetPaneId)) {
+        const created = s.registry.createInstance(targetPaneId, componentId, bindings, config, manifestRef);
+        if (!created.ok) return created;
+        const pane = created.value;
+        set({
+          panes: { ...s.panes, [targetPaneId]: pane },
+          ...(focus ? { focusedPaneId: targetPaneId, lastActivePaneId: targetPaneId } : {}),
+        });
+        return { ok: true, value: { pane } };
+      }
+
       const paneId = nextId("pane", s.panes);
-      const created = s.registry.createInstance(paneId, componentId, bindings, config);
+      const created = s.registry.createInstance(paneId, componentId, bindings, config, manifestRef);
       if (!created.ok) return created;
 
       const pane = created.value;
@@ -222,13 +237,13 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         (s.focusedPaneId && hasPane(s.root, s.focusedPaneId) ? s.focusedPaneId : null) ??
         ids[0];
 
+      const effectivePos: SplitPosition = position === "replace" ? "right" : position;
       const splitId = nextId("split");
-      const nextRoot = splitLeaf(s.root, anchor, paneId, position, splitId, ratio);
+      const nextRoot = splitLeaf(s.root, anchor, paneId, effectivePos, splitId, ratio);
       set({
         root: nextRoot,
         panes: { ...s.panes, [paneId]: pane },
-        focusedPaneId: paneId,
-        lastActivePaneId: paneId,
+        ...(focus ? { focusedPaneId: paneId, lastActivePaneId: paneId } : {}),
         zoomedPaneId: null,
       });
       return { ok: true, value: { pane } };
@@ -385,6 +400,10 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
 
     serialize(): PersistedWorkspace {
       const s = get();
+      const storeManifests = s.registry
+        .list()
+        .filter((r) => r.manifest.source === "store")
+        .map((r) => r.manifest);
       return {
         version: 1,
         root: s.root,
@@ -393,6 +412,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         lastActivePaneId: s.lastActivePaneId,
         zoomedPaneId: s.zoomedPaneId,
         autoSplitCount: s.autoSplitCount,
+        ...(storeManifests.length > 0 ? { storeManifests } : {}),
       };
     },
 
@@ -407,6 +427,11 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         s.reset();
         return;
       }
+      if (Array.isArray(r.storeManifests)) {
+        for (const m of r.storeManifests) {
+          s.registry.registerStore(m);
+        }
+      }
       const cleanPanes: Record<string, PaneInstance> = {};
       for (const [id, item] of Object.entries(r.panes as Record<string, unknown>)) {
         if (!item || typeof item !== "object") continue;
@@ -417,6 +442,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
           p.componentId,
           (p.bindings && typeof p.bindings === "object" ? p.bindings : {}) as Record<string, unknown>,
           (p.config && typeof p.config === "object" ? p.config : {}) as Record<string, unknown>,
+          typeof p.manifestRef === "string" ? p.manifestRef : undefined,
         );
         if (!checked.ok) continue;
         const uiState = boundPaneUiState(p.uiState);

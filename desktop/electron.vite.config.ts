@@ -19,7 +19,10 @@ export default defineConfig({
   preload: {
     build: {
       rollupOptions: {
-        input: { index: resolve(import.meta.dirname, "src/preload/index.ts") },
+        input: {
+          index: resolve(import.meta.dirname, "src/preload/index.ts"),
+          "component-sandbox": resolve(import.meta.dirname, "src/preload/component-sandbox.ts"),
+        },
         output: { format: "cjs", entryFileNames: "[name].cjs" },
       },
     },

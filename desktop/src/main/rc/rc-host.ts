@@ -50,6 +50,7 @@ import {
   rcError,
   type RcActor,
   type RcAttribution,
+  type RcCapability,
   type RcConsentDecision,
   type RcConsentKind,
   type RcConsentPrompt,
@@ -68,6 +69,7 @@ import {
   type RcWatchRequest,
 } from "../../shared/rc";
 import "../../shared/companion-rc";
+import "../../shared/workspace-rc";
 
 /** Who this client is, as `show` names it. */
 export type RcClientInfo = { client_id: string; name: string; profile?: string; app_version: string };
@@ -88,15 +90,23 @@ export type RcPolicyStore = {
 };
 
 function memoryPolicy(): RcPolicyStore {
-  let state: RcSettings = { ...DEFAULT_RC, allowedBots: [], mutedBots: [] };
+  let state: RcSettings = { ...DEFAULT_RC, allowedBots: [], mutedBots: [], screenshotAllowedBots: [] };
   return {
-    get: () => ({ ...state, allowedBots: [...state.allowedBots], mutedBots: [...state.mutedBots] }),
+    get: () => ({
+      ...state,
+      allowedBots: [...state.allowedBots],
+      mutedBots: [...state.mutedBots],
+      screenshotAllowedBots: [...(state.screenshotAllowedBots ?? [])],
+    }),
     set: (patch) => {
       state = {
         ...state,
         ...patch,
         allowedBots: patch.allowedBots ? [...patch.allowedBots] : [...state.allowedBots],
         mutedBots: patch.mutedBots ? [...patch.mutedBots] : [...state.mutedBots],
+        screenshotAllowedBots: patch.screenshotAllowedBots
+          ? [...patch.screenshotAllowedBots]
+          : [...(state.screenshotAllowedBots ?? [])],
       };
       return state;
     },
@@ -110,6 +120,8 @@ export type RcHostDeps = {
   policy?: RcPolicyStore;
   theme?: { get(): Theme; set(t: Theme): void };
   activeProfile?: () => string | null;
+  /** Main-process scoped screenshot capture (`workspace.screenshot`). */
+  screenshot?: (args: Record<string, unknown>) => Promise<RcResult>;
   onDriveChange?: (view: RcDriveView) => void;
   onTakeOverChat?: (bot: string) => void;
   timers?: RcTimers;
@@ -147,6 +159,8 @@ type ChangeRecord = {
   target: "companion" | "window";
   inverse: Record<string, unknown>;
   applied: Record<string, unknown>;
+  undoWorkspace?: unknown;
+  paneIds?: string[];
   undone: boolean;
 };
 
@@ -162,6 +176,7 @@ type LeaseRecord = {
   idleTimer: unknown;
   writeTimes: number[];
   history: ChangeRecord[];
+  grants: Set<RcCapability>;
   endReason?: RcLeaseEndReason;
 };
 
@@ -266,9 +281,21 @@ function summarizePatch(patch: Record<string, unknown>): { summary: string; targ
   return { summary: `updated ${keys.join(", ")}`, target: hasCompanion ? "companion" : "window" };
 }
 
-function summarizeAction(name: string): { summary: string; target: "companion" | "window" } {
+function summarizeAction(name: string, args?: Record<string, unknown>): { summary: string; target: "companion" | "window" } {
   if (name === "search.open") return { summary: "opened global search", target: "window" };
   if (name === "ui.toast") return { summary: "showed a toast", target: "window" };
+  if (name === "workspace.screenshot") {
+    const t = typeof args?.target === "string" ? args.target : "window";
+    return { summary: `captured screenshot of ${t}`, target: "window" };
+  }
+  if (name === "workspace.batch") return { summary: "arranged the workspace", target: "window" };
+  if (name === "workspace.pane.open") return { summary: `opened ${typeof args?.component === "string" ? args.component : "a pane"}`, target: "window" };
+  if (name === "workspace.pane.split") return { summary: "split a canvas pane", target: "window" };
+  if (name === "workspace.pane.close") return { summary: "closed a canvas pane", target: "window" };
+  if (name === "workspace.pane.configure") return { summary: "updated pane configuration", target: "window" };
+  if (name === "workspace.pane.navigate") return { summary: "navigated a canvas pane", target: "window" };
+  if (name === "workspace.pane.resize") return { summary: "resized canvas panes", target: "window" };
+  if (name === "workspace.pane.move") return { summary: "moved a canvas pane", target: "window" };
   return { summary: `ran ${name}`, target: name.startsWith("companion.") ? "companion" : "window" };
 }
 
@@ -507,6 +534,7 @@ export class RcHost {
       let lease: LeaseRecord | null = null;
       if (actor.kind === "bot") {
         const isDestructive = this.requestIsDestructive(req);
+        const requiredCapability = this.requestCapability(req);
         const fp = requestFingerprint(req.verb, req.path, req.body);
         const detail = requestDetail(req.verb, req.path, req.body);
         const gate = await this.authorizeBotRequest(actor, {
@@ -514,6 +542,7 @@ export class RcHost {
           detail,
           fingerprint: fp,
           isDestructive,
+          requiredCapability,
           consentTimeoutMs: req.consent_timeout_ms,
           rid: req.rid,
         });
@@ -757,8 +786,24 @@ export class RcHost {
       return true;
     }
 
-    // `allow_run` or `always_allow`: grant a per-run lease covering all supported
-    // RC controls (and persist `allowedBots` for `always_allow`).
+    // `allow_run` or `always_allow`: grant a per-run lease (or upgrade an existing
+    // lease with an explicit capability such as `screenshot`).
+    if (prompt.kind === "screenshot") {
+      if (effectiveDecision === "always_allow") {
+        const cur = this.policy.get();
+        const prevShots = cur.screenshotAllowedBots ?? [];
+        const screenshotAllowedBots = prevShots.includes(prompt.bot) ? prevShots : [...prevShots, prompt.bot].sort();
+        const mutedBots = cur.mutedBots.filter((b) => b !== prompt.bot);
+        this.policy.set({ screenshotAllowedBots, mutedBots });
+      }
+      const lease = this.createRunLease({ bot: prompt.bot, run: prompt.run, principal: prompt.principal }, prompt.reason);
+      lease.grants.add("screenshot");
+      this.emitLeaseEvent(this.leaseView(lease));
+      this.emitDriveChange();
+      prompt.resolve?.({ status: "approved", decision: effectiveDecision });
+      return true;
+    }
+
     if (effectiveDecision === "always_allow") {
       const cur = this.policy.get();
       const allowedBots = cur.allowedBots.includes(prompt.bot) ? cur.allowedBots : [...cur.allowedBots, prompt.bot].sort();
@@ -851,6 +896,8 @@ export class RcHost {
         : { ...this.lastState };
 
     const toApply: Record<string, unknown> = {};
+    let workspaceRestore: unknown = undefined;
+    let hasWorkspaceRestore = false;
     let reverted = 0;
     for (const rec of list) {
       let any = false;
@@ -861,12 +908,24 @@ export class RcHost {
         live[k] = prevVal;
         any = true;
       }
+      if (rec.undoWorkspace !== undefined) {
+        workspaceRestore = rec.undoWorkspace;
+        hasWorkspaceRestore = true;
+        any = true;
+      }
       rec.undone = true;
       if (any) reverted += 1;
     }
 
     if (Object.keys(toApply).length > 0) {
       const r = await this.applyPatch(toApply);
+      if (!r.ok) return { ok: false, reverted: 0 };
+      if (r.value && typeof r.value === "object") {
+        this.notify(r.value as Record<string, unknown>);
+      }
+    }
+    if (hasWorkspaceRestore) {
+      const r = await this.ui({ op: "restore_workspace", snapshot: workspaceRestore });
       if (!r.ok) return { ok: false, reverted: 0 };
       if (r.value && typeof r.value === "object") {
         this.notify(r.value as Record<string, unknown>);
@@ -1008,6 +1067,13 @@ export class RcHost {
     return false;
   }
 
+  private requestCapability(req: RcRequest): RcCapability | undefined {
+    if (req.verb === "do" && req.path) {
+      return this.entries.get(req.path)?.capability;
+    }
+    return undefined;
+  }
+
   private createRunLease(actor: { bot: string; run: number; principal: string }, reason: string): LeaseRecord {
     const existing = this.leases.get(actor.run);
     if (existing) {
@@ -1027,6 +1093,7 @@ export class RcHost {
       idleTimer: null,
       writeTimes: [],
       history: [],
+      grants: new Set<RcCapability>(),
     };
     this.leases.set(actor.run, lease);
     this.armIdle(lease);
@@ -1092,6 +1159,7 @@ export class RcHost {
   private leaseView(l: LeaseRecord, stateOverride?: RcLeaseState, endReason?: RcLeaseEndReason): RcLeaseView {
     const state = stateOverride ?? l.state;
     const reason = endReason ?? l.endReason;
+    const caps = [...l.grants];
     return {
       run: l.run,
       bot: l.bot,
@@ -1099,6 +1167,7 @@ export class RcHost {
       reason: l.reason,
       since: l.since,
       changes: l.changes,
+      ...(caps.length > 0 ? { capabilities: caps } : {}),
       ...(reason ? { end_reason: reason } : {}),
     };
   }
@@ -1110,6 +1179,7 @@ export class RcHost {
       detail: string;
       fingerprint: string;
       isDestructive: boolean;
+      requiredCapability?: RcCapability;
       consentTimeoutMs?: number;
       rid?: number;
       sid?: number;
@@ -1127,13 +1197,37 @@ export class RcHost {
     }
 
     const existing = this.leases.get(actor.run);
-    if (!opts.isDestructive) {
+    const pol = this.policy.get();
+    if (opts.requiredCapability === "screenshot") {
+      // Explicit separate screenshot grant: layout-only leases (`allow_run` / `allowedBots`) NEVER grant screenshots.
+      if (existing && existing.grants.has("screenshot")) {
+        existing.lastActivityAt = this.now();
+        this.armIdle(existing);
+        return { ok: true, mode: "run", lease: existing };
+      }
+      if (pol.mutedBots.includes(actor.bot)) {
+        return {
+          ok: false,
+          result: {
+            ok: false,
+            error: rcError(403, "rc_denied", `prompts for ${actor.bot} are muted`, "re-enable in Settings > Remote control"),
+          },
+        };
+      }
+      if ((pol.screenshotAllowedBots ?? []).includes(actor.bot)) {
+        this.refusals.delete(actor.bot);
+        const lease = this.createRunLease(actor, opts.reason?.trim() || "");
+        lease.grants.add("screenshot");
+        this.emitLeaseEvent(this.leaseView(lease));
+        this.emitDriveChange();
+        return { ok: true, mode: "run", lease };
+      }
+    } else if (!opts.isDestructive) {
       if (existing) {
         existing.lastActivityAt = this.now();
         this.armIdle(existing);
         return { ok: true, mode: "run", lease: existing };
       }
-      const pol = this.policy.get();
       if (pol.mutedBots.includes(actor.bot)) {
         return {
           ok: false,
@@ -1144,14 +1238,13 @@ export class RcHost {
         };
       }
       if (pol.allowedBots.includes(actor.bot)) {
-        // Always allow (local per-bot setting): mint a run lease covering all supported RC controls.
+        // Always allow (local per-bot setting): mint a run lease covering layout/settings controls (NOT screenshot).
         this.refusals.delete(actor.bot);
         const lease = this.createRunLease(actor, opts.reason?.trim() || "");
         this.emitDriveChange();
         return { ok: true, mode: "run", lease };
       }
     } else {
-      const pol = this.policy.get();
       if (pol.mutedBots.includes(actor.bot)) {
         return {
           ok: false,
@@ -1204,7 +1297,7 @@ export class RcHost {
     }
 
     const cleanReason = opts.reason?.trim() || "";
-    const kind: RcConsentKind = opts.isDestructive ? "destructive" : "request";
+    const kind: RcConsentKind = opts.requiredCapability === "screenshot" ? "screenshot" : opts.isDestructive ? "destructive" : "request";
     const id = `rcp-${this.nextPromptId++}`;
     const waitMs = this.normalizeConsentTimeout(opts.consentTimeoutMs);
 
@@ -1388,7 +1481,7 @@ export class RcHost {
 
   private setTakenOver(lease: LeaseRecord): void {
     this.clearTakenOver();
-    const reversible = lease.history.filter((h) => !h.undone && Object.keys(h.inverse).length > 0);
+    const reversible = lease.history.filter((h) => !h.undone && (Object.keys(h.inverse).length > 0 || h.undoWorkspace !== undefined));
     this.takenOverHistory = [...lease.history];
     this.takenOver = {
       bot: lease.bot,
@@ -1719,7 +1812,44 @@ export class RcHost {
     if (actor.kind === "bot" && e.scope === "data") {
       return err(403, "rc_denied", `${e.name} is a data entry and never bot-writable`);
     }
-    if (actor.kind === "bot") {
+    const isReadAction = e.kind === "read";
+    if (name === "workspace.screenshot") {
+      if (!this.deps.screenshot) {
+        return err(501, "rc_unavailable", "screenshots are not available in this build");
+      }
+      const res = await this.deps.screenshot(args as Record<string, unknown>);
+      if (!res.ok) return res;
+      const { summary, target } = summarizeAction(name, args as Record<string, unknown>);
+      const isOneShot = actor.kind === "bot" && !lease;
+      const rec: ChangeRecord = {
+        id: this.nextChangeId++,
+        run: actor.kind === "bot" ? actor.run : null,
+        actor: actor.kind === "bot" ? actor.bot : "owner",
+        isOwner: actor.kind === "owner",
+        summary,
+        paths: [name],
+        at: new Date(this.now()).toISOString(),
+        target,
+        inverse: {},
+        applied: {},
+        undone: false,
+      };
+      this.lastChange = {
+        id: rec.id,
+        actor: rec.actor,
+        isOwner: rec.isOwner,
+        summary: rec.summary,
+        paths: rec.paths,
+        at: rec.at,
+        canUndo: false,
+        ...(isOneShot ? { oneShot: true } : {}),
+        target: rec.target,
+      };
+      if (isOneShot) this.armOneShotAttributionExpiry(rec.id);
+      this.emitDriveChange();
+      return res;
+    }
+    if (!isReadAction && actor.kind === "bot") {
       const driveErr = this.checkDriverAndPause(lease, actor.run);
       if (driveErr) return driveErr;
       const limitErr = this.checkBotWriteLimits(lease);
@@ -1728,7 +1858,7 @@ export class RcHost {
     if (ifRev !== undefined && ifRev !== this.rev) {
       return err(409, "rc_conflict", `state changed (expected rev ${ifRev}, current rev ${this.rev})`, "run axe rc show, then retry", { rev: this.rev });
     }
-    if (actor.kind === "bot") {
+    if (!isReadAction && actor.kind === "bot") {
       this.inFlightWrites += 1;
       if (lease) {
         lease.writeTimes.push(this.now());
@@ -1744,8 +1874,13 @@ export class RcHost {
     try {
       const r = await this.ui({ op: "act", name, args: args as Record<string, unknown> });
       if (!r.ok) return { ok: false, error: r.error };
-      const { summary, target } = summarizeAction(name);
+      if (isReadAction) {
+        return { ok: true, body: r.value ?? {} };
+      }
+      const { summary, target } = summarizeAction(name, args as Record<string, unknown>);
       const isOneShot = actor.kind === "bot" && !lease;
+      const canUndo = r.undoWorkspace !== undefined;
+      const paneIds = r.touchedPaneIds && r.touchedPaneIds.length > 0 ? r.touchedPaneIds : undefined;
       const rec: ChangeRecord = {
         id: this.nextChangeId++,
         run: actor.kind === "bot" ? actor.run : null,
@@ -1757,6 +1892,8 @@ export class RcHost {
         target,
         inverse: {},
         applied: {},
+        ...(canUndo ? { undoWorkspace: r.undoWorkspace } : {}),
+        ...(paneIds ? { paneIds } : {}),
         undone: false,
       };
       this.changesById.set(rec.id, rec);
@@ -1771,9 +1908,10 @@ export class RcHost {
         summary: rec.summary,
         paths: rec.paths,
         at: rec.at,
-        canUndo: false,
+        canUndo,
         ...(isOneShot ? { oneShot: true } : {}),
         target: rec.target,
+        ...(paneIds ? { paneIds } : {}),
       };
       if (isOneShot) {
         this.armOneShotAttributionExpiry(rec.id);
@@ -1784,7 +1922,7 @@ export class RcHost {
       this.emitDriveChange();
       return { ok: true, body: r.value ?? {} };
     } finally {
-      if (actor.kind === "bot") this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);
+      if (!isReadAction && actor.kind === "bot") this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);
     }
   }
 }

@@ -10,6 +10,7 @@ import type { PairingRequest, ProfilesState } from "../shared/profiles";
 type ChatTarget = { chatId: number; threadId: number | null };
 import type { UpdateState } from "../shared/updates";
 import type { BrowserEvent } from "../shared/browser";
+import type { ComponentEvent } from "../shared/component-sandbox";
 import type { RcDriveView, RcUiCall } from "../shared/rc";
 
 const listen = <T>(channel: string, cb: (v: T) => void) => {
@@ -39,6 +40,14 @@ const api: AxeApi = {
   browserDestroy: (paneId) => ipcRenderer.send(CH.browserDestroy, paneId),
   browserSetOccluded: (occluded) => ipcRenderer.send(CH.browserSetOccluded, occluded),
   onBrowserEvent: (cb) => listen<BrowserEvent>(CH.browserEvent, cb),
+  componentLoadManifest: (manifestRef) => ipcRenderer.invoke(CH.componentLoadManifest, manifestRef),
+  componentMount: (paneId, opts) => ipcRenderer.invoke(CH.componentMount, paneId, opts),
+  componentUpdateConfig: (paneId, next) => ipcRenderer.send(CH.componentUpdateConfig, paneId, next),
+  componentUpdateEnv: (paneId, patch) => ipcRenderer.send(CH.componentUpdateEnv, paneId, patch),
+  componentSetBounds: (paneId, bounds, visible) => ipcRenderer.send(CH.componentSetBounds, paneId, bounds, visible),
+  componentDestroy: (paneId) => ipcRenderer.send(CH.componentDestroy, paneId),
+  componentSetOccluded: (occluded) => ipcRenderer.send(CH.componentSetOccluded, occluded),
+  onComponentEvent: (cb) => listen<ComponentEvent>(CH.componentEvent, cb),
   retry: () => ipcRenderer.invoke(CH.retry),
   listChats: () => ipcRenderer.invoke(CH.listChats),
   pageChats: (q) => ipcRenderer.invoke(CH.pageChats, q),

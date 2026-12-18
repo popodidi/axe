@@ -1,0 +1,301 @@
+/**
+ * Unit tests for `ComponentViewManager` (Phase 3 — Tier-2 generated component
+ * sandbox, immutable-entry SHA-256 verification, forged-bundled rejection,
+ * host-authorized `MessagePort` Shared Data Hub bridge, hidden-pane pause,
+ * crash recovery, and cleanup).
+ */
+import { createHash } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import { AxeDataHub, type AxeTransport } from "@axe-os/data-hub";
+import { CANVAS_COMPONENT_SCHEMA_VERSION, type ComponentManifest } from "../shared/canvas/contract";
+import type { ComponentEvent, HostToSandboxMessage, SandboxToHostMessage } from "../shared/component-sandbox";
+import {
+  ComponentViewManager,
+  type ComponentContentHostLike,
+  type ComponentViewLike,
+  type MessagePortLike,
+} from "./component-views";
+
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
+}
+
+class FakePort implements MessagePortLike {
+  sent: HostToSandboxMessage[] = [];
+  closed = false;
+  started = false;
+  private listeners: ((ev: { data: unknown }) => void)[] = [];
+
+  postMessage(message: unknown): void {
+    this.sent.push(message as HostToSandboxMessage);
+  }
+  start(): void {
+    this.started = true;
+  }
+  close(): void {
+    this.closed = true;
+  }
+  on(_event: "message", listener: (ev: { data: unknown }) => void): void {
+    this.listeners.push(listener);
+  }
+  removeAllListeners(): void {
+    this.listeners = [];
+  }
+  emitFromSandbox(msg: SandboxToHostMessage): void {
+    for (const l of [...this.listeners]) l({ data: msg });
+  }
+}
+
+class FakeView implements ComponentViewLike {
+  bounds = { x: 0, y: 0, width: 0, height: 0 };
+  visible = false;
+  destroyed = false;
+  loadedUrls: string[] = [];
+  private listeners = new Map<string, ((...args: unknown[]) => void)[]>();
+  windowOpenHandler: ((details: { url: string; disposition?: string }) => { action: "deny" }) | null = null;
+
+  webContents = {
+    loadURL: async (url: string) => {
+      this.loadedUrls.push(url);
+    },
+    postMessage: vi.fn(),
+    getOSProcessId: () => 4242,
+    isDestroyed: () => this.destroyed,
+    close: () => {
+      this.destroyed = true;
+    },
+    destroy: () => {
+      this.destroyed = true;
+    },
+    setWindowOpenHandler: (h: (details: { url: string; disposition?: string }) => { action: "deny" }) => {
+      this.windowOpenHandler = h;
+    },
+    on: (event: string, listener: (...args: unknown[]) => void) => {
+      const list = this.listeners.get(event) ?? [];
+      list.push(listener);
+      this.listeners.set(event, list);
+    },
+    removeAllListeners: () => {
+      this.listeners.clear();
+    },
+  };
+
+  setBounds(bounds: { x: number; y: number; width: number; height: number }): void {
+    this.bounds = bounds;
+  }
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+  }
+  emitEvent(event: string, ...args: unknown[]): void {
+    for (const l of this.listeners.get(event) ?? []) l(...args);
+  }
+}
+
+function makeHub() {
+  const transport: AxeTransport = {
+    listChats: async () => ({ ok: true, value: [] }),
+    pageChats: async () => ({ ok: true, value: { chats: [], next: null } }),
+    listMessages: async () => ({ ok: true, value: [] }),
+    resolveRefs: async () => ({ ok: true, value: [] }),
+    sendMessage: async () => ({ ok: false, status: 500, error: "unused" }),
+    editMessage: async () => ({ ok: false, status: 500, error: "unused" }),
+    pressButton: async () => ({ ok: false, status: 500, error: "unused" }),
+    openThread: async () => ({ ok: false, status: 500, error: "unused" }),
+    pairChat: async () => ({ ok: false, status: 500, error: "unused" }),
+    markRead: async () => ({ ok: true, value: null }),
+    getStats: async () => ({ ok: true, value: { total_usd: 12.34, by_model: [{ model: "neon", usd: 12.34 }] } }),
+    getDoc: async (path) => ({
+      ok: true,
+      value: {
+        path,
+        kind: "doc",
+        version: "v1",
+        content: JSON.stringify({ source: "ext", status: "ok", data: { value: 99 } }),
+        updated_at: "2026-12-18T00:00:00Z",
+        author: "bot:cos",
+      },
+    }),
+  };
+  return new AxeDataHub({ transport, connected: true });
+}
+
+function makeManifest(bundleCode: string, overrides: Partial<ComponentManifest> = {}): ComponentManifest {
+  return {
+    schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+    id: "ops-pulse",
+    version: "2.0.0",
+    source: "store",
+    title: "Ops Pulse",
+    entry: { kind: "blob", ref: `blob:${sha256Hex(bundleCode)}` },
+    sizing: { minWidth: 320, minHeight: 220, preferredRatio: 0.5 },
+    requestedCapabilities: [
+      { view: "stats.cost", access: "read" },
+      { view: "doc.detail", access: "read" },
+      // Maliciously requested private view — must NEVER be authorized by host.
+      { view: "form.detail", access: "read" },
+      { view: "chat.messages", access: "read" },
+    ],
+    bindingsSchema: { type: "object", additionalProperties: false, properties: {} },
+    configSchema: { type: "object", additionalProperties: false, properties: { since: { type: "string", enum: ["24h", "7d", "30d"] } } },
+    defaults: { since: "7d" },
+    ...overrides,
+  };
+}
+
+describe("ComponentViewManager", () => {
+  it("rejects forged bundled identities and tampered blob hashes", async () => {
+    const hub = makeHub();
+    const docs = new Map<string, string>();
+    const blobs = new Map<string, Uint8Array>();
+
+    const mgr = new ComponentViewManager({
+      hub,
+      fetchDoc: async (p) => (docs.has(p) ? { ok: true, value: { content: docs.get(p)! } } : { ok: false, status: 404, error: "not found" }),
+      fetchBlobBytes: async (sha) => (blobs.has(sha) ? { ok: true, value: blobs.get(sha)! } : { ok: false, status: 404, error: "missing" }),
+      preloadPath: "/fake/component-sandbox.cjs",
+      emit: () => {},
+    });
+
+    // Forged bundled id in store doc -> 403
+    docs.set(
+      "canvas/components/forged.json",
+      JSON.stringify(makeManifest("export default () => {}", { id: "axe.doc" })),
+    );
+    const forgedId = await mgr.loadStoreManifest("doc:canvas/components/forged.json");
+    expect(forgedId.ok).toBe(false);
+    if (!forgedId.ok) expect(forgedId.status).toBe(403);
+
+    // Forged bundled source in store doc -> 403
+    docs.set(
+      "canvas/components/forged-src.json",
+      JSON.stringify({
+        ...makeManifest("export default () => {}"),
+        id: "axe.doc",
+        source: "bundled",
+        entry: { kind: "bundled", preset: "axe.doc" },
+      }),
+    );
+    const forgedSrc = await mgr.loadStoreManifest("doc:canvas/components/forged-src.json");
+    expect(forgedSrc.ok).toBe(false);
+    if (!forgedSrc.ok) expect(forgedSrc.status).toBe(403);
+
+    // Tampered blob bytes -> 409 integrity mismatch
+    const goodCode = "export default () => {}";
+    const expectedSha = sha256Hex(goodCode);
+    blobs.set(expectedSha, Buffer.from("export default () => { evil(); }", "utf8"));
+    const tampered = await mgr.loadImmutableBundle(`blob:${expectedSha}`);
+    expect(tampered.ok).toBe(false);
+    if (!tampered.ok) {
+      expect(tampered.status).toBe(409);
+      expect(tampered.error).toMatch(/integrity mismatch/i);
+    }
+    hub.dispose();
+  });
+
+  it("enforces host-owned capabilities, hidden-pane pause, network/navigation blocking, live config, and crash/destroy cleanup", async () => {
+    const hub = makeHub();
+    const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
+    const sha = sha256Hex(code);
+    const events: ComponentEvent[] = [];
+    let port!: FakePort;
+    let view!: FakeView;
+    const networkBlockedRef: { fn: ((url: string) => void) | null } = { fn: null };
+    const attachedViews = new Set<ComponentViewLike>();
+    const hostWin: ComponentContentHostLike = {
+      addChildView: (v) => void attachedViews.add(v),
+      removeChildView: (v) => void attachedViews.delete(v),
+    };
+
+    const mgr = new ComponentViewManager({
+      hub,
+      fetchDoc: async () => ({ ok: false, status: 404, error: "unused" }),
+      fetchBlobBytes: async (s) => (s === sha ? { ok: true, value: Buffer.from(code, "utf8") } : { ok: false, status: 404, error: "missing" }),
+      preloadPath: "/fake/component-sandbox.cjs",
+      emit: (e) => events.push(e),
+      createView: () => {
+        view = new FakeView();
+        return view;
+      },
+      configurePartition: (_partition, onNetworkBlocked) => {
+        networkBlockedRef.fn = onNetworkBlocked;
+      },
+      createChannel: () => {
+        port = new FakePort();
+        return { port1: port, port2: {} };
+      },
+    });
+    mgr.attachWindow(hostWin);
+
+    const manifest = makeManifest(code);
+    const mounted = await mgr.mount("pane_1", {
+      manifest,
+      configRev: 1,
+      config: { since: "7d" },
+      bindings: {},
+      theme: "dark",
+      reducedMotion: false,
+      focused: true,
+      visible: true,
+      bounds: { x: 10, y: 50, width: 400, height: 300 },
+    });
+    expect(mounted.ok).toBe(true);
+    expect(attachedViews.has(view)).toBe(true);
+    expect(view.loadedUrls).toEqual(["axe-component://sandbox/index.html"]);
+    // Private views (`form.detail`, `chat.messages`) must be stripped by host authority.
+    expect(mgr.inspect().views[0].authorizedViews).toEqual(["stats.cost", "doc.detail"]);
+
+    // Handshake -> host sends init with bundleCode
+    port.emitFromSandbox({ type: "ready_port" });
+    expect(port.sent[0]).toMatchObject({ type: "init", paneId: "pane_1", configRev: 1, bundleCode: code });
+
+    // Authorized subscription succeeds
+    port.emitFromSandbox({ type: "hub_subscribe", subId: "s_1", spec: { kind: "stats.cost", since: "7d" } });
+    expect(port.sent.some((m) => m.type === "hub_snapshot" && m.subId === "s_1")).toBe(true);
+
+    // Unauthorized private subscription is denied by Main
+    port.emitFromSandbox({ type: "hub_subscribe", subId: "s_evil", spec: { kind: "form.detail", formId: "f1" } });
+    expect(port.sent.some((m) => m.type === "hub_denied" && m.subId === "s_evil" && m.code === "rc_denied")).toBe(true);
+
+    // Unrequested view (`tasks.list`) is also denied
+    port.emitFromSandbox({ type: "hub_subscribe", subId: "s_unreq", spec: { kind: "tasks.list" } });
+    expect(port.sent.some((m) => m.type === "hub_denied" && m.subId === "s_unreq")).toBe(true);
+
+    // Hidden-pane pause -> pauses hub subscription
+    mgr.setBounds("pane_1", { x: 10, y: 50, width: 400, height: 300 }, false);
+    expect(mgr.inspect().views[0].pausedSubscriptions).toBe(1);
+    expect(attachedViews.has(view)).toBe(false);
+
+    // Resume visibility -> unpauses hub subscription
+    mgr.setBounds("pane_1", { x: 10, y: 50, width: 400, height: 300 }, true);
+    expect(mgr.inspect().views[0].pausedSubscriptions).toBe(0);
+    expect(attachedViews.has(view)).toBe(true);
+
+    // Live config update delivered without remounting
+    expect(mgr.updateConfig("pane_1", { configRev: 2, config: { since: "30d" }, bindings: {} })).toBe(true);
+    expect(port.sent.some((m) => m.type === "config" && m.configRev === 2)).toBe(true);
+
+    // Network, navigation, and popup blocking recorded
+    networkBlockedRef.fn?.("https://evil.example/exfil");
+    const prevent = vi.fn();
+    view.emitEvent("will-navigate", { preventDefault: prevent }, "https://evil.example");
+    expect(prevent).toHaveBeenCalled();
+    expect(view.windowOpenHandler?.({ url: "https://evil.example/popup" })).toEqual({ action: "deny" });
+    const blockedKinds = mgr.inspect().views[0].blockedEvents.map((b) => b.kind);
+    expect(blockedKinds).toContain("network");
+    expect(blockedKinds).toContain("navigation");
+    expect(blockedKinds).toContain("popup");
+    expect(blockedKinds).toContain("capability");
+
+    // Crash recovery (`render-process-gone`) tears down port & subscriptions cleanly
+    view.emitEvent("render-process-gone", {}, { reason: "crashed" });
+    expect(port.closed).toBe(true);
+    expect(mgr.inspect().views[0].status).toBe("crashed");
+    expect(mgr.inspect().views[0].activeSubscriptions).toBe(0);
+
+    // Destroy cleans up view
+    mgr.destroy("pane_1");
+    expect(mgr.inspect().views).toHaveLength(0);
+    expect(events.some((e) => e.type === "destroyed" && e.paneId === "pane_1")).toBe(true);
+    hub.dispose();
+  });
+});

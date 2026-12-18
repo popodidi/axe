@@ -21,11 +21,21 @@ export class RcUiChannel {
 
   call(call: RcUiCall): Promise<RcUiReply> | null {
     const id = ++this.next;
+    let effectiveTimeout = this.timeoutMs;
+    if (call.op === "screenshot_measure" && call.waitReady) {
+      effectiveTimeout = Math.max(this.timeoutMs, Math.min(call.timeoutMs, 5000) + 1500);
+    } else if (call.op === "act" && call.args?.waitReady === true) {
+      const t = typeof call.args.timeoutMs === "number" ? Math.min(call.args.timeoutMs, 5000) : 3000;
+      effectiveTimeout = Math.max(this.timeoutMs, t + 1500);
+    } else if (call.op === "act" && call.name === "workspace.batch" && Array.isArray(call.args?.ops)) {
+      const hasWait = (call.args.ops as { waitReady?: unknown }[]).some((o) => o?.waitReady === true);
+      if (hasWait) effectiveTimeout = Math.max(this.timeoutMs, 9000);
+    }
     return new Promise<RcUiReply>((resolve) => {
       const timer = this.timers.setTimeout(() => {
         this.pending.delete(id);
         resolve({ ok: false, error: rcError(409, "rc_unavailable", "the window did not answer", "open the window, then retry") });
-      }, this.timeoutMs);
+      }, effectiveTimeout);
       this.pending.set(id, { done: resolve, timer });
       if (!this.send(id, call)) {
         this.timers.clearTimeout(timer);

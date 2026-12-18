@@ -578,6 +578,19 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `rc.leases` | read-only | active per-run bot leases (`view`) |
 | `search.open` (action) | none | opens ⌘K search (`view`) |
 | `ui.toast` (action) | `text` (≤ 200 chars) | shows a short status toast (`view`) |
+| `workspace.layout` | read-only | canvas split tree, pane summaries (browser URL query/fragment redacted), focus, zoom, and readiness (`view`) |
+| `workspace.focus` | `paneId` or `null` | focused canvas pane (`view`) |
+| `workspace.zoom` | `paneId` or `null` | canvas-only zoomed pane (`view`) |
+| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset or store-hosted `canvas.component.v1` generated component (`view`) |
+| `workspace.pane.split` (action) | `position`, `component`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in a chosen direction (`view`) |
+| `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split (`view`) |
+| `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes (`view`) |
+| `workspace.pane.navigate` (action) | `paneId` + resource binding or browser `action` | navigates a pane or browser history (`view`) |
+| `workspace.pane.configure` (action) | `paneId`, `mode` (`patch`\|`replace`), optional `ifConfigRev`, `config`, `bindings`, `manifest`, `version` | live-updates config/bindings or remounts on version/manifest change with rollback on invalid config (`view`) |
+| `workspace.pane.inspect` (action) | `paneId` | read-only inspection of manifest metadata, `configRev`, authorized capabilities, and readiness (`view`) |
+| `workspace.pane.close` (action) | `paneId` | closes the pane UI view only (never deletes server resources) (`view`) |
+| `workspace.batch` (action) | `ops` (1–8 workspace ops, `$0`..`$7` back-references), `atomic` | applies a bounded batch atomically as a single Undo entry (`view`) |
+| `workspace.screenshot` (action) | `target` (`app`\|`canvas`\|`companion`\|`pane:<id>`), `format`, `scale`, `maxWidth`, `maxHeight`, `waitReady` | captures a composite screenshot (main + child views) to a private `axe blob` with sealed-form masking; requires a separate explicit `screenshot` grant (`view`, `screenshot`) |
 
 - With several Macs connected, name one: `axe rc show --client NAME` (its
   name or id from `axe rc list`, or `$AXE_RC_CLIENT`).
@@ -630,6 +643,22 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   after consent, plus up to 60 s (`--consent-timeout`, at most 120 s; or
   `--no-wait`) for a bot consent prompt; with the window closed it fails with
   `rc_unavailable`.
+- **Separate screenshot grant & sealed-form masking:** `workspace.screenshot`
+  requires its own explicit consent prompt (**Allow once**, **Allow screenshots
+  this run**, or **Always allow screenshots for `<bot>`**, revocable in
+  **Settings → Remote Control**). A layout-only `Allow this run` or `Always
+  allow` grant never implicitly permits screenshots. Visible sealed forms and
+  password inputs are painted with an opaque redaction mask before encoding
+  (or fail closed with `rc_redacted_blocked`), occluded targets fail with
+  `rc_occluded`, and images (capped at 8 MiB) are uploaded directly to the
+  private `axe blob` store.
+- **Generated canvas components (`canvas.component.v1`):** store-hosted
+  components (`doc:canvas/components/<id>.json` referencing an immutable
+  `blob:<sha256>` entry) run in isolated out-of-process `WebContentsView`s on
+  ephemeral partitions with strict all-channel CSP, outbound network/navigation
+  blocking, and a host-authorized read-only `MessagePort` Shared Data Hub
+  bridge. Desktop enforces host-owned trust tiers and rejects forged `axe.*`
+  or `bundled` identities from store manifests.
 - `axe rc watch [PATH…]` streams an initial `snapshot` followed by
   revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
   lifecycle events, ending with `offline` if Desktop disconnects or

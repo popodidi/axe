@@ -97,6 +97,7 @@ function Frame({
   end,
   theme = "dark",
   showCanvas = false,
+  flashedPaneIds,
   children,
 }: {
   start?: React.ReactNode;
@@ -104,6 +105,7 @@ function Frame({
   end?: React.ReactNode;
   theme?: "dark" | "light";
   showCanvas?: boolean;
+  flashedPaneIds?: ReadonlySet<string>;
   children: React.ReactNode;
 }) {
   const form = useHud((s) => s.form);
@@ -116,7 +118,7 @@ function Frame({
     <div className={shell.root} style={vars} data-form={form} data-side={side} data-resizing={resizing || undefined}>
       <TitleBar start={start} middle={middle} end={end} />
       <main className={shell.workspace} data-testid="workspace" aria-label="Workspace">
-        {showCanvas ? <CanvasWorkspace theme={theme} /> : <DotCanvas />}
+        {showCanvas ? <CanvasWorkspace theme={theme} flashedPaneIds={flashedPaneIds} /> : <DotCanvas />}
       </main>
       {children}
     </div>
@@ -217,17 +219,23 @@ function Shell() {
   }, [activeId, api, workspace]);
   const resolvedTheme = useTheme(state?.app.theme);
   useClientSettings(active);
-  useRcUi(api, store, activeId ?? undefined);
-  const { drive, flashTarget } = useRcDrive();
+  useRcUi(api, store, activeId ?? undefined, workspace);
+  const { drive, flashTarget, flashedPaneIds } = useRcDrive();
   // Layer-3/4 modal & floating-overlay occlusion guard for native `WebContentsView`s:
   // Native Electron views paint above DOM, so hide them whenever a modal dialog,
   // menu/popover, RC consent prompt, lightbox, ⌘K search, or floating/full companion
   // covers the canvas. Only attach the DOM observer while a browser pane is mounted
   // so chat-heavy views incur zero MutationObserver overhead.
-  const hasBrowserPane = useWorkspace((s) => Object.values(s.panes).some((p) => p.componentId === "axe.browser"));
+  const hasNativeChildPane = useWorkspace((s) =>
+    Object.values(s.panes).some((p) => {
+      if (p.componentId === "axe.browser") return true;
+      const reg = s.registry.get(p.componentId);
+      return reg?.manifest.source === "store";
+    }),
+  );
   const [domOverlayOpen, setDomOverlayOpen] = useState(false);
   useEffect(() => {
-    if (!hasBrowserPane || typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+    if (!hasNativeChildPane || typeof document === "undefined" || typeof MutationObserver === "undefined") return;
     let queued = false;
     const check = () => {
       queued = false;
@@ -248,8 +256,8 @@ function Shell() {
       mo.disconnect();
       setDomOverlayOpen(false);
     };
-  }, [hasBrowserPane]);
-  const nativeBrowserOccluded =
+  }, [hasNativeChildPane]);
+  const nativeChildOccluded =
     !activeId ||
     form === "full" ||
     form === "focus" ||
@@ -259,10 +267,11 @@ function Shell() {
     !!pairing ||
     !!lightbox ||
     !!drive.prompt ||
-    (hasBrowserPane && domOverlayOpen);
+    (hasNativeChildPane && domOverlayOpen);
   useEffect(() => {
-    api.browserSetOccluded?.(nativeBrowserOccluded);
-  }, [api, nativeBrowserOccluded]);
+    api.browserSetOccluded?.(nativeChildOccluded);
+    api.componentSetOccluded?.(nativeChildOccluded);
+  }, [api, nativeChildOccluded]);
   if (!state) return <Frame>{null}</Frame>;
   const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.pair ?? pairing.code ?? ""}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
   if (!state.profiles.length)
@@ -280,6 +289,7 @@ function Shell() {
       <Frame
       theme={resolvedTheme}
       showCanvas={!!activeId}
+      flashedPaneIds={flashedPaneIds}
       middle={
         <div className={banners.pills}>
           <RcDrivePill drive={drive} />

@@ -2,18 +2,60 @@
  * Remote control in the renderer: Main's RcHost (main/rc/rc-host.ts) has
  * validated a request against its schema; this reads or applies it with
  * the same store actions and profile saves as the keys, buttons and
- * Settings (hud-store.ts, app.tsx), so the shell's motion and focus rules
- * hold for a remote change too.
+ * Settings (hud-store.ts, workspace-store.ts, app.tsx), so the shell's
+ * motion, focus, and canvas contract rules hold for remote changes too.
  */
 import { useToast } from "@axe-os/ui";
 import { useEffect } from "react";
+import { authorizeTier2Capabilities } from "../shared/component-sandbox";
+import type { ReadinessState } from "../shared/canvas/contract";
 import type { AxeApi } from "../shared/ipc";
 import type { CompanionSide } from "../shared/profiles";
 import { rcError, type RcUiCall, type RcUiReply } from "../shared/rc";
+import { collectPaneIds, findEnclosingSplit, hasPane, type SplitPosition } from "../shared/canvas/split-tree";
 import { clampWidth, type Form, type HudStore } from "./hud-store";
+import type { WorkspaceStoreApi } from "./workspace-store";
 
-/** The paths this renderer serves (shared/companion-rc.ts). */
-function read(store: HudStore, paths: string[]): Record<string, unknown> {
+function redactBrowserUrl(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  try {
+    const u = new URL(raw);
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return raw;
+  }
+}
+
+function summarizeWorkspaceLayout(ws: WorkspaceStoreApi): Record<string, unknown> {
+  const s = ws.getState();
+  const panes: Record<string, unknown> = {};
+  for (const [paneId, p] of Object.entries(s.panes)) {
+    const reg = s.registry.get(p.componentId);
+    const bindings =
+      p.componentId === "axe.browser" && typeof p.bindings.url === "string"
+        ? { ...p.bindings, url: redactBrowserUrl(p.bindings.url) }
+        : p.bindings;
+    panes[paneId] = {
+      paneId: p.paneId,
+      componentId: p.componentId,
+      version: p.version,
+      source: reg?.manifest.source ?? "store",
+      configRev: p.configRev,
+      bindings,
+      readiness: s.readiness[paneId]?.state ?? "ready",
+      ...(s.titles[paneId]?.title ? { title: s.titles[paneId].title } : {}),
+    };
+  }
+  return {
+    root: s.root,
+    paneIds: collectPaneIds(s.root),
+    panes,
+    focusedPaneId: s.focusedPaneId,
+    zoomedPaneId: s.zoomedPaneId,
+  };
+}
+
+function read(store: HudStore, paths: string[], workspace?: WorkspaceStoreApi): Record<string, unknown> {
   const s = store.getState();
   const all: Record<string, unknown> = {
     "companion.form": s.form,
@@ -21,20 +63,456 @@ function read(store: HudStore, paths: string[]): Record<string, unknown> {
     "companion.width": s.width,
     "companion.messages": { chatId: s.chatId, threadId: s.threadId },
   };
+  if (workspace) {
+    const ws = workspace.getState();
+    all["workspace.layout"] = summarizeWorkspaceLayout(workspace);
+    all["workspace.focus"] = ws.focusedPaneId;
+    all["workspace.zoom"] = ws.zoomedPaneId;
+  }
   return Object.fromEntries(paths.filter((p) => p in all).map((p) => [p, all[p]]));
+}
+
+function normalizePosition(raw: unknown): SplitPosition | "replace" | "auto" {
+  switch (raw) {
+    case "left":
+      return "left";
+    case "right":
+      return "right";
+    case "up":
+    case "top":
+      return "top";
+    case "down":
+    case "bottom":
+      return "bottom";
+    case "replace":
+      return "replace";
+    default:
+      return "auto";
+  }
+}
+
+async function waitForPaneReady(ws: WorkspaceStoreApi, paneId: string, timeoutMs: number): Promise<ReadinessState> {
+  const capped = Math.min(Math.max(100, timeoutMs), 5000);
+  const current = ws.getState().readiness[paneId]?.state;
+  if (current === "ready" || current === "error" || current === "stale") return current;
+  return new Promise<ReadinessState>((resolve) => {
+    let done = false;
+    const finish = (state: ReadinessState) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsub();
+      resolve(state);
+    };
+    const unsub = ws.subscribe((s) => {
+      const st = s.readiness[paneId]?.state;
+      if (st === "ready" || st === "error" || st === "stale") finish(st);
+    });
+    const timer = setTimeout(() => {
+      finish(ws.getState().readiness[paneId]?.state ?? "loading");
+    }, capped);
+  });
+}
+
+async function ensureComponentRegistered(
+  ws: WorkspaceStoreApi,
+  api: Pick<AxeApi, "componentLoadManifest">,
+  componentId: string,
+  manifestRef?: string,
+): Promise<{ ok: true } | { ok: false; error: ReturnType<typeof rcError> }> {
+  const reg = ws.getState().registry;
+  if (manifestRef) {
+    if (componentId.startsWith("axe.")) {
+      return { ok: false, error: rcError(403, "rc_denied", `cannot override bundled preset ${componentId} with a store manifest`) };
+    }
+    if (!api.componentLoadManifest) {
+      return { ok: false, error: rcError(501, "rc_unavailable", "component manifest loading is unavailable") };
+    }
+    const loaded = await api.componentLoadManifest(manifestRef);
+    if (!loaded.ok) {
+      return {
+        ok: false,
+        error: rcError(loaded.status || 400, loaded.status === 403 ? "rc_denied" : "rc_invalid", loaded.error),
+      };
+    }
+    if (loaded.value.id !== componentId) {
+      return {
+        ok: false,
+        error: rcError(400, "rc_invalid", `manifest id ${loaded.value.id} does not match component ${componentId}`),
+      };
+    }
+    const registered = reg.registerStore(loaded.value);
+    if (!registered.ok) {
+      return { ok: false, error: rcError(registered.error.status, registered.error.code, registered.error.message) };
+    }
+    return { ok: true };
+  }
+  if (!reg.get(componentId)) {
+    return { ok: false, error: rcError(400, "rc_invalid", `unknown component ${componentId}`, "pass manifest=doc:<path> for store components") };
+  }
+  return { ok: true };
+}
+
+function resolveBackRef(id: unknown, createdIds: string[]): string | undefined {
+  if (typeof id !== "string") return undefined;
+  const m = /^\$(\d+)$/.exec(id);
+  if (m) {
+    const idx = Number(m[1]);
+    return createdIds[idx];
+  }
+  return id;
+}
+
+async function runWorkspaceOp(
+  op: string,
+  args: Record<string, unknown>,
+  ws: WorkspaceStoreApi,
+  api: Pick<AxeApi, "componentLoadManifest" | "browserAction" | "browserNavigate">,
+  createdIds: string[] = [],
+): Promise<{ ok: true; value: Record<string, unknown>; touchedPaneIds: string[]; createdPaneId?: string } | { ok: false; error: ReturnType<typeof rcError> }> {
+  const s = ws.getState();
+
+  switch (op) {
+    case "pane.open":
+    case "pane.split": {
+      const componentId = String(args.component ?? "");
+      const manifestRef = typeof args.manifest === "string" ? args.manifest : undefined;
+      const ensured = await ensureComponentRegistered(ws, api, componentId, manifestRef);
+      if (!ensured.ok) return ensured;
+
+      const rawTarget = args.targetPaneId !== undefined ? resolveBackRef(args.targetPaneId, createdIds) : undefined;
+      if (args.targetPaneId !== undefined && (!rawTarget || !hasPane(ws.getState().root, rawTarget))) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown targetPaneId ${String(args.targetPaneId)}`) };
+      }
+
+      const bindings = (args.bindings && typeof args.bindings === "object" && !Array.isArray(args.bindings) ? args.bindings : {}) as Record<string, unknown>;
+      const config = (args.config && typeof args.config === "object" && !Array.isArray(args.config) ? args.config : {}) as Record<string, unknown>;
+      const pos = op === "pane.split" ? normalizePosition(args.position) : normalizePosition(args.position ?? "auto");
+      const ratio = typeof args.ratio === "number" ? args.ratio : undefined;
+      // Default focus=false on background opens when canvas already has panes (Rex pattern §6.1).
+      const hasExisting = ws.getState().root !== null;
+      const focus = typeof args.focus === "boolean" ? args.focus : !hasExisting;
+
+      let paneId: string;
+      let version: string;
+      let configRev: number;
+
+      if (pos === "auto") {
+        const res = ws.getState().openAutoSplitPane({
+          componentId,
+          bindings,
+          config,
+          originPaneId: rawTarget,
+        });
+        if (!res.ok) {
+          return { ok: false, error: rcError(res.error.status, res.error.code, res.error.message) };
+        }
+        paneId = res.value.pane.paneId;
+        version = res.value.pane.version;
+        configRev = res.value.pane.configRev;
+        if (!focus && hasExisting && s.focusedPaneId && hasPane(ws.getState().root, s.focusedPaneId)) {
+          ws.getState().focusPane(s.focusedPaneId);
+        }
+      } else {
+        const res = ws.getState().splitPaneManual({
+          targetPaneId: rawTarget,
+          position: pos,
+          componentId,
+          bindings,
+          config,
+          ratio,
+          focus,
+          manifestRef,
+        });
+        if (!res.ok) {
+          return { ok: false, error: rcError(res.error.status, res.error.code, res.error.message) };
+        }
+        paneId = res.value.pane.paneId;
+        version = res.value.pane.version;
+        configRev = res.value.pane.configRev;
+      }
+
+      let readiness = ws.getState().readiness[paneId]?.state ?? "loading";
+      if (args.waitReady === true) {
+        readiness = await waitForPaneReady(ws, paneId, typeof args.timeoutMs === "number" ? args.timeoutMs : 3000);
+      }
+
+      return {
+        ok: true,
+        value: { paneId, componentId, version, configRev, readiness },
+        touchedPaneIds: [paneId],
+        createdPaneId: paneId,
+      };
+    }
+
+    case "pane.resize": {
+      const ratio = args.ratio;
+      if (typeof ratio !== "number" || !Number.isFinite(ratio)) {
+        return { ok: false, error: rcError(400, "rc_invalid", "ratio must be a number in [0.15, 0.85]") };
+      }
+      if (typeof args.splitId === "string") {
+        ws.getState().resizeSplit(args.splitId, ratio);
+        return { ok: true, value: { splitId: args.splitId, ratio }, touchedPaneIds: [] };
+      }
+      const paneId = resolveBackRef(args.paneId, createdIds);
+      if (!paneId || !hasPane(ws.getState().root, paneId)) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${String(args.paneId)}`) };
+      }
+      const axis = args.axis === "vertical" ? "vertical" : "horizontal";
+      const enc = findEnclosingSplit(ws.getState().root, paneId, axis);
+      if (!enc) {
+        return { ok: false, error: rcError(400, "rc_invalid", `pane ${paneId} has no enclosing ${axis} split`) };
+      }
+      ws.getState().resizeSplit(enc.splitId, ratio);
+      return { ok: true, value: { splitId: enc.splitId, paneId, ratio }, touchedPaneIds: [paneId] };
+    }
+
+    case "pane.move": {
+      const paneId = resolveBackRef(args.paneId, createdIds);
+      const targetPaneId = resolveBackRef(args.targetPaneId, createdIds);
+      if (!paneId || !hasPane(ws.getState().root, paneId)) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${String(args.paneId)}`) };
+      }
+      if (!targetPaneId || !hasPane(ws.getState().root, targetPaneId)) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown targetPaneId ${String(args.targetPaneId)}`) };
+      }
+      ws.getState().swapPanes(paneId, targetPaneId);
+      return { ok: true, value: { paneId, targetPaneId }, touchedPaneIds: [paneId, targetPaneId] };
+    }
+
+    case "pane.navigate": {
+      const paneId = resolveBackRef(args.paneId, createdIds);
+      if (!paneId || !ws.getState().panes[paneId]) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${String(args.paneId)}`) };
+      }
+      const inst = ws.getState().panes[paneId];
+      if (typeof args.action === "string") {
+        if (inst.componentId !== "axe.browser") {
+          return { ok: false, error: rcError(400, "rc_invalid", `navigation action ${args.action} only applies to axe.browser panes`) };
+        }
+        if (api.browserAction) {
+          const r = await api.browserAction(paneId, args.action as "back" | "forward" | "reload" | "stop");
+          if (!r.ok) return { ok: false, error: rcError(r.status || 400, "rc_invalid", r.error) };
+        }
+        return { ok: true, value: { paneId, action: args.action }, touchedPaneIds: [paneId] };
+      }
+      const nextBindings: Record<string, unknown> = {};
+      for (const k of ["url", "tunnelId", "path", "version", "taskId", "sha256", "chatId"] as const) {
+        if (args[k] !== undefined) nextBindings[k] = args[k];
+      }
+      if (Object.keys(nextBindings).length === 0) {
+        return { ok: false, error: rcError(400, "rc_invalid", "navigate requires a binding field or action") };
+      }
+      const mode = inst.componentId === "axe.browser" && (nextBindings.url !== undefined || nextBindings.tunnelId !== undefined) ? "replace" : "patch";
+      const res = ws.getState().configurePane(paneId, { mode, bindings: nextBindings });
+      if (!res.ok) {
+        return { ok: false, error: rcError(res.error.status, res.error.code, res.error.message) };
+      }
+      let readiness = ws.getState().readiness[paneId]?.state ?? "loading";
+      if (args.waitReady === true) {
+        readiness = await waitForPaneReady(ws, paneId, typeof args.timeoutMs === "number" ? args.timeoutMs : 3000);
+      }
+      return {
+        ok: true,
+        value: { paneId, configRev: res.value.instance.configRev, applied: res.value.applied, readiness },
+        touchedPaneIds: [paneId],
+      };
+    }
+
+    case "pane.configure": {
+      const paneId = resolveBackRef(args.paneId, createdIds);
+      if (!paneId || !ws.getState().panes[paneId]) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${String(args.paneId)}`) };
+      }
+      const inst = ws.getState().panes[paneId];
+      let nextVersion = typeof args.version === "string" ? args.version : undefined;
+      if (typeof args.manifest === "string") {
+        const ensured = await ensureComponentRegistered(ws, api, inst.componentId, args.manifest);
+        if (!ensured.ok) return ensured;
+        nextVersion = ws.getState().registry.get(inst.componentId)?.manifest.version ?? nextVersion;
+      }
+      const mode = args.mode === "replace" ? "replace" : "patch";
+      const res = ws.getState().configurePane(paneId, {
+        mode,
+        ifConfigRev: typeof args.ifConfigRev === "number" ? args.ifConfigRev : undefined,
+        config: args.config && typeof args.config === "object" && !Array.isArray(args.config) ? (args.config as Record<string, unknown>) : undefined,
+        bindings: args.bindings && typeof args.bindings === "object" && !Array.isArray(args.bindings) ? (args.bindings as Record<string, unknown>) : undefined,
+        version: nextVersion,
+      });
+      if (!res.ok) {
+        const extra = res.error.code === "rc_conflict" ? { rev: res.error.currentRev } : undefined;
+        return { ok: false, error: rcError(res.error.status, res.error.code, res.error.message, undefined, extra) };
+      }
+      return {
+        ok: true,
+        value: {
+          paneId,
+          componentId: res.value.instance.componentId,
+          version: res.value.instance.version,
+          configRev: res.value.instance.configRev,
+          applied: res.value.applied,
+        },
+        touchedPaneIds: [paneId],
+      };
+    }
+
+    case "pane.close": {
+      const paneId = resolveBackRef(args.paneId, createdIds);
+      if (!paneId || !ws.getState().panes[paneId]) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${String(args.paneId)}`) };
+      }
+      ws.getState().closePane(paneId);
+      return { ok: true, value: { paneId, closed: true }, touchedPaneIds: [] };
+    }
+
+    case "focus": {
+      const paneId = args.paneId === null ? null : resolveBackRef(args.paneId, createdIds);
+      if (paneId !== null && (!paneId || !hasPane(ws.getState().root, paneId))) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${String(args.paneId)}`) };
+      }
+      ws.getState().focusPane(paneId);
+      return { ok: true, value: { focusedPaneId: paneId }, touchedPaneIds: paneId ? [paneId] : [] };
+    }
+
+    case "zoom": {
+      const paneId = args.paneId === null ? null : resolveBackRef(args.paneId, createdIds);
+      if (paneId !== null && (!paneId || !hasPane(ws.getState().root, paneId))) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${String(args.paneId)}`) };
+      }
+      ws.getState().setZoom(paneId);
+      return { ok: true, value: { zoomedPaneId: paneId }, touchedPaneIds: paneId ? [paneId] : [] };
+    }
+
+    default:
+      return { ok: false, error: rcError(400, "rc_invalid", `unknown workspace op ${op}`) };
+  }
+}
+
+async function measureScreenshotTarget(
+  target: string,
+  waitReady: boolean,
+  timeoutMs: number,
+  store: HudStore,
+  workspace?: WorkspaceStoreApi,
+): Promise<RcUiReply> {
+  if (typeof document === "undefined") {
+    return { ok: false, error: rcError(409, "rc_unavailable", "no renderer document available") };
+  }
+  const hud = store.getState();
+  const isModalOccluding =
+    hud.cmdk ||
+    !!hud.lightbox ||
+    !!document.querySelector('[role="dialog"], [role="alertdialog"], [data-testid="rc-consent-dialog"]');
+
+  let el: Element | null = null;
+  let paneId: string | undefined;
+
+  if (target === "app") {
+    el = document.documentElement;
+  } else if (target === "canvas") {
+    if (isModalOccluding || hud.form === "full" || hud.form === "focus") {
+      return { ok: false, error: rcError(409, "rc_occluded", "canvas is occluded by a modal or expanded companion") };
+    }
+    el = document.querySelector('[data-testid="workspace"]');
+  } else if (target === "companion") {
+    el = document.querySelector('[data-testid="companion"], [data-testid="hud-card"], [data-testid="hud-pill"], [data-testid="chat-surface"]');
+  } else if (target.startsWith("pane:")) {
+    paneId = target.slice("pane:".length);
+    if (!workspace || !paneId || !workspace.getState().panes[paneId]) {
+      return { ok: false, error: rcError(400, "rc_invalid", `unknown or stale paneId ${paneId}`) };
+    }
+    const wsState = workspace.getState();
+    if (isModalOccluding || hud.form === "full" || hud.form === "focus") {
+      return { ok: false, error: rcError(409, "rc_occluded", `pane ${paneId} is occluded by a modal or overlay`) };
+    }
+    if (wsState.zoomedPaneId && wsState.zoomedPaneId !== paneId) {
+      return { ok: false, error: rcError(409, "rc_occluded", `pane ${paneId} is hidden while ${wsState.zoomedPaneId} is zoomed`) };
+    }
+    if (waitReady) {
+      const st = await waitForPaneReady(workspace, paneId, timeoutMs);
+      if (st === "loading") {
+        return { ok: false, error: rcError(409, "rc_not_ready", `pane ${paneId} did not become ready within ${timeoutMs} ms`) };
+      }
+    } else if (wsState.readiness[paneId]?.state === "loading") {
+      return { ok: false, error: rcError(409, "rc_not_ready", `pane ${paneId} is still loading`) };
+    }
+    el = document.querySelector(`[data-testid="canvas-pane-${paneId}"]`);
+    if (!el) {
+      return { ok: false, error: rcError(409, "rc_occluded", `pane ${paneId} is currently hidden`) };
+    }
+  } else {
+    return { ok: false, error: rcError(400, "rc_invalid", `unknown screenshot target ${target}`, "use app, canvas, companion, or pane:<paneId>") };
+  }
+
+  if (!el) {
+    return { ok: false, error: rcError(409, "rc_occluded", `screenshot target ${target} is not visible`) };
+  }
+
+  const r = el.getBoundingClientRect();
+  const rect = {
+    x: Math.max(0, Math.round(r.left)),
+    y: Math.max(0, Math.round(r.top)),
+    width: Math.max(0, Math.round(r.width)),
+    height: Math.max(0, Math.round(r.height)),
+  };
+  if (rect.width <= 0 || rect.height <= 0) {
+    return { ok: false, error: rcError(409, "rc_occluded", `screenshot target ${target} has zero visible bounds`) };
+  }
+
+  // Sealed-form & secret input redaction (fail-closed): find every visible sealed
+  // element intersecting the target rect.
+  const sealedEls = document.querySelectorAll(
+    '[data-sealed-form], [data-testid="sealed-form-card"], [data-testid="sealed-note"], input[type="password"]',
+  );
+  const redactedRects: { x: number; y: number; width: number; height: number }[] = [];
+  for (const node of sealedEls) {
+    // Check if the node is visibly rendered; fail closed if a sealed form is marked
+    // unredacted/opaque or cannot be cleanly measured.
+    if (node.hasAttribute("data-sealed-unmaskable")) {
+      return {
+        ok: false,
+        error: rcError(409, "rc_redacted_blocked", "target contains a sealed form that cannot be cleanly masked"),
+      };
+    }
+    const sr = node.getBoundingClientRect();
+    if (sr.width <= 0 || sr.height <= 0) continue;
+    const ix1 = Math.max(rect.x, Math.floor(sr.left));
+    const iy1 = Math.max(rect.y, Math.floor(sr.top));
+    const ix2 = Math.min(rect.x + rect.width, Math.ceil(sr.right));
+    const iy2 = Math.min(rect.y + rect.height, Math.ceil(sr.bottom));
+    if (ix2 > ix1 && iy2 > iy1) {
+      redactedRects.push({
+        x: ix1 - rect.x,
+        y: iy1 - rect.y,
+        width: ix2 - ix1,
+        height: iy2 - iy1,
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    value: {
+      rect,
+      dpr: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+      ...(paneId ? { paneId } : {}),
+      redactedRects,
+    },
+  };
 }
 
 export async function applyRc(
   call: RcUiCall,
   store: HudStore,
-  api: Pick<AxeApi, "updateProfile">,
+  api: Pick<AxeApi, "updateProfile" | "componentLoadManifest" | "browserAction" | "browserNavigate">,
   profile: string | undefined,
   toast?: (text: string) => void,
+  workspace?: WorkspaceStoreApi,
 ): Promise<RcUiReply> {
   const s = store.getState();
   switch (call.op) {
     case "read":
-      return { ok: true, value: read(store, call.paths) };
+      return { ok: true, value: read(store, call.paths, workspace) };
     case "apply": {
       const p = call.patch;
       const saved: { companionSide?: CompanionSide; sideWidth?: number } = {};
@@ -47,13 +525,34 @@ export async function applyRc(
         s.setWidth(saved.sideWidth);
       }
       if (p["companion.form"] !== undefined) s.setForm(p["companion.form"] as Form);
+      if (p["workspace.focus"] !== undefined && workspace) {
+        const pid = p["workspace.focus"] as string | null;
+        if (pid !== null && !hasPane(workspace.getState().root, pid)) {
+          return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${pid}`) };
+        }
+        workspace.getState().focusPane(pid);
+      }
+      if (p["workspace.zoom"] !== undefined && workspace) {
+        const pid = p["workspace.zoom"] as string | null;
+        if (pid !== null && !hasPane(workspace.getState().root, pid)) {
+          return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${pid}`) };
+        }
+        workspace.getState().setZoom(pid);
+      }
       if (Object.keys(saved).length && profile) {
         const r = await api.updateProfile(profile, saved);
         if (!r.ok) return { ok: false, error: rcError(409, "rc_unavailable", `saving the profile failed: ${r.error}`) };
       }
-      return { ok: true, value: read(store, Object.keys(p)) };
+      return { ok: true, value: read(store, Object.keys(p), workspace) };
     }
-    case "act":
+    case "restore_workspace": {
+      if (!workspace) return { ok: false, error: rcError(409, "rc_unavailable", "no workspace store in this window") };
+      workspace.getState().hydrate(call.snapshot);
+      return { ok: true, value: read(store, ["workspace.layout", "workspace.focus", "workspace.zoom"], workspace) };
+    }
+    case "screenshot_measure":
+      return measureScreenshotTarget(call.target, call.waitReady, call.timeoutMs, store, workspace);
+    case "act": {
       if (call.name === "search.open") {
         s.setCmdk(true);
         return { ok: true, value: {} };
@@ -63,17 +562,97 @@ export async function applyRc(
         toast?.(text);
         return { ok: true, value: {} };
       }
+      if (!workspace) {
+        return { ok: false, error: rcError(404, "rc_unknown", `no action ${call.name} in this window`) };
+      }
+      if (call.name === "workspace.pane.inspect") {
+        const paneId = String(call.args.paneId ?? "");
+        const wsState = workspace.getState();
+        const inst = wsState.panes[paneId];
+        if (!inst) {
+          return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${paneId}`) };
+        }
+        const reg = wsState.registry.get(inst.componentId);
+        const requestedCapabilities = reg?.manifest.requestedCapabilities ?? [];
+        const authorizedCapabilities =
+          reg?.manifest.source === "store" ? authorizeTier2Capabilities(reg.manifest) : requestedCapabilities;
+        const bindings =
+          inst.componentId === "axe.browser" && typeof inst.bindings.url === "string"
+            ? { ...inst.bindings, url: redactBrowserUrl(inst.bindings.url) }
+            : inst.bindings;
+        return {
+          ok: true,
+          value: {
+            paneId: inst.paneId,
+            componentId: inst.componentId,
+            version: inst.version,
+            source: reg?.manifest.source ?? "store",
+            trustTier: reg?.trustTier ?? 2,
+            configRev: inst.configRev,
+            config: inst.config,
+            bindings,
+            ...(inst.manifestRef ? { manifestRef: inst.manifestRef } : {}),
+            requestedCapabilities,
+            authorizedCapabilities,
+            readiness: wsState.readiness[paneId]?.state ?? "ready",
+            ...(wsState.readiness[paneId]?.detail ? { readinessDetail: wsState.readiness[paneId].detail } : {}),
+            ...(wsState.titles[paneId] ? { title: wsState.titles[paneId].title, badge: wsState.titles[paneId].badge } : {}),
+            ...(inst.uiState ? { uiState: inst.uiState } : {}),
+          },
+        };
+      }
+      if (call.name === "workspace.batch") {
+        const ops = Array.isArray(call.args.ops) ? (call.args.ops as Record<string, unknown>[]) : [];
+        const atomic = call.args.atomic !== false;
+        const preSnapshot = workspace.getState().serialize();
+        const createdIds: string[] = [];
+        const results: Record<string, unknown>[] = [];
+        const touched = new Set<string>();
+        for (let i = 0; i < ops.length; i++) {
+          const item = ops[i];
+          const opName = String(item.op ?? "");
+          const r = await runWorkspaceOp(opName, item, workspace, api, createdIds);
+          if (!r.ok) {
+            if (atomic) {
+              workspace.getState().hydrate(preSnapshot);
+            }
+            return { ok: false, error: rcError(r.error.status, r.error.code, `batch op[${i}] (${opName}): ${r.error.message}`, r.error.hint) };
+          }
+          createdIds.push(r.createdPaneId ?? "");
+          results.push(r.value);
+          for (const pid of r.touchedPaneIds) touched.add(pid);
+        }
+        return {
+          ok: true,
+          value: { count: results.length, results, paneIds: createdIds.filter(Boolean) },
+          undoWorkspace: preSnapshot,
+          touchedPaneIds: [...touched],
+        };
+      }
+      if (call.name.startsWith("workspace.pane.")) {
+        const op = call.name.slice("workspace.".length);
+        const preSnapshot = workspace.getState().serialize();
+        const r = await runWorkspaceOp(op, call.args, workspace, api);
+        if (!r.ok) return r;
+        return {
+          ok: true,
+          value: r.value,
+          undoWorkspace: preSnapshot,
+          touchedPaneIds: r.touchedPaneIds,
+        };
+      }
       return { ok: false, error: rcError(404, "rc_unknown", `no action ${call.name} in this window`) };
+    }
   }
 }
 
-/** Answers Main's remote-control calls and reports companion state changes
+/** Answers Main's remote-control calls and reports companion + workspace state changes
  * (from `axe rc set` or local UI interactions) while the shell is mounted. */
-export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefined) {
+export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefined, workspace?: WorkspaceStoreApi) {
   const toast = useToast();
   useEffect(() => {
     const offCall = api.onRcCall((id, call) => {
-      void applyRc(call, store, api, profile, (t) => toast.info(t))
+      void applyRc(call, store, api, profile, (t) => toast.info(t), workspace)
         .catch((e: unknown) => ({ ok: false as const, error: rcError(400, "rc_error", e instanceof Error ? e.message : "failed") }))
         .then((reply) => api.rcReply(id, reply));
     });
@@ -84,9 +663,25 @@ export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefine
       if (s.width !== prev.width) patch["companion.width"] = s.width;
       if (Object.keys(patch).length) api.rcState(patch);
     });
+    const offWorkspace = workspace?.subscribe((cur, prev) => {
+      const patch: Record<string, unknown> = {};
+      if (
+        cur.root !== prev.root ||
+        cur.panes !== prev.panes ||
+        cur.readiness !== prev.readiness ||
+        cur.focusedPaneId !== prev.focusedPaneId ||
+        cur.zoomedPaneId !== prev.zoomedPaneId
+      ) {
+        patch["workspace.layout"] = summarizeWorkspaceLayout(workspace);
+      }
+      if (cur.focusedPaneId !== prev.focusedPaneId) patch["workspace.focus"] = cur.focusedPaneId;
+      if (cur.zoomedPaneId !== prev.zoomedPaneId) patch["workspace.zoom"] = cur.zoomedPaneId;
+      if (Object.keys(patch).length) api.rcState(patch);
+    });
     return () => {
       offCall();
       offStore();
+      offWorkspace?.();
     };
-  }, [api, store, profile, toast]);
+  }, [api, store, profile, toast, workspace]);
 }

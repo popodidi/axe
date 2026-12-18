@@ -17,6 +17,7 @@ import type { DraftStore } from "./drafts";
 import { draftKey } from "./drafts";
 import type { WorkspaceStore } from "./workspace-store";
 import type { BrowserViewManager } from "./browser-views";
+import type { ComponentViewManager } from "./component-views";
 import type { HubIpcBridge, WebContentsLike } from "./hub/hub-ipc-bridge";
 import type { ProfileActivator } from "./profile/profile-activator";
 import { ProfileStoreError, serverUrlOf, type Profile, type ProfileStore } from "./profile/profile-store";
@@ -73,6 +74,8 @@ export type IpcDeps = {
   workspaces?: WorkspaceStore;
   /** Main-managed isolated WebContentsView manager for `axe.browser` panes. */
   browserViews?: BrowserViewManager;
+  /** Main-managed isolated WebContentsView manager for Tier-2 generated components. */
+  componentViews?: ComponentViewManager;
   profiles: ProfileDeps;
   /** The `axe` command in PATH; absent: the CLI calls answer 404. */
   cli?: CliDeps;
@@ -192,12 +195,14 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     try {
       const [clean] = validate.workspaceState(state);
       d.workspaces.set(P.activator.state.activeId ?? "none", clean);
-      if (d.browserViews) {
+      if (d.browserViews || d.componentViews) {
         const panes =
           clean && typeof clean === "object" && !Array.isArray(clean) && typeof (clean as { panes?: unknown }).panes === "object" && (clean as { panes?: unknown }).panes !== null
             ? Object.keys((clean as { panes: Record<string, unknown> }).panes)
             : [];
-        d.browserViews.reconcilePanes(new Set(panes));
+        const active = new Set(panes);
+        d.browserViews?.reconcilePanes(active);
+        d.componentViews?.reconcilePanes(active);
       }
     } catch {
       // Invalid workspace state is dropped.
@@ -242,6 +247,57 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     try {
       const [occ] = validate.browserOccluded(occluded);
       d.browserViews.setOccluded(occ);
+    } catch {
+      // Invalid occlusion flag dropped.
+    }
+  });
+  const noComponent = () => refused(404, "Generated components are not available in this build");
+  handle(
+    CH.componentLoadManifest,
+    guard((manifestRef: unknown) => (d.componentViews ? d.componentViews.loadStoreManifest(...validate.componentLoadManifest(manifestRef)) : noComponent())),
+  );
+  handle(
+    CH.componentMount,
+    guard((paneId: unknown, opts: unknown) => (d.componentViews ? d.componentViews.mount(...validate.componentMount(paneId, opts)) : noComponent())),
+  );
+  ipc.on(CH.componentUpdateConfig, (e, paneId, next) => {
+    if (!validSender(e.senderFrame, d.app) || !d.componentViews) return;
+    try {
+      d.componentViews.updateConfig(...validate.componentUpdateConfig(paneId, next));
+    } catch {
+      // Invalid config update dropped.
+    }
+  });
+  ipc.on(CH.componentUpdateEnv, (e, paneId, patch) => {
+    if (!validSender(e.senderFrame, d.app) || !d.componentViews) return;
+    try {
+      d.componentViews.updateEnv(...validate.componentUpdateEnv(paneId, patch));
+    } catch {
+      // Invalid env patch dropped.
+    }
+  });
+  ipc.on(CH.componentSetBounds, (e, paneId, bounds, visible) => {
+    if (!validSender(e.senderFrame, d.app) || !d.componentViews) return;
+    try {
+      d.componentViews.setBounds(...validate.browserSetBounds(paneId, bounds, visible));
+    } catch {
+      // Invalid bounds dropped.
+    }
+  });
+  ipc.on(CH.componentDestroy, (e, paneId) => {
+    if (!validSender(e.senderFrame, d.app) || !d.componentViews) return;
+    try {
+      const [pid] = validate.browserPaneId(paneId);
+      d.componentViews.destroy(pid);
+    } catch {
+      // Invalid paneId dropped.
+    }
+  });
+  ipc.on(CH.componentSetOccluded, (e, occluded) => {
+    if (!validSender(e.senderFrame, d.app) || !d.componentViews) return;
+    try {
+      const [occ] = validate.browserOccluded(occluded);
+      d.componentViews.setOccluded(occ);
     } catch {
       // Invalid occlusion flag dropped.
     }

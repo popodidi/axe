@@ -156,6 +156,7 @@ function PaneBox({
   focused,
   visible,
   zoomed,
+  rcTouched = false,
   onDragStartPane,
   onDropOnPane,
   draggedPaneId,
@@ -166,6 +167,7 @@ function PaneBox({
   focused: boolean;
   visible: boolean;
   zoomed: boolean;
+  rcTouched?: boolean;
   onDragStartPane: (paneId: string) => void;
   onDropOnPane: (targetPaneId: string) => void;
   draggedPaneId: string | null;
@@ -213,6 +215,7 @@ function PaneBox({
         data-component-id={pane.componentId}
         data-focused={focused ? "" : undefined}
         data-zoomed={zoomed ? "" : undefined}
+        data-rc-touched={rcTouched ? "" : undefined}
         data-readiness={readiness?.state ?? "ready"}
         data-drop-target={dropOver ? "" : undefined}
         aria-label={`${kindText}: ${label}`}
@@ -310,9 +313,11 @@ function PaneBox({
 export function CanvasWorkspace({
   theme = "dark",
   reducedMotion = false,
+  flashedPaneIds,
 }: {
   theme?: "dark" | "light";
   reducedMotion?: boolean;
+  flashedPaneIds?: ReadonlySet<string>;
 }) {
   const api = useAxe();
   const links = useLinkDispatch();
@@ -782,6 +787,7 @@ export function CanvasWorkspace({
                 focused={focused}
                 visible={visible}
                 zoomed={zoomed}
+                rcTouched={flashedPaneIds?.has(id)}
                 onDragStartPane={setDraggedPaneId}
                 onDropOnPane={handleDropOnPane}
                 draggedPaneId={draggedPaneId}

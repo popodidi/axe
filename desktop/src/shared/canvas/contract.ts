@@ -141,6 +141,7 @@ export type PaneInstance = {
   configRev: number;
   bindings: Record<string, unknown>;
   config: Record<string, unknown>;
+  manifestRef?: string;
   uiState?: Record<string, unknown>;
 };
 
@@ -467,6 +468,7 @@ export class ComponentRegistry {
     componentId: string,
     bindings: Record<string, unknown> = {},
     config: Record<string, unknown> = {},
+    manifestRef?: string,
   ): ContractResult<PaneInstance> {
     const entry = this.items.get(componentId);
     if (!entry) {
@@ -492,6 +494,7 @@ export class ComponentRegistry {
         configRev: 1,
         bindings: { ...bindings },
         config: materializedConfig,
+        ...(manifestRef ? { manifestRef } : {}),
       },
     };
   }

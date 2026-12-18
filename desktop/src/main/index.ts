@@ -44,8 +44,10 @@ import { envProfile } from "./config";
 import { DraftStore } from "./drafts";
 import { WorkspaceStore } from "./workspace-store";
 import { BrowserViewManager } from "./browser-views";
+import { ComponentViewManager } from "./component-views";
 import { profilesState, registerIpc } from "./ipc";
 import { RcHost } from "./rc/rc-host";
+import { captureScopedScreenshot, type MeasuredScreenshotTarget } from "./rc/rc-screenshot";
 import { RcUiChannel } from "./rc/rc-ui-channel";
 import { RC_LEVEL } from "../shared/rc";
 import { NodeController, nodeSkew } from "./node/node-controller";
@@ -78,6 +80,7 @@ import { portalPath } from "../shared/refs";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: BLOB_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: "axe-component", privileges: { standard: true, secure: true } },
 ]);
 
 // Tests and parallel runs keep their state apart; packaged builds keep the
@@ -107,6 +110,7 @@ const trace = traceFile ? (channel: string, v: unknown) => appendFileSync(traceF
 let drafts: DraftStore;
 let workspaces: WorkspaceStore;
 let browserViews: BrowserViewManager;
+let componentViews: ComponentViewManager;
 let activator: ProfileActivator;
 let hub: AxeDataHub;
 let hubBridge: HubIpcBridge;
@@ -144,7 +148,7 @@ async function confirmDrain(q: DrainQuestion): Promise<StopHow | "cancel"> {
 }
 
 /** The macOS end-to-end check's handle on Main (`AXE_DESKTOP_TEST_HOOKS=1`). */
-type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; appMenu?: AppMenu | null; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter; browserViews?: BrowserViewManager };
+type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; appMenu?: AppMenu | null; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter; browserViews?: BrowserViewManager; componentViews?: ComponentViewManager };
 const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? { asked: [] } : null;
 if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
 
@@ -214,12 +218,15 @@ function createWindow() {
   win.on("closed", () => {
     browserViews?.attachWindow(null);
     browserViews?.destroyAll();
+    componentViews?.attachWindow(null);
+    componentViews?.destroyAll();
     win = null;
   });
   // Back at the window: a chat socket that died meanwhile is found now.
   win.on("focus", () => bridge.wake());
   hubBridge.attachWindow(contents.id, win);
   browserViews?.attachWindow(win);
+  componentViews?.attachWindow(win);
 }
 
 app.whenReady().then(async () => {
@@ -306,6 +313,7 @@ app.whenReady().then(async () => {
       disconnect: () => {
         center.reset();
         browserViews?.destroyAll();
+        componentViews?.destroyAll();
         hub.setConnected(false);
         hub.reset();
         bridge.stop();
@@ -510,6 +518,21 @@ app.whenReady().then(async () => {
       },
     },
     activeProfile: () => (store.activeId ? (store.get(store.activeId)?.name ?? null) : null),
+    screenshot: (args) =>
+      captureScopedScreenshot(args, {
+        measure: async (target, waitReady, timeoutMs) => {
+          const r = await rcUi.call({ op: "screenshot_measure", target, waitReady, timeoutMs });
+          if (!r) return { ok: false, error: { status: 409, code: "rc_unavailable", message: "Axe Desktop has no window open" } };
+          if (!r.ok) return r;
+          return { ok: true, value: r.value as MeasuredScreenshotTarget };
+        },
+        captureMain: async (rect) => {
+          if (!win || win.isDestroyed()) return null;
+          return win.webContents.capturePage(rect);
+        },
+        getChildViews: () => [...(browserViews?.getVisibleViews() ?? []), ...(componentViews?.getVisibleViews() ?? [])],
+        uploadBlob: (f) => bridge.uploadBlob(f),
+      }),
     onDriveChange: (view) => send(CH.rcDrive, view),
     onTakeOverChat: (bot) => {
       void (async () => {
@@ -562,11 +585,34 @@ app.whenReady().then(async () => {
     requestTunnelAuthHandoff: (tunnelId, next) => bridge.requestTunnelAuthHandoff(tunnelId, next),
     emit: (event) => send(CH.browserEvent, event),
   });
-  if (hooks) hooks.browserViews = browserViews;
+  componentViews = new ComponentViewManager({
+    hub,
+    fetchDoc: async (path, version) => {
+      const r = await bridge.getDoc(path, version);
+      return r.ok ? { ok: true, value: { content: r.value.content ?? "" } } : r;
+    },
+    fetchBlobBytes: async (sha256) => {
+      try {
+        const res = await bridge.blob(sha256);
+        if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}` };
+        const buf = new Uint8Array(await res.arrayBuffer());
+        return { ok: true, value: buf };
+      } catch {
+        return { ok: false, status: 0, error: "failed to fetch component bundle blob" };
+      }
+    },
+    preloadPath: join(import.meta.dirname, "../preload/component-sandbox.cjs"),
+    emit: (event) => send(CH.componentEvent, event),
+  });
+  if (hooks) {
+    hooks.browserViews = browserViews;
+    hooks.componentViews = componentViews;
+  }
   registerIpc(ipcMain, {
     bridge,
     hub: hubBridge,
     browserViews,
+    componentViews,
     rc: {
       reply: (id, r) => rcUi.reply(id, r),
       state: (p) => rcHost.notify(p),
@@ -733,6 +779,7 @@ app.on("before-quit", () => {
   drafts?.flush();
   workspaces?.flush();
   browserViews?.destroyAll();
+  componentViews?.destroyAll();
   trayHubUnsub?.();
   trayHubUnsub = null;
   hubBridge?.dispose();

@@ -1,0 +1,1106 @@
+/**
+ * Main-managed isolated `WebContentsView` manager & host-authorized `MessagePort`
+ * Shared Data Hub bridge for Tier-2 agent-generated canvas components (Phase 3 —
+ * `axe-desktop-canvas-v1.md` §4, §8 D3).
+ *
+ * Security & isolation boundaries:
+ * - Each component instance runs in an out-of-process `WebContentsView` on an
+ *   ephemeral (non-persistent) session partition (`axe-component-<paneId>`).
+ * - Strict all-channel CSP (`COMPONENT_SANDBOX_CSP`) enforced on every response,
+ *   plus `webRequest.onBeforeRequest` blocking ALL outbound network protocols
+ *   (`http:`, `https:`, `ws:`, `wss:`, `file:`, `ftp:`, `axe-blob:`).
+ * - Navigation (`will-navigate`, `will-redirect`, `will-attach-webview`), popups
+ *   (`setWindowOpenHandler`), and all browser permissions are unconditionally denied.
+ * - Minimal preload (`component-sandbox.cjs`) exposes ZERO `window.axe`, ZERO
+ *   `ipcRenderer`, ZERO Node, and ZERO credentials — only transfers the
+ *   host-owned `MessagePort`.
+ * - Every `hub_subscribe` / `hub_touch` arriving on the `MessagePort` is
+ *   validated against the host-computed intersection of `manifest.requestedCapabilities`
+ *   and `TIER2_ALLOWED_VIEW_KINDS`. Write `HubAction`s are never exposed or accepted.
+ * - Hidden/occluded panes pause hub delivery automatically and receive a fresh
+ *   snapshot on resume. Subscriptions are deduplicated per `viewKey` via `AxeDataHub`
+ *   and torn down immediately on close, remount, or renderer crash (`render-process-gone`).
+ */
+import { createHash } from "node:crypto";
+import { MessageChannelMain, WebContentsView, session, type BrowserWindow, type NativeImage } from "electron";
+import { viewKey, type AxeDataHub, type ViewSnapshot, type ViewSpec } from "@axe-os/data-hub";
+import { boundPaneUiState, validateManifest, type ComponentManifest, type PaneBadge, type ReadinessState } from "../shared/canvas/contract";
+import {
+  authorizeTier2Capabilities,
+  COMPONENT_SANDBOX_CSP,
+  isTouchScopeAuthorized,
+  MAX_COMPONENT_BUNDLE_BYTES,
+  validateOpenResourceRef,
+  validateTier2ViewSpec,
+  type ComponentBlockedEvent,
+  type ComponentBounds,
+  type ComponentEvent,
+  type ComponentMountOptions,
+  type ComponentPaneState,
+  type HostToSandboxMessage,
+  type SandboxToHostMessage,
+} from "../shared/component-sandbox";
+import type { Result } from "../shared/ipc";
+import { WEB_PREFERENCES } from "./security";
+
+export interface MessagePortLike {
+  postMessage(message: unknown): void;
+  start(): void;
+  close(): void;
+  on(event: "message", listener: (event: { data: unknown }) => void): unknown;
+  removeAllListeners?(event?: string): unknown;
+}
+
+export interface ComponentWebContentsLike {
+  loadURL(url: string): Promise<void>;
+  postMessage(channel: string, message: unknown, transfer?: unknown[]): void;
+  getOSProcessId?(): number;
+  capturePage?(rect?: Electron.Rectangle): Promise<NativeImage>;
+  isDestroyed(): boolean;
+  close?: () => void;
+  destroy?: () => void;
+  setWindowOpenHandler(handler: (details: { url: string; disposition?: string }) => { action: "deny" }): void;
+  on(event: string, listener: (...args: unknown[]) => void): unknown;
+  once?(event: string, listener: (...args: unknown[]) => void): unknown;
+  removeAllListeners(event?: string): unknown;
+}
+
+export interface ComponentViewLike {
+  webContents: ComponentWebContentsLike;
+  setBounds(bounds: ComponentBounds): void;
+  setVisible?(visible: boolean): void;
+}
+
+export interface ComponentContentHostLike {
+  addChildView(view: ComponentViewLike): void;
+  removeChildView(view: ComponentViewLike): void;
+}
+
+export interface ComponentViewManagerDeps {
+  hub: AxeDataHub;
+  fetchDoc: (path: string, version?: string) => Promise<Result<{ content: string }>>;
+  fetchBlobBytes: (sha256: string) => Promise<Result<Uint8Array>>;
+  preloadPath: string;
+  emit: (event: ComponentEvent) => void;
+  createView?: (partition: string, preloadPath: string) => ComponentViewLike;
+  configurePartition?: (partition: string, onNetworkBlocked: (url: string) => void) => void;
+  createChannel?: () => { port1: MessagePortLike; port2: unknown };
+  now?: () => number;
+}
+
+type HubSubRecord = {
+  subId: string;
+  key: string;
+  spec: ViewSpec;
+  unsub: () => void;
+  paused: boolean;
+  dirty: boolean;
+  latestSnapshot: ViewSnapshot;
+  latestRev: number;
+};
+
+type ManagedComponentView = {
+  paneId: string;
+  partition: string;
+  manifest: ComponentManifest;
+  authorizedViews: Set<string>;
+  view: ComponentViewLike;
+  port: MessagePortLike | null;
+  bundleCode: string;
+  bounds: ComponentBounds;
+  visible: boolean;
+  attached: boolean;
+  configRev: number;
+  config: Record<string, unknown>;
+  bindings: Record<string, unknown>;
+  uiState?: Record<string, unknown>;
+  theme: "dark" | "light";
+  reducedMotion: boolean;
+  focused: boolean;
+  subs: Map<string, HubSubRecord>;
+  state: ComponentPaneState;
+  portReady: boolean;
+  initSent: boolean;
+};
+
+export type ComponentViewDiagnostics = {
+  occluded: boolean;
+  views: {
+    paneId: string;
+    componentId: string;
+    version: string;
+    partition: string;
+    status: ComponentPaneState["status"];
+    readiness: ReadinessState;
+    attached: boolean;
+    visible: boolean;
+    bounds: ComponentBounds;
+    osProcessId: number | null;
+    authorizedViews: string[];
+    activeSubscriptions: number;
+    pausedSubscriptions: number;
+    blockedEvents: ComponentBlockedEvent[];
+  }[];
+};
+
+const EMPTY_BOUNDS: ComponentBounds = { x: 0, y: 0, width: 0, height: 0 };
+const MAX_BLOCKED_EVENTS = 32;
+const BLOB_REF_RE = /^blob:([0-9a-f]{64})$/;
+const DOC_REF_RE = /^doc:(.+)$/;
+
+const SANDBOX_HTML = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${COMPONENT_SANDBOX_CSP}">
+<style>
+  :root { color-scheme: dark light; }
+  html, body, #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    box-sizing: border-box;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    background: transparent;
+  }
+  body[data-theme="dark"] { color: #e8e8e8; background: #242424; }
+  body[data-theme="light"] { color: #1a1a1a; background: #ffffff; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="axe-component://sandbox/bootstrap.js"></script>
+</body>
+</html>`;
+
+/**
+ * Bootstrap script served from `axe-component://sandbox/bootstrap.js` ('self').
+ * Wires the transferred `MessagePort` into a read-only `CanvasBoxHost` SDK
+ * and dynamically imports the verified immutable component bundle via a `blob:` URL.
+ */
+const SANDBOX_BOOTSTRAP_JS = `(() => {
+  "use strict";
+  let port = null;
+  let cleanupFn = null;
+  let subSeq = 1;
+  const subHandlers = new Map();
+  const configListeners = new Set();
+  const visListeners = new Set();
+  const focusListeners = new Set();
+  const resizeListeners = new Set();
+
+  const env = {
+    paneId: "",
+    windowId: "main",
+    theme: "dark",
+    reducedMotion: false,
+    focused: false,
+    visible: true,
+    configRev: 1,
+    config: {},
+    bindings: {},
+    uiState: undefined,
+  };
+
+  function post(msg) {
+    if (port) port.postMessage(msg);
+  }
+
+  function applyTheme(t) {
+    env.theme = t === "light" ? "light" : "dark";
+    document.body.setAttribute("data-theme", env.theme);
+  }
+
+  const root = document.getElementById("root");
+  if (root && typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0] && entries[0].contentRect;
+      if (!rect) return;
+      const payload = { width: Math.round(rect.width), height: Math.round(rect.height) };
+      for (const cb of resizeListeners) {
+        try { cb(payload); } catch {}
+      }
+    });
+    ro.observe(root);
+  }
+
+  function makeHost() {
+    return Object.freeze({
+      get paneId() { return env.paneId; },
+      get windowId() { return env.windowId; },
+      get theme() { return env.theme; },
+      get reducedMotion() { return env.reducedMotion; },
+      get focused() { return env.focused; },
+      get visible() { return env.visible; },
+      hub: Object.freeze({
+        subscribe(spec, onSnapshot) {
+          const subId = "s_" + (subSeq++);
+          subHandlers.set(subId, onSnapshot);
+          post({ type: "hub_subscribe", subId, spec });
+          return () => {
+            if (!subHandlers.delete(subId)) return;
+            post({ type: "hub_unsubscribe", subId });
+          };
+        },
+        touch(scope, opts) {
+          post({ type: "hub_touch", scope, force: !!(opts && opts.force) });
+        },
+      }),
+      setReadiness(state, detail) {
+        post({ type: "set_readiness", state, ...(detail ? { detail: String(detail) } : {}) });
+      },
+      setTitle(title, badge) {
+        post({ type: "set_title", title: String(title), ...(badge ? { badge } : {}) });
+      },
+      onResize(cb) {
+        resizeListeners.add(cb);
+        return () => void resizeListeners.delete(cb);
+      },
+      onVisibilityChange(cb) {
+        visListeners.add(cb);
+        return () => void visListeners.delete(cb);
+      },
+      onFocusChange(cb) {
+        focusListeners.add(cb);
+        return () => void focusListeners.delete(cb);
+      },
+      openResource(ref) {
+        post({ type: "open_resource", ref });
+      },
+      getConfig() {
+        return { configRev: env.configRev, config: env.config, bindings: env.bindings };
+      },
+      onConfigChange(cb) {
+        configListeners.add(cb);
+        return () => void configListeners.delete(cb);
+      },
+      getState() {
+        return env.uiState;
+      },
+      setState(next) {
+        env.uiState = next;
+        if (next && typeof next === "object" && !Array.isArray(next)) {
+          post({ type: "set_state", next });
+        }
+      },
+    });
+  }
+
+  async function mountBundle(bundleCode) {
+    if (typeof cleanupFn === "function") {
+      try { cleanupFn(); } catch {}
+      cleanupFn = null;
+    }
+    root.innerHTML = "";
+    const blob = new Blob([bundleCode], { type: "text/javascript" });
+    const url = URL.createObjectURL(blob);
+    try {
+      const mod = await import(url);
+      const fn = mod && (typeof mod.default === "function" ? mod.default : typeof mod.mount === "function" ? mod.mount : null);
+      if (!fn) throw new Error("Component bundle must export a default mount(root, host) function");
+      const ret = await fn(root, makeHost());
+      if (typeof ret === "function") cleanupFn = ret;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      post({ type: "runtime_error", message });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  window.addEventListener("error", (e) => {
+    post({ type: "runtime_error", message: e.message || "Uncaught error" });
+  });
+  window.addEventListener("unhandledrejection", (e) => {
+    const r = e.reason;
+    post({ type: "runtime_error", message: r instanceof Error ? r.message : String(r) });
+  });
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.type !== "__axe_component_port__" || !event.ports || !event.ports[0]) return;
+    port = event.ports[0];
+    port.onmessage = (ev) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "init") {
+        env.paneId = msg.paneId;
+        env.windowId = msg.windowId || "main";
+        env.reducedMotion = !!msg.reducedMotion;
+        env.focused = !!msg.focused;
+        env.visible = !!msg.visible;
+        env.configRev = msg.configRev;
+        env.config = msg.config || {};
+        env.bindings = msg.bindings || {};
+        env.uiState = msg.uiState;
+        applyTheme(msg.theme);
+        void mountBundle(msg.bundleCode);
+        return;
+      }
+      if (msg.type === "config") {
+        env.configRev = msg.configRev;
+        env.config = msg.config || {};
+        env.bindings = msg.bindings || {};
+        const snap = { configRev: env.configRev, config: env.config, bindings: env.bindings };
+        for (const cb of configListeners) {
+          try { cb(snap); } catch (err) {
+            post({ type: "runtime_error", message: err instanceof Error ? err.message : String(err) });
+          }
+        }
+        return;
+      }
+      if (msg.type === "env") {
+        if (msg.theme !== undefined) applyTheme(msg.theme);
+        if (msg.reducedMotion !== undefined) env.reducedMotion = !!msg.reducedMotion;
+        if (msg.visible !== undefined && msg.visible !== env.visible) {
+          env.visible = !!msg.visible;
+          for (const cb of visListeners) {
+            try { cb(env.visible); } catch {}
+          }
+        }
+        if (msg.focused !== undefined && msg.focused !== env.focused) {
+          env.focused = !!msg.focused;
+          for (const cb of focusListeners) {
+            try { cb(env.focused); } catch {}
+          }
+        }
+        return;
+      }
+      if (msg.type === "hub_snapshot") {
+        const fn = subHandlers.get(msg.subId);
+        if (fn) {
+          try { fn(msg.snapshot, msg.rev); } catch (err) {
+            post({ type: "runtime_error", message: err instanceof Error ? err.message : String(err) });
+          }
+        }
+        return;
+      }
+      if (msg.type === "hub_denied") {
+        const fn = subHandlers.get(msg.subId);
+        if (fn) {
+          try { fn({ kind: "error", status: "error", error: msg.message || "rc_denied" }, 0); } catch {}
+        }
+      }
+    };
+    port.start();
+    post({ type: "ready_port" });
+  });
+
+  window.postMessage({ type: "__axe_sandbox_ready__" }, "*");
+})();`;
+
+function defaultConfigurePartition(partition: string, onNetworkBlocked: (url: string) => void): void {
+  const ses = session.fromPartition(partition);
+  // Zero browser permissions (no mic, camera, geo, clipboard, notifications, etc.).
+  ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
+  if (typeof ses.setPermissionCheckHandler === "function") {
+    ses.setPermissionCheckHandler(() => false);
+  }
+  // Serve only the static sandbox bootstrap over `axe-component://sandbox/`.
+  try {
+    ses.protocol.handle("axe-component", (req) => {
+      const u = new URL(req.url);
+      if (u.hostname === "sandbox" && (u.pathname === "/" || u.pathname === "/index.html")) {
+        return new Response(SANDBOX_HTML, {
+          status: 200,
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "content-security-policy": COMPONENT_SANDBOX_CSP,
+          },
+        });
+      }
+      if (u.hostname === "sandbox" && u.pathname === "/bootstrap.js") {
+        return new Response(SANDBOX_BOOTSTRAP_JS, {
+          status: 200,
+          headers: {
+            "content-type": "text/javascript; charset=utf-8",
+            "content-security-policy": COMPONENT_SANDBOX_CSP,
+          },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    });
+  } catch {
+    // Protocol already registered on this session.
+  }
+
+  // Block ALL outbound network protocols at Main level (fail-closed exfiltration guard).
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    const url = details.url;
+    if (
+      url.startsWith("axe-component://sandbox/") ||
+      url.startsWith("blob:axe-component://sandbox/") ||
+      url.startsWith("data:image/")
+    ) {
+      callback({ cancel: false });
+      return;
+    }
+    onNetworkBlocked(url);
+    callback({ cancel: true });
+  });
+
+  // Enforce strict all-channel CSP header on every response.
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    const headers = { ...(details.responseHeaders ?? {}) };
+    headers["Content-Security-Policy"] = [COMPONENT_SANDBOX_CSP];
+    callback({ responseHeaders: headers });
+  });
+}
+
+function defaultCreateView(partition: string, preloadPath: string): ComponentViewLike {
+  return new WebContentsView({
+    webPreferences: {
+      ...WEB_PREFERENCES,
+      partition,
+      preload: preloadPath,
+    },
+  }) as unknown as ComponentViewLike;
+}
+
+function defaultCreateChannel(): { port1: MessagePortLike; port2: unknown } {
+  const ch = new MessageChannelMain();
+  return { port1: ch.port1 as unknown as MessagePortLike, port2: ch.port2 };
+}
+
+export class ComponentViewManager {
+  private readonly deps: ComponentViewManagerDeps;
+  private readonly views = new Map<string, ManagedComponentView>();
+  private readonly configuredPartitions = new Set<string>();
+  private readonly networkBlockedHandlers = new Map<string, (url: string) => void>();
+  private host: ComponentContentHostLike | null = null;
+  private occluded = false;
+
+  constructor(deps: ComponentViewManagerDeps) {
+    this.deps = deps;
+  }
+
+  private now(): number {
+    return this.deps.now ? this.deps.now() : Date.now();
+  }
+
+  attachWindow(win: BrowserWindow | ComponentContentHostLike | null): void {
+    const nextHost: ComponentContentHostLike | null =
+      win && "contentView" in win
+        ? ((win as BrowserWindow).contentView as unknown as ComponentContentHostLike)
+        : (win as ComponentContentHostLike | null);
+    if (this.host === nextHost) return;
+    if (this.host) {
+      for (const m of this.views.values()) {
+        if (m.attached) {
+          try {
+            this.host.removeChildView(m.view);
+          } catch {
+            // Host already destroyed.
+          }
+          m.attached = false;
+          m.state = { ...m.state, attached: false };
+        }
+      }
+    }
+    this.host = nextHost;
+    this.syncAllVisibility();
+  }
+
+  setOccluded(occluded: boolean): void {
+    if (this.occluded === occluded) return;
+    this.occluded = occluded;
+    this.syncAllVisibility();
+  }
+
+  /** Loads and validates a store `canvas.component.v1` manifest from `doc:<path>`. */
+  async loadStoreManifest(manifestRef: string): Promise<Result<ComponentManifest>> {
+    const m = DOC_REF_RE.exec(manifestRef.trim());
+    if (!m) {
+      return { ok: false, status: 400, error: "manifest must be a doc:<path> reference" };
+    }
+    const docPath = m[1].trim();
+    if (!docPath) {
+      return { ok: false, status: 400, error: "manifest doc path is empty" };
+    }
+    const docRes = await this.deps.fetchDoc(docPath);
+    if (!docRes.ok) {
+      return { ok: false, status: docRes.status, error: docRes.error };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(docRes.value.content);
+    } catch {
+      return { ok: false, status: 400, error: `manifest ${docPath} is not valid JSON` };
+    }
+    const checked = validateManifest(parsed);
+    if (!checked.ok) {
+      return { ok: false, status: checked.error.status, error: checked.error.message };
+    }
+    if (checked.value.source !== "store") {
+      return { ok: false, status: 403, error: "store manifest cannot declare bundled source" };
+    }
+    return { ok: true, value: checked.value };
+  }
+
+  /** Fetches and SHA-256 verifies an immutable `blob:<sha256>` JS bundle. */
+  async loadImmutableBundle(blobRef: string): Promise<Result<string>> {
+    const m = BLOB_REF_RE.exec(blobRef.trim());
+    if (!m) {
+      return { ok: false, status: 400, error: "entry.ref must match blob:<64-hex>" };
+    }
+    const expectedSha = m[1].toLowerCase();
+    const res = await this.deps.fetchBlobBytes(expectedSha);
+    if (!res.ok) return res;
+    if (res.value.byteLength > MAX_COMPONENT_BUNDLE_BYTES) {
+      return { ok: false, status: 413, error: `component bundle exceeds ${MAX_COMPONENT_BUNDLE_BYTES} byte limit` };
+    }
+    const actualSha = createHash("sha256").update(res.value).digest("hex");
+    if (actualSha !== expectedSha) {
+      return { ok: false, status: 409, error: `bundle integrity mismatch: expected ${expectedSha}, got ${actualSha}` };
+    }
+    const code = new TextDecoder("utf-8", { fatal: true }).decode(res.value);
+    return { ok: true, value: code };
+  }
+
+  /** Mounts (or remounts) a verified Tier-2 generated component in an isolated `WebContentsView`. */
+  async mount(paneId: string, opts: ComponentMountOptions): Promise<Result<ComponentPaneState>> {
+    const checked = validateManifest(opts.manifest);
+    if (!checked.ok) {
+      return { ok: false, status: checked.error.status, error: checked.error.message };
+    }
+    const manifest = checked.value;
+    if (manifest.source !== "store" || manifest.entry.kind !== "blob") {
+      return { ok: false, status: 403, error: "only store components with immutable blob entries can mount in Tier-2 sandbox" };
+    }
+
+    const bundleRes = await this.loadImmutableBundle(manifest.entry.ref);
+    if (!bundleRes.ok) {
+      return bundleRes;
+    }
+
+    // Tear down any prior view/port/subscriptions on this pane cleanly (remount).
+    if (this.views.has(paneId)) {
+      this.destroy(paneId);
+    }
+
+    // Ephemeral non-persistent partition per paneId.
+    const partition = `axe-component-${paneId}`;
+    const authorized = authorizeTier2Capabilities(manifest);
+    const authorizedViews = new Set(authorized.map((c) => c.view));
+
+    this.networkBlockedHandlers.set(partition, (url) => {
+      const m = this.views.get(paneId);
+      if (m) this.recordBlocked(m, "network", url);
+    });
+    if (!this.configuredPartitions.has(partition)) {
+      const configure = this.deps.configurePartition ?? defaultConfigurePartition;
+      configure(partition, (url) => this.networkBlockedHandlers.get(partition)?.(url));
+      this.configuredPartitions.add(partition);
+    }
+
+    const create = this.deps.createView ?? defaultCreateView;
+    const view = create(partition, this.deps.preloadPath);
+
+    const managed: ManagedComponentView = {
+      paneId,
+      partition,
+      manifest,
+      authorizedViews,
+      view,
+      port: null,
+      bundleCode: bundleRes.value,
+      bounds: opts.bounds ?? EMPTY_BOUNDS,
+      visible: opts.visible,
+      attached: false,
+      configRev: opts.configRev,
+      config: opts.config,
+      bindings: opts.bindings,
+      uiState: opts.uiState,
+      theme: opts.theme,
+      reducedMotion: opts.reducedMotion,
+      focused: opts.focused,
+      subs: new Map(),
+      portReady: false,
+      initSent: false,
+      state: {
+        paneId,
+        componentId: manifest.id,
+        version: manifest.version,
+        status: "loading",
+        error: null,
+        readiness: "loading",
+        attached: false,
+        visible: opts.visible,
+        osProcessId: null,
+        authorizedViews: [...authorizedViews],
+        activeSubscriptions: 0,
+        pausedSubscriptions: 0,
+        blockedEvents: [],
+      },
+    };
+
+    this.views.set(paneId, managed);
+    this.wireWebContents(managed);
+    this.syncViewVisibility(managed);
+
+    try {
+      await view.webContents.loadURL("axe-component://sandbox/index.html");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (this.views.get(paneId) === managed) {
+        managed.state = {
+          ...managed.state,
+          status: "error",
+          readiness: "error",
+          error: msg,
+        };
+        this.emitState(managed);
+      }
+      return { ok: false, status: 500, error: msg };
+    }
+
+    if (this.views.get(paneId) === managed) {
+      managed.state = {
+        ...managed.state,
+        osProcessId: view.webContents.getOSProcessId?.() ?? null,
+      };
+      this.attachMessagePort(managed);
+      this.emitState(managed);
+    }
+
+    return { ok: true, value: managed.state };
+  }
+
+  /** Delivers a live config/bindings update over MessagePort without remounting. */
+  updateConfig(
+    paneId: string,
+    next: { configRev: number; config: Record<string, unknown>; bindings: Record<string, unknown> },
+  ): boolean {
+    const managed = this.views.get(paneId);
+    if (!managed) return false;
+    managed.configRev = next.configRev;
+    managed.config = next.config;
+    managed.bindings = next.bindings;
+    if (managed.port && managed.initSent) {
+      this.postToSandbox(managed, {
+        type: "config",
+        configRev: next.configRev,
+        config: next.config,
+        bindings: next.bindings,
+      });
+    }
+    return true;
+  }
+
+  /** Updates theme/motion/focus/visibility and pauses/resumes hub subscriptions. */
+  updateEnv(
+    paneId: string,
+    patch: { theme?: "dark" | "light"; reducedMotion?: boolean; focused?: boolean; visible?: boolean },
+  ): void {
+    const managed = this.views.get(paneId);
+    if (!managed) return;
+    if (patch.theme !== undefined) managed.theme = patch.theme;
+    if (patch.reducedMotion !== undefined) managed.reducedMotion = patch.reducedMotion;
+    if (patch.focused !== undefined) managed.focused = patch.focused;
+    if (patch.visible !== undefined) managed.visible = patch.visible;
+    this.syncViewVisibility(managed);
+    if (managed.port && managed.initSent) {
+      this.postToSandbox(managed, { type: "env", ...patch });
+    }
+  }
+
+  setBounds(paneId: string, bounds: ComponentBounds, visible: boolean): void {
+    const managed = this.views.get(paneId);
+    if (!managed) return;
+    managed.bounds = bounds;
+    managed.visible = visible;
+    this.syncViewVisibility(managed);
+  }
+
+  destroy(paneId: string): void {
+    const managed = this.views.get(paneId);
+    if (!managed) return;
+    this.views.delete(paneId);
+    this.teardownPortAndSubs(managed);
+    if (managed.attached && this.host) {
+      try {
+        this.host.removeChildView(managed.view);
+      } catch {
+        // Ignore if host already destroyed.
+      }
+    }
+    managed.attached = false;
+    const wc = managed.view.webContents;
+    try {
+      wc.removeAllListeners();
+      if (!wc.isDestroyed()) {
+        wc.close?.();
+        wc.destroy?.();
+      }
+    } catch {
+      // Already destroyed.
+    }
+    this.deps.emit({ type: "destroyed", paneId });
+  }
+
+  destroyAll(): void {
+    for (const paneId of [...this.views.keys()]) {
+      this.destroy(paneId);
+    }
+  }
+
+  reconcilePanes(activePaneIds: ReadonlySet<string>): void {
+    for (const paneId of [...this.views.keys()]) {
+      if (!activePaneIds.has(paneId)) {
+        this.destroy(paneId);
+      }
+    }
+  }
+
+  /** Returns visible & attached child views for composite RC screenshot capture. */
+  getVisibleViews(): { paneId: string; bounds: ComponentBounds; capturePage: () => Promise<NativeImage> }[] {
+    const out: { paneId: string; bounds: ComponentBounds; capturePage: () => Promise<NativeImage> }[] = [];
+    for (const m of this.views.values()) {
+      if (!m.attached || !m.state.visible) continue;
+      if (m.bounds.width <= 0 || m.bounds.height <= 0) continue;
+      if (m.view.webContents.isDestroyed() || typeof m.view.webContents.capturePage !== "function") continue;
+      out.push({
+        paneId: m.paneId,
+        bounds: m.bounds,
+        capturePage: () => m.view.webContents.capturePage!(),
+      });
+    }
+    return out;
+  }
+
+  inspect(): ComponentViewDiagnostics {
+    return {
+      occluded: this.occluded,
+      views: [...this.views.values()].map((m) => ({
+        paneId: m.paneId,
+        componentId: m.manifest.id,
+        version: m.manifest.version,
+        partition: m.partition,
+        status: m.state.status,
+        readiness: m.state.readiness,
+        attached: m.attached,
+        visible: m.state.visible,
+        bounds: m.bounds,
+        osProcessId: m.state.osProcessId,
+        authorizedViews: [...m.authorizedViews],
+        activeSubscriptions: m.subs.size,
+        pausedSubscriptions: [...m.subs.values()].filter((s) => s.paused).length,
+        blockedEvents: [...m.state.blockedEvents],
+      })),
+    };
+  }
+
+  private wireWebContents(managed: ManagedComponentView): void {
+    const wc = managed.view.webContents;
+    const paneId = managed.paneId;
+
+    wc.on("will-navigate", (e: unknown, url: unknown) => {
+      (e as { preventDefault(): void }).preventDefault();
+      this.recordBlocked(managed, "navigation", typeof url === "string" ? url : "navigate");
+    });
+    wc.on("will-redirect", (e: unknown, url: unknown) => {
+      (e as { preventDefault(): void }).preventDefault();
+      this.recordBlocked(managed, "navigation", typeof url === "string" ? url : "redirect");
+    });
+    wc.on("will-attach-webview", (e: unknown) => {
+      (e as { preventDefault(): void }).preventDefault();
+      this.recordBlocked(managed, "navigation", "webview");
+    });
+    wc.setWindowOpenHandler(({ url }) => {
+      this.recordBlocked(managed, "popup", url);
+      return { action: "deny" };
+    });
+    wc.on("render-process-gone", (_e: unknown, details: unknown) => {
+      if (this.views.get(paneId) !== managed) return;
+      const reason =
+        details && typeof details === "object" && "reason" in details ? String((details as { reason: unknown }).reason) : "crashed";
+      this.teardownPortAndSubs(managed);
+      managed.state = {
+        ...managed.state,
+        status: "crashed",
+        readiness: "error",
+        error: `Component process exited (${reason})`,
+        activeSubscriptions: 0,
+        pausedSubscriptions: 0,
+      };
+      this.emitState(managed);
+    });
+    wc.on("focus", () => {
+      this.deps.emit({ type: "focus", paneId });
+    });
+  }
+
+  private attachMessagePort(managed: ManagedComponentView): void {
+    const makeChannel = this.deps.createChannel ?? defaultCreateChannel;
+    const { port1, port2 } = makeChannel();
+    managed.port = port1;
+    port1.on("message", (event) => {
+      this.onSandboxMessage(managed, event.data);
+    });
+    port1.start();
+    managed.view.webContents.postMessage("axe:component-port", null, [port2]);
+  }
+
+  private onSandboxMessage(managed: ManagedComponentView, raw: unknown): void {
+    if (this.views.get(managed.paneId) !== managed) return;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    const msg = raw as SandboxToHostMessage;
+
+    switch (msg.type) {
+      case "ready_port": {
+        if (managed.initSent) return;
+        managed.portReady = true;
+        managed.initSent = true;
+        this.postToSandbox(managed, {
+          type: "init",
+          paneId: managed.paneId,
+          windowId: "main",
+          theme: managed.theme,
+          reducedMotion: managed.reducedMotion,
+          focused: managed.focused,
+          visible: managed.state.visible,
+          configRev: managed.configRev,
+          config: managed.config,
+          bindings: managed.bindings,
+          ...(managed.uiState ? { uiState: managed.uiState } : {}),
+          authorizedViews: [...managed.authorizedViews],
+          bundleCode: managed.bundleCode,
+        });
+        return;
+      }
+      case "hub_subscribe": {
+        if (typeof msg.subId !== "string" || !msg.subId || managed.subs.has(msg.subId)) return;
+        const checked = validateTier2ViewSpec(msg.spec, managed.authorizedViews);
+        if (!checked.ok) {
+          this.recordBlocked(managed, "capability", checked.message);
+          this.postToSandbox(managed, {
+            type: "hub_denied",
+            subId: msg.subId,
+            code: "rc_denied",
+            message: checked.message,
+          });
+          return;
+        }
+        const spec = checked.spec;
+        const key = viewKey(spec);
+        const paused = !managed.state.visible;
+        let rec: HubSubRecord | null = null;
+        const { snapshot, rev, unsubscribe } = this.deps.hub.subscribe(spec, (nextSnap, nextRev) => {
+          if (!rec || this.views.get(managed.paneId) !== managed) return;
+          rec.latestSnapshot = nextSnap;
+          rec.latestRev = nextRev;
+          if (rec.paused) {
+            rec.dirty = true;
+            return;
+          }
+          rec.dirty = false;
+          this.postToSandbox(managed, { type: "hub_snapshot", subId: rec.subId, snapshot: nextSnap, rev: nextRev });
+        });
+        rec = {
+          subId: msg.subId,
+          key,
+          spec,
+          unsub: unsubscribe,
+          paused,
+          dirty: paused,
+          latestSnapshot: snapshot,
+          latestRev: rev,
+        };
+        managed.subs.set(msg.subId, rec);
+        this.syncSubCounts(managed);
+        if (!paused) {
+          this.postToSandbox(managed, { type: "hub_snapshot", subId: msg.subId, snapshot, rev });
+        }
+        return;
+      }
+      case "hub_unsubscribe": {
+        if (typeof msg.subId !== "string") return;
+        const rec = managed.subs.get(msg.subId);
+        if (!rec) return;
+        managed.subs.delete(msg.subId);
+        rec.unsub();
+        this.syncSubCounts(managed);
+        return;
+      }
+      case "hub_touch": {
+        if (!isTouchScopeAuthorized(msg.scope, managed.authorizedViews)) {
+          this.recordBlocked(managed, "capability", `unauthorized touch scope`);
+          return;
+        }
+        this.deps.hub.touch(msg.scope, { force: !!msg.force });
+        return;
+      }
+      case "set_readiness": {
+        if (msg.state !== "loading" && msg.state !== "ready" && msg.state !== "error" && msg.state !== "stale") return;
+        managed.state = {
+          ...managed.state,
+          status: msg.state === "error" ? "error" : msg.state === "loading" ? "loading" : "ready",
+          readiness: msg.state,
+          readinessDetail: typeof msg.detail === "string" ? msg.detail.slice(0, 300) : undefined,
+          error: msg.state === "error" ? (typeof msg.detail === "string" ? msg.detail.slice(0, 300) : "Component error") : null,
+        };
+        this.emitState(managed);
+        return;
+      }
+      case "set_title": {
+        if (typeof msg.title !== "string" || !msg.title.trim()) return;
+        const badge: PaneBadge | undefined =
+          msg.badge && typeof msg.badge === "object" && typeof msg.badge.text === "string"
+            ? {
+                text: msg.badge.text.slice(0, 64),
+                tone:
+                  msg.badge.tone === "info" || msg.badge.tone === "warning" || msg.badge.tone === "danger" || msg.badge.tone === "neutral"
+                    ? msg.badge.tone
+                    : "neutral",
+              }
+            : undefined;
+        managed.state = {
+          ...managed.state,
+          title: msg.title.trim().slice(0, 140),
+          ...(badge ? { badge } : { badge: undefined }),
+        };
+        this.emitState(managed);
+        return;
+      }
+      case "open_resource": {
+        const ref = validateOpenResourceRef(msg.ref);
+        if (!ref) return;
+        this.deps.emit({ type: "open_resource", paneId: managed.paneId, ref });
+        return;
+      }
+      case "set_state": {
+        const bounded = boundPaneUiState(msg.next);
+        if (!bounded) return;
+        managed.uiState = bounded;
+        this.deps.emit({ type: "ui_state", paneId: managed.paneId, uiState: bounded });
+        return;
+      }
+      case "runtime_error": {
+        const errText = typeof msg.message === "string" ? msg.message.slice(0, 400) : "Component runtime error";
+        managed.state = {
+          ...managed.state,
+          status: "error",
+          readiness: "error",
+          error: errText,
+        };
+        this.emitState(managed);
+        return;
+      }
+    }
+  }
+
+  private postToSandbox(managed: ManagedComponentView, msg: HostToSandboxMessage): void {
+    try {
+      managed.port?.postMessage(msg);
+    } catch {
+      // Port already closed.
+    }
+  }
+
+  private teardownPortAndSubs(managed: ManagedComponentView): void {
+    for (const rec of managed.subs.values()) {
+      try {
+        rec.unsub();
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
+    managed.subs.clear();
+    if (managed.port) {
+      try {
+        managed.port.removeAllListeners?.();
+        managed.port.close();
+      } catch {
+        // Already closed.
+      }
+      managed.port = null;
+    }
+    managed.portReady = false;
+    managed.initSent = false;
+  }
+
+  private syncAllVisibility(): void {
+    for (const m of this.views.values()) {
+      this.syncViewVisibility(m);
+    }
+  }
+
+  private syncViewVisibility(managed: ManagedComponentView): void {
+    const shouldShow =
+      !this.occluded &&
+      managed.visible &&
+      managed.bounds.width > 0 &&
+      managed.bounds.height > 0 &&
+      this.host !== null &&
+      managed.state.status !== "crashed";
+
+    if (shouldShow && this.host) {
+      if (!managed.attached) {
+        this.host.addChildView(managed.view);
+        managed.attached = true;
+      }
+      managed.view.setBounds(managed.bounds);
+      managed.view.setVisible?.(true);
+    } else {
+      managed.view.setVisible?.(false);
+      if (managed.attached && this.host) {
+        try {
+          this.host.removeChildView(managed.view);
+        } catch {
+          // Ignore if host already destroyed.
+        }
+        managed.attached = false;
+      }
+    }
+
+    const nextVisible = shouldShow;
+    const visChanged = managed.state.visible !== nextVisible;
+    // Pause or resume all hub subscriptions for this pane on visibility transition.
+    if (visChanged) {
+      for (const rec of managed.subs.values()) {
+        rec.paused = !nextVisible;
+        if (nextVisible && rec.dirty) {
+          rec.dirty = false;
+          this.postToSandbox(managed, {
+            type: "hub_snapshot",
+            subId: rec.subId,
+            snapshot: rec.latestSnapshot,
+            rev: rec.latestRev,
+          });
+        }
+      }
+    }
+    if (visChanged || managed.state.attached !== managed.attached) {
+      managed.state = {
+        ...managed.state,
+        visible: nextVisible,
+        attached: managed.attached,
+        pausedSubscriptions: [...managed.subs.values()].filter((s) => s.paused).length,
+      };
+      this.emitState(managed);
+    }
+  }
+
+  private syncSubCounts(managed: ManagedComponentView): void {
+    managed.state = {
+      ...managed.state,
+      activeSubscriptions: managed.subs.size,
+      pausedSubscriptions: [...managed.subs.values()].filter((s) => s.paused).length,
+    };
+    this.emitState(managed);
+  }
+
+  private recordBlocked(managed: ManagedComponentView, kind: ComponentBlockedEvent["kind"], detail: string): void {
+    const entry: ComponentBlockedEvent = { kind, detail: detail.slice(0, 240), at: this.now() };
+    const next = [...managed.state.blockedEvents, entry].slice(-MAX_BLOCKED_EVENTS);
+    managed.state = { ...managed.state, blockedEvents: next };
+    this.emitState(managed);
+  }
+
+  private emitState(managed: ManagedComponentView): void {
+    this.deps.emit({ type: "state", state: managed.state });
+  }
+}

@@ -16,10 +16,11 @@ import styles from "./rc-drive.module.css";
 
 /** Subscribes to Main's drive state, forwards owner pointer/keyboard input
  * while a bot is driving (pausing it for 2 s), and binds global ⌘. takeover. */
-export function useRcDrive(): { drive: RcDriveView; flashTarget: "companion" | "window" | null } {
+export function useRcDrive(): { drive: RcDriveView; flashTarget: "companion" | "window" | null; flashedPaneIds: ReadonlySet<string> } {
   const api = useAxe();
   const [drive, setDrive] = useState<RcDriveView>(EMPTY_RC_DRIVE);
   const [flashTarget, setFlashTarget] = useState<"companion" | "window" | null>(null);
+  const [flashedPaneIds, setFlashedPaneIds] = useState<ReadonlySet<string>>(() => new Set());
   const lastChangeId = useRef<number | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastInputAt = useRef(0);
@@ -36,9 +37,13 @@ export function useRcDrive(): { drive: RcDriveView; flashTarget: "companion" | "
         if (!reduced) {
           if (flashTimer.current) clearTimeout(flashTimer.current);
           setFlashTarget(ch.target);
+          setFlashedPaneIds(new Set(ch.paneIds ?? []));
           flashTimer.current = setTimeout(() => {
             flashTimer.current = null;
-            if (alive) setFlashTarget(null);
+            if (alive) {
+              setFlashTarget(null);
+              setFlashedPaneIds(new Set());
+            }
           }, 900);
         }
       }
@@ -96,7 +101,7 @@ export function useRcDrive(): { drive: RcDriveView; flashTarget: "companion" | "
     };
   }, [api, hasDriver, hasPrompt]);
 
-  return { drive, flashTarget };
+  return { drive, flashTarget, flashedPaneIds };
 }
 
 /** 1.5 px inset info-blue frame around the whole window while a bot drives
@@ -242,9 +247,12 @@ export function RcConsentDialog({ drive }: { drive: RcDriveView }) {
   };
 
   const isDestructive = prompt.kind === "destructive";
+  const isScreenshot = prompt.kind === "screenshot";
   const title = isDestructive
     ? `${prompt.bot} wants to run a destructive action`
-    : `${prompt.bot} wants to control this window`;
+    : isScreenshot
+      ? `${prompt.bot} wants to capture a screenshot`
+      : `${prompt.bot} wants to control this window`;
 
   return (
     <Dialog
@@ -295,9 +303,13 @@ export function RcConsentDialog({ drive }: { drive: RcDriveView }) {
                 onClick={() => void decide("allow_run")}
                 data-testid="rc-consent-run"
               >
-                <span className={styles.consentChoiceTitle}>Allow this run</span>
+                <span className={styles.consentChoiceTitle}>
+                  {isScreenshot ? "Allow screenshots this run" : "Allow this run"}
+                </span>
                 <span className={styles.consentChoiceDesc}>
-                  All window and settings controls until this run ends.
+                  {isScreenshot
+                    ? "Allow scoped window, canvas, companion, and pane screenshots until this run ends."
+                    : "All window and settings controls until this run ends."}
                 </span>
               </button>
               <button
@@ -307,9 +319,13 @@ export function RcConsentDialog({ drive }: { drive: RcDriveView }) {
                 onClick={() => void decide("always_allow")}
                 data-testid="rc-consent-always"
               >
-                <span className={styles.consentChoiceTitle}>Always allow {prompt.bot}</span>
+                <span className={styles.consentChoiceTitle}>
+                  {isScreenshot ? `Always allow screenshots for ${prompt.bot}` : `Always allow ${prompt.bot}`}
+                </span>
                 <span className={styles.consentChoiceDesc}>
-                  All window and settings controls across runs, until revoked.
+                  {isScreenshot
+                    ? "Allow scoped screenshots across runs, until revoked. Sealed forms stay masked."
+                    : "All window and settings controls across runs, until revoked."}
                 </span>
               </button>
             </>
@@ -319,7 +335,9 @@ export function RcConsentDialog({ drive }: { drive: RcDriveView }) {
           <span className={styles.consentNote}>
             {isDestructive
               ? "Destructive actions always ask once."
-              : "Take over at any time with ⌘."}
+              : isScreenshot
+                ? "Separate from layout control. Sealed forms are masked automatically."
+                : "Take over at any time with ⌘."}
           </span>
           <Button variant="ghost" disabled={busy} onClick={() => void decide("deny")} data-testid="rc-consent-deny">
             Don&apos;t allow
@@ -336,8 +354,11 @@ export function RcSettingsPanel({ rc }: { rc: RcSettings }) {
   const api = useAxe();
   const revoke = (bot: string) =>
     void api.setAppSettings({ rc: { allowedBots: rc.allowedBots.filter((b) => b !== bot) } });
+  const revokeScreenshot = (bot: string) =>
+    void api.setAppSettings({ rc: { screenshotAllowedBots: (rc.screenshotAllowedBots ?? []).filter((b) => b !== bot) } });
   const unmute = (bot: string) =>
     void api.setAppSettings({ rc: { mutedBots: rc.mutedBots.filter((b) => b !== bot) } });
+  const shotBots = rc.screenshotAllowedBots ?? [];
 
   return (
     <>
@@ -375,6 +396,23 @@ export function RcSettingsPanel({ rc }: { rc: RcSettings }) {
           )}
         </Row>
       </Panel>
+      {shotBots.length > 0 && (
+        <Panel aria-label="Screenshot-allowed bots">
+          <PanelHead label="Screenshot-allowed bots" meta={`${shotBots.length}`} />
+          <Row label="Scoped screenshots" hint="Separate from layout control. Sealed forms are always masked." wide>
+            <div className={styles.botList} data-testid="rc-screenshot-allowed-list">
+              {shotBots.map((bot) => (
+                <div key={bot} className={styles.botRow} data-testid={`rc-screenshot-allowed-${bot}`}>
+                  <span className={styles.botName}>{bot}</span>
+                  <Button variant="ghost" onClick={() => revokeScreenshot(bot)} data-testid={`rc-screenshot-revoke-${bot}`}>
+                    Revoke
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </Row>
+        </Panel>
+      )}
       {rc.mutedBots.length > 0 && (
         <Panel aria-label="Muted bots">
           <PanelHead label="Muted bots" meta={`${rc.mutedBots.length}`} />

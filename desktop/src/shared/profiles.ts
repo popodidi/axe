@@ -43,8 +43,9 @@ export type RcSettings = {
   enabled: boolean;
   allowedBots: string[];
   mutedBots: string[];
+  screenshotAllowedBots?: string[];
 };
-export const DEFAULT_RC: RcSettings = { enabled: true, allowedBots: [], mutedBots: [] };
+export const DEFAULT_RC: RcSettings = { enabled: true, allowedBots: [], mutedBots: [], screenshotAllowedBots: [] };
 export type AppSettings = {
   theme: Theme;
   updateChannel: UpdateChannel;
@@ -77,6 +78,7 @@ export function rcSettings(v: unknown): RcSettings {
     enabled: typeof r.enabled === "boolean" ? r.enabled : DEFAULT_RC.enabled,
     allowedBots: cleanBotList(r.allowedBots),
     mutedBots: cleanBotList(r.mutedBots),
+    screenshotAllowedBots: cleanBotList(r.screenshotAllowedBots),
   };
 }
 
@@ -456,13 +458,13 @@ export const validateProfile = {
     }
     if (r.rc !== undefined) {
       const rc = record(r.rc, "rc");
-      only(rc, "rc", ["enabled", "allowedBots", "mutedBots"]);
+      only(rc, "rc", ["enabled", "allowedBots", "mutedBots", "screenshotAllowedBots"]);
       const out: Partial<RcSettings> = {};
       if (rc.enabled !== undefined) {
         if (typeof rc.enabled !== "boolean") throw new InvalidPayload("rc.enabled: a boolean");
         out.enabled = rc.enabled;
       }
-      for (const k of ["allowedBots", "mutedBots"] as const) {
+      for (const k of ["allowedBots", "mutedBots", "screenshotAllowedBots"] as const) {
         if (rc[k] === undefined) continue;
         if (!Array.isArray(rc[k]) || rc[k].length > 200) throw new InvalidPayload(`rc.${k}: at most 200 bot names`);
         const seen = new Set<string>();
