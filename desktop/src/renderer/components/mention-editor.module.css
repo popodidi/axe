@@ -52,11 +52,31 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
+  transition:
+    background var(--transition-hover),
+    border-color var(--transition-hover);
+}
+
+.pill:hover:not([aria-disabled="true"]) {
+  background: var(--surface-hover);
+  border-color: var(--border-control-color);
+}
+
+.pill:focus-visible {
+  outline: none;
+  background: var(--surface-hover);
+  border-color: var(--border-control-color);
+}
+
+.pill:global(.ProseMirror-selectednode) {
+  border-color: var(--border-control-color);
 }
 
 .pill[data-unavailable="true"] {
   border-style: dashed;
   color: var(--text-tertiary);
+  cursor: default;
 }
 
 .pill[data-resolved="false"] .pillText {
@@ -94,4 +114,10 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill {
+    transition: none;
+  }
 }

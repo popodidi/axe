@@ -31,9 +31,12 @@ import {
   CLIPBOARD_MIME,
   decodeDraftWire,
   encodeDraftWire,
+  isValidMentionRef,
   MENTION_CAP,
   sanitizeCanonicalDraft,
 } from "../../shared/draft";
+import { useAxe } from "../api";
+import { useLinkDispatch } from "../canvas/link-context";
 import { useHubRefs, useHubResourceSearch } from "../hub-client";
 import { isLongPlainTextPaste } from "./long-paste";
 import styles from "./mention-editor.module.css";
@@ -111,6 +114,12 @@ function createKindSvg(kind: string): SVGSVGElement {
   return svg;
 }
 
+const CANVAS_MENTION_KINDS = new Set(["task", "doc", "blob"]);
+
+function openHintForKind(kind: string): string {
+  return CANVAS_MENTION_KINDS.has(kind) ? "Click to open in canvas" : "Click to open in Portal ↗";
+}
+
 function resolvedLabelFor(refStr: string, resolved: ResolvedRef | null | undefined): {
   label: string;
   resolved: boolean;
@@ -150,6 +159,8 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     ref,
   ) {
     const pickerId = useId();
+    const api = useAxe();
+    const links = useLinkDispatch();
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const nodeViewsRef = useRef<Set<{ refStr: string; updateLabel: (r: ResolvedRef | null | undefined) => void }>>(new Set());
@@ -164,6 +175,30 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     const [activeIndex, setActiveIndex] = useState(0);
     const [capNotice, setCapNotice] = useState(false);
     const [announcement, setAnnouncement] = useState("");
+
+    const openMentionRef = useCallback(
+      (kind: string, id: string) => {
+        if (!isValidMentionRef(kind, id)) return;
+        const normalizedId = kind === "blob" ? id.toLowerCase() : id;
+        const refStr = `${kind}:${normalizedId}`;
+        const resolved = resolvedMapRef.current.get(refStr);
+        const info = resolvedLabelFor(refStr, resolved);
+        if (info.unavailable) {
+          setAnnouncement(`${refStr} is unavailable`);
+          return;
+        }
+        if (links) {
+          void links.openLink(refStr);
+        } else {
+          void api.openPortal(refStr);
+        }
+        setAnnouncement(`Opened ${info.label}`);
+      },
+      [api, links],
+    );
+
+    const openMentionRefCallback = useRef(openMentionRef);
+    openMentionRefCallback.current = openMentionRef;
 
     // Latest callbacks kept in refs so ProseMirror plugins never capture stale closures.
     const callbacksRef = useRef({
@@ -393,17 +428,22 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           "aria-placeholder": placeholder,
         },
         nodeViews: {
-          mention(node: PMNode): NodeView {
+          mention(node: PMNode, pmView: EditorView, getPos: () => number | undefined): NodeView {
             const kind = String(node.attrs.kind);
             const id = String(node.attrs.id);
-            const refStr = `${kind}:${id}`;
+            const normalizedId = kind === "blob" ? id.toLowerCase() : id;
+            const refStr = `${kind}:${normalizedId}`;
+            const valid = isValidMentionRef(kind, id);
+            let unavailable = !valid;
 
             const dom = document.createElement("span");
             dom.className = styles.pill;
             dom.setAttribute("contenteditable", "false");
+            dom.setAttribute("role", "button");
+            dom.setAttribute("tabindex", "0");
             dom.setAttribute("data-mention-ref", refStr);
             dom.setAttribute("data-mention-kind", kind);
-            dom.setAttribute("data-mention-id", id);
+            dom.setAttribute("data-mention-id", normalizedId);
 
             dom.appendChild(createKindSvg(kind));
             const labelEl = document.createElement("span");
@@ -412,21 +452,111 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
 
             const applyLabel = (resolved: ResolvedRef | null | undefined) => {
               const info = resolvedLabelFor(refStr, resolved);
+              unavailable = !valid || info.unavailable;
               labelEl.textContent = info.label;
               dom.setAttribute("data-resolved", info.resolved ? "true" : "false");
-              if (info.unavailable) dom.setAttribute("data-unavailable", "true");
-              else dom.removeAttribute("data-unavailable");
+              if (unavailable) {
+                dom.setAttribute("data-unavailable", "true");
+                dom.setAttribute("aria-disabled", "true");
+                dom.setAttribute("aria-label", `${refStr}, unavailable`);
+                dom.setAttribute("title", `${refStr} (unavailable)`);
+              } else {
+                dom.removeAttribute("data-unavailable");
+                dom.removeAttribute("aria-disabled");
+                dom.setAttribute(
+                  "aria-label",
+                  info.resolved && info.label !== refStr ? `Open ${refStr}: ${info.label}` : `Open ${refStr}`,
+                );
+                dom.setAttribute("title", `${info.label} — ${openHintForKind(kind)}`);
+              }
             };
             applyLabel(resolvedMapRef.current.get(refStr));
+
+            const onMouseDown = (event: MouseEvent) => {
+              // Preserve Shift+Click range selection, right-click menus, and selection of unavailable pills.
+              if (event.button !== 0 || event.shiftKey || unavailable) return;
+              // Prevent ProseMirror from turning an open-click into a destructive NodeSelection.
+              event.preventDefault();
+              event.stopPropagation();
+            };
+
+            const onClick = (event: MouseEvent) => {
+              if (event.button !== 0 || event.shiftKey) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (unavailable) {
+                setAnnouncement(`${refStr} is unavailable`);
+                return;
+              }
+              openMentionRefCallback.current(kind, id);
+            };
+
+            const onKeyDown = (event: KeyboardEvent) => {
+              if (document.activeElement !== dom) return;
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                event.stopPropagation();
+                if (unavailable) {
+                  setAnnouncement(`${refStr} is unavailable`);
+                  return;
+                }
+                openMentionRefCallback.current(kind, id);
+                return;
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                pmView.focus();
+                return;
+              }
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                event.stopPropagation();
+                const pos = getPos();
+                if (typeof pos === "number") {
+                  const targetPos = event.key === "ArrowLeft" ? pos : pos + node.nodeSize;
+                  pmView.dispatch(
+                    pmView.state.tr.setSelection(TextSelection.create(pmView.state.doc, targetPos)),
+                  );
+                }
+                pmView.focus();
+                return;
+              }
+              if (event.key === "Backspace" || event.key === "Delete") {
+                // Editing keys on a focused pill never accidentally navigate or submit.
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            };
+
+            dom.addEventListener("mousedown", onMouseDown);
+            dom.addEventListener("click", onClick);
+            dom.addEventListener("keydown", onKeyDown);
 
             const handle = { refStr, updateLabel: applyLabel };
             nodeViewsRef.current.add(handle);
 
             return {
               dom,
-              stopEvent: () => false,
+              stopEvent(event: Event) {
+                if (event.type === "mousedown") {
+                  const me = event as MouseEvent;
+                  return me.button === 0 && !me.shiftKey && !unavailable;
+                }
+                if (event.type === "click") {
+                  const me = event as MouseEvent;
+                  return me.button === 0 && !me.shiftKey;
+                }
+                if (event.type === "keydown") {
+                  return document.activeElement === dom;
+                }
+                return false;
+              },
               ignoreMutation: () => true,
               destroy() {
+                dom.removeEventListener("mousedown", onMouseDown);
+                dom.removeEventListener("click", onClick);
+                dom.removeEventListener("keydown", onKeyDown);
                 nodeViewsRef.current.delete(handle);
               },
             };

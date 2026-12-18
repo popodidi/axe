@@ -128,3 +128,318 @@ describe("inline primitive mentions", () => {
     expect(top.top + top.maxHeight).toBeLessThanOrEqual(narrowPane.bottom - 8);
   });
 });
+
+const BLOB_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0";
+
+function pasteMentions(
+  target: HTMLElement,
+  text: string,
+  mentions: Array<{ offset: number; length: number; kind: "task" | "doc" | "blob" | "bot"; id: string }>,
+) {
+  const payload = JSON.stringify({ text, mentions });
+  const dt = {
+    files: [] as File[],
+    getData: (type: string) => {
+      if (type === "text/plain") return text;
+      if (type === CLIPBOARD_MIME) return payload;
+      return "";
+    },
+  };
+  const ev = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(ev, "clipboardData", { value: dt });
+  target.dispatchEvent(ev);
+}
+
+describe("clickable composer mention pills", () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("opens task, doc, blob in canvas and bot in Portal on click without sending, deleting pills, or losing draft", async () => {
+    const api = new MockApi();
+    api.refs.set("task:412", {
+      ref: "task:412",
+      kind: "task",
+      id: "412",
+      found: true,
+      title: "Deploy release",
+      state: "in_progress",
+    });
+    api.refs.set("doc:design/spec.md", {
+      ref: "doc:design/spec.md",
+      kind: "doc",
+      id: "design/spec.md",
+      found: true,
+      title: "Design Spec",
+    });
+    api.refs.set(`blob:${BLOB_SHA}`, {
+      ref: `blob:${BLOB_SHA}`,
+      kind: "blob",
+      id: BLOB_SHA,
+      found: true,
+      name: "report.png",
+      content_type: "image/png",
+      size: 2048,
+    });
+    api.refs.set("bot:cos", {
+      ref: "bot:cos",
+      kind: "bot",
+      id: "cos",
+      found: true,
+      name: "cos",
+      title: "cos",
+    });
+
+    const app = mountApp(api);
+    await eventually(() => expect(composer()).toBeTruthy());
+
+    // Start in full-area chat so we also verify clicking reveals the canvas (full -> side) while keeping the draft.
+    app.hud.getState().setForm("full");
+    await eventually(() => expect(app.hud.getState().form).toBe("full"));
+
+    const taskTok = "task:412";
+    const docTok = "doc:design/spec.md";
+    const blobTok = `blob:${BLOB_SHA}`;
+    const botTok = "bot:cos";
+    const text = `Review ${taskTok} ${docTok} ${blobTok} with ${botTok} soon`;
+    const mentions = [
+      { offset: text.indexOf(taskTok), length: taskTok.length, kind: "task" as const, id: "412" },
+      { offset: text.indexOf(docTok), length: docTok.length, kind: "doc" as const, id: "design/spec.md" },
+      { offset: text.indexOf(blobTok), length: blobTok.length, kind: "blob" as const, id: BLOB_SHA },
+      { offset: text.indexOf(botTok), length: botTok.length, kind: "bot" as const, id: "cos" },
+    ];
+
+    await app.user.click(composer());
+    pasteMentions(composer(), text, mentions);
+
+    await eventually(() => {
+      expect(composer().querySelectorAll("[data-mention-ref]").length).toBe(4);
+      expect(composer().querySelector('[data-mention-ref="task:412"]')?.getAttribute("data-resolved")).toBe("true");
+    });
+
+    const taskPill = composer().querySelector<HTMLElement>('[data-mention-ref="task:412"]')!;
+    const docPill = composer().querySelector<HTMLElement>('[data-mention-ref="doc:design/spec.md"]')!;
+    const blobPill = composer().querySelector<HTMLElement>(`[data-mention-ref="blob:${BLOB_SHA}"]`)!;
+    const botPill = composer().querySelector<HTMLElement>('[data-mention-ref="bot:cos"]')!;
+
+    expect(taskPill.getAttribute("role")).toBe("button");
+    expect(taskPill.getAttribute("tabindex")).toBe("0");
+    expect(taskPill.getAttribute("aria-label")).toContain("Deploy release");
+
+    // 1. Click task pill -> opens axe.task canvas pane, switches full -> side, draft preserved, zero sends.
+    await app.user.click(taskPill);
+    await eventually(() => {
+      expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy();
+      expect(app.hud.getState().form).toBe("side");
+    });
+    expect(sends(api)).toHaveLength(0);
+    expect(composer().querySelectorAll("[data-mention-ref]").length).toBe(4);
+    expect(composerValue(composer())).toContain("Review");
+    expect(composerValue(composer())).toContain("soon");
+
+    // 2. Click doc pill -> opens axe.doc canvas pane.
+    await app.user.click(docPill);
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.doc"]')).toBeTruthy());
+
+    // 3. Click blob pill -> opens axe.blob canvas pane.
+    await app.user.click(blobPill);
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.blob"]')).toBeTruthy());
+
+    // 4. Click bot pill -> opens bot:cos in Portal via canonical link-router.
+    await app.user.click(botPill);
+    await eventually(() => {
+      expect(api.calls.some((c) => c.method === "openPortal" && c.args[0] === "bot:cos")).toBe(true);
+    });
+
+    // Draft and all 4 pills remain intact; nothing was submitted or duplicated.
+    expect(sends(api)).toHaveLength(0);
+    expect(composer().querySelectorAll("[data-mention-ref]").length).toBe(4);
+    expect(composerValue(composer()).match(/Review/g)).toHaveLength(1);
+  });
+
+  it("supports intentional keyboard activation on focused pill without interfering with editing keys or submission", async () => {
+    const api = new MockApi();
+    api.refs.set("task:412", {
+      ref: "task:412",
+      kind: "task",
+      id: "412",
+      found: true,
+      title: "Deploy release",
+      state: "in_progress",
+    });
+    const app = mountApp(api);
+    await eventually(() => expect(composer()).toBeTruthy());
+
+    const text = "Check task:412 ";
+    await app.user.click(composer());
+    pasteMentions(composer(), text, [{ offset: 6, length: 8, kind: "task", id: "412" }]);
+    await eventually(() => expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeTruthy());
+
+    const pill = composer().querySelector<HTMLElement>('[data-mention-ref="task:412"]')!;
+
+    // Caret arrow keys in editor never accidentally open the pill.
+    fireEvent.keyDown(composer(), { key: "ArrowLeft" });
+    fireEvent.keyDown(composer(), { key: "ArrowRight" });
+    expect(document.querySelector('[data-component-id="axe.task"]')).toBeNull();
+
+    // Focusing the pill and pressing Backspace/Delete never navigates or submits.
+    pill.focus();
+    expect(document.activeElement).toBe(pill);
+    fireEvent.keyDown(pill, { key: "Backspace" });
+    fireEvent.keyDown(pill, { key: "Delete" });
+    expect(document.querySelector('[data-component-id="axe.task"]')).toBeNull();
+    expect(sends(api)).toHaveLength(0);
+    expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeTruthy();
+
+    // Pressing Enter on the focused pill opens the task WITHOUT submitting the message.
+    fireEvent.keyDown(pill, { key: "Enter" });
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
+    expect(sends(api)).toHaveLength(0);
+    expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeTruthy();
+
+    // Pressing Escape on the focused pill returns focus to the editor.
+    pill.focus();
+    fireEvent.keyDown(pill, { key: "Escape" });
+    expect(document.activeElement).toBe(composer());
+
+    // Pressing Space on a focused bot pill activates it without inserting a space or sending.
+    api.refs.set("bot:cos", { ref: "bot:cos", kind: "bot", id: "cos", found: true, name: "cos", title: "cos" });
+    pasteMentions(composer(), "bot:cos", [{ offset: 0, length: 7, kind: "bot", id: "cos" }]);
+    await eventually(() => expect(composer().querySelector('[data-mention-ref="bot:cos"]')).toBeTruthy());
+    const botPill = composer().querySelector<HTMLElement>('[data-mention-ref="bot:cos"]')!;
+    botPill.focus();
+    fireEvent.keyDown(botPill, { key: " " });
+    await eventually(() => {
+      expect(api.calls.some((c) => c.method === "openPortal" && c.args[0] === "bot:cos")).toBe(true);
+    });
+    expect(sends(api)).toHaveLength(0);
+  });
+
+  it("handles stale, deleted, or permission-denied refs gracefully without leaking content or navigating", async () => {
+    const api = new MockApi();
+    api.refs.set("task:9999", { ref: "task:9999", kind: "task", id: "9999", found: false });
+    const app = mountApp(api);
+    await eventually(() => expect(composer()).toBeTruthy());
+
+    await app.user.click(composer());
+    pasteMentions(composer(), "Missing task:9999 ref", [{ offset: 8, length: 9, kind: "task", id: "9999" }]);
+
+    await eventually(() => {
+      const pill = composer().querySelector('[data-mention-ref="task:9999"]');
+      expect(pill?.getAttribute("data-unavailable")).toBe("true");
+      expect(pill?.getAttribute("aria-disabled")).toBe("true");
+    });
+
+    const pill = composer().querySelector<HTMLElement>('[data-mention-ref="task:9999"]')!;
+    expect(pill.textContent).toBe("task:9999");
+
+    await app.user.click(pill);
+    pill.focus();
+    fireEvent.keyDown(pill, { key: "Enter" });
+    fireEvent.keyDown(pill, { key: " " });
+
+    expect(document.querySelector('[data-component-id="axe.task"]')).toBeNull();
+    expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(0);
+    expect(sends(api)).toHaveLength(0);
+    expect(composer().querySelector('[data-mention-ref="task:9999"]')).toBeTruthy();
+  });
+
+  it("preserves unsent draft with mention pills across chat switch and thread composer clicks", async () => {
+    const api = new MockApi();
+    api.refs.set("task:412", {
+      ref: "task:412",
+      kind: "task",
+      id: "412",
+      found: true,
+      title: "Deploy release",
+      state: "in_progress",
+    });
+    api.refs.set("doc:design/spec.md", {
+      ref: "doc:design/spec.md",
+      kind: "doc",
+      id: "design/spec.md",
+      found: true,
+      title: "Design Spec",
+    });
+    const app = mountApp(api);
+    await eventually(() => expect(composer()).toBeTruthy());
+
+    // Paste mention in main chat composer
+    await app.user.click(composer());
+    pasteMentions(composer(), "See task:412 please", [{ offset: 4, length: 8, kind: "task", id: "412" }]);
+    await eventually(() => expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeTruthy());
+
+    // Switch to chat 2 and back to chat 1 -> draft and pill restored and still clickable
+    app.hud.getState().setChat(2);
+    await eventually(() => expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeNull());
+    app.hud.getState().setChat(1);
+    await eventually(() => expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeTruthy());
+    await app.user.click(composer().querySelector<HTMLElement>('[data-mention-ref="task:412"]')!);
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
+
+    // Open thread composer, paste doc pill, click it -> opens axe.doc and preserves thread draft
+    const firstMsg = document.querySelector<HTMLElement>('[role="log"] article')!;
+    await app.user.hover(firstMsg);
+    const threadBtn = firstMsg.querySelector<HTMLButtonElement>('button[aria-label="Reply in thread"]');
+    expect(threadBtn).toBeTruthy();
+    await app.user.click(threadBtn!);
+    const threadComposer = () => document.querySelector<HTMLElement>('[data-pane="thread"] [data-composer="thread"]')!;
+    await eventually(() => expect(threadComposer()).toBeTruthy());
+
+    await app.user.click(threadComposer());
+    pasteMentions(threadComposer(), "Thread doc:design/spec.md note", [
+      { offset: 7, length: 18, kind: "doc", id: "design/spec.md" },
+    ]);
+    await eventually(() => expect(threadComposer().querySelector('[data-mention-ref="doc:design/spec.md"]')).toBeTruthy());
+
+    await app.user.click(threadComposer().querySelector<HTMLElement>('[data-mention-ref="doc:design/spec.md"]')!);
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.doc"]')).toBeTruthy());
+    expect(sends(api)).toHaveLength(0);
+    expect(threadComposer().querySelector('[data-mention-ref="doc:design/spec.md"]')).toBeTruthy();
+    expect(composerValue(threadComposer())).toContain("Thread");
+  });
+
+  it("keeps image attachment preview intact alongside clickable mention pills", async () => {
+    const savedCreate = URL.createObjectURL;
+    const savedRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:shot-preview");
+    URL.revokeObjectURL = vi.fn();
+    try {
+      const api = new MockApi();
+      api.refs.set("task:412", {
+        ref: "task:412",
+        kind: "task",
+        id: "412",
+        found: true,
+        title: "Deploy release",
+        state: "in_progress",
+      });
+      const app = mountApp(api);
+      await eventually(() => expect(composer()).toBeTruthy());
+
+      // Attach an image file to the composer
+      const fileInput = document.querySelector<HTMLInputElement>('[data-pane="primary"] input[type="file"]')!;
+      const png = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
+      await app.user.upload(fileInput, png);
+      await eventually(() => expect(screen.getByRole("button", { name: "Preview shot.png" })).toBeTruthy());
+
+      // Add a mention pill in the same unsent draft and click it
+      await app.user.click(composer());
+      pasteMentions(composer(), "See task:412 with shot", [{ offset: 4, length: 8, kind: "task", id: "412" }]);
+      await eventually(() => expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeTruthy());
+
+      await app.user.click(composer().querySelector<HTMLElement>('[data-mention-ref="task:412"]')!);
+      await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
+
+      // Attachment is still present and its preview lightbox still works
+      const previewBtn = screen.getByRole("button", { name: "Preview shot.png" });
+      await app.user.click(previewBtn);
+      await eventually(() => expect(app.hud.getState().lightbox?.name).toBe("shot.png"));
+      expect(sends(api)).toHaveLength(0);
+    } finally {
+      URL.createObjectURL = savedCreate;
+      URL.revokeObjectURL = savedRevoke;
+    }
+  });
+});

@@ -258,4 +258,246 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     expect(metrics.wrappedLineGap).toBeGreaterThanOrEqual(2);
     expect(metrics.docTruncated).toBe(true);
   });
+
+  test("clickable composer mention pills open task/doc/blob/bot targets, preserve draft, support keyboard activation, and guard unavailable refs", async ({
+    page,
+  }) => {
+    const BLOB_SHA = "b1c2d3e4f5a60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0";
+    await page.setViewportSize({ width: 1180, height: 760 });
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await page.goto("/?theme=dark");
+    await page.getByTestId("chrome-full").click();
+
+    // Seed synthetic task, doc, blob, bot, and unavailable refs + resource details in the mock API.
+    await page.evaluate((sha) => {
+      const api = (
+        window as unknown as {
+          lab: {
+            api: {
+              refs: Map<string, unknown>;
+              tasks: Map<number, unknown>;
+              docs: Map<string, unknown>;
+              blobMetas: Map<string, unknown>;
+              blobs: Map<string, Uint8Array>;
+              calls: Array<{ method: string; args: unknown[] }>;
+            };
+          };
+        }
+      ).lab.api;
+      api.refs.set("task:412", {
+        ref: "task:412",
+        kind: "task",
+        id: "412",
+        found: true,
+        title: "Synthetic release rollout checklist",
+        state: "in_progress",
+      });
+      api.tasks.set(412, {
+        id: 412,
+        title: "Synthetic release rollout checklist",
+        detail: "Verify synthetic staging canary metrics and rollback readiness before promotion.",
+        state: "in_progress",
+        agent: "antigravity-1",
+        claimed_by: "node-1",
+        runs: 1,
+        created_at: "2026-12-18T08:00:00Z",
+        updated_at: "2026-12-18T09:00:00Z",
+        owner: "bot:cos",
+        labels: ["release", "canary"],
+        repos: ["axe"],
+      });
+      api.refs.set("doc:design/spec.md", {
+        ref: "doc:design/spec.md",
+        kind: "doc",
+        id: "design/spec.md",
+        found: true,
+        title: "Synthetic Design Spec",
+      });
+      api.docs.set("design/spec.md", {
+        path: "design/spec.md",
+        version: "a1b2c3d4e5f60000000000000000000000000000",
+        kind: "file",
+        updated_at: "2026-12-18T08:30:00Z",
+        content: "# Synthetic Design Spec\n\nClickable composer pills reuse canonical link routing.\n",
+      });
+      api.refs.set(`blob:${sha}`, {
+        ref: `blob:${sha}`,
+        kind: "blob",
+        id: sha,
+        found: true,
+        name: "synthetic-summary.txt",
+        content_type: "text/plain",
+        size: 64,
+      });
+      api.blobMetas.set(sha, {
+        sha256: sha,
+        name: "synthetic-summary.txt",
+        content_type: "text/plain",
+        size: 64,
+      });
+      api.blobs.set(sha, new TextEncoder().encode("synthetic canary summary: PASS\n"));
+      api.refs.set("bot:cos", {
+        ref: "bot:cos",
+        kind: "bot",
+        id: "cos",
+        found: true,
+        name: "cos",
+        title: "cos",
+      });
+      api.refs.set("task:9999", {
+        ref: "task:9999",
+        kind: "task",
+        id: "9999",
+        found: false,
+      });
+    }, BLOB_SHA);
+
+    const primary = page.locator('[data-pane="primary"] [data-composer="primary"]');
+    await expect(primary).toBeVisible();
+    await primary.click();
+
+    const taskTok = "task:412";
+    const docTok = "doc:design/spec.md";
+    const blobTok = `blob:${BLOB_SHA}`;
+    const botTok = "bot:cos";
+    const goneTok = "task:9999";
+    const draftText = `Check ${taskTok} ${docTok} ${blobTok} ${botTok} and ${goneTok} before ship`;
+    const mentions = [
+      { offset: draftText.indexOf(taskTok), length: taskTok.length, kind: "task", id: "412" },
+      { offset: draftText.indexOf(docTok), length: docTok.length, kind: "doc", id: "design/spec.md" },
+      { offset: draftText.indexOf(blobTok), length: blobTok.length, kind: "blob", id: BLOB_SHA },
+      { offset: draftText.indexOf(botTok), length: botTok.length, kind: "bot", id: "cos" },
+      { offset: draftText.indexOf(goneTok), length: goneTok.length, kind: "task", id: "9999" },
+    ];
+
+    await page.evaluate(
+      (payload) => {
+        const target = document.querySelector('[data-pane="primary"] [data-composer="primary"]')!;
+        const dt = new DataTransfer();
+        dt.setData("text/plain", payload.text);
+        dt.setData("application/x-axe-composer+json", JSON.stringify(payload));
+        target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      },
+      { text: draftText, mentions },
+    );
+
+    const taskPill = primary.locator('[data-mention-ref="task:412"]');
+    const docPill = primary.locator('[data-mention-ref="doc:design/spec.md"]');
+    const blobPill = primary.locator(`[data-mention-ref="blob:${BLOB_SHA}"]`);
+    const botPill = primary.locator('[data-mention-ref="bot:cos"]');
+    const gonePill = primary.locator('[data-mention-ref="task:9999"]');
+
+    await expect(taskPill).toHaveAttribute("data-resolved", "true");
+    await expect(gonePill).toHaveAttribute("data-unavailable", "true");
+    await expect(gonePill).toHaveAttribute("aria-disabled", "true");
+
+    // Hover affordance: pointer cursor on available pill, default cursor on unavailable pill.
+    expect(await taskPill.evaluate((el) => getComputedStyle(el).cursor)).toBe("pointer");
+    expect(await gonePill.evaluate((el) => getComputedStyle(el).cursor)).toBe("default");
+    await taskPill.hover();
+    await shot(page, "06-dark-wide-composer-pill-hover.png");
+
+    // 1. Click task pill -> opens axe.task canvas pane without sending or deleting pill.
+    await taskPill.click();
+    await expect(page.locator('[data-component-id="axe.task"]')).toBeVisible();
+    await expect(primary.locator("[data-mention-ref]")).toHaveCount(5);
+    await expect(primary).toContainText("before ship");
+    await shot(page, "07-dark-wide-task-pill-opened-draft-preserved.png");
+
+    // 2. Click doc pill -> opens axe.doc canvas pane.
+    await docPill.click();
+    await expect(page.locator('[data-component-id="axe.doc"]')).toBeVisible();
+
+    // 3. Click blob pill -> opens axe.blob canvas pane.
+    await blobPill.click();
+    await expect(page.locator('[data-component-id="axe.blob"]')).toBeVisible();
+
+    // 4. Click bot pill -> routes to Portal via canonical openPortal.
+    await botPill.click();
+    const portalRefs = await page.evaluate(() => {
+      const api = (window as unknown as { lab: { api: { calls: Array<{ method: string; args: unknown[] }> } } }).lab.api;
+      return api.calls.filter((c) => c.method === "openPortal").map((c) => c.args[0]);
+    });
+    expect(portalRefs).toContain("bot:cos");
+
+    // 5. Clicking unavailable pill does not open another pane or Portal.
+    const paneCountBefore = await page.locator("[data-component-id]").count();
+    await gonePill.click({ force: true });
+    await expect(page.locator("[data-component-id]")).toHaveCount(paneCountBefore);
+
+    // 6. Intentional keyboard activation: Tab/focus onto pill + Enter opens without submitting;
+    //    Escape returns focus to editor; editing keys in editor still work.
+    await taskPill.focus();
+    await page.keyboard.press("Enter");
+    await expect(primary.locator("[data-mention-ref]")).toHaveCount(5);
+
+    const sendCount = await page.evaluate(() => {
+      const api = (window as unknown as { lab: { api: { calls: Array<{ method: string }> } } }).lab.api;
+      return api.calls.filter((c) => c.method === "sendMessage").length;
+    });
+    expect(sendCount).toBe(0);
+
+    await taskPill.focus();
+    await page.keyboard.press("Escape");
+    await expect(primary).toBeFocused();
+
+    // 7. Light narrow viewport + thread composer pill click.
+    await page.setViewportSize({ width: 540, height: 680 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/?theme=light");
+    await page.evaluate(() => {
+      const api = (
+        window as unknown as {
+          lab: { api: { refs: Map<string, unknown>; tasks: Map<number, unknown> } };
+        }
+      ).lab.api;
+      api.refs.set("task:412", {
+        ref: "task:412",
+        kind: "task",
+        id: "412",
+        found: true,
+        title: "Synthetic release rollout checklist",
+        state: "in_progress",
+      });
+      api.tasks.set(412, {
+        id: 412,
+        title: "Synthetic release rollout checklist",
+        detail: "Verify synthetic staging canary metrics and rollback readiness before promotion.",
+        state: "in_progress",
+        agent: "antigravity-1",
+        claimed_by: "node-1",
+        runs: 1,
+        created_at: "2026-12-18T08:00:00Z",
+        updated_at: "2026-12-18T09:00:00Z",
+        owner: "bot:cos",
+        labels: ["release", "canary"],
+        repos: ["axe"],
+      });
+    });
+
+    const msg = page.locator('[role="log"] article').first();
+    await msg.hover();
+    await msg.getByRole("button", { name: "Reply in thread" }).click();
+    const thread = page.locator('[data-pane="thread"] [data-composer="thread"]');
+    await expect(thread).toBeVisible();
+    await thread.click();
+    await page.evaluate(() => {
+      const target = document.querySelector('[data-pane="thread"] [data-composer="thread"]')!;
+      const text = "Thread check task:412 ok";
+      const dt = new DataTransfer();
+      dt.setData("text/plain", text);
+      dt.setData(
+        "application/x-axe-composer+json",
+        JSON.stringify({ text, mentions: [{ offset: 13, length: 8, kind: "task", id: "412" }] }),
+      );
+      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    const threadTaskPill = thread.locator('[data-mention-ref="task:412"]');
+    await expect(threadTaskPill).toHaveAttribute("data-resolved", "true");
+    await threadTaskPill.click();
+    await expect(page.locator('[data-component-id="axe.task"]')).toBeVisible();
+    await expect(thread.locator('[data-mention-ref="task:412"]')).toBeVisible();
+    await expect(thread).toContainText("Thread check");
+    await shot(page, "08-light-narrow-thread-pill-opened-draft-preserved.png");
+  });
 });
