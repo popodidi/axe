@@ -761,13 +761,17 @@ export function ChatSurface({
           <header className={styles.header}>
             <div className={styles.headerLeft}>
               <button type="button" className={styles.back} onClick={onCloseThread} aria-label={`Back to ${title}`}>
-                ← {title}
+                <span aria-hidden="true">←</span>
+                <span className={styles.backLabel}>{title}</span>
               </button>
               <h2 className={styles.threadTitle}>Thread</h2>
             </div>
-            <button type="button" className={styles.close} onClick={onCloseThread} aria-label="Close thread">
-              ×
-            </button>
+            <div className={styles.headerRight}>
+              {actions && <div className={styles.threadActions}>{actions}</div>}
+              <button type="button" className={styles.close} onClick={onCloseThread} aria-label="Close thread">
+                ×
+              </button>
+            </div>
           </header>
           <MessageList
             key={shown.key}

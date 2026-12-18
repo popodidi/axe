@@ -100,9 +100,14 @@
   background: var(--surface-hover);
 }
 .back {
+  min-width: 0;
   color: var(--text-secondary);
   font-weight: var(--weight-medium);
   font-size: var(--text-control);
+}
+.backLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .textButton {
   height: auto;
@@ -118,8 +123,15 @@
   color: var(--text-secondary);
 }
 .threadTitle {
+  flex-shrink: 0;
   font-size: var(--text-body);
   line-height: var(--lh-body);
+  white-space: nowrap;
+}
+.threadActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4px);
 }
 .badge {
   padding: 0 var(--space-1);
@@ -307,7 +319,8 @@
   .resizer:active::before {
     border-left: var(--border-control);
   }
-  .back {
+  .back,
+  .threadActions {
     display: none;
   }
   .close {

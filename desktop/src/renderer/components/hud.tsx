@@ -137,8 +137,27 @@ export function Hud({
   const runtimes = useHubRuntimes(local && conn.status === "connected" && !!chat, RUNTIME_BANNER_POLL_MS);
   const noRuntime = local && !!chat && !!runtimes.data && !runtimes.data.runtimes.some(runtimeReady);
 
-  const focusComposer = () =>
-    (card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea') ?? null)?.focus();
+  const focusComposer = () => {
+    const s = store.getState();
+    const pane = s.threadId !== null || s.threadDraft !== null ? "thread" : "primary";
+    (
+      card.current?.querySelector<HTMLTextAreaElement>(`[data-pane="${pane}"] textarea`) ??
+      card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea')
+    )?.focus();
+  };
+  /** When toggling form crosses the wide/narrow thread breakpoint, the button
+   * just activated can become hidden (display: none or visibility: hidden);
+   * hand focus to its visible counterpart so keyboard navigation never drops
+   * to document.body. */
+  const handoffFocus = (action: "dock" | "focus", from: HTMLButtonElement) => {
+    requestAnimationFrame(() => {
+      const hidden = from.getClientRects().length === 0 || getComputedStyle(from).visibility === "hidden";
+      if (!hidden) return;
+      const buttons = card.current?.querySelectorAll<HTMLButtonElement>(`[data-companion-action="${action}"]`) ?? [];
+      const visible = [...buttons].find((b) => b !== from && b.getClientRects().length > 0 && getComputedStyle(b).visibility !== "hidden");
+      visible?.focus();
+    });
+  };
   /** Focus left the thread's composer: writing goes on in the chat's. */
   const typingInThread = () => !!document.activeElement?.matches('[data-pane="thread"] textarea');
   /** After a thread closes: the chat's composer when one was writing in
@@ -300,13 +319,18 @@ export function Hud({
   const state = botState(chat?.status);
 
   const docked = form === "side";
+  const hasThread = threadId !== null || threadDraft !== null;
   const actions = (
     <>
       <button
         type="button"
         className={styles.icon}
         aria-label={docked ? "Float (⌘B)" : `Dock ${side} (⌘B)`}
-        onClick={() => store.getState().toggleDock()}
+        onClick={(e) => {
+          store.getState().toggleDock();
+          handoffFocus("dock", e.currentTarget);
+        }}
+        data-companion-action="dock"
         data-testid="companion-dock"
       >
         {docked ? <FloatGlyph /> : <DockGlyph side={side} />}
@@ -317,7 +341,11 @@ export function Hud({
           className={styles.icon}
           aria-label={form === "focus" ? "Card (⌘⇧F)" : "Focus (⌘⇧F)"}
           aria-pressed={form === "focus"}
-          onClick={() => store.getState().toggleFocus()}
+          onClick={(e) => {
+            store.getState().toggleFocus();
+            handoffFocus("focus", e.currentTarget);
+          }}
+          data-companion-action="focus"
         >
           {form === "focus" ? "⤡" : "⤢"}
         </button>
@@ -325,11 +353,12 @@ export function Hud({
       <button
         type="button"
         className={styles.icon}
-        aria-label={docked ? "Collapse" : "Collapse (Esc)"}
+        aria-label={docked || hasThread ? "Collapse" : "Collapse (Esc)"}
         onClick={() => {
           store.getState().collapse();
           requestAnimationFrame(() => pill.current?.focus());
         }}
+        data-companion-action="collapse"
       >
         —
       </button>
