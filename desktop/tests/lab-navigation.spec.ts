@@ -295,9 +295,9 @@ test("animated sidebar motion: interruptibility, focus handoff, scroll preservat
   await expect(slot).not.toHaveAttribute("data-open");
   await expect(toggle).toBeFocused();
 
-  // Reduced motion: duration drops to 0ms
+  // Reduced motion: every transition duration drops to 0s
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1280, height: 800 });
   const dur = await slot.evaluate((el) => getComputedStyle(el).transitionDuration);
-  expect(dur).toBe("0s, 0s");
+  expect(dur.split(",").every((s) => s.trim() === "0s")).toBe(true);
 });
