@@ -253,7 +253,7 @@ test("Show in chat: the main chat loads older history to the thread's root, scro
   await page.goto("/?state=history");
   await page.getByLabel("Message", { exact: true }).focus();
   await page.keyboard.press(`${mod}+K`);
-  await page.getByRole("option").filter({ hasText: "Thread ·" }).first().click();
+  await page.locator('[role="option"][data-kind="thread"]').first().click();
   const pane = page.locator('[data-pane="thread"]');
   const root = pane.locator("article").first();
   await expect(root).toContainText("Hello, I am");
