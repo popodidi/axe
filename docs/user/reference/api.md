@@ -700,7 +700,7 @@ CLI and the registry against each other.
 | `meta.overview` | Read | `GET /api/overview` | | | `stats.read` | |
 | `meta.view` | Read | `GET /api/views/{view}` | | | `stats.read` | |
 | `meta.refs` | Read | `GET /api/refs` | | | `chat.member` | |
-| `meta.search` | Read | `GET /api/search` | | | `meta.read` | |
+| `meta.search` | Read | `GET /api/search` | | | `chat.member` | |
 | `meta.config` | Read | `GET /api/config` | | | `stats.read` | |
 | `meta.version` | Read | `GET /api/version` | | | `meta.read` | |
 | `meta.ops` | Read | `GET /api/meta/ops` | | | `meta.read` | |

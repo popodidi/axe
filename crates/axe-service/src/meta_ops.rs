@@ -369,7 +369,7 @@ pub static SEARCH: Op = Op {
     },
     legacy: &[],
     cli: None,
-    perm: "meta.read",
+    perm: "chat.member",
     resource_of: None,
     class: None,
     work_of: None,
