@@ -95,13 +95,13 @@ describe("companion store", () => {
 });
 
 describe("shell geometry", () => {
-  it("centers floating forms on the workspace and fills the app content area in full mode", () => {
+  it("centers floating forms on the workspace and insets full mode within the shell frame", () => {
     const ws = workspaceRect(WIN, "focus", "right", 380);
     expect(ws).toEqual({ x: 8, y: 40, w: 1424, h: 852 });
     for (const f of ["pill", "focus"] as const) expect(center(companionRect(WIN, f, "right", 380))).toBe(center(ws));
     expect(companionRect(WIN, "pill", "right", 380)).toMatchObject({ w: 430, h: 48, y: 40 + 852 - 26 - 48 });
     expect(companionRect(WIN, "focus", "right", 380)).toMatchObject({ w: 1120, h: Math.round(852 * 0.89) });
-    expect(companionRect(WIN, "full", "right", 380)).toEqual({ x: 0, y: 40, w: 1440, h: 860 });
+    expect(companionRect(WIN, "full", "right", 380)).toEqual({ x: 8, y: 40, w: 1424, h: 852 });
   });
 
   it("docks the side outside the workspace, which yields its width and the gap", () => {

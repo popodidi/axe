@@ -167,7 +167,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 |---|---|---|
 | **Pill** | a bar at the bottom of the workspace: the bot, its status and unread count | **Esc** from Focus (wide) or **Collapse** |
 | **Focus** | the wide floating chat, centered on the workspace (the default) | click or type on the Pill; **Esc** or **Restore wide view** from Full area |
-| **Full** | the chat occupying the full app content area below the title bar, with a collapsible left chat list | **⌘⇧F** or **Full area** from Focus or the Pill (again: back to Focus) |
+| **Full** | the expanded chat inset below the title bar with rounded surfaces and a collapsible left chat list | **⌘⇧F** or **Full area** from Focus or the Pill (again: back to Focus) |
 | **Side** | the chat docked full height on the companion side; the workspace makes room | **⌘B** or **Dock** from any other form; **⌘B** again floats it back to Focus (or Full, if it was in Full) |
 
 - Floating forms center on the workspace, not the window. In **Full** mode,

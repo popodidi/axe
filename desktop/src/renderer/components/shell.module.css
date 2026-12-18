@@ -21,7 +21,12 @@
      the pointer in some compositors. */
   transition:
     left var(--companion-duration) var(--companion-ease),
-    right var(--companion-duration) var(--companion-ease);
+    right var(--companion-duration) var(--companion-ease),
+    opacity var(--companion-fade) var(--ease-standard);
+}
+.root[data-form="full"] .workspace {
+  opacity: 0;
+  pointer-events: none;
 }
 .root[data-resizing] .workspace {
   transition: none;

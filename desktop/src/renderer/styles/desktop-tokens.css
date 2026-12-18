@@ -22,7 +22,7 @@
   --companion-radius-pill: 24px;
   --companion-radius-card: 24px;
   --companion-radius-focus: 22px;
-  --companion-radius-full: 0px;
+  --companion-radius-full: var(--companion-radius-side);
   --companion-radius-side: 16px;
   /* Full-area mode's left chat navigation column. */
   --chat-rail-width: 248px;

@@ -66,16 +66,33 @@ test("forms: Esc to the Pill, Pill opens wide, ⌘⇧F fills app area, ⌘B dock
   expect(focus.w).toBe(1120);
   expect(mid(focus)).toBe(W / 2);
 
-  // ⌘⇧F expands from wide to full available app content area below title bar.
+  // ⌘⇧F expands from wide to full area inset within the shell frame below title bar.
   await page.keyboard.press(`${mod}+Shift+F`);
   await expect(form(page)).toHaveAttribute("data-form", "full");
   await settled(page);
   const full = await rect(page, '[data-testid="companion"]');
-  expect(full).toEqual({ x: 0, y: 40, w: W, h: H - 40 });
-  expect(await page.getByTestId("companion").evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("0px");
+  expect(full).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
+  expect(await page.getByTestId("companion").evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("16px");
+  expect(await page.locator('[data-pane="primary"]').evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("16px");
   // Title bar controls remain accessible above full area without overlap.
   expect(await rect(page, '[data-testid="title-bar"]')).toEqual({ x: 0, y: 0, w: W, h: 40 });
   await expect(page.getByTestId("chat-rail")).toBeVisible();
+  // Gutter between left chat rail and rounded primary chat surface matches shell frame (8px).
+  const railRect = await rect(page, '[data-testid="chat-rail"]');
+  const primaryRect = await rect(page, '[data-pane="primary"]');
+  expect(Math.round(primaryRect.x - (railRect.x + railRect.w))).toBe(8);
+  // Open a thread in full mode: thread is a separate rounded card (16px) with an 8px gutter from primary.
+  const firstMsg = page.locator('[data-pane="primary"] article').first();
+  await firstMsg.hover();
+  await firstMsg.getByRole("button", { name: "Reply in thread" }).click();
+  await expect(page.locator('[data-pane="thread"]')).toBeVisible();
+  await settled(page);
+  expect(await page.locator('[data-pane="thread"]').evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("16px");
+  const primaryWithThread = await rect(page, '[data-pane="primary"]');
+  const threadRect = await rect(page, '[data-pane="thread"]');
+  expect(Math.round(threadRect.x - (primaryWithThread.x + primaryWithThread.w))).toBe(8);
+  await page.locator('[data-pane="thread"]').getByRole("button", { name: "Close thread" }).click();
+  await settled(page);
 
   await page.keyboard.press(`${mod}+B`);
   await expect(form(page)).toHaveAttribute("data-form", "side");
@@ -95,7 +112,7 @@ test("forms: Esc to the Pill, Pill opens wide, ⌘⇧F fills app area, ⌘B dock
   await page.keyboard.press(`${mod}+B`);
   await expect(form(page)).toHaveAttribute("data-form", "full");
   await settled(page);
-  expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: 0, y: 40, w: W, h: H - 40 });
+  expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
 
   // Esc restores Full -> Focus (wide) -> Pill.
   await page.keyboard.press("Escape");
@@ -338,7 +355,7 @@ test("full-area left chat list: selection, unread, per-chat drafts, toggle, keyb
   await page.getByRole("button", { name: "Full area (⌘⇧F)" }).click();
   await expect(form(page)).toHaveAttribute("data-form", "full");
   await settled(page);
-  expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: 0, y: 40, w: W, h: H - 40 });
+  expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
 
   // Left chat list is visible by default at wide width (~248px), with cos selected and ops showing unread count.
   const rail = page.getByTestId("chat-rail");

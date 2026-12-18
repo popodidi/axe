@@ -670,6 +670,8 @@ export type ChatSurfaceProps = {
   onDraftThread: (root: number, opener: HTMLElement) => void;
   onCloseThread: () => void;
   onChat: (id: number) => void;
+  /** Expanded mode: render primary and thread panes as separate rounded cards with a gutter. */
+  splitSurface?: boolean;
 };
 
 /** What the thread pane shows: a thread, or a draft on message `root`. */
@@ -689,6 +691,7 @@ export function ChatSurface({
   onDraftThread,
   onCloseThread,
   onChat,
+  splitSurface = false,
 }: ChatSurfaceProps) {
   const api = useAxe();
   const [error, setError] = useState("");
@@ -762,6 +765,7 @@ export function ChatSurface({
       className={styles.surface}
       data-thread={open ? "open" : "closed"}
       data-moving={motion.phase || undefined}
+      data-split={splitSurface || undefined}
       data-testid="chat-surface"
       ref={surface}
     >

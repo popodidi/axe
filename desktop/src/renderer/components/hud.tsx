@@ -493,6 +493,7 @@ export function Hud({
         onChat={(id) => store.getState().setChat(id)}
         leading={chatListToggle}
         actions={actions}
+        splitSurface={isFull}
       />
     );
   }
@@ -562,7 +563,9 @@ export function Hud({
                 onClose={() => setNarrowChatListOpen(false)}
               />
             )}
-            <div className={styles.main}>{body}</div>
+            <div className={styles.main} data-chat={showsChat || undefined}>
+              {body}
+            </div>
           </div>
         </div>
         {docked && (

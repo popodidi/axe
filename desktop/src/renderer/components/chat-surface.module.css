@@ -19,6 +19,14 @@
 .primary {
   flex: 1;
 }
+.surface[data-split] .primary,
+.surface[data-split] .thread {
+  border: var(--border-subtle);
+  border-radius: var(--companion-radius-full);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-docked);
+  overflow: hidden;
+}
 /* Narrow: the thread covers the primary chat in place (which stays mounted,
    its scroll and draft kept) and slides over it from the right; once
    settled, the chat under it is hidden from pointer, Tab and screen
@@ -45,6 +53,10 @@
    (the pane's max-content width, which cannot be interpolated) squeezed the
    chat for the whole opening and then snapped to the chosen width. */
 @container chat-surface not chatWide {
+  .surface[data-split][data-moving] {
+    border-radius: var(--companion-radius-full);
+    overflow: hidden;
+  }
   .surface .thread[data-phase] {
     width: auto;
     min-width: 0;
@@ -298,6 +310,10 @@
   .surface .thread:is([data-phase="enter"], [data-phase="closing"]) {
     width: 0;
   }
+  .surface[data-split] .thread:is([data-phase="enter"], [data-phase="closing"]) {
+    border-width: 0;
+    box-shadow: none;
+  }
   .resizer {
     position: relative;
     z-index: 2;
@@ -318,6 +334,21 @@
   .resizer:focus-visible::before,
   .resizer:active::before {
     border-left: var(--border-control);
+  }
+  .surface[data-split] .resizer {
+    flex: 0 0 var(--frame);
+    margin: 0;
+  }
+  .surface[data-split] .resizer::before {
+    inset: var(--space-2) auto var(--space-2) 50%;
+    border-left: var(--border-control);
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-standard);
+  }
+  .surface[data-split] .resizer:hover::before,
+  .surface[data-split] .resizer:focus-visible::before,
+  .surface[data-split] .resizer:active::before {
+    opacity: 1;
   }
   .back,
   .threadActions {

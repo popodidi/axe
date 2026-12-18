@@ -14,7 +14,7 @@
 }
 .stage[data-form="full"] {
   --composer-inset: var(--composer-inset-side);
-  --composer-radius: var(--message-radius);
+  --composer-radius: calc(var(--companion-radius-full) - var(--composer-inset));
 }
 .stage[data-form="side"] {
   --composer-inset: var(--composer-inset-side);
@@ -39,6 +39,8 @@
     width var(--companion-duration) var(--companion-ease),
     height var(--companion-duration) var(--companion-ease),
     border-radius var(--companion-duration) var(--companion-ease),
+    border-color var(--companion-duration) var(--companion-ease),
+    background-color var(--companion-duration) var(--companion-ease),
     box-shadow var(--companion-duration) var(--companion-ease);
 }
 .stage[data-form="pill"] .frame {
@@ -50,8 +52,8 @@
 }
 .stage[data-form="full"] .frame {
   border: 0;
-  border-top: var(--border-subtle);
   border-radius: var(--companion-radius-full);
+  background: transparent;
   box-shadow: none;
 }
 .stage[data-form="side"] .frame {
@@ -160,9 +162,21 @@
 }
 .stage[data-form="full"] .card {
   border: 0;
-  border-top: var(--border-subtle);
-  border-color: transparent;
   border-radius: var(--companion-radius-full);
+  overflow: visible;
+}
+.stage[data-form="full"] .body {
+  gap: var(--frame);
+}
+.stage[data-form="full"] .main:not([data-chat]) {
+  border: var(--border-subtle);
+  border-radius: var(--companion-radius-full);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-docked);
+  overflow: hidden;
+}
+.stage[data-form="full"] .notice {
+  margin: 0 0 var(--frame);
 }
 .stage[data-form="side"] .card {
   border-radius: var(--companion-radius-side);
