@@ -47,6 +47,7 @@
   min-height: 0;
   padding: var(--space-3);
   overflow-y: auto;
+  -webkit-app-region: initial;
 }
 .lead {
   margin: 0;

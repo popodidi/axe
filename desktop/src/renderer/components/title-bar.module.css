@@ -80,6 +80,13 @@
   stroke-linejoin: round;
 }
 
-:global(:is(button, input, select, textarea, a, label, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], [data-axe-layer], [data-no-drag]):not([data-scrim])) {
+/* Controls inside the chrome strip, plus floating overlays/dialogs that can
+   cross y=0..40, cut themselves out with `no-drag`. Interactive elements
+   elsewhere (e.g. links/buttons inside scrolled chat logs) must NOT carry
+   `no-drag`: Chromium does not clip draggable regions to scroll containers,
+   so offscreen scrolled `no-drag` descendants would punch dead zones into
+   the title bar. */
+.bar :is(button, input, select, textarea, a, label, [role="button"]),
+:global(:is([role="dialog"], [role="menu"], [role="listbox"], [data-axe-layer], [data-no-drag]):not([data-scrim])) {
   -webkit-app-region: no-drag;
 }

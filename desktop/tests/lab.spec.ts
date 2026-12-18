@@ -340,8 +340,15 @@ const band = (page: Page) =>
         for (const b of boxes)
           if (inside(b.r, x, y)) [drag, cut] = [b.drag, b.drag ? null : b.el];
         if (drag) drags++;
-        else if (!(cut && [cut.closest(control), ...cut.querySelectorAll(control)].some((c) => c && inside(c.getBoundingClientRect(), x, y))))
-          blocked.add(cut ? `${cut.tagName.toLowerCase()}${cut.getAttribute("data-testid") ? `[${cut.getAttribute("data-testid")}]` : `.${cut.className}`}` : "not in a drag box");
+        else {
+          const hit = document.elementFromPoint(x, y);
+          const isStripControl = (c: Element | null) =>
+            c !== null &&
+            inside(c.getBoundingClientRect(), x, y) &&
+            (c.closest('[data-testid="title-bar"]') !== null || (hit !== null && (c === hit || c.contains(hit) || hit.contains(c))));
+          if (!(cut && [cut.closest(control), ...cut.querySelectorAll(control)].some(isStripControl)))
+            blocked.add(cut ? `${cut.tagName.toLowerCase()}${cut.getAttribute("data-testid") ? `[${cut.getAttribute("data-testid")}]` : `.${cut.className}`}` : "not in a drag box");
+        }
       }
     return { bar: { y: bar.top, height: bar.height, width: bar.width }, share: drags / total, blocked: [...blocked] };
   });
@@ -419,6 +426,75 @@ for (const [w, h] of [
     }
     expect(found).toEqual(Object.fromEntries(SCREENS.map(([name]) => [name, { blocked: [], mostlyDrags: true }])));
   });
+
+test("title bar: scrolled long chat and thread history never cuts the top drag strip", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.getByLabel("Message", { exact: true }).waitFor();
+  await settled(page);
+
+  // Seed 32 messages (including markdown links and long lines) into the active primary chat.
+  await page.evaluate(() => {
+    const { api, hud } = (window as unknown as {
+      lab: { api: { say(chat: number, sender: string, text: string): void }; hud: { getState(): { chatId: number | null } } };
+    }).lab;
+    const cid = hud.getState().chatId;
+    if (!cid) throw new Error("expected active chatId");
+    for (let i = 1; i <= 32; i++) {
+      api.say(cid, i % 2 === 0 ? "owner" : "bot:cos", `Message ${i}: scrolling history check with [a link](https://example.invalid/${i}) and plain text.`);
+    }
+  });
+  const primaryLog = page.locator('[data-pane="primary"] [role="log"]');
+  await expect.poll(async () => primaryLog.evaluate((el) => el.scrollHeight > el.clientHeight + 200)).toBe(true);
+  await primaryLog.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await settled(page);
+
+  // Open a thread on the latest message and seed 32 thread replies so both panes scroll past y=0..40.
+  const latest = page.locator('[data-pane="primary"] article').last();
+  await latest.hover();
+  await latest.getByRole("button", { name: "Reply in thread" }).click();
+  await expect(page.locator('[data-pane="thread"]')).toBeVisible();
+  await firstReply(page, "Thread reply 1");
+  await page.evaluate(() => {
+    const { api, hud } = (window as unknown as {
+      lab: { api: { say(chat: number, sender: string, text: string): void }; hud: { getState(): { threadId: number | null } } };
+    }).lab;
+    const tid = hud.getState().threadId;
+    if (!tid) throw new Error("expected open threadId");
+    for (let i = 2; i <= 32; i++) {
+      api.say(tid, i % 2 === 0 ? "owner" : "bot:cos", `Thread reply ${i}: checking scrolled thread history with [link](https://example.invalid/t/${i}).`);
+    }
+  });
+  const threadLog = page.locator('[data-pane="thread"] [role="log"]');
+  await expect.poll(async () => threadLog.evaluate((el) => el.scrollHeight > el.clientHeight + 200)).toBe(true);
+  await threadLog.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await settled(page);
+
+  for (const [label, keys, form] of [
+    ["focus+thread", [], "focus"],
+    ["full+thread", [`${mod}+Shift+F`], "full"],
+    ["side", [`${mod}+B`], "side"],
+  ] as const) {
+    if (keys.length) {
+      for (const k of keys) await page.keyboard.press(k);
+      await expect(page.getByTestId("hud")).toHaveAttribute("data-form", form);
+      await settled(page);
+    }
+    const b = await band(page);
+    expect({ label, blocked: b.blocked, mostlyDrags: b.share > 0.5 }).toEqual({ label, blocked: [], mostlyDrags: true });
+  }
+
+  // Controls remain clickable and message text remains selectable.
+  await page.getByRole("button", { name: /^Profile: / }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  const selectable = await page.locator('[data-pane="primary"] article p').last().evaluate((el) => getComputedStyle(el).userSelect !== "none");
+  expect(selectable).toBe(true);
+});
 
 /**
  * The multi-node contract's Desktop screens (signed-off Quiet mockup, store

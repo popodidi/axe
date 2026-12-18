@@ -177,13 +177,16 @@
   background: linear-gradient(to bottom, transparent, var(--surface-overlay));
   pointer-events: none;
 }
-/* Positioned: the offset parent its messages are measured against. */
+/* Positioned: the offset parent its messages are measured against.
+   Reset inherited `no-drag` from `.content` so scrolled-offscreen messages
+   never emit unclipped `no-drag` rects across the macOS title-bar strip. */
 .stream {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: var(--space-2) var(--lane-pad) var(--dock-fade);
+  -webkit-app-region: initial;
 }
 .thread .stream {
   padding-inline: var(--space-2);

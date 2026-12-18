@@ -67,6 +67,7 @@
   min-height: 0;
   overflow-y: auto;
   padding: 0 var(--space-4px) var(--space-1);
+  -webkit-app-region: initial;
 }
 .rail[data-overlay] .scroll {
   padding: var(--space-1);

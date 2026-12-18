@@ -135,6 +135,9 @@
   padding: var(--space-6px);
   list-style: none;
 }
+.list > * {
+  -webkit-app-region: initial;
+}
 /* One line per row: leading type icon + title take the room and end in an
    ellipsis; the side (activity, unread, metadata, time) keeps up to half the
    row, its metadata ending in an ellipsis too. */
