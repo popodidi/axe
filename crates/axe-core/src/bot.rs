@@ -4128,7 +4128,11 @@ pub fn messaging_section(facts: &Facts) -> String {
                  - Replies vs threads: `--reply-to <id>` stays in the current chat with a \
                  quote of `<id>`; `axe chat send --thread <id> 'text'` moves a topic into \
                  a thread off message `<id>` (a chat of its own with its own session, \
-                 opened on first use). A wake line `in thread <T>` came from thread T; \
+                 opened on first use). When opening a new thread, you can give it a short, \
+                 descriptive title with `--thread-title`: e.g. \
+                 `axe chat send --thread 812 --thread-title 'Canvas rollout' 'text'` \
+                 (optional; omit to derive from the root message; never overwrites an \
+                 existing thread's title). A wake line `in thread <T>` came from thread T; \
                  stay in that thread for its follow-ups with `axe chat send 'text'` (or \
                  `axe chat send <T> ...` from another context) and read it with \
                  `axe chat log <T>`. `axe chat log` marks a message that has one \

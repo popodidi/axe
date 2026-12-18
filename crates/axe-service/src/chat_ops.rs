@@ -4,7 +4,7 @@
 use axe_core::messaging::{self, ChatEdit, MessageEdit, NewChat, Post};
 use axe_core::remote;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::op::{Call, Reply};
 use crate::{Class, Op, OpKind, Route, ServiceError};
@@ -25,6 +25,14 @@ pub struct ReadCursor {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemberAdd {
     pub member: String,
+}
+
+/// `POST /api/chats/{id}/messages/{msg}/thread` request body.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadOpen {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// `POST /api/chats/{id}/messages/{msg}/press` request body.
@@ -490,6 +498,9 @@ fn set(c: &Call) -> Result<Reply, ServiceError> {
     let who = principal(c, actor.as_deref())?;
     let sink = c.host.chat_sink();
     let out = messaging::set(&mut c.host.conn(false), sink.as_ref(), &who, id, &e, now)?;
+    c.host.changed_on(&axe_core::topic::Topics::of([
+        axe_core::topic::Topic::Chats,
+    ]));
     Reply::ok(out)
 }
 
@@ -544,11 +555,27 @@ fn thread(c: &Call) -> Result<Reply, ServiceError> {
     let now = remote::epoch();
     let id = parse_id(c.req.param("id"))?;
     let msg = parse_id(c.req.param("msg"))?;
-    let (_, actor): (Value, _) = body_without_who(c)?;
+    let (body, actor): (ThreadOpen, _) = if c.req.body.is_null() {
+        (ThreadOpen::default(), None)
+    } else {
+        body_without_who(c)?
+    };
     let who = principal(c, actor.as_deref())?;
     let sink = c.host.chat_sink();
-    let (chat, new) =
-        messaging::thread(&mut c.host.conn(false), sink.as_ref(), &who, id, msg, now)?;
+    let (chat, new) = messaging::thread_with_title(
+        &mut c.host.conn(false),
+        sink.as_ref(),
+        &who,
+        id,
+        msg,
+        body.title.as_deref(),
+        now,
+    )?;
+    if new {
+        c.host.changed_on(&axe_core::topic::Topics::of([
+            axe_core::topic::Topic::Chats,
+        ]));
+    }
     Reply::with(if new { 201 } else { 200 }, chat)
 }
 

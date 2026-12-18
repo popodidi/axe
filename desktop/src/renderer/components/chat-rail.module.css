@@ -517,6 +517,12 @@
   padding: 0;
   list-style: none;
 }
+.threadRowWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
 .threadItem {
   display: flex;
   align-items: center;
@@ -538,6 +544,83 @@
     border-color var(--duration-fast) var(--ease-standard),
     box-shadow var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
+}
+.threadRowWrap[data-has-actions]:hover .threadItem,
+.threadRowWrap[data-has-actions]:focus-within .threadItem {
+  padding-right: calc(var(--rail-thread-action-size) * 2 + var(--space-10px));
+}
+.threadRowWrap[data-has-actions]:hover .side,
+.threadRowWrap[data-has-actions]:focus-within .side {
+  opacity: 0;
+}
+.threadRowActions {
+  position: absolute;
+  top: 50%;
+  right: var(--space-4px);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2px);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.threadRowWrap:hover .threadRowActions,
+.threadRowWrap:focus-within .threadRowActions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.threadActionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--rail-thread-action-size);
+  height: var(--rail-thread-action-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.threadActionBtn:hover,
+.threadActionBtn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  outline: none;
+}
+.threadActionBtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.threadEditWrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2px);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2px) 0;
+}
+.threadEditInput {
+  width: 100%;
+  min-width: 0;
+  height: var(--chat-rail-thread-height);
+  padding: 0 var(--space-1);
+  border: var(--pill-focus-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-label);
+  outline: none;
+}
+.threadEditError {
+  margin: 0;
+  padding: 0 var(--space-1);
+  color: var(--status-danger);
+  font-size: var(--text-caption);
+  line-height: 1.25;
 }
 .threadItem:hover {
   background: var(--surface-hover);

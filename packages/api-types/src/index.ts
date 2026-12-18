@@ -31,6 +31,9 @@ export type Result<T> = { ok: true; value: T } | { ok: false; status: number; er
 /** Patch body for `PATCH /api/chats/<chat>/messages/<msg>`. */
 export type MessageEditBody = { text: string } | { react: string } | { delete: true };
 
+/** Patch body for `PATCH /api/chats/<chat>`. */
+export type ChatEditBody = { title?: string; bot_wake?: string; archived?: boolean };
+
 export type Member = WireMember;
 
 export type ChatThreadSummary = {
@@ -116,6 +119,15 @@ export function botNameProblem(name: string): string | null {
   if (!name) return "Give the bot a name.";
   if (name.length > 40) return "At most 40 characters.";
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return "Lowercase letters, digits and -, not starting with -.";
+  return null;
+}
+
+/** Thread title validation matching core `messaging::check_title`: one line, 1–200 chars after trim. */
+export function threadTitleProblem(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return "Title cannot be empty.";
+  if (/[\r\n]/.test(trimmed)) return "Title must be a single line.";
+  if ([...trimmed].length > 200) return "Title must be at most 200 characters.";
   return null;
 }
 

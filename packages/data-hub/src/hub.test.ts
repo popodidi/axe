@@ -1002,4 +1002,91 @@ describe("AxeDataHub", () => {
     summarySub.unsubscribe();
     hub.dispose();
   });
+
+  it("updateChat synchronizes title and archive state across summary, thread slices, search slices, parent rollup, and root message pill", async () => {
+    const clock = new FakeClock();
+    const direct = makeChat(1, {
+      title: "cos",
+      kind: "direct",
+      thread_summary: { total: 1, unread: 1, working: 0 },
+    });
+    const thread = makeChat(11, {
+      title: "Original thread",
+      kind: "thread",
+      parent_chat_id: 1,
+      root_message_id: 100,
+      last_message: 101,
+      unread: 1,
+      updated_at: "2026-12-18T09:00:00Z",
+    });
+    const rootMsg = makeMsg(100, 1, "Kickoff", {
+      thread: { chat_id: 11, reply_count: 1, last_at: "2026-12-18T09:00:00Z", unread: 1 },
+    });
+
+    const updateChat = vi.fn(async (chatId: number, body: { title?: string; archived?: boolean }) => {
+      if (chatId !== 11) return { ok: false as const, status: 404, error: "not found" };
+      if (body.title !== undefined) thread.title = body.title;
+      if (body.archived === true) {
+        thread.archived_at = "2026-12-18T10:00:00Z";
+        thread.status = "archived";
+      } else if (body.archived === false) {
+        thread.archived_at = null;
+        thread.status = "idle";
+      }
+      thread.updated_at = "2026-12-18T10:00:00Z";
+      return { ok: true as const, value: structuredClone(thread) };
+    });
+
+    const transport = makeTransport({
+      listChats: vi.fn(async () => ({ ok: true as const, value: [structuredClone(direct), structuredClone(thread)] })),
+      listMessages: vi.fn(async (cid: number) => ({ ok: true as const, value: cid === 1 ? [structuredClone(rootMsg)] : [] })),
+      pageChats: vi.fn(async (q) => {
+        const list = [structuredClone(thread)].filter((t) => (q.archived ? true : !t.archived_at));
+        return { ok: true as const, value: { chats: list, next: null } };
+      }),
+      updateChat,
+    });
+
+    const hub = new AxeDataHub({ transport, clock });
+    hub.setConnected(true);
+
+    const sSum = hub.subscribe({ kind: "chats.summary" }, () => {});
+    const sThreads = hub.subscribe({ kind: "chat.threads", parentChatId: 1, limit: 10 }, () => {});
+    const sSearch = hub.subscribe({ kind: "chats.search", q: "Renamed", chatKind: "thread", limit: 10 }, () => {});
+    const sMsgs = hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 50 }, () => {});
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Rename updates summary, thread slice, and matching search slice.
+    const ren = await hub.action({ type: "updateChat", chatId: 11, body: { title: "Renamed topic" } });
+    expect(ren.ok).toBe(true);
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 11)?.title).toBe("Renamed topic");
+    expect(hub.snapshot({ kind: "chat.threads", parentChatId: 1, limit: 10 }).chats.find((c) => c.id === 11)?.title).toBe("Renamed topic");
+    expect(hub.snapshot({ kind: "chats.search", q: "Renamed", chatKind: "thread", limit: 10 }).chats.some((c) => c.id === 11)).toBe(true);
+
+    // Archive removes from non-archived thread slice, search slice, decrements parent summary, and clears root pill.
+    const arch = await hub.action({ type: "updateChat", chatId: 11, body: { archived: true } });
+    expect(arch.ok).toBe(true);
+    expect(hub.snapshot({ kind: "chat.threads", parentChatId: 1, limit: 10 }).chats).toHaveLength(0);
+    expect(hub.snapshot({ kind: "chats.search", q: "Renamed", chatKind: "thread", limit: 10 }).chats).toHaveLength(0);
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 1)?.thread_summary).toEqual({
+      total: 0,
+      unread: 0,
+      working: 0,
+    });
+    expect(hub.snapshot({ kind: "chat.messages", chatId: 1, limit: 50 }).messages.find((m) => m.id === 100)?.thread).toBeNull();
+
+    // Explicit unarchive restores thread slice, parent summary, and root pill.
+    const unarch = await hub.action({ type: "updateChat", chatId: 11, body: { archived: false } });
+    expect(unarch.ok).toBe(true);
+    expect(hub.snapshot({ kind: "chat.threads", parentChatId: 1, limit: 10 }).chats.some((c) => c.id === 11)).toBe(true);
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 1)?.thread_summary?.total).toBe(1);
+    expect(hub.snapshot({ kind: "chat.messages", chatId: 1, limit: 50 }).messages.find((m) => m.id === 100)?.thread?.chat_id).toBe(11);
+
+    sSum.unsubscribe();
+    sThreads.unsubscribe();
+    sSearch.unsubscribe();
+    sMsgs.unsubscribe();
+    hub.dispose();
+  });
 });

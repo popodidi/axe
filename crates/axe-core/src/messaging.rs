@@ -1078,7 +1078,7 @@ pub fn pair(
 }
 
 fn check_title(t: &str) -> Result<()> {
-    if t.chars().count() > 200 || t.contains('\n') {
+    if t.chars().count() > 200 || t.contains('\n') || t.contains('\r') {
         bail!("title: one line, at most 200 characters");
     }
     Ok(())
@@ -1250,9 +1250,17 @@ pub fn set(
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let c = visible(&tx, who, id)?;
     check_manage(&c, who)?;
+    let was_archived = c.archived_at.is_some();
     if let Some(t) = &e.title {
-        check_title(t)?;
-        tx.execute("UPDATE chats SET title=?2 WHERE id=?1", params![id, t])?;
+        let trimmed = t.trim();
+        if c.kind == THREAD && trimmed.is_empty() {
+            bail!("title must not be empty");
+        }
+        check_title(trimmed)?;
+        tx.execute(
+            "UPDATE chats SET title=?2 WHERE id=?1",
+            params![id, trimmed],
+        )?;
     }
     if let Some(w) = &e.bot_wake {
         check_wake(w)?;
@@ -1280,6 +1288,17 @@ pub fn set(
     let c = load(&tx, who, id)?;
     tx.commit()?;
     sink.emit(CoreEvent::ChatChanged { chat: id });
+    if was_archived != c.archived_at.is_some() {
+        if let Some(parent_id) = c.parent_chat_id {
+            sink.emit(CoreEvent::ChatChanged { chat: parent_id });
+            if let Some(root_id) = c.root_message_id {
+                sink.emit(CoreEvent::MessageUpdated {
+                    chat: parent_id,
+                    id: root_id,
+                });
+            }
+        }
+    }
     Ok(c)
 }
 
@@ -1419,7 +1438,10 @@ fn attach_threads(conn: &Connection, who: &str, chat: i64, msgs: &mut [ChatMessa
                (SELECT COUNT(*) FROM chat_messages x WHERE x.chat_id=c.id AND x.sender<>?4
                   AND x.id>COALESCE((SELECT read_seq FROM chat_members m WHERE m.chat_id=c.id
                     AND m.principal=?4 AND m.left_at IS NULL), 0))
-             FROM chats c WHERE c.parent_chat_id=?1 AND c.root_message_id BETWEEN ?2 AND ?3",
+             FROM chats c
+             WHERE c.parent_chat_id=?1
+               AND c.root_message_id BETWEEN ?2 AND ?3
+               AND c.archived_at IS NULL",
         )?
         .query_map(params![chat, lo.min(hi), lo.max(hi), who], |r| {
             Ok((
@@ -1456,6 +1478,33 @@ pub fn thread(
     root: i64,
     now: i64,
 ) -> Result<(Chat, bool)> {
+    thread_with_title(conn, sink, who, chat, root, None, now)
+}
+
+/// Like [`thread`], with an optional explicit `title` used only when creating
+/// a new thread (ignored if an active thread already exists, so retries never
+/// overwrite a manually edited title). Rejects if the existing thread on
+/// `root` is archived (no implicit unarchive).
+pub fn thread_with_title(
+    conn: &mut Connection,
+    sink: &dyn EventSink,
+    who: &str,
+    chat: i64,
+    root: i64,
+    title: Option<&str>,
+    now: i64,
+) -> Result<(Chat, bool)> {
+    let explicit_title = match title {
+        Some(t) => {
+            let trimmed = t.trim();
+            if trimmed.is_empty() {
+                bail!("title must not be empty");
+            }
+            check_title(trimmed)?;
+            Some(trimmed.to_string())
+        }
+        None => None,
+    };
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let parent = visible(&tx, who, chat)?;
     let m = message_in(&tx, chat, root)?;
@@ -1475,6 +1524,9 @@ pub fn thread(
         .optional()?;
     if let Some(id) = existing {
         let c = load(&tx, who, id)?;
+        if c.archived_at.is_some() {
+            bail!("thread {id} is archived: unarchive it to post");
+        }
         return Ok((c, false));
     }
     if !parent.members.iter().any(|x| x.principal == who) {
@@ -1487,13 +1539,16 @@ pub fn thread(
         bail!("message {root} is deleted");
     }
     let at = ts(now);
-    let title: String = {
-        let flat = m.text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let cut: String = flat.chars().take(80).collect();
-        if cut.is_empty() {
-            format!("thread on #{root}")
-        } else {
-            cut
+    let title: String = match explicit_title {
+        Some(t) => t,
+        None => {
+            let flat = m.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let cut: String = flat.chars().take(80).collect();
+            if cut.is_empty() {
+                format!("thread on #{root}")
+            } else {
+                cut
+            }
         }
     };
     tx.execute(
@@ -1587,6 +1642,9 @@ pub fn press(
         let c = visible(conn, who, chat)?;
         if !c.members.iter().any(|m| m.principal == who) {
             return Err(Forbidden(format!("{who} is not a member of chat {chat}")).into());
+        }
+        if c.archived_at.is_some() {
+            bail!("chat {chat} is archived: unarchive it to post");
         }
         // A retry returns the first press, whatever the buttons are now.
         if let Some(id) = idempotency_key

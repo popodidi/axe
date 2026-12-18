@@ -194,6 +194,7 @@ export class MockApi implements AxeApi {
         editMessage: (chatId, msgId, body) => this.editMessage(chatId, msgId, body),
         pressButton: (chatId, msgId, data, idempotencyKey) => this.pressButton(chatId, msgId, data, idempotencyKey),
         openThread: (chatId, msgId) => this.openThread(chatId, msgId),
+        updateChat: (chatId, body) => this.updateChat(chatId, body),
         pairChat: (bot) => this.pairChat(bot),
         markRead: (chatId, seq) => this.markRead(chatId, seq),
         listBots: () => this.listBots(),
@@ -812,6 +813,7 @@ export class MockApi implements AxeApi {
       const c = this.chats.find((x) => x.id === m.chatId);
       if (!c) return { ok: false as const, status: 404, error: "not found" };
       if (!this.isMember(c)) return { ok: false as const, status: 403, error: `${this.state.principal} is not a member of chat ${c.id}` };
+      if (c.archived_at) return { ok: false as const, status: 400, error: `chat ${c.id} is archived: unarchive it to post` };
       const k = `${m.chatId}:${m.idempotencyKey}`;
       const prior = this.keys.get(k);
       if (prior !== undefined) return { ok: true as const, value: structuredClone(this.messages.get(m.chatId)!.find((x) => x.id === prior)!) };
@@ -856,7 +858,12 @@ export class MockApi implements AxeApi {
       if (!c) return { ok: false as const, status: 404, error: "not found" };
       if (c.kind !== "direct") return { ok: false as const, status: 400, error: "threads are one layer: only a direct chat's message starts one" };
       const existing = this.chats.find((x) => x.kind === "thread" && x.root_message_id === msgId);
-      if (existing) return { ok: true as const, value: structuredClone(existing) };
+      if (existing) {
+        if (existing.archived_at) {
+          return { ok: false as const, status: 400, error: `thread ${existing.id} is archived: unarchive it to post` };
+        }
+        return { ok: true as const, value: structuredClone(existing) };
+      }
       if (!this.isMember(c)) return { ok: false as const, status: 403, error: "not a member" };
       const t = chatOf(++this.next, c.members.map((m) => m.principal), { kind: "thread", parent_chat_id: chatId, root_message_id: msgId, title: c.title });
       this.chats.push(t);
@@ -865,6 +872,68 @@ export class MockApi implements AxeApi {
       if (root) root.thread = { chat_id: t.id, reply_count: 0, last_at: null, unread: 0 };
       this.emit({ type: "thread_created", chat_id: chatId, root_message_id: msgId, thread: structuredClone(t) });
       return { ok: true as const, value: structuredClone(t) };
+    });
+  }
+  updateChat(chatId: number, body: import("@axe-os/api-types").ChatEditBody) {
+    return this.reply("updateChat", [chatId, body], () => {
+      const c = this.chats.find((x) => x.id === chatId);
+      if (!c) return { ok: false as const, status: 404, error: `chat ${chatId} not found` };
+      const canManage =
+        this.state.principal === "owner" ||
+        c.members.some((m) => m.principal === this.state.principal && m.role === "owner");
+      if (!canManage) return { ok: false as const, status: 403, error: `${this.state.principal} may not manage chat ${chatId}` };
+      const wasArchived = !!c.archived_at;
+      if (body.title !== undefined) {
+        const trimmed = body.title.trim();
+        if (c.kind === "thread" && !trimmed) {
+          return { ok: false as const, status: 400, error: "title must not be empty" };
+        }
+        if (trimmed.length > 200 || /[\r\n]/.test(trimmed)) {
+          return { ok: false as const, status: 400, error: "title: one line, at most 200 characters" };
+        }
+        c.title = trimmed;
+      }
+      if (body.archived === true) {
+        c.archived_at = c.archived_at ?? "2026-12-18T13:20:00Z";
+        c.status = "archived";
+      } else if (body.archived === false) {
+        c.archived_at = null;
+        c.status = "idle";
+      }
+      c.updated_at = "2026-12-18T13:20:00Z";
+      this.emit({ type: "chat_changed", chat_id: c.id, chat: structuredClone(c) });
+      if (wasArchived !== !!c.archived_at && c.parent_chat_id != null) {
+        const parent = this.chats.find((x) => x.id === c.parent_chat_id);
+        if (parent) {
+          const threads = this.chats.filter(
+            (x) => x.kind === "thread" && x.parent_chat_id === parent.id && !x.archived_at && x.last_message != null,
+          );
+          parent.thread_summary = {
+            total: threads.length,
+            unread: threads.reduce((n, t) => n + t.unread, 0),
+            working: threads.filter((t) => t.status === "working").length,
+          };
+          this.emit({ type: "chat_changed", chat_id: parent.id, chat: structuredClone(parent) });
+        }
+        if (c.root_message_id != null) {
+          const root = this.messages.get(c.parent_chat_id)?.find((m) => m.id === c.root_message_id);
+          if (root) {
+            if (c.archived_at) {
+              root.thread = null;
+            } else {
+              const replies = this.messages.get(c.id) ?? [];
+              root.thread = {
+                chat_id: c.id,
+                reply_count: replies.length,
+                last_at: replies[replies.length - 1]?.at ?? null,
+                unread: c.unread,
+              };
+            }
+            this.emit({ type: "message_updated", chat_id: c.parent_chat_id, message: structuredClone(root) });
+          }
+        }
+      }
+      return { ok: true as const, value: structuredClone(c) };
     });
   }
   pressButton(chatId: number, msgId: number, data: string, idempotencyKey: string) {

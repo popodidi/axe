@@ -73,10 +73,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-10px);
+  gap: var(--space-1);
   height: var(--hud-header-height);
   flex-shrink: 0;
-  padding: 0 var(--space-12px) 0 var(--space-2);
+  padding: 0 var(--space-10px) 0 var(--space-12px);
   border-bottom: var(--border-subtle);
 }
 .titleAnchor {
@@ -113,25 +113,35 @@
 .switcher,
 .back,
 .close,
+.headerAction,
 .textButton {
   display: inline-flex;
   align-items: center;
   gap: var(--space-6px);
-  height: var(--control-height-default);
-  padding: 0 var(--space-10px);
+  height: var(--chrome-button);
+  padding: 0 var(--space-1);
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-primary);
   font: inherit;
   font-weight: var(--weight-semibold);
+  line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
 }
 .switcher:hover,
 .back:hover,
-.close:hover {
+.close:hover,
+.headerAction:hover,
+.headerAction:focus-visible {
   background: var(--surface-hover);
+  color: var(--text-primary);
+  outline: none;
+}
+.headerAction:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .back {
   min-width: 0;
@@ -150,19 +160,90 @@
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
-.close {
+.close,
+.headerAction {
   justify-content: center;
-  width: var(--icon-button);
+  width: var(--chrome-button);
   padding: 0;
   color: var(--text-secondary);
 }
+.headerActionGlyph {
+  width: var(--rail-eye-glyph);
+  height: var(--rail-eye-glyph);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .threadTitle {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
+  margin: 0;
   font-size: var(--text-body);
-  line-height: var(--lh-body);
+  font-weight: var(--weight-semibold);
+  line-height: 1.2;
+}
+.threadTitleText {
+  overflow: hidden;
+  min-width: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.threadTitleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chrome-button);
+  padding: 0 var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: text;
+  transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+.threadTitleBtn:hover,
+.threadTitleBtn:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+.threadTitleBtn:focus-visible {
+  border: var(--pill-focus-border);
+}
+.threadTitlePen {
+  flex: none;
+  width: var(--rail-mini-glyph);
+  height: var(--rail-mini-glyph);
+  fill: none;
+  stroke: var(--text-tertiary);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.threadTitleBtn:hover .threadTitlePen,
+.threadTitleBtn:focus-visible .threadTitlePen {
+  opacity: 1;
+}
+.threadTitleInput {
+  width: 100%;
+  min-width: 0;
+  height: var(--chrome-button);
+  padding: 0 var(--space-1);
+  border: var(--pill-focus-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font: inherit;
+  outline: none;
 }
 .threadActions {
   display: inline-flex;

@@ -75,6 +75,7 @@
   --monogram-pip-offset: -2px;
   --monogram-pip-border: 1.5px solid var(--surface-nav);
   --rail-expand-size: 24px;
+  --rail-thread-action-size: 22px;
   --rail-chevron-size: 12px;
   --rail-thread-dot: 5px;
   --rail-mini-glyph: 12px;
@@ -128,7 +129,7 @@
   --hud-top: 60px;
   /* The macOS title bar strip: the traffic lights' band (hiddenInset). */
   --titlebar-height: 40px;
-  --hud-header-height: 52px;
+  --hud-header-height: 42px;
   --hud-reading-width: 680px;
   --pill-width: 430px;
   --pill-height: 48px;

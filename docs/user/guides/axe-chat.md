@@ -46,14 +46,21 @@ helps, and Desktop shows the quote above the reply. A thread moves a topic
 with its own sustained follow-ups out of the main chat instead.
 
 A thread is a chat off one message of a direct chat: `POST
-/api/chats/<id>/messages/<msg>/thread` opens it on first use (201) and
-returns the same one after (200). It has its parent's members, wakes its
+/api/chats/<id>/messages/<msg>/thread` (optional JSON body `{"title": "..."}`
+when creating) opens it on first use (201) and returns the same active one after
+(200, without overwriting an existing title). It has its parent's members, wakes its
 bots on every message, and is its own context of each bot
 (`axe_chat:<thread>`): a separate session, whose wake lines name the thread
 and its root message (`[message #820 re #812 in thread 9 ...]`, with the
 root's first words). `axe chat send --thread 812 'text'` posts in the thread
-on message 812 (opening it on first use); `axe chat log` marks a message
-that has one (`[thread 9: 3 replies]`) and `axe chat log 9` reads it. A
+on message 812 (opening it on first use; pass `--thread-title 'Short title'`
+to name a new thread on creation); `axe chat log` marks a message
+that has an active thread (`[thread 9: 3 replies]`) and `axe chat log 9` reads it.
+Archiving a thread (`axe chat archive 9` or `PATCH /api/chats/9` with
+`{"archived": true}`) keeps its history readable (`axe chat list --archived`,
+`axe chat show 9`, `axe chat log 9`), hides it from normal lists, counts,
+search, and parent thread pills, and rejects new messages, button presses, or
+`--thread` shortcuts until explicitly unarchived (`axe chat archive --undo 9`). A
 bot's protocol in a chat (axe_chat only; Telegram has no threads) leaves
 when to its judgement: open a thread for a topic with its own follow-ups (a
 request that became a task, a doc, a long investigation) and keep the main
@@ -78,7 +85,7 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 |---|---|
 | `axe chat new --with bot:cos --title Release` | Start a direct chat with one other member (`--bot-wake all\|mention`; two or more is refused: groups are disabled) |
 | `axe chat send 7 'text'` | Send a message (`--reply-to ID`, `--file PATH` attaches a file, `--blob SHA`, `--buttons "Yes=yes,No=no"`, `--ref task:3089`, `--text-file F`) |
-| `axe chat send --thread 812 7 'text'` | Post in the thread on message 812 of chat 7, opened on first use ([Threads](#threads)) |
+| `axe chat send --thread 812 7 'text'` | Post in the thread on message 812 of chat 7, opened on first use (`--thread-title TITLE` names a new thread; [Threads](#threads)) |
 | `axe chat send ops 'text'` | Send to your chat with bot `ops`, created on first use (how a bot asks another) |
 | `axe chat log 7 --after 812` | Read a chat, oldest first (`--before`, `--limit`, `--json`) |
 | `axe chat edit 7 812 'new text'` | Edit one of your messages (`--buttons`, `--clear-buttons`; with either, the text is optional: `axe chat edit 7 812 --clear-buttons`). Two values are `ID TEXT` (`axe chat edit 812 'new text'` in an `axe_chat` run), or `CHAT ID` with a button flag when the second is a number |

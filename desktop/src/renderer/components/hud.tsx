@@ -130,7 +130,11 @@ export function Hud({
   const list = useMemo(() => chats.data ?? [], [chats.data]);
   const [pickedThread, setPickedThread] = useState<Chat | null>(null);
   const chat = list.find((c) => c.id === chatId) ?? null;
-  const thread = list.find((c) => c.id === threadId) ?? (pickedThread?.id === threadId ? pickedThread : null);
+  const threadFromList = list.find((c) => c.id === threadId) ?? null;
+  if (threadFromList && threadFromList !== pickedThread) {
+    setPickedThread(threadFromList);
+  }
+  const thread = threadFromList ?? (pickedThread?.id === threadId ? pickedThread : null);
   const opener = useRef<HTMLElement | null>(null);
   const pill = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -171,7 +175,7 @@ export function Hud({
     }
     prevRailVisible.current = railVisible;
   }, [railVisible]);
-  const unread = list.filter((c) => !isReadOnly(c, me)).reduce((n, c) => n + c.unread, 0);
+  const unread = list.filter((c) => !c.archived_at && !isReadOnly(c, me)).reduce((n, c) => n + c.unread, 0);
   /** State (d): chats loaded, none to show. */
   const noChat = !!chats.data && pickDefault(list, me) === null;
   const bots = useHubBots(conn.status === "connected", noChat);

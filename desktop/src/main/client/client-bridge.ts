@@ -827,6 +827,10 @@ export class ClientBridge {
     return this.request<Chat>("POST", `/api/chats/${chatId}/messages/${msgId}/thread`, {});
   }
 
+  updateChat(chatId: number, body: import("@axe-os/api-types").ChatEditBody) {
+    return this.request<Chat>("PATCH", `/api/chats/${chatId}`, body);
+  }
+
   pressButton(chatId: number, msgId: number, data: string, idempotencyKey: string) {
     return this.retried<ChatMessage>("POST", `/api/chats/${chatId}/messages/${msgId}/press`, {
       data,

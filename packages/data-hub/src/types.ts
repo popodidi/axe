@@ -8,6 +8,7 @@ import type {
   BlobMeta,
   BotSummary,
   Chat,
+  ChatEditBody,
   ChatMessage,
   ChatPage,
   ChatQuery,
@@ -56,6 +57,7 @@ export type AxeTransport = {
   editMessage(chatId: number, msgId: number, body: MessageEditBody): Promise<Result<ChatMessage>>;
   pressButton(chatId: number, msgId: number, data: string, idempotencyKey: string): Promise<Result<ChatMessage>>;
   openThread(chatId: number, msgId: number): Promise<Result<Chat>>;
+  updateChat?(chatId: number, body: ChatEditBody): Promise<Result<Chat>>;
   pairChat(bot: string): Promise<Result<Chat>>;
   markRead(chatId: number, seq: number): Promise<Result<null>>;
   listBots?(signal?: AbortSignal): Promise<Result<BotSummary[]>>;
@@ -530,6 +532,7 @@ export type HubAction =
   | { type: "editMessage"; chatId: number; msgId: number; body: MessageEditBody }
   | { type: "pressButton"; chatId: number; msgId: number; data: string; idempotencyKey: string }
   | { type: "openThread"; chatId: number; msgId: number }
+  | { type: "updateChat"; chatId: number; body: ChatEditBody }
   | { type: "pairChat"; bot: string }
   | { type: "markRead"; chatId: number; seq: number }
   | { type: "loadOlderMessages"; chatId: number; limit?: number }
@@ -555,7 +558,9 @@ export type HubActionResult<A extends HubAction = HubAction> =
         ? Result<ChatMessage>
         : A extends { type: "openThread" }
           ? Result<Chat>
-          : A extends { type: "pairChat" }
+          : A extends { type: "updateChat" }
+            ? Result<Chat>
+            : A extends { type: "pairChat" }
             ? Result<Chat>
             : A extends { type: "markRead" }
               ? Result<null>

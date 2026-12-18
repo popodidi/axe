@@ -20,8 +20,9 @@
  * - Compact single-line read-only bot-to-bot rows with eye glyph.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { botsOf, isReadOnly, isThread, type BotSummary, type Chat } from "../../shared/api-types";
-import { useHubChatThreads } from "../hub-client";
+import { botsOf, isReadOnly, isThread, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
+import { useAxe } from "../api";
+import { hubUpdateChat, useHubChatThreads } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import { chatTitle } from "./chat-surface";
@@ -446,6 +447,24 @@ function SearchMiniGlyph() {
   );
 }
 
+function RenameMiniGlyph() {
+  return (
+    <svg className={styles.miniGlyph} viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M10.5 2.5l3 3-8 8H2.5v-3z" />
+    </svg>
+  );
+}
+
+function ArchiveMiniGlyph() {
+  return (
+    <svg className={styles.miniGlyph} viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="3" rx="0.75" />
+      <path d="M3.25 5.5v7.25a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V5.5" />
+      <path d="M6.25 8.5h3.5" />
+    </svg>
+  );
+}
+
 function expandedStorageKey(profileId?: string): string {
   return `axe.sidebar.expanded.${profileId || "default"}`;
 }
@@ -550,6 +569,7 @@ function CollapsibleSublayer({
 function ChatThreadSublayer({
   parentChatId,
   parentTitle,
+  me,
   threadTotal,
   fallbackThreads,
   activeThread,
@@ -558,13 +578,29 @@ function ChatThreadSublayer({
 }: {
   parentChatId: number;
   parentTitle: string;
+  me: string;
   threadTotal: number;
   fallbackThreads: Chat[];
   activeThread: Chat | null;
   onSelectThread: (thread: Chat) => void;
   onOpenAllThreads: (parentChatId: number, parentTitle: string, total: number, triggerEl: HTMLButtonElement | null) => void;
 }) {
+  const api = useAxe();
   const hubThreads = useHubChatThreads(parentChatId, { limit: 12, enabled: true });
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [archivingId, setArchivingId] = useState<number | null>(null);
+  const [rowError, setRowError] = useState<{ id: number; message: string } | null>(null);
+  const editInputRef = useRef<HTMLInputElement>(null);
+  const commitLockRef = useRef(false);
+
+  useEffect(() => {
+    if (editingId === null) return;
+    editInputRef.current?.focus();
+    editInputRef.current?.select();
+  }, [editingId]);
+
   const source = useMemo(() => {
     const map = new Map<number, Chat>();
     for (const t of fallbackThreads) map.set(t.id, t);
@@ -579,6 +615,71 @@ function ChatThreadSublayer({
   const count = Math.max(threadTotal, ranked.length);
   if (ranked.length === 0 && count === 0) return null;
 
+  const startEdit = (t: Chat) => {
+    commitLockRef.current = false;
+    setRowError(null);
+    setDraft(t.title || displayThreadTitle(t));
+    setEditingId(t.id);
+  };
+
+  const cancelEdit = (threadId: number, refocus: boolean) => {
+    commitLockRef.current = true;
+    setEditingId(null);
+    setRowError((cur) => (cur?.id === threadId ? null : cur));
+    if (refocus) {
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLButtonElement>(`button[data-thread-id="${threadId}"]`)?.focus();
+      });
+    }
+  };
+
+  const commitEdit = async (t: Chat, refocus: boolean) => {
+    if (commitLockRef.current) return;
+    const problem = threadTitleProblem(draft);
+    if (problem) {
+      setRowError({ id: t.id, message: problem });
+      editInputRef.current?.focus();
+      return;
+    }
+    const next = draft.trim();
+    if (next === (t.title ?? "").trim()) {
+      cancelEdit(t.id, refocus);
+      return;
+    }
+    commitLockRef.current = true;
+    setSavingId(t.id);
+    setRowError(null);
+    try {
+      await hubUpdateChat(api, t.id, { title: next });
+      setEditingId(null);
+      if (refocus) {
+        requestAnimationFrame(() => {
+          document.querySelector<HTMLButtonElement>(`button[data-thread-id="${t.id}"]`)?.focus();
+        });
+      }
+    } catch (e) {
+      commitLockRef.current = false;
+      setRowError({ id: t.id, message: e instanceof Error ? e.message : "Could not rename thread" });
+      requestAnimationFrame(() => editInputRef.current?.focus());
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const archiveThread = async (t: Chat) => {
+    if (archivingId !== null) return;
+    setArchivingId(t.id);
+    setRowError(null);
+    if (editingId === t.id) setEditingId(null);
+    try {
+      await hubUpdateChat(api, t.id, { archived: true });
+    } catch (e) {
+      setRowError({ id: t.id, message: e instanceof Error ? e.message : "Could not archive thread" });
+    } finally {
+      setArchivingId(null);
+    }
+  };
+
   return (
     <div className={styles.sublayer} data-testid={`chat-threads-${parentChatId}`}>
       <ul className={styles.threadList}>
@@ -587,41 +688,134 @@ function ChatThreadSublayer({
           const title = displayThreadTitle(t);
           const working = botState(t.status) === "working";
           const time = ago(t.updated_at);
+          const canManage = !isReadOnly(t, me) && !t.archived_at;
+          const isEditing = editingId === t.id;
+          const err = rowError?.id === t.id ? rowError.message : null;
           return (
             <li key={t.id} className={styles.row}>
-              <button
-                type="button"
-                className={styles.threadItem}
-                aria-current={selected ? "true" : undefined}
-                data-chat-rail-item=""
-                data-thread-id={t.id}
-                data-selected={selected || undefined}
-                data-selection-target={selected ? `t:${t.id}` : undefined}
-                data-selection-radius="compact"
-                data-unread={t.unread > 0 || undefined}
-                title={title}
-                onClick={() => onSelectThread(t)}
-              >
-                <span className={styles.threadDot} data-unread={t.unread > 0 || undefined} aria-hidden="true" />
-                <span className={styles.threadLabel}>{title}</span>
-                <span className={styles.side}>
-                  {working && (
-                    <span className={styles.working} aria-label="Working">
-                      <WorkingGlyph />
-                    </span>
+              {isEditing ? (
+                <div className={styles.threadEditWrap}>
+                  <input
+                    ref={editInputRef}
+                    type="text"
+                    className={styles.threadEditInput}
+                    value={draft}
+                    disabled={savingId === t.id}
+                    aria-label={`Rename thread ${title}`}
+                    data-testid={`thread-rename-input-${t.id}`}
+                    onChange={(e) => {
+                      setDraft(e.target.value);
+                      if (err) setRowError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void commitEdit(t, true);
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.nativeEvent.stopPropagation();
+                        cancelEdit(t.id, true);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!commitLockRef.current) {
+                        if (draft.trim() !== (t.title ?? "").trim()) void commitEdit(t, false);
+                        else cancelEdit(t.id, false);
+                      }
+                    }}
+                  />
+                  {err && (
+                    <p role="alert" className={styles.threadEditError} data-testid={`thread-error-${t.id}`}>
+                      {err}
+                    </p>
                   )}
-                  {t.unread > 0 && (
-                    <span className={styles.unread} aria-label={`${t.unread} unread`}>
-                      {t.unread}
-                    </span>
+                </div>
+              ) : (
+                <>
+                  <div className={styles.threadRowWrap} data-has-actions={canManage || undefined}>
+                    <button
+                      type="button"
+                      className={styles.threadItem}
+                      aria-current={selected ? "true" : undefined}
+                      data-chat-rail-item=""
+                      data-thread-id={t.id}
+                      data-selected={selected || undefined}
+                      data-selection-target={selected ? `t:${t.id}` : undefined}
+                      data-selection-radius="compact"
+                      data-unread={t.unread > 0 || undefined}
+                      title={title}
+                      onClick={() => onSelectThread(t)}
+                      onKeyDown={(e) => {
+                        if (e.key === "F2" && canManage) {
+                          e.preventDefault();
+                          startEdit(t);
+                        }
+                      }}
+                    >
+                      <span
+                        className={styles.threadDot}
+                        data-unread={t.unread > 0 || undefined}
+                        aria-hidden="true"
+                      />
+                      <span className={styles.threadLabel}>{title}</span>
+                      <span className={styles.side}>
+                        {working && (
+                          <span className={styles.working} aria-label="Working">
+                            <WorkingGlyph />
+                          </span>
+                        )}
+                        {t.unread > 0 && (
+                          <span className={styles.unread} aria-label={`${t.unread} unread`}>
+                            {t.unread}
+                          </span>
+                        )}
+                        {time && (
+                          <time className={styles.ago} dateTime={t.updated_at}>
+                            {time}
+                          </time>
+                        )}
+                      </span>
+                    </button>
+                    {canManage && (
+                      <div className={styles.threadRowActions}>
+                        <button
+                          type="button"
+                          className={styles.threadActionBtn}
+                          aria-label={`Rename thread ${title}`}
+                          title="Rename thread"
+                          data-testid={`thread-rename-${t.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startEdit(t);
+                          }}
+                        >
+                          <RenameMiniGlyph />
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.threadActionBtn}
+                          disabled={archivingId === t.id}
+                          aria-label={`Archive thread ${title}`}
+                          title="Archive thread"
+                          data-testid={`thread-archive-${t.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void archiveThread(t);
+                          }}
+                        >
+                          <ArchiveMiniGlyph />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {err && (
+                    <p role="alert" className={styles.threadEditError} data-testid={`thread-error-${t.id}`}>
+                      {err}
+                    </p>
                   )}
-                  {time && (
-                    <time className={styles.ago} dateTime={t.updated_at}>
-                      {time}
-                    </time>
-                  )}
-                </span>
-              </button>
+                </>
+              )}
             </li>
           );
         })}
@@ -1055,6 +1249,7 @@ export function ChatRail({
 
   const onListKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (isPageActive) return;
+    if (e.target instanceof HTMLElement && e.target.closest("input, textarea, [contenteditable]")) return;
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
     const buttons = [...(navRef.current?.querySelectorAll<HTMLButtonElement>("button[data-chat-rail-item]") ?? [])].filter(
       (b) => !b.closest("[inert]"),
@@ -1108,7 +1303,8 @@ export function ChatRail({
     }
 
     const hasThreads =
-      item.chatId !== null && (item.threadTotal > 0 || (activeThread !== null && activeThread.parent_chat_id === item.chatId));
+      item.chatId !== null &&
+      (item.threadTotal > 0 || (activeThread !== null && !activeThread.archived_at && activeThread.parent_chat_id === item.chatId));
     const override = item.chatId !== null ? overrides[String(item.chatId)] : undefined;
     const isExpanded = hasThreads && (override !== undefined ? override : isActiveChat);
     const totalUnread = item.unread + (isExpanded ? 0 : item.threadUnread);
@@ -1187,6 +1383,7 @@ export function ChatRail({
             <ChatThreadSublayer
               parentChatId={item.chatId}
               parentTitle={item.label}
+              me={me}
               threadTotal={item.threadTotal}
               fallbackThreads={threadsByParent.get(item.chatId) ?? []}
               activeThread={activeThread && activeThread.parent_chat_id === item.chatId ? activeThread : null}

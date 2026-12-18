@@ -3476,3 +3476,415 @@ fn chat_page_parent_chat_id_and_thread_summary_rollup() {
         vec![t2.id]
     );
 }
+
+/// Thread title validation, permissions, optional title on first thread open
+/// (API + CLI `--thread-title`), retry/existing-thread preservation of manual
+/// titles, and generated bot protocol naming guidance.
+#[test]
+fn thread_titles_permissions_validation_and_create_retry() {
+    let (_dir, mut c) = rig();
+    let sink = Collector::default();
+    let ch = chat::pair(&mut c, &sink, "owner", "a", T0).unwrap();
+    let root = post(&mut c, "owner", ch.id, "Original root text", T0 * 1000);
+
+    // Invalid titles on create are rejected before creating a thread.
+    assert!(
+        chat::thread_with_title(&mut c, &sink, "bot:a", ch.id, root, Some("   "), T0 + 1).is_err()
+    );
+    assert!(chat::thread_with_title(
+        &mut c,
+        &sink,
+        "bot:a",
+        ch.id,
+        root,
+        Some("line1\nline2"),
+        T0 + 1
+    )
+    .is_err());
+    assert!(chat::thread_with_title(
+        &mut c,
+        &sink,
+        "bot:a",
+        ch.id,
+        root,
+        Some("line1\rline2"),
+        T0 + 1
+    )
+    .is_err());
+    let too_long = "a".repeat(201);
+    assert!(
+        chat::thread_with_title(&mut c, &sink, "bot:a", ch.id, root, Some(&too_long), T0 + 1)
+            .is_err()
+    );
+
+    // First open by bot with concise title succeeds and trims surrounding spaces.
+    let (th, created) = chat::thread_with_title(
+        &mut c,
+        &sink,
+        "bot:a",
+        ch.id,
+        root,
+        Some("  Canvas rollout  "),
+        T0 + 2,
+    )
+    .unwrap();
+    assert!(created);
+    assert_eq!(th.title, "Canvas rollout");
+
+    // Non-manager bot cannot rename or archive the thread (403 Forbidden).
+    let err = chat::set(
+        &mut c,
+        &sink,
+        "bot:a",
+        th.id,
+        &ChatEdit {
+            title: Some("Bot hijack".into()),
+            bot_wake: None,
+            archived: None,
+        },
+        T0 + 3,
+    )
+    .unwrap_err();
+    assert!(
+        err.downcast_ref::<db::Forbidden>().is_some(),
+        "expected Forbidden, got {err:#}"
+    );
+
+    // Owner validates and renames the thread.
+    assert!(chat::set(
+        &mut c,
+        &sink,
+        "owner",
+        th.id,
+        &ChatEdit {
+            title: Some("   ".into()),
+            bot_wake: None,
+            archived: None,
+        },
+        T0 + 4,
+    )
+    .is_err());
+    let renamed = chat::set(
+        &mut c,
+        &sink,
+        "owner",
+        th.id,
+        &ChatEdit {
+            title: Some("  Manual Owner Title  ".into()),
+            bot_wake: None,
+            archived: None,
+        },
+        T0 + 5,
+    )
+    .unwrap();
+    assert_eq!(renamed.title, "Manual Owner Title");
+
+    // Retry / existing-thread open with a new title MUST NOT overwrite manual title.
+    let (th2, created2) = chat::thread_with_title(
+        &mut c,
+        &sink,
+        "bot:a",
+        ch.id,
+        root,
+        Some("Attempted overwrite"),
+        T0 + 6,
+    )
+    .unwrap();
+    assert!(!created2);
+    assert_eq!(th2.id, th.id);
+    assert_eq!(th2.title, "Manual Owner Title");
+
+    // Generated bot protocol mentions concise thread naming with `--thread-title`.
+    let mut f = facts(false);
+    f.context = Some(chat::context_key(ch.id));
+    f.chat_title = Some("a".into());
+    let section = bot::messaging_section(&f);
+    assert!(
+        section.contains("--thread-title"),
+        "protocol missing --thread-title:\n{section}"
+    );
+    assert!(
+        section.contains("never overwrites an existing thread's title"),
+        "protocol missing non-overwrite guidance:\n{section}"
+    );
+
+    // End-to-end CLI `axe chat send --thread <msg> --thread-title <title>` through server.
+    let sdir = tempfile::tempdir().unwrap();
+    let srv = Server::start(sdir.path());
+    add_bot(&srv, sdir.path(), "alpha");
+    let sent_root: Value =
+        serde_json::from_str(&srv.ok(&["chat", "send", "alpha", "Kick off CLI thread", "--json"]))
+            .unwrap();
+    let direct_id = sent_root["chat_id"].as_i64().unwrap();
+    let root_msg_id = sent_root["id"].as_i64().unwrap();
+    let first_reply: Value = serde_json::from_str(&srv.ok(&[
+        "chat",
+        "send",
+        &direct_id.to_string(),
+        "--thread",
+        &root_msg_id.to_string(),
+        "--thread-title",
+        "CLI Named Thread",
+        "First reply",
+        "--json",
+    ]))
+    .unwrap();
+    let cli_thread_id = first_reply["chat_id"].as_i64().unwrap();
+    let shown: Value =
+        serde_json::from_str(&srv.ok(&["chat", "show", &cli_thread_id.to_string(), "--json"]))
+            .unwrap();
+    assert_eq!(shown["title"], "CLI Named Thread");
+
+    // Retry with another --thread-title does not overwrite the existing title.
+    srv.ok(&[
+        "chat",
+        "send",
+        &direct_id.to_string(),
+        "--thread",
+        &root_msg_id.to_string(),
+        "--thread-title",
+        "Should Not Overwrite",
+        "Second reply",
+    ]);
+    let shown2: Value =
+        serde_json::from_str(&srv.ok(&["chat", "show", &cli_thread_id.to_string(), "--json"]))
+            .unwrap();
+    assert_eq!(shown2["title"], "CLI Named Thread");
+}
+
+/// Archiving a thread removes it from normal lists/counts/search/parent pills,
+/// rejects all posting paths (text, attachments, button press, thread shortcut)
+/// with zero wakes, handles archive/send concurrency cleanly, retains explicit
+/// archival history access, and supports explicit unarchive.
+#[test]
+fn thread_archive_hiding_post_rejection_concurrency_and_unarchive() {
+    let sdir = tempfile::tempdir().unwrap();
+    let srv = Server::start(sdir.path());
+    add_bot(&srv, sdir.path(), "alpha");
+
+    // Create direct chat, root message, and a thread with a button message.
+    let root_msg: Value =
+        serde_json::from_str(&srv.ok(&["chat", "send", "alpha", "Root topic", "--json"])).unwrap();
+    let direct_id = root_msg["chat_id"].as_i64().unwrap();
+    let root_id = root_msg["id"].as_i64().unwrap();
+
+    let t_reply: Value = serde_json::from_str(&srv.ok(&[
+        "chat",
+        "send",
+        &direct_id.to_string(),
+        "--thread",
+        &root_id.to_string(),
+        "--thread-title",
+        "Archive Target",
+        "Initial reply",
+        "--buttons",
+        "Ack=ack",
+        "--json",
+    ]))
+    .unwrap();
+    let thread_id = t_reply["chat_id"].as_i64().unwrap();
+    let btn_msg_id = t_reply["id"].as_i64().unwrap();
+
+    // Before archive: visible in list, parent thread_summary.total == 1, root message has thread pill.
+    let parent_before: Value =
+        serde_json::from_str(&srv.ok(&["chat", "show", &direct_id.to_string(), "--json"])).unwrap();
+    assert_eq!(parent_before["thread_summary"]["total"], 1);
+    let log_before: Value =
+        serde_json::from_str(&srv.ok(&["chat", "log", &direct_id.to_string(), "--json"])).unwrap();
+    let root_before = log_before
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == root_id)
+        .unwrap();
+    assert_eq!(root_before["thread"]["chat_id"], thread_id);
+
+    // Archive the thread via CLI.
+    srv.ok(&["chat", "archive", &thread_id.to_string()]);
+
+    // Hidden from normal list and search, parent thread_summary.total == 0, root pill hidden.
+    let list_normal: Value = serde_json::from_str(&srv.ok(&["chat", "list", "--json"])).unwrap();
+    assert!(
+        !list_normal
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == thread_id),
+        "archived thread must be hidden from normal list"
+    );
+    let parent_after: Value =
+        serde_json::from_str(&srv.ok(&["chat", "show", &direct_id.to_string(), "--json"])).unwrap();
+    assert_eq!(parent_after["thread_summary"]["total"], 0);
+    let log_after: Value =
+        serde_json::from_str(&srv.ok(&["chat", "log", &direct_id.to_string(), "--json"])).unwrap();
+    let root_after = log_after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == root_id)
+        .unwrap();
+    assert!(
+        root_after["thread"].is_null(),
+        "archived thread must not attach a pill to root message: {root_after}"
+    );
+
+    // Explicit archival-history access still works (`list --archived`, `show`, `log`).
+    let list_arch: Value =
+        serde_json::from_str(&srv.ok(&["chat", "list", "--archived", "--json"])).unwrap();
+    assert!(list_arch
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["id"] == thread_id));
+    let shown_arch: Value =
+        serde_json::from_str(&srv.ok(&["chat", "show", &thread_id.to_string(), "--json"])).unwrap();
+    assert!(shown_arch["archived_at"].is_string());
+    let hist: Value =
+        serde_json::from_str(&srv.ok(&["chat", "log", &thread_id.to_string(), "--json"])).unwrap();
+    assert_eq!(hist.as_array().unwrap().len(), 1);
+
+    // Reject ALL post paths and archived-thread shortcut, with zero wakes and no implicit unarchive.
+    let wakes_before = |srv: &Server| -> i64 {
+        let conn = Connection::open(&srv.db).unwrap();
+        conn.query_row(
+            "SELECT COUNT(*) FROM bot_wakes w
+             JOIN bot_contexts bc ON bc.id = w.context_id
+             WHERE bc.context_key=?1",
+            [chat::context_key(thread_id)],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let w0 = wakes_before(&srv);
+
+    // 1. Direct text send to archived thread
+    let fail_text = srv
+        .cli(&["chat", "send", &thread_id.to_string(), "blocked"])
+        .output()
+        .unwrap();
+    assert!(!fail_text.status.success());
+    assert!(String::from_utf8_lossy(&fail_text.stderr).contains("archived"));
+
+    // 2. Attachment send to archived thread
+    let tmp_file = sdir.path().join("note.txt");
+    std::fs::write(&tmp_file, "hello").unwrap();
+    let fail_file = srv
+        .cli(&[
+            "chat",
+            "send",
+            &thread_id.to_string(),
+            "--file",
+            tmp_file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!fail_file.status.success());
+    assert!(String::from_utf8_lossy(&fail_file.stderr).contains("archived"));
+
+    // 3. Thread shortcut `axe chat send --thread <root>` (with or without title)
+    let fail_shortcut = srv
+        .cli(&[
+            "chat",
+            "send",
+            &direct_id.to_string(),
+            "--thread",
+            &root_id.to_string(),
+            "--thread-title",
+            "Revive attempt",
+            "should fail",
+        ])
+        .output()
+        .unwrap();
+    assert!(!fail_shortcut.status.success());
+    assert!(String::from_utf8_lossy(&fail_shortcut.stderr).contains("archived"));
+
+    // 4. Button press on archived thread message via HTTP API
+    let (press_status, _) = send(
+        &srv,
+        "POST",
+        &format!("/api/chats/{thread_id}/messages/{btn_msg_id}/press"),
+        json!({"data": "ack", "client": "headless_cli"}),
+    );
+    assert_eq!(press_status, 400);
+
+    // Zero new wakes and still archived (no implicit unarchive).
+    assert_eq!(
+        wakes_before(&srv),
+        w0,
+        "rejected posts must not queue wakes"
+    );
+    let still_arch: Value =
+        serde_json::from_str(&srv.ok(&["chat", "show", &thread_id.to_string(), "--json"])).unwrap();
+    assert!(still_arch["archived_at"].is_string());
+
+    // Explicit unarchive restores lists, counts, root pill, and posting.
+    srv.ok(&["chat", "archive", &thread_id.to_string(), "--undo"]);
+    let parent_restored: Value =
+        serde_json::from_str(&srv.ok(&["chat", "show", &direct_id.to_string(), "--json"])).unwrap();
+    assert_eq!(parent_restored["thread_summary"]["total"], 1);
+    let log_restored: Value =
+        serde_json::from_str(&srv.ok(&["chat", "log", &direct_id.to_string(), "--json"])).unwrap();
+    let root_restored = log_restored
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == root_id)
+        .unwrap();
+    assert_eq!(root_restored["thread"]["chat_id"], thread_id);
+    srv.ok(&["chat", "send", &thread_id.to_string(), "Back open"]);
+
+    // Archive/send concurrency: concurrent archive + post on the same SQLite DB
+    // never leaves an inconsistent state or wakes for a rejected post.
+    let db_path = srv.db.clone();
+    let p1 = db_path.clone();
+    let p2 = db_path.clone();
+    let h_arch = std::thread::spawn(move || {
+        let mut conn = Connection::open(&p1).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
+        chat::set(
+            &mut conn,
+            &chat::NoopSink,
+            "owner",
+            thread_id,
+            &ChatEdit {
+                title: None,
+                bot_wake: None,
+                archived: Some(true),
+            },
+            T0 + 500,
+        )
+    });
+    let h_post = std::thread::spawn(move || {
+        let mut conn = Connection::open(&p2).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
+        chat::post(
+            &mut conn,
+            &chat::NoopSink,
+            "owner",
+            thread_id,
+            &Post {
+                text: "concurrent message".into(),
+                client: "headless_cli".into(),
+                ..Post::default()
+            },
+            (T0 + 501) * 1000,
+        )
+    });
+    let arch_res = h_arch.join().unwrap();
+    let post_res = h_post.join().unwrap();
+    assert!(arch_res.is_ok(), "archive must succeed: {arch_res:?}");
+    // Regardless of which transaction committed first, the thread is now archived
+    // and any further post is rejected.
+    let final_state: Value =
+        serde_json::from_str(&srv.ok(&["chat", "show", &thread_id.to_string(), "--json"])).unwrap();
+    assert!(final_state["archived_at"].is_string());
+    if let Err(err) = post_res {
+        assert!(err.to_string().contains("archived"));
+    }
+    assert!(!srv
+        .cli(&["chat", "send", &thread_id.to_string(), "after race"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+}

@@ -47,11 +47,11 @@
  */
 import { SlidePane, usePaneMotion } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { botsOf, flagsOf, isReadOnly, isThread, type Chat, type ChatMessage } from "../../shared/api-types";
+import { botsOf, flagsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
 import { hasReplies, useHubMessages as useMessages } from "../hub-client";
-import { hubLoadUntil, hubThreadOf } from "../hub-client";
+import { hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
 import { StatusLine } from "./bot-status";
 import { cleanDisplayTitle } from "./cmdk";
 import { Composer } from "./composer";
@@ -653,6 +653,35 @@ function ReadOnlyFooter({ chat }: { chat: Chat }) {
   );
 }
 
+function ArchivedThreadFooter({ parentTitle, onBack }: { parentTitle: string; onBack: () => void }) {
+  return (
+    <p className={styles.readOnly} data-testid="archived-thread-footer">
+      This thread is archived and cannot receive messages.{" "}
+      <button type="button" className={styles.textButton} onClick={onBack} data-testid="archived-thread-back">
+        Back to {parentTitle}
+      </button>
+    </p>
+  );
+}
+
+function ArchiveGlyph() {
+  return (
+    <svg className={styles.headerActionGlyph} viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="3" rx="0.75" />
+      <path d="M3.25 5.5v7.25a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V5.5" />
+      <path d="M6.25 8.5h3.5" />
+    </svg>
+  );
+}
+
+function PencilGlyph() {
+  return (
+    <svg className={styles.threadTitlePen} viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M10.5 2.5l3 3-8 8H2.5v-3z" />
+    </svg>
+  );
+}
+
 export type ChatSurfaceProps = {
   chat: Chat;
   thread: Chat | null;
@@ -738,7 +767,88 @@ export function ChatSurface({
     if (resizer && getComputedStyle(resizer).display === "none") onCloseThread();
     setJump((j) => ({ id, n: (j?.n ?? 0) + 1, chat: chat.id }));
   };
-  const threadReadOnly = shown?.thread ? isReadOnly(shown.thread, me) : readOnly;
+  const threadArchived = Boolean(shown?.thread?.archived_at);
+  const threadReadOnly = threadArchived || (shown?.thread ? isReadOnly(shown.thread, me) : readOnly);
+  const canManageThread = Boolean(shown?.thread && !threadReadOnly && !threadArchived);
+  const currentThreadTitle = shown?.thread?.title ? cleanDisplayTitle(shown.thread.title) : "Thread";
+  const [editingTitleFor, setEditingTitleFor] = useState<number | null>(null);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [titleSaving, setTitleSaving] = useState(false);
+  const [threadErrorState, setThreadErrorState] = useState<{ id: number | null; message: string }>({ id: null, message: "" });
+  const [archivingThreadId, setArchivingThreadId] = useState<number | null>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const titleBtnRef = useRef<HTMLButtonElement>(null);
+  const titleCommitLock = useRef(false);
+  const shownThreadId = shown?.thread?.id ?? null;
+  const editingTitle = shownThreadId !== null && editingTitleFor === shownThreadId;
+  const threadError = threadErrorState.id === shownThreadId ? threadErrorState.message : "";
+  const archivingThread = shownThreadId !== null && archivingThreadId === shownThreadId;
+
+  useEffect(() => {
+    if (!editingTitle) return;
+    titleInputRef.current?.focus();
+    titleInputRef.current?.select();
+  }, [editingTitle]);
+
+  const setThreadError = (message: string) => setThreadErrorState({ id: shownThreadId, message });
+
+  const startTitleEdit = () => {
+    if (!canManageThread || !shown?.thread || titleSaving) return;
+    titleCommitLock.current = false;
+    setThreadError("");
+    setTitleDraft(shown.thread.title || currentThreadTitle);
+    setEditingTitleFor(shown.thread.id);
+  };
+
+  const cancelTitleEdit = (refocus: boolean) => {
+    titleCommitLock.current = true;
+    setEditingTitleFor(null);
+    setThreadError("");
+    if (refocus) requestAnimationFrame(() => titleBtnRef.current?.focus());
+  };
+
+  const commitTitleEdit = async (refocus: boolean) => {
+    if (titleCommitLock.current || !shown?.thread) return;
+    const problem = threadTitleProblem(titleDraft);
+    if (problem) {
+      setThreadError(problem);
+      titleInputRef.current?.focus();
+      return;
+    }
+    const next = titleDraft.trim();
+    if (next === (shown.thread.title ?? "").trim()) {
+      cancelTitleEdit(refocus);
+      return;
+    }
+    titleCommitLock.current = true;
+    setTitleSaving(true);
+    setThreadError("");
+    try {
+      await hubUpdateChat(api, shown.thread.id, { title: next });
+      setEditingTitleFor(null);
+      if (refocus) requestAnimationFrame(() => titleBtnRef.current?.focus());
+    } catch (e) {
+      titleCommitLock.current = false;
+      setThreadError(e instanceof Error ? e.message : "Could not rename thread");
+      requestAnimationFrame(() => titleInputRef.current?.focus());
+    } finally {
+      setTitleSaving(false);
+    }
+  };
+
+  const archiveActiveThread = async () => {
+    if (!canManageThread || !shown?.thread || archivingThread) return;
+    setArchivingThreadId(shown.thread.id);
+    setThreadError("");
+    setEditingTitleFor(null);
+    try {
+      await hubUpdateChat(api, shown.thread.id, { archived: true });
+    } catch (e) {
+      setThreadError(e instanceof Error ? e.message : "Could not archive thread");
+    } finally {
+      setArchivingThreadId(null);
+    }
+  };
   /** The thread a draft's first send created: shown once that send is in. */
   const created = useRef<Chat | null>(null);
   const createThread = async () => {
@@ -849,16 +959,84 @@ export function ChatSurface({
                 <span aria-hidden="true">←</span>
                 <span className={styles.backLabel}>{title}</span>
               </button>
-              <h2 className={styles.threadTitle} title={shown.thread?.title ? cleanDisplayTitle(shown.thread.title) : "Thread"}>
-                {shown.thread?.title ? cleanDisplayTitle(shown.thread.title) : "Thread"}
+              <h2 className={styles.threadTitle} title={currentThreadTitle}>
+                {editingTitle && canManageThread ? (
+                  <input
+                    ref={titleInputRef}
+                    type="text"
+                    className={styles.threadTitleInput}
+                    value={titleDraft}
+                    disabled={titleSaving}
+                    aria-label="Edit thread title"
+                    data-testid="thread-title-input"
+                    onChange={(e) => {
+                      setTitleDraft(e.target.value);
+                      if (threadError) setThreadError("");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void commitTitleEdit(true);
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.nativeEvent.stopPropagation();
+                        cancelTitleEdit(true);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!titleCommitLock.current) {
+                        if (titleDraft.trim() !== (shown.thread?.title ?? "").trim()) void commitTitleEdit(false);
+                        else cancelTitleEdit(false);
+                      }
+                    }}
+                  />
+                ) : canManageThread ? (
+                  <button
+                    ref={titleBtnRef}
+                    type="button"
+                    className={styles.threadTitleBtn}
+                    aria-label={`Thread title: ${currentThreadTitle}. Edit`}
+                    data-testid="thread-title-edit"
+                    onClick={startTitleEdit}
+                  >
+                    <span className={styles.threadTitleText}>{currentThreadTitle}</span>
+                    <PencilGlyph />
+                  </button>
+                ) : (
+                  <span className={styles.threadTitleText}>{currentThreadTitle}</span>
+                )}
               </h2>
+              {threadArchived && (
+                <span className={styles.badge} data-testid="thread-archived-badge">
+                  Archived
+                </span>
+              )}
             </div>
             <div className={styles.headerRight}>
+              {canManageThread && (
+                <button
+                  type="button"
+                  className={styles.headerAction}
+                  disabled={archivingThread}
+                  onClick={() => void archiveActiveThread()}
+                  aria-label="Archive thread"
+                  title="Archive thread"
+                  data-testid="thread-archive-btn"
+                >
+                  <ArchiveGlyph />
+                </button>
+              )}
               <button type="button" className={styles.close} onClick={onCloseThread} aria-label="Close thread" title="Close thread pane">
                 ×
               </button>
             </div>
           </header>
+          {threadError && (
+            <p role="alert" className={styles.banner} data-testid="thread-header-error">
+              {threadError}
+            </p>
+          )}
           <MessageList
             key={shown.key}
             chat={shown.thread ?? chat}
@@ -875,7 +1053,9 @@ export function ChatSurface({
           />
           <div className={styles.dock} data-variant="thread">
             {!threadReadOnly && shown.thread && <StatusLine chat={shown.thread} bot={title} />}
-            {threadReadOnly ? (
+            {threadArchived ? (
+              <ArchivedThreadFooter parentTitle={title} onBack={onCloseThread} />
+            ) : threadReadOnly ? (
               <ReadOnlyFooter chat={shown.thread ?? chat} />
             ) : (
               <Composer

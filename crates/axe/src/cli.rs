@@ -7056,6 +7056,9 @@ enum ChatCmd {
         /// Post in the thread on this message of CHAT (opened on first use)
         #[arg(long, value_name = "MSG")]
         thread: Option<String>,
+        /// Optional title when opening a new thread (requires --thread; never overwrites an existing thread's title)
+        #[arg(long, requires = "thread", value_name = "TITLE")]
+        thread_title: Option<String>,
         /// A typed reference (task:3089, doc:PATH, ...); repeat
         #[arg(long = "ref")]
         refs: Vec<String>,
@@ -10982,6 +10985,7 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             args,
             reply_to,
             thread,
+            thread_title,
             refs,
             file,
             blob,
@@ -11009,10 +11013,14 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             // opened on first use (`messaging::thread`).
             let chat = match thread {
                 Some(m) => {
+                    let body = match thread_title {
+                        Some(t) => json!({"title": t}),
+                        None => json!({}),
+                    };
                     let v: Value = c.send(
                         "POST",
                         &format!("{}/messages/{}/thread", base(chat), msg_id(m)?),
-                        json!({}),
+                        body,
                     )?;
                     v["id"].as_i64().context("the server sent no thread id")?
                 }

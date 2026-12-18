@@ -45,7 +45,7 @@ import {
   type ViewSpec,
 } from "@axe-os/data-hub";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { BotSummary, Chat, ChatMessage, ChatSearchKind, FormState, NodeSummary, ResolvedRef, RuntimesView, SearchFacet, SearchItem, SearchKind, SttView } from "../shared/api-types";
+import type { BotSummary, Chat, ChatEditBody, ChatMessage, ChatSearchKind, FormState, NodeSummary, ResolvedRef, RuntimesView, SearchFacet, SearchItem, SearchKind, SttView } from "../shared/api-types";
 import type { AxeApi } from "../shared/ipc";
 import { CAP } from "../shared/protocol";
 import { unwrap, useAxe } from "./api";
@@ -794,6 +794,11 @@ export async function hubLoadUntil(api: AxeApi, chatId: number, targetId: number
 /** Opens (or finds) the thread of message `m` via the Main hub. */
 export async function hubThreadOf(api: AxeApi, chatId: number, msgId: number): Promise<Chat> {
   return unwrap(api.hubAction({ type: "openThread", chatId, msgId }));
+}
+
+/** Updates a chat/thread's title, wake policy, or archive state via the Main hub. */
+export async function hubUpdateChat(api: AxeApi, chatId: number, body: ChatEditBody): Promise<Chat> {
+  return unwrap(api.hubAction({ type: "updateChat", chatId, body }));
 }
 
 /** Subscribes to `doc.detail` via the Main-hosted data hub. */

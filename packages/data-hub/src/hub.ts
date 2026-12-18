@@ -1129,9 +1129,18 @@ export class AxeDataHub {
       }
       case "chat_changed": {
         const seq = ++this.liveSeq;
+        const prev = this.chats.get(e.chat.id)?.data;
         this.upsertChat(e.chat, seq);
         this.addChatToList(e.chat.id);
         this.syncThreadSlicesForChat(e.chat);
+        this.syncChatSearchSlicesForChat(e.chat);
+        if (e.chat.kind === "thread" && e.chat.parent_chat_id != null) {
+          const wasArchived = !!prev?.archived_at;
+          const isArchived = !!e.chat.archived_at;
+          if (wasArchived !== isArchived && e.chat.root_message_id != null) {
+            this.syncRootMessageThreadArchived(e.chat.parent_chat_id, e.chat.root_message_id, e.chat, isArchived, seq);
+          }
+        }
         this.notifyChatsAndSearches();
         return;
       }
@@ -1294,7 +1303,7 @@ export class AxeDataHub {
       case "openThread": {
         const rootMsg = this.messages.get(a.msgId)?.data;
         const known = rootMsg?.thread ? this.chats.get(rootMsg.thread.chat_id)?.data : undefined;
-        if (known) {
+        if (known && !known.archived_at) {
           if (known.last_message == null) this.ensureEmptyThreadSlice(known.id);
           return { ok: true, value: known } as HubActionResult<A>;
         }
@@ -1308,6 +1317,38 @@ export class AxeDataHub {
           if (t.last_message == null) this.ensureEmptyThreadSlice(t.id);
           this.notifyChatsAndSearches();
           this.notifyMessages(a.chatId);
+        }
+        return res as HubActionResult<A>;
+      }
+      case "updateChat": {
+        if (!this.transport.updateChat) {
+          return { ok: false, status: 501, error: "chat updates are not supported" } as HubActionResult<A>;
+        }
+        const res = await this.transport.updateChat(a.chatId, a.body);
+        if (res.ok) {
+          const seq = ++this.liveSeq;
+          const prev = this.chats.get(a.chatId)?.data;
+          const next = res.value;
+          this.upsertChat(next, seq);
+          this.addChatToList(next.id);
+          this.syncThreadSlicesForChat(next);
+          this.syncChatSearchSlicesForChat(next);
+          if (next.kind === "thread" && next.parent_chat_id != null) {
+            const wasArchived = !!prev?.archived_at;
+            const isArchived = !!next.archived_at;
+            if (wasArchived !== isArchived) {
+              const hadMessages = next.last_message != null || prev?.last_message != null;
+              if (hadMessages) {
+                const deltaTotal = isArchived ? -1 : 1;
+                const deltaUnread = isArchived ? -(prev?.unread ?? next.unread) : next.unread;
+                this.adjustParentThreadSummary(next.parent_chat_id, deltaTotal, deltaUnread, seq);
+              }
+              if (next.root_message_id != null) {
+                this.syncRootMessageThreadArchived(next.parent_chat_id, next.root_message_id, next, isArchived, seq);
+              }
+            }
+          }
+          this.notifyChatsAndSearches();
         }
         return res as HubActionResult<A>;
       }
@@ -2211,8 +2252,9 @@ export class AxeDataHub {
 
   private upsertMessage(m: ChatMessage, liveRev: number): void {
     const existing = this.messages.get(m.id);
-    // Preserve thread summary if an edit/event payload omits it.
-    const merged: ChatMessage = existing?.data.thread && !m.thread ? { ...m, thread: existing.data.thread } : m;
+    // Preserve thread summary if an edit/event payload omits it (`undefined`),
+    // but allow an explicit `null` to clear it (e.g. when the thread is archived).
+    const merged: ChatMessage = existing?.data.thread && m.thread === undefined ? { ...m, thread: existing.data.thread } : m;
     this.messages.set(m.id, {
       data: merged,
       rev: ++this.entityRev,
@@ -2223,7 +2265,7 @@ export class AxeDataHub {
   private mergeRestMessage(m: ChatMessage, startSeq: number): void {
     const existing = this.messages.get(m.id);
     if (existing && existing.liveRev > startSeq) return;
-    const merged: ChatMessage = existing?.data.thread && !m.thread ? { ...m, thread: existing.data.thread } : m;
+    const merged: ChatMessage = existing?.data.thread && m.thread === undefined ? { ...m, thread: existing.data.thread } : m;
     this.messages.set(m.id, {
       data: merged,
       rev: ++this.entityRev,
@@ -2487,6 +2529,61 @@ export class AxeDataHub {
         slice.rev++;
       }
     }
+  }
+
+  private syncChatSearchSlicesForChat(chat: Chat): void {
+    const isArchived = !!chat.archived_at;
+    for (const slice of this.chatSearches.values()) {
+      const has = slice.ids.includes(chat.id);
+      if (isArchived) {
+        if (has) {
+          slice.ids = slice.ids.filter((id) => id !== chat.id);
+          slice.rev++;
+        }
+        continue;
+      }
+      if (slice.chatKind && chat.kind !== slice.chatKind) continue;
+      if (slice.q) {
+        const term = slice.q.toLowerCase();
+        const parent = chat.parent_chat_id != null ? this.chats.get(chat.parent_chat_id)?.data : undefined;
+        const matches =
+          chat.title.toLowerCase().includes(term) ||
+          (parent?.title.toLowerCase().includes(term) ?? false) ||
+          chat.members.some((m) => m.principal.startsWith("bot:") && m.principal.slice(4).toLowerCase().includes(term));
+        if (!matches && has) {
+          slice.ids = slice.ids.filter((id) => id !== chat.id);
+          slice.rev++;
+        } else if (matches && !has && slice.status === "ready") {
+          slice.ids = [chat.id, ...slice.ids];
+          slice.rev++;
+        } else if (has) {
+          slice.rev++;
+        }
+      } else if (has) {
+        slice.rev++;
+      }
+    }
+  }
+
+  private syncRootMessageThreadArchived(
+    parentChatId: number,
+    rootMessageId: number,
+    thread: Chat,
+    archived: boolean,
+    seq: number,
+  ): void {
+    const rec = this.messages.get(rootMessageId);
+    if (!rec) return;
+    const nextThread = archived
+      ? null
+      : {
+          chat_id: thread.id,
+          reply_count: Math.max(rec.data.thread?.reply_count ?? 0, thread.last_message != null ? 1 : 0),
+          last_at: rec.data.thread?.last_at ?? thread.updated_at,
+          unread: thread.unread,
+        };
+    this.upsertMessage({ ...rec.data, thread: nextThread }, seq);
+    this.notifyMessages(parentChatId);
   }
 
   private adjustParentThreadSummary(parentChatId: number | null, deltaTotal: number, deltaUnread: number, seq: number): void {
