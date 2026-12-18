@@ -512,18 +512,31 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 - **Owner calls** apply immediately without a lease (no window frame,
   attribution line only) and pause any active bot driver. Task runs and
   non-run credentials are refused with `rc_denied`.
-- **Bot per-run leases and consent:** a bot run's first `axe rc` call validates
-  the request and opens a consent dialog (**Don't allow**, **Always allow `<bot>`**,
-  **Allow once** for this run only), waiting up to `--consent-timeout` (default 60 s,
-  max 120 s; `--no-wait` returns `rc_consent_pending` immediately). Clicking
-  **Allow once** executes that exact pending request immediately in the same live
-  run; **Always allow** executes it and also stores the bot locally on this Mac
-  (revocable in **Settings → Remote Control**). Unanswered prompts expire cleanly
+- **Bot consent scopes and local settings:** when a bot run calls `axe rc`
+  without an active run or per-bot grant, Desktop validates the request first
+  and opens a consent dialog with three scopes (plus **Don't allow**), waiting
+  up to `--consent-timeout` (default 60 s, max 120 s; `--no-wait` returns
+  `rc_consent_pending` immediately):
+  - **Allow once** — executes that exact request (bound to verb, path, and
+    payload) once in the same live run without creating a run lease; the next
+    request prompts again. A one-time `show` does not authorize later reads or
+    writes, and a one-time `watch` covers only that read-only stream.
+  - **Allow this run** — grants all supported remote-control actions (reads,
+    watch, layout/view controls, and settings such as `settings.theme` and
+    `companion.side`) for that bot run without repeat prompts until the run
+    ends.
+  - **Always allow `<bot>`** — grants the same supported window and settings
+    controls for that bot across runs on this Mac until revoked.
+  **Settings → Remote Control** has a master **Allow remote control** on/off
+  switch (turning it on does not automatically grant permission to bots; turning
+  it off ends all active control and pending requests) and the
+  **Always-allowed bots** list, which carries the exact same permission as
+  **Always allow**; clicking **Revoke** immediately ends active control and
+  invalidates pending requests for that bot. Unanswered prompts expire cleanly
   with `rc_consent_timeout` without incrementing the refusal counter; three
   consecutive refusals mute that bot's prompts until re-enabled in Settings.
-  `private` reads are owner-only, `view` writes are permitted under a lease,
-  `settings` and `destructive` entries always ask individually (and execute once
-  on approval), and `data` entries are never bot-writable.
+  `private` reads (`companion.messages`) stay owner-only and `data` entries are
+  never bot-writable.
 - **Driving indicator, pause, takeover and undo:** a reading bot shows a
   compact neutral `<bot> · Watching` pill (**Stop**, full detail in tooltip);
   a writing bot shows an inset info-blue window frame, a compact `<bot> · Driving`

@@ -580,8 +580,8 @@ export const validate = {
   rcConsent(promptId: unknown, decision: unknown) {
     const pid = text(promptId, "id", 64);
     if (!/^rcp-[0-9]+$/.test(pid)) throw new InvalidPayload("id: a consent prompt id");
-    if (decision !== "allow_once" && decision !== "always_allow" && decision !== "deny") {
-      throw new InvalidPayload("decision: allow_once, always_allow or deny");
+    if (decision !== "allow_once" && decision !== "allow_run" && decision !== "always_allow" && decision !== "deny") {
+      throw new InvalidPayload("decision: allow_once, allow_run, always_allow or deny");
     }
     return [pid, decision as RcConsentDecision] as const;
   },

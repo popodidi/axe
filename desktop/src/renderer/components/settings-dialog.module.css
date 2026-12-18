@@ -608,7 +608,9 @@
     flex-wrap: wrap;
   }
   .row[data-wide] .labelCell {
+    flex: 1 1 100%;
     width: auto;
+    max-width: 100%;
   }
   .input,
   .value [data-select] {

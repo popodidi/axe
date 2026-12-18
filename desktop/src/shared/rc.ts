@@ -63,7 +63,7 @@ export type RcCancel = { rid: number };
 export type RcRunEnded = { run: number };
 
 export type RcLeaseState = "pending" | "watching" | "driving" | "paused" | "ended";
-export type RcLeaseEndReason = "ended" | "taken_over" | "idle" | "disabled" | "denied" | "disconnected" | "run_ended";
+export type RcLeaseEndReason = "ended" | "taken_over" | "idle" | "disabled" | "revoked" | "denied" | "disconnected" | "run_ended";
 
 /** One per-run bot lease, exposed read-only as `rc.leases` and in `lease` watch events. */
 export type RcLeaseView = {
@@ -76,7 +76,7 @@ export type RcLeaseView = {
   end_reason?: RcLeaseEndReason;
 };
 
-export type RcConsentKind = "lease" | "settings" | "destructive";
+export type RcConsentKind = "request" | "destructive";
 
 export type RcConsentPrompt = {
   id: string;
@@ -84,11 +84,11 @@ export type RcConsentPrompt = {
   run: number;
   bot: string;
   reason: string;
-  /** For settings/destructive individual consent: what is being changed. */
+  /** Exact action/request that Allow once will execute. */
   detail?: string;
 };
 
-export type RcConsentDecision = "allow_once" | "always_allow" | "deny";
+export type RcConsentDecision = "allow_once" | "allow_run" | "always_allow" | "deny";
 
 export type RcAttribution = {
   id: number;
@@ -98,6 +98,8 @@ export type RcAttribution = {
   paths: string[];
   at: string;
   canUndo: boolean;
+  /** True when the change came from a one-shot Allow once grant (no active run lease). */
+  oneShot?: boolean;
   target: "companion" | "window";
 };
 

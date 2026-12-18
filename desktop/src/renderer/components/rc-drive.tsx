@@ -203,8 +203,8 @@ export function RcAttributionBar({ drive }: { drive: RcDriveView }) {
   const api = useAxe();
   const ch = drive.lastChange;
   if (!ch) return null;
-  // Show while driving/paused, or for owner CLI writes (which have no frame/pill).
-  if (!ch.isOwner && !drive.driver) return null;
+  // Show while driving/paused, for owner CLI writes, or for one-shot Allow once writes.
+  if (!ch.isOwner && !ch.oneShot && !drive.driver) return null;
   return (
     <div className={styles.attribution} data-testid="rc-attribution" role="status">
       <span>
@@ -219,12 +219,14 @@ export function RcAttributionBar({ drive }: { drive: RcDriveView }) {
   );
 }
 
-/** Layer-4 App Modal for bot consent (initial per-run lease with W1 Always
- * allow, or individual settings/destructive approval without Always allow).
+/** Layer-4 App Modal for bot consent with three explicit scopes:
+ * Allow once (this action only), Allow this run (all supported RC controls
+ * until this run ends), and Always allow <bot> (across runs until revoked).
  * Stacks above global search (⌘K). */
 export function RcConsentDialog({ drive }: { drive: RcDriveView }) {
   const api = useAxe();
   const [busy, setBusy] = useState(false);
+  const onceRef = useRef<HTMLButtonElement>(null);
   const prompt = drive.prompt;
   if (!prompt) return null;
 
@@ -237,12 +239,10 @@ export function RcConsentDialog({ drive }: { drive: RcDriveView }) {
     }
   };
 
-  const isLease = prompt.kind === "lease";
-  const title = isLease
-    ? `${prompt.bot} wants to control this window`
-    : prompt.kind === "destructive"
-      ? `${prompt.bot} wants to run a destructive action`
-      : `${prompt.bot} wants to change a setting`;
+  const isDestructive = prompt.kind === "destructive";
+  const title = isDestructive
+    ? `${prompt.bot} wants to run a destructive action`
+    : `${prompt.bot} wants to control this window`;
 
   return (
     <Dialog
@@ -252,34 +252,75 @@ export function RcConsentDialog({ drive }: { drive: RcDriveView }) {
       }}
       title={title}
       busy={busy}
+      initialFocus={onceRef}
     >
       <div className={styles.consentBody} data-testid="rc-consent-dialog" data-rc-consent="">
-        {prompt.detail && (
-          <div className={styles.consentReason} data-testid="rc-consent-detail">
-            <code>{prompt.detail}</code>
+        {(prompt.detail || prompt.reason) && (
+          <div className={styles.consentSummary}>
+            {prompt.detail && (
+              <div className={styles.consentDetail} data-testid="rc-consent-detail">
+                <code>{prompt.detail}</code>
+              </div>
+            )}
+            {prompt.reason && (
+              <div className={styles.consentReasonText} data-testid="rc-consent-reason">
+                {prompt.reason}
+              </div>
+            )}
           </div>
         )}
-        {prompt.reason && (
-          <div className={styles.consentReason} data-testid="rc-consent-reason">
-            {prompt.reason}
-          </div>
-        )}
-        <p className={styles.consentNote}>
-          {isLease
-            ? "Allow once grants control for this run only. You can take over at any time with ⌘."
-            : "Settings and destructive changes always ask once, even for always-allowed bots."}
-        </p>
-        <div className={styles.consentActions}>
+        <div className={styles.consentChoices} role="group" aria-label="Permission scope">
+          <button
+            ref={onceRef}
+            type="button"
+            className={styles.consentChoice}
+            data-primary=""
+            disabled={busy}
+            onClick={() => void decide("allow_once")}
+            data-testid="rc-consent-once"
+          >
+            <span className={styles.consentChoiceTitle}>Allow once</span>
+            <span className={styles.consentChoiceDesc}>
+              This action only. Next request asks again.
+            </span>
+          </button>
+          {!isDestructive && (
+            <>
+              <button
+                type="button"
+                className={styles.consentChoice}
+                disabled={busy}
+                onClick={() => void decide("allow_run")}
+                data-testid="rc-consent-run"
+              >
+                <span className={styles.consentChoiceTitle}>Allow this run</span>
+                <span className={styles.consentChoiceDesc}>
+                  All window and settings controls until this run ends.
+                </span>
+              </button>
+              <button
+                type="button"
+                className={styles.consentChoice}
+                disabled={busy}
+                onClick={() => void decide("always_allow")}
+                data-testid="rc-consent-always"
+              >
+                <span className={styles.consentChoiceTitle}>Always allow {prompt.bot}</span>
+                <span className={styles.consentChoiceDesc}>
+                  All window and settings controls across runs, until revoked.
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+        <div className={styles.consentFooter}>
+          <span className={styles.consentNote}>
+            {isDestructive
+              ? "Destructive actions always ask once."
+              : "Take over at any time with ⌘."}
+          </span>
           <Button variant="ghost" disabled={busy} onClick={() => void decide("deny")} data-testid="rc-consent-deny">
             Don&apos;t allow
-          </Button>
-          {isLease && (
-            <Button variant="secondary" disabled={busy} onClick={() => void decide("always_allow")} data-testid="rc-consent-always">
-              Always allow {prompt.bot}
-            </Button>
-          )}
-          <Button variant="primary" disabled={busy} onClick={() => void decide("allow_once")} data-testid="rc-consent-once">
-            Allow once
           </Button>
         </div>
       </div>
@@ -287,8 +328,8 @@ export function RcConsentDialog({ drive }: { drive: RcDriveView }) {
   );
 }
 
-/** Settings > Remote Control panel: master On/Off switch, revocable W1
- * always-allowed bots list, and muted bots list. */
+/** Settings > Remote Control panel: master On/Off switch, revocable
+ * Always-allowed bots list (same permission as Always allow), and muted bots. */
 export function RcSettingsPanel({ rc }: { rc: RcSettings }) {
   const api = useAxe();
   const revoke = (bot: string) =>
@@ -302,17 +343,21 @@ export function RcSettingsPanel({ rc }: { rc: RcSettings }) {
         <PanelHead label="Remote control" />
         <SwitchRow
           label="Allow remote control"
-          hint="Let the CLI and consented bot runs read and arrange this window. Turning off ends all active leases."
+          hint="Master on/off switch for CLI and bot remote control. Does not grant bots permission automatically. Turning off ends active control and pending requests."
           checked={rc.enabled}
           onChange={(enabled) => void api.setAppSettings({ rc: { enabled } })}
         />
       </Panel>
       <Panel aria-label="Always-allowed bots">
         <PanelHead label="Always-allowed bots" meta={`${rc.allowedBots.length}`} />
-        <Row label="Allowed on this Mac" wide>
+        <Row
+          label="Allowed on this Mac"
+          hint="Same as Always allow: grants all supported window and settings controls across runs until revoked."
+          wide
+        >
           {rc.allowedBots.length === 0 ? (
             <span className={styles.emptyHint} data-testid="rc-allowed-empty">
-              No bots are always allowed. Each bot run asks once.
+              No bots are always allowed. Bots ask to allow once, for this run, or always.
             </span>
           ) : (
             <div className={styles.botList} data-testid="rc-allowed-list">
