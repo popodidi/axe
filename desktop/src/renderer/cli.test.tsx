@@ -16,7 +16,7 @@ import { goTo, openSettings } from "../test/settings";
 const SYS = "/usr/local/bin/axe";
 const USER = "/Users/me/.local/bin/axe";
 const BREW = "/opt/homebrew/bin/axe";
-const APPBIN = "/Applications/Axe Desktop.app/Contents/Resources/bin/axe";
+const APPBIN = "/Applications/Axe.app/Contents/Resources/bin/axe";
 const manual = (path: string): CliEntry => ({ path, kind: "manual", onPath: true });
 
 describe("First run: Install axe command in PATH", () => {
@@ -104,7 +104,7 @@ describe("Settings: CLI PATH", () => {
 
 describe("Stale link banner", () => {
   it("offers one-click repair on launch", async () => {
-    const api = new MockApi().setCli([{ path: SYS, kind: "stale", target: "/Users/me/Downloads/Axe Desktop.app/Contents/Resources/bin/axe", onPath: true }]);
+    const api = new MockApi().setCli([{ path: SYS, kind: "stale", target: "/Users/me/Downloads/Axe.app/Contents/Resources/bin/axe", onPath: true }]);
     mountApp(api);
     const banner = await screen.findByTestId("cli-banner");
     expect(banner.textContent).toContain(`axe at ${SYS} points to an old Axe`);

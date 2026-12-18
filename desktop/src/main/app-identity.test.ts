@@ -1,17 +1,16 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { APP_DISPLAY_NAME, LEGACY_USER_DATA_DIR, resolveUserDataPath } from "./app-identity";
+import { APP_DISPLAY_NAME, resolveUserDataPath } from "./app-identity";
 
 describe("app-identity", () => {
-  it("exposes Axe as the display name and preserves the legacy packaged userData dir", () => {
+  it("exposes Axe as the display name and isolates packaged profiles from previous app names", () => {
     expect(APP_DISPLAY_NAME).toBe("Axe");
-    expect(LEGACY_USER_DATA_DIR).toBe("Axe Desktop");
     expect(
       resolveUserDataPath({
         isPackaged: true,
         appDataDir: "/Users/me/Library/Application Support",
       }),
-    ).toBe(join("/Users/me/Library/Application Support", "Axe Desktop"));
+    ).toBe(join("/Users/me/Library/Application Support", "Axe"));
   });
 
   it("honors AXE_DESKTOP_USER_DATA over the packaged default", () => {

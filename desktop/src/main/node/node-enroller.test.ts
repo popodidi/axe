@@ -63,7 +63,7 @@ function setup(opts: { taken?: string[]; deleteStatus?: number; noJoinCodes?: bo
     const k = ringKey();
     writeFileSync(file, JSON.stringify({ key: k.pkcs8, server, name: n, epoch: 0 }), { mode: 0o600 });
   };
-  const enroller = new NodeEnroller({ store, axe: "/Applications/Axe Desktop.app/Contents/Resources/bin/axe", env: async () => ({ HOME: dir, PATH: "/usr/bin" }), fetch, join: join_, hostName: () => "macbook-pro" });
+  const enroller = new NodeEnroller({ store, axe: "/Applications/Axe.app/Contents/Resources/bin/axe", env: async () => ({ HOME: dir, PATH: "/usr/bin" }), fetch, join: join_, hostName: () => "macbook-pro" });
   const remote = (apiKey: string | undefined = API_KEY, nodeKey?: string) =>
     store.create({ name: "Cloud", server: { mode: "remote", url: "https://me.axe-os.app", apiKey }, node: { enabled: true, nodeKey } });
   return { dir, store, enroller, nodes, calls, joins, remote };
@@ -72,7 +72,7 @@ function setup(opts: { taken?: string[]; deleteStatus?: number; noJoinCodes?: bo
 describe("NodeEnroller", () => {
   it("enrolls a remote profile's node once, as host-name-2 when the name is taken", async () => {
     const t = setup({ taken: ["macbook-pro"] });
-    const p = t.remote();
+    const p = await t.remote();
     const got = await t.enroller.prepare(p);
     expect(t.calls[0]).toEqual({ method: "POST", path: "/api/nodes/join-codes", auth: `Bearer ${API_KEY}` });
     expect(t.joins).toEqual([{ server: "https://me.axe-os.app", code: "CODE-1", name: "macbook-pro", file: identityFile(p.node.dir!) }]);
@@ -97,7 +97,7 @@ describe("NodeEnroller", () => {
 
   it("puts a lost identity file back well above the epoch the node last used", async () => {
     const t = setup();
-    const p = await t.enroller.prepare(t.remote());
+    const p = await t.enroller.prepare(await t.remote());
     const file = identityFile(p.node.dir!);
     // The node raised its epoch at three starts.
     const id = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
@@ -114,7 +114,7 @@ describe("NodeEnroller", () => {
 
   it("uses a pairing link's join code instead of minting one", async () => {
     const t = setup();
-    const p = t.remote(undefined);
+    const p = await t.remote(undefined);
     t.enroller.offerCode(p.id, "PAIR-8x2m");
     const got = await t.enroller.prepare(p);
     expect(t.calls).toEqual([]);
@@ -125,15 +125,15 @@ describe("NodeEnroller", () => {
   it("leaves open, older, local and key-based servers' nodes as they were", async () => {
     const t = setup();
     // No API key and no link: an open LAN server's node runs without an identity.
-    const noKey = t.store.create({ name: "Open", server: { mode: "remote", url: "https://me.axe-os.app" }, node: { enabled: true } });
+    const noKey = await t.store.create({ name: "Open", server: { mode: "remote", url: "https://me.axe-os.app" }, node: { enabled: true } });
     expect((await t.enroller.prepare(noKey)).node.enrollment).toBeUndefined();
     // A server before join codes: the same.
     const old = setup({ noJoinCodes: true });
-    expect((await old.enroller.prepare(old.remote())).node.enrollment).toBeUndefined();
+    expect((await old.enroller.prepare(await old.remote())).node.enrollment).toBeUndefined();
     expect(old.joins).toEqual([]);
-    const legacy = t.remote(API_KEY, "axe_node_legacy_key");
+    const legacy = await t.remote(API_KEY, "axe_node_legacy_key");
     expect((await t.enroller.prepare(legacy)).node.enrollment).toBeUndefined();
-    const local = t.store.create({ server: { mode: "local" }, node: { enabled: true } });
+    const local = await t.store.create({ server: { mode: "local" }, node: { enabled: true } });
     // A stray identity file (a removed enrollment's) is not used.
     writeFileSync(identityFile(local.node.dir!), "{}");
     expect((await t.enroller.prepare(local)).node.enrollment).toBeUndefined();
@@ -144,7 +144,7 @@ describe("NodeEnroller", () => {
   it("does not join when its key could not be kept", async () => {
     const t = setup();
     const store = new ProfileStore({ file: null, root: join(t.dir, "mem"), box: { kind: () => "unavailable", encrypt: () => "x", decrypt: () => "x" } });
-    const p = store.create({ server: { mode: "remote", url: "https://me.axe-os.app" }, node: { enabled: true } });
+    const p = await store.create({ server: { mode: "remote", url: "https://me.axe-os.app" }, node: { enabled: true } });
     const e = new NodeEnroller({ store, axe: "/x/axe", env: async () => ({ HOME: t.dir, PATH: "" }), fetch: async () => new Response(), join: async () => void t.joins.push({ server: "", code: "", name: "", file: "" }) });
     e.offerCode(p.id, "PAIR-1234");
     await expect(e.prepare(p)).rejects.toThrow(/no secure key storage/);
@@ -153,19 +153,19 @@ describe("NodeEnroller", () => {
 
   it("stays enrolled when turned off, and refuses another server", async () => {
     const t = setup();
-    const p = await t.enroller.prepare(t.remote());
-    t.store.update(p.id, { nodeEnabled: false });
+    const p = await t.enroller.prepare(await t.remote());
+    await t.store.update(p.id, { nodeEnabled: false });
     expect(t.store.get(p.id)!.node).toMatchObject({ enabled: false, enrollment: { name: "macbook-pro" } });
-    t.store.update(p.id, { nodeEnabled: true });
+    await t.store.update(p.id, { nodeEnabled: true });
     await t.enroller.prepare(t.store.get(p.id)!);
     expect(t.joins).toHaveLength(1);
-    t.store.update(p.id, { url: "https://other.example.com", apiKey: API_KEY });
+    await t.store.update(p.id, { url: "https://other.example.com", apiKey: API_KEY });
     await expect(t.enroller.prepare(t.store.get(p.id)!)).rejects.toThrow(/enrolled as macbook-pro on me.axe-os.app/);
   });
 
   it("drops a pairing code that failed: the next try mints its own", async () => {
     const t = setup();
-    const p = t.remote();
+    const p = await t.remote();
     t.enroller.offerCode(p.id, "STALE-CODE");
     await expect(t.enroller.prepare(p)).rejects.toThrow(/expired join code/);
     expect((await t.enroller.prepare(t.store.get(p.id)!)).node.enrollment!.name).toBe("macbook-pro");
@@ -174,7 +174,7 @@ describe("NodeEnroller", () => {
 
   it("adopts the identity of an enrollment that was interrupted after the server took it", async () => {
     const t = setup();
-    const p = t.remote();
+    const p = await t.remote();
     const file = identityFile(p.node.dir!);
     const k = ringKey();
     writeFileSync(file, JSON.stringify({ key: k.pkcs8, server: "https://me.axe-os.app", name: "macbook-pro", epoch: 0 }), { mode: 0o600 });
@@ -182,15 +182,15 @@ describe("NodeEnroller", () => {
     expect(got.node.enrollment).toMatchObject({ name: "macbook-pro", pubkey: k.pub });
     expect(t.joins).toEqual([]);
     // One for another server is not.
-    const q = t.remote();
+    const q = await t.remote();
     writeFileSync(identityFile(q.node.dir!), JSON.stringify({ key: k.pkcs8, server: "https://other.example.com", name: "x", epoch: 0 }));
     expect((await t.enroller.prepare(q)).node.enrollment!.name).not.toBe("x");
   });
 
   it("removes only on the server it joined", async () => {
     const t = setup();
-    const p = await t.enroller.prepare(t.remote());
-    t.store.update(p.id, { url: "https://other.example.com", apiKey: API_KEY });
+    const p = await t.enroller.prepare(await t.remote());
+    await t.store.update(p.id, { url: "https://other.example.com", apiKey: API_KEY });
     await expect(t.enroller.remove(t.store.get(p.id)!)).rejects.toThrow(/enrolled on me.axe-os.app, not this profile's server/);
     expect(t.calls.filter((c) => c.method === "DELETE")).toEqual([]);
     expect(t.store.get(p.id)!.node.enrollment).toBeDefined();
@@ -198,7 +198,7 @@ describe("NodeEnroller", () => {
 
   it("removes the node on its server only when asked, then enrolls a new slot", async () => {
     const t = setup();
-    const p = await t.enroller.prepare(t.remote());
+    const p = await t.enroller.prepare(await t.remote());
     const file = identityFile(p.node.dir!);
     await t.enroller.remove(t.store.get(p.id)!);
     expect(t.calls.at(-1)).toEqual({ method: "DELETE", path: "/api/nodes/macbook-pro", auth: `Bearer ${API_KEY}` });
@@ -214,7 +214,7 @@ describe("NodeEnroller", () => {
 
   it("keeps the enrollment when the server refuses the removal", async () => {
     const t = setup({ deleteStatus: 409 });
-    const p = await t.enroller.prepare(t.remote());
+    const p = await t.enroller.prepare(await t.remote());
     await expect(t.enroller.remove(t.store.get(p.id)!)).rejects.toThrow(/macbook-pro was not removed on me.axe-os.app: node has bound bots/);
     expect(t.store.get(p.id)!.node.enrollment!.name).toBe("macbook-pro");
     expect(existsSync(identityFile(p.node.dir!))).toBe(true);

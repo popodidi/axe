@@ -1,6 +1,6 @@
 /**
  * The packaged app's updates on a real Mac (axe-desktop-app.md §5 PR 5
- * Verify): `AXE_DESKTOP_APP=<path to Axe Desktop.app>` (a release build,
+ * Verify): `AXE_DESKTOP_APP=<path to Axe.app>` (a release build,
  * e.g. mounted from its `.dmg`; without it, the unpackaged build in out/).
  *
  * 1. Against a fake GitHub on loopback (`AXE_DESKTOP_UPDATE_API`) with a
@@ -43,16 +43,16 @@ test.beforeAll(async () => {
 
 test.afterAll(() => new Promise<void>((ok) => server.close(() => ok())));
 
-async function launch(env: Record<string, string>): Promise<ElectronApplication> {
+async function launch(env: Record<string, string>, useServer = true): Promise<ElectronApplication> {
   const home = mkdtempSync(join(tmpdir(), "axe-desktop-updates-"));
   const app = await electron.launch({
-    ...(APP ? { executablePath: join(APP, "Contents", "MacOS", "Axe Desktop"), args: [] } : { args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])] }),
+    ...(APP ? { executablePath: join(APP, "Contents", "MacOS", "Axe"), args: [] } : { args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])] }),
     env: {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
       HOME: home,
       DISPLAY: process.env.DISPLAY ?? "",
       XAUTHORITY: process.env.XAUTHORITY ?? "",
-      AXE_SERVER: "http://127.0.0.1:9",
+      ...(useServer ? { AXE_SERVER: "http://127.0.0.1:9" } : {}),
       AXE_TOKEN_FILE: join(home, "no-token"),
       AXE_DESKTOP_USER_DATA: join(home, "user-data"),
       AXE_DESKTOP_SUPERVISOR: "none",
@@ -73,6 +73,22 @@ type Hooks = {
   updates: { state: UpdateState; check(): Promise<UpdateState>; whenIdle(): Promise<void> };
   tray: { items(): { id: string; label: string }[]; badged: boolean };
 };
+
+test("first launch without AXE_SERVER opens responsive setup", async () => {
+  gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);
+  const app = await launch({ AXE_DESKTOP_UPDATE_API: base }, false);
+  try {
+    if (APP) expect(await app.evaluate(({ app }) => app.getName())).toBe("Axe");
+    const page = await app.firstWindow();
+    await expect(page.getByTestId("profile-setup")).toBeVisible();
+    await page.getByText("Remote Server", { exact: true }).click();
+    await expect(page.getByLabel("Server URL")).toBeVisible();
+    await page.getByText("This Mac (Local)", { exact: true }).click();
+    await expect(page.getByLabel("Server URL")).toBeHidden();
+  } finally {
+    await app.close();
+  }
+});
 
 test("a newer release on the feed: the unsigned build prompts and opens the DMG", async () => {
   // Above any build's version; its schema above any database's.
@@ -96,7 +112,7 @@ test("a newer release on the feed: the unsigned build prompts and opens the DMG"
   await banner.getByRole("button", { name: "Download DMG ↗" }).click();
   await expect
     .poll(() => app.evaluate(() => (globalThis as { __opened?: string[] }).__opened))
-    .toEqual([`${base}/popodidi/axe/releases/download/v${next}/Axe-Desktop-${next}-arm64.dmg`]);
+    .toEqual([`${base}/popodidi/axe/releases/download/v${next}/Axe-${next}-arm64.dmg`]);
   await app.close();
 });
 

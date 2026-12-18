@@ -227,7 +227,7 @@ export class ProfileActivator {
       // Stay on the current profile and reconnect to it.
       const error = this.state.error;
       const cur = this.d.store.activeId ? this.d.store.get(this.d.store.activeId) : undefined;
-      if (cur && !this.closed) await this.d.client.connect({ serverUrl: serverUrlOf(cur), bearerToken: this.d.store.secret(cur.server.tokenRef) });
+      if (cur && !this.closed) await this.d.client.connect({ serverUrl: serverUrlOf(cur), bearerToken: await this.d.store.secret(cur.server.tokenRef) });
       return this.set({ phase: "failed", step: undefined, target: undefined, error: `${error}; the switch was cancelled` });
     }
 
@@ -266,7 +266,7 @@ export class ProfileActivator {
         this.running.node = target;
         const ready = this.d.enroll ? await this.d.enroll.prepare(target) : target;
         this.running.node = ready;
-        const node = await this.d.node.start(ready, { url: serverUrlOf(ready), nodeKey: this.d.store.secret(ready.node.tokenRef) });
+        const node = await this.d.node.start(ready, { url: serverUrlOf(ready), nodeKey: await this.d.store.secret(ready.node.tokenRef) });
         this.set({ node });
       } catch (e) {
         await this.stopNode();
@@ -276,7 +276,8 @@ export class ProfileActivator {
     }
     if (this.pending || this.closed) return this.set({ phase: this.closed ? "idle" : "switching", step: undefined });
     this.step("connect_client", target.id);
-    const bearerToken = this.d.store.secret(target.server.tokenRef);
+    const bearerToken = await this.d.store.secret(target.server.tokenRef);
+    if (this.pending || this.closed) return this.set({ phase: this.closed ? "idle" : "switching", step: undefined });
     await this.d.client.connect({ serverUrl: serverUrlOf(target), bearerToken });
     this.set({ phase: "ready", step: undefined, target: undefined, error: nodeError });
   }
@@ -302,7 +303,7 @@ export class ProfileActivator {
     // Quitting once stopped: no reconnect.
     if (cur && !this.closed && !(quit && stopped)) {
       this.step("connect_client", cur.id);
-      await this.d.client.connect({ serverUrl: serverUrlOf(cur), bearerToken: this.d.store.secret(cur.server.tokenRef) });
+      await this.d.client.connect({ serverUrl: serverUrlOf(cur), bearerToken: await this.d.store.secret(cur.server.tokenRef) });
     }
     this.set({ ...parts, phase: stopped ? (cur ? "ready" : "idle") : "failed", step: undefined, target: undefined, error, core: undefined, runs: undefined });
   }

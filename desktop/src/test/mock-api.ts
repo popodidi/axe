@@ -1533,7 +1533,7 @@ export function runtimeOf(harness: string, name: string, ready: boolean): Runtim
   };
 }
 
-const BUNDLED = "/Applications/Axe Desktop.app/Contents/Resources/bin/axe";
+const BUNDLED = "/Applications/Axe.app/Contents/Resources/bin/axe";
 const SYSTEM = "/usr/local/bin/axe";
 
 /** A status as Main's CliInstaller would report `entries` (PATH order). */

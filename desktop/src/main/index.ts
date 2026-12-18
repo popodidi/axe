@@ -56,7 +56,7 @@ import type { StopHow } from "./profile/parts";
 import { filePointers } from "./profile/pointers";
 import { ProfileActivator, type DrainAction, type DrainQuestion } from "./profile/profile-activator";
 import { ProfileStore } from "./profile/profile-store";
-import { memoryBox, safeStorageBox } from "./profile/secrets";
+import { macKeychainBox, memoryBox, safeStorageBox } from "./profile/secrets";
 import { WEB_PREFERENCES, csp, isAppUrl } from "./security";
 import { ServerController, healthy } from "./server/server-controller";
 import { AppSettingsStore } from "./settings";
@@ -83,8 +83,6 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "axe-component", privileges: { standard: true, secure: true } },
 ]);
 
-// Tests and parallel runs keep their state apart; packaged builds keep the
-// legacy `Axe Desktop` userData directory so profiles and settings stay intact.
 const userDataOverride = resolveUserDataPath({
   envUserData: process.env.AXE_DESKTOP_USER_DATA,
   isPackaged: app.isPackaged,
@@ -246,8 +244,8 @@ app.whenReady().then(async () => {
   const env = envProfile();
   const store = env
     ? new ProfileStore({ file: null, root: join(userData, "profiles"), box: memoryBox() })
-    : new ProfileStore({ file: join(userData, "profiles.json"), root: join(userData, "profiles"), box: safeStorageBox(safeStorage) });
-  if (env) store.setActive(store.create(env).id);
+    : new ProfileStore({ file: join(userData, "profiles.json"), root: join(userData, "profiles"), box: process.platform === "darwin" ? macKeychainBox(safeStorage) : safeStorageBox(safeStorage, process.platform) });
+  if (env) store.setActive((await store.create(env)).id);
   const settings = new AppSettingsStore(env ? null : join(userData, "settings.json"), { legacy: () => store.legacyApp, env: process.env });
   // What the window shows (setViewing): banners stay quiet for it while focused.
   let viewing: number[] = [];

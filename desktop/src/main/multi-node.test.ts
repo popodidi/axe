@@ -144,7 +144,7 @@ describe("one-step pairing (task 3715)", () => {
     expect(r).toMatchObject({ ok: true, value: { name: "me.axe-os.app", server: { mode: "remote", url: "https://me.axe-os.app", hasKey: true }, node: { enabled: true } } });
     expect(redeemed).toEqual([["https://me.axe-os.app", pair]]);
     const id = (r.value as { id: string }).id;
-    expect(t.store.secret(t.store.get(id)!.server.tokenRef)).toBe("axe_k_PAIRED");
+    expect(await t.store.secret(t.store.get(id)!.server.tokenRef)).toBe("axe_k_PAIRED");
     // The key is nowhere in what the renderer gets.
     expect(JSON.stringify(r)).not.toContain("axe_k_PAIRED");
     expect(t.offered).toEqual([]);

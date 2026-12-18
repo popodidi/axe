@@ -143,7 +143,7 @@ export class NodeEnroller {
     if (e) {
       if (p.server.mode !== "remote" || origin(e.server) !== origin(p.server.url))
         throw new EnrollError(`it is enrolled as ${e.name} on ${new URL(e.server).host}: turn it off and remove it there first`);
-      this.materialize(p, file);
+      await this.materialize(p, file);
       return this.d.store.get(p.id) ?? p;
     }
     const left = readIdentity(file);
@@ -160,9 +160,9 @@ export class NodeEnroller {
     return this.enroll(p, p.server.url, file);
   }
 
-  private materialize(p: Profile, file: string) {
+  private async materialize(p: Profile, file: string) {
     const e = p.node.enrollment!;
-    const sealed = this.d.store.secret(e.identityRef);
+    const sealed = await this.d.store.secret(e.identityRef);
     if (sealed === undefined) throw new EnrollError("its key could not be read from the Keychain");
     const want = JSON.parse(sealed) as IdentityFile;
     const have = readIdentity(file);
@@ -177,7 +177,7 @@ export class NodeEnroller {
   private async enroll(p: Profile, server: string, file: string): Promise<Profile> {
     if (!this.d.axe) throw new EnrollError("this build has no bundled axe to enroll it with");
     // Its key could not be kept: joining would take a slot it never uses.
-    if (this.d.store.keyStore() === "unavailable") throw new EnrollError("no secure key storage on this system to keep its key");
+    if (!(await this.d.store.canStoreKey())) throw new EnrollError("no secure key storage on this system to keep its key");
     const offered = this.codes.get(p.id);
     // A link's code works once (or has expired): the next try mints its own.
     this.codes.delete(p.id);
@@ -193,7 +193,7 @@ export class NodeEnroller {
 
   private async call(p: Profile, method: string, path: string, body?: unknown): Promise<{ status: number; value: unknown; error: string }> {
     if (p.server.mode !== "remote") throw new EnrollError("only a remote server enrolls nodes");
-    const key = this.d.store.secret(p.server.tokenRef);
+    const key = await this.d.store.secret(p.server.tokenRef);
     const headers: Record<string, string> = { [PROTOCOL_HEADER]: String(DESKTOP_PROTOCOL) };
     if (key) headers.authorization = `Bearer ${key}`;
     if (body !== undefined) headers["content-type"] = "application/json";

@@ -1148,8 +1148,8 @@ function build(): Real {
   real.boot = () => {
     const env = async () => ({ HOME: dir, PATH: "/usr/bin:/bin" });
     const core = async () => real.build;
-    const sc = new ServerController({ fetch, supervisor: sup, axe: "/Applications/Axe Desktop.app/Contents/Resources/bin/axe", core, env, clock: daemonClock });
-    const nc = new NodeController({ supervisor: sup, axe: "/Applications/Axe Desktop.app/Contents/Resources/bin/axe", core, env, clock: daemonClock });
+    const sc = new ServerController({ fetch, supervisor: sup, axe: "/Applications/Axe.app/Contents/Resources/bin/axe", core, env, clock: daemonClock });
+    const nc = new NodeController({ supervisor: sup, axe: "/Applications/Axe.app/Contents/Resources/bin/axe", core, env, clock: daemonClock });
     const server: ServerPart = {
       start: (p: Profile) => (events.push({ call: "start:server", profile: p.id }), sc.start(p)),
       stop: (p: Profile) => (events.push({ call: "stop:server", profile: p.id }), sc.stop(p)),

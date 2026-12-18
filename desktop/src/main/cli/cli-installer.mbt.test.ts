@@ -214,7 +214,7 @@ class PlaceStale extends Cmd {
   }
   async act(m: Model, r: Real) {
     clear(r, this.l, m);
-    const target = this.how === "gone" ? join(r.root, "Downloads/Axe Desktop.app/Contents/Resources/bin/axe") : r.other;
+    const target = this.how === "gone" ? join(r.root, "Downloads/Axe.app/Contents/Resources/bin/axe") : r.other;
     if (m.ro[this.l]) setRo(r, this.l, false);
     symlinkSync(target, spotOf(r, this.l));
     if (m.ro[this.l]) setRo(r, this.l, true);
@@ -397,8 +397,8 @@ function build(): Real {
   for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true });
   const cellar = join(root, "opt/homebrew/Cellar");
   mkdirSync(cellar, { recursive: true });
-  const bundled = join(root, "Applications/Axe Desktop.app/Contents/Resources/bin/axe");
-  const other = join(root, "home/Applications/Axe Desktop.app/Contents/Resources/bin/axe");
+  const bundled = join(root, "Applications/Axe.app/Contents/Resources/bin/axe");
+  const other = join(root, "home/Applications/Axe.app/Contents/Resources/bin/axe");
   for (const b of [bundled, other]) {
     mkdirSync(dirname(b), { recursive: true });
     writeFileSync(b, "#!/bin/sh\necho bundled\n", { mode: 0o755 });

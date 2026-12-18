@@ -77,8 +77,8 @@ export class FakeGithub {
         prerelease: r.channel === "edge",
         html_url: `${this.dl.replace(/\/download$/, "")}/tag/${tag}`,
         assets: [
-          { name: `Axe-Desktop-${r.version}-arm64.dmg`, browser_download_url: `${base}/Axe-Desktop-${r.version}-arm64.dmg` },
-          { name: `Axe-Desktop-${r.version}-arm64-mac.zip`, browser_download_url: `${base}/Axe-Desktop-${r.version}-arm64-mac.zip` },
+          { name: `Axe-${r.version}-arm64.dmg`, browser_download_url: `${base}/Axe-${r.version}-arm64.dmg` },
+          { name: `Axe-${r.version}-arm64-mac.zip`, browser_download_url: `${base}/Axe-${r.version}-arm64-mac.zip` },
           { name: `${r.channel}-mac.yml`, browser_download_url: `${base}/${r.channel}-mac.yml` },
           // Axe Core's assets ride along on every release.
           { name: `axe-${tag}-macos-aarch64.tar.gz`, browser_download_url: `${base}/axe-${tag}-macos-aarch64.tar.gz` },
@@ -114,10 +114,10 @@ export class FakeGithub {
     const lines = [
       `version: ${version}`,
       "files:",
-      `  - url: Axe-Desktop-${version}-arm64-mac.zip`,
+      `  - url: Axe-${version}-arm64-mac.zip`,
       "    sha512: AAAA",
       "    size: 1",
-      `path: Axe-Desktop-${version}-arm64-mac.zip`,
+      `path: Axe-${version}-arm64-mac.zip`,
       "sha512: AAAA",
       "releaseDate: '2026-12-15T00:00:00.000Z'",
       ...(r.schema !== null ? [`axeSchemaVersion: ${r.schema}`] : []),

@@ -14,7 +14,7 @@ import { NodeController, journalRuns } from "./node/node-controller";
 import type { Profile } from "./profile/profile-store";
 import { ServerController } from "./server/server-controller";
 
-const AXE = "/Applications/Axe Desktop.app/Contents/Resources/bin/axe";
+const AXE = "/Applications/Axe.app/Contents/Resources/bin/axe";
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "axe-controllers-"));

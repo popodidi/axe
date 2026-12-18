@@ -17,7 +17,7 @@ const PRINT_RUNNING = `gui/501/io.axe-os.server = {
 	type = LaunchAgent
 	state = running
 
-	program = /Applications/Axe Desktop.app/Contents/Resources/bin/axe
+	program = /Applications/Axe.app/Contents/Resources/bin/axe
 	environment = {
 		AXE_DESKTOP_PROFILE => this-mac
 	}
@@ -95,7 +95,7 @@ const spec = (dir: string, over: Partial<DaemonSpec> = {}): DaemonSpec => ({
   name: "server",
   profile: "this-mac",
   core: "axe 0.11.0 (abc)",
-  program: "/Applications/Axe Desktop.app/Contents/Resources/bin/axe",
+  program: "/Applications/Axe.app/Contents/Resources/bin/axe",
   args: ["server", "--listen", "127.0.0.1:8790", "--no-auth"],
   env: { HOME: "/Users/me", PATH: "/usr/bin:/bin", AXE_CONFIG: join(dir, "a&b <c>", "config.toml") },
   cwd: dir,
@@ -113,7 +113,7 @@ describe("LaunchctlSupervisor", () => {
     const text = readFileSync(file, "utf8");
     expect(statSync(file).mode & 0o777).toBe(0o644);
     expect(text).toContain("<key>Label</key><string>io.axe-os.server</string>");
-    expect(text).toContain("<string>/Applications/Axe Desktop.app/Contents/Resources/bin/axe</string>\n    <string>server</string>");
+    expect(text).toContain("<string>/Applications/Axe.app/Contents/Resources/bin/axe</string>\n    <string>server</string>");
     // Restarted after a crash, not after a clean exit, at most every 10 s.
     expect(text).toMatch(/<key>KeepAlive<\/key>\s*<dict>\s*<key>SuccessfulExit<\/key><false\/>/);
     expect(text).toContain("<key>ThrottleInterval</key><integer>10</integer>");

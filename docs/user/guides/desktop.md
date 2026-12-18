@@ -18,15 +18,21 @@ in the same releases as Axe Core (the `axe` binary), in two channels (`desktop/e
 
 | Channel | GitHub release | Asset |
 |---|---|---|
-| **Beta** | `vX.Y.Z` release (`Axe vX.Y.Z`) | `Axe-Desktop-X.Y.Z-arm64.dmg` |
-| **Edge** | the `edge` prerelease (`Axe edge`, the build of `main`'s head) | `Axe-Desktop-<version>-arm64.dmg` |
+| **Beta** | `vX.Y.Z` release (`Axe vX.Y.Z`) | `Axe-X.Y.Z-arm64.dmg` |
+| **Edge** | the `edge` prerelease (`Axe edge`, the build of `main`'s head) | `Axe-<version>-arm64.dmg` |
 
 1. Download the `.dmg` for your chosen channel (Beta for tested releases; Edge
    for the latest `main` build).
-2. Open the `.dmg` and drag **Axe** into `/Applications` (this replaces an existing installation in-place, preserving profiles, settings, and Keychain credentials).
+2. Open the `.dmg` and drag **Axe** into `/Applications`.
 3. Eject the mounted disk image.
 
-**What you should see:** **Axe** appears in `/Applications` (the underlying bundle path stays `/Applications/Axe Desktop.app` for in-place upgrade and Keychain continuity) and contains the bundled binary at `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+**Axe.app** contains `/Applications/Axe.app/Contents/Resources/bin/axe`.
+
+When switching from Axe Desktop, quit the old app first. Axe uses a fresh
+profile directory and Keychain service. Set up your profiles again. Old
+files and credentials stay untouched. Later updates replace Axe.app in
+place. If macOS requests Keychain access after an update, verify the app
+before allowing access. If the request times out, retry the profile.
 
 ## 2. First open (unsigned builds)
 
@@ -51,7 +57,7 @@ The picker asks **Where does your axe server run?** and offers two modes
 
 - **This Mac (Local):** starts a local `axe server` (default listen
   `127.0.0.1:8790`) and local `axe node` under `launchd`, each in its own
-  directory under `~/Library/Application Support/Axe Desktop/profiles/<id>/`.
+  directory under `~/Library/Application Support/Axe/profiles/<id>/`.
   - If an `axe` server is already answering `/healthz` on `127.0.0.1:8790`, the
     card says **Existing local server detected — attach without restarting**;
     Desktop attaches read-only and never stops or restarts it.
@@ -340,7 +346,7 @@ axe upgrade
   the symlink path, and the menu bar shows `CLI: /usr/local/bin/axe` (or
   `CLI: ~/.local/bin/axe`).
 - `readlink "$(which axe)"` points to
-  `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+  `/Applications/Axe.app/Contents/Resources/bin/axe`.
 - `axe --version` prints the bundled binary's version and commit.
 - `axe upgrade` leaves the binary untouched and exits 1 with
   "Error: axe is managed by Axe; update via Axe → Check for
@@ -664,7 +670,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 
 ## 6. Update channel and Check for Updates
 
-Update settings live in `~/Library/Application Support/Axe Desktop/settings.json`
+Update settings live in `~/Library/Application Support/Axe/settings.json`
 (`updateChannel`, default `beta`; `desktop/src/main/settings.ts`,
 `desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
 overrides the channel for a single launch.
@@ -715,12 +721,12 @@ To remove Axe and all local state from a Mac:
          ~/Library/LaunchAgents/io.axe-os.node.plist
    ```
 
-3. **Remove the `axe` PATH symlink** (only if it points into `Axe.app` or an older `Axe Desktop.app`;
+3. **Remove the `axe` PATH symlink** (only if it points into `Axe.app`;
    restore `axe.bak` if you previously switched from your own `axe`):
 
    ```sh
    for p in /usr/local/bin/axe ~/.local/bin/axe; do
-     if [ -L "$p" ] && readlink "$p" | grep -Eq "(Axe|Axe Desktop)\.app"; then
+     if [ -L "$p" ] && readlink "$p" | grep -Eq "Axe\.app"; then
        rm -f "$p"
        [ -e "${p}.bak" ] && mv "${p}.bak" "$p"
      fi
@@ -730,7 +736,7 @@ To remove Axe and all local state from a Mac:
 4. **Remove the app bundle:**
 
    ```sh
-   rm -rf "/Applications/Axe Desktop.app"
+   rm -rf "/Applications/Axe.app"
    ```
 
 5. **Remove app data** (optional — delete only if you do not want to keep local
@@ -738,7 +744,7 @@ To remove Axe and all local state from a Mac:
    `profiles/<id>/server/axe.db` first if needed):
 
    ```sh
-   rm -rf ~/Library/Application\ Support/Axe\ Desktop
+   rm -rf ~/Library/Application\ Support/Axe
    ```
 
 **What you should see:**
@@ -747,5 +753,5 @@ To remove Axe and all local state from a Mac:
   not found, and `~/Library/LaunchAgents/io.axe-os.*.plist` does not exist.
 - `which axe` either returns nothing or resolves to your own manually installed
   `axe` (restored from `axe.bak` if applicable).
-- `/Applications/Axe Desktop.app` and (if step 5 was run)
-  `~/Library/Application Support/Axe Desktop` no longer exist.
+- `/Applications/Axe.app` and (if step 5 was run)
+  `~/Library/Application Support/Axe` no longer exist.
