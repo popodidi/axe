@@ -186,7 +186,7 @@ jobs:
             codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^Signature=adhoc$'
             codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^Sealed Resources version=2 '
           fi
-          unzip -l "$zip" | grep -q 'Axe.app/Contents/Resources/bin/axe'
+          unzip -Z1 "$zip" | grep -Fx 'Axe.app/Contents/Resources/bin/axe'
           out="$RUNNER_TEMP/desktop-$CHANNEL"
           mkdir -p "$out"
           cp "$dmg" "$zip" "$zip.blockmap" "$yml" "$out/"
