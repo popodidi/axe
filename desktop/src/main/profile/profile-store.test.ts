@@ -63,9 +63,9 @@ describe("ProfileStore (real profiles.json)", () => {
     const s = make();
     const a = s.create({ server: { mode: "local" }, node: { enabled: false } });
     const b = s.create({ name: "B", server: { mode: "remote", url: "https://axe.example.com" }, node: { enabled: false } });
-    s.update(a.id, { companionSide: "left", sideWidth: 440 });
+    s.update(a.id, { companionSide: "left", sideWidth: 440, railWidth: 310 });
     const views = make().views();
-    expect(views.find((v) => v.id === a.id)?.client).toEqual({ companionSide: "left", sideWidth: 440 });
+    expect(views.find((v) => v.id === a.id)?.client).toEqual({ companionSide: "left", sideWidth: 440, railWidth: 310 });
     expect(views.find((v) => v.id === b.id)?.client).toEqual({});
     // An older build's client keys stay on disk but never reach a view.
     const raw = JSON.parse(readFileSync(file, "utf8"));

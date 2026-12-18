@@ -182,7 +182,35 @@
 }
 .railSlot[data-open] {
   width: var(--chat-rail-width);
-  margin-right: var(--frame);
+  margin-right: 0;
+}
+.stage[data-rail-resizing] .railSlot {
+  transition: none;
+}
+.railResizer {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 var(--frame);
+  cursor: col-resize;
+  pointer-events: auto;
+  touch-action: none;
+}
+.railResizer::before {
+  content: "";
+  position: absolute;
+  inset: var(--space-2) auto var(--space-2) 50%;
+  border-left: var(--border-control);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.railResizer:hover::before,
+.railResizer:focus-visible::before,
+.railResizer:active::before,
+.stage[data-rail-resizing] .railResizer::before {
+  opacity: 1;
+}
+.railResizer:focus-visible {
+  outline: none;
 }
 .railSlot > nav {
   opacity: 0;

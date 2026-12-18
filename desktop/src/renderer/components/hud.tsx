@@ -28,14 +28,14 @@
  * no runtime that can run work shows "No runtime connected on this Mac"
  * above the chat, with "Connect runtime ↗" to the Portal's Runtimes.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCompanionLayout, useWindowSize } from "../companion-motion";
-import { clampWidth } from "../hud-store";
+import { clampRailWidth, clampWidth } from "../hud-store";
 import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
 import { useHubBots, useHubChats, useHubRuntimes, useHubTouch } from "../hub-client";
 import { runtimeReady } from "../../shared/api-types";
-import { SIDE_WIDTH } from "../../shared/profiles";
+import { RAIL_WIDTH, SIDE_WIDTH } from "../../shared/profiles";
 import type { RcDriveView } from "../../shared/rc";
 import { FRAME as FRAME_PX } from "../companion-geometry";
 import { useHud, useHudStore } from "../hud-store";
@@ -82,11 +82,16 @@ function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
 const WIDTH_STEP = 16;
 /** Minimum window width to dock the full-area left chat list beside the conversation. */
 const FULL_RAIL_MIN_WIDTH = 760;
+/** Minimum width reserved for the main chat surface beside a docked full-area sidebar. */
+const FULL_MAIN_MIN_WIDTH = 420;
+/** Minimum breathing room kept beside a narrow overlay sidebar drawer. */
+const NARROW_OVERLAY_MARGIN = 48;
 
 export function Hud({
   profileId,
   onSettings,
   onWidth,
+  onRailWidth,
   local = false,
   nodeRunning = false,
   drive,
@@ -95,6 +100,7 @@ export function Hud({
   profileId?: string;
   onSettings?: () => void;
   onWidth?: (w: number) => void;
+  onRailWidth?: (w: number) => void;
   local?: boolean;
   nodeRunning?: boolean;
   drive?: RcDriveView;
@@ -109,6 +115,8 @@ export function Hud({
   const side = useHud((s) => s.side);
   const width = useHud((s) => s.width);
   const resizing = useHud((s) => s.resizing);
+  const railWidth = useHud((s) => s.railWidth);
+  const railResizing = useHud((s) => s.railResizing);
   const chatId = useHud((s) => s.chatId);
   const threadId = useHud((s) => s.threadId);
   const threadDraft = useHud((s) => s.threadDraft);
@@ -129,6 +137,7 @@ export function Hud({
   const frame = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const railContainerRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const titleTriggerRef = useRef<HTMLButtonElement>(null);
   const [refs] = useState(() => ({ frame, content, pill, chat: card }));
   const win = useWindowSize();
@@ -143,6 +152,13 @@ export function Hud({
   const railDocked = isFull && !isNarrowFull && !railCollapsed;
   const railOverlay = isFull && isNarrowFull && narrowRailOpen;
   const railVisible = railDocked || railOverlay;
+  const effectiveRailMax = Math.min(RAIL_WIDTH.max, Math.max(RAIL_WIDTH.min, win.w - FULL_MAIN_MIN_WIDTH));
+  const effectiveRailWidth = isNarrowFull
+    ? clampRailWidth(railWidth, Math.max(RAIL_WIDTH.min, win.w - NARROW_OVERLAY_MARGIN))
+    : clampRailWidth(railWidth, effectiveRailMax);
+  useLayoutEffect(() => {
+    bodyRef.current?.style.setProperty("--chat-rail-width", `${effectiveRailWidth}px`);
+  }, [effectiveRailWidth]);
 
   // Focus handoff: closing the sidebar while focus is inside it returns focus
   // to the outer Sidebar toggle button before inert hides the subtree.
@@ -402,6 +418,49 @@ export function Hud({
     onWidth?.(w);
   };
 
+  /** Full-area left sidebar resizer: drag (pointer-exact), arrow/Home/End keys, double-click reset. */
+  const resizeRail = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setPointerCapture?.(e.pointerId);
+    const startX = e.clientX;
+    const startW = effectiveRailWidth;
+    const maxW = effectiveRailMax;
+    store.getState().setRailResizing(true);
+    const move = (ev: PointerEvent) => {
+      const next = clampRailWidth(startW + (ev.clientX - startX), maxW);
+      store.getState().setRailWidth(next);
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      const st = store.getState();
+      st.setRailResizing(false);
+      onRailWidth?.(clampRailWidth(st.railWidth, maxW));
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+  const resizeRailKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    let next: number | null = null;
+    if (e.key === "ArrowRight") next = clampRailWidth(effectiveRailWidth + WIDTH_STEP, effectiveRailMax);
+    else if (e.key === "ArrowLeft") next = clampRailWidth(effectiveRailWidth - WIDTH_STEP, effectiveRailMax);
+    else if (e.key === "Home") next = RAIL_WIDTH.min;
+    else if (e.key === "End") next = effectiveRailMax;
+    if (next === null) return;
+    e.preventDefault();
+    store.getState().setRailWidth(next);
+    onRailWidth?.(next);
+  };
+  const resetRailWidth = () => {
+    const next = clampRailWidth(RAIL_WIDTH.default, effectiveRailMax);
+    store.getState().setRailWidth(next);
+    onRailWidth?.(next);
+  };
+
   let body;
   let showsChat = false;
   if (blocking(conn.status) || (!connected && !chats.data)) body = <ConnStateView state={conn} onSettings={onSettings} />;
@@ -519,7 +578,14 @@ export function Hud({
 
   const isPill = form === "pill";
   return (
-    <div className={styles.stage} data-form={form} data-side={side} data-resizing={resizing || undefined} data-testid="hud">
+    <div
+      className={styles.stage}
+      data-form={form}
+      data-side={side}
+      data-resizing={resizing || undefined}
+      data-rail-resizing={railResizing || undefined}
+      data-testid="hud"
+    >
       <div ref={frame} className={styles.frame} data-testid="companion" data-rc-flash={flashCompanion ? "companion" : undefined} aria-hidden />
       <div ref={content} className={styles.content}>
         <button
@@ -561,38 +627,56 @@ export function Hud({
           aria-label="Chat"
         >
           {noRuntime && showsChat && <RuntimeBanner nodeRunning={nodeRunning} />}
-          <div className={styles.body}>
+          <div ref={bodyRef} className={styles.body}>
             {showsChat && isFull && (
-              <div
-                ref={railContainerRef}
-                className={isNarrowFull ? styles.railOverlayWrap : styles.railSlot}
-                data-open={railVisible || undefined}
-                data-testid="chat-rail-slot"
-                aria-hidden={!railVisible}
-                inert={!railVisible}
-              >
-                <ChatRail
-                  chats={list}
-                  fresh={fresh}
-                  me={me}
-                  profileId={profileId}
-                  activeChatId={chatId}
-                  activeThread={thread && thread.parent_chat_id === chatId ? thread : null}
-                  overlay={isNarrowFull}
-                  onSelectChat={(id, readOnly) => {
-                    const s = store.getState();
-                    s.setChat(id);
-                    if (!readOnly) s.focusComposer(id);
-                    if (railOverlay) s.setNarrowRailOpen(false);
-                  }}
-                  onSelectBot={(botName) => {
-                    if (railOverlay) store.getState().setNarrowRailOpen(false);
-                    void openBot(botName);
-                  }}
-                  onSelectThread={selectThread}
-                  onClose={() => store.getState().setNarrowRailOpen(false)}
-                />
-              </div>
+              <>
+                <div
+                  ref={railContainerRef}
+                  className={isNarrowFull ? styles.railOverlayWrap : styles.railSlot}
+                  data-open={railVisible || undefined}
+                  data-testid="chat-rail-slot"
+                  aria-hidden={!railVisible}
+                  inert={!railVisible}
+                >
+                  <ChatRail
+                    chats={list}
+                    fresh={fresh}
+                    me={me}
+                    profileId={profileId}
+                    activeChatId={chatId}
+                    activeThread={thread && thread.parent_chat_id === chatId ? thread : null}
+                    overlay={isNarrowFull}
+                    onSelectChat={(id, readOnly) => {
+                      const s = store.getState();
+                      s.setChat(id);
+                      if (!readOnly) s.focusComposer(id);
+                      if (railOverlay) s.setNarrowRailOpen(false);
+                    }}
+                    onSelectBot={(botName) => {
+                      if (railOverlay) store.getState().setNarrowRailOpen(false);
+                      void openBot(botName);
+                    }}
+                    onSelectThread={selectThread}
+                    onClose={() => store.getState().setNarrowRailOpen(false)}
+                  />
+                </div>
+                {railDocked && (
+                  <div
+                    className={styles.railResizer}
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Sidebar width"
+                    aria-valuemin={RAIL_WIDTH.min}
+                    aria-valuemax={effectiveRailMax}
+                    aria-valuenow={effectiveRailWidth}
+                    tabIndex={0}
+                    onPointerDown={resizeRail}
+                    onKeyDown={resizeRailKey}
+                    onDoubleClick={resetRailWidth}
+                    data-testid="chat-rail-resizer"
+                  />
+                )}
+              </>
             )}
             <div className={styles.main} data-chat={showsChat || undefined}>
               {body}

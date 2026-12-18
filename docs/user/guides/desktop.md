@@ -223,20 +223,29 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 - Floating forms center on the workspace, not the window. In **Full** mode,
   the left chat sidebar displays two-line chat rows with two-letter monogram
   tiles, honest status/thread subtitles, and a bounded inline thread sublayer
-  (up to four threads beneath an expanded chat, with the active open thread
-  always pinned first, plus **All N threads · Filter…** for cursor-paged
-  search and optional archived threads). Clicking the chat title opens an
-  anchored local switcher (**Focus** / **Side**: chats, recent threads, and a
-  **Global search… ⌘K** footer; **Full**: a scoped thread switcher for the
-  active chat). The sidebar slides open and closed smoothly (docked on wide
-  windows, overlay drawer on narrow windows; instant under reduced motion),
-  preserving scroll position and returning focus to the toggle button on close.
-  Docked, drag the side's inner edge (or focus it and use the arrow keys) to
-  set its width from 320 to 560 px; the width is saved with the profile.
+  (up to four threads beneath an expanded chat, sorted unread-first then by
+  last active time without promoting the selected thread; unread dots mark
+  unread threads separately from the raised selection pill). Clicking another
+  bot smoothly animates bot-section expansion and collapse (instant under
+  reduced motion). Clicking **All N threads · Filter…** pushes a full-sidebar
+  thread browser page in from the right (with Back / **Esc** sliding it right
+  out and restoring root scroll position, expanded state, and focus) for
+  cursor-paged search and optional archived threads. Drag the sidebar's right
+  edge (or focus the separator and use arrow, Home, or End keys; double-click
+  to reset) to adjust the sidebar width from 200 to 420 px (clamped to the
+  window); the width is saved per profile and shared by both sidebar pages.
+  Clicking the chat title opens an anchored local switcher (**Focus** /
+  **Side**: chats, recent threads, and a **Global search… ⌘K** footer;
+  **Full**: a scoped thread switcher for the active chat). The sidebar slides
+  open and closed smoothly (docked on wide windows, overlay drawer on narrow
+  windows; instant under reduced motion), preserving scroll position and
+  returning focus to the toggle button on close. Docked, drag the side's inner
+  edge (or focus it and use the arrow keys) to set its width from 320 to
+  560 px; the width is saved with the profile.
 - **Esc** closes only the topmost thing: an image, ⌘K, a voice recording,
-  a narrow chat-list drawer, a local title popover, a reply quote, the thread,
-  then Full (to Focus)
-  and Focus (to the Pill). Docked, Esc closes only the reply and the thread.
+  a pushed sidebar thread page, a narrow chat-list drawer, a local title
+  popover, a reply quote, the thread, then Full (to Focus) and Focus (to the
+  Pill). Docked, Esc closes only the reply and the thread.
 - **⌘K** opens search, always centered across the full window (whether the
   companion is floating, docked left/right, or resized) over a scrim; the
   companion stays as it is underneath, and blocking app dialogs stay above it.

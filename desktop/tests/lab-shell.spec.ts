@@ -366,9 +366,9 @@ test("full-area left chat list: selection, unread, per-chat drafts, toggle, keyb
   await expect(cosItem).toHaveAttribute("aria-current", "true");
   await expect(opsItem).toContainText("3");
 
-  // Keyboard navigation in the left chat list: ArrowDown to ops, Enter selects it.
+  // Unread-first ordering places unread ops above read cos; ArrowUp from cos focuses ops, Enter selects it.
   await cosItem.focus();
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
   await expect(opsItem).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(opsItem).toHaveAttribute("aria-current", "true");

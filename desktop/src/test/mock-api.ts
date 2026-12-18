@@ -1108,6 +1108,7 @@ export class MockApi implements AxeApi {
       if (patch.nodeKey && v.node.enabled) v.node.hasKey = true;
       if (patch.companionSide) v.client = { ...v.client, companionSide: patch.companionSide };
       if (patch.sideWidth) v.client = { ...v.client, sideWidth: patch.sideWidth };
+      if (patch.railWidth) v.client = { ...v.client, railWidth: patch.railWidth };
       this.setProfiles({ profiles: this.profiles.profiles.map((x) => (x.id === id ? v : x)) });
       return { ok: true as const, value: v };
     });

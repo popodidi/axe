@@ -1,7 +1,7 @@
 /* Full-area mode's left chat navigation column: Quiet nav surface,
    two-line primary chat rows with typographic monogram tiles, scoped
-   liquid-glass selected pill, bounded K=4 inline thread sublayer, and
-   compact read-only bot-to-bot rows. */
+   liquid-glass selected pill, animated bounded K=4 inline thread sublayer,
+   full-sidebar sliding thread browser page, and compact read-only rows. */
 .rail {
   position: relative;
   display: flex;
@@ -32,6 +32,209 @@
   border-radius: var(--companion-radius-full);
   background: var(--scrim);
   overflow: hidden;
+}
+.viewport {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.pageRoot {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  transform: translateX(0);
+  opacity: 1;
+  transition:
+    transform var(--rail-page-duration) var(--ease-layout),
+    opacity var(--rail-fade) var(--ease-standard);
+}
+.pageRoot[data-pushed] {
+  transform: translateX(var(--rail-page-under-shift));
+  opacity: 0;
+  pointer-events: none;
+}
+.pageThreads {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-nav);
+  transform: translateX(0);
+  transition: transform var(--rail-page-duration) var(--ease-layout);
+}
+.pageThreads[data-phase="enter"],
+.pageThreads[data-phase="closing"] {
+  transform: translateX(100%);
+}
+.pageHeader {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  height: var(--space-4);
+  padding: var(--space-10px) var(--space-10px) var(--space-4px) var(--space-6px);
+}
+.rail[data-overlay] .pageHeader {
+  height: var(--hud-header-height);
+  padding: 0 var(--space-10px) 0 var(--space-1);
+  border-bottom: var(--border-subtle);
+}
+.backBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4px);
+  height: var(--control-height-compact);
+  padding: 0 var(--space-1) 0 var(--space-4px);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.backBtn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.backBtn:focus-visible {
+  border: var(--pill-focus-border);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  outline: none;
+}
+.backGlyph {
+  flex: none;
+  width: var(--rail-eye-glyph);
+  height: var(--rail-eye-glyph);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pageContext {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-6px) var(--space-12px) var(--space-1);
+  min-width: 0;
+}
+.pageContextText {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-2px);
+  min-width: 0;
+}
+.pageContextTitle {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pageContextSub {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.pageSearchBox {
+  flex: none;
+  padding: 0 var(--space-1) var(--space-1);
+}
+.pageSearchInput {
+  width: 100%;
+  height: var(--control-height-compact);
+  padding: 0 var(--space-10px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-label);
+}
+.pageSearchInput::placeholder {
+  color: var(--text-tertiary);
+}
+.pageSearchInput:focus-visible {
+  border: var(--pill-focus-border);
+  outline: none;
+}
+.pageScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2px) var(--space-4px) var(--space-1);
+  -webkit-app-region: initial;
+}
+.pageEmpty {
+  padding: var(--space-3) var(--space-12px);
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+  text-align: center;
+}
+.loadMore {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: var(--space-4px);
+  padding: var(--space-6px) var(--space-1);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+.loadMore:hover:not(:disabled),
+.loadMore:focus-visible:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  outline: none;
+}
+.loadMore:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.pageFooter {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-12px);
+  border-top: var(--border-subtle);
+}
+.archiveToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  cursor: pointer;
+  user-select: none;
 }
 .header {
   display: flex;
@@ -249,6 +452,24 @@
   transform: rotate(90deg);
 }
 
+/* Interruptible animated collapse wrapper for bot inline thread sublayers */
+.sublayerCollapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--rail-section-duration) var(--ease-layout),
+    opacity var(--rail-fade) var(--ease-standard);
+}
+.sublayerCollapse[data-expanded] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.sublayerInner {
+  overflow: hidden;
+  min-height: 0;
+}
+
 /* Bounded K=4 inline thread sublayer under active/expanded chat */
 .sublayer {
   margin: var(--space-2px) 0 var(--space-6px) var(--space-14px);
@@ -309,18 +530,18 @@
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
 }
+.threadItem[data-archived] {
+  opacity: 0.72;
+}
 .threadDot {
   flex: none;
   width: var(--rail-thread-dot);
   height: var(--rail-thread-dot);
   border-radius: 50%;
-  background: var(--text-disabled);
-}
-.threadDot[data-selected] {
-  background: var(--status-info);
+  background: transparent;
 }
 .threadDot[data-unread] {
-  background: var(--text-primary);
+  background: var(--status-info);
 }
 .threadLabel {
   flex: 1 1 auto;
@@ -334,6 +555,7 @@
   align-items: center;
   gap: var(--space-6px);
   width: 100%;
+  min-width: 0;
   margin-top: var(--space-2px);
   padding: var(--space-4px) var(--space-1);
   border: 1px solid transparent;
@@ -344,6 +566,12 @@
   font-size: var(--text-caption);
   text-align: left;
   cursor: pointer;
+}
+.allThreadsLabel {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .allThreads:hover,
 .allThreads:focus-visible {

@@ -163,10 +163,12 @@ test("crowded sidebar, bounded K=4 threads, old thread beyond page 1, title popo
   await expect(sublayer).toBeVisible();
   await expect(sublayer.locator("button[data-thread-id]")).toHaveCount(4);
 
-  // Open first thread -> child thread wears raised pill, parent wears active-ancestor
-  await sublayer.locator("button[data-thread-id]").first().click();
+  // Open first thread (unread id=1001, "Q4 onboarding copy review...") -> child thread wears raised pill, parent wears active-ancestor
+  const firstThreadBtn = sublayer.locator("button[data-thread-id]").first();
+  await expect(firstThreadBtn).toHaveAttribute("data-unread", "true");
+  await firstThreadBtn.click();
   await expect(page.locator('[data-pane="thread"]')).toBeVisible();
-  await expect(page.locator('[data-pane="thread"] h2')).toContainText("Staging webhook retry spike");
+  await expect(page.locator('[data-pane="thread"] h2')).toContainText("Q4 onboarding copy review");
   await expect(page.getByTestId("chat-rail").locator('button[data-active-ancestor="true"]')).toHaveCount(1);
 
   // Verify contrast ratios in Dark theme (actual computed colors on surface)
@@ -178,7 +180,9 @@ test("crowded sidebar, bounded K=4 threads, old thread beyond page 1, title popo
       };
       const shell = document.querySelector("[data-form]") as HTMLElement;
       const navBg = parseRgb(getComputedStyle(shell).backgroundColor);
-      const selectedRow = document.querySelector('[data-testid="chat-rail"] button[data-selected="true"]') as HTMLElement;
+      const selectedRow =
+        (document.querySelector('[data-testid="chat-rail"] button[data-selected="true"]') as HTMLElement | null) ??
+        (document.querySelector('[data-testid="chat-rail"] button[data-active-ancestor="true"]') as HTMLElement);
       const selectedFg = parseRgb(getComputedStyle(selectedRow).color);
       const primaryLabel = document.querySelector('[data-testid="chat-rail"] [data-active-ancestor="true"]') as HTMLElement;
       const primaryFg = parseRgb(getComputedStyle(primaryLabel).color);
@@ -206,9 +210,12 @@ test("crowded sidebar, bounded K=4 threads, old thread beyond page 1, title popo
   await popover.getByRole("button", { name: /Cloud billing Polar webhook retry/ }).click();
   await expect(popover).toHaveCount(0);
 
-  // Old thread is now pinned at slot 1 of ops-bot's K=4 inline sublayer!
+  // Old thread is selected in the thread pane, and is NOT promoted to slot 1 of ops-bot's K=4 inline sublayer!
+  // Because "Q4 onboarding copy review" was read above, newest active thread ("Staging webhook retry spike") is now slot 1.
+  await expect(page.locator('[data-pane="thread"] h2')).toContainText("Cloud billing Polar webhook retry");
   const firstSlotTitle = await sublayer.locator("button[data-thread-id]").first().getAttribute("title");
-  expect(firstSlotTitle).toBe("Cloud billing Polar webhook retry");
+  expect(firstSlotTitle).not.toBe("Cloud billing Polar webhook retry");
+  expect(firstSlotTitle).toContain("Staging webhook retry spike");
 
   // Switch to Light theme and verify contrast + screenshot
   await page.getByTestId("chrome-theme").click();
@@ -300,4 +307,93 @@ test("animated sidebar motion: interruptibility, focus handoff, scroll preservat
   await page.setViewportSize({ width: 1280, height: 800 });
   const dur = await slot.evaluate((el) => getComputedStyle(el).transitionDuration);
   expect(dur.split(",").every((s) => s.trim() === "0s")).toBe(true);
+});
+
+test("sidebar full-panel thread page push/back, resize persistence, and animated bot section switch", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByTestId("chat-surface")).toBeVisible();
+  await seedCrowdedWorkspace(page);
+  await page.getByTestId("chrome-full").click();
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+  await page.waitForTimeout(320);
+
+  // Type a draft in ops-bot primary chat so we verify draft preservation across sidebar navigation & resize
+  const composer = page.locator('[data-pane="primary"] [data-composer-input]');
+  await composer.fill("Keep this draft intact");
+
+  // 1. Sidebar resize via pointer drag & keyboard, shared by both pages
+  const resizer = page.getByTestId("chat-rail-resizer");
+  await expect(resizer).toBeVisible();
+  const box = await resizer.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + box!.width / 2 + 72, box!.y + box!.height / 2);
+  await page.mouse.up();
+  await expect(resizer).toHaveAttribute("aria-valuenow", "320");
+  const railBoxWide = await page.getByTestId("chat-rail").boundingBox();
+  expect(Math.round(railBoxWide!.width)).toBe(320);
+
+  // 2. Push full-sidebar thread page from "All 64 threads · Filter…" (occupies 100% of resized sidebar width, zero clipping)
+  // Use a shorter viewport height so the root sidebar genuinely overflows and scrolls.
+  await page.setViewportSize({ width: 1280, height: 360 });
+  const rootScroll = page.getByTestId("chat-rail-scroll");
+  await expect
+    .poll(() => rootScroll.evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBeGreaterThan(36);
+  await rootScroll.evaluate((el) => {
+    el.scrollTop = 36;
+  });
+  expect(await rootScroll.evaluate((el) => el.scrollTop)).toBe(36);
+  await page.getByTestId("all-threads-1").click();
+  const threadsPage = page.getByTestId("sidebar-threads-page");
+  await expect(threadsPage).toBeVisible();
+  await page.waitForTimeout(320);
+  const pageBox = await threadsPage.boundingBox();
+  expect(Math.round(pageBox!.width)).toBe(320);
+  // Zero horizontal overflow / clipping on search input and footer
+  const noClip = await threadsPage.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+  expect(noClip).toBe(true);
+
+  // Bounded paging: first page has 50 items and shows Load more threads…
+  await expect(page.getByTestId("sidebar-threads-load-more")).toBeVisible();
+  await page.getByTestId("sidebar-threads-load-more").click();
+  await expect(threadsPage.locator("button[data-sidebar-thread-item]")).toHaveCount(64);
+
+  // Search filter works without clipping and finds old thread
+  await page.getByTestId("sidebar-threads-search").fill("Polar");
+  await expect(threadsPage.getByRole("button", { name: /Cloud billing Polar webhook retry/ })).toBeVisible();
+
+  // Back slides right out, restores root scroll and focus to trigger, preserves draft
+  await page.getByTestId("sidebar-threads-back").click();
+  await expect(threadsPage).toHaveCount(0);
+  const restoredScroll = await rootScroll.evaluate((el) => el.scrollTop);
+  expect(restoredScroll).toBe(36);
+  await expect(page.getByTestId("all-threads-1")).toBeFocused();
+  await expect(composer).toContainText("Keep this draft intact");
+
+  // 3. Responsive narrow resize clamping (shrink viewport to 780px -> max rail width clamps to <= 360px)
+  await page.setViewportSize({ width: 780, height: 800 });
+  await resizer.focus();
+  await page.keyboard.press("End");
+  const clampedMax = Number(await resizer.getAttribute("aria-valuenow"));
+  expect(clampedMax).toBeLessThanOrEqual(360);
+  expect(clampedMax).toBeGreaterThanOrEqual(200);
+
+  // 4. Animated bot section expansion/collapse on bot switch + rapid interruptible toggles
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const engBtn = page.getByTestId("chat-rail").locator('button[data-chat-id="2"]');
+  const opsBtn = page.getByTestId("chat-rail").locator('button[data-chat-id="1"]');
+  await engBtn.click();
+  // ops-bot collapse wrapper is immediately inert while collapsing
+  const opsCollapse = page.getByTestId("chat-threads-collapse-1");
+  await expect(opsCollapse).toHaveAttribute("inert", "");
+  // Interrupt mid-collapse by clicking back to ops-bot
+  await page.waitForTimeout(60);
+  await opsBtn.click();
+  await expect(opsCollapse).toHaveAttribute("data-expanded", "true");
+  await expect(opsCollapse).not.toHaveAttribute("inert");
+  await expect(composer).toContainText("Keep this draft intact");
 });

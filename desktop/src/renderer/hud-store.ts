@@ -34,7 +34,7 @@
 import { createContext, useContext } from "react";
 import type { ChatMessage } from "../shared/api-types";
 import { createStore, useStore, type StoreApi } from "zustand";
-import { SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
+import { RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
 
 export type Form = "pill" | "focus" | "full" | "side";
 export type FloatForm = "focus" | "full";
@@ -55,6 +55,10 @@ export function normalizeFloatForm(v: unknown): FloatForm {
 }
 
 export const clampWidth = (w: number) => Math.round(Math.min(SIDE_WIDTH.max, Math.max(SIDE_WIDTH.min, w)));
+export const clampRailWidth = (w: number, max: number = RAIL_WIDTH.max) => {
+  const hi = Math.max(RAIL_WIDTH.min, Math.min(RAIL_WIDTH.max, Math.round(max)));
+  return Math.round(Math.min(hi, Math.max(RAIL_WIDTH.min, w)));
+};
 
 export type HudState = {
   form: Form;
@@ -64,6 +68,10 @@ export type HudState = {
   width: number;
   /** The side is being dragged to a new width: no glide, pointer-exact. */
   resizing: boolean;
+  /** Full-area left sidebar width (px), persisted per profile. */
+  railWidth: number;
+  /** Full-area left sidebar is being dragged: no transition, pointer-exact. */
+  railResizing: boolean;
   chatId: number | null;
   threadId: number | null;
   /** The root message (in chat `chatId`) of a thread being drafted. */
@@ -97,6 +105,8 @@ export type HudState = {
   setSide(side: CompanionSide): void;
   setWidth(width: number): void;
   setResizing(on: boolean): void;
+  setRailWidth(width: number): void;
+  setRailResizing(on: boolean): void;
   /** ⌘.: ends an agent's control of the window. Remote control is not
    * built yet, so there is nothing to end: false. The seam for it. */
   takeOver(): boolean;
@@ -120,7 +130,7 @@ export type HudState = {
   escape(): Layer | null;
 };
 
-export type HudInit = Partial<Omit<Pick<HudState, "side" | "width" | "chatId" | "threadId">, never>> & {
+export type HudInit = Partial<Omit<Pick<HudState, "side" | "width" | "railWidth" | "chatId" | "threadId">, never>> & {
   form?: LegacyForm;
   lastFloat?: FloatForm | "card";
 };
@@ -135,6 +145,8 @@ export function createHud(init: HudInit = {}) {
     side: init.side ?? "right",
     width: init.width !== undefined ? clampWidth(init.width) : SIDE_WIDTH.default,
     resizing: false,
+    railWidth: init.railWidth !== undefined ? clampRailWidth(init.railWidth) : RAIL_WIDTH.default,
+    railResizing: false,
     chatId: init.chatId ?? null,
     threadId: init.threadId ?? null,
     threadDraft: null,
@@ -178,6 +190,8 @@ export function createHud(init: HudInit = {}) {
     setSide: (side) => set({ side }),
     setWidth: (width) => set({ width: clampWidth(width) }),
     setResizing: (resizing) => set({ resizing }),
+    setRailWidth: (railWidth) => set({ railWidth: clampRailWidth(railWidth) }),
+    setRailResizing: (railResizing) => set({ railResizing }),
     takeOver: () => false,
     setChat: (id) =>
       set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, threadDraft: null, composerFocus: null, reply: null, titlePopoverOpen: false })),

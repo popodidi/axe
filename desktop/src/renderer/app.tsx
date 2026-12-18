@@ -45,9 +45,9 @@ import { workspaceInsets } from "./companion-geometry";
 import { NotifyOffer } from "./components/notify-offer";
 import { UpdateBanner, UpdateRequired, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
-import { clampWidth, createHud, HudContext, useHud, useHudStore, type HudStore } from "./hud-store";
+import { clampRailWidth, clampWidth, createHud, HudContext, useHud, useHudStore, type HudStore } from "./hud-store";
 import { useAxe } from "./api";
-import { SIDE_WIDTH, type ProfileView } from "../shared/profiles";
+import { RAIL_WIDTH, SIDE_WIDTH, type ProfileView } from "../shared/profiles";
 import { useProfiles, useTheme } from "./profiles";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
 import { useRcUi } from "./rc-ui";
@@ -117,14 +117,15 @@ function Frame({
   );
 }
 
-/** The active profile's companion side and width, into the store. */
+/** The active profile's companion side, docked width, and full-area sidebar width, into the store. */
 function useClientSettings(p: ProfileView | undefined) {
   const store = useHudStore();
   const side = p?.client.companionSide ?? "right";
   const width = p?.client.sideWidth ?? SIDE_WIDTH.default;
+  const railWidth = p?.client.railWidth ?? RAIL_WIDTH.default;
   useEffect(() => {
-    store.setState({ side, width: clampWidth(width) });
-  }, [store, side, width]);
+    store.setState({ side, width: clampWidth(width), railWidth: clampRailWidth(railWidth) });
+  }, [store, side, width, railWidth]);
 }
 
 function Shell() {
@@ -354,6 +355,7 @@ function Shell() {
           local={active?.server.mode === "local"}
           nodeRunning={state.activation.node === "running"}
           onWidth={(w) => void api.updateProfile(activeId, { sideWidth: w })}
+          onRailWidth={(w) => void api.updateProfile(activeId, { railWidth: w })}
           drive={drive}
           flashCompanion={flashTarget === "companion"}
         />

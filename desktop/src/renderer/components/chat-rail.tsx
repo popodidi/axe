@@ -3,27 +3,43 @@
  * - Two-line primary chat rows with Option I1 typographic monogram tiles,
  *   honest metadata subtitles (from server `thread_summary` & status), and
  *   scoped `--pill-selected-*` liquid-glass selection pills.
+ * - Stable unread-first, last-active-descending ordering with ID tiebreak for
+ *   both chats and threads; no selected/focused promotion or injection at top.
+ *   Actual unread dots are strictly distinct from selection pills.
  * - Single raised pill hierarchy: when a child thread is open, the child
  *   thread wears the raised pill and its parent wears a quiet active-ancestor
  *   tint.
- * - Bounded `K = 4` inline thread sublayer under the active or manually
- *   expanded chat (active open thread always pinned at slot 1 even if beyond
- *   page 1), with per-profile collapse persistence in localStorage and an
- *   explicit `All N threads · Filter…` cursor-paged browser backed by DataHub.
+ * - Bounded `K = 4` inline thread sublayer with interruptible height/opacity
+ *   expand/collapse animation (instant under reduced motion, inert while
+ *   collapsing so no hidden focus targets exist), per-profile collapse
+ *   persistence in localStorage, and zero fetches for never-expanded chats.
+ * - Full-sidebar sliding thread browser page (`All N threads · Filter…`):
+ *   pushes in from the right to occupy 100% of the sidebar width, slides right
+ *   out on Back or Escape, shares DataHub bounded cursor paging, and restores
+ *   root scroll position, expanded state, and focus.
  * - Compact single-line read-only bot-to-bot rows with eye glyph.
  */
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { botsOf, isReadOnly, isThread, type BotSummary, type Chat } from "../../shared/api-types";
 import { useHubChatThreads } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import { chatTitle } from "./chat-surface";
 import { ago } from "./cmdk";
-import { displayThreadTitle, ScopedThreadPopover } from "./title-popover";
+import { displayThreadTitle } from "./title-popover";
 import styles from "./chat-rail.module.css";
 
 /** Maximum inline threads shown beneath an expanded chat in the sidebar. */
 export const INLINE_THREAD_LIMIT = 4;
+
+const THREAD_PAGE_SIZE = 50;
+const NEAR_END_PX = 120;
+const SECTION_UNMOUNT_MS = 220;
+const PAGE_EXIT_MS = 290;
+
+function prefersReducedMotion(): boolean {
+  return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 export type ChatRailItem = {
   id: string;
@@ -58,49 +74,46 @@ export function chatSubtitle(item: ChatRailItem): string {
 }
 
 /**
+ * Stable activity comparator for threads:
+ * 1. Unread (`unread > 0`) first.
+ * 2. Last active time descending (`updated_at DESC`).
+ * 3. Stable ID tiebreak (`id DESC`).
+ * Never promotes based on selection or focus.
+ */
+export function compareThreadsByActivity(a: Chat, b: Chat): number {
+  const aUnread = a.unread > 0 ? 1 : 0;
+  const bUnread = b.unread > 0 ? 1 : 0;
+  if (aUnread !== bUnread) return bUnread - aUnread;
+  return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
+}
+
+/**
  * Ranks up to `limit` (`K = 4`) inline threads for a parent chat:
- * 1. Active open `activeThread` (if belonging to this parent) is ALWAYS pinned at slot 1,
- *    even if older than page 1.
- * 2. Working or unread non-archived, non-empty threads (`updated_at DESC, id DESC`).
- * 3. Remaining recent non-archived, non-empty threads (`updated_at DESC, id DESC`).
+ * - Non-archived, non-empty threads belonging to `parentChatId`.
+ * - Unread first, then last-active descending, with stable ID tiebreak.
+ * - Never injects or promotes the currently selected/focused thread.
  */
 export function rankInlineThreads(
   threads: Chat[],
   parentChatId: number,
-  activeThread: Chat | null,
+  _activeThread?: Chat | null,
   limit = INLINE_THREAD_LIMIT,
 ): Chat[] {
   const byId = new Map<number, Chat>();
   for (const t of threads) {
     if (t.parent_chat_id !== parentChatId) continue;
-    if (t.archived_at && activeThread?.id !== t.id) continue;
-    if (t.last_message == null && activeThread?.id !== t.id) continue;
+    if (t.archived_at) continue;
+    if (t.last_message == null) continue;
     byId.set(t.id, t);
   }
-  const pinned = activeThread && activeThread.parent_chat_id === parentChatId ? activeThread : null;
-  if (pinned) byId.delete(pinned.id);
-
-  const rest = [...byId.values()];
-  const hot: Chat[] = [];
-  const cool: Chat[] = [];
-  for (const t of rest) {
-    if (botState(t.status) === "working" || t.unread > 0) hot.push(t);
-    else cool.push(t);
-  }
-  const byRecent = (a: Chat, b: Chat) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
-  hot.sort(byRecent);
-  cool.sort(byRecent);
-
-  const out: Chat[] = [];
-  if (pinned) out.push(pinned);
-  for (const t of [...hot, ...cool]) {
-    if (out.length >= limit) break;
-    out.push(t);
-  }
-  return out;
+  return [...byId.values()].sort(compareThreadsByActivity).slice(0, limit);
 }
 
-/** Writable primary chats first, then unchatted bots, then read-only bot-to-bot chats. */
+/**
+ * Writable primary chats first (unread first, then last-active descending,
+ * stable ID tiebreak), then unchatted bots, then read-only bot-to-bot chats
+ * (last-active descending, stable ID tiebreak).
+ */
 export function chatRailItems(chats: Chat[], me: string, fresh: BotSummary[] = []): ChatRailItem[] {
   // Fallback local rollup for older servers that don't yet emit `thread_summary`.
   const fallbackByParent = new Map<number, { total: number; unread: number; working: number }>();
@@ -149,22 +162,33 @@ export function chatRailItems(chats: Chat[], me: string, fresh: BotSummary[] = [
       });
     }
   }
-  for (const b of fresh) {
-    writable.push({
-      id: `b${b.name}`,
-      label: b.name,
-      chatId: null,
-      bot: b.name,
-      readOnly: false,
-      state: b.live_run !== null ? "working" : "idle",
-      unread: 0,
-      threadTotal: 0,
-      threadUnread: 0,
-      threadWorking: 0,
-      at: null,
-    });
-  }
-  return [...writable, ...readOnly];
+  writable.sort((a, b) => {
+    const aUnread = a.unread + a.threadUnread > 0 ? 1 : 0;
+    const bUnread = b.unread + b.threadUnread > 0 ? 1 : 0;
+    if (aUnread !== bUnread) return bUnread - aUnread;
+    const byAt = (b.at ?? "").localeCompare(a.at ?? "");
+    if (byAt !== 0) return byAt;
+    return (b.chatId ?? 0) - (a.chatId ?? 0);
+  });
+  readOnly.sort((a, b) => {
+    const byAt = (b.at ?? "").localeCompare(a.at ?? "");
+    if (byAt !== 0) return byAt;
+    return (b.chatId ?? 0) - (a.chatId ?? 0);
+  });
+  const unchattedItems: ChatRailItem[] = fresh.map((b) => ({
+    id: `b${b.name}`,
+    label: b.name,
+    chatId: null,
+    bot: b.name,
+    readOnly: false,
+    state: b.live_run !== null ? "working" : "idle",
+    unread: 0,
+    threadTotal: 0,
+    threadUnread: 0,
+    threadWorking: 0,
+    at: null,
+  }));
+  return [...writable, ...unchattedItems, ...readOnly];
 }
 
 /** Quiet sidebar-left icon for toggling the full-area chat list. */
@@ -191,6 +215,14 @@ function ChevronGlyph({ expanded }: { expanded: boolean }) {
   return (
     <svg className={styles.chevron} data-expanded={expanded || undefined} viewBox="0 0 12 12" aria-hidden="true">
       <path d="M4.25 2.75 7.75 6l-3.5 3.25" />
+    </svg>
+  );
+}
+
+function BackGlyph() {
+  return (
+    <svg className={styles.backGlyph} viewBox="0 0 14 14" aria-hidden="true">
+      <path d="M8.75 3.25 5 7l3.75 3.75" />
     </svg>
   );
 }
@@ -229,8 +261,81 @@ function writeExpandedMap(profileId: string | undefined, map: Record<string, boo
 }
 
 /**
- * Mounted ONLY for expanded chats so collapsed chats make zero thread fetches.
- * Shares DataHub's deduplicated `chat.threads` cache.
+ * Interruptible height/opacity collapse wrapper for a bot's inline thread
+ * sublayer. Never mounts collapsed sublayers until expanded (zero thread
+ * fetches for collapsed chats), marks collapsing subtrees `inert` and
+ * `aria-hidden` immediately so no hidden focus targets exist, and collapses/
+ * expands immediately under `prefers-reduced-motion: reduce`.
+ */
+function CollapsibleSublayer({
+  expanded,
+  parentChatId,
+  children,
+}: {
+  expanded: boolean;
+  parentChatId: number;
+  children: React.ReactNode;
+}) {
+  const [mounted, setMounted] = useState(expanded);
+  const [open, setOpen] = useState(expanded);
+  const [prevExpanded, setPrevExpanded] = useState(expanded);
+
+  if (prevExpanded !== expanded) {
+    setPrevExpanded(expanded);
+    const reduced = prefersReducedMotion();
+    if (expanded) {
+      if (mounted) {
+        setOpen(true);
+      } else {
+        setMounted(true);
+        if (reduced) setOpen(true);
+      }
+    } else if (mounted) {
+      setOpen(false);
+      if (reduced) setMounted(false);
+    }
+  }
+
+  useEffect(() => {
+    if (expanded && mounted && !open) {
+      let innerRaf: number | null = null;
+      const outerRaf = requestAnimationFrame(() => {
+        innerRaf = requestAnimationFrame(() => {
+          setOpen(true);
+        });
+      });
+      return () => {
+        cancelAnimationFrame(outerRaf);
+        if (innerRaf !== null) cancelAnimationFrame(innerRaf);
+      };
+    }
+    if (!expanded && mounted) {
+      const id = window.setTimeout(() => {
+        setMounted(false);
+      }, SECTION_UNMOUNT_MS);
+      return () => clearTimeout(id);
+    }
+    return undefined;
+  }, [expanded, mounted, open]);
+
+  if (!mounted) return null;
+
+  return (
+    <div
+      className={styles.sublayerCollapse}
+      data-expanded={open || undefined}
+      data-testid={`chat-threads-collapse-${parentChatId}`}
+      aria-hidden={!open}
+      inert={!open}
+    >
+      <div className={styles.sublayerInner}>{children}</div>
+    </div>
+  );
+}
+
+/**
+ * Mounted ONLY for expanded (or mid-collapse) chats so collapsed chats make
+ * zero thread fetches. Shares DataHub's deduplicated `chat.threads` cache.
  */
 function ChatThreadSublayer({
   parentChatId,
@@ -247,7 +352,7 @@ function ChatThreadSublayer({
   fallbackThreads: Chat[];
   activeThread: Chat | null;
   onSelectThread: (thread: Chat) => void;
-  onOpenAllThreads: (parentChatId: number, parentTitle: string, total: number) => void;
+  onOpenAllThreads: (parentChatId: number, parentTitle: string, total: number, triggerEl: HTMLButtonElement | null) => void;
 }) {
   const hubThreads = useHubChatThreads(parentChatId, { limit: 12, enabled: true });
   const source = useMemo(() => {
@@ -285,12 +390,7 @@ function ChatThreadSublayer({
                 title={title}
                 onClick={() => onSelectThread(t)}
               >
-                <span
-                  className={styles.threadDot}
-                  data-selected={selected || undefined}
-                  data-unread={t.unread > 0 || undefined}
-                  aria-hidden="true"
-                />
+                <span className={styles.threadDot} data-unread={t.unread > 0 || undefined} aria-hidden="true" />
                 <span className={styles.threadLabel}>{title}</span>
                 <span className={styles.side}>
                   {working && (
@@ -320,10 +420,10 @@ function ChatThreadSublayer({
           className={styles.allThreads}
           data-chat-rail-item=""
           data-testid={`all-threads-${parentChatId}`}
-          onClick={() => onOpenAllThreads(parentChatId, parentTitle, count)}
+          onClick={(e) => onOpenAllThreads(parentChatId, parentTitle, count, e.currentTarget)}
         >
           <SearchMiniGlyph />
-          <span>
+          <span className={styles.allThreadsLabel}>
             All {count} {count === 1 ? "thread" : "threads"} · Filter…
           </span>
         </button>
@@ -331,6 +431,263 @@ function ChatThreadSublayer({
     </div>
   );
 }
+
+/**
+ * Full-sidebar pushed thread browser page: occupies 100% of the sidebar width,
+ * slides in from the right on push and right out on Back / Escape, backed by
+ * DataHub's bounded cursor-paged `useHubChatThreads`.
+ */
+function SidebarThreadsPage({
+  parentChatId,
+  parentTitle,
+  totalThreads,
+  activeThread,
+  fallbackThreads,
+  phase,
+  overlay,
+  onSelectThread,
+  onBack,
+  onClose,
+}: {
+  parentChatId: number;
+  parentTitle: string;
+  totalThreads: number;
+  activeThread: Chat | null;
+  fallbackThreads: Chat[];
+  phase: "enter" | "open" | "closing";
+  overlay: boolean;
+  onSelectThread: (thread: Chat) => void;
+  onBack: () => void;
+  onClose?: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (phase === "open") {
+      inputRef.current?.focus();
+    }
+  }, [phase]);
+
+  // Escape pops the sidebar thread page before HUD's window Escape handler can
+  // dismiss the narrow overlay or collapse Full mode.
+  useEffect(() => {
+    if (phase === "closing") return;
+    const onWindowKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[data-axe-layer]:not([data-hud-layer])')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onBack();
+    };
+    window.addEventListener("keydown", onWindowKey, true);
+    return () => window.removeEventListener("keydown", onWindowKey, true);
+  }, [phase, onBack]);
+
+  const pages = useHubChatThreads(parentChatId, {
+    q,
+    archived: includeArchived,
+    limit: THREAD_PAGE_SIZE,
+    debounceMs: 200,
+    enabled: true,
+  });
+
+  const threads = useMemo(() => {
+    const byId = new Map<number, Chat>();
+    const source = pages.chats.length > 0 || pages.loaded ? pages.chats : fallbackThreads;
+    const term = q.trim().toLowerCase();
+    for (const t of source) {
+      if (t.parent_chat_id !== parentChatId) continue;
+      if (!includeArchived && t.archived_at) continue;
+      if (t.last_message == null) continue;
+      if (term && !displayThreadTitle(t).toLowerCase().includes(term)) continue;
+      byId.set(t.id, t);
+    }
+    return [...byId.values()].sort(compareThreadsByActivity);
+  }, [pages.chats, pages.loaded, fallbackThreads, parentChatId, includeArchived, q]);
+
+  const maybeLoadMore = () => {
+    const el = listRef.current;
+    if (!el || !pages.next || pages.loadingMore) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END_PX) {
+      pages.more();
+    }
+  };
+
+  const onPageKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onBack();
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+    if (document.activeElement === inputRef.current && (e.key === "Home" || e.key === "End")) return;
+    const buttons = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("button[data-sidebar-thread-item]") ?? [])];
+    if (!buttons.length) return;
+    const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    e.preventDefault();
+    if (e.key === "Home") buttons[0]?.focus();
+    else if (e.key === "End") buttons[buttons.length - 1]?.focus();
+    else if (e.key === "ArrowDown") {
+      const next = idx < 0 ? 0 : Math.min(idx + 1, buttons.length - 1);
+      buttons[next]?.focus();
+      if (buttons.length - next <= 5 && pages.next && !pages.loadingMore) pages.more();
+    } else if (e.key === "ArrowUp") {
+      if (idx <= 0) inputRef.current?.focus();
+      else buttons[idx - 1]?.focus();
+    }
+  };
+
+  const isVisible = phase !== "closing";
+  const displayCount = Math.max(totalThreads, threads.length);
+
+  return (
+    <div
+      className={styles.pageThreads}
+      data-phase={phase}
+      data-testid="sidebar-threads-page"
+      role="region"
+      aria-label={`Threads in ${parentTitle}`}
+      aria-hidden={!isVisible}
+      inert={!isVisible}
+      onKeyDown={onPageKeyDown}
+    >
+      <div className={styles.pageHeader}>
+        <button
+          type="button"
+          className={styles.backBtn}
+          data-testid="sidebar-threads-back"
+          aria-label="Back to chats"
+          onClick={onBack}
+        >
+          <BackGlyph />
+          <span>Back</span>
+        </button>
+        {overlay && onClose && (
+          <button type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
+            ×
+          </button>
+        )}
+      </div>
+      <div className={styles.pageContext}>
+        <BotMonogram name={parentTitle} size="cmdk" />
+        <span className={styles.pageContextText}>
+          <span className={styles.pageContextTitle} title={parentTitle}>
+            {parentTitle}
+          </span>
+          <span className={styles.pageContextSub}>{pluralThreads(displayCount)}</span>
+        </span>
+      </div>
+      <div className={styles.pageSearchBox}>
+        <input
+          ref={inputRef}
+          type="text"
+          className={styles.pageSearchInput}
+          data-testid="sidebar-threads-search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={`Filter ${parentTitle} threads…`}
+          aria-label={`Filter threads in ${parentTitle}`}
+        />
+      </div>
+      <div
+        ref={listRef}
+        className={styles.pageScroll}
+        data-testid="sidebar-threads-list"
+        onScroll={maybeLoadMore}
+      >
+        {pages.loading && threads.length === 0 ? (
+          <div className={styles.pageEmpty} role="status">
+            Loading threads…
+          </div>
+        ) : pages.error && threads.length === 0 ? (
+          <div className={styles.pageEmpty} role="alert">
+            {pages.error}
+          </div>
+        ) : threads.length === 0 ? (
+          <div className={styles.pageEmpty} data-testid="sidebar-threads-empty">
+            {q.trim() ? `No threads matching "${q.trim()}"` : "No threads yet"}
+          </div>
+        ) : (
+          <>
+            <ul className={styles.threadList}>
+              {threads.map((t) => {
+                const selected = activeThread?.id === t.id;
+                const title = displayThreadTitle(t);
+                const working = botState(t.status) === "working";
+                const time = ago(t.updated_at);
+                return (
+                  <li key={t.id} className={styles.row}>
+                    <button
+                      type="button"
+                      className={styles.threadItem}
+                      aria-current={selected ? "true" : undefined}
+                      data-sidebar-thread-item=""
+                      data-thread-id={t.id}
+                      data-selected={selected || undefined}
+                      data-unread={t.unread > 0 || undefined}
+                      data-archived={t.archived_at ? "" : undefined}
+                      title={t.archived_at ? `${title} · Archived` : title}
+                      onClick={() => onSelectThread(t)}
+                    >
+                      <span className={styles.threadDot} data-unread={t.unread > 0 || undefined} aria-hidden="true" />
+                      <span className={styles.threadLabel}>{title}</span>
+                      <span className={styles.side}>
+                        {t.archived_at && <span className={styles.hint}>Archived</span>}
+                        {working && (
+                          <span className={styles.working} aria-label="Working">
+                            <WorkingGlyph />
+                          </span>
+                        )}
+                        {t.unread > 0 && (
+                          <span className={styles.unread} aria-label={`${t.unread} unread`}>
+                            {t.unread}
+                          </span>
+                        )}
+                        {time && (
+                          <time className={styles.ago} dateTime={t.updated_at}>
+                            {time}
+                          </time>
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {pages.next && (
+              <button
+                type="button"
+                className={styles.loadMore}
+                disabled={pages.loadingMore}
+                onClick={() => pages.more()}
+                data-testid="sidebar-threads-load-more"
+              >
+                {pages.loadingMore ? "Loading more…" : "Load more threads…"}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      <div className={styles.pageFooter}>
+        <label className={styles.archiveToggle}>
+          <input
+            type="checkbox"
+            checked={includeArchived}
+            onChange={(e) => setIncludeArchived(e.target.checked)}
+            data-testid="sidebar-threads-include-archived"
+          />
+          <span>Include archived</span>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+type ThreadsPageTarget = { parentChatId: number; parentTitle: string; total: number };
 
 export function ChatRail({
   chats,
@@ -361,6 +718,9 @@ export function ChatRail({
   const writable = useMemo(() => items.filter((i) => !i.readOnly), [items]);
   const readOnly = useMemo(() => items.filter((i) => i.readOnly), [items]);
   const navRef = useRef<HTMLElement>(null);
+  const rootScrollRef = useRef<HTMLDivElement>(null);
+  const returnFocusElRef = useRef<HTMLButtonElement | null>(null);
+  const savedRootScrollRef = useRef<number>(0);
 
   // Per-profile expand/collapse overrides persisted in localStorage.
   const [expandedState, setExpandedState] = useState<{ profileId?: string; map: Record<string, boolean> }>(() => ({
@@ -383,8 +743,81 @@ export function ChatRail({
     [profileId],
   );
 
-  // Scoped "All N threads · Filter…" popover opened from a sidebar chat's sublayer.
-  const [browser, setBrowser] = useState<{ parentChatId: number; parentTitle: string; total: number } | null>(null);
+  // Full-sidebar pushed thread browser page state & transition phase.
+  const [pageState, setPageState] = useState<{
+    profileId?: string;
+    target: ThreadsPageTarget | null;
+    phase: "enter" | "open" | "closing" | null;
+  }>(() => ({ profileId, target: null, phase: null }));
+  if (pageState.profileId !== profileId) {
+    setPageState({ profileId, target: null, phase: null });
+  }
+  const pageTarget = pageState.target;
+  const pagePhase = pageState.phase;
+  const pageTimerRef = useRef<number | null>(null);
+  const pageRafRef = useRef<number | null>(null);
+
+  const clearPageTimers = useCallback(() => {
+    if (pageTimerRef.current !== null) {
+      clearTimeout(pageTimerRef.current);
+      pageTimerRef.current = null;
+    }
+    if (pageRafRef.current !== null) {
+      cancelAnimationFrame(pageRafRef.current);
+      pageRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearPageTimers, [clearPageTimers, profileId]);
+
+  const openThreadsPage = useCallback(
+    (parentChatId: number, parentTitle: string, total: number, triggerEl: HTMLButtonElement | null) => {
+      clearPageTimers();
+      returnFocusElRef.current = triggerEl;
+      savedRootScrollRef.current = rootScrollRef.current?.scrollTop ?? 0;
+      const target = { parentChatId, parentTitle, total };
+      if (prefersReducedMotion()) {
+        setPageState({ profileId, target, phase: "open" });
+      } else {
+        setPageState({ profileId, target, phase: "enter" });
+        pageRafRef.current = requestAnimationFrame(() => {
+          pageRafRef.current = requestAnimationFrame(() => {
+            pageRafRef.current = null;
+            setPageState((prev) => (prev.target?.parentChatId === parentChatId ? { ...prev, phase: "open" } : prev));
+          });
+        });
+      }
+    },
+    [clearPageTimers, profileId],
+  );
+
+  const closeThreadsPage = useCallback(() => {
+    clearPageTimers();
+    const restoreRoot = () => {
+      if (rootScrollRef.current) {
+        rootScrollRef.current.scrollTop = savedRootScrollRef.current;
+      }
+      const target = returnFocusElRef.current;
+      if (target && target.isConnected) {
+        target.focus();
+      } else if (pageTarget) {
+        navRef.current?.querySelector<HTMLButtonElement>(`[data-testid="all-threads-${pageTarget.parentChatId}"]`)?.focus();
+      }
+    };
+    if (prefersReducedMotion()) {
+      setPageState({ profileId, target: null, phase: null });
+      requestAnimationFrame(restoreRoot);
+      return;
+    }
+    setPageState((prev) => (prev.target ? { ...prev, phase: "closing" } : prev));
+    requestAnimationFrame(restoreRoot);
+    pageTimerRef.current = window.setTimeout(() => {
+      pageTimerRef.current = null;
+      setPageState((prev) => (prev.phase === "closing" ? { profileId: prev.profileId, target: null, phase: null } : prev));
+    }, PAGE_EXIT_MS);
+  }, [clearPageTimers, pageTarget, profileId]);
+
+  const isPageActive = pageTarget !== null && pagePhase !== null && pagePhase !== "closing";
 
   const threadsByParent = useMemo(() => {
     const m = new Map<number, Chat[]>();
@@ -398,9 +831,11 @@ export function ChatRail({
   }, [chats]);
 
   const onListKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (browser) return;
+    if (isPageActive) return;
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-    const buttons = [...(navRef.current?.querySelectorAll<HTMLButtonElement>("button[data-chat-rail-item]") ?? [])];
+    const buttons = [...(navRef.current?.querySelectorAll<HTMLButtonElement>("button[data-chat-rail-item]") ?? [])].filter(
+      (b) => !b.closest("[inert]"),
+    );
     if (!buttons.length) return;
     const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
     e.preventDefault();
@@ -467,6 +902,7 @@ export function ChatRail({
             className={styles.item}
             aria-current={selected ? "true" : undefined}
             data-chat-rail-item=""
+            data-chat-id={item.chatId ?? undefined}
             data-selected={selected || undefined}
             data-active-ancestor={activeAncestor || undefined}
             data-unread={totalUnread > 0 || undefined}
@@ -518,16 +954,18 @@ export function ChatRail({
             </button>
           )}
         </div>
-        {isExpanded && item.chatId !== null && onSelectThread && (
-          <ChatThreadSublayer
-            parentChatId={item.chatId}
-            parentTitle={item.label}
-            threadTotal={item.threadTotal}
-            fallbackThreads={threadsByParent.get(item.chatId) ?? []}
-            activeThread={activeThread && activeThread.parent_chat_id === item.chatId ? activeThread : null}
-            onSelectThread={onSelectThread}
-            onOpenAllThreads={(parentChatId, parentTitle, total) => setBrowser({ parentChatId, parentTitle, total })}
-          />
+        {hasThreads && item.chatId !== null && onSelectThread && (
+          <CollapsibleSublayer expanded={isExpanded} parentChatId={item.chatId}>
+            <ChatThreadSublayer
+              parentChatId={item.chatId}
+              parentTitle={item.label}
+              threadTotal={item.threadTotal}
+              fallbackThreads={threadsByParent.get(item.chatId) ?? []}
+              activeThread={activeThread && activeThread.parent_chat_id === item.chatId ? activeThread : null}
+              onSelectThread={onSelectThread}
+              onOpenAllThreads={openThreadsPage}
+            />
+          </CollapsibleSublayer>
         )}
       </li>
     );
@@ -542,44 +980,54 @@ export function ChatRail({
       aria-label="Chats"
       onKeyDown={onListKeyDown}
     >
-      <div className={styles.header}>
-        <span className={styles.title}>Chats</span>
-        <span className={styles.headerRight}>
-          <span className={styles.count}>{writable.length}</span>
-          {overlay && onClose && (
-            <button type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
-              ×
-            </button>
-          )}
-        </span>
-      </div>
-      <div className={styles.scroll}>
-        <ul className={styles.list}>{writable.map(renderItem)}</ul>
-        {readOnly.length > 0 && (
-          <>
-            <div className={styles.section}>
-              <span>Read-only</span>
-              <span className={styles.count}>{readOnly.length}</span>
-            </div>
-            <ul className={styles.list}>{readOnly.map(renderItem)}</ul>
-          </>
+      <div className={styles.viewport}>
+        <div
+          className={styles.pageRoot}
+          data-pushed={isPageActive || undefined}
+          data-testid="sidebar-root-page"
+          aria-hidden={isPageActive}
+          inert={isPageActive}
+        >
+          <div className={styles.header}>
+            <span className={styles.title}>Chats</span>
+            <span className={styles.headerRight}>
+              <span className={styles.count}>{writable.length}</span>
+              {overlay && onClose && (
+                <button type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
+                  ×
+                </button>
+              )}
+            </span>
+          </div>
+          <div ref={rootScrollRef} className={styles.scroll} data-testid="chat-rail-scroll">
+            <ul className={styles.list}>{writable.map(renderItem)}</ul>
+            {readOnly.length > 0 && (
+              <>
+                <div className={styles.section}>
+                  <span>Read-only</span>
+                  <span className={styles.count}>{readOnly.length}</span>
+                </div>
+                <ul className={styles.list}>{readOnly.map(renderItem)}</ul>
+              </>
+            )}
+          </div>
+        </div>
+        {pageTarget && pagePhase && onSelectThread && (
+          <SidebarThreadsPage
+            key={pageTarget.parentChatId}
+            parentChatId={pageTarget.parentChatId}
+            parentTitle={pageTarget.parentTitle}
+            totalThreads={pageTarget.total}
+            activeThread={activeThread && activeThread.parent_chat_id === pageTarget.parentChatId ? activeThread : null}
+            fallbackThreads={threadsByParent.get(pageTarget.parentChatId) ?? []}
+            phase={pagePhase}
+            overlay={overlay}
+            onSelectThread={onSelectThread}
+            onBack={closeThreadsPage}
+            onClose={onClose}
+          />
         )}
       </div>
-      {browser && onSelectThread && (
-        <ScopedThreadPopover
-          parentChatId={browser.parentChatId}
-          parentTitle={browser.parentTitle}
-          totalThreads={browser.total}
-          activeThread={activeThread && activeThread.parent_chat_id === browser.parentChatId ? activeThread : null}
-          fallbackThreads={threadsByParent.get(browser.parentChatId) ?? []}
-          align="sidebar"
-          onSelectThread={(t) => {
-            setBrowser(null);
-            onSelectThread(t);
-          }}
-          onClose={() => setBrowser(null)}
-        />
-      )}
     </nav>
   );
 

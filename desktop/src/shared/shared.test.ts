@@ -96,10 +96,15 @@ describe("multi-node contract (decision D, axe-multi-node-ux.md)", () => {
     expect(validateProfile.update("p", { nodeEnabled: false, removeNode: true })[1]).toEqual({ nodeEnabled: false, removeNode: true });
     expect(() => validateProfile.update("p", { removeNode: true })).toThrow(/only with nodeEnabled false/);
     expect(validateProfile.leave(undefined)[0]).toEqual({});
-    // The companion's side and docked width, per profile.
-    expect(validateProfile.update("p", { companionSide: "left", sideWidth: 420 })[1]).toEqual({ companionSide: "left", sideWidth: 420 });
+    // The companion's side, docked width, and full-area sidebar width, per profile.
+    expect(validateProfile.update("p", { companionSide: "left", sideWidth: 420, railWidth: 300 })[1]).toEqual({
+      companionSide: "left",
+      sideWidth: 420,
+      railWidth: 300,
+    });
     expect(() => validateProfile.update("p", { companionSide: "top" })).toThrow(/left or right/);
     for (const w of [319, 561, 400.5, "400"]) expect(() => validateProfile.update("p", { sideWidth: w })).toThrow(/320 to 560/);
+    for (const w of [199, 421, 250.5, "250"]) expect(() => validateProfile.update("p", { railWidth: w })).toThrow(/200 to 420/);
     expect(validateProfile.leave({ removeNode: true })[0]).toEqual({ removeNode: true });
     expect(() => validateProfile.leave({ removeNode: "yes" })).toThrow();
     expect(() => validateProfile.leave({ other: 1 })).toThrow();

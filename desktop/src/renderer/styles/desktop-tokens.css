@@ -39,14 +39,19 @@
   --companion-radius-side: 16px;
   /* Full-area mode's left chat navigation column. */
   --chat-rail-width: 248px;
+  --chat-rail-min: 200px;
+  --chat-rail-max: 420px;
   --chat-rail-row-height: 36px;
   --chat-rail-primary-height: 46px;
   --chat-rail-thread-height: 30px;
   --chat-rail-radius: 11px;
   --rail-duration: var(--duration-layout);
+  --rail-page-duration: var(--duration-layout);
+  --rail-section-duration: 200ms;
   --rail-fade: 160ms;
   --rail-scrim-fade: 200ms;
   --rail-glide: -12px;
+  --rail-page-under-shift: -24%;
   /* Bot typographic monogram tile (Option I1). */
   --monogram-size: 24px;
   --monogram-radius: 7px;
@@ -276,9 +281,12 @@
     --drive-pill-drop: 0px;
     --drive-flash-duration: 0ms;
     --rail-duration: 0ms;
+    --rail-page-duration: 0ms;
+    --rail-section-duration: 0ms;
     --rail-fade: 0ms;
     --rail-scrim-fade: 0ms;
     --rail-glide: 0px;
+    --rail-page-under-shift: 0%;
   }
 }
 

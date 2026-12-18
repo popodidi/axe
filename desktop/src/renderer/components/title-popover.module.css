@@ -124,13 +124,10 @@
   width: var(--popover-thread-dot);
   height: var(--popover-thread-dot);
   border-radius: 50%;
-  background: var(--text-disabled);
-}
-.threadDot[data-active] {
-  background: var(--status-info);
+  background: transparent;
 }
 .threadDot[data-unread] {
-  background: var(--text-primary);
+  background: var(--status-info);
 }
 .roGlyph {
   display: inline-flex;

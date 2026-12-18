@@ -125,11 +125,8 @@ export function LocalChatSwitcher({
       pRows.push({ kind: "bot", id: `b${b.name}`, bot: b.name, label: b.name, working: b.live_run !== null });
     }
 
-    // Recent threads of active chat
+    // Recent threads of active chat (unread first, then last-active descending; no selection promotion)
     const candidateThreads = new Map<number, Chat>();
-    if (activeThread && activeThread.parent_chat_id === activeChatId) {
-      candidateThreads.set(activeThread.id, activeThread);
-    }
     for (const t of scopedThreads.chats) {
       if (t.archived_at || t.last_message == null) continue;
       candidateThreads.set(t.id, t);
@@ -138,8 +135,14 @@ export function LocalChatSwitcher({
       if (!isThread(c) || c.parent_chat_id !== activeChatId || c.archived_at || c.last_message == null) continue;
       if (!candidateThreads.has(c.id)) candidateThreads.set(c.id, c);
     }
+    const sortedThreads = [...candidateThreads.values()].sort((a, b) => {
+      const aUnread = a.unread > 0 ? 1 : 0;
+      const bUnread = b.unread > 0 ? 1 : 0;
+      if (aUnread !== bUnread) return bUnread - aUnread;
+      return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
+    });
     const tRows: LocalRow[] = [];
-    for (const t of candidateThreads.values()) {
+    for (const t of sortedThreads) {
       const label = displayThreadTitle(t);
       if (term && !label.toLowerCase().includes(term)) continue;
       tRows.push({
@@ -160,7 +163,7 @@ export function LocalChatSwitcher({
       readOnlyRows: roRows,
       allRows: [...pRows, ...tRows, ...roRows],
     };
-  }, [chats, fresh, me, q, activeChatId, activeThread, scopedThreads.chats]);
+  }, [chats, fresh, me, q, activeChatId, scopedThreads.chats]);
 
   const activeIndex = allRows.length > 0 ? Math.min(sel, allRows.length - 1) : -1;
 
@@ -359,46 +362,33 @@ export function ScopedThreadPopover({
     enabled: true,
   });
 
-  const { activeAndUnread, recent, allThreads } = useMemo(() => {
+  const { unreadThreads, recent, allThreads } = useMemo(() => {
     const byId = new Map<number, Chat>();
     const source = pages.chats.length > 0 || pages.loaded ? pages.chats : fallbackThreads;
     const term = q.trim().toLowerCase();
     for (const t of source) {
       if (t.parent_chat_id !== parentChatId) continue;
-      if (!includeArchived && t.archived_at && activeThread?.id !== t.id) continue;
-      if (t.last_message == null && activeThread?.id !== t.id) continue;
+      if (!includeArchived && t.archived_at) continue;
+      if (t.last_message == null) continue;
       if (term && !displayThreadTitle(t).toLowerCase().includes(term)) continue;
       byId.set(t.id, t);
     }
-    // Pin active open thread if it matches the filter (even if from page 2+)
-    if (
-      activeThread &&
-      activeThread.parent_chat_id === parentChatId &&
-      (!term || displayThreadTitle(activeThread).toLowerCase().includes(term)) &&
-      (includeArchived || !activeThread.archived_at)
-    ) {
-      byId.set(activeThread.id, activeThread);
-    }
 
-    const activeGrp: Chat[] = [];
+    const byRecent = (a: Chat, b: Chat) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
+    const unreadGrp: Chat[] = [];
     const recentGrp: Chat[] = [];
     for (const t of byId.values()) {
-      const isHot = t.id === activeThread?.id || t.unread > 0 || botState(t.status) === "working";
-      if (isHot) activeGrp.push(t);
+      if (t.unread > 0) unreadGrp.push(t);
       else recentGrp.push(t);
     }
-    // Keep activeThread first in Active & Unread
-    activeGrp.sort((a, b) => {
-      if (a.id === activeThread?.id) return -1;
-      if (b.id === activeThread?.id) return 1;
-      return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
-    });
+    unreadGrp.sort(byRecent);
+    recentGrp.sort(byRecent);
     return {
-      activeAndUnread: activeGrp,
+      unreadThreads: unreadGrp,
       recent: recentGrp,
-      allThreads: [...activeGrp, ...recentGrp],
+      allThreads: [...unreadGrp, ...recentGrp],
     };
-  }, [pages.chats, pages.loaded, fallbackThreads, parentChatId, includeArchived, q, activeThread]);
+  }, [pages.chats, pages.loaded, fallbackThreads, parentChatId, includeArchived, q]);
 
   const activeIndex = allThreads.length > 0 ? Math.min(sel, allThreads.length - 1) : -1;
 
@@ -523,10 +513,10 @@ export function ScopedThreadPopover({
           </div>
         ) : (
           <>
-            {activeAndUnread.length > 0 && (
+            {unreadThreads.length > 0 && (
               <>
-                <div className={styles.section}>Active &amp; Unread</div>
-                <ul className={styles.list}>{activeAndUnread.map((t) => renderThreadRow(t, cursor++))}</ul>
+                <div className={styles.section}>Unread</div>
+                <ul className={styles.list}>{unreadThreads.map((t) => renderThreadRow(t, cursor++))}</ul>
               </>
             )}
             {recent.length > 0 && (
