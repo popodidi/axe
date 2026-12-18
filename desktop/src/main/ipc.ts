@@ -506,9 +506,9 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(CH.getProfiles, guard(() => profilesState(P.store, P.activator, P.settings)));
   handle(
     CH.createProfile,
-    guard((p: unknown, activate: unknown) => {
+    guard(async (p: unknown, activate: unknown) => {
       const [input] = validateProfile.create(p);
-      const created = P.store.create(input);
+      const created = await P.store.create(input);
       if (input.node.joinCode) P.enroller?.offerCode(created.id, input.node.joinCode);
       P.notify();
       if (activate === true) void P.activator.switchTo(created.id);
@@ -525,7 +525,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
         return refused(400, "apiKey: enter the API key for the new server");
       const { removeNode, ...fields } = pt;
       const wasOn = P.store.get(pid)?.node.enabled === true;
-      P.store.update(pid, fields);
+      await P.store.update(pid, fields);
       P.notify();
       const reconnect = pt.url !== undefined || pt.apiKey !== undefined || pt.listen !== undefined || pt.nodeEnabled !== undefined || pt.nodeKey !== undefined;
       const active = P.activator.state.activeId === pid;
@@ -610,7 +610,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
         server: { mode: "remote", url: req.server, apiKey },
         node: node ? { enabled: true, ...(req.code ? { joinCode: req.code } : {}) } : { enabled: false },
       });
-      const created = P.store.create(input);
+      const created = await P.store.create(input);
       if (input.node.joinCode) P.enroller?.offerCode(created.id, input.node.joinCode);
       P.pairing?.clear();
       P.notify();
@@ -629,7 +629,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // A stored key only ever goes to its own server.
       const own = saved && sameOrigin(serverUrl, serverUrlOf(saved));
       if (saved && !own && q.apiKey === undefined) return refused(400, "apiKey: enter the API key for the new server");
-      const bearerToken = q.apiKey ?? (own ? P.store.secret(saved.server.tokenRef) : undefined);
+      const bearerToken = q.apiKey ?? (own ? await P.store.secret(saved.server.tokenRef) : undefined);
       return ok(await P.probe({ serverUrl, bearerToken }));
     }),
   );
@@ -672,12 +672,12 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(CH.repairCli, guard(async (o: unknown) => ok(await cli().installer.repair(...validateInstall(o)))));
   handle(
     CH.copyShellEnv,
-    guard((id: unknown) => {
+    guard(async (id: unknown) => {
       const c = cli();
       const [pid] = validateProfile.id(id);
       const p = P.store.get(pid);
       if (!p) return refused(404, `no profile ${pid}`);
-      const { text } = shellEnv(p, P.store.secret(p.server.tokenRef), c.profilesRoot);
+      const { text } = shellEnv(p, await P.store.secret(p.server.tokenRef), c.profilesRoot);
       c.copy(text);
       return ok({ text });
     }),

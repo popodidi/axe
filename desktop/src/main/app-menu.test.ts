@@ -56,7 +56,7 @@ const RELEASE: UpdateRelease = {
 const CANDIDATE: Candidate = {
   ...RELEASE,
   tag: "v0.20.0",
-  dmg: "https://github.com/popodidi/axe/releases/download/v0.20.0/Axe-Desktop-0.20.0-arm64.dmg",
+  dmg: "https://github.com/popodidi/axe/releases/download/v0.20.0/Axe-0.20.0-arm64.dmg",
   yml: "https://github.com/popodidi/axe/releases/download/v0.20.0/beta-mac.yml",
 };
 

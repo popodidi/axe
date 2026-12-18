@@ -54,9 +54,9 @@ describe.skipIf(!AXE)("NodeEnroller with a real axe", () => {
     const store = new ProfileStore({ file: join(dir, "profiles.json"), root: join(dir, "profiles"), box: fakeBox() });
     const enroller = new NodeEnroller({ store, axe: AXE!, env: async () => env, fetch: (u, i) => fetch(u, i), hostName: () => "macbook-pro" });
     const make = (name: string) => store.create({ name, server: { mode: "remote", url: URL_, apiKey: "axe_k_unused_with_no_auth" }, node: { enabled: true } });
-    const first = await enroller.prepare(make("Old Mac"));
+    const first = await enroller.prepare(await make("Old Mac"));
     expect(first.node.enrollment!.name).toBe("macbook-pro");
-    const p = await enroller.prepare(make("Cloud"));
+    const p = await enroller.prepare(await make("Cloud"));
     const e = p.node.enrollment!;
     expect(e).toMatchObject({ name: "macbook-pro-2", requested: "macbook-pro", server: URL_ });
     expect((await nodes()).find((n) => n.name === "macbook-pro-2")?.pubkey).toBe(e.pubkey);

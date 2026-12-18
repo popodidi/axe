@@ -346,7 +346,7 @@ describe("IPC boundary: profiles", () => {
     const ciphers = Object.values(JSON.parse(file).secrets as Record<string, string>);
     const crossed = replies.join("\n") + JSON.stringify(state);
     for (const s of [KEY, "node_SECRET", "axe_live_SECRET_rotated", ...ciphers]) expect(crossed).not.toContain(s);
-    expect(store.secret(store.get(id)!.server.tokenRef)).toBe("axe_live_SECRET_rotated");
+    expect(await store.secret(store.get(id)!.server.tokenRef)).toBe("axe_live_SECRET_rotated");
 
     // A stored key never goes to another origin: not to test it, not by moving the profile.
     const n = probes.length;

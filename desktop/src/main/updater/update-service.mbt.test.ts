@@ -401,7 +401,7 @@ class DownloadDmg implements Cmd {
     if (ok) {
       await r.svc.download();
       const v = m.release!.version;
-      m.opened.push(`${DL}/${tagOf(m.release!)}/Axe-Desktop-${v}-arm64.dmg`);
+      m.opened.push(`${DL}/${tagOf(m.release!)}/Axe-${v}-arm64.dmg`);
     } else await expect(r.svc.download()).rejects.toMatchObject({ status: 409 });
     expect(openedLog.get(r)).toEqual(m.opened);
     cov.transition(m.phase, "download_dmg", m.phase);

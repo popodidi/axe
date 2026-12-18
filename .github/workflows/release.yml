@@ -9,8 +9,8 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # - axe-<tag>-macos-aarch64.tar.gz: a macOS arm64 `axe` (dashboard embedded),
 #   built by the `macos` job (build-macos.yml) on a GitHub-hosted runner
 # - Axe Desktop on the beta update channel (job desktop, build-desktop.yml,
-#   around the macos job's `axe-macos-aarch64`): Axe-Desktop-<version>-arm64.dmg,
-#   Axe-Desktop-<version>-arm64-mac.zip (+ .blockmap) and beta-mac.yml, the feed
+#   around the macos job's `axe-macos-aarch64`): Axe-<version>-arm64.dmg,
+#   Axe-<version>-arm64-mac.zip (+ .blockmap) and beta-mac.yml, the feed
 #   Axe Desktop's UpdateService reads (desktop/src/main/updater/)
 # - axe-skills-<tag>.tar.gz: skills/axe
 # - install.sh, the one-line installer (releases/latest/download/install.sh)
@@ -202,7 +202,7 @@ jobs:
           tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$dist/$skills" -C skills axe
           install -m 755 install.sh "$dist/install.sh"
           # Axe Desktop (job desktop), built for this version.
-          desktop=(Axe-Desktop-"$VERSION"-arm64.dmg Axe-Desktop-"$VERSION"-arm64-mac.zip Axe-Desktop-"$VERSION"-arm64-mac.zip.blockmap beta-mac.yml)
+          desktop=(Axe-"$VERSION"-arm64.dmg Axe-"$VERSION"-arm64-mac.zip Axe-"$VERSION"-arm64-mac.zip.blockmap beta-mac.yml)
           for f in "${desktop[@]}"; do cp "$RUNNER_TEMP/desktop/$f" "$dist/$f"; done
           cd "$dist"
           for f in "$bin" "$mac" "$skills" install.sh; do sha256sum "$f" > "$f.sha256"; done
@@ -228,7 +228,7 @@ jobs:
             echo
             echo "## Axe"
             echo
-            echo "macOS on Apple Silicon: open \`Axe-Desktop-$VERSION-arm64.dmg\` and drag Axe into Applications (replaces an existing installation in-place, preserving profiles, settings, and Keychain credentials). It checks this repository's releases for updates (the beta channel; Settings → Updates)."
+            echo "macOS on Apple Silicon: open \`Axe-$VERSION-arm64.dmg\` and drag Axe into Applications. On the first switch from Axe Desktop, quit the old app and set up your profiles again. It checks this repository's releases for updates (the beta channel; Settings → Updates)."
             echo
             echo "## Assets (sha256)"
             echo

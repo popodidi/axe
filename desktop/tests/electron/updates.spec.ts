@@ -117,7 +117,7 @@ test("an unsigned build finds a newer release, prompts, and opens its DMG", asyn
   expect(items.find((i) => i.id === "update-install")).toBeUndefined();
 
   await banner.getByRole("button", { name: "Download DMG ↗" }).click();
-  await expect.poll(() => opened(app)).toEqual([`${base}/popodidi/axe/releases/download/v0.13.0/Axe-Desktop-0.13.0-arm64.dmg`]);
+  await expect.poll(() => opened(app)).toEqual([`${base}/popodidi/axe/releases/download/v0.13.0/Axe-0.13.0-arm64.dmg`]);
 
   // Settings → Updates: Edge sees the newer edge build.
   const dialog = await settings(page);

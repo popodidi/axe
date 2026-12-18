@@ -28,11 +28,11 @@ const KEY = "axe_live_SECRET_remote_key_1234";
 const NODE_KEY = "axe_node_SECRET_node_key_5678";
 
 describe("ProfileStore (real profiles.json)", () => {
-  it("persists profiles at 0600 with keys only as ciphertext", () => {
+  it("persists profiles at 0600 with keys only as ciphertext", async () => {
     const { file, dir, make } = setup();
     const s = make();
-    const local = s.create({ server: { mode: "local" }, node: { enabled: true } });
-    const remote = s.create({ name: "Home Lab", server: { mode: "remote", url: "https://axe.example.com", apiKey: KEY }, node: { enabled: true, nodeKey: NODE_KEY } });
+    const local = await s.create({ server: { mode: "local" }, node: { enabled: true } });
+    const remote = await s.create({ name: "Home Lab", server: { mode: "remote", url: "https://axe.example.com", apiKey: KEY }, node: { enabled: true, nodeKey: NODE_KEY } });
     s.setActive(remote.id);
     expect(mode(file)).toBe(0o600);
     const raw = readFileSync(file, "utf8");
@@ -45,8 +45,8 @@ describe("ProfileStore (real profiles.json)", () => {
     expect(again.list()).toEqual(s.list());
     expect(again.activeId).toBe(remote.id);
     const r = again.get(remote.id)!;
-    expect(again.secret(r.server.tokenRef)).toBe(KEY);
-    expect(again.secret(r.node.tokenRef)).toBe(NODE_KEY);
+    expect(await again.secret(r.server.tokenRef)).toBe(KEY);
+    expect(await again.secret(r.node.tokenRef)).toBe(NODE_KEY);
     expect(local.server).toMatchObject({ mode: "local", listen: "127.0.0.1:8790", auth: false });
 
     // Views carry whether a key exists, never the key, its ciphertext or ref.
@@ -58,12 +58,12 @@ describe("ProfileStore (real profiles.json)", () => {
     expect(again.views().find((v) => v.id === remote.id)).toMatchObject({ server: { mode: "remote", hasKey: true }, node: { enabled: true, hasKey: true } });
   });
 
-  it("keeps each profile's companion side and width, and shows only those client settings", () => {
+  it("keeps each profile's companion side and width, and shows only those client settings", async () => {
     const { file, make } = setup();
     const s = make();
-    const a = s.create({ server: { mode: "local" }, node: { enabled: false } });
-    const b = s.create({ name: "B", server: { mode: "remote", url: "https://axe.example.com" }, node: { enabled: false } });
-    s.update(a.id, { companionSide: "left", sideWidth: 440, railWidth: 310 });
+    const a = await s.create({ server: { mode: "local" }, node: { enabled: false } });
+    const b = await s.create({ name: "B", server: { mode: "remote", url: "https://axe.example.com" }, node: { enabled: false } });
+    await s.update(a.id, { companionSide: "left", sideWidth: 440, railWidth: 310 });
     const views = make().views();
     expect(views.find((v) => v.id === a.id)?.client).toEqual({ companionSide: "left", sideWidth: 440, railWidth: 310 });
     expect(views.find((v) => v.id === b.id)?.client).toEqual({});
@@ -74,33 +74,33 @@ describe("ProfileStore (real profiles.json)", () => {
     expect(make().views().find((v) => v.id === b.id)?.client).toEqual({});
   });
 
-  it("allocates a directory per profile and part, 0700", () => {
+  it("allocates a directory per profile and part, 0700", async () => {
     const { dir, make } = setup();
     const s = make();
-    const both = s.create({ server: { mode: "local" }, node: { enabled: true } });
-    const thin = s.create({ server: { mode: "remote", url: "https://a.example", apiKey: KEY }, node: { enabled: false } });
+    const both = await s.create({ server: { mode: "local" }, node: { enabled: true } });
+    const thin = await s.create({ server: { mode: "remote", url: "https://a.example", apiKey: KEY }, node: { enabled: false } });
     expect(both.server.mode === "local" && both.server.dir).toBe(join(dir, "profiles", both.id, "server"));
     expect(both.node.enabled && both.node.dir).toBe(join(dir, "profiles", both.id, "node"));
     for (const d of [join(dir, "profiles", both.id, "server"), join(dir, "profiles", both.id, "node")]) expect(mode(d)).toBe(0o700);
     expect(existsSync(join(dir, "profiles", thin.id))).toBe(false);
     // Turning a node on later allocates its directory then.
-    s.update(thin.id, { nodeEnabled: true });
+    await s.update(thin.id, { nodeEnabled: true });
     expect(mode(join(dir, "profiles", thin.id, "node"))).toBe(0o700);
     // Same name twice: distinct ids.
-    const twin = s.create({ server: { mode: "local" }, node: { enabled: false } });
+    const twin = await s.create({ server: { mode: "local" }, node: { enabled: false } });
     expect(twin.id).not.toBe(both.id);
   });
 
-  it("replaces a key without leaving the old ciphertext, and deletes keys with the profile", () => {
+  it("replaces a key without leaving the old ciphertext, and deletes keys with the profile", async () => {
     const { file, make } = setup();
     const s = make();
-    const p = s.create({ server: { mode: "remote", url: "https://a.example", apiKey: KEY }, node: { enabled: false } });
+    const p = await s.create({ server: { mode: "remote", url: "https://a.example", apiKey: KEY }, node: { enabled: false } });
     const old = JSON.parse(readFileSync(file, "utf8")).secrets;
-    s.update(p.id, { apiKey: "axe_live_NEW" });
+    await s.update(p.id, { apiKey: "axe_live_NEW" });
     const now = JSON.parse(readFileSync(file, "utf8")).secrets;
     expect(Object.keys(now)).toHaveLength(1);
     expect(Object.keys(now)[0]).not.toBe(Object.keys(old)[0]);
-    expect(s.secret(s.get(p.id)!.server.tokenRef)).toBe("axe_live_NEW");
+    expect(await s.secret(s.get(p.id)!.server.tokenRef)).toBe("axe_live_NEW");
     s.setActive(p.id);
     s.remove(p.id);
     const after = JSON.parse(readFileSync(file, "utf8"));
@@ -108,22 +108,22 @@ describe("ProfileStore (real profiles.json)", () => {
     expect(after.active).toBeNull();
   });
 
-  it("changes nothing when the Keychain refuses", () => {
+  it("changes nothing when the Keychain refuses", async () => {
     let fail = false;
     const { file, make } = setup(fakeBox({ fail: () => fail }));
     const s = make();
-    const p = s.create({ server: { mode: "remote", url: "https://a.example", apiKey: KEY }, node: { enabled: false } });
+    const p = await s.create({ server: { mode: "remote", url: "https://a.example", apiKey: KEY }, node: { enabled: false } });
     const before = readFileSync(file, "utf8");
     fail = true;
-    expect(() => s.update(p.id, { apiKey: "other", name: "Renamed" })).toThrow(KeyStoreUnavailable);
-    expect(() => s.create({ server: { mode: "remote", url: "https://b.example", apiKey: KEY }, node: { enabled: false } })).toThrow(KeyStoreUnavailable);
+    await expect(s.update(p.id, { apiKey: "other", name: "Renamed" })).rejects.toThrow(KeyStoreUnavailable);
+    await expect(s.create({ server: { mode: "remote", url: "https://b.example", apiKey: KEY }, node: { enabled: false } })).rejects.toThrow(KeyStoreUnavailable);
     expect(readFileSync(file, "utf8")).toBe(before);
     expect(s.list()).toHaveLength(1);
     expect(s.get(p.id)!.name).toBe(p.name);
   });
 
   it("refuses keys when no secure storage exists, rather than storing them plainly", () => {
-    const box = safeStorageBox({ isEncryptionAvailable: () => false, encryptString: () => Buffer.from(""), decryptString: () => "" }, "darwin");
+    const box = safeStorageBox({ isEncryptionAvailable: () => false, encryptString: () => Buffer.from(""), decryptString: () => "" }, "win32");
     expect(box.kind()).toBe("unavailable");
     expect(() => box.encrypt(KEY)).toThrow(KeyStoreUnavailable);
     const linux = (backend: string) =>
@@ -132,9 +132,9 @@ describe("ProfileStore (real profiles.json)", () => {
     expect(linux("gnome_libsecret")).toBe("keyring");
   });
 
-  it("tightens a loose file mode and keeps an unreadable file aside", () => {
+  it("tightens a loose file mode and keeps an unreadable file aside", async () => {
     const { dir, file, make } = setup();
-    make().create({ server: { mode: "local" }, node: { enabled: false } });
+    await make().create({ server: { mode: "local" }, node: { enabled: false } });
     chmodSync(file, 0o644);
     expect(make().list()).toHaveLength(1);
     expect(mode(file)).toBe(0o600);
@@ -144,12 +144,12 @@ describe("ProfileStore (real profiles.json)", () => {
     expect(readdirSync(dir).some((f) => f.startsWith("profiles.json.unreadable-"))).toBe(true);
   });
 
-  it("points active/{server,node}.toml at the active profile's directories only", () => {
+  it("points active/{server,node}.toml at the active profile's directories only", async () => {
     const { dir, make } = setup();
     const s = make();
-    const local = s.create({ server: { mode: "local" }, node: { enabled: true } });
-    const remote = s.create({ server: { mode: "remote", url: "https://a.example", apiKey: KEY }, node: { enabled: true, nodeKey: NODE_KEY } });
-    const thin = s.create({ server: { mode: "remote", url: "https://b.example", apiKey: KEY }, node: { enabled: false } });
+    const local = await s.create({ server: { mode: "local" }, node: { enabled: true } });
+    const remote = await s.create({ server: { mode: "remote", url: "https://a.example", apiKey: KEY }, node: { enabled: true, nodeKey: NODE_KEY } });
+    const thin = await s.create({ server: { mode: "remote", url: "https://b.example", apiKey: KEY }, node: { enabled: false } });
     const active = join(dir, "active");
     const write = filePointers(active);
     write(local);
@@ -168,10 +168,10 @@ describe("ProfileStore (real profiles.json)", () => {
     expect(readdirSync(active)).toEqual([]);
   });
 
-  it("keeps a memory-only store off the disk", () => {
+  it("keeps a memory-only store off the disk", async () => {
     const dir = mkdtempSync(join(tmpdir(), "axe-profiles-mem-"));
     const s = new ProfileStore({ file: null, root: join(dir, "profiles"), box: fakeBox() });
-    const p = s.create({ server: { mode: "local" }, node: { enabled: true } });
+    const p = await s.create({ server: { mode: "local" }, node: { enabled: true } });
     s.setActive(p.id);
     expect(readdirSync(dir)).toEqual([]);
   });

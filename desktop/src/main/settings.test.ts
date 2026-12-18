@@ -26,7 +26,7 @@ describe("AppSettingsStore", () => {
     expect(new AppSettingsStore(file).channel()).toEqual({ channel: "edge", from: "settings" });
   });
 
-  it("seeds from profiles.json's app once, and leaves profiles.json as it was", () => {
+  it("seeds from profiles.json's app once, and leaves profiles.json as it was", async () => {
     const profiles = join(dir, "b", "profiles.json");
     const before = { version: 1, active: null, profiles: [], secrets: {}, app: { theme: "light", updateChannel: "edge" } };
     mkdirSync(join(dir, "b"));
@@ -40,7 +40,7 @@ describe("AppSettingsStore", () => {
     // settings.json wins from now on.
     expect(new AppSettingsStore(file, { legacy: () => store.legacyApp }).app.updateChannel).toBe("beta");
     // A profile write keeps the old object untouched.
-    store.create({ name: "x", server: { mode: "remote", url: "https://a.example" }, node: { enabled: false } });
+    await store.create({ name: "x", server: { mode: "remote", url: "https://a.example" }, node: { enabled: false } });
     expect(JSON.parse(readFileSync(profiles, "utf8")).app).toEqual(before.app);
   });
 

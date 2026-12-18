@@ -180,21 +180,21 @@ export class ProfileStore {
     return this.opts.box.kind();
   }
 
-  /** A stored key, decrypted. Main only: never send it over IPC. */
-  secret(ref: string | undefined): string | undefined {
-    if (!ref) return undefined;
-    const c = this.data.secrets[ref];
-    if (c === undefined) return undefined;
-    try {
-      return this.opts.box.decrypt(c);
-    } catch {
-      return undefined;
-    }
+  async canStoreKey() {
+    return this.opts.box.available ? this.opts.box.available() : this.keyStore() !== "unavailable";
   }
 
-  private seal(d: File, plain: string, old?: string): string {
-    // Encrypt first: a Keychain failure throws before anything changes.
-    const cipher = this.opts.box.encrypt(plain);
+  /** A stored key, decrypted. Main only: never send it over IPC. */
+  async secret(ref: string | undefined): Promise<string | undefined> {
+    if (!ref) return undefined;
+    const c = this.data.secrets[ref];
+    if (c === undefined) throw new ProfileStoreError("Missing saved credential");
+    const value = await this.opts.box.decrypt(c);
+    if (this.data.secrets[ref] !== c) throw new ProfileStoreError("Saved credential changed during access");
+    return value;
+  }
+
+  private seal(d: File, cipher: string, old?: string): string {
     if (old) delete d.secrets[old];
     const ref = `key-${this.random()}${this.random()}`;
     d.secrets[ref] = cipher;
@@ -207,7 +207,10 @@ export class ProfileStore {
     return dir;
   }
 
-  create(input: NewProfile): Profile {
+  async create(input: NewProfile): Promise<Profile> {
+    // Do all asynchronous work before drafting so concurrent changes survive.
+    const apiKey = input.server.mode === "remote" && input.server.apiKey ? await this.opts.box.encrypt(input.server.apiKey) : undefined;
+    const nodeKey = input.node.enabled && input.node.nodeKey ? await this.opts.box.encrypt(input.node.nodeKey) : undefined;
     const d = this.draft();
     const name = input.name ?? (input.server.mode === "local" ? "This Mac" : new URL(input.server.url).host);
     let id = slug(name);
@@ -215,9 +218,9 @@ export class ProfileStore {
     const server: Profile["server"] =
       input.server.mode === "local"
         ? { mode: "local", dir: join(this.opts.root, id, "server"), listen: input.server.listen ?? DEFAULT_LISTEN, auth: false }
-        : { mode: "remote", url: input.server.url, tokenRef: input.server.apiKey ? this.seal(d, input.server.apiKey) : undefined };
+        : { mode: "remote", url: input.server.url, tokenRef: apiKey ? this.seal(d, apiKey) : undefined };
     const node: Profile["node"] = input.node.enabled
-      ? { enabled: true, dir: join(this.opts.root, id, "node"), tokenRef: input.node.nodeKey ? this.seal(d, input.node.nodeKey) : undefined }
+      ? { enabled: true, dir: join(this.opts.root, id, "node"), tokenRef: nodeKey ? this.seal(d, nodeKey) : undefined }
       : { enabled: false };
     const p: Profile = { id, name, server, node, client: {} };
     if (server.mode === "local") this.dir(id, "server");
@@ -227,27 +230,34 @@ export class ProfileStore {
     return structuredClone(p);
   }
 
-  update(id: string, patch: ProfilePatch): Profile {
+  async update(id: string, patch: ProfilePatch): Promise<Profile> {
+    const original = this.get(id);
+    const apiKey = patch.apiKey !== undefined ? await this.opts.box.encrypt(patch.apiKey) : undefined;
+    const nodeKey = patch.nodeKey !== undefined ? await this.opts.box.encrypt(patch.nodeKey) : undefined;
     const d = this.draft();
     const p = d.profiles.find((x) => x.id === id);
     if (!p) throw new ProfileStoreError(`no profile ${id}`);
+    // The IPC origin check ran before Keychain consent. Refuse a stale key
+    // if another edit changed the destination while the prompt was open.
+    if ((apiKey !== undefined || nodeKey !== undefined) && (!original || serverUrlOf(original) !== serverUrlOf(p)))
+      throw new ProfileStoreError("Server changed during Keychain access. Retry the edit.");
     if (patch.name !== undefined) p.name = patch.name;
     if (p.server.mode === "remote") {
       if (patch.listen !== undefined) throw new ProfileStoreError("a remote server has no listen address");
       if (patch.url !== undefined) p.server.url = patch.url;
-      if (patch.apiKey !== undefined) p.server.tokenRef = this.seal(d, patch.apiKey, p.server.tokenRef);
+      if (apiKey !== undefined) p.server.tokenRef = this.seal(d, apiKey, p.server.tokenRef);
     } else {
       if (patch.url !== undefined) throw new ProfileStoreError("a local server has no URL; set its listen address");
       if (patch.listen !== undefined) p.server.listen = patch.listen;
-      if (patch.apiKey !== undefined) {
-        p.server.tokenRef = this.seal(d, patch.apiKey, p.server.tokenRef);
+      if (apiKey !== undefined) {
+        p.server.tokenRef = this.seal(d, apiKey, p.server.tokenRef);
         p.server.auth = true;
       }
     }
     if (patch.nodeEnabled === true && !p.node.enabled) p.node = { enabled: true, dir: this.dir(id, "node"), tokenRef: p.node.tokenRef, enrollment: p.node.enrollment };
     if (patch.nodeEnabled === false && p.node.enabled) p.node = { enabled: false, dir: p.node.dir, tokenRef: p.node.tokenRef, enrollment: p.node.enrollment };
     if (!p.node.enrollment) delete p.node.enrollment;
-    if (patch.nodeKey !== undefined) p.node.tokenRef = this.seal(d, patch.nodeKey, p.node.tokenRef);
+    if (nodeKey !== undefined) p.node.tokenRef = this.seal(d, nodeKey, p.node.tokenRef);
     if (patch.companionSide !== undefined) p.client.companionSide = patch.companionSide;
     if (patch.sideWidth !== undefined) p.client.sideWidth = patch.sideWidth;
     if (patch.railWidth !== undefined) p.client.railWidth = patch.railWidth;
@@ -280,11 +290,13 @@ export class ProfileStore {
 
   /** Records the node's enrollment: `identity` (the identity file, with
    * its private key) is sealed; a previous one is replaced. */
-  enroll(id: string, e: NodeEnrollment & { identity: string; epoch: number }): Profile {
+  async enroll(id: string, e: NodeEnrollment & { identity: string; epoch: number }): Promise<Profile> {
+    const identity = await this.opts.box.encrypt(e.identity);
     const d = this.draft();
     const p = d.profiles.find((x) => x.id === id);
     if (!p) throw new ProfileStoreError(`no profile ${id}`);
-    const identityRef = this.seal(d, e.identity, p.node.enrollment?.identityRef);
+    if (p.server.mode !== "remote" || p.server.url !== e.server) throw new ProfileStoreError("Enrollment server changed during Keychain access");
+    const identityRef = this.seal(d, identity, p.node.enrollment?.identityRef);
     p.node.enrollment = { name: e.name, requested: e.requested, pubkey: e.pubkey, server: e.server, identityRef, epoch: e.epoch };
     this.save(d);
     return structuredClone(p);

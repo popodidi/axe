@@ -100,7 +100,7 @@ describe("CliInstaller", () => {
 
   it("repairs a stale link to a moved app in one rename", async () => {
     const r = rig();
-    const gone = join(r.root, "Downloads/Axe Desktop.app/Contents/Resources/bin/axe");
+    const gone = join(r.root, "Downloads/Axe.app/Contents/Resources/bin/axe");
     symlinkSync(gone, join(r.dirs.sys, "axe"));
     const st = await r.installer.inspect();
     expect(st.entries).toEqual([{ path: join(r.dirs.sys, "axe"), kind: "stale", target: gone, onPath: true }]);
@@ -169,12 +169,12 @@ describe("loginShellPath", () => {
 });
 
 describe("Copy shell env", () => {
-  it("points AXE_SERVER, AXE_CONFIG and AXE_TOKEN_FILE at the profile; the key only in a 0600 file", () => {
+  it("points AXE_SERVER, AXE_CONFIG and AXE_TOKEN_FILE at the profile; the key only in a 0600 file", async () => {
     const root = mkdtempSync(join(tmpdir(), "axe-env-"));
     roots.push(root);
     const store = new ProfileStore({ file: join(root, "profiles.json"), root: join(root, "profiles"), box: fakeBox() });
-    const remote = store.create({ name: "Lab's", server: { mode: "remote", url: "https://axe.example.com", apiKey: "axe_live_SECRET_1" }, node: { enabled: false } });
-    const env = shellEnv(remote, store.secret(remote.server.tokenRef), join(root, "profiles"));
+    const remote = await store.create({ name: "Lab's", server: { mode: "remote", url: "https://axe.example.com", apiKey: "axe_live_SECRET_1" }, node: { enabled: false } });
+    const env = shellEnv(remote, await store.secret(remote.server.tokenRef), join(root, "profiles"));
     const file = join(root, "profiles", remote.id, "shell", "token");
     expect(env.vars).toEqual({ AXE_SERVER: "https://axe.example.com", AXE_CONFIG: join(root, "profiles", remote.id, "shell", "config.toml"), AXE_TOKEN_FILE: file });
     expect(env.text).not.toContain("SECRET");
@@ -186,7 +186,7 @@ describe("Copy shell env", () => {
     const out = execFileSync("/bin/sh", ["-c", `${env.text}printf '%s|%s|%s' "$AXE_SERVER" "$AXE_CONFIG" "$AXE_TOKEN_FILE"`], { encoding: "utf8" });
     expect(out).toBe(`https://axe.example.com|${env.vars.AXE_CONFIG}|${file}`);
 
-    const local = store.create({ server: { mode: "local", listen: "127.0.0.1:8791" }, node: { enabled: true } });
+    const local = await store.create({ server: { mode: "local", listen: "127.0.0.1:8791" }, node: { enabled: true } });
     const l = shellEnv(local, undefined, join(root, "profiles"));
     expect(l.vars).toEqual({ AXE_SERVER: "http://127.0.0.1:8791", AXE_CONFIG: join(root, "profiles", local.id, "server", "config.toml") });
   });
@@ -195,7 +195,7 @@ describe("Copy shell env", () => {
     const root = mkdtempSync(join(tmpdir(), "axe-env-"));
     roots.push(root);
     const store = new ProfileStore({ file: join(root, "profiles.json"), root: join(root, "profiles"), box: fakeBox() });
-    const p = store.create({ server: { mode: "remote", url: "https://axe.example.com", apiKey: "axe_live_SECRET_2" }, node: { enabled: true } });
+    const p = await store.create({ server: { mode: "remote", url: "https://axe.example.com", apiKey: "axe_live_SECRET_2" }, node: { enabled: true } });
     const copied: string[] = [];
     const handlers = new Map<string, (e: never, ...a: unknown[]) => unknown>();
     const r = rig();

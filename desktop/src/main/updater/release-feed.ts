@@ -4,10 +4,10 @@
  * release holds both products, Axe Core and Axe Desktop:
  *
  * - `beta`: a `v*` release (`.github/workflows/release.yml`) carrying
- *   `Axe-Desktop-<version>-arm64.dmg` and `beta-mac.yml`; its version is
+ *   `Axe-<version>-arm64.dmg` and `beta-mac.yml`; its version is
  *   the tag's.
  * - `edge`: the one rolling `edge` prerelease (`.github/workflows/image.yml`)
- *   carrying `Axe-Desktop-<version>-arm64.dmg` and `edge-mac.yml`; its
+ *   carrying `Axe-<version>-arm64.dmg` and `edge-mac.yml`; its
  *   version, `<next minor>-edge.<run>.<sha>`, is the `.dmg`'s.
  *
  * The `beta` channel sees beta releases; `edge` sees both (a release
@@ -62,9 +62,7 @@ type GhRelease = { tag_name?: unknown; draft?: unknown; html_url?: unknown; asse
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
-const EDGE_DMG_RE = /^Axe(?:-Desktop)?-(\d+\.\d+\.\d+-edge\..+)-arm64\.dmg$/;
-const dmgNames = (version: string) => [`Axe-${version}-arm64.dmg`, `Axe-Desktop-${version}-arm64.dmg`];
-
+const EDGE_DMG_RE = /^Axe-(\d+\.\d+\.\d+-edge\..+)-arm64\.dmg$/;
 /** The Desktop release a GitHub release is, if any. */
 export function classify(r: GhRelease): FeedRelease | null {
   if (r.draft === true) return null;
@@ -83,8 +81,7 @@ export function classify(r: GhRelease): FeedRelease | null {
     version = dmgs[0];
   } else return null;
   if (!parseSemver(version)) return null;
-  const names = dmgNames(version);
-  const dmg = names.map((want) => url((n) => n === want)).find(Boolean) ?? "";
+  const dmg = url((n) => n === `Axe-${version}-arm64.dmg`);
   const yml = url((n) => n === `${channel}-mac.yml`);
   if (!dmg || !yml) return null;
   return { version, channel, tag, page: str(r.html_url), dmg, yml };
