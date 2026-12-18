@@ -1,0 +1,292 @@
+/**
+ * Central app-level link & resource dispatcher (owner #1211, Phase 1).
+ *
+ * Every resource ref (`doc:`, `task:`, `blob:`, `chat:`), markdown link, and
+ * primitive-pane link flows through `dispatchAppLink`:
+ * - Unsafe protocols (`javascript:`, `data:`, `file:`, `vbscript:`, etc.) are
+ *   denied immediately and never advance the automatic split sequence.
+ * - In-document `#anchor` links stay internal to the document.
+ * - Explicit downloads and explicit external-open actions retain their meaning.
+ * - Axe resource refs and same-host portal URLs (`/d/<path>`, `/tasks/<id>`,
+ *   `/b/<sha256>`) open in the canvas via alternating `right -> bottom` splits,
+ *   anchoring to `originPaneId` (or focused/last-active pane), unzooming if
+ *   zoomed, and switching Full-Area Chat (`form: "full"`) to Side Chat
+ *   (`form: "side"`) without losing conversation, draft, or scroll.
+ * - Ordinary `http:`/`https:` URLs pass through `BrowserLinkResolver` (Phase 2
+ *   extension hook for `axe.browser`). Until Phase 2 lands, the default
+ *   resolver preserves usable existing `api.openExternal(url)` behavior without
+ *   advancing the automatic split sequence.
+ */
+import type { AxeApi } from "../shared/ipc";
+import { parseRef } from "../shared/refs";
+import type { HudStore } from "./hud-store";
+import type { WorkspaceStoreApi } from "./workspace-store";
+
+const SAFE_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+const SHA256_RE = /^[0-9a-f]{64}$/i;
+
+export type ParsedAppLink =
+  | { kind: "anchor"; hash: string }
+  | { kind: "preset"; componentId: "axe.doc" | "axe.task" | "axe.blob" | "axe.chat"; bindings: Record<string, unknown> }
+  | { kind: "portal_ref"; ref: string }
+  | { kind: "external"; url: string }
+  | { kind: "denied"; reason: "unsafe_protocol" | "invalid_target" };
+
+/**
+ * Extension hook for Phase 2 (`axe.browser`).
+ * Returning `true` indicates the resolver handled the URL (e.g. opened a
+ * `WebContentsView` browser pane). Returning `false` falls back to
+ * `api.openExternal(url)`.
+ */
+export type BrowserLinkResolver = (
+  url: string,
+  ctx: {
+    originPaneId?: string | null;
+    workspace: WorkspaceStoreApi;
+    hud: HudStore;
+  },
+) => boolean | Promise<boolean>;
+
+export type AppLinkContext = {
+  api: AxeApi;
+  workspace: WorkspaceStoreApi;
+  hud: HudStore;
+  /** Active server host (e.g. `127.0.0.1:8790` or `axe.hlab`) for recognizing portal URLs. */
+  serverHost?: string;
+  /** Optional Phase 2 browser pane resolver. Default temporary handoff calls `api.openExternal`. */
+  browserResolver?: BrowserLinkResolver;
+};
+
+export type AppLinkOptions = {
+  originPaneId?: string | null;
+  explicitExternal?: boolean;
+  download?: boolean;
+  /** Optional handler for in-document `#anchor` navigation. */
+  onAnchor?: (hash: string) => void;
+};
+
+export type DispatchOutcome =
+  | { ok: true; action: "anchor"; hash: string }
+  | { ok: true; action: "pane"; paneId: string; position: "fill" | "right" | "bottom" }
+  | { ok: true; action: "external"; url: string }
+  | { ok: true; action: "portal"; ref: string }
+  | { ok: true; action: "browser_hook"; url: string }
+  | { ok: false; reason: "unsafe_protocol" | "invalid_target" | "open_failed"; message?: string };
+
+/** Parses a ref string or URL into a canonical app link target. */
+export function parseAppLink(rawTarget: string, serverHost?: string): ParsedAppLink {
+  const target = rawTarget.trim();
+  if (!target) return { kind: "denied", reason: "invalid_target" };
+
+  // 1. In-document anchor (`#heading-id`).
+  if (target.startsWith("#")) {
+    return { kind: "anchor", hash: target.slice(1) };
+  }
+
+  // 2. Typed axe ref (`doc:...`, `task:...`, `blob:...`, `chat:...`, etc.).
+  const ref = parseRef(target);
+  if (ref) {
+    switch (ref.kind) {
+      case "doc": {
+        const cleanPath = ref.id.split(/[#?]/)[0].replace(/^\/+/, "");
+        if (!cleanPath) return { kind: "denied", reason: "invalid_target" };
+        return { kind: "preset", componentId: "axe.doc", bindings: { path: cleanPath } };
+      }
+      case "task": {
+        if (!/^\d+$/.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
+        const taskId = Number(ref.id);
+        if (!Number.isSafeInteger(taskId) || taskId <= 0) return { kind: "denied", reason: "invalid_target" };
+        return { kind: "preset", componentId: "axe.task", bindings: { taskId } };
+      }
+      case "blob": {
+        if (!SHA256_RE.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
+        return { kind: "preset", componentId: "axe.blob", bindings: { sha256: ref.id.toLowerCase() } };
+      }
+      case "chat": {
+        if (!/^\d+$/.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
+        const chatId = Number(ref.id);
+        if (!Number.isSafeInteger(chatId) || chatId <= 0) return { kind: "denied", reason: "invalid_target" };
+        return { kind: "preset", componentId: "axe.chat", bindings: { chatId } };
+      }
+      default:
+        return { kind: "portal_ref", ref: `${ref.kind}:${ref.id}` };
+    }
+  }
+
+  // 3. Relative portal path (`/d/<path>`, `/tasks/<id>`, `/b/<sha256>`).
+  if (target.startsWith("/")) {
+    const mapped = parsePortalPathname(target);
+    if (mapped) return mapped;
+    return { kind: "denied", reason: "invalid_target" };
+  }
+
+  // 4. Full URL: enforce protocol allowlist first.
+  let parsed: URL;
+  try {
+    parsed = new URL(target);
+  } catch {
+    return { kind: "denied", reason: "invalid_target" };
+  }
+
+  if (!SAFE_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
+    return { kind: "denied", reason: "unsafe_protocol" };
+  }
+
+  // Recognize same-host portal links (`http(s)://<serverHost>/d/...`, `/tasks/...`, `/b/...`).
+  if ((parsed.protocol === "http:" || parsed.protocol === "https:") && serverHost) {
+    const normalizedServer = serverHost.replace(/^https?:\/\//i, "").replace(/\/.*$/, "").toLowerCase();
+    if (parsed.host.toLowerCase() === normalizedServer) {
+      const mapped = parsePortalPathname(parsed.pathname + parsed.search);
+      if (mapped) return mapped;
+    }
+  }
+
+  return { kind: "external", url: parsed.toString() };
+}
+
+function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
+  const [pathname, search = ""] = pathWithQuery.split("?");
+  const params = new URLSearchParams(search);
+
+  // `/d/<doc path>`
+  if (pathname.startsWith("/d/")) {
+    const raw = pathname.slice(3);
+    const decoded = raw
+      .split("/")
+      .filter(Boolean)
+      .map((s) => {
+        try {
+          return decodeURIComponent(s);
+        } catch {
+          return s;
+        }
+      })
+      .join("/");
+    if (!decoded) return null;
+    const version = params.get("version") || undefined;
+    return {
+      kind: "preset",
+      componentId: "axe.doc",
+      bindings: { path: decoded, ...(version ? { version } : {}) },
+    };
+  }
+
+  // `/tasks/<id>`
+  const taskMatch = /^\/tasks\/(\d+)(?:\/|$)/.exec(pathname);
+  if (taskMatch) {
+    const taskId = Number(taskMatch[1]);
+    if (Number.isSafeInteger(taskId) && taskId > 0) {
+      return { kind: "preset", componentId: "axe.task", bindings: { taskId } };
+    }
+  }
+
+  // `/b/<sha256>[/<name>]`
+  const blobMatch = /^\/b\/([0-9a-f]{64})(?:\/([^/]+))?/i.exec(pathname);
+  if (blobMatch) {
+    let name: string | undefined;
+    if (blobMatch[2]) {
+      try {
+        name = decodeURIComponent(blobMatch[2]);
+      } catch {
+        name = blobMatch[2];
+      }
+    }
+    return {
+      kind: "preset",
+      componentId: "axe.blob",
+      bindings: { sha256: blobMatch[1].toLowerCase(), ...(name ? { name } : {}) },
+    };
+  }
+
+  return null;
+}
+
+/** Switches Full-Area Chat (`form: "full"`) to Side Chat (`form: "side"`) while preserving chat/draft/scroll. */
+function revealCanvasFromFullChat(hud: HudStore): void {
+  const s = hud.getState();
+  if (s.form === "full") {
+    s.setForm("side");
+  }
+}
+
+/**
+ * Central link dispatch entry point across chat markdown, ref chips,
+ * primitive panes, and other app links.
+ */
+export async function dispatchAppLink(
+  rawTarget: string,
+  ctx: AppLinkContext,
+  opts: AppLinkOptions = {},
+): Promise<DispatchOutcome> {
+  const parsed = parseAppLink(rawTarget, ctx.serverHost);
+  if (parsed.kind === "denied") {
+    return { ok: false, reason: parsed.reason };
+  }
+
+  if (parsed.kind === "anchor") {
+    opts.onAnchor?.(parsed.hash);
+    return { ok: true, action: "anchor", hash: parsed.hash };
+  }
+
+  // Explicit external-open or download retains its external/download meaning.
+  if (opts.explicitExternal || opts.download) {
+    if (parsed.kind === "external") {
+      await ctx.api.openExternal(parsed.url);
+      return { ok: true, action: "external", url: parsed.url };
+    }
+    if (parsed.kind === "portal_ref") {
+      await ctx.api.openPortal(parsed.ref);
+      return { ok: true, action: "portal", ref: parsed.ref };
+    }
+    if (parsed.kind === "preset") {
+      const refStr =
+        parsed.componentId === "axe.doc"
+          ? `doc:${String(parsed.bindings.path)}`
+          : parsed.componentId === "axe.task"
+            ? `task:${String(parsed.bindings.taskId)}`
+            : parsed.componentId === "axe.blob"
+              ? `blob:${String(parsed.bindings.sha256)}`
+              : `chat:${String(parsed.bindings.chatId)}`;
+      await ctx.api.openPortal(refStr);
+      return { ok: true, action: "portal", ref: refStr };
+    }
+  }
+
+  if (parsed.kind === "preset") {
+    const opened = ctx.workspace.getState().openAutoSplitPane({
+      componentId: parsed.componentId,
+      bindings: parsed.bindings,
+      originPaneId: opts.originPaneId,
+    });
+    if (!opened.ok) {
+      return { ok: false, reason: "open_failed", message: opened.error.message };
+    }
+    revealCanvasFromFullChat(ctx.hud);
+    return { ok: true, action: "pane", paneId: opened.value.pane.paneId, position: opened.value.position };
+  }
+
+  if (parsed.kind === "portal_ref") {
+    await ctx.api.openPortal(parsed.ref);
+    return { ok: true, action: "portal", ref: parsed.ref };
+  }
+
+  // Ordinary http(s) / mailto URL: invoke Phase 2 browser resolver hook if installed.
+  if (parsed.url.startsWith("http:") || parsed.url.startsWith("https:")) {
+    if (ctx.browserResolver) {
+      const handled = await ctx.browserResolver(parsed.url, {
+        originPaneId: opts.originPaneId,
+        workspace: ctx.workspace,
+        hud: ctx.hud,
+      });
+      if (handled) {
+        revealCanvasFromFullChat(ctx.hud);
+        return { ok: true, action: "browser_hook", url: parsed.url };
+      }
+    }
+  }
+
+  // Temporary Phase 1 handoff until Phase 2 (`axe.browser`) lands:
+  // preserve usable existing external-link behavior without advancing split alternation.
+  await ctx.api.openExternal(parsed.url);
+  return { ok: true, action: "external", url: parsed.url };
+}

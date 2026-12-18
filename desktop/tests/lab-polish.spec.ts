@@ -114,8 +114,15 @@ test("a long ref chip stays on one line inside its bubble, cut with an ellipsis,
   await page.screenshot({ path: info.outputPath("3-long-pill.png") });
   await found.click();
   await expect
-    .poll(() => page.evaluate(() => (window as unknown as { lab: { api: { calls: { method: string; args: unknown[] }[] } } }).lab.api.calls.filter((c) => c.method === "openPortal").map((c) => c.args[0])))
-    .toContain(FOUND);
+    .poll(() =>
+      page.evaluate(() =>
+        Object.values(
+          (window as unknown as { lab: { workspace: { getState: () => { panes: Record<string, { componentId: string; bindings: Record<string, unknown> }> } } } })
+            .lab.workspace.getState().panes,
+        ).map((p) => `${p.componentId}:${String(p.bindings.path ?? "")}`),
+      ),
+    )
+    .toContain(`axe.doc:${FOUND.slice(4)}`);
   expect(await page.locator('[data-pane="primary"] [role="log"]').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
 });
 

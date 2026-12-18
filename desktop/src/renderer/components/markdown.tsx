@@ -13,6 +13,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { refWords } from "../../shared/refs";
 import { useAxe } from "../api";
+import { useLinkDispatch } from "../canvas/link-context";
 import styles from "./markdown.module.css";
 
 function textOf(node: ReactNode): string {
@@ -91,13 +92,19 @@ function remarkRefs(known: ReadonlySet<string>) {
 
 export function Markdown({ text, refs, renderRef }: { text: string; refs?: ReadonlySet<string>; renderRef?: (ref: string) => ReactNode }) {
   const api = useAxe();
+  const links = useLinkDispatch();
+  const activate = (href: string | undefined, download?: boolean) => {
+    if (!href) return;
+    if (links) void links.openLink(href, { download });
+    else void api.openExternal(href);
+  };
   const components: Components = {
-    a: ({ href, children }) => (
+    a: ({ href, download, children }) => (
       <a
         href={href}
         onClick={(e) => {
           e.preventDefault();
-          if (href) void api.openExternal(href);
+          activate(href, Boolean(download));
         }}
       >
         {children}
@@ -108,7 +115,7 @@ export function Markdown({ text, refs, renderRef }: { text: string; refs?: Reado
         href={typeof src === "string" ? src : undefined}
         onClick={(e) => {
           e.preventDefault();
-          if (typeof src === "string") void api.openExternal(src);
+          activate(typeof src === "string" ? src : undefined);
         }}
       >
         {alt || "image"}

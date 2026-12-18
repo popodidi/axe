@@ -15,6 +15,7 @@ import { shellEnv } from "./cli/shell-env";
 import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
 import { draftKey } from "./drafts";
+import type { WorkspaceStore } from "./workspace-store";
 import type { HubIpcBridge, WebContentsLike } from "./hub/hub-ipc-bridge";
 import type { ProfileActivator } from "./profile/profile-activator";
 import { ProfileStoreError, serverUrlOf, type Profile, type ProfileStore } from "./profile/profile-store";
@@ -67,6 +68,8 @@ export type IpcDeps = {
   /** Main-hosted data hub IPC bridge; absent: hub calls answer 404. */
   hub?: HubIpcBridge;
   drafts: DraftStore;
+  /** Per-profile canvas workspace persistence; absent: returns null. */
+  workspaces?: WorkspaceStore;
   profiles: ProfileDeps;
   /** The `axe` command in PATH; absent: the CLI calls answer 404. */
   cli?: CliDeps;
@@ -169,6 +172,25 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       d.hub.unsubscribe(e.sender.id, id);
     } catch {
       // Invalid: dropped.
+    }
+  });
+  ipc.on(CH.hubSetPaused, (e, subId, paused) => {
+    if (!validSender(e.senderFrame, d.app) || !d.hub || !e.sender) return;
+    try {
+      const [id, p] = validate.hubSetPaused(subId, paused);
+      d.hub.setPaused(e.sender.id, id, p);
+    } catch {
+      // Invalid: dropped.
+    }
+  });
+  handle(CH.getWorkspace, guard(() => d.workspaces?.get(P.activator.state.activeId ?? "none") ?? null));
+  ipc.on(CH.setWorkspace, (e, state) => {
+    if (!validSender(e.senderFrame, d.app) || !d.workspaces) return;
+    try {
+      const [clean] = validate.workspaceState(state);
+      d.workspaces.set(P.activator.state.activeId ?? "none", clean);
+    } catch {
+      // Invalid workspace state is dropped.
     }
   });
   ipc.on(CH.hubTouch, (e, scope, opts) => {

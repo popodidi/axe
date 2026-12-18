@@ -990,7 +990,7 @@ for (const scheme of ["dark", "light"] as const) {
     const preview = page.getByRole("dialog", { name: "Preview of task:3675" });
     await expect(preview).toBeVisible();
     await expect(preview).toContainText("Chat primitive components: visual design proposal");
-    await expect(preview).toContainText("Click to open in Portal ↗");
+    await expect(preview).toContainText("Click to open in canvas");
     await page.waitForTimeout(300);
     await shot("3-hover-preview");
     await page.keyboard.press("Escape");

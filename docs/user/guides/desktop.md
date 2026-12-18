@@ -121,15 +121,17 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   nothing stored. Your first send creates the thread with that message;
   closing the draft leaves no thread. A thread opened earlier and never
   written in shows as none (`desktop/src/renderer/components/chat-surface.tsx`).
-- Very long sent messages (both yours and a bot's, in main chats and
-  threads) render behind a viewport-responsive preview height with a soft
-  bottom fade and a **Show more** / **Show less** toggle
-  (`desktop/src/renderer/components/message-view.tsx`). Attachments, sealed
-  forms, ref cards, and bot decision buttons stay visible and reachable
-  below the preview, **Copy** always copies the full original text, and
-  expanding or collapsing keeps your scroll position steady without jumping
-  to the end of the chat. Expansion stays open across incidental updates
-  (such as reactions or edits) and resets when switching chats.
+- Very long sent messages — including tall attachment and image galleries
+  as well as prose (both yours and a bot's, in main chats and threads) —
+  render behind a viewport-responsive preview height with a soft bottom fade
+  and a **Show more** / **Show less** toggle
+  (`desktop/src/renderer/components/message-view.tsx`). Sealed forms, ref
+  cards, and bot decision buttons stay visible and reachable below the
+  preview, **Copy** always copies the full original text, full images remain
+  accessible after expanding and in the lightbox, and expanding or collapsing
+  keeps your scroll position steady without jumping to the end of the chat.
+  Expansion stays open across incidental updates (such as late image loads,
+  reactions, or edits) and resets when switching chats.
 - Attach files in the main chat, compact HUD, or thread composer by pasting,
   dragging and dropping, or clicking **+** (`desktop/src/renderer/components/composer.tsx`).
   Image attachments appear as pills with a local thumbnail: click the thumbnail
@@ -147,11 +149,20 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   current caret or selection (removing the pending card without reconverting).
   Short pastes and ordinary typing stay inline; pasting images or files never
   double-ingests plain-text alternatives.
-- Clicking a ref opens it in your browser: a task, routine, doc, goal, bot
-  or service opens its portal page; a blob opens a link the server signs
-  for it (valid one hour, the same signature as `axe blob add --link`), so
-  no portal sign-in is needed. A `chat:` ref switches to that chat in
-  Desktop (`desktop/src/main/ipc.ts`).
+- Clicking a `doc:`, `task:`, or `blob:` ref (or a link to a doc, task, or blob
+  inside chat or another canvas pane) opens it directly in the Desktop canvas
+  through the central link router (`desktop/src/renderer/link-router.ts`): the
+  first open fills an empty canvas, and subsequent successful automatic splits
+  alternate **right → bottom → right → bottom** anchored to the originating or
+  focused pane. Manual splits (**⌘D** right, **⌘⇧D** down) and failed/unsafe
+  opens do not advance the sequence. If chat is in **Full** area mode, opening
+  a link switches it to **Side** chat automatically while preserving your
+  conversation, draft, and scroll position. Other portal refs (`routine:`,
+  `goal:`, `bot:`, `service:`) and explicit external-open/download actions
+  retain their Portal/external behavior; ordinary `http:`/`https:` links pass
+  through the browser resolver hook (temporarily handing off to your system
+  browser via `openExternal` until the Phase 2 `axe.browser` preset lands). A
+  `chat:` ref in companion chat switches to that chat in Desktop.
 - The chat stays live after the Mac sleeps, the screen locks or the network
   changes: Desktop pings the server every 15 s and reconnects when nothing
   comes back for 45 s, at once on wake, unlock or window focus, then fetches
@@ -172,7 +183,26 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   directly), and the unified layout group (**Dock / Float (⌘B)**, **Full area /
   Restore wide (⌘⇧F)**, and **Collapse to HUD pill (—)**). Inner conversation
   headers hold only conversation and thread actions.
-- **Workspace:** the card inset under the strip, the dot canvas today.
+- **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
+  When empty it shows the dot canvas; when populated it renders a recursive
+  binary split-tree of bundled `canvas.component.v1` presets (`axe.doc`,
+  `axe.blob`, `axe.task`, `axe.chat`) backed by the shared Main-hosted data
+  hub (`@axe-os/data-hub`):
+  - **Read-only viewers & preserved chat:** `axe.doc` (with the left `Contents`
+    rail on wide panes and a collapsible `Contents` disclosure on narrow panes,
+    plus `Info | Comments` and version history), `axe.blob` (image fit/actual
+    and text previews over `axe-blob://`), and `axe.task` (`Spec | Events |
+    Artifacts | Runs`) are read-only; `axe.chat` wraps the existing chat surface
+    with sending preserved.
+  - **Pane interactions & persistence:** drag split gutters to resize (double-click
+    for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** for manual split
+    right/down, **⌘⌥←/→/↑/↓** or **⌘[** / **⌘]** for focus, **⌘⌃←/→/↑/↓** for
+    5% keyboard resize, **⌘⇧Z** for non-destructive **canvas-only** pane zoom
+    (keeping Side Chat visible; opening a link restores the split layout), and
+    **⌘W** to close the focused pane (UI view only). Narrow windows switch to a
+    focused reading pane with top switcher pills. Layout, component configs, and
+    bounded pane UI state persist per profile.
+>>>>>>> origin/main
 - **Companion:** the chat, one surface above or beside the workspace in four
   forms that glide into each other (`desktop/src/renderer/hud-store.ts`,
   `companion-motion.ts`):
@@ -522,24 +552,38 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 - **Owner calls** apply immediately without a lease (no window frame,
   attribution line only) and pause any active bot driver. Task runs and
   non-run credentials are refused with `rc_denied`.
-- **Bot per-run leases and consent:** a bot run's first `axe rc` call validates
-  the request and opens a consent dialog (**Don't allow**, **Always allow `<bot>`**,
-  **Allow once** for this run only), waiting up to `--consent-timeout` (default 60 s,
-  max 120 s; `--no-wait` returns `rc_consent_pending` immediately). Clicking
-  **Allow once** executes that exact pending request immediately in the same live
-  run; **Always allow** executes it and also stores the bot locally on this Mac
-  (revocable in **Settings → Remote Control**). Unanswered prompts expire cleanly
+- **Bot consent scopes and local settings:** when a bot run calls `axe rc`
+  without an active run or per-bot grant, Desktop validates the request first
+  and opens a consent dialog with three scopes (plus **Don't allow**), waiting
+  up to `--consent-timeout` (default 60 s, max 120 s; `--no-wait` returns
+  `rc_consent_pending` immediately):
+  - **Allow once** — executes that exact request (bound to verb, path, and
+    payload) once in the same live run without creating a run lease; the next
+    request prompts again. A one-time `show` does not authorize later reads or
+    writes, and a one-time `watch` covers only that read-only stream.
+  - **Allow this run** — grants all supported remote-control actions (reads,
+    watch, layout/view controls, and settings such as `settings.theme` and
+    `companion.side`) for that bot run without repeat prompts until the run
+    ends.
+  - **Always allow `<bot>`** — grants the same supported window and settings
+    controls for that bot across runs on this Mac until revoked.
+  **Settings → Remote Control** has a master **Allow remote control** on/off
+  switch (turning it on does not automatically grant permission to bots; turning
+  it off ends all active control and pending requests) and the
+  **Always-allowed bots** list, which carries the exact same permission as
+  **Always allow**; clicking **Revoke** immediately ends active control and
+  invalidates pending requests for that bot. Unanswered prompts expire cleanly
   with `rc_consent_timeout` without incrementing the refusal counter; three
   consecutive refusals mute that bot's prompts until re-enabled in Settings.
-  `private` reads are owner-only, `view` writes are permitted under a lease,
-  `settings` and `destructive` entries always ask individually (and execute once
-  on approval), and `data` entries are never bot-writable.
+  `private` reads (`companion.messages`) stay owner-only and `data` entries are
+  never bot-writable.
 - **Driving indicator, pause, takeover and undo:** a reading bot shows a
-  compact neutral `<bot> · Watching` pill (**Stop**, full detail in tooltip);
-  a writing bot shows an inset info-blue window frame, a compact `<bot> · Driving`
-  pill with `⌘.` and **Take over** (full detail in tooltip), a one-shot
-  touched flash (disabled under reduced motion), and an attribution line
-  with **Undo**. Any owner pointer/keyboard input outside the pill/consent modal
+  compact neutral `<bot> · Watching` pill (**Stop**, full detail in tooltip)
+  centered in the title bar; a writing bot shows an inset info-blue window
+  frame, a compact `<bot> · Driving` pill with `⌘.` and **Take over** (full
+  detail in tooltip) centered across the window, a one-shot touched flash
+  (disabled under reduced motion), and an app-centered attribution line with
+  **Undo**. Any owner pointer/keyboard input outside the pill/consent modal
   (or owner CLI write) pauses the bot driver (`rc_user_active` with `retry_after_ms`)
   until 2 s after the last input or **Resume**. Pressing **⌘.**, clicking **Take
   over**/**Stop**, or choosing **Take over** in ⌘K ends the lease

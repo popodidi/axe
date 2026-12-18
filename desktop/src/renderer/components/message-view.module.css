@@ -115,6 +115,9 @@
   visibility: hidden;
 }
 .textContent {
+  min-width: 0;
+}
+.textInner {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);

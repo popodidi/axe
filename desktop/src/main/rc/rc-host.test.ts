@@ -161,7 +161,7 @@ describe("RcHost", () => {
       error: { status: 409, code: "rc_consent_pending" },
     });
     expect(w.calls).toEqual([]);
-    expect(host.driveView().prompt).toMatchObject({ kind: "lease", bot: "cos", run: 7 });
+    expect(host.driveView().prompt).toMatchObject({ kind: "request", bot: "cos", run: 7 });
   });
 
   it("answers rc_unavailable with no window, or one that does not answer", async () => {
@@ -272,21 +272,32 @@ describe("RcHost", () => {
     expect(host.watchCount).toBe(0);
   });
 
-  it("enforces per-run Allow once vs W1 Always allow, 3-refusal muting, private reads, and scope consent", async () => {
+  it("enforces Allow once, Allow this run, Always allow, 3-refusal muting, private reads, data/task denials, and revocation", async () => {
     const w = window();
     const clk = fakeTimers();
     let theme: "system" | "dark" | "light" = "system";
+    const policyState = { enabled: true, allowedBots: [] as string[], mutedBots: [] as string[] };
     const host = new RcHost({
       ui: w.ui,
       info,
       timers: clk.timers,
       now: clk.now,
       theme: { get: () => theme, set: (t) => (theme = t) },
+      policy: {
+        get: () => ({ ...policyState, allowedBots: [...policyState.allowedBots], mutedBots: [...policyState.mutedBots] }),
+        set: (p) => Object.assign(policyState, p),
+      },
     });
     const cosRun1 = { principal: "bot:cos", kind: "bot" as const, run: 101 };
     const cosRun2 = { principal: "bot:cos", kind: "bot" as const, run: 102 };
 
-    // First call requests consent; second run of same bot does not open a duplicate prompt.
+    // Task actors are always denied before consent.
+    expect(await host.handle({ rid: 0, actor: { principal: "task:99", kind: "task", run: 1 }, verb: "show", body: {} })).toMatchObject({
+      ok: false,
+      error: { status: 403, code: "rc_denied" },
+    });
+
+    // First call (--no-wait) requests consent; second run of same bot does not open a duplicate prompt.
     expect(await host.handle({ rid: 1, actor: cosRun1, verb: "show", body: {}, reason: "arrange window" })).toMatchObject({
       ok: false,
       error: { status: 409, code: "rc_consent_pending" },
@@ -296,10 +307,11 @@ describe("RcHost", () => {
       error: { status: 409, code: "rc_consent_pending" },
     });
     const p1 = host.driveView().prompt!;
-    expect(p1).toMatchObject({ kind: "lease", bot: "cos", run: 101, reason: "arrange window" });
+    expect(p1).toMatchObject({ kind: "request", bot: "cos", run: 101, reason: "arrange window", detail: "Read window state" });
 
-    // Allow once grants run 101 only.
+    // Allow once (--no-wait) grants THAT exact request once; consumed on execution without creating a run lease.
     expect(host.respondConsent(p1.id, "allow_once")).toBe(true);
+    expect(host.driveView().leases).toEqual([]);
     const shown = await host.handle({ rid: 3, actor: cosRun1, verb: "show", body: {} });
     expect(shown.ok).toBe(true);
     // Private path omitted from wildcard show and denied on explicit read.
@@ -310,17 +322,22 @@ describe("RcHost", () => {
       error: { status: 403, code: "rc_denied" },
     });
 
-    // View write succeeds under lease; settings write requires individual consent.
-    expect(await host.handle({ rid: 5, actor: cosRun1, verb: "set", body: { "companion.form": "side" } })).toMatchObject({ ok: true });
-    expect(await host.handle({ rid: 6, actor: cosRun1, verb: "set", body: { "settings.theme": "light" } })).toMatchObject({
+    // Replay of the exact same show OR a write prompts again (no silent promotion from Allow once read).
+    expect(await host.handle({ rid: 5, actor: cosRun1, verb: "set", body: { "companion.form": "side" } })).toMatchObject({
       ok: false,
       error: { status: 409, code: "rc_consent_pending" },
     });
-    const sp = host.driveView().prompt!;
-    expect(sp).toMatchObject({ kind: "settings", bot: "cos", run: 101 });
-    host.respondConsent(sp.id, "allow_once");
+    const pRun = host.driveView().prompt!;
+    expect(pRun.detail).toContain('companion.form = "side"');
+
+    // Allow this run grants view + settings (including theme light/dark) for run 101 with NO extra prompts.
+    expect(host.respondConsent(pRun.id, "allow_run")).toBe(true);
+    expect(await host.handle({ rid: 6, actor: cosRun1, verb: "set", body: { "companion.form": "side" } })).toMatchObject({ ok: true });
     expect(await host.handle({ rid: 7, actor: cosRun1, verb: "set", body: { "settings.theme": "light" } })).toMatchObject({ ok: true });
     expect(theme).toBe("light");
+    expect(await host.handle({ rid: 71, actor: cosRun1, verb: "set", body: { "settings.theme": "dark" } })).toMatchObject({ ok: true });
+    expect(theme).toBe("dark");
+    expect(host.driveView().prompt).toBeNull();
 
     // End run 101 -> final, cannot reacquire.
     expect(await host.handle({ rid: 8, actor: cosRun1, verb: "end", body: {} })).toEqual({ ok: true, body: { ended: true, reason: "ended" } });
@@ -329,12 +346,22 @@ describe("RcHost", () => {
       error: { status: 403, code: "rc_ended", reason: "ended" },
     });
 
-    // Separate run 102 still prompts; Always allow (W1) lets run 103 acquire without a prompt.
+    // Separate run 102 still prompts; Always allow lets run 102 & run 103 use view + settings without prompts.
     expect(await host.handle({ rid: 10, actor: cosRun2, verb: "show", body: {} })).toMatchObject({ ok: false, error: { code: "rc_consent_pending" } });
     host.respondConsent(host.driveView().prompt!.id, "always_allow");
-    expect(await host.handle({ rid: 11, actor: cosRun2, verb: "show", body: {} })).toMatchObject({ ok: true });
+    expect(await host.handle({ rid: 11, actor: cosRun2, verb: "set", body: { "settings.theme": "light" } })).toMatchObject({ ok: true });
+    host.onRunEnded(102);
     const cosRun3 = { principal: "bot:cos", kind: "bot" as const, run: 103 };
-    expect(await host.handle({ rid: 12, actor: cosRun3, verb: "show", body: {} })).toMatchObject({ ok: true });
+    expect(await host.handle({ rid: 12, actor: cosRun3, verb: "set", body: { "settings.theme": "dark" } })).toMatchObject({ ok: true });
+    expect(theme).toBe("dark");
+
+    // Revoking cos from Settings invalidates active control for cos immediately.
+    policyState.allowedBots = [];
+    host.onPolicyChanged();
+    expect(await host.handle({ rid: 13, actor: cosRun3, verb: "show", body: {} })).toMatchObject({
+      ok: false,
+      error: { status: 403, code: "rc_ended", reason: "revoked" },
+    });
 
     // Three consecutive refusals mute a bot.
     for (const run of [201, 202, 203]) {
@@ -468,14 +495,22 @@ describe("RcHost", () => {
     expect(host.driveView().prompt).toBeNull();
   });
 
-  it("continues Allow once read/write exact-once in same run, re-prompts on new run, and persists Always allow", async () => {
+  it("continues Allow once exact-once (next action prompts), Allow this run (includes settings), and Always allow across runs", async () => {
     const w = window();
+    const clk = fakeTimers();
     let theme: "system" | "dark" | "light" = "system";
-    const host = new RcHost({ ui: w.ui, info, theme: { get: () => theme, set: (t) => (theme = t) } });
+    const host = new RcHost({
+      ui: w.ui,
+      info,
+      timers: clk.timers,
+      now: clk.now,
+      theme: { get: () => theme, set: (t) => (theme = t) },
+    });
     const run1 = { principal: "bot:cos", kind: "bot" as const, run: 401 };
 
-    // Bot calls set with consent_timeout_ms > 0: stays pending while prompt is open.
-    const pendingWrite = host.handle({
+    // 1. Allow once: executes that exact pending write once, shows one-shot attribution with Undo,
+    // does NOT leave a driving lease, and the next request prompts again.
+    const pendingOnce = host.handle({
       rid: 10,
       actor: run1,
       verb: "set",
@@ -484,57 +519,103 @@ describe("RcHost", () => {
       consent_timeout_ms: 60_000,
     });
     const prompt1 = host.driveView().prompt;
-    expect(prompt1).toMatchObject({ kind: "lease", run: 401, bot: "cos", reason: "dock chat" });
+    expect(prompt1).toMatchObject({ kind: "request", run: 401, bot: "cos", reason: "dock chat", detail: 'companion.form = "side"' });
 
     // Parallel call from the same pending run fails fast with rc_consent_pending.
     const parallel = await host.handle({ rid: 11, actor: run1, verb: "show", body: {}, consent_timeout_ms: 60_000 });
     expect(parallel.ok).toBe(false);
     if (!parallel.ok) expect(parallel.error.code).toBe("rc_consent_pending");
 
-    // Clicking Allow once immediately executes the exact pending write and transitions to driving.
     expect(host.respondConsent(prompt1!.id, "allow_once")).toBe(true);
-    const writeRes = await pendingWrite;
-    expect(writeRes.ok).toBe(true);
+    const onceRes = await pendingOnce;
+    expect(onceRes.ok).toBe(true);
     expect(w.state["companion.form"]).toBe("side");
-    expect(host.driveView().driver?.state).toBe("driving");
-    expect(host.driveView().prompt).toBeNull();
+    expect(host.driveView().driver).toBeNull();
+    expect(host.driveView().leases).toEqual([]);
+    expect(host.driveView().lastChange).toMatchObject({ actor: "cos", oneShot: true, canUndo: true });
+    // Undo works for one-shot write!
+    const undone = await host.undo(host.driveView().lastChange!.id);
+    expect(undone).toEqual({ ok: true, reverted: 1 });
+    expect(w.state["companion.form"]).toBe("card");
 
-    // Subsequent call in the same run needs no prompt.
-    const nextRead = await host.handle({ rid: 12, actor: run1, verb: "show", body: { paths: ["companion.form"] }, consent_timeout_ms: 60_000 });
-    expect(nextRead.ok).toBe(true);
-
-    // Settings write prompts individually and executes exact-once on Allow once.
-    const pendingSettings = host.handle({
-      rid: 13,
+    // Next action in the same run prompts again (no replay / no silent promotion to run scope).
+    const pendingRun = host.handle({
+      rid: 12,
       actor: run1,
       verb: "set",
-      body: { "settings.theme": "dark" },
+      body: { "companion.form": "side" },
       consent_timeout_ms: 60_000,
     });
-    await Promise.resolve();
-    const settingsPrompt = host.driveView().prompt;
-    expect(settingsPrompt).toMatchObject({ kind: "settings", run: 401, bot: "cos" });
-    expect(host.respondConsent(settingsPrompt!.id, "allow_once")).toBe(true);
-    const settingsRes = await pendingSettings;
-    expect(settingsRes.ok).toBe(true);
-    expect(theme).toBe("dark");
+    const promptRun = host.driveView().prompt;
+    expect(promptRun?.run).toBe(401);
 
-    // New run re-prompts; Always allow executes pending write AND persists.
+    // 2. Allow this run: executes pending write, enters driving, and allows subsequent view + settings
+    // (including theme light & dark) in run1 without any extra prompts.
+    expect(host.respondConsent(promptRun!.id, "allow_run")).toBe(true);
+    expect((await pendingRun).ok).toBe(true);
+    expect(host.driveView().driver?.state).toBe("driving");
+    expect(await host.handle({ rid: 13, actor: run1, verb: "set", body: { "settings.theme": "light" }, consent_timeout_ms: 60_000 })).toMatchObject({ ok: true });
+    expect(theme).toBe("light");
+    expect(await host.handle({ rid: 14, actor: run1, verb: "set", body: { "settings.theme": "dark" }, consent_timeout_ms: 60_000 })).toMatchObject({ ok: true });
+    expect(theme).toBe("dark");
+    expect(await host.handle({ rid: 15, actor: run1, verb: "show", body: { paths: ["companion.form"] }, consent_timeout_ms: 60_000 })).toMatchObject({ ok: true });
+    expect(host.driveView().prompt).toBeNull();
+
+    // Isolation: another bot (ops) still prompts while cos holds a run grant.
+    const opsRun = { principal: "bot:ops", kind: "bot" as const, run: 450 };
+    const opsPending = host.handle({ rid: 16, actor: opsRun, verb: "show", body: {}, consent_timeout_ms: 60_000 });
+    expect(host.driveView().prompt?.bot).toBe("ops");
+    host.respondConsent(host.driveView().prompt!.id, "deny");
+    expect((await opsPending).ok).toBe(false);
+
+    // 3. New run re-prompts after run1 ends; Always allow executes pending write AND persists across runs.
     const run2 = { principal: "bot:cos", kind: "bot" as const, run: 402 };
     host.onRunEnded(401);
-    const pendingRun2 = host.handle({ rid: 14, actor: run2, verb: "set", body: { "companion.form": "focus" }, consent_timeout_ms: 60_000 });
+    const pendingRun2 = host.handle({ rid: 17, actor: run2, verb: "set", body: { "companion.form": "focus" }, consent_timeout_ms: 60_000 });
     const prompt2 = host.driveView().prompt;
     expect(prompt2?.run).toBe(402);
     expect(host.respondConsent(prompt2!.id, "always_allow")).toBe(true);
     expect((await pendingRun2).ok).toBe(true);
     expect(w.state["companion.form"]).toBe("focus");
 
-    // Run 3 gets immediate lease without prompting.
+    // Run 3 gets immediate lease covering view + settings without prompting.
     host.onRunEnded(402);
     const run3 = { principal: "bot:cos", kind: "bot" as const, run: 403 };
-    const res3 = await host.handle({ rid: 15, actor: run3, verb: "show", body: {}, consent_timeout_ms: 60_000 });
-    expect(res3.ok).toBe(true);
+    expect(await host.handle({ rid: 18, actor: run3, verb: "set", body: { "settings.theme": "light" }, consent_timeout_ms: 60_000 })).toMatchObject({ ok: true });
+    expect(theme).toBe("light");
+    expect(await host.handle({ rid: 19, actor: run3, verb: "set", body: { "settings.theme": "dark" }, consent_timeout_ms: 60_000 })).toMatchObject({ ok: true });
+    expect(theme).toBe("dark");
     expect(host.driveView().prompt).toBeNull();
+  });
+
+  it("treats pre-existing local allowedBots setting identically to Always allow (including settings.theme)", async () => {
+    const w = window();
+    let theme: "system" | "dark" | "light" = "system";
+    const policyState = { enabled: true, allowedBots: ["cos"], mutedBots: [] as string[] };
+    const host = new RcHost({
+      ui: w.ui,
+      info,
+      theme: { get: () => theme, set: (t) => (theme = t) },
+      policy: {
+        get: () => ({ ...policyState, allowedBots: [...policyState.allowedBots], mutedBots: [...policyState.mutedBots] }),
+        set: (p) => Object.assign(policyState, p),
+      },
+    });
+    const run1 = { principal: "bot:cos", kind: "bot" as const, run: 901 };
+    expect(await host.handle({ rid: 1, actor: run1, verb: "set", body: { "companion.form": "side" }, consent_timeout_ms: 60_000 })).toMatchObject({ ok: true });
+    expect(await host.handle({ rid: 2, actor: run1, verb: "set", body: { "settings.theme": "light" }, consent_timeout_ms: 60_000 })).toMatchObject({ ok: true });
+    expect(await host.handle({ rid: 3, actor: run1, verb: "set", body: { "settings.theme": "dark" }, consent_timeout_ms: 60_000 })).toMatchObject({ ok: true });
+    expect(theme).toBe("dark");
+    expect(host.driveView().prompt).toBeNull();
+
+    // Master RC Off immediately invalidates active lease and denies subsequent calls.
+    policyState.enabled = false;
+    host.onPolicyChanged();
+    expect(host.driveView().leases).toEqual([]);
+    expect(await host.handle({ rid: 4, actor: run1, verb: "show", body: {} })).toMatchObject({
+      ok: false,
+      error: { status: 403, code: "rc_denied" },
+    });
   });
 
   it("handles consent timeout (no mute), rc_cancel race, rc_run_ended cleanup, disconnect, and multi-bot cap", async () => {
@@ -598,22 +679,33 @@ describe("RcHost", () => {
     expect(host.driveView().leases).toEqual([]);
   });
 
-  it("supports watch continuation after Allow once and cancels watch prompt on rc_unwatch", async () => {
+  it("supports watch continuation after Allow once without escalating to writes, and cancels on rc_unwatch", async () => {
     const w = window();
     const host = new RcHost({ ui: w.ui, info });
     const bot = { principal: "bot:watcher", kind: "bot" as const, run: 701 };
     const evs: unknown[] = [];
 
-    // Watch waits for consent, then streams snapshot on Allow once.
+    // Watch waits for consent, then streams snapshot on Allow once (shows Watching pill).
     const watchDone = host.watch({ sid: 1, actor: bot, paths: ["companion.form"], consent_timeout_ms: 60_000 }, (e) => evs.push(e));
     const pid = host.driveView().prompt!.id;
     expect(host.respondConsent(pid, "allow_once")).toBe(true);
     await watchDone;
     expect(evs[0]).toMatchObject({ type: "snapshot", state: { "companion.form": "card" } });
-    host.onRunEnded(701);
-    expect(host.watchCount).toBe(0);
+    expect(host.driveView().watcher?.bot).toBe("watcher");
+    expect(host.driveView().leases).toEqual([]);
 
-    // Watch cancelled by unwatch before approval dismisses prompt and clears pending lease.
+    // One-time watch must NOT escalate to writes: a set call from the same run still prompts!
+    const writeAttempt = host.handle({ rid: 70, actor: bot, verb: "set", body: { "companion.form": "side" }, consent_timeout_ms: 60_000 });
+    expect(host.driveView().prompt?.bot).toBe("watcher");
+    host.cancelRequest(70);
+    expect((await writeAttempt).ok).toBe(false);
+
+    // Unwatch clears the one-shot Watching pill immediately.
+    host.unwatch(1);
+    expect(host.watchCount).toBe(0);
+    expect(host.driveView().watcher).toBeNull();
+
+    // Watch cancelled by unwatch before approval dismisses prompt and clears pending state.
     const bot2 = { principal: "bot:watcher", kind: "bot" as const, run: 702 };
     const evs2: unknown[] = [];
     const watch2 = host.watch({ sid: 2, actor: bot2, paths: ["companion.form"], consent_timeout_ms: 60_000 }, (e) => evs2.push(e));

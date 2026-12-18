@@ -12,7 +12,7 @@ import { eventually, mountApp } from "../test/render";
 import { openSettings } from "../test/settings";
 
 describe("Desktop remote-control UI", () => {
-  it("renders consent dialog above global search and forwards Allow once / Always allow / Don't allow", async () => {
+  it("renders consent dialog above global search with Allow once / Allow this run / Always allow / Don't allow and Escape", async () => {
     const api = new MockApi();
     const { user, hud } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
@@ -23,16 +23,39 @@ describe("Desktop remote-control UI", () => {
     act(() =>
       api.setRcDrive({
         ...EMPTY_RC_DRIVE,
-        prompt: { id: "rcp-1", kind: "lease", run: 7, bot: "cos", reason: "dock the chat" },
+        prompt: {
+          id: "rcp-1",
+          kind: "request",
+          run: 7,
+          bot: "cos",
+          detail: 'companion.form = "side"',
+          reason: "dock the chat",
+        },
       }),
     );
 
     const consent = await screen.findByTestId("rc-consent-dialog");
+    expect(consent.textContent).toContain('companion.form = "side"');
     expect(consent.textContent).toContain("dock the chat");
-    expect(within(consent).getByTestId("rc-consent-deny")).toBeTruthy();
+    expect(within(consent).getByTestId("rc-consent-once").textContent).toContain("Allow once");
+    expect(within(consent).getByTestId("rc-consent-run").textContent).toContain("Allow this run");
     expect(within(consent).getByTestId("rc-consent-always").textContent).toContain("Always allow cos");
-    await user.click(within(consent).getByTestId("rc-consent-once"));
-    expect(api.calls.find((c) => c.method === "rcRespondConsent")?.args).toEqual(["rcp-1", "allow_once"]);
+    expect(within(consent).getByTestId("rc-consent-deny")).toBeTruthy();
+
+    await user.click(within(consent).getByTestId("rc-consent-run"));
+    expect(api.calls.find((c) => c.method === "rcRespondConsent")?.args).toEqual(["rcp-1", "allow_run"]);
+
+    // Escape dismisses and forwards deny.
+    api.calls.length = 0;
+    act(() =>
+      api.setRcDrive({
+        ...EMPTY_RC_DRIVE,
+        prompt: { id: "rcp-2", kind: "request", run: 8, bot: "cos", detail: "Read window state", reason: "" },
+      }),
+    );
+    await screen.findByTestId("rc-consent-dialog");
+    await user.keyboard("{Escape}");
+    expect(api.calls.find((c) => c.method === "rcRespondConsent")?.args).toEqual(["rcp-2", "deny"]);
   });
 
   it("shows Watching, Driving, Paused and Taken over states, ⌘. takeover, ⌘K action, and Undo all", async () => {
@@ -78,12 +101,12 @@ describe("Desktop remote-control UI", () => {
     expect(drivingPill.getAttribute("aria-label")).toContain("cos is controlling this window · docked the companion");
     expect(screen.getByTestId("rc-attribution").textContent).toContain("cos docked the companion");
 
-    // Clicking Allow once on a settings prompt while driving must NOT fire rcHumanInput().
+    // Clicking Allow once on a prompt while driving must NOT fire rcHumanInput().
     act(() =>
       api.setRcDrive({
         ...EMPTY_RC_DRIVE,
         driver: { run: 7, bot: "cos", state: "driving", reason: "", since: "2026-12-17T00:00:00Z", changes: 1 },
-        prompt: { id: "rcp-set", kind: "settings", run: 7, bot: "cos", reason: "switch theme", detail: 'settings.theme = "dark"' },
+        prompt: { id: "rcp-set", kind: "request", run: 7, bot: "cos", reason: "switch theme", detail: 'settings.theme = "dark"' },
       }),
     );
     const consent = await screen.findByTestId("rc-consent-dialog");
@@ -121,6 +144,26 @@ describe("Desktop remote-control UI", () => {
     expect(screen.getByTestId("rc-drive-pill").textContent).toContain("You took over from cos · 2 changes");
     await user.click(screen.getByTestId("rc-undo-all"));
     expect(api.calls.some((c) => c.method === "rcUndo")).toBe(true);
+
+    // One-shot Allow once attribution shows Undo even when there is no active driver lease.
+    act(() =>
+      api.setRcDrive({
+        ...EMPTY_RC_DRIVE,
+        lastChange: {
+          id: 12,
+          actor: "cos",
+          isOwner: false,
+          oneShot: true,
+          summary: "switched theme to light",
+          paths: ["settings.theme"],
+          at: "2026-12-17T00:00:02Z",
+          canUndo: true,
+          target: "window",
+        },
+      }),
+    );
+    expect(screen.getByTestId("rc-attribution").textContent).toContain("cos switched theme to light");
+    expect(screen.getByTestId("rc-undo-one")).toBeTruthy();
   });
 
   it("manages Remote Control On/Off, revocable allowed bots, and muted bots in Settings", async () => {

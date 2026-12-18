@@ -14,11 +14,9 @@
   bottom: var(--frame);
   left: var(--ws-left, var(--frame));
   border-radius: var(--workspace-radius);
-  background: var(--bg);
-  box-shadow: var(--workspace-edge);
-  /* No clip: the canvas's first dots sit inside the corner radius, and a
-     rounded clip over a canvas that redraws every frame repaints only near
-     the pointer in some compositors. */
+  background: var(--surface-overlay);
+  box-shadow: var(--workspace-edge), var(--shadow-docked);
+  overflow: hidden;
   transition:
     left var(--companion-duration) var(--companion-ease),
     right var(--companion-duration) var(--companion-ease),

@@ -25,6 +25,7 @@
  * stays while its menu is open.
  */
 import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
+import { useLinkDispatch } from "../canvas/link-context";
 import {
   memo,
   useCallback,
@@ -69,14 +70,13 @@ export { who };
 const size = (n?: number | null) =>
   n == null ? "" : n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`;
 
-function Attachments({ list, text }: { list: Attachment[]; text: ReactNode }) {
+function Attachments({ list }: { list: Attachment[] }) {
   const api = useAxe();
   const setLightbox = useHud((s) => s.setLightbox);
-  if (!list.length) return <>{text}</>;
+  if (!list.length) return null;
   const images = list.filter((a) => a.mime?.startsWith("image/"));
   return (
     <>
-      {text}
       {images.length > 0 && (
         <div className={styles.images} data-count={Math.min(images.length, 4)}>
           {images.map((a) => (
@@ -206,14 +206,22 @@ function Reactions({ chat, m, me, readOnly }: { chat: Chat; m: ChatMessage; me: 
   );
 }
 
-/** The words a ref's open action shows: in-app for a chat, the signed
- * file for a blob, the Portal for the rest. */
-const refAction = (v: RefView) => (v.kind === "chat" ? "Switch →" : v.kind === "blob" ? "Open ↗" : "↗");
-const refHint = (v: RefView) => (v.kind === "chat" ? "Click to switch to this chat" : v.kind === "blob" ? "Click to open the file ↗" : "Click to open in Portal ↗");
+const CANVAS_REF_KINDS = new Set(["doc", "task", "blob"]);
+
+/** The words a ref's open action shows: in-app for a chat, in-canvas for
+ * doc/task/blob, the Portal for the rest. */
+const refAction = (v: RefView) => (v.kind === "chat" ? "Switch →" : CANVAS_REF_KINDS.has(v.kind) ? "Open" : "↗");
+const refHint = (v: RefView) =>
+  v.kind === "chat"
+    ? "Click to switch to this chat"
+    : CANVAS_REF_KINDS.has(v.kind)
+      ? "Click to open in canvas"
+      : "Click to open in Portal ↗";
 
 /** A message's refs as views, and how to open one. */
 function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
   const api = useAxe();
+  const links = useLinkDispatch();
   const refs = refsOf(m);
   const got = useRefs(refs);
   const views = new Map<string, RefView>();
@@ -225,6 +233,7 @@ function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
   const open = (ref: string) => {
     const p = parseRef(ref);
     if (p?.kind === "chat") onChat(Number(p.id));
+    else if (links) void links.openLink(ref);
     else void api.openPortal(ref);
   };
   return { refs, views, open };
@@ -374,11 +383,11 @@ function syncClippedFocus(container: HTMLElement, collapsed: boolean) {
   }
 }
 
-/** Wraps long rendered message prose/transcript behind a viewport-responsive
- * height cap with a soft fade and accessible Show more / Show less toggle.
- * Attachments, sealed forms, ref cards and bot decision buttons stay outside
- * so they remain visible and reachable. */
-function CollapsibleText({
+/** Wraps long rendered message content (prose, transcript, and attachments/image
+ * galleries) behind a viewport-responsive height cap with a soft fade and
+ * accessible Show more / Show less toggle. Sealed forms, ref cards and bot
+ * decision buttons stay outside so they remain visible and reachable. */
+function CollapsibleContent({
   expanded,
   onToggle,
   contentKey,
@@ -392,16 +401,20 @@ function CollapsibleText({
   const contentId = useId();
   const capRef = useRef<HTMLSpanElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
   const guardedRef = useRef(false);
+  const collapsedRef = useRef(false);
   const [fit, setFit] = useState<"measure" | "short" | "long">("measure");
 
   const measure = useCallback(() => {
     const el = contentRef.current;
     if (!el) return;
+    const innerHeight = innerRef.current?.scrollHeight ?? 0;
+    const naturalHeight = Math.max(el.scrollHeight, innerHeight);
     // Without layout (jsdom), scrollHeight is 0: skip redundant re-renders.
-    if (el.scrollHeight === 0) return;
+    if (naturalHeight === 0) return;
     const cap = capRef.current?.offsetHeight || FALLBACK_COLLAPSE_CAP;
-    const next = el.scrollHeight > cap + COLLAPSE_HYSTERESIS ? "long" : "short";
+    const next = naturalHeight > cap + COLLAPSE_HYSTERESIS ? "long" : "short";
     setFit((prev) => (prev === next ? prev : next));
   }, []);
 
@@ -409,12 +422,21 @@ function CollapsibleText({
   const collapsed = collapsible && !expanded;
   const measuring = fit === "measure" && !expanded;
 
+  const onMediaSettled = useCallback(() => {
+    measure();
+    const el = contentRef.current;
+    if (el && collapsedRef.current) syncClippedFocus(el, true);
+  }, [measure]);
+
   useLayoutEffect(() => {
     measure();
     const el = contentRef.current;
+    const inner = innerRef.current;
     if (!el) return;
+    // Observe the unclipped inner wrapper so async image loads and layout
+    // reflows re-evaluate overflow even while the outer clip is capped.
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => measure()) : null;
-    ro?.observe(el);
+    ro?.observe(inner ?? el);
     const unsub = subscribeResize(measure);
     return () => {
       ro?.disconnect();
@@ -423,7 +445,9 @@ function CollapsibleText({
   }, [contentKey, measure]);
 
   useLayoutEffect(() => {
+    collapsedRef.current = collapsed;
     const el = contentRef.current;
+    const inner = innerRef.current;
     if (!el) return;
     if (!collapsed) {
       if (guardedRef.current) {
@@ -439,6 +463,7 @@ function CollapsibleText({
     mo?.observe(el, { childList: true, subtree: true });
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(resync) : null;
     ro?.observe(el);
+    if (inner) ro?.observe(inner);
     const unsub = subscribeResize(resync);
     return () => {
       mo?.disconnect();
@@ -457,8 +482,17 @@ function CollapsibleText({
         data-testid="message-text-clip"
       >
         <span ref={capRef} className={styles.collapseCap} aria-hidden="true" />
-        <div ref={contentRef} id={contentId} className={styles.textContent} data-testid="message-text-content">
-          {children}
+        <div
+          ref={contentRef}
+          id={contentId}
+          className={styles.textContent}
+          data-testid="message-text-content"
+          onLoadCapture={onMediaSettled}
+          onErrorCapture={onMediaSettled}
+        >
+          <div ref={innerRef} className={styles.textInner}>
+            {children}
+          </div>
         </div>
         {collapsed && <div className={styles.textFade} aria-hidden="true" data-testid="message-text-fade" />}
       </div>
@@ -593,29 +627,34 @@ export const MessageView = memo(function MessageView({
     const prose = links.reduce((t, l) => t.replace(l, ""), m.text);
     const hasProse = !!prose.trim();
     const transcriptText = voice ? (transcript ? (transcript.text?.trim() || transcript.error || "empty") : "pending") : "";
-    const textContent = (hasProse || voice) && (
-      <CollapsibleText expanded={isExpanded} onToggle={handleToggleExpand} contentKey={`${prose}\0${transcriptText}`}>
-        {hasProse && <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} />}
-        {voice && (
-          <p className={styles.transcript} aria-live="polite">
-            {transcript
-              ? transcript.text?.trim()
-                ? transcript.text
-                : `Transcription failed${transcript.error ? `: ${transcript.error}` : ": no speech recognized"}`
-              : "Transcribing…"}
-          </p>
-        )}
-      </CollapsibleText>
-    );
-    const text = (
+    const attachmentKey = atts.map((a) => `${a.sha256}:${a.mime ?? ""}:${a.name}`).join("\0");
+    const hasCollapsible = hasProse || voice || atts.length > 0;
+    body = (
       <>
-        {textContent}
+        {hasCollapsible && (
+          <CollapsibleContent
+            expanded={isExpanded}
+            onToggle={handleToggleExpand}
+            contentKey={`${prose}\0${transcriptText}\0${attachmentKey}`}
+          >
+            {hasProse && <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} />}
+            {voice && (
+              <p className={styles.transcript} aria-live="polite">
+                {transcript
+                  ? transcript.text?.trim()
+                    ? transcript.text
+                    : `Transcription failed${transcript.error ? `: ${transcript.error}` : ": no speech recognized"}`
+                  : "Transcribing…"}
+              </p>
+            )}
+            {atts.length > 0 && <Attachments list={atts} />}
+          </CollapsibleContent>
+        )}
         {links.map((l) => (
           <SealedFormCard key={l} card={{ id: "", link: l, purpose: "", expires: "", state: "open" }} readOnly={readOnly} />
         ))}
       </>
     );
-    body = <Attachments list={atts} text={text} />;
   }
 
   const showThreadAction = !inThread && !readOnly && !f.deleted && m.kind !== "button";

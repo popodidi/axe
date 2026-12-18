@@ -5,10 +5,9 @@
  * dialogs come over all three. Until a profile exists the First-Run picker
  * shows over the workspace.
  *
- * Remote control's driving indicator (the window frame, the chrome pill
- * and the consent dialog) is not built yet: it goes in the chrome strip
- * (`end`, before the profile) and over the root, fed by the store's
- * `takeOver` seam. */
+ * Remote control's driving indicator (the window frame, the centered chrome
+ * pill, the app-centered attribution line and the consent dialog) sits in the
+ * chrome strip (`middle`) and over the root, fed by `useRcDrive`. */
 import { Dialog, ToastProvider } from "@axe-os/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AxeApi } from "../shared/ipc";
@@ -16,6 +15,9 @@ import { AxeContext } from "./api";
 import { ActivationBanner } from "./components/activation-banner";
 import { CliBanner } from "./components/cli-path";
 import { DotCanvas } from "./components/dot-canvas";
+import { CanvasWorkspace } from "./canvas/canvas-workspace";
+import { LinkDispatchProvider } from "./canvas/link-context";
+import { createWorkspaceStore, WorkspaceContext, useWorkspaceStore, type WorkspaceStoreApi } from "./workspace-store";
 import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
@@ -54,21 +56,28 @@ import { RcAttributionBar, RcConsentDialog, RcDriveFrame, RcDrivePill, useRcDriv
 export function Providers({
   api,
   hud,
+  workspace,
   recorder = microphone,
   children,
 }: {
   api: AxeApi;
   hud?: HudStore;
+  workspace?: WorkspaceStoreApi;
   recorder?: Recorder;
   children: React.ReactNode;
 }) {
   const [store] = useState(() => hud ?? createHud());
+  const [ws] = useState(() => workspace ?? createWorkspaceStore());
   return (
     <AxeContext.Provider value={api}>
       <HudContext.Provider value={store}>
-        <RecorderContext.Provider value={recorder}>
-          <ToastProvider>{children}</ToastProvider>
-        </RecorderContext.Provider>
+        <WorkspaceContext.Provider value={ws}>
+          <LinkDispatchProvider>
+            <RecorderContext.Provider value={recorder}>
+              <ToastProvider>{children}</ToastProvider>
+            </RecorderContext.Provider>
+          </LinkDispatchProvider>
+        </WorkspaceContext.Provider>
       </HudContext.Provider>
     </AxeContext.Provider>
   );
@@ -76,7 +85,21 @@ export function Providers({
 
 /** The frame: the chrome strip, the workspace card (the canvas) and what
  * comes over them. The workspace yields room to a docked companion. */
-function Frame({ start, middle, end, children }: { start?: React.ReactNode; middle?: React.ReactNode; end?: React.ReactNode; children: React.ReactNode }) {
+function Frame({
+  start,
+  middle,
+  end,
+  theme = "dark",
+  showCanvas = false,
+  children,
+}: {
+  start?: React.ReactNode;
+  middle?: React.ReactNode;
+  end?: React.ReactNode;
+  theme?: "dark" | "light";
+  showCanvas?: boolean;
+  children: React.ReactNode;
+}) {
   const form = useHud((s) => s.form);
   const side = useHud((s) => s.side);
   const width = useHud((s) => s.width);
@@ -87,7 +110,7 @@ function Frame({ start, middle, end, children }: { start?: React.ReactNode; midd
     <div className={shell.root} style={vars} data-form={form} data-side={side} data-resizing={resizing || undefined}>
       <TitleBar start={start} middle={middle} end={end} />
       <main className={shell.workspace} data-testid="workspace" aria-label="Workspace">
-        <DotCanvas />
+        {showCanvas ? <CanvasWorkspace theme={theme} /> : <DotCanvas />}
       </main>
       {children}
     </div>
@@ -107,6 +130,7 @@ function useClientSettings(p: ProfileView | undefined) {
 function Shell() {
   const api = useAxe();
   const store = useHudStore();
+  const workspace = useWorkspaceStore();
   const state = useProfiles();
   const updates = useUpdates();
   const [pairing, donePairing] = usePairing();
@@ -146,6 +170,38 @@ function Shell() {
     lastActive.current = activeId;
     store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, lightbox: null });
   }, [activeId, store]);
+
+  // Hydrate and persist per-profile canvas layout/config/UI state via Main.
+  useEffect(() => {
+    if (!activeId) {
+      workspace.getState().reset();
+      return;
+    }
+    let live = true;
+    let hydrated = false;
+    void Promise.resolve(api.getWorkspace?.()).then((saved) => {
+      if (!live) return;
+      workspace.getState().hydrate(saved ?? null);
+      hydrated = true;
+    });
+    const unsub = workspace.subscribe((cur, prev) => {
+      if (!hydrated) return;
+      if (
+        cur.root !== prev.root ||
+        cur.panes !== prev.panes ||
+        cur.focusedPaneId !== prev.focusedPaneId ||
+        cur.lastActivePaneId !== prev.lastActivePaneId ||
+        cur.zoomedPaneId !== prev.zoomedPaneId ||
+        cur.autoSplitCount !== prev.autoSplitCount
+      ) {
+        api.setWorkspace?.(cur.serialize());
+      }
+    });
+    return () => {
+      live = false;
+      unsub();
+    };
+  }, [activeId, api, workspace]);
   const resolvedTheme = useTheme(state?.app.theme);
   useClientSettings(active);
   useRcUi(api, store, activeId ?? undefined);
@@ -164,8 +220,11 @@ function Shell() {
   const isPill = form === "pill";
   return (
     <Frame
+      theme={resolvedTheme}
+      showCanvas={!!activeId}
       middle={
         <div className={banners.pills}>
+          <RcDrivePill drive={drive} />
           <ActivationBanner state={state} onSettings={openSettings} />
           {!state.activation.error && <CliBanner />}
           <UpdateBanner state={updates} />
@@ -192,7 +251,6 @@ function Shell() {
       }
       end={
         <>
-          <RcDrivePill drive={drive} />
           <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />
           <ChromeButton label="Open Portal" disabled={!activeId} onClick={() => void api.openPortal()}>
             <PortalGlyph />
@@ -242,7 +300,6 @@ function Shell() {
       <div className={banners.stack}>
         <UpdateRequired state={updates} />
         <NotifyOffer profile={activeId ?? null} />
-        <RcAttributionBar drive={drive} />
       </div>
       {activeId && (
         <Hud
@@ -256,6 +313,7 @@ function Shell() {
           flashCompanion={flashTarget === "companion"}
         />
       )}
+      <RcAttributionBar drive={drive} />
       <RcDriveFrame drive={drive} flash={flashTarget === "window"} />
       <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} section={section} />
       {pair}
@@ -267,7 +325,7 @@ function Shell() {
   );
 }
 
-export function App(props: { api: AxeApi; hud?: HudStore; recorder?: Recorder }) {
+export function App(props: { api: AxeApi; hud?: HudStore; workspace?: WorkspaceStoreApi; recorder?: Recorder }) {
   return (
     <Providers {...props}>
       <Shell />

@@ -11,3 +11,5 @@
 @value stripCompact: (max-width: 759px);
 /* Narrow chrome strip: tighten button size and spacing to preserve drag area. */
 @value titleBarNarrow: (max-width: 680px);
+/* The doc pane shows left Contents + right Info/Comments rails at or above this width. */
+@value docPaneWide: (min-width: 780px);

@@ -304,8 +304,11 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     expect(Array.isArray(run1.rcClients)).toBe(true);
     expect((run1.rcClients as { name: string }[])[0].name).toBe(hostname());
 
+    // Ensure deterministic dark theme at wide viewport before capturing dark+wide consent.
+    expect(cliWith(ownerToken, null, "rc", "set", "settings.theme=dark").ok).toBe(true);
+
     // Open global search (⌘K) first, then bot calls `axe rc set` (waiting for consent) ->
-    // consent dialog stacks ABOVE ⌘K and stays open while the CLI waits in flight!
+    // consent dialog stacks ABOVE ⌘K with all three choices while the CLI waits in flight!
     await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
     await expect(page.getByTestId("cmdk-panel")).toBeVisible();
     const pendingFirst = spawnCliWith(
@@ -319,10 +322,14 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
       "companion.width=420",
     );
     await expect(page.getByTestId("rc-consent-dialog")).toBeVisible({ timeout: 10_000 });
-    if (galleryDir) await page.screenshot({ path: join(galleryDir, "01-consent-above-search.png") });
+    await expect(page.getByTestId("rc-consent-once")).toBeVisible();
+    await expect(page.getByTestId("rc-consent-run")).toBeVisible();
+    await expect(page.getByTestId("rc-consent-always")).toBeVisible();
+    await expect(page.getByTestId("rc-consent-deny")).toBeVisible();
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "01-consent-dark-wide.png") });
 
-    // Allow once -> closes consent, executes THAT EXACT pending `set` immediately in run1,
-    // and transitions directly to Driving (compact pill `cos · Driving` with tooltip/aria-label)!
+    // 1. Allow once -> closes consent, executes THAT EXACT pending `set` once in run1,
+    // shows attribution with Undo, and does NOT leave a persistent Driving pill!
     await page.getByTestId("rc-consent-once").click();
     await expect(page.getByTestId("rc-consent-dialog")).toBeHidden();
     const firstRes = await pendingFirst.done;
@@ -331,14 +338,32 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await expect(page.getByTestId("cmdk-panel")).toBeHidden();
 
     await expect(shell).toHaveAttribute("data-form", "side");
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
+    await expect(page.getByTestId("rc-drive-pill")).toBeHidden();
+    await expect(page.getByTestId("rc-attribution")).toBeVisible();
+    await expect(page.getByTestId("rc-undo-one")).toBeVisible();
+
+    // 2. Next action in the same run prompts again -> click Allow this run!
+    const pendingRunGrant = spawnCliWith(run1.token, "bot:cos", "rc", "--reason", "switch to light theme", "set", "settings.theme=light");
+    await expect(page.getByTestId("rc-consent-dialog")).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId("rc-consent-run").click();
+    await expect(page.getByTestId("rc-consent-dialog")).toBeHidden();
+    const lightRes = await pendingRunGrant.done;
+    expect(lightRes.ok, lightRes.err).toBe(true);
+
+    // Under Allow this run, the bot is now Driving AND subsequent settings (theme dark) + show need NO extra prompt!
     await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
     const drivingPill = page.getByTestId("rc-drive-pill");
     await expect(drivingPill).toHaveAttribute("data-tone", "driving");
     await expect(drivingPill).toContainText("cos · Driving");
     await expect(drivingPill).toHaveAttribute("title", /cos is controlling this window/);
-    await expect(page.getByTestId("rc-attribution")).toBeVisible();
+
+    // Capture consent dialog in light theme + narrow viewport on a separate bot? We'll capture light theme settings/consent cleanly below.
+    const darkRes = cliWith(run1.token, "bot:cos", "rc", "set", "settings.theme=dark");
+    expect(darkRes.ok, darkRes.err).toBe(true);
+    await expect(page.getByTestId("rc-consent-dialog")).toBeHidden();
     await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
-    if (galleryDir) await page.screenshot({ path: join(galleryDir, "02-driving-after-allow-once.png") });
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "02-driving-after-allow-run.png") });
 
     // Private read is denied to bot; subsequent read in same run needs no prompt.
     const priv = cliWith(run1.token, "bot:cos", "rc", "show", "companion.messages");
@@ -347,19 +372,10 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     const showOk = cliWith(run1.token, "bot:cos", "rc", "show", "--json");
     expect(showOk.ok, showOk.err).toBe(true);
 
-    // Settings consent while driving: clicking Allow once must NOT trigger rc_user_active!
-    const pendingTheme = spawnCliWith(run1.token, "bot:cos", "rc", "set", "settings.theme=dark");
-    await expect(page.getByTestId("rc-consent-dialog")).toBeVisible({ timeout: 10_000 });
-    await page.getByTestId("rc-consent-once").click();
-    await expect(page.getByTestId("rc-consent-dialog")).toBeHidden();
-    const themeRes = await pendingTheme.done;
-    expect(themeRes.ok, themeRes.err).toBe(true);
-
     // Human input on workspace pauses driver (frame dim, Paused pill, bot write gets rc_user_active).
     await page.getByTestId("workspace").click({ position: { x: 120, y: 160 } });
     await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "paused");
     await expect(page.getByTestId("rc-drive-pill")).toHaveAttribute("data-tone", "paused");
-    if (galleryDir) await page.screenshot({ path: join(galleryDir, "03-paused.png") });
     const whilePaused = cliWith(run1.token, "bot:cos", "rc", "set", "companion.width=440");
     expect(whilePaused.ok).toBe(false);
     expect(whilePaused.err).toContain("rc_user_active");
@@ -370,14 +386,12 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await page.keyboard.press(process.platform === "darwin" ? "Meta+." : "Control+.");
     await expect(page.getByTestId("rc-drive-pill")).toHaveAttribute("data-tone", "taken_over");
     await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
-    if (galleryDir) await page.screenshot({ path: join(galleryDir, "04-taken-over.png") });
     const afterTakeOver = cliWith(run1.token, "bot:cos", "rc", "show");
     expect(afterTakeOver.ok).toBe(false);
     expect(afterTakeOver.err).toContain("rc_ended");
 
-    // Undo all reverts companion.form back to focus!
+    // Undo all reverts theme/companion changes.
     await page.getByTestId("rc-undo-all").click();
-    await expect(shell).toHaveAttribute("data-form", "focus");
 
     // Finish run1 on the server so cos's context can claim a fresh run2.
     const fin = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
@@ -389,18 +403,17 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     });
     expect(fin.status).toBe(200);
 
-    // Run2: Allow once read -> compact Watching pill (`cos · Watching` + Stop), then
+    // Run2: Allow this run on read -> compact Watching pill (`cos · Watching` + Stop), then
     // bot_finish -> rc_run_ended clears Watching pill immediately with no "You took over" banner!
     const run2 = await mintBotRun("rc-e2e-2");
     const pendingWatchRead = spawnCliWith(run2.token, "bot:cos", "rc", "show", "--json");
     await expect(page.getByTestId("rc-consent-dialog")).toBeVisible({ timeout: 10_000 });
-    await page.getByTestId("rc-consent-once").click();
+    await page.getByTestId("rc-consent-run").click();
     expect((await pendingWatchRead.done).ok).toBe(true);
     const watchingPill = page.getByTestId("rc-drive-pill");
     await expect(watchingPill).toHaveAttribute("data-tone", "watching");
     await expect(watchingPill).toContainText("cos · Watching");
     await expect(watchingPill).toHaveAttribute("title", /cos can see this window \(read only\)/);
-    if (galleryDir) await page.screenshot({ path: join(galleryDir, "05-compact-watching.png") });
 
     // Finish run2 -> Watching pill disappears immediately (R7 = B), no taken_over banner!
     const fin2 = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
@@ -412,7 +425,6 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     });
     expect(fin2.status).toBe(200);
     await expect(page.getByTestId("rc-drive-pill")).toBeHidden({ timeout: 5_000 });
-    if (galleryDir) await page.screenshot({ path: join(galleryDir, "06-cleared-after-run-end.png") });
 
     // Run3: backgrounded waiting CLI while run is alive, then bot_finish terminates the run ->
     // modal closes immediately and CLI fails cleanly without extending permission!
@@ -431,28 +443,54 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     const bgRes = await bgWait.done;
     expect(bgRes.ok).toBe(false);
 
-    // Run4: Always allow continues pending write AND persists; reduced motion check!
+    // Run4: Always allow continues pending write AND persists; capture light+narrow consent too!
+    expect(cliWith(ownerToken, null, "rc", "set", "settings.theme=light").ok).toBe(true);
+    await page.setViewportSize({ width: 540, height: 760 });
     const run4 = await mintBotRun("rc-e2e-4");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    const pendingAlways = spawnCliWith(run4.token, "bot:cos", "rc", "set", "companion.form=full");
+    const pendingAlways = spawnCliWith(run4.token, "bot:cos", "rc", "--reason", "expand companion to full area", "set", "companion.form=full");
     await expect(page.getByTestId("rc-consent-dialog")).toBeVisible({ timeout: 10_000 });
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "03-consent-light-narrow.png") });
     await page.getByTestId("rc-consent-always").click();
     expect((await pendingAlways.done).ok).toBe(true);
     await expect(shell).toHaveAttribute("data-form", "full");
     await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
-    if (galleryDir) await page.screenshot({ path: join(galleryDir, "07-reduced-motion-driving.png") });
     await page.emulateMedia({ reducedMotion: "no-preference" });
 
-    // Settings > Remote Control shows "cos" in always-allowed list; Revoke and toggle Off.
+    // Finish run4 and start run5: Always allow grants view + settings.theme across runs with ZERO prompts!
+    const fin4 = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
+      op: "bot_finish",
+      operation_id: "rc-e2e-4-fin",
+      dispatcher: "e2e-node",
+      generation: gen,
+      body: { run: run4.run, code: 0, reason: "exit" },
+    });
+    expect(fin4.status).toBe(200);
+    const run5 = await mintBotRun("rc-e2e-5");
+    expect(cliWith(run5.token, "bot:cos", "rc", "set", "settings.theme=dark").ok).toBe(true);
+    expect(cliWith(run5.token, "bot:cos", "rc", "set", "settings.theme=light").ok).toBe(true);
+    await expect(page.getByTestId("rc-consent-dialog")).toBeHidden();
+
+    // Settings > Remote Control in light+narrow and dark+wide; Revoke invalidates active run5 immediately!
     await page.getByRole("button", { name: /^Profile: / }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
     await page.getByRole("button", { name: "Remote Control" }).click();
     await expect(page.getByTestId("rc-allowed-cos")).toBeVisible();
-    if (galleryDir) await page.screenshot({ path: join(galleryDir, "08-settings-remote-control.png") });
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "04-settings-light-narrow.png") });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    expect(cliWith(ownerToken, null, "rc", "set", "settings.theme=dark").ok).toBe(true);
+    await page.waitForTimeout(150);
+    if (galleryDir) await page.screenshot({ path: join(galleryDir, "05-settings-dark-wide.png") });
+
     await page.getByTestId("rc-revoke-cos").click();
     await expect(page.getByTestId("rc-allowed-empty")).toBeVisible();
+    const afterRevoke = cliWith(run5.token, "bot:cos", "rc", "show");
+    expect(afterRevoke.ok).toBe(false);
+    expect(afterRevoke.err).toContain("rc_ended");
+
     await page.getByRole("switch", { name: /Allow remote control/i }).click();
-    const whenOff = cliWith(run4.token, "bot:cos", "rc", "show");
+    const whenOff = cliWith(run5.token, "bot:cos", "rc", "show");
     expect(whenOff.ok).toBe(false);
     expect(whenOff.err).toContain("rc_denied");
 

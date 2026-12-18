@@ -85,15 +85,16 @@ resumes on every wake there.
 ## Axe Desktop remote control
 - You can read and change the owner's open Axe Desktop UI with `axe rc`
   (`axe rc show` lists what it supports and who is driving; `axe rc set`,
-  `axe rc do`, `axe rc end` when done). Your first call asks the owner for
-  permission for this run and waits inside `axe rc` up to its bounded
+  `axe rc do`, `axe rc end` when done). When permission is needed, Desktop
+  prompts the owner and waits inside `axe rc` up to its bounded
   `--consent-timeout` (default 60 s, max 120 s; `--no-wait` returns
-  immediately): clicking **Allow once** continues that exact request in this
-  run (for this run only), and **Always allow** also remembers you on that
-  Desktop. Do not exit to wait for a "ready" reply, do not loop or sleep
-  retrying, and do not ask the owner to reply "ready". The owner sees a frame
-  while you drive and can take over at any time; if they do, stop. Change the
-  view only when asked or clearly helpful, and say what you changed.
+  immediately): **Allow once** runs that exact request once, **Allow this run**
+  covers supported controls until this run ends, and **Always allow** remembers
+  you on that Desktop until revoked. Do not exit to wait for a "ready" reply,
+  do not loop or sleep retrying, and do not ask the owner to reply "ready". The
+  owner sees a frame while you drive and can take over at any time; if they do,
+  stop. Change the view only when asked or clearly helpful, and say what you
+  changed.
 
 ## Memory
 - Your notebook is on the server: `axe bot show --notes` prints it (and its

@@ -12,12 +12,13 @@
  * - Incidental updates preserve expansion; chat switches reset it.
  * - Narrow viewports, light theme and dark theme stay bounded and legible.
  */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 
+type Attachment = { sha256: string; name: string; mime?: string; size?: number };
 type SayOpts = {
   refs?: string[];
   buttons?: [string, string][];
-  attachments?: { sha256: string; name: string; mime?: string; size?: number }[];
+  attachments?: Attachment[];
 };
 
 type Lab = {
@@ -25,6 +26,7 @@ type Lab = {
     chats: { id: number; kind: string; title: string | null }[];
     messages: Map<number, { id: number; text: string; flags?: Record<string, unknown> }[]>;
     clipboard: string[];
+    blobUrl(sha: string): string;
     say(chat: number, sender: string, text: string, opts?: SayOpts): { id: number };
     emit(event: Record<string, unknown>): void;
   };
@@ -168,12 +170,17 @@ test("short messages stay unchanged; long bot and own messages collapse, guard c
     expect(recollapsedInert).toBe(true);
   }
 
-  // Decision buttons, ref cards and file attachments on the collapsed bot message remain visible and clickable.
+  // Decision buttons and ref cards on the collapsed bot message remain outside the clip and clickable;
+  // attachments are part of the collapsible content and become reachable once expanded.
   const botMsg = mainLane(page).locator(`[data-message-id="${botId}"]`);
-  await expect(botMsg.getByRole("link", { name: "Download" })).toBeVisible();
+  const downloadInertCollapsed = await botMsg.getByRole("link", { name: "Download" }).evaluate((el) => el.hasAttribute("inert"));
+  expect(downloadInertCollapsed).toBe(true);
   await expect(botMsg.getByRole("button", { name: "Approve rollout" })).toBeVisible();
   await botMsg.getByRole("button", { name: "Approve rollout" }).click();
   await expect(botMsg.getByRole("button", { name: "Approve rollout" })).toHaveAttribute("aria-pressed", "true");
+  await botMsg.getByTestId("message-expand-toggle").click();
+  const downloadInertExpanded = await botMsg.getByRole("link", { name: "Download" }).evaluate((el) => el.hasAttribute("inert"));
+  expect(downloadInertExpanded).toBe(false);
 });
 
 test("expanding keeps reading position stable (never jumps to bottom), preserves arrival rules, and collapsing restores top when scrolled down", async ({ page }) => {
@@ -299,4 +306,172 @@ test("responsive cap works across narrow viewport, dark theme and light theme wi
 
   await checkTheme("dark");
   await checkTheme("light");
+});
+
+const SYNTHETIC_GALLERY = [
+  { sha256: "1".repeat(64), name: "portrait-1.png", mime: "image/png", size: 8192, w: 480, h: 860, bg: "#26334d" },
+  { sha256: "2".repeat(64), name: "landscape-2.png", mime: "image/png", size: 8192, w: 960, h: 540, bg: "#2e3d35" },
+  { sha256: "3".repeat(64), name: "portrait-3.png", mime: "image/png", size: 8192, w: 500, h: 900, bg: "#3d2b40" },
+  { sha256: "4".repeat(64), name: "landscape-4.png", mime: "image/png", size: 8192, w: 920, h: 520, bg: "#423426" },
+  { sha256: "5".repeat(64), name: "portrait-5.png", mime: "image/png", size: 8192, w: 460, h: 820, bg: "#243b42" },
+  { sha256: "6".repeat(64), name: "landscape-6.png", mime: "image/png", size: 8192, w: 900, h: 560, bg: "#3b2c2c" },
+] as const;
+
+const svgFor = (w: number, h: number, bg: string, name: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="${bg}"/><text x="${w / 2}" y="${h / 2}" fill="#ffffff" font-size="28" text-anchor="middle">${name}</text></svg>`;
+
+async function delayedGallery(page: Page) {
+  const held: { route: Route; spec: (typeof SYNTHETIC_GALLERY)[number] }[] = [];
+  await page.route("**/lab-gallery/**", (route) => {
+    const url = route.request().url();
+    const spec = SYNTHETIC_GALLERY.find((g) => url.includes(g.sha256)) ?? SYNTHETIC_GALLERY[0];
+    held.push({ route, spec });
+  });
+  await page.evaluate(() => ((window as unknown as { lab: Lab }).lab.api.blobUrl = (sha: string) => `/lab-gallery/${sha}.svg`));
+  return {
+    heldCount: () => held.length,
+    releaseAll: async () => {
+      for (const { route, spec } of held.splice(0)) {
+        await route.fulfill({ contentType: "image/svg+xml", body: svgFor(spec.w, spec.h, spec.bg, spec.name) });
+      }
+    },
+  };
+}
+
+test("image-heavy mixed and image-only messages collapse after late load, guard clipped focus, open lightbox after expand, and stay bounded on narrow resize", async ({
+  page,
+}) => {
+  await openHistory(page);
+  const gallery = await delayedGallery(page);
+  const atts: Attachment[] = SYNTHETIC_GALLERY.map(({ sha256, name, mime, size }) => ({ sha256, name, mime, size }));
+
+  // Short single-image message stays unchanged.
+  const singleId = await say(page, 1, "owner", "Single landscape preview.", { attachments: [atts[1]!] });
+  // Mixed prose + 6 portrait/landscape images (own message).
+  const mixedId = await say(
+    page,
+    1,
+    "owner",
+    "Synthetic review request with six mixed portrait and landscape screenshots.\n\nPlease check spacing and hierarchy across all panels.",
+    { attachments: atts },
+  );
+  // Image-only 6-image bot message with decision buttons.
+  const imageOnlyId = await say(page, 1, "bot:cos", "", {
+    attachments: atts,
+    buttons: [
+      ["Approve", "approve"],
+      ["Changes", "changes"],
+    ],
+  });
+
+  await expect.poll(gallery.heldCount).toBe(6);
+  // Before late images finish loading, the short prose alone is not collapsed.
+  const mixedMsg = mainLane(page).locator(`[data-message-id="${mixedId}"]`);
+  const imageOnlyMsg = mainLane(page).locator(`[data-message-id="${imageOnlyId}"]`);
+  const singleMsg = mainLane(page).locator(`[data-message-id="${singleId}"]`);
+  await expect(mixedMsg.getByTestId("message-expand-toggle")).toHaveCount(0);
+
+  // Release all late-loading images.
+  await gallery.releaseAll();
+
+  // Single-image short message stays uncollapsed.
+  await expect(singleMsg.locator("img")).toHaveJSProperty("complete", true);
+  await expect(singleMsg.getByTestId("message-expand-toggle")).toHaveCount(0);
+
+  // Both mixed and image-only 6-image messages collapse to the viewport-responsive cap (36vh = 324px at 900px height).
+  for (const msg of [mixedMsg, imageOnlyMsg]) {
+    const clip = msg.getByTestId("message-text-clip");
+    const content = msg.getByTestId("message-text-content");
+    const toggle = msg.getByTestId("message-expand-toggle");
+    await expect(clip).toHaveAttribute("data-collapsed", "true");
+    await expect(msg.getByTestId("message-text-fade")).toBeVisible();
+    await expect(toggle).toHaveText("Show more");
+    const box = await content.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.height).toBeLessThanOrEqual(326);
+    expect(box!.height).toBeGreaterThanOrEqual(200);
+
+    // Clipped thumbnail below the fold is inert + tabindex=-1.
+    const lastThumb = msg.getByRole("button", { name: "Open image landscape-6.png" });
+    const clippedState = await lastThumb.evaluate((el) => ({ inert: el.hasAttribute("inert"), tabIndex: el.tabIndex }));
+    expect(clippedState).toEqual({ inert: true, tabIndex: -1 });
+  }
+
+  // Bot decision buttons on the collapsed image-only message stay visible and clickable outside the clip.
+  await expect(imageOnlyMsg.getByRole("button", { name: "Approve" })).toBeVisible();
+  await imageOnlyMsg.getByRole("button", { name: "Approve" }).click();
+  await expect(imageOnlyMsg.getByRole("button", { name: "Approve" })).toHaveAttribute("aria-pressed", "true");
+
+  // Expanding image-only message keeps scrollTop stable, restores clipped thumbnails, preserves full aspect ratios, and opens lightbox.
+  await expect.poll(() => mainLane(page).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+  const beforeExpandTop = await mainLane(page).evaluate((el) => el.scrollTop);
+  await imageOnlyMsg.getByTestId("message-expand-toggle").click();
+  await expect(imageOnlyMsg.getByTestId("message-expand-toggle")).toHaveText("Show less");
+  await page.waitForTimeout(150);
+  const afterExpandTop = await mainLane(page).evaluate((el) => el.scrollTop);
+  expect(Math.abs(afterExpandTop - beforeExpandTop)).toBeLessThan(2);
+
+  const lastThumbExpanded = imageOnlyMsg.getByRole("button", { name: "Open image landscape-6.png" });
+  const expandedState = await lastThumbExpanded.evaluate((el) => ({ inert: el.hasAttribute("inert"), tabIndex: el.tabIndex }));
+  expect(expandedState).toEqual({ inert: false, tabIndex: 0 });
+  const naturalDims = await imageOnlyMsg.locator('img[alt="portrait-1.png"]').evaluate((img: HTMLImageElement) => ({
+    w: img.naturalWidth,
+    h: img.naturalHeight,
+  }));
+  expect(naturalDims).toEqual({ w: 480, h: 860 });
+
+  // Open lightbox from previously clipped thumbnail and dismiss it cleanly.
+  await lastThumbExpanded.click();
+  const lightbox = page.getByRole("dialog");
+  await expect(lightbox).toBeVisible();
+  await expect(lightbox.locator('img[alt="landscape-6.png"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(lightbox).toHaveCount(0);
+
+  // Expanding persists across incidental reaction updates and narrow viewport resize.
+  await page.evaluate((mid) => {
+    const api = (window as unknown as { lab: Lab }).lab.api;
+    const m = api.messages.get(1)!.find((x) => x.id === mid)!;
+    m.flags = { ...(m.flags ?? {}), reactions: { owner: "👀" } };
+    api.emit({ type: "message_updated", chat_id: 1, message: structuredClone(m) });
+  }, imageOnlyId);
+  await expect(imageOnlyMsg.getByTestId("message-expand-toggle")).toHaveText("Show less");
+
+  // Narrow viewport resize updates the collapsed cap on the still-collapsed mixed message without collapsing the expanded one.
+  await page.setViewportSize({ width: 420, height: 640 });
+  await expect.poll(async () => (await mixedMsg.getByTestId("message-text-content").boundingBox())?.height ?? 999).toBeLessThanOrEqual(234);
+  await expect(imageOnlyMsg.getByTestId("message-expand-toggle")).toHaveText("Show less");
+  const overflow = await mainLane(page).evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+
+  // Re-collapse the expanded message cleanly.
+  await imageOnlyMsg.getByTestId("message-expand-toggle").click();
+  await expect(imageOnlyMsg.getByTestId("message-expand-toggle")).toHaveText("Show more");
+  await expect(imageOnlyMsg.getByTestId("message-text-clip")).toHaveAttribute("data-collapsed", "true");
+});
+
+test("image-heavy messages collapse independently in threads", async ({ page }) => {
+  await openHistory(page);
+  const gallery = await delayedGallery(page);
+  const atts: Attachment[] = SYNTHETIC_GALLERY.map(({ sha256, name, mime, size }) => ({ sha256, name, mime, size }));
+
+  const rootId = await say(page, 1, "owner", "Thread root with six mockups.", { attachments: atts });
+  await expect.poll(gallery.heldCount).toBeGreaterThanOrEqual(6);
+  await gallery.releaseAll();
+
+  const rootInMain = mainLane(page).locator(`[data-message-id="${rootId}"]`);
+  await expect(rootInMain.getByTestId("message-expand-toggle")).toHaveText("Show more");
+
+  await rootInMain.hover();
+  await rootInMain.getByRole("button", { name: "Reply in thread" }).click();
+  await expect(threadLane(page)).toBeVisible();
+  await gallery.releaseAll();
+
+  const rootInThread = threadLane(page).locator(`[data-message-id="${rootId}"]`);
+  await expect(rootInThread.getByTestId("message-expand-toggle")).toHaveText("Show more");
+
+  // Expand in thread; main chat stays collapsed.
+  await rootInThread.getByTestId("message-expand-toggle").click();
+  await expect(rootInThread.getByTestId("message-expand-toggle")).toHaveText("Show less");
+  await expect(rootInMain.getByTestId("message-expand-toggle")).toHaveText("Show more");
 });

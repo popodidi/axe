@@ -27,6 +27,7 @@ import "./button-variants.css";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/renderer/app";
 import { createHud } from "../../src/renderer/hud-store";
+import { createWorkspaceStore } from "../../src/renderer/workspace-store";
 import type { Field } from "@axe/sealed-form";
 import { MockApi, botOf, chatOf, fakeRecorder, runtimeOf } from "../../src/test/mock-api";
 
@@ -173,8 +174,195 @@ if (state === "long") {
     ).join("\n\n"),
   );
 }
+if (state === "canvas") {
+  api.workspaceStorageKey = "axe-lab-workspace-v1";
+  const BLOB_A = "a".repeat(64);
+  const BLOB_B = "b".repeat(64);
+  api.messages.set(1, []);
+  api.refs.set("doc:guides/release-checklist.md", {
+    ref: "doc:guides/release-checklist.md",
+    kind: "doc",
+    id: "guides/release-checklist.md",
+    found: true,
+    title: "Release Checklist",
+    version: "a1b2c3d4e5f6",
+    description: "Synthetic release checklist for canvas verification",
+  });
+  api.refs.set("doc:guides/architecture.md", {
+    ref: "doc:guides/architecture.md",
+    kind: "doc",
+    id: "guides/architecture.md",
+    found: true,
+    title: "Architecture Overview",
+    version: "f6e5d4c3b2a1",
+    description: "Synthetic architecture notes",
+  });
+  api.refs.set("task:4101", {
+    ref: "task:4101",
+    kind: "task",
+    id: "4101",
+    found: true,
+    title: "Verify canary rollout pipeline",
+    state: "in_progress",
+    owner: "bot:cos",
+  });
+  api.refs.set("task:4102", {
+    ref: "task:4102",
+    kind: "task",
+    id: "4102",
+    found: true,
+    title: "Review staging alert thresholds",
+    state: "escalated",
+    owner: "bot:ops",
+  });
+  api.refs.set(`blob:${BLOB_A}`, {
+    ref: `blob:${BLOB_A}`,
+    kind: "blob",
+    id: BLOB_A,
+    found: true,
+    title: "canary-summary.txt",
+    mime: "text/plain",
+    size: 512,
+  });
+
+  api.docs.set("guides/release-checklist.md", {
+    path: "guides/release-checklist.md",
+    version: "a1b2c3d4e5f60000000000000000000000000000",
+    kind: "file",
+    updated_at: "2026-12-18T08:00:00Z",
+    content: [
+      "---",
+      "title: Release Checklist",
+      "owner: bot:cos",
+      "---",
+      "",
+      "# Release Checklist",
+      "",
+      "Synthetic release guide for testing Canvas v1. Jump to [Rollback Steps](#rollback-steps) or inspect [Architecture](/d/guides/architecture.md) and [Task #4102](/tasks/4102).",
+      "",
+      "## Pre-Flight Checks",
+      "Confirm all unit and browser checks pass on the candidate commit.",
+      "",
+      "## Canary Verification",
+      "Inspect [canary-summary.txt](/b/" + BLOB_A + "/canary-summary.txt) before promoting.",
+      "",
+      "## Traffic Shift",
+      "Move synthetic staging traffic gradually from 10% to 100%.",
+      "",
+      "## Rollback Steps",
+      "Revert to the prior verified tag if synthetic latency crosses budget.",
+    ].join("\n"),
+  });
+  api.docLogs.set("guides/release-checklist.md", [
+    { version: "a1b2c3d4e5f60000000000000000000000000000", at: "2026-12-18T08:00:00Z", author: "bot:cos", message: "Add rollback section" },
+    { version: "00112233445566778899aabbccddeeff00112233", at: "2026-12-17T18:00:00Z", author: "owner", message: "Initial checklist" },
+  ]);
+  api.docComments.set("guides/release-checklist.md", {
+    comments: [
+      {
+        id: 1,
+        path: "guides/release-checklist.md",
+        version: "a1b2c3d4e5f60000000000000000000000000000",
+        kind: "doc",
+        state: "open",
+        author: "bot:ops",
+        body: "Canary latency threshold looks good.",
+        at: "2026-12-18T08:15:00Z",
+      },
+    ],
+  });
+  api.docs.set("guides/architecture.md", {
+    path: "guides/architecture.md",
+    version: "f6e5d4c3b2a10000000000000000000000000000",
+    kind: "file",
+    updated_at: "2026-12-18T07:30:00Z",
+    content: [
+      "# Architecture Overview",
+      "",
+      "## Data Hub",
+      "Single normalized store with view deduplication.",
+      "",
+      "## Canvas Contract",
+      "Unified `canvas.component.v1` schema for all bundled presets.",
+      "",
+      "## Link Routing",
+      "See [Task #4101](/tasks/4101) or [Release Checklist](/d/guides/release-checklist.md).",
+      "",
+      "## Security",
+      "Unsafe protocols are denied at the central router.",
+    ].join("\n"),
+  });
+  api.blobMetas.set(BLOB_A, { sha256: BLOB_A, name: "canary-summary.txt", content_type: "text/plain", size: 128 });
+  api.blobMetas.set(BLOB_B, { sha256: BLOB_B, name: "synthetic-chart.svg", content_type: "image/svg+xml", size: 256 });
+  api.blobs.set(BLOB_A, new TextEncoder().encode("synthetic canary status: PASS\np99_ms: 42\nerror_rate: 0.0001\n"));
+  api.blobs.set(
+    BLOB_B,
+    new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120"><rect width="320" height="120" fill="#2a2a2a"/><text x="20" y="65" fill="#e5e5e5" font-size="16">Synthetic Blob Preview</text></svg>'),
+  );
+  api.tasks.set(4101, {
+    id: 4101,
+    title: "Verify canary rollout pipeline",
+    detail: "Check [Release Checklist](/d/guides/release-checklist.md) and [Architecture](/d/guides/architecture.md).",
+    state: "in_progress",
+    agent: "antigravity-1",
+    claimed_by: "node-1",
+    runs: 2,
+    created_at: "2026-12-18T07:00:00Z",
+    updated_at: "2026-12-18T08:10:00Z",
+    not_before: null,
+    status: "running",
+    waiting_on: [],
+    deps: { blocked_by: [], blocks: [] },
+    owner: "bot:cos",
+    repos: ["axe"],
+    labels: ["axe-desktop", "canary"],
+  });
+  api.taskEvents.set(4101, [
+    { id: 1, task_id: 4101, at: "2026-12-18T08:05:00Z", actor: "bot:cos", session: null, kind: "note", from_value: null, to_value: null, body: "Started synthetic verification." },
+    { id: 2, task_id: 4101, at: "2026-12-18T08:08:00Z", actor: "bot:cos", session: null, kind: "artifact", from_value: null, to_value: null, body: `doc:guides/release-checklist.md` },
+  ]);
+  api.tasks.set(4102, {
+    id: 4102,
+    title: "Review staging alert thresholds",
+    detail: "Synthetic escalated task. Inspect [Blob](/b/" + BLOB_B + "/synthetic-chart.svg).",
+    state: "escalated",
+    agent: null,
+    claimed_by: null,
+    runs: 1,
+    created_at: "2026-12-18T06:00:00Z",
+    updated_at: "2026-12-18T08:20:00Z",
+    not_before: null,
+    status: "escalated",
+    waiting_on: [],
+    deps: { blocked_by: [], blocks: [] },
+    owner: "bot:ops",
+    repos: ["axe"],
+    labels: ["staging"],
+  });
+  api.taskEvents.set(4102, [
+    { id: 3, task_id: 4102, at: "2026-12-18T08:20:00Z", actor: "bot:ops", session: null, kind: "escalate", from_value: "in_progress", to_value: "escalated", body: "Needs threshold sign-off." },
+  ]);
+
+  api.say(
+    1,
+    "bot:cos",
+    [
+      "Open the synthetic resources to test alternating canvas splits:",
+      "- [Release Checklist](/d/guides/release-checklist.md)",
+      "- [Architecture](/d/guides/architecture.md)",
+      "- [Task 4101](/tasks/4101)",
+      "- [Task 4102](/tasks/4102)",
+      "- [Canary Blob](/b/" + BLOB_A + "/canary-summary.txt)",
+      "- [External Docs](https://example.com/docs)",
+    ].join("\n"),
+    {
+      refs: ["doc:guides/release-checklist.md", "task:4101", `blob:${BLOB_A}`],
+    },
+  );
+}
 // A voice-like level, so the recording meter moves as it does on a Mac.
 setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);
 const hud = createHud();
-Object.assign(window, { lab: { api, hud, mic: fakeRecorder } });
-createRoot(document.getElementById("root")!).render(<App api={api} hud={hud} recorder={fakeRecorder} />);
+const workspace = createWorkspaceStore();
+Object.assign(window, { lab: { api, hud, workspace, mic: fakeRecorder } });
+createRoot(document.getElementById("root")!).render(<App api={api} hud={hud} workspace={workspace} recorder={fakeRecorder} />);
