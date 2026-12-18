@@ -195,8 +195,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   - Filters paginate through the server (`GET /api/chats?kind=direct|thread` on
     servers advertising `chat_kind_filter`; older servers fall back to
     client-side filtering across pages).
-- **⌘.** will take control back from a bot driving the window; it does
-  nothing until remote control ships.
+- **⌘.** takes control back from a bot driving the window
+  ([Remote control](#5e-remote-control)).
 - With **Reduce motion** on in macOS, forms change at once.
 
 ### Settings
@@ -207,8 +207,8 @@ rail has two groups:
 
 | Group | Sections | Saves |
 |---|---|---|
-| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)) | Together: once you edit a field, a bar shows **Discard** and **Save** (**Save & Reconnect** when the change restarts the active profile) |
-| **Axe Desktop** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
+| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Speech-to-Text & Notification Rules at once |
+| **Axe Desktop** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
 for the profile shown. Picking another profile in the rail only shows its
@@ -412,7 +412,7 @@ Settings → Profile → **Speech-to-Text** sets the model a node transcribes
 its bots' voice messages with, on the active profile's server: it lists
 only what that node reported, picking one it lacks downloads it there
 (progress, **Cancel**), and **Use default** goes back to SenseVoice-Small
-(`speech-models.tsx:177`; the API is
+(`speech-models.tsx:176`; the API is
 [Speech-to-text models](../reference/api.md#speech-to-text-models)).
 
 ## 5d. Notifications

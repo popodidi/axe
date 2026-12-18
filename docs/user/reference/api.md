@@ -69,7 +69,7 @@ reads, no tasks, docs, chats or writes) is for exporters and dashboards,
 e.g. `axe token create --role roles/stats.reader --label grafana` and
 `GET /api/stats/cost?since=30d`.
 
-A Desktop pairing code (task 3715) is the owner's one-time credential for
+A Desktop pairing code is the owner's one-time credential for
 Axe Desktop: `axe token pair` (or **Nodes > Connect Axe Desktop** in the
 portal; `POST /api/tokens/pairing`) mints a `pairing` token that lives 10
 minutes and prints it as an `axe-desktop://connect?server=<url>&pair=<code>`
@@ -883,11 +883,10 @@ credentials; see [MCP and live operation discovery](../guides/mcp.md).
 `build` (`version`, the whole `commit` when known, and `artifact`, the GitHub
 release a node fetches that build as: `v<tag>` for a release, else
 `sha-<commit>`), its `protocol` level and `min_protocol`, the oldest node or
-CLI level it still serves, its `capabilities` (optional features a client
-checks before using them: `chat_ws_user`, `chat_threads`, `chat_press`,
-`chat_voice_webm`, `client_version` (a button press may send it), `rc`
-([Remote control](#remote-control)), and
-`max_blob_bytes:<n>`) and `max_blob_bytes`, the
+CLI level it still serves, its `capabilities` (optional features a client checks before using them:
+`CAPABILITIES` in `crates/axe-core/src/version.rs` — including `chat_ws_user`,
+`chat_ws_topics`, `rc` ([Remote control](#remote-control)), and
+`chat_kind_filter` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. Protocol 2 is the one user-scoped chat socket and threads.
 The node, the CLI and Axe Desktop send their level on every request and
