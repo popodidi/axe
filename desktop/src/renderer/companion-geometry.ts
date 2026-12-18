@@ -14,13 +14,12 @@ export type Rect = { x: number; y: number; w: number; h: number };
 export const CHROME = 40;
 /** The frame around the workspace, and the gap beside a docked companion (`--frame`). */
 export const FRAME = 8;
-/** What a floating form keeps clear of the workspace's sides (`--hud-edge`). */
+/** What the HUD pill keeps clear of the workspace's sides (`--hud-edge`). */
 const EDGE = 24;
 const PILL = { w: 430, h: 48, bottom: 26 };
-const FOCUS = { w: 1120, wf: 0.94, hf: 0.89, edge: 16 };
 
 /** Each form's corner radius (`--companion-radius-*`). */
-export const RADIUS: Record<Form, number> = { pill: 24, focus: 22, full: 16, side: 16 };
+export const RADIUS: Record<Form, number> = { pill: 24, full: 16, side: 16 };
 
 /** The workspace's left and right insets from the window's edges. */
 export function workspaceInsets(form: Form, side: CompanionSide, width: number) {
@@ -38,14 +37,8 @@ export function companionRect(win: { w: number; h: number }, form: Form, side: C
   if (form === "side") return { x: side === "left" ? FRAME : win.w - FRAME - width, y: CHROME, w: width, h: Math.max(0, win.h - CHROME - FRAME) };
   if (form === "full") return { x: FRAME, y: CHROME, w: Math.max(0, win.w - 2 * FRAME), h: Math.max(0, win.h - CHROME - FRAME) };
   const ws = workspaceRect(win, form, side, width);
-  const fit = (w: number) => Math.max(0, Math.min(w, ws.w - 2 * EDGE));
-  if (form === "pill") {
-    const w = fit(PILL.w);
-    return { x: ws.x + (ws.w - w) / 2, y: ws.y + ws.h - PILL.bottom - PILL.h, w, h: PILL.h };
-  }
-  const w = fit(Math.min(Math.round(ws.w * FOCUS.wf), FOCUS.w));
-  const h = Math.max(0, Math.min(Math.round(ws.h * FOCUS.hf), ws.h - 2 * FOCUS.edge));
-  return { x: ws.x + (ws.w - w) / 2, y: ws.y + (ws.h - h) / 2, w, h };
+  const w = Math.max(0, Math.min(PILL.w, ws.w - 2 * EDGE));
+  return { x: ws.x + (ws.w - w) / 2, y: ws.y + ws.h - PILL.bottom - PILL.h, w, h: PILL.h };
 }
 
 /** The global search palette: centered horizontally on the full window,

@@ -227,11 +227,11 @@ describe("Desktop chat navigation, sidebar page, ordering, resize, and animation
 
     await waitFor(() => expect(screen.getByTestId("chat-surface")).toBeTruthy());
 
-    // Outer TitleBar owns Sidebar toggle, Dock, Full/Restore, and Collapse
+    // Outer TitleBar owns Sidebar toggle, Side chat, and Collapse in Full mode
     const titleBar = screen.getByTestId("title-bar");
     expect(titleBar.querySelector('[data-testid="chat-list-toggle"]')).toBeTruthy();
     expect(titleBar.querySelector('[data-testid="chrome-dock"]')).toBeTruthy();
-    expect(titleBar.querySelector('[data-testid="chrome-full"]')).toBeTruthy();
+    expect(titleBar.querySelector('[data-testid="chrome-full"]')).toBeNull();
     expect(titleBar.querySelector('[data-testid="chrome-collapse"]')).toBeTruthy();
 
     // Inner ChatSurface has ZERO layout buttons
@@ -240,22 +240,22 @@ describe("Desktop chat navigation, sidebar page, ordering, resize, and animation
     expect(surface.querySelector("[data-companion-action]")).toBeNull();
   });
 
-  it("opens local chat switcher in Focus mode (not ⌘K) and scoped thread popover in Full mode (Option T1)", async () => {
+  it("opens local chat switcher in Side mode (not ⌘K) and scoped thread popover in Full mode (Option T1)", async () => {
     const mock = setupMockWithThreads();
-    const hud = createHud({ form: "focus", chatId: 1 });
+    const hud = createHud({ form: "side", chatId: 1 });
     render(<App api={mock} hud={hud} />);
 
     await waitFor(() => expect(screen.getByTestId("chat-title-trigger")).toBeTruthy());
 
-    // Focus mode -> local chat switcher with Global search… ⌘K footer
+    // Side mode -> local chat switcher with Global search… ⌘K footer
     fireEvent.click(screen.getByTestId("chat-title-trigger"));
     expect(screen.getByTestId("local-chat-switcher")).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "Search" })).toBeNull();
 
-    // Escape closes local popover without collapsing Focus to Pill
+    // Escape closes local popover without collapsing Side to Pill
     fireEvent.keyDown(screen.getByTestId("local-chat-switcher"), { key: "Escape" });
     expect(screen.queryByTestId("local-chat-switcher")).toBeNull();
-    expect(hud.getState().form).toBe("focus");
+    expect(hud.getState().form).toBe("side");
 
     // Global search footer opens ⌘K
     fireEvent.click(screen.getByTestId("chat-title-trigger"));

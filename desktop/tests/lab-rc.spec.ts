@@ -15,7 +15,7 @@ type LabWindow = {
       calls: { method: string; args: unknown[] }[];
     };
     hud: {
-      setState: (s: Partial<{ form: "pill" | "focus" | "full" | "side"; side: "left" | "right"; width: number }>) => void;
+      setState: (s: Partial<{ form: "pill" | "full" | "side"; side: "left" | "right"; width: number }>) => void;
     };
   };
 };
@@ -44,7 +44,7 @@ async function setDrive(page: Page, drive: RcDriveView) {
   await settled(page);
 }
 
-async function setCompanion(page: Page, next: { form: "pill" | "focus" | "full" | "side"; side?: "left" | "right"; width?: number }) {
+async function setCompanion(page: Page, next: { form: "pill" | "full" | "side"; side?: "left" | "right"; width?: number }) {
   await page.evaluate((s) => (window as unknown as LabWindow).lab.hud.setState(s), next);
   await settled(page);
 }
@@ -106,7 +106,7 @@ test("RC pill and attribution bar stay centered on the app window across left/ri
 });
 
 for (const scheme of ["dark", "light"] as const) {
-  test(`RC indicators stay centered and topmost in focus, full and side modes (${scheme})`, async ({ page }) => {
+  test(`RC indicators stay centered and topmost in full, side and pill modes (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto("/");
@@ -116,7 +116,7 @@ for (const scheme of ["dark", "light"] as const) {
     const pill = page.getByTestId("rc-drive-pill");
     const attr = page.getByTestId("rc-attribution");
 
-    for (const form of ["focus", "full", "side"] as const) {
+    for (const form of ["full", "side", "pill"] as const) {
       await setCompanion(page, { form, side: "right", width: 420 });
       const pillBox = await assertPillInTitleBar(page, pill);
       const attrBox = await rect(attr);

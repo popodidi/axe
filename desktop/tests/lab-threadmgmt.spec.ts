@@ -13,8 +13,8 @@ test.describe("Thread management & shortened chat/thread headers", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/?state=history");
 
-    // Enter full-area mode and open the seeded thread from sidebar.
-    await page.getByTestId("title-bar").getByRole("button", { name: /Full area|Expand/i }).click();
+    // Full-area mode is active by default; open the seeded thread from sidebar.
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
     const rail = page.getByTestId("chat-rail");
     await expect(rail).toBeVisible();
     await rail.locator("[data-thread-id]").first().click();

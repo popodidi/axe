@@ -20,10 +20,10 @@ import type { ConnStatus } from "../shared/ipc";
 import { MockApi } from "../test/mock-api";
 import { COMMAND, SEED, composerValue, eventually, mountApp, setComposerValue, settle } from "../test/render";
 
-type Form = "pill" | "focus" | "full" | "side";
+type Form = "pill" | "full" | "side";
 type Model = {
   form: Form;
-  lastFloat: "focus" | "full";
+  lastExpanded: "full" | "side";
   chat: 1 | 2 | 3;
   thread: boolean;
   cmdk: boolean;
@@ -36,7 +36,7 @@ type Real = { api: MockApi; app: ReturnType<typeof mountApp> };
 
 const config = mbtConfig({ cases: 100, seed: SEED });
 const cov = new Coverage("chat-surface", {
-  states: ["pill", "focus", "full", "side", "thread", "cmdk", "recording", "blocked"],
+  states: ["pill", "full", "side", "thread", "cmdk", "recording", "blocked"],
   transitions: ["esc", "pill", "expand", "dock", "thread", "cmdk", "pick", "type", "send", "restart", "press", "lightbox", "record", "stop_voice", "conn", "html"],
   guards: ["press:single_submit"],
   invariants: ["form", "layers", "drafts_on_disk", "readonly_no_composer", "thread_no_reply_action", "no_raw_html", "composer_shows_draft"],
@@ -121,7 +121,6 @@ class Esc extends Cmd {
     else if (m.form === "pill") return;
     else if (m.thread) m.thread = false;
     else if (m.form === "side") return;
-    else if (m.form === "full") Object.assign(m, { form: "focus", lastFloat: "focus" });
     else m.form = "pill";
   }
 }
@@ -131,7 +130,7 @@ class Pill extends Cmd {
   check = (m: Readonly<Model>) => m.form === "pill" && !m.cmdk;
   async apply(m: Model, r: Real) {
     await r.app.user.click(screen.getByTestId("hud-pill"));
-    Object.assign(m, { form: "focus", lastFloat: "focus" });
+    m.form = m.lastExpanded;
   }
 }
 
@@ -140,8 +139,7 @@ class Expand extends Cmd {
   check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox;
   async apply(m: Model) {
     fireEvent.keyDown(document.body, { key: "f", ctrlKey: true, shiftKey: true });
-    if (m.form === "side") return;
-    m.form = m.lastFloat = m.form === "full" ? "focus" : "full";
+    m.form = m.lastExpanded = m.form === "full" ? "side" : "full";
   }
 }
 
@@ -150,8 +148,7 @@ class Dock extends Cmd {
   check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox;
   async apply(m: Model) {
     fireEvent.keyDown(document.body, { key: "b", ctrlKey: true });
-    if (m.form === "side") m.form = m.lastFloat;
-    else Object.assign(m, { form: "side", lastFloat: m.form === "full" ? "full" : "focus" });
+    m.form = m.lastExpanded = m.form === "side" ? "full" : "side";
   }
 }
 
@@ -189,7 +186,7 @@ class Pick extends Cmd {
     m.cmdk = false;
     // Unified canvas routing: ⌘K resource pick opens an axe.chat canvas pane
     // and transitions full -> side without changing the companion's active chat.
-    if (m.form === "full") m.form = "side";
+    if (m.form === "full") Object.assign(m, { form: "side", lastExpanded: "side" });
   }
   toString = () => `pick(${this.chat})`;
 }
@@ -229,7 +226,7 @@ class Restart extends Cmd {
   async apply(m: Model, r: Real) {
     r.app.unmount();
     r.app = mountApp(r.api);
-    Object.assign(m, { form: "focus", lastFloat: "focus", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false });
+    Object.assign(m, { form: "full", lastExpanded: "full", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false });
   }
 }
 
@@ -370,7 +367,7 @@ describe("ChatSurface in the companion (MBT)", () => {
           const api = new MockApi();
           seed(api);
           const real: Real = { api, app: mountApp(api) };
-          const model: Model = { form: "focus", lastFloat: "focus", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false, conn: "connected", drafts: new Map() };
+          const model: Model = { form: "full", lastExpanded: "full", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false, conn: "connected", drafts: new Map() };
           await settle();
           await check(model, real);
           await fc.asyncModelRun(() => ({ model, real }), cmds);

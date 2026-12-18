@@ -57,11 +57,10 @@ test("⌘K: a thread in another chat opens that chat at its end at once, not by 
     api.say(t.id, "bot:ops", "Canary first, then the next region.");
   });
   // ops seen once (its messages cached), then back to cos, read halfway up.
-  await page.getByTestId("chat-title-trigger").click();
-  await page.getByRole("option", { name: /^ops/ }).first().click();
+  const rail = page.getByTestId("chat-rail");
+  await rail.locator('button[title="ops"]').click();
   await expect(main(page)).toContainText("Rollout step 79:");
-  await page.getByTestId("chat-title-trigger").click();
-  await page.getByRole("option", { name: /^cos/ }).first().click();
+  await rail.locator('button[title="cos"]').click();
   await expect(main(page)).toContainText("Status note 239:");
   await main(page).evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
   // Meanwhile the owner writes in ops (from another device): newer than all of cos.
@@ -70,8 +69,7 @@ test("⌘K: a thread in another chat opens that chat at its end at once, not by 
   const before = await main(page).evaluate((el) => el.scrollTop);
 
   await record(page);
-  await page.getByTestId("chat-title-trigger").click();
-  await page.getByRole("option", { name: /^ops/ }).first().click();
+  await rail.locator('button[title="ops"]').click();
   await expect(main(page)).toContainText("Ship it after the canary.");
   const f = await frames(page, "Messages");
   // One move, straight to ops' end: no offset in between (a glide passes through many).

@@ -7,10 +7,8 @@
   inset: 0;
   z-index: var(--z-sticky);
   pointer-events: none;
-  --composer-radius: calc(var(--companion-radius-focus) - var(--composer-inset));
-}
-.stage[data-form="focus"] {
-  --composer-radius: calc(var(--companion-radius-focus) - var(--composer-inset));
+  --composer-inset: var(--composer-inset-side);
+  --composer-radius: calc(var(--companion-radius-side) - var(--composer-inset));
 }
 .stage[data-form="full"] {
   --composer-inset: var(--composer-inset-side);
@@ -30,7 +28,7 @@
   width: var(--w);
   height: var(--h);
   border: var(--border-subtle);
-  border-radius: var(--companion-radius-card);
+  border-radius: var(--companion-radius-side);
   background: var(--surface-overlay);
   box-shadow: var(--shadow-companion);
   transition:
@@ -46,9 +44,6 @@
 .stage[data-form="pill"] .frame {
   border-radius: var(--companion-radius-pill);
   box-shadow: var(--shadow-pill);
-}
-.stage[data-form="focus"] .frame {
-  border-radius: var(--companion-radius-focus);
 }
 .stage[data-form="full"] .frame {
   border: 0;
@@ -73,7 +68,6 @@
   left: var(--x);
   width: var(--w);
   height: var(--h);
-  -webkit-app-region: no-drag;
 }
 .face {
   position: absolute;
@@ -82,14 +76,22 @@
   width: var(--face-w);
   height: var(--face-h);
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
+  -webkit-app-region: initial;
   transform: translateX(-50%);
-  transition: opacity var(--companion-fade) var(--ease-standard);
+  transition:
+    opacity var(--companion-fade) var(--ease-standard),
+    visibility 0s linear var(--companion-fade);
 }
 .face[data-on] {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
-  transition-delay: var(--companion-fade-delay);
+  -webkit-app-region: no-drag;
+  transition:
+    opacity var(--companion-fade) var(--ease-standard) var(--companion-fade-delay),
+    visibility 0s linear 0s;
 }
 
 /* 1. The Pill. */
@@ -146,7 +148,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 2-4. The chat face: Card, Focus and Side. */
+/* 2-3. The chat face: Full and Side. */
 /* A transparent border the frame's edge shows through. */
 .card {
   composes: face;
@@ -154,11 +156,8 @@
   flex-direction: column;
   border: var(--border-subtle);
   border-color: transparent;
-  border-radius: var(--companion-radius-card);
+  border-radius: var(--companion-radius-side);
   overflow: hidden;
-}
-.stage[data-form="focus"] .card {
-  border-radius: var(--companion-radius-focus);
 }
 .stage[data-form="full"] .card {
   border: 0;
@@ -276,6 +275,7 @@
   cursor: col-resize;
   pointer-events: auto;
   touch-action: none;
+  -webkit-app-region: no-drag;
 }
 .stage[data-side="right"] .resizer {
   left: calc(var(--resizer-hit) / -2);

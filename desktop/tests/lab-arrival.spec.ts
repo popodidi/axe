@@ -135,8 +135,12 @@ test("a burst is one glide, to the first message's top when together they overfl
   const s = stops(await stop());
   // Never back up: one forward glide.
   expect(s.every((top, i) => i === 0 || top > s[i - 1])).toBe(true);
-  const w = await where(lane(page), ids[0]);
-  expect(Math.abs(w.top - w.pad)).toBeLessThan(2);
+  await expect
+    .poll(async () => {
+      const w = await where(lane(page), ids[0]);
+      return Math.abs(w.top - w.pad);
+    })
+    .toBeLessThan(2);
 });
 
 test("scrolled up to read, the lane stays put and a pill goes to the new message", async ({ page }) => {

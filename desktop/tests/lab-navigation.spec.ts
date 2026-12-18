@@ -156,8 +156,7 @@ test("crowded sidebar, bounded K=4 threads, old thread beyond page 1, title popo
   await expect(page.getByTestId("chat-surface")).toBeVisible();
   await seedCrowdedWorkspace(page);
 
-  // Enter Full Area via outer TitleBar button
-  await page.getByTestId("chrome-full").click();
+  // Starts in Full Area by default
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   const sublayer = page.getByTestId("chat-threads-1");
   await expect(sublayer).toBeVisible();
@@ -236,16 +235,17 @@ test("crowded sidebar, bounded K=4 threads, old thread beyond page 1, title popo
     }),
   );
 
-  // Focus mode: local chat & thread switcher with Global search… ⌘K footer
-  await page.getByTestId("chrome-full").click();
-  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
+  // Close thread, switch to Side mode -> local chat & thread switcher with Global search… ⌘K footer
+  await page.locator('[data-pane="thread"]').getByRole("button", { name: "Close thread" }).click();
+  await page.getByTestId("chrome-dock").click();
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
   await page.getByTestId("chat-title-trigger").click();
   await expect(page.getByTestId("local-chat-switcher")).toBeVisible();
-  if (EVIDENCE_DIR) await page.screenshot({ path: `${EVIDENCE_DIR}/04-focus-local-switcher-light.png` });
+  if (EVIDENCE_DIR) await page.screenshot({ path: `${EVIDENCE_DIR}/04-side-local-switcher-light.png` });
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("local-chat-switcher")).toHaveCount(0);
   await expect(page.getByTestId("chat-title-trigger")).toBeFocused();
-  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
 
   // Global ⌘K search: verify Option I1 monogram tiles & zero robot-face SVGs
   await page.getByTestId("chrome-search").click();
@@ -267,7 +267,6 @@ test("animated sidebar motion: interruptibility, focus handoff, scroll preservat
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
   await seedCrowdedWorkspace(page);
-  await page.getByTestId("chrome-full").click();
   const toggle = page.getByTestId("chat-list-toggle");
   const slot = page.getByTestId("chat-rail-slot");
   await expect(slot).toHaveAttribute("data-open", "true");
@@ -315,7 +314,6 @@ test("sidebar full-panel thread page push/back, resize persistence, and animated
   await page.goto("/");
   await expect(page.getByTestId("chat-surface")).toBeVisible();
   await seedCrowdedWorkspace(page);
-  await page.getByTestId("chrome-full").click();
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   await page.waitForTimeout(320);
 
@@ -404,7 +402,6 @@ test("bot row trailing controls never overlap metadata, and shared selection pil
   await page.goto("/");
   await expect(page.getByTestId("chat-surface")).toBeVisible();
   await seedCrowdedWorkspace(page);
-  await page.getByTestId("chrome-full").click();
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   await page.waitForTimeout(340);
 

@@ -20,7 +20,7 @@ const info = () => ({ client_id: "c1", name: "test-mac", profile: "Home", app_ve
 /** A window holding the companion's state, answering like renderer/rc-ui.ts. */
 function window() {
   const state: Record<string, unknown> = {
-    "companion.form": "card",
+    "companion.form": "full",
     "companion.side": "right",
     "companion.width": 380,
     "companion.messages": { chatId: 1, threadId: null },
@@ -100,7 +100,7 @@ describe("RcHost", () => {
       "workspace.zoom",
     ]);
     expect(body.state).toEqual({
-      "companion.form": "card",
+      "companion.form": "full",
       "companion.messages": { chatId: 1, threadId: null },
       "companion.side": "right",
       "companion.width": 380,
@@ -124,11 +124,15 @@ describe("RcHost", () => {
     const host = new RcHost({ ui: w.ui, info });
     expect(await host.handle(req("set", { "companion.form": "sideways" }))).toMatchObject({
       ok: false,
-      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, focus, full, side") },
+      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, full, side") },
+    });
+    expect(await host.handle(req("set", { "companion.form": "focus" }))).toMatchObject({
+      ok: false,
+      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, full, side") },
     });
     expect(await host.handle(req("set", { "companion.form": "card" }))).toMatchObject({
       ok: false,
-      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, focus, full, side") },
+      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, full, side") },
     });
     expect(await host.handle(req("set", { "companion.width": 900 }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(await host.handle(req("set", { "companion.width": 400.5 }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
@@ -191,8 +195,8 @@ describe("RcHost", () => {
     const ch = new RcUiChannel((id, call) => (sent.push([id, call]), true));
     const p = ch.call({ op: "read", paths: ["companion.form"] })!;
     ch.reply(sent[0][0] + 1, { ok: true, value: "wrong" });
-    ch.reply(sent[0][0], { ok: true, value: { "companion.form": "card" } });
-    expect(await p).toEqual({ ok: true, value: { "companion.form": "card" } });
+    ch.reply(sent[0][0], { ok: true, value: { "companion.form": "full" } });
+    expect(await p).toEqual({ ok: true, value: { "companion.form": "full" } });
   });
 
   it("declares each name once", () => {
@@ -225,7 +229,7 @@ describe("RcHost", () => {
         type: "snapshot",
         rev: 0,
         state: {
-          "companion.form": "card",
+          "companion.form": "full",
           "companion.messages": { chatId: 1, threadId: null },
           "companion.side": "right",
           "companion.width": 380,
@@ -235,10 +239,10 @@ describe("RcHost", () => {
         },
       },
     ]);
-    expect(formEvs).toEqual([{ type: "snapshot", rev: 0, state: { "companion.form": "card" } }]);
+    expect(formEvs).toEqual([{ type: "snapshot", rev: 0, state: { "companion.form": "full" } }]);
 
     // Rapid changes within one 50 ms window coalesce into a single patch per watcher.
-    await host.handle(req("set", { "companion.form": "focus" }));
+    await host.handle(req("set", { "companion.form": "pill" }));
     host.notify({ "companion.form": "side", "companion.width": 440 });
     // Duplicate notify of the same value does not bump rev or emit noise.
     host.notify({ "companion.form": "side", "companion.width": 440 });
@@ -450,7 +454,7 @@ describe("RcHost", () => {
     expect(takeOverChats).toEqual(["cos"]);
     expect(host.driveView().takenOver).toMatchObject({ bot: "cos", canUndoAll: true });
     await host.undo();
-    expect(w.state["companion.form"]).toBe("card");
+    expect(w.state["companion.form"]).toBe("full");
     expect(w.state["companion.width"]).toBe(500);
 
     // Rate limit (20/s) on a fresh run.
@@ -470,7 +474,7 @@ describe("RcHost", () => {
     expect(botWatchEvs[0].type).toBe("snapshot");
     // Emit local state changes during the 2 minutes (idle watch traffic).
     clk.advance(60_000);
-    host.notify({ "companion.form": "focus" });
+    host.notify({ "companion.form": "side" });
     clk.advance(60_000);
     // Lease expired at 120s: watcher received ended lease + rc_ended error and was removed.
     expect(botWatchEvs.some((e) => e.type === "error")).toBe(true);
@@ -549,7 +553,7 @@ describe("RcHost", () => {
     // Undo works for one-shot write!
     const undone = await host.undo(host.driveView().lastChange!.id);
     expect(undone).toEqual({ ok: true, reverted: 1 });
-    expect(w.state["companion.form"]).toBe("card");
+    expect(w.state["companion.form"]).toBe("full");
 
     // Next action in the same run prompts again (no replay / no silent promotion to run scope).
     const pendingRun = host.handle({
@@ -584,12 +588,12 @@ describe("RcHost", () => {
     // 3. New run re-prompts after run1 ends; Always allow executes pending write AND persists across runs.
     const run2 = { principal: "bot:cos", kind: "bot" as const, run: 402 };
     host.onRunEnded(401);
-    const pendingRun2 = host.handle({ rid: 17, actor: run2, verb: "set", body: { "companion.form": "focus" }, consent_timeout_ms: 60_000 });
+    const pendingRun2 = host.handle({ rid: 17, actor: run2, verb: "set", body: { "companion.form": "pill" }, consent_timeout_ms: 60_000 });
     const prompt2 = host.driveView().prompt;
     expect(prompt2?.run).toBe(402);
     expect(host.respondConsent(prompt2!.id, "always_allow")).toBe(true);
     expect((await pendingRun2).ok).toBe(true);
-    expect(w.state["companion.form"]).toBe("focus");
+    expect(w.state["companion.form"]).toBe("pill");
 
     // Run 3 gets immediate lease covering view + settings without prompting.
     host.onRunEnded(402);
@@ -656,7 +660,7 @@ describe("RcHost", () => {
     expect(host.respondConsent(cancelPromptId, "allow_once")).toBe(false);
     const resCancel = await pCancel;
     expect(resCancel.ok).toBe(false);
-    expect(w.state["companion.form"]).toBe("card");
+    expect(w.state["companion.form"]).toBe("full");
     expect(host.driveView().watcher).toBeNull();
 
     // Multi-bot pending cap (4 FIFO prompts, 5th gets 429 rc_busy) while owner stays unblocked.
@@ -703,7 +707,7 @@ describe("RcHost", () => {
     const pid = host.driveView().prompt!.id;
     expect(host.respondConsent(pid, "allow_once")).toBe(true);
     await watchDone;
-    expect(evs[0]).toMatchObject({ type: "snapshot", state: { "companion.form": "card" } });
+    expect(evs[0]).toMatchObject({ type: "snapshot", state: { "companion.form": "full" } });
     expect(host.driveView().watcher?.bot).toBe("watcher");
     expect(host.driveView().leases).toEqual([]);
 
@@ -736,7 +740,7 @@ describe("RcHost", () => {
     const pending = host.handle({ rid: 40, actor: bot, verb: "set", body: { "companion.form": "side" }, if_rev: 0, consent_timeout_ms: 60_000 });
     const pid = host.driveView().prompt!.id;
     // Owner changes state while modal is open -> rev becomes 1.
-    await host.handle({ rid: 41, actor: owner, verb: "set", body: { "companion.form": "focus" } });
+    await host.handle({ rid: 41, actor: owner, verb: "set", body: { "companion.form": "pill" } });
     host.respondConsent(pid, "allow_once");
     const res = await pending;
     expect(res.ok).toBe(false);
@@ -813,16 +817,16 @@ describe("ClientBridge remote control", () => {
     expect(srv.upgrades[0]).toContain("rc=1");
     await until("rc_hello", () => srv.frames.some((f) => f.type === "rc_hello"));
     expect(srv.frames.find((f) => f.type === "rc_hello")).toEqual({ type: "rc_hello", ...info(), rc: 1 });
-    srv.send({ type: "rc_req", rid: 5, actor: owner, verb: "set", body: { "companion.form": "focus" } });
+    srv.send({ type: "rc_req", rid: 5, actor: owner, verb: "set", body: { "companion.form": "side" } });
     await until("rc_res", () => srv.frames.some((f) => f.type === "rc_res"));
-    expect(srv.frames.find((f) => f.type === "rc_res")).toEqual({ type: "rc_res", rid: 5, ok: true, body: { state: { "companion.form": "focus" }, rev: 1 } });
-    expect(w.state["companion.form"]).toBe("focus");
+    expect(srv.frames.find((f) => f.type === "rc_res")).toEqual({ type: "rc_res", rid: 5, ok: true, body: { state: { "companion.form": "side" }, rev: 1 } });
+    expect(w.state["companion.form"]).toBe("side");
     // A malformed request is dropped, not answered or half-applied.
     srv.send({ type: "rc_req", rid: "x", actor: owner, verb: "set", body: { "companion.form": "pill" } });
     srv.send({ type: "rc_req", rid: 6, actor: owner, verb: "show", body: { paths: ["companion.form"] } });
     await until("second rc_res", () => srv.frames.filter((f) => f.type === "rc_res").length === 2);
     expect(srv.frames.filter((f) => f.type === "rc_res").map((f) => f.rid)).toEqual([5, 6]);
-    expect(w.state["companion.form"]).toBe("focus");
+    expect(w.state["companion.form"]).toBe("side");
   });
 
   it("stays a plain chat client on a server without rc", async () => {
@@ -840,7 +844,7 @@ describe("ClientBridge remote control", () => {
     expect(srv.frames.find((f) => f.type === "rc_event" && f.sid === 7)).toEqual({
       type: "rc_event",
       sid: 7,
-      body: { type: "snapshot", rev: 0, state: { "companion.form": "card" } },
+      body: { type: "snapshot", rev: 0, state: { "companion.form": "full" } },
     });
     expect(host.watchCount).toBe(1);
     host.notify({ "companion.form": "side" });

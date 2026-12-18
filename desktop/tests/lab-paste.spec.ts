@@ -67,14 +67,7 @@ test("long plain-text paste card -> keyboard restore -> editable content -> send
   await page.mouse.move(5, 5);
   await page.screenshot({ path: info.outputPath("1-dark-card-pasted.png") });
 
-  // Draft and pending text card survive companion view changes (Card -> Focus -> Side -> Pill -> Card).
-  await page.evaluate(() => {
-    const w = window as unknown as { lab: { hud: { getState: () => { setForm: (f: string) => void } } } };
-    w.lab.hud.getState().setForm("focus");
-  });
-  await expect(cards).toHaveCount(1);
-  await expect(input).toHaveText("Before [target] After");
-
+  // Draft and pending text card survive companion view changes (Full -> Side -> Pill -> Side -> Full).
   await page.evaluate(() => {
     const w = window as unknown as { lab: { hud: { getState: () => { setForm: (f: string) => void } } } };
     w.lab.hud.getState().setForm("side");
@@ -87,6 +80,13 @@ test("long plain-text paste card -> keyboard restore -> editable content -> send
     w.lab.hud.getState().setForm("pill");
   });
   await page.getByTestId("hud-pill").click();
+  await expect(cards).toHaveCount(1);
+  await expect(input).toHaveText("Before [target] After");
+
+  await page.evaluate(() => {
+    const w = window as unknown as { lab: { hud: { getState: () => { setForm: (f: string) => void } } } };
+    w.lab.hud.getState().setForm("full");
+  });
   await expect(cards).toHaveCount(1);
   await expect(input).toHaveText("Before [target] After");
 

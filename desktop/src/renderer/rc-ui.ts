@@ -410,7 +410,7 @@ async function measureScreenshotTarget(
   if (target === "app") {
     el = document.documentElement;
   } else if (target === "canvas") {
-    if (isModalOccluding || hud.form === "full" || hud.form === "focus") {
+    if (isModalOccluding || hud.form === "full") {
       return { ok: false, error: rcError(409, "rc_occluded", "canvas is occluded by a modal or expanded companion") };
     }
     el = document.querySelector('[data-testid="workspace"]');
@@ -422,7 +422,7 @@ async function measureScreenshotTarget(
       return { ok: false, error: rcError(400, "rc_invalid", `unknown or stale paneId ${paneId}`) };
     }
     const wsState = workspace.getState();
-    if (isModalOccluding || hud.form === "full" || hud.form === "focus") {
+    if (isModalOccluding || hud.form === "full") {
       return { ok: false, error: rcError(409, "rc_occluded", `pane ${paneId} is occluded by a modal or overlay`) };
     }
     if (wsState.zoomedPaneId && wsState.zoomedPaneId !== paneId) {

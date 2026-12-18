@@ -48,8 +48,6 @@ function setupWithThread(initialTitle = "Canvas rollout") {
 }
 
 async function enterFullMode() {
-  const btn = await screen.findByTestId("chrome-full");
-  if (btn.getAttribute("aria-pressed") !== "true") fireEvent.click(btn);
   return screen.findByTestId("chat-rail");
 }
 

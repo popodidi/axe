@@ -12,8 +12,8 @@ export const COMPANION_FORM = defineRc({
   name: "companion.form",
   kind: "write",
   scope: "view",
-  summary: "The companion's form: the Pill, Focus (wide), Full area or docked at the side",
-  schema: { enum: ["pill", "focus", "full", "side"] },
+  summary: "The companion's form: collapsed HUD pill, full-area chat, or side chat",
+  schema: { enum: ["pill", "full", "side"] },
 });
 
 export const COMPANION_SIDE = defineRc({

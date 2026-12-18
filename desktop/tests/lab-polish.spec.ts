@@ -20,7 +20,7 @@ const message = (page: Page, text: string) => page.locator('[data-pane="primary"
 const expand = async (page: Page) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByLabel("Message", { exact: true }).focus();
-  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   await expect.poll(async () => (await rect(page.getByTestId("chat-surface"))).width).toBeGreaterThanOrEqual(820);
   await page.waitForTimeout(300);
 };
@@ -318,13 +318,17 @@ test("⌘K: the search row keeps its height empty, typed and with no match; the 
   expect(hints.includes("Read-only")).toBe(false);
 });
 
-test("composer geometry: balanced side/bottom insets and concentric corner radius across Card, Focus (with thread) and Side", async ({ page }) => {
+test("composer geometry: balanced side/bottom insets and concentric corner radius across Full (with thread) and Side", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Message", { exact: true }).waitFor();
   const settled = () => page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))));
   const measure = (pane: "primary" | "thread") =>
     page.evaluate((p) => {
-      const panel = document.querySelector<HTMLElement>('[data-testid="companion"]')!;
+      const form = document.querySelector<HTMLElement>('[data-testid="hud"]')?.dataset.form;
+      const panel =
+        form === "full"
+          ? document.querySelector<HTMLElement>(`[data-pane="${p}"]`)!
+          : document.querySelector<HTMLElement>('[data-testid="companion"]')!;
       const row = document.querySelector<HTMLElement>(`[data-pane="${p}"] [data-composer-host="${p}"]`)!.parentElement!;
       const composer = row.parentElement!;
       const pr = panel.getBoundingClientRect();
@@ -345,7 +349,7 @@ test("composer geometry: balanced side/bottom insets and concentric corner radiu
       };
     }, pane);
 
-  // Card (default floating): 24px panel, 12px inset -> 12px concentric radius.
+  // Full (default): 16px rounded pane, 8px inset -> 8px concentric radius.
   await settled();
   const card = await measure("primary");
   expect(card.padLeft).toBe(card.padBottom);
@@ -361,20 +365,20 @@ test("composer geometry: balanced side/bottom insets and concentric corner radiu
   expect(multi.leftGap).toBe(multi.bottomGap);
   expect(multi.rowRadius).toBe(card.rowRadius);
 
-  // Focus (wide) with thread side-by-side: 22px panel, 12px inset -> 10px radius on both panes.
+  // Full-area with thread side-by-side: 16px panel, 8px inset -> 8px concentric radius on both panes.
   await expand(page);
   const first = page.locator('[data-pane="primary"] article').first();
   await first.hover();
   await first.getByRole("button", { name: "Reply in thread" }).click();
   await expect(page.locator('[data-pane="thread"]')).toBeVisible();
   await settled();
-  const focusPrimary = await measure("primary");
-  const focusThread = await measure("thread");
-  expect(focusPrimary.leftGap).toBe(focusPrimary.bottomGap);
-  expect(focusPrimary.rowRadius).toBe(focusPrimary.panelRadius - focusPrimary.padBottom);
-  expect(focusThread.rightGap).toBe(focusThread.bottomGap);
-  expect(focusThread.rowRadius).toBe(focusThread.panelRadius - focusThread.padBottom);
-  expect(focusThread.bottomGap).toBe(focusPrimary.bottomGap);
+  const fullPrimary = await measure("primary");
+  const fullThread = await measure("thread");
+  expect(fullPrimary.leftGap).toBe(fullPrimary.bottomGap);
+  expect(fullPrimary.rowRadius).toBe(fullPrimary.panelRadius - fullPrimary.padBottom);
+  expect(fullThread.rightGap).toBe(fullThread.bottomGap);
+  expect(fullThread.rowRadius).toBe(fullThread.panelRadius - fullThread.padBottom);
+  expect(fullThread.bottomGap).toBe(fullPrimary.bottomGap);
 
   // Side (docked narrow): 16px panel, 8px inset -> 8px concentric radius in primary and thread.
   await page.getByRole("button", { name: "Close thread" }).click();

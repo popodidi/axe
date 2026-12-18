@@ -153,7 +153,7 @@ describe("RcHost explicit screenshot grant & workspace Undo", () => {
     expect(denied).toMatchObject({ ok: false, error: { status: 403, code: "rc_denied" } });
     expect(shotCalls).toBe(0);
     // Layout lease still works!
-    expect((await host.handle({ rid: 3, actor: botActor, verb: "set", body: { "companion.form": "focus" } })).ok).toBe(true);
+    expect((await host.handle({ rid: 3, actor: botActor, verb: "set", body: { "companion.form": "full" } })).ok).toBe(true);
 
     // 4. Granting `allow_run` on screenshot adds `"screenshot"` capability to the lease
     const shotPending2 = host.handle({ rid: 4, actor: botActor, verb: "do", path: "workspace.screenshot", body: { target: "canvas" }, consent_timeout_ms: 5000 });

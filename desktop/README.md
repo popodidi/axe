@@ -87,16 +87,19 @@ that server alone (a profile kept in memory, never saved), with a key from
 ## The companion
 
 `src/renderer/hud-store.ts` is the companion store: one surface in one of
-four forms, `pill`, `card` (default), `focus` and `side` (docked on the
-profile's companion side, `width` 320-560 px), with `lastFloat` (where ⌘B
-floats back to) and the layers over it (⌘K, lightbox, recording, thread).
-Keys live in `components/hud.tsx`: ⌘K search, ⌘⇧F Focus (wide)/Full area, ⌘B
-dock/float, ⌘. `takeOver` (the seam remote control will use; nothing to take
-over yet), Esc closes the topmost layer (docked: only the thread).
+three forms, `pill` (collapsed HUD), `full` (padded full-area chat, default)
+and `side` (docked on the profile's companion side, `width` 320-560 px), with
+`lastExpanded` (the expanded mode the Pill returns to, default `side`) and the
+layers over it (⌘K, lightbox, recording, thread). Legacy saved `focus`/`card`
+state migrates safely to `full`. Keys live in `components/hud.tsx`: ⌘K search,
+⌘⇧F Full-area/Side (from Pill: Full), ⌘B Side/Full (from Pill: Side), ⌘.
+`takeOver`, Esc closes the topmost layer (Full collapses directly to the Pill;
+docked: only the reply and the thread).
 
-- Geometry (`src/renderer/companion-geometry.ts`): floating forms center on
-  the workspace rect, never the window; the side sits beside it and the
-  shell's `--ws-left`/`--ws-right` make the workspace yield. ⌘K
+- Geometry (`src/renderer/companion-geometry.ts`): the collapsed Pill centers
+  at the bottom of the workspace rect; Full fills the inset shell frame below
+  the title bar; Side sits beside the workspace and the shell's
+  `--ws-left`/`--ws-right` make the workspace yield. ⌘K
   (`components/cmdk.module.css`) centers horizontally on the full window,
   overlaying both workspace and companion (blocking app dialogs stay above it).
 - Motion (`src/renderer/companion-motion.ts`, FLIP): the frame (surface,

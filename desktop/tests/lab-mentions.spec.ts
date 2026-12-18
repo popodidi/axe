@@ -266,7 +266,7 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     await page.setViewportSize({ width: 1180, height: 760 });
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await page.goto("/?theme=dark");
-    await page.getByTestId("chrome-full").click();
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
 
     // Seed synthetic task, doc, blob, bot, and unavailable refs + resource details in the mock API.
     await page.evaluate((sha) => {

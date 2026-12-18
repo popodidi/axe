@@ -1,81 +1,102 @@
 /**
- * The companion store and the shell geometry: the four forms (`pill`, `focus`,
- * `full`, `side`) and their keys (⌘B docks and floats back to the last floating
- * form, ⌘⇧F toggles Focus and Full, Esc closes the topmost layer and docked
- * only the thread), legacy `"card"` mapping safely to `"focus"`, floating forms
- * centered on the workspace, full-area filling the app content area below the
- * chrome strip, the workspace yielding to the docked side, ⌘K centered on the
- * window, and the FLIP start frame.
+ * The companion store and the shell geometry: the three forms (`pill`, `full`,
+ * `side`) and their keys (⌘B toggles Side and Full, from Pill to Side; ⌘⇧F
+ * toggles Full and Side, from Pill to Full; Pill expands to `lastExpanded`,
+ * default Side; Esc closes the topmost layer: Full -> Pill, docked only the
+ * thread), legacy `"focus"` and `"card"` migrating safely to `"full"`,
+ * full-area inset within the shell frame, the workspace yielding to the docked
+ * side, ⌘K centered on the window, and the FLIP start frame.
  */
 import { describe, expect, it } from "vitest";
 import { companionRect, flipFrom, paletteRect, workspaceRect } from "./companion-geometry";
 import { chatRailItems } from "./components/chat-rail";
-import { createHud, normalizeFloatForm, normalizeForm } from "./hud-store";
+import { createHud, normalizeExpandedForm, normalizeForm } from "./hud-store";
 import { botOf, chatOf } from "../test/mock-api";
 
 const WIN = { w: 1440, h: 900 };
 const center = (r: { x: number; w: number }) => r.x + r.w / 2;
 
 describe("companion store", () => {
-  it("opens directly to wide (focus) and maps legacy saved small-modal card state safely to focus", () => {
+  it("opens directly to full-area chat and migrates legacy focus/card state to full without losing selection", () => {
     const def = createHud();
-    expect(def.getState()).toMatchObject({ form: "focus", lastFloat: "focus" });
+    expect(def.getState()).toMatchObject({ form: "full", lastExpanded: "full" });
 
-    const legacy = createHud({ form: "card", lastFloat: "card" });
-    expect(legacy.getState()).toMatchObject({ form: "focus", lastFloat: "focus" });
-    expect(normalizeForm("card")).toBe("focus");
-    expect(normalizeFloatForm("card")).toBe("focus");
+    const legacyFocus = createHud({ form: "focus", lastFloat: "focus", chatId: 7, threadId: 12, side: "left", width: 440 });
+    expect(legacyFocus.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 7, threadId: 12, side: "left", width: 440 });
 
-    // Runtime setForm("card") also maps safely to wide (focus).
-    legacy.getState().collapse();
-    expect(legacy.getState().form).toBe("pill");
-    legacy.getState().setForm("card");
-    expect(legacy.getState()).toMatchObject({ form: "focus", lastFloat: "focus" });
+    const legacyCard = createHud({ form: "card", lastFloat: "card", chatId: 9 });
+    expect(legacyCard.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 9 });
 
-    // Opening from pill goes directly to wide (focus).
-    legacy.getState().collapse();
-    legacy.getState().open();
-    expect(legacy.getState()).toMatchObject({ form: "focus", lastFloat: "focus" });
+    expect(normalizeForm("focus")).toBe("full");
+    expect(normalizeForm("card")).toBe("full");
+    expect(normalizeForm("unknown")).toBe("full");
+    expect(normalizeExpandedForm("focus")).toBe("full");
+    expect(normalizeExpandedForm("card")).toBe("full");
+    expect(normalizeExpandedForm("side")).toBe("side");
+    expect(normalizeExpandedForm("unknown")).toBe("side");
+
+    // Runtime setForm("focus" | "card") also migrates safely to full-area chat.
+    legacyFocus.getState().collapse();
+    expect(legacyFocus.getState().form).toBe("pill");
+    legacyFocus.getState().setForm("focus");
+    expect(legacyFocus.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 7, threadId: 12 });
+    legacyFocus.getState().collapse();
+    legacyFocus.getState().setForm("card");
+    expect(legacyFocus.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 7, threadId: 12 });
   });
 
-  it("docks from any floating form and floats back to Focus, or Full if it was Full", () => {
-    const s = createHud();
-    expect(s.getState().form).toBe("focus");
+  it("expands HUD pill to last retained expanded mode, defaulting to side chat", () => {
+    // Collapsed with no prior expanded mode defaults to side chat.
+    const cold = createHud({ form: "pill" });
+    expect(cold.getState()).toMatchObject({ form: "pill", lastExpanded: "side" });
+    cold.getState().open();
+    expect(cold.getState()).toMatchObject({ form: "side", lastExpanded: "side" });
+
+    // Collapsing from full returns to full on open.
+    const s = createHud({ form: "full", chatId: 3, threadId: 11 });
+    s.getState().collapse();
+    expect(s.getState()).toMatchObject({ form: "pill", lastExpanded: "full", chatId: 3, threadId: 11 });
+    s.getState().open();
+    expect(s.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 3, threadId: 11 });
+
+    // Switching to side and collapsing returns to side on open.
     s.getState().toggleDock();
-    expect(s.getState()).toMatchObject({ form: "side", lastFloat: "focus" });
+    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 3, threadId: 11 });
+    s.getState().collapse();
+    expect(s.getState()).toMatchObject({ form: "pill", lastExpanded: "side", chatId: 3, threadId: 11 });
+    s.getState().open();
+    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 3, threadId: 11 });
+  });
+
+  it("switches cleanly between Full and Side with ⌘B and ⌘⇧F and never enters a fourth mode", () => {
+    const s = createHud({ form: "full", chatId: 2, threadId: 8 });
     s.getState().toggleDock();
-    expect(s.getState().form).toBe("focus");
-    s.getState().toggleFocus();
-    expect(s.getState().form).toBe("full");
+    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 2, threadId: 8 });
     s.getState().toggleDock();
-    expect(s.getState()).toMatchObject({ form: "side", lastFloat: "full" });
-    s.getState().toggleDock();
-    expect(s.getState().form).toBe("full");
+    expect(s.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 2, threadId: 8 });
+
+    // ⌘⇧F toggles Full <-> Side, and opens Full from Pill.
+    s.getState().toggleFull();
+    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 2, threadId: 8 });
+    s.getState().toggleFull();
+    expect(s.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 2, threadId: 8 });
+
+    s.getState().collapse();
+    s.getState().toggleFull();
+    expect(s.getState()).toMatchObject({ form: "full", lastExpanded: "full" });
+
     s.getState().collapse();
     s.getState().toggleDock();
-    expect(s.getState()).toMatchObject({ form: "side", lastFloat: "focus" });
+    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side" });
   });
 
-  it("toggles Focus and Full with ⌘⇧F, opens Full from the Pill, and leaves the side alone", () => {
-    const s = createHud({ form: "pill" });
-    s.getState().toggleFocus();
-    expect(s.getState().form).toBe("full");
-    s.getState().toggleFocus();
-    expect(s.getState().form).toBe("focus");
-    s.getState().toggleDock();
-    s.getState().toggleFocus();
-    expect(s.getState().form).toBe("side");
-  });
-
-  it("closes the topmost layer on Esc: Full to Focus to Pill; docked, only the thread", () => {
+  it("closes the topmost layer on Esc: Full directly to Pill; docked, only the thread", () => {
     const s = createHud({ form: "full", threadId: 4 });
     s.getState().setCmdk(true);
     expect(s.getState().escape()).toBe("cmdk");
     expect(s.getState().escape()).toBe("thread");
     expect(s.getState().escape()).toBe("full");
-    expect(s.getState().form).toBe("focus");
-    expect(s.getState().escape()).toBe("focus");
-    expect(s.getState().form).toBe("pill");
+    expect(s.getState()).toMatchObject({ form: "pill", lastExpanded: "full" });
     expect(s.getState().escape()).toBeNull();
 
     const d = createHud({ form: "side", threadId: 4 });
@@ -95,12 +116,11 @@ describe("companion store", () => {
 });
 
 describe("shell geometry", () => {
-  it("centers floating forms on the workspace and insets full mode within the shell frame", () => {
-    const ws = workspaceRect(WIN, "focus", "right", 380);
+  it("centers the HUD pill on the workspace and insets full mode within the shell frame", () => {
+    const ws = workspaceRect(WIN, "full", "right", 380);
     expect(ws).toEqual({ x: 8, y: 40, w: 1424, h: 852 });
-    for (const f of ["pill", "focus"] as const) expect(center(companionRect(WIN, f, "right", 380))).toBe(center(ws));
+    expect(center(companionRect(WIN, "pill", "right", 380))).toBe(center(ws));
     expect(companionRect(WIN, "pill", "right", 380)).toMatchObject({ w: 430, h: 48, y: 40 + 852 - 26 - 48 });
-    expect(companionRect(WIN, "focus", "right", 380)).toMatchObject({ w: 1120, h: Math.round(852 * 0.89) });
     expect(companionRect(WIN, "full", "right", 380)).toEqual({ x: 8, y: 40, w: 1424, h: 852 });
   });
 
@@ -125,12 +145,12 @@ describe("shell geometry", () => {
 
   it("starts the FLIP from the old rect: bottom centers aligned, the clip showing only it", () => {
     const from = companionRect(WIN, "pill", "right", 380);
-    const to = companionRect(WIN, "focus", "right", 380);
+    const to = companionRect(WIN, "full", "right", 380);
     const k = flipFrom(from, to, 24);
     expect(k.transform).toBe(`translate(0px, ${from.y + from.h - (to.y + to.h)}px)`);
-    expect(k.clipPath).toBe(`inset(${to.h - 48}px ${(1120 - 430) / 2}px 0px ${(1120 - 430) / 2}px round 24px)`);
+    expect(k.clipPath).toBe(`inset(${to.h - 48}px ${(1424 - 430) / 2}px 0px ${(1424 - 430) / 2}px round 24px)`);
     // Shrinking: nothing to clip outside the smaller box.
-    expect(flipFrom(to, from, 22).clipPath).toBe("inset(0px 0px 0px 0px round 22px)");
+    expect(flipFrom(to, from, 16).clipPath).toBe("inset(0px 0px 0px 0px round 16px)");
   });
 });
 

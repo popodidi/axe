@@ -30,10 +30,8 @@ import {
   CollapseGlyph,
   DockGlyph,
   ExpandGlyph,
-  FloatGlyph,
   MoonGlyph,
   PortalGlyph,
-  RestoreGlyph,
   SearchGlyph,
   SidebarGlyph,
   SunGlyph,
@@ -267,7 +265,6 @@ function Shell() {
   const nativeChildOccluded =
     !activeId ||
     form === "full" ||
-    form === "focus" ||
     cmdk ||
     settings ||
     adding ||
@@ -341,21 +338,24 @@ function Shell() {
           {activeId && (
             <>
               <ChromeDivider />
-              <ChromeButton label={docked ? "Float companion (⌘B)" : `Dock companion ${side} (⌘B)`} pressed={docked} onClick={() => store.getState().toggleDock()} testId="chrome-dock">
-                {docked ? <FloatGlyph /> : <DockGlyph side={side} />}
-              </ChromeButton>
-              <ChromeButton
-                label={isFull ? "Restore wide view (⌘⇧F)" : "Full area (⌘⇧F)"}
-                pressed={isFull}
-                onClick={() => {
-                  const s = store.getState();
-                  if (s.form === "side") s.setForm("full");
-                  else s.toggleFocus();
-                }}
-                testId="chrome-full"
-              >
-                {isFull ? <RestoreGlyph /> : <ExpandGlyph />}
-              </ChromeButton>
+              {!docked && (
+                <ChromeButton
+                  label={`Side chat ${side} (⌘B)`}
+                  onClick={() => store.getState().setForm("side")}
+                  testId="chrome-dock"
+                >
+                  <DockGlyph side={side} />
+                </ChromeButton>
+              )}
+              {!isFull && (
+                <ChromeButton
+                  label="Full-area chat (⌘⇧F)"
+                  onClick={() => store.getState().setForm("full")}
+                  testId="chrome-full"
+                >
+                  <ExpandGlyph />
+                </ChromeButton>
+              )}
               {!isPill && (
                 <ChromeButton
                   label="Collapse to HUD pill"

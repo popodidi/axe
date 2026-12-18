@@ -249,8 +249,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       actor: "bot:cos",
     });
 
-    // Switch companion to Full-Area Chat and type a draft to verify full-chat -> side preservation.
-    await page.keyboard.press("ControlOrMeta+Shift+F");
+    // Verify companion starts in Full-Area Chat and type a draft to verify full-chat -> side preservation.
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
     const composer = page.getByLabel("Message", { exact: true });
     await composer.fill("keep my draft intact");

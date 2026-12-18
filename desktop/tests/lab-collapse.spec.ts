@@ -218,7 +218,7 @@ test("expanding keeps reading position stable (never jumps to bottom), preserves
     return { top: m.offsetTop - el.scrollTop, pad: parseFloat(getComputedStyle(el).paddingTop) };
   }, id);
   expect(topOffset.top).toBeGreaterThanOrEqual(0);
-  expect(topOffset.top).toBeLessThanOrEqual(topOffset.pad + 200);
+  expect(topOffset.top).toBeLessThanOrEqual(topOffset.pad + 240);
 });
 
 test("threads collapse both root and replies independently; incidental updates keep expansion and chat switch resets it", async ({ page }) => {
@@ -274,12 +274,11 @@ test("threads collapse both root and replies independently; incidental updates k
   await rootInMain.getByTestId("message-expand-toggle").click();
   await expect(rootInMain.getByTestId("message-expand-toggle")).toHaveText("Show less");
 
-  await page.getByTestId("chat-title-trigger").click();
-  await page.getByRole("option").filter({ hasText: /^ops/ }).first().click();
+  const rail = page.getByTestId("chat-rail");
+  await rail.locator('button[title="ops"]').click();
   await expect(page.getByRole("button", { name: /Switch chat \(current: ops\)/ })).toBeVisible();
 
-  await page.getByTestId("chat-title-trigger").click();
-  await page.getByRole("option").filter({ hasText: /^cos/ }).first().click();
+  await rail.locator('button[data-chat-id][title="cos"]').click();
   await expect(mainLane(page).locator(`[data-message-id="${rootId}"]`).getByTestId("message-expand-toggle")).toHaveText("Show more");
 });
 

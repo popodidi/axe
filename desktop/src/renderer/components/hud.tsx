@@ -1,18 +1,19 @@
 /**
- * The companion: one surface above or beside the workspace in four forms
- * (hud-store.ts), the Pill, the Card (default), Focus and Side (docked on
- * the profile's companion side, the workspace yielding), gliding between
- * them on the layout clock (companion-motion.ts; 0 under reduced motion).
- * Floating forms center on the workspace, never on the window. Docked, the
- * inner edge drags the width (320-560 px), saved to the profile on release.
+ * The companion: one surface above or beside the workspace in three forms
+ * (hud-store.ts), the Pill (collapsed HUD), Full (padded full-area chat,
+ * default) and Side (docked on the profile's companion side, the workspace
+ * yielding), gliding between them on the layout clock (companion-motion.ts;
+ * 0 under reduced motion). Docked, the inner edge drags the width
+ * (320-560 px), saved to the profile on release.
  * ⌘K opens the global search from anywhere, centered on the window;
  * picking a chat you can write in lands in it with its composer focused
  * (a thread: the thread's), once that composer renders (hud-store.ts
  * `composerFocus`), wherever focus was when ⌘K opened. A read-only pick
  * gives focus back to where it was.
- * ⌘⇧F toggles Card and Focus, ⌘B docks and floats, ⌘. takes control back
- * from an agent, Esc closes only the topmost layer (hud-store.ts). Connection trouble shows inside the card; a reconnect
- * keeps what is on screen readable.
+ * ⌘⇧F toggles Full and Side (from the Pill: Full), ⌘B toggles Side and Full
+ * (from the Pill: Side), ⌘. takes control back from an agent, Esc closes
+ * only the topmost layer (hud-store.ts). Connection trouble shows inside
+ * the card; a reconnect keeps what is on screen readable.
  *
  * With no chat yet but bots on the server (onboarding State d), the card
  * opens one: with one unarchived bot it pairs on its own (`POST
@@ -323,7 +324,7 @@ export function Hud({
         s.setCmdk(!s.cmdk);
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        store.getState().toggleFocus();
+        store.getState().toggleFull();
       } else if (mod && !e.shiftKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         store.getState().toggleDock();
@@ -343,7 +344,7 @@ export function Hud({
         if (closed) e.preventDefault();
         if (closed === "title_popover") requestAnimationFrame(() => titleTriggerRef.current?.focus());
         if (closed === "thread") returnFocus(typing);
-        if (closed === "focus") requestAnimationFrame(() => pill.current?.focus());
+        if (closed === "full") requestAnimationFrame(() => pill.current?.focus());
       }
     };
     addEventListener("keydown", onKey);

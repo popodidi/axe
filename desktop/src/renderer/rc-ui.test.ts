@@ -25,25 +25,26 @@ function setup(init: Parameters<typeof createHud>[0] = {}) {
 
 describe("applyRc", () => {
   it("reads the companion's paths", async () => {
-    const { store, api } = setup({ form: "focus", side: "left", width: 400 });
+    const { store, api } = setup({ form: "full", side: "left", width: 400 });
     expect(await applyRc({ op: "read", paths: ["companion.form", "companion.width", "nope"] }, store, api, "p1")).toEqual({
       ok: true,
-      value: { "companion.form": "focus", "companion.width": 400 },
+      value: { "companion.form": "full", "companion.width": 400 },
     });
   });
 
-  it("moves the companion as the keys do: docking remembers the floating form", async () => {
+  it("moves the companion as the keys do: switching between full, side and pill updates lastExpanded", async () => {
     const { store, api, saved } = setup({ form: "full" });
     expect(await applyRc({ op: "apply", patch: { "companion.form": "side" } }, store, api, "p1")).toEqual({ ok: true, value: { "companion.form": "side" } });
-    expect(store.getState()).toMatchObject({ form: "side", lastFloat: "full" });
-    // ⌘B now floats it back to Full, as after a keyboard dock.
+    expect(store.getState()).toMatchObject({ form: "side", lastExpanded: "side" });
+    // ⌘B now toggles to Full, as after a keyboard dock.
     store.getState().toggleDock();
-    expect(store.getState().form).toBe("full");
-    await applyRc({ op: "apply", patch: { "companion.form": "focus" } }, store, api, "p1");
-    expect(store.getState()).toMatchObject({ form: "focus", lastFloat: "focus" });
+    expect(store.getState()).toMatchObject({ form: "full", lastExpanded: "full" });
     store.getState().setCmdk(true);
     await applyRc({ op: "apply", patch: { "companion.form": "pill" } }, store, api, "p1");
-    expect(store.getState()).toMatchObject({ form: "pill", cmdk: false });
+    expect(store.getState()).toMatchObject({ form: "pill", lastExpanded: "full", cmdk: false });
+    // Opening from pill returns to the last retained expanded mode (full).
+    store.getState().open();
+    expect(store.getState()).toMatchObject({ form: "full", lastExpanded: "full" });
     expect(saved).toEqual([]);
   });
 

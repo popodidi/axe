@@ -1,10 +1,10 @@
 /**
  * The Shell frame in real Chromium (1440 × 900): the chrome strip, the
- * workspace card with the canvas in it, and the companion in its four
- * forms, centered on the workspace (never the window), docking beside it
- * on the profile's side while the workspace yields, the docked width
- * dragged and saved, ⌘K centered across the full window whatever the form, and
- * the FLIP glide (the chat face never reflows mid-glide).
+ * workspace card with the canvas in it, and the companion in its three
+ * forms (`full`, `side`, `pill`), docking beside the workspace on the
+ * profile's side while the workspace yields, the docked width dragged and
+ * saved, ⌘K centered across the full window whatever the form, and the
+ * FLIP glide (the chat face never reflows mid-glide).
  */
 import { expect, test, type Page } from "@playwright/test";
 
@@ -28,48 +28,27 @@ async function open(page: Page) {
   await settled(page);
 }
 
-test("the frame: a chrome strip, the workspace inset as a card with the canvas in it, the wide chat centered on the workspace", async ({ page }) => {
+test("the frame: a chrome strip, the workspace inset as a card with the canvas in it, and padded full-area chat", async ({ page }) => {
   await open(page);
   expect(await rect(page, '[data-testid="title-bar"]')).toEqual({ x: 0, y: 0, w: W, h: 40 });
   const ws = await rect(page, '[data-testid="workspace"]');
   expect(ws).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
   expect(await page.getByTestId("workspace").evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("12px");
   expect(await rect(page, '[data-testid="dot-canvas"]')).toEqual(ws);
-  for (const name of ["Search (⌘K)", "Open Portal", "Dock companion right (⌘B)"]) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  for (const name of ["Search (⌘K)", "Open Portal", "Side chat right (⌘B)"]) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   await expect(page.getByTestId("chrome-theme")).toBeVisible();
   await expect(page.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
-  await expect(form(page)).toHaveAttribute("data-form", "focus");
-  const focus = await rect(page, '[data-testid="companion"]');
-  expect(focus.w).toBe(1120);
-  expect(focus.h).toBeCloseTo((H - 48) * 0.89, 0);
-  expect(mid(focus)).toBe(mid(ws));
-  // Wide floating mode stays focused on chat (no left chat list).
-  await expect(page.getByTestId("chat-rail")).toHaveCount(0);
+  await expect(form(page)).toHaveAttribute("data-form", "full");
+  const full = await rect(page, '[data-testid="companion"]');
+  expect(full).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
+  await expect(page.getByTestId("chat-rail")).toBeVisible();
   // The face and the frame are one rect at rest.
-  expect(await rect(page, '[data-testid="hud-card"]')).toEqual(focus);
+  expect(await rect(page, '[data-testid="hud-card"]')).toEqual(full);
 });
 
-test("forms: Esc to the Pill, Pill opens wide, ⌘⇧F fills app area, ⌘B docks right and floats back to Full", async ({ page }) => {
+test("forms: Esc to the Pill, Pill returns to last expanded mode, ⌘B and ⌘⇧F switch Full and Side", async ({ page }) => {
   await open(page);
-  await page.keyboard.press("Escape");
-  await expect(form(page)).toHaveAttribute("data-form", "pill");
-  await settled(page);
-  const pill = await rect(page, '[data-testid="companion"]');
-  expect(pill).toEqual({ x: (W - 430) / 2, y: H - 8 - 26 - 48, w: 430, h: 48 });
-  expect(await rect(page, '[data-testid="hud-pill"]')).toEqual(pill);
-
-  // Clicking Pill opens directly to wide Focus (no small modal).
-  await page.getByTestId("hud-pill").click();
-  await expect(form(page)).toHaveAttribute("data-form", "focus");
-  await settled(page);
-  const focus = await rect(page, '[data-testid="companion"]');
-  expect(focus.w).toBe(1120);
-  expect(mid(focus)).toBe(W / 2);
-
-  // ⌘⇧F expands from wide to full area inset within the shell frame below title bar.
-  await page.keyboard.press(`${mod}+Shift+F`);
   await expect(form(page)).toHaveAttribute("data-form", "full");
-  await settled(page);
   const full = await rect(page, '[data-testid="companion"]');
   expect(full).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
   expect(await page.getByTestId("companion").evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("16px");
@@ -94,30 +73,56 @@ test("forms: Esc to the Pill, Pill opens wide, ⌘⇧F fills app area, ⌘B dock
   await page.locator('[data-pane="thread"]').getByRole("button", { name: "Close thread" }).click();
   await settled(page);
 
+  // Esc collapses Full directly to Pill (no intermediate floating focus mode).
+  await page.keyboard.press("Escape");
+  await expect(form(page)).toHaveAttribute("data-form", "pill");
+  await settled(page);
+  const pill = await rect(page, '[data-testid="companion"]');
+  expect(pill).toEqual({ x: (W - 430) / 2, y: H - 8 - 26 - 48, w: 430, h: 48 });
+  expect(await rect(page, '[data-testid="hud-pill"]')).toEqual(pill);
+
+  // Clicking Pill returns to the last retained expanded mode (Full).
+  await page.getByTestId("hud-pill").click();
+  await expect(form(page)).toHaveAttribute("data-form", "full");
+  await settled(page);
+
+  // ⌘B docks to Side chat.
   await page.keyboard.press(`${mod}+B`);
   await expect(form(page)).toHaveAttribute("data-form", "side");
   await settled(page);
   expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: W - 8 - 380, y: 40, w: 380, h: H - 48 });
   expect(await rect(page, '[data-testid="workspace"]')).toEqual({ x: 8, y: 40, w: W - 16 - 388, h: H - 48 });
   expect(await page.getByTestId("companion").evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("16px");
-  // No duplicate sidebars when docked.
+  // No duplicate sidebars when docked; outer shell offers Full-area chat and Collapse.
   await expect(page.getByTestId("chat-rail")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Float companion (⌘B)" })).toHaveAttribute("aria-pressed", "true");
-  // Docked, Esc does not float it away.
+  await expect(page.getByRole("button", { name: "Full-area chat (⌘⇧F)" })).toBeVisible();
+  await expect(page.getByTestId("chrome-dock")).toHaveCount(0);
+  // Docked, Esc does not collapse it away.
   await page.getByLabel("Message", { exact: true }).focus();
   await page.keyboard.press("Escape");
   await expect(form(page)).toHaveAttribute("data-form", "side");
 
-  // ⌘B floats back to Full (lastFloat).
+  // Collapsing from Side via outer shell button and clicking Pill returns to Side.
+  await page.getByTestId("chrome-collapse").click();
+  await expect(form(page)).toHaveAttribute("data-form", "pill");
+  await settled(page);
+  await page.getByTestId("hud-pill").click();
+  await expect(form(page)).toHaveAttribute("data-form", "side");
+  await settled(page);
+
+  // ⌘B toggles Side back to Full.
   await page.keyboard.press(`${mod}+B`);
   await expect(form(page)).toHaveAttribute("data-form", "full");
   await settled(page);
   expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
 
-  // Esc restores Full -> Focus (wide) -> Pill.
-  await page.keyboard.press("Escape");
-  await expect(form(page)).toHaveAttribute("data-form", "focus");
-  await expect(page.getByTestId("chat-rail")).toHaveCount(0);
+  // ⌘⇧F toggles Full -> Side and back to Full.
+  await page.keyboard.press(`${mod}+Shift+F`);
+  await expect(form(page)).toHaveAttribute("data-form", "side");
+  await page.keyboard.press(`${mod}+Shift+F`);
+  await expect(form(page)).toHaveAttribute("data-form", "full");
+
+  // Esc collapses Full directly to Pill.
   await page.keyboard.press("Escape");
   await expect(form(page)).toHaveAttribute("data-form", "pill");
 });
@@ -277,12 +282,12 @@ test("FLIP: the frame glides 275 ms while the chat face keeps its final size, an
     return out;
   });
   const widths = frames.map((f) => f.w);
-  // Monotonic growth from the Pill to the wide Focus view, with frames in between.
+  // Monotonic growth from the Pill to the Full-area view, with frames in between.
   for (let i = 1; i < widths.length; i++) expect(widths[i]).toBeGreaterThanOrEqual(widths[i - 1] - 0.5);
-  expect(widths.at(-1)).toBe(1120);
-  expect(widths.filter((w) => w > 440 && w < 1100).length).toBeGreaterThanOrEqual(3);
-  // The chat face is laid out once, at Focus's size.
-  expect(new Set(frames.map((f) => f.face))).toEqual(new Set([1120]));
+  expect(widths.at(-1)).toBe(W - 16);
+  expect(widths.filter((w) => w > 440 && w < W - 36).length).toBeGreaterThanOrEqual(3);
+  // The chat face is laid out once, at Full's size.
+  expect(new Set(frames.map((f) => f.face))).toEqual(new Set([W - 16]));
   // The content is moved by an animation (transform + clip), then rests.
   expect(frames[0].anims).toBe(1);
   expect(frames.at(-1)!.anims).toBe(0);
@@ -346,13 +351,7 @@ test("full-area left chat list: selection, unread, per-chat drafts, toggle, keyb
   const primaryInput = page.locator('[data-pane="primary"] [data-composer="primary"]');
   await primaryInput.fill("Draft for cos kept across chat switches");
 
-  // Wide floating mode stays focused on chat (no left chat list).
-  await expect(form(page)).toHaveAttribute("data-form", "focus");
-  await expect(page.getByTestId("chat-rail")).toHaveCount(0);
-  await expect(page.getByTestId("chat-list-toggle")).toHaveCount(0);
-
-  // Expand to full area via header button.
-  await page.getByRole("button", { name: "Full area (⌘⇧F)" }).click();
+  // Starts in full-area chat by default.
   await expect(form(page)).toHaveAttribute("data-form", "full");
   await settled(page);
   expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
@@ -420,9 +419,9 @@ test("full-area left chat list: selection, unread, per-chat drafts, toggle, keyb
   await expect(rail).toBeVisible();
   await expect(page.getByTestId("chat-rail-scrim")).toHaveCount(0);
 
-  // Restore to wide floating view via outer TitleBar button: rail disappears, active chat and draft stay.
-  await page.getByRole("button", { name: "Restore wide view (⌘⇧F)" }).click();
-  await expect(form(page)).toHaveAttribute("data-form", "focus");
+  // Switch to Side chat via outer TitleBar button: rail disappears, active chat and draft stay.
+  await page.getByRole("button", { name: "Side chat right (⌘B)" }).click();
+  await expect(form(page)).toHaveAttribute("data-form", "side");
   await expect(rail).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Switch chat (current: ops)" })).toBeVisible();
   await expect(primaryInput).toHaveText("Draft for ops");

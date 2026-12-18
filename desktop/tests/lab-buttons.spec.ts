@@ -9,14 +9,12 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-const mod = process.platform === "darwin" ? "Meta" : "Control";
 const rect = async (l: Locator) => (await l.boundingBox())!;
 const message = (page: Page, text: string) => page.locator('[data-pane="primary"] article').filter({ hasText: text });
 const css = (l: Locator, prop: string) => l.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
 type Lab = { lab: { api: { holding: Set<string>; release(): void } } };
 const expand = async (page: Page) => {
   await page.getByLabel("Message", { exact: true }).focus();
-  await page.keyboard.press(`${mod}+Shift+F`);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   await page.waitForTimeout(300);
 };

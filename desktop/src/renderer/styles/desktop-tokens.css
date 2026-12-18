@@ -41,7 +41,7 @@
   --chrome-lights: 84px;
   --chrome-button: 28px;
   --chrome-button-compact: 24px;
-  /* The companion: one surface in four forms (companion-geometry.ts mirrors
+  /* The companion: one surface in three forms (companion-geometry.ts mirrors
      the geometry). Form changes glide on the layout clock, the faces
      cross-fade on the feedback clock, the entering one a beat late. */
   --companion-duration: var(--duration-layout);
@@ -49,8 +49,6 @@
   --companion-fade: var(--duration-feedback);
   --companion-fade-delay: 60ms;
   --companion-radius-pill: 24px;
-  --companion-radius-card: 24px;
-  --companion-radius-focus: 22px;
   --companion-radius-full: var(--companion-radius-side);
   --companion-radius-side: 16px;
   /* Full-area mode's left chat navigation column. */
@@ -180,7 +178,7 @@
      padding and a concentric corner radius (panel radius - inset). */
   --composer-inset: var(--space-12px);
   --composer-inset-side: var(--space-1);
-  --composer-radius: calc(var(--companion-radius-card) - var(--composer-inset));
+  --composer-radius: calc(var(--companion-radius-side) - var(--composer-inset-side));
   --composer-max-height: 132px;
   --message-radius: 12px;
   /* Long sent message preview cap: bounded to a fraction of the viewport so a

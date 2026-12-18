@@ -64,7 +64,7 @@ export type CompanionRefs = {
 export function useCompanionLayout(refs: CompanionRefs, form: Form, side: CompanionSide, width: number) {
   const win = useWindowSize();
   // The form the chat face was last shown in: its size while the Pill shows.
-  const [chatForm, setChatForm] = useState<Exclude<Form, "pill">>(form === "pill" ? "focus" : form);
+  const [chatForm, setChatForm] = useState<Exclude<Form, "pill">>(form === "pill" ? "side" : form);
   if (form !== "pill" && form !== chatForm) setChatForm(form);
   const shown = form === "pill" ? chatForm : form;
   const anim = useRef<Animation | null>(null);

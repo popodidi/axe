@@ -85,13 +85,6 @@ export const DockGlyph = ({ side }: { side: "left" | "right" }) => (
     <path d={side === "left" ? "M6 2.75v10.5" : "M10 2.75v10.5"} />
   </Svg>
 );
-/** Floating: a window with a card in it. */
-export const FloatGlyph = () => (
-  <Svg>
-    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.5" />
-    <rect x="5" y="6" width="6" height="4.5" rx="1" />
-  </Svg>
-);
 /** Left sidebar toggle (full-area mode). */
 export const SidebarGlyph = () => (
   <Svg>
@@ -106,7 +99,7 @@ export const ExpandGlyph = () => (
     <path d="M9.5 3.25h3.25V6.5M12.75 3.25 8.75 7.25M6.5 12.75H3.25V9.5M3.25 12.75l4-4" />
   </Svg>
 );
-/** Restore wide floating view glyph (⌘⇧F). */
+/** Exit full area to side chat glyph (⌘⇧F). */
 export const RestoreGlyph = () => (
   <Svg>
     <path d="M10.25 2.75V6h3.25M13.5 2.75 10.25 6M5.75 13.25V10H2.5M2.5 13.25 5.75 10" />

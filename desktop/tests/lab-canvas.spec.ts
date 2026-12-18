@@ -49,8 +49,7 @@ async function openCanvasLab(page: Page) {
 test("full-area chat transitions to side preserving draft, opens >=5 links alternating right/bottom, and zooms canvas-only", async ({ page }) => {
   await openCanvasLab(page);
 
-  // Switch chat to Full-Area mode and type an unsent draft.
-  await page.keyboard.press(`${mod}+Shift+F`);
+  // Verify we start in Full-Area mode and type an unsent draft.
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   const composer = page.getByLabel("Message", { exact: true });
   await composer.fill("preserving this unsent draft");

@@ -196,9 +196,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   and layout controls: the **Sidebar toggle** (in Full area mode) and **Search
   (⌘K)** after the traffic lights; on the right, the profile menu,
   **Open Portal**, the **Theme** toggle (switches light/dark appearance
-  directly), and the unified layout group (**Dock / Float (⌘B)**, **Full area /
-  Restore wide (⌘⇧F)**, and **Collapse to HUD pill (—)**). Inner conversation
-  headers hold only conversation and thread actions.
+  directly), and the unified layout group (**Side chat / Full-area chat (⌘B)**,
+  **Full-area chat / Side chat (⌘⇧F)**, and **Collapse to HUD pill (—)**).
+  Inner conversation headers hold only conversation and thread actions.
 - **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
   When empty it shows the dot canvas; when populated it renders a recursive
   binary split-tree of bundled `canvas.component.v1` presets (`axe.doc`,
@@ -230,18 +230,16 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     resource fills the canvas. Narrow windows switch to a focused reading pane
     with top switcher pills. Layout, component configs, and bounded pane UI state
     persist per profile.
-- **Companion:** the chat, one surface above or beside the workspace in four
-  forms that glide into each other (`desktop/src/renderer/hud-store.ts`,
-  `companion-motion.ts`):
+- **Companion:** the chat, one surface in three forms that glide into each other
+  (`desktop/src/renderer/hud-store.ts`, `companion-motion.ts`):
 
 | Form | What it is | Get there |
 |---|---|---|
-| **Pill** | a bar at the bottom of the workspace: the bot, its status and unread count | **Esc** from Focus (wide) or **Collapse** |
-| **Focus** | the wide floating chat, centered on the workspace (the default) | click or type on the Pill; **Esc** or **Restore wide view** from Full area |
-| **Full** | the expanded chat inset below the title bar with rounded surfaces and an animated left chat sidebar | **⌘⇧F** or **Full area** from Focus, Side, or the Pill (again: back to Focus) |
-| **Side** | the chat docked full height on the companion side; the workspace makes room | **⌘B** or **Dock** from any other form; **⌘B** again floats it back to Focus (or Full, if it was in Full) |
+| **Full** | the padded full-area chat inset below the title bar with rounded surfaces and an animated left chat sidebar (the default) | **⌘⇧F** or **Full-area chat** from Side or the Pill; **⌘B** from Side; legacy saved `focus`/`card` state migrates here |
+| **Side** | the chat docked full height on the companion side; the workspace makes room | **⌘B** or **Side chat** from Full or the Pill; **⌘⇧F** from Full; clicking a link or ref from Full |
+| **Pill** | the collapsed HUD bar at the bottom of the workspace: the bot, its status and unread count | **Esc** from Full or **Collapse to HUD pill**; clicking or typing on the Pill expands to the last retained expanded mode (default **Side**) |
 
-- Floating forms center on the workspace, not the window. In **Full** mode,
+- In **Full** mode,
   the left chat sidebar displays two-line chat rows with two-letter monogram
   tiles, honest status/thread subtitles, and a bounded inline thread sublayer
   (up to four threads beneath an expanded chat, sorted unread-first then by
@@ -255,18 +253,18 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   edge (or focus the separator and use arrow, Home, or End keys; double-click
   to reset) to adjust the sidebar width from 200 to 420 px (clamped to the
   window); the width is saved per profile and shared by both sidebar pages.
-  Clicking the chat title opens an anchored local switcher (**Focus** /
-  **Side**: chats, recent threads, and a **Global search… ⌘K** footer;
-  **Full**: a scoped thread switcher for the active chat). The sidebar slides
-  open and closed smoothly (docked on wide windows, overlay drawer on narrow
-  windows; instant under reduced motion), preserving scroll position and
-  returning focus to the toggle button on close. Docked, drag the side's inner
-  edge (or focus it and use the arrow keys) to set its width from 320 to
-  560 px; the width is saved with the profile.
+  Clicking the chat title opens an anchored local switcher (**Side**: chats,
+  recent threads, and a **Global search… ⌘K** footer; **Full**: a scoped thread
+  switcher for the active chat). The sidebar slides open and closed smoothly
+  (docked on wide windows, overlay drawer on narrow windows; instant under
+  reduced motion), preserving scroll position and returning focus to the toggle
+  button on close. Docked, drag the side's inner edge (or focus it and use the
+  arrow keys) to set its width from 320 to 560 px; the width is saved with the
+  profile.
 - **Esc** closes only the topmost thing: an image, ⌘K, a voice recording,
   a pushed sidebar thread page, a narrow chat-list drawer, a local title
-  popover, a reply quote, the thread, then Full (to Focus) and Focus (to the
-  Pill). Docked, Esc closes only the reply and the thread.
+  popover, a reply quote, the thread, and then **Full** (collapsing directly to
+  the Pill). Docked (**Side**), Esc closes only the reply and the thread.
 - **⌘K** opens global search, always centered across the full window (whether the
   companion is floating, docked left/right, or resized) over a scrim; the
   companion stays as it is underneath, and blocking app dialogs stay above it.
@@ -580,7 +578,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 
 | Path or action | Values | What it does |
 |---|---|---|
-| `companion.form` | `pill`, `focus`, `full`, `side` | the companion's form, as the keys get there (`view`) |
+| `companion.form` | `pill`, `full`, `side` | the companion's form, as the keys get there (`view`); obsolete values (`focus`, `card`) are rejected with `rc_invalid` |
 | `companion.side` | `left`, `right` | the docking side, saved with the profile (`settings`) |
 | `companion.width` | 320 to 560 | the docked width in px, saved with the profile (`view`) |
 | `companion.messages` | read-only, owner-only | visible chat/thread ids (`private`) |

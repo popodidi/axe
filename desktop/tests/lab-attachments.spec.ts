@@ -102,7 +102,7 @@ test("composer image pills preview in lightbox across multiple sizes, keyboard, 
   await page.mouse.move(5, 5);
   await page.screenshot({ path: info.outputPath("4-light-pills.png") });
   await chips.nth(0).getByText("landscape-wide.png").click();
-  await expect(page.locator('[data-component-id="axe.blob"]').first()).toBeVisible();
+  await expect(page.locator('[data-component-id="axe.blob"]').last()).toBeVisible();
   await page.screenshot({ path: info.outputPath("5-light-preview.png") });
 
   await page.setViewportSize({ width: 460, height: 700 });

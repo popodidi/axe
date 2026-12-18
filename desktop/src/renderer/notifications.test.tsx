@@ -43,7 +43,7 @@ describe("notifications", () => {
     act(() => hud.getState().collapse());
     await eventually(() => expect(api.viewing).toEqual([]));
     act(() => api.emitOpenChat({ chatId: 1, threadId: null }));
-    await eventually(() => expect(hud.getState().form).toBe("focus"));
+    await eventually(() => expect(hud.getState().form).toBe("full"));
     expect(api.viewing).toEqual([1]);
   });
 
