@@ -362,6 +362,8 @@ const record = (v: unknown, what: string): Record<string, unknown> => {
 };
 
 export const TEXT_CAP = 32 * 1024;
+/** Draft wire strings can include mentions and uploaded attachment metadata on top of `TEXT_CAP`. */
+export const DRAFT_WIRE_CAP = TEXT_CAP + 8 * 1024;
 export const KEY_CAP = 128;
 /** A new bot's role (its identity): one calm line, with room to spare. */
 export const ROLE_CAP = 2000;
@@ -625,7 +627,7 @@ export const validate = {
     return [id(chatId, "chatId")] as const;
   },
   setDraft(chatId: unknown, t: unknown) {
-    return [id(chatId, "chatId"), text(t, "draft", TEXT_CAP)] as const;
+    return [id(chatId, "chatId"), text(t, "draft", DRAFT_WIRE_CAP)] as const;
   },
   refs(refs: unknown) {
     if (!Array.isArray(refs) || refs.length === 0 || refs.length > RESOLVE_CAP) throw new InvalidPayload(`refs: 1 to ${RESOLVE_CAP} refs`);

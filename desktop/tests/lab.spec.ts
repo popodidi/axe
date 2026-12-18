@@ -1115,3 +1115,57 @@ for (const scheme of ["dark", "light"] as const) {
     await page.getByTestId("chat-surface").screenshot({ path: info.outputPath(`thread-first-send-${scheme}.png`) });
   });
 }
+
+test("draft attachments: attach -> switch chat -> return retains text, image preview, and file -> send once", async ({ page }, info) => {
+  // Minimal valid 2x2 PNG (synthetic fixture).
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42mP8z8BQz0AEYBxVSF8FAI4bAwf9M1xJAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  await page.goto("/");
+  const composer = page.locator('[data-pane="primary"] [data-composer="primary"]');
+  await expect(composer).toBeVisible();
+  await composer.click();
+  await page.keyboard.type("Draft with attachments");
+  const fileInput = page.locator('[data-pane="primary"] input[type="file"]');
+  await fileInput.setInputFiles([
+    { name: "preview.png", mimeType: "image/png", buffer: pngBytes },
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("synthetic note") },
+  ]);
+  const chips = page.locator('[data-pane="primary"] [aria-label="Attachments"] li');
+  await expect(chips).toHaveCount(2);
+  await expect(chips.nth(0)).toHaveAttribute("data-status", "ready");
+  await expect(chips.nth(1)).toHaveAttribute("data-status", "ready");
+  const thumb = chips.nth(0).getByTestId("attachment-thumb");
+  await expect(thumb).toBeVisible();
+  await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  await page.getByTestId("chat-surface").screenshot({ path: info.outputPath("draft-att-1-attached.png") });
+
+  // Switch to another chat via the title switcher.
+  await page.getByTestId("chat-title-trigger").click();
+  const switcherDialog = page.getByRole("dialog", { name: "Switch chat or thread" });
+  await expect(switcherDialog).toBeVisible();
+  await switcherDialog.getByRole("button", { name: /^ops\b/i }).click();
+  await expect(composer).toHaveText("");
+  await expect(chips).toHaveCount(0);
+  await page.getByTestId("chat-surface").screenshot({ path: info.outputPath("draft-att-2-other-chat.png") });
+
+  // Return to cos chat: text, both attachments, loaded image preview, and focus are preserved.
+  await page.getByTestId("chat-title-trigger").click();
+  await expect(switcherDialog).toBeVisible();
+  await switcherDialog.getByRole("button", { name: /^cos\b/i }).first().click();
+  await expect(composer).toHaveText("Draft with attachments");
+  await expect(composer).toBeFocused();
+  await expect(chips).toHaveCount(2);
+  await expect(chips.nth(0)).toContainText("preview.png");
+  await expect(chips.nth(1)).toContainText("notes.txt");
+  await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  await page.getByTestId("chat-surface").screenshot({ path: info.outputPath("draft-att-3-returned.png") });
+
+  // Send once: message appears with attachments and draft clears.
+  await page.keyboard.press("Enter");
+  await expect(chips).toHaveCount(0);
+  await expect(composer).toHaveText("");
+  await expect(page.getByRole("log", { name: "Messages" })).toContainText("Draft with attachments");
+  await page.getByTestId("chat-surface").screenshot({ path: info.outputPath("draft-att-4-sent.png") });
+});

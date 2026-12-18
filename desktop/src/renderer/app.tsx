@@ -9,7 +9,7 @@
  * pill, the app-centered attribution line and the consent dialog) sits in the
  * chrome strip (`middle`) and over the root, fed by `useRcDrive`. */
 import { Dialog, ToastProvider } from "@axe-os/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AxeApi } from "../shared/ipc";
 import { AxeContext } from "./api";
 import { ActivationBanner } from "./components/activation-banner";
@@ -46,6 +46,7 @@ import { NotifyOffer } from "./components/notify-offer";
 import { UpdateBanner, UpdateRequired, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
 import { clampWidth, createHud, HudContext, useHud, useHudStore, type HudStore } from "./hud-store";
+import { createDraftStore, DraftContext, ProfileIdContext, useDraftStore, type DraftStoreApi } from "./draft-store";
 import { useAxe } from "./api";
 import { SIDE_WIDTH, type ProfileView } from "../shared/profiles";
 import { useProfiles, useTheme } from "./profiles";
@@ -57,27 +58,32 @@ export function Providers({
   api,
   hud,
   workspace,
+  drafts,
   recorder = microphone,
   children,
 }: {
   api: AxeApi;
   hud?: HudStore;
   workspace?: WorkspaceStoreApi;
+  drafts?: DraftStoreApi;
   recorder?: Recorder;
   children: React.ReactNode;
 }) {
   const [store] = useState(() => hud ?? createHud());
   const [ws] = useState(() => workspace ?? createWorkspaceStore());
+  const [draftStore] = useState(() => drafts ?? createDraftStore());
   return (
     <AxeContext.Provider value={api}>
       <HudContext.Provider value={store}>
-        <WorkspaceContext.Provider value={ws}>
-          <LinkDispatchProvider>
-            <RecorderContext.Provider value={recorder}>
-              <ToastProvider>{children}</ToastProvider>
-            </RecorderContext.Provider>
-          </LinkDispatchProvider>
-        </WorkspaceContext.Provider>
+        <DraftContext.Provider value={draftStore}>
+          <WorkspaceContext.Provider value={ws}>
+            <LinkDispatchProvider>
+              <RecorderContext.Provider value={recorder}>
+                <ToastProvider>{children}</ToastProvider>
+              </RecorderContext.Provider>
+            </LinkDispatchProvider>
+          </WorkspaceContext.Provider>
+        </DraftContext.Provider>
       </HudContext.Provider>
     </AxeContext.Provider>
   );
@@ -130,6 +136,7 @@ function useClientSettings(p: ProfileView | undefined) {
 function Shell() {
   const api = useAxe();
   const store = useHudStore();
+  const draftStore = useDraftStore();
   const workspace = useWorkspaceStore();
   const state = useProfiles();
   const updates = useUpdates();
@@ -155,6 +162,10 @@ function Shell() {
   useEffect(() => api.onOpenSettings((at) => openAt(at)), [api, openAt]);
   const [adding, setAdding] = useState(false);
   const activeId = state?.activation.activeId;
+  const activeProfileKey = activeId ?? "none";
+  useLayoutEffect(() => {
+    draftStore.getState().setActiveProfile(activeProfileKey);
+  }, [draftStore, activeProfileKey]);
   const active = state?.profiles.find((p) => p.id === activeId);
   const form = useHud((s) => s.form);
   const side = useHud((s) => s.side);
@@ -264,7 +275,8 @@ function Shell() {
   const isFull = form === "full";
   const isPill = form === "pill";
   return (
-    <Frame
+    <ProfileIdContext.Provider value={activeProfileKey}>
+      <Frame
       theme={resolvedTheme}
       showCanvas={!!activeId}
       middle={
@@ -367,10 +379,11 @@ function Shell() {
       </Dialog>
       <RcConsentDialog drive={drive} />
     </Frame>
+    </ProfileIdContext.Provider>
   );
 }
 
-export function App(props: { api: AxeApi; hud?: HudStore; workspace?: WorkspaceStoreApi; recorder?: Recorder }) {
+export function App(props: { api: AxeApi; hud?: HudStore; workspace?: WorkspaceStoreApi; drafts?: DraftStoreApi; recorder?: Recorder }) {
   return (
     <Providers {...props}>
       <Shell />

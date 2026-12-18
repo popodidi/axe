@@ -31,9 +31,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { MentionEditor, type MentionEditorHandle } from "./mention-editor";
 import type { SerializedComposer } from "./mention-schema";
-import type { Attachment } from "../../shared/api-types";
-import { TEXT_CAP } from "../../shared/ipc";
 import { newKey, unwrap, useAxe } from "../api";
+import {
+  draftContextKey,
+  previewOf,
+  releaseOwnedPreviews,
+  useChatDraft,
+  useDraftStore,
+  useProfileId,
+  type PendingAttachment,
+} from "../draft-store";
 import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";
 import { voicePrefs } from "../voice-prefs";
@@ -50,6 +57,8 @@ import { ReplyChip } from "./reply-quote";
 import { FirstUsePicker, MicButton, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
 import { getLocalSttCached, setLocalSttCached } from "../stt";
 
+export { previewOf };
+
 /** A recording whose loudest moment stays under this level heard nothing. */
 export const SILENT_LEVEL = 0.02;
 export const MODEL_READY = "The speech model is ready: click the microphone or hold ⌥Space to dictate";
@@ -65,23 +74,7 @@ function micError(e: unknown) {
   return e instanceof Error ? e.message : "No microphone";
 }
 
-type Pending = {
-  id: string;
-  name: string;
-  status: "uploading" | "ready" | "failed";
-  att?: Attachment;
-  error?: string;
-  image?: boolean;
-  preview?: string;
-  pastedText?: { raw: string; title: string };
-};
-
-/** A local preview for an image file; none for other files (or without a URL API). */
-export function previewOf(f: File): string | undefined {
-  if (!f.type.startsWith("image/") || typeof URL.createObjectURL !== "function") return undefined;
-  return URL.createObjectURL(f);
-}
-const release = (list: Pending[]) => list.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
+type Pending = PendingAttachment;
 
 /** One attachment in the composer: an image pill opens its local preview; a long paste card can be moved back into the text field; other files show their name. */
 export function AttachmentChip({
@@ -173,6 +166,11 @@ export function AttachmentChip({
       ) : (
         body
       )}
+      {file.status === "failed" && onRetry && (
+        <button type="button" className={styles.retry} onClick={onRetry}>
+          Retry
+        </button>
+      )}
       <button type="button" className={styles.remove} aria-label={`Remove ${file.name}`} onClick={onRemove}>
         ×
       </button>
@@ -199,14 +197,21 @@ export function Composer({
   const api = useAxe();
   const recorder = useRecorder();
   const hud = useHudStore();
+  const drafts = useDraftStore();
+  const profileId = useProfileId();
+  const contextKey = chatId !== null ? draftContextKey(profileId, me, chatId) : null;
+  const shared = useChatDraft(contextKey);
   const cancelled = useHud((s) => s.cancelRecording);
   // A draft thread's composer takes focus as it opens (task 3826).
   const focusWanted = useHud((s) => chatId === null || s.composerFocus === chatId);
   const reply = useHud((s) => (chatId !== null && s.reply?.chat === chatId ? s.reply.message : null));
   const [text, setText] = useState("");
   const refsRef = useRef<string[]>([]);
-  const [files, setFiles] = useState<Pending[]>([]);
-  const [sending, setSending] = useState(false);
+  // Ephemeral local attachments/send state used only for draft threads (`chatId === null`).
+  const [localFiles, setLocalFiles] = useState<Pending[]>([]);
+  const [localSending, setLocalSending] = useState(false);
+  const files = contextKey ? shared.files : localFiles;
+  const sending = contextKey ? shared.sending : localSending;
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [voice, setVoiceState] = useState<VoicePhase | null>(null);
@@ -240,66 +245,77 @@ export function Composer({
     ed.focus();
   }, [focusWanted, voice, hud, chatId]);
   const touched = useRef(false);
-  const key = useRef<{ key: string; text: string; reply?: number; atts: string } | null>(null);
+  const sourceId = useRef(newKey());
+  const lastAppliedRev = useRef(0);
+  const localKey = useRef<{ key: string; text: string; reply?: number; atts: string } | null>(null);
   const editor = useRef<MentionEditorHandle>(null);
   const picker = useRef<HTMLInputElement>(null);
-  /** Bumped on chat switch/unmount so late upload completions cannot race. */
-  const chatGen = useRef(0);
-  /** Per-attachment latest upload attempt token; deleted on remove/restore. */
-  const attempts = useRef(new Map<string, number>());
-  // The previews alive now, released when the composer leaves.
-  const live = useRef<Pending[]>([]);
-  live.current = files;
-  const releaseFiles = (list: Pending[]) => {
-    const current = hud.getState().lightbox;
-    if (current && list.some((f) => (f.preview ? f.preview === current.src : f.image && !current.src && f.name === current.name))) {
-      hud.getState().setLightbox(null);
-    }
-    release(list);
-  };
+  /** Bumped on ephemeral draft-thread unmount so late upload completions cannot race. */
+  const localGen = useRef(0);
+  /** Per-attachment latest upload attempt token for ephemeral draft threads (`chatId === null`). */
+  const localAttempts = useRef(new Map<string, number>());
+  // Ephemeral previews alive now (only for `chatId === null`), released on unmount.
+  const liveLocal = useRef<Pending[]>([]);
+  liveLocal.current = localFiles;
   useEffect(
     () => () => {
-      chatGen.current++;
-      attempts.current.clear();
-      const current = hud.getState().lightbox;
-      if (current && live.current.some((f) => (f.preview ? f.preview === current.src : f.image && !current.src && f.name === current.name))) {
-        hud.getState().setLightbox(null);
-      }
-      release(live.current);
+      localGen.current++;
+      localAttempts.current.clear();
+      releaseOwnedPreviews(liveLocal.current, hud);
     },
     [hud],
   );
 
-  // The saved draft, unless the user already typed.
+  // Sync the saved draft (text + attachments) for `(profileId, me, chatId)`.
   useEffect(() => {
     let live = true;
-    chatGen.current++;
-    attempts.current.clear();
+    localGen.current++;
+    localAttempts.current.clear();
     touched.current = false;
     refsRef.current = [];
     setText("");
     editor.current?.clear();
-    setFiles((p) => {
-      const current = hud.getState().lightbox;
-      if (current && p.some((f) => (f.preview ? f.preview === current.src : f.image && !current.src && f.name === current.name))) {
-        hud.getState().setLightbox(null);
-      }
-      release(p);
+    setLocalFiles((p) => {
+      releaseOwnedPreviews(p, hud);
       return [];
     });
     setError("");
-    key.current = null;
-    if (chatId !== null)
-      void api.getDraft(chatId).then((d) => {
-        if (live && !touched.current && d) {
-          editor.current?.setDraft(d);
+    setNote("");
+    localKey.current = null;
+    if (contextKey && chatId !== null) {
+      const existing = drafts.getState().entries[contextKey];
+      if (existing?.initialized) {
+        lastAppliedRev.current = existing.textRev;
+        if (existing.textWire) {
+          editor.current?.setDraft(existing.textWire);
           const ser = editor.current?.getSerialized();
           if (ser) {
             setText(ser.text);
             refsRef.current = ser.refs;
           }
         }
-      });
+        if (existing.dirtyDisk) {
+          drafts.getState().hydrateFromDisk(contextKey, profileId, "", api, chatId);
+        }
+      } else {
+        lastAppliedRev.current = existing?.textRev ?? 0;
+        void api.getDraft(chatId).then((d) => {
+          drafts.getState().hydrateFromDisk(contextKey, profileId, d, api, chatId);
+          const hydrated = drafts.getState().entries[contextKey];
+          if (live && !touched.current && hydrated) {
+            lastAppliedRev.current = hydrated.textRev;
+            if (hydrated.textWire) {
+              editor.current?.setDraft(hydrated.textWire);
+              const ser = editor.current?.getSerialized();
+              if (ser) {
+                setText(ser.text);
+                refsRef.current = ser.refs;
+              }
+            }
+          }
+        });
+      }
+    }
     return () => {
       live = false;
       // Leaving the chat drops a recording or a transcription in progress.
@@ -312,7 +328,27 @@ export function Composer({
         hud.getState().setRecording(false);
       }
     };
-  }, [api, chatId, hud]);
+  }, [api, chatId, contextKey, drafts, hud, profileId]);
+
+  // Keep editor in sync when another view clears (after send) or updates the same chat's draft.
+  useEffect(() => {
+    if (!contextKey) return;
+    if (shared.textRev === lastAppliedRev.current) return;
+    lastAppliedRev.current = shared.textRev;
+    if (shared.lastTextSourceId === sourceId.current) return;
+    if (shared.textWire) {
+      editor.current?.setDraft(shared.textWire);
+      const ser = editor.current?.getSerialized();
+      if (ser) {
+        setText(ser.text);
+        refsRef.current = ser.refs;
+      }
+    } else {
+      editor.current?.clear();
+      setText("");
+      refsRef.current = [];
+    }
+  }, [contextKey, shared.lastTextSourceId, shared.textRev, shared.textWire]);
 
   // Esc (the HUD's layer stack) cancelled voice input; the HUD already
   // cleared its flag.
@@ -332,81 +368,124 @@ export function Composer({
     setNote("");
     setText(ser.text);
     refsRef.current = ser.refs;
-    if (chatId !== null && draftWire.length <= TEXT_CAP) api.setDraft(chatId, draftWire);
+    if (contextKey && chatId !== null) {
+      drafts.getState().setText(contextKey, profileId, draftWire, api, chatId, sourceId.current);
+      lastAppliedRev.current = drafts.getState().entries[contextKey]?.textRev ?? lastAppliedRev.current;
+    }
   };
 
-  const startTextUpload = async (id: string, name: string, raw: string) => {
-    const cg = chatGen.current;
-    const attempt = (attempts.current.get(id) ?? 0) + 1;
-    attempts.current.set(id, attempt);
+  const startLocalPayloadUpload = async (id: string, name: string, mime: string, bytes: Uint8Array) => {
+    const cg = localGen.current;
+    const attempt = (localAttempts.current.get(id) ?? 0) + 1;
+    localAttempts.current.set(id, attempt);
     try {
-      const bytes = encodeUtf8(raw);
-      const att = await unwrap(api.uploadBlob({ name, mime: LONG_PASTE_MIME, bytes }));
-      if (cg !== chatGen.current || attempts.current.get(id) !== attempt) return;
-      setFiles((p) => p.map((x) => (x.id === id ? { ...x, status: "ready", att, error: undefined } : x)));
+      const att = await unwrap(api.uploadBlob({ name, mime, bytes }));
+      if (cg !== localGen.current || localAttempts.current.get(id) !== attempt) return;
+      setLocalFiles((p) => p.map((x) => (x.id === id ? { ...x, status: "ready", att, error: undefined, retryPayload: undefined } : x)));
     } catch (e) {
-      if (cg !== chatGen.current || attempts.current.get(id) !== attempt) return;
-      setFiles((p) => p.map((x) => (x.id === id ? { ...x, status: "failed", error: e instanceof Error ? e.message : "Upload failed" } : x)));
+      if (cg !== localGen.current || localAttempts.current.get(id) !== attempt) return;
+      setLocalFiles((p) =>
+        p.map((x) =>
+          x.id === id
+            ? {
+                ...x,
+                status: "failed",
+                error: e instanceof Error ? e.message : "Upload failed",
+                ...(x.pastedText ? {} : { retryPayload: { mime, bytes } }),
+              }
+            : x,
+        ),
+      );
     }
   };
 
   const attachLongPaste = (raw: string) => {
     setError("");
     setNote("");
+    if (contextKey && chatId !== null) {
+      drafts.getState().attachLongPaste(contextKey, profileId, raw, api, chatId);
+      return;
+    }
     const id = newKey();
     const title = titleOfPastedText(raw);
-    const name = filenameOfPastedText(live.current.map((f) => f.name));
-    const overLimit = live.current.filter((f) => f.status !== "failed").length >= MAX_ATTACHMENTS;
+    const name = filenameOfPastedText(liveLocal.current.map((f) => f.name));
+    const overLimit = liveLocal.current.filter((f) => f.status !== "failed").length >= MAX_ATTACHMENTS;
     if (overLimit) {
-      setFiles((p) => [...p, { id, name, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments`, pastedText: { raw, title } }]);
+      setLocalFiles((p) => [...p, { id, name, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments`, pastedText: { raw, title } }]);
       return;
     }
-    setFiles((p) => [...p, { id, name, status: "uploading", pastedText: { raw, title } }]);
-    void startTextUpload(id, name, raw);
+    setLocalFiles((p) => [...p, { id, name, status: "uploading", pastedText: { raw, title } }]);
+    void startLocalPayloadUpload(id, name, LONG_PASTE_MIME, encodeUtf8(raw));
   };
 
-  const retryTextUpload = (f: Pending) => {
-    if (!f.pastedText) return;
+  const retryAttachment = (f: Pending) => {
     setError("");
-    const overLimit = live.current.filter((x) => x.id !== f.id && x.status !== "failed").length >= MAX_ATTACHMENTS;
-    if (overLimit) {
-      setFiles((p) => p.map((x) => (x.id === f.id ? { ...x, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments` } : x)));
+    if (contextKey && chatId !== null) {
+      drafts.getState().retryAttachment(contextKey, profileId, f.id, api, chatId);
       return;
     }
-    setFiles((p) => p.map((x) => (x.id === f.id ? { ...x, status: "uploading", error: undefined } : x)));
-    void startTextUpload(f.id, f.name, f.pastedText.raw);
+    const payload = f.pastedText ? { mime: LONG_PASTE_MIME, bytes: encodeUtf8(f.pastedText.raw) } : f.retryPayload;
+    if (!payload) return;
+    const overLimit = liveLocal.current.filter((x) => x.id !== f.id && x.status !== "failed").length >= MAX_ATTACHMENTS;
+    if (overLimit) {
+      setLocalFiles((p) => p.map((x) => (x.id === f.id ? { ...x, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments` } : x)));
+      return;
+    }
+    setLocalFiles((p) => p.map((x) => (x.id === f.id ? { ...x, status: "uploading", error: undefined } : x)));
+    void startLocalPayloadUpload(f.id, f.name, payload.mime, payload.bytes);
   };
 
   const restorePastedText = (f: Pending) => {
     if (!f.pastedText) return;
-    attempts.current.delete(f.id);
-    setFiles((p) => p.filter((x) => x.id !== f.id));
     setError("");
+    if (contextKey && chatId !== null) {
+      const raw = drafts.getState().restorePastedText(contextKey, profileId, f.id, api, chatId);
+      if (raw !== null) editor.current?.insertPlainText(raw);
+      return;
+    }
+    localAttempts.current.delete(f.id);
+    setLocalFiles((p) => p.filter((x) => x.id !== f.id));
     editor.current?.insertPlainText(f.pastedText.raw);
   };
 
+  const removeAttachment = (f: Pending) => {
+    if (contextKey && chatId !== null) {
+      drafts.getState().removeAttachment(contextKey, profileId, f.id, api, chatId, hud);
+      return;
+    }
+    localAttempts.current.delete(f.id);
+    setLocalFiles((p) => {
+      releaseOwnedPreviews(p.filter((x) => x.id === f.id), hud);
+      return p.filter((x) => x.id !== f.id);
+    });
+  };
+
   const upload = async (list: File[]) => {
-    const cg = chatGen.current;
-    let activeCount = live.current.filter((f) => f.status !== "failed").length;
+    if (contextKey && chatId !== null) {
+      await drafts.getState().uploadFiles(contextKey, profileId, list, api, chatId);
+      return;
+    }
+    const cg = localGen.current;
+    let activeCount = liveLocal.current.filter((f) => f.status !== "failed").length;
     for (const f of list) {
       const id = newKey();
       const name = f.name || "pasted";
+      const image = f.type.startsWith("image/");
+      const preview = previewOf(f);
+      const previewOwned = Boolean(preview);
       if (activeCount >= MAX_ATTACHMENTS) {
-        setFiles((p) => [...p, { id, name, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments`, image: f.type.startsWith("image/"), preview: previewOf(f) }]);
+        setLocalFiles((p) => [...p, { id, name, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments`, image, preview, previewOwned }]);
         continue;
       }
       activeCount++;
-      const attempt = (attempts.current.get(id) ?? 0) + 1;
-      attempts.current.set(id, attempt);
-      setFiles((p) => [...p, { id, name, status: "uploading", image: f.type.startsWith("image/"), preview: previewOf(f) }]);
+      setLocalFiles((p) => [...p, { id, name, status: "uploading", image, preview, previewOwned }]);
       try {
         const bytes = new Uint8Array(await f.arrayBuffer());
-        const att = await unwrap(api.uploadBlob({ name, mime: f.type || "application/octet-stream", bytes }));
-        if (cg !== chatGen.current || attempts.current.get(id) !== attempt) continue;
-        setFiles((p) => p.map((x) => (x.id === id ? { ...x, status: "ready", att } : x)));
+        if (cg !== localGen.current) continue;
+        await startLocalPayloadUpload(id, name, f.type || "application/octet-stream", bytes);
       } catch (e) {
-        if (cg !== chatGen.current || attempts.current.get(id) !== attempt) continue;
-        setFiles((p) => p.map((x) => (x.id === id ? { ...x, status: "failed", error: e instanceof Error ? e.message : "Upload failed" } : x)));
+        if (cg !== localGen.current) continue;
+        setLocalFiles((p) => p.map((x) => (x.id === id ? { ...x, status: "failed", error: e instanceof Error ? e.message : "Upload failed" } : x)));
       }
     }
   };
@@ -424,10 +503,18 @@ export function Composer({
     // The same text, reply and attachments retried keep their key: the server returns the first post.
     const replyTo = reply?.id;
     const atts = attachments.map((a) => a.sha256).join(",");
-    if (!key.current || key.current.text !== sendText || key.current.reply !== replyTo || key.current.atts !== atts) {
-      key.current = { key: newKey(), text: sendText, reply: replyTo, atts };
+    let idempotencyKey: string;
+    if (contextKey && chatId !== null) {
+      if (drafts.getState().entries[contextKey]?.sending) return;
+      idempotencyKey = drafts.getState().getOrCreateSendKey(contextKey, sendText, replyTo, atts);
+      drafts.getState().setSending(contextKey, true);
+    } else {
+      if (!localKey.current || localKey.current.text !== sendText || localKey.current.reply !== replyTo || localKey.current.atts !== atts) {
+        localKey.current = { key: newKey(), text: sendText, reply: replyTo, atts };
+      }
+      idempotencyKey = localKey.current.key;
+      setLocalSending(true);
     }
-    setSending(true);
     setError("");
     try {
       const to = chatId ?? (await create!());
@@ -438,24 +525,29 @@ export function Composer({
           text: sendText,
           ...(sendRefs.length ? { refs: sendRefs } : {}),
           attachments,
-          idempotencyKey: key.current.key,
+          idempotencyKey,
           ...(replyTo ? { replyTo } : {}),
         }),
       );
-      key.current = null;
-      attempts.current.clear();
       if (replyTo) hud.getState().replyTo(to, null);
       touched.current = true;
       refsRef.current = [];
       setText("");
       editor.current?.clear();
-      setFiles((p) => (releaseFiles(p), []));
-      if (chatId !== null) api.setDraft(chatId, "");
-      else onCreated?.(to);
+      if (contextKey && chatId !== null) {
+        drafts.getState().clearAfterSend(contextKey, profileId, api, chatId, hud);
+        lastAppliedRev.current = drafts.getState().entries[contextKey]?.textRev ?? lastAppliedRev.current;
+      } else {
+        localKey.current = null;
+        localAttempts.current.clear();
+        setLocalFiles((p) => (releaseOwnedPreviews(p, hud), []));
+        onCreated?.(to);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Not sent");
     } finally {
-      setSending(false);
+      if (contextKey && chatId !== null) drafts.getState().setSending(contextKey, false);
+      else setLocalSending(false);
     }
   };
 
@@ -609,14 +701,8 @@ export function Composer({
               file={f}
               onPreview={() => hud.getState().setLightbox({ src: f.preview ?? "", name: f.name, download: false })}
               onRestore={f.pastedText ? () => restorePastedText(f) : undefined}
-              onRetry={f.pastedText ? () => retryTextUpload(f) : undefined}
-              onRemove={() => {
-                attempts.current.delete(f.id);
-                setFiles((p) => {
-                  releaseFiles(p.filter((x) => x.id === f.id));
-                  return p.filter((x) => x.id !== f.id);
-                });
-              }}
+              onRetry={f.pastedText || f.retryPayload ? () => retryAttachment(f) : undefined}
+              onRemove={() => removeAttachment(f)}
             />
           ))}
         </ul>

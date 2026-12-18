@@ -139,7 +139,16 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   preview in the in-app lightbox before sending. **Esc** or **Close** dismisses
   the preview and returns focus to the pill while keeping your draft and
   attachments intact; **×** removes the attachment without opening the preview.
-  Non-image attachments show their filename and remove button.
+  Non-image attachments show their filename and remove button. Unsent
+  attachments — including uploaded files, images, in-progress or failed uploads
+  (with **Retry**), and pasted-text cards — stay attached to their chat or
+  thread across chat, thread, view (Focus, Full, Side, Canvas), and profile
+  switches without leaking between contexts, and are cleared only on successful
+  send or explicit removal (`desktop/src/renderer/draft-store.ts`). Across an
+  app refresh or restart, already-uploaded attachment references persist
+  alongside draft text in the local draft store (`drafts.json`, mode `0600`) and
+  restore their image previews from the server; unfinished or failed local file
+  uploads remain session-only and are not kept as raw files on disk.
 - Pasting long plain text (4,000 characters or more in the pasted payload)
   converts it into a compact UTF-8 `.txt` attachment card instead of flooding
   the composer, keeping your existing draft, selection, and other attachments
