@@ -19,7 +19,7 @@ const tall = (lines: number) => Array.from({ length: lines }, (_, i) => `Line ${
 /** A message taller than the lane even after long prose collapses (prose + file cards). */
 const sayTall = (page: Page, chat: number, sender: string) =>
   say(page, chat, sender, tall(40), {
-    attachments: Array.from({ length: 4 }, (_, i) => ({
+    attachments: Array.from({ length: 8 }, (_, i) => ({
       sha256: String(i + 1).repeat(64),
       name: `incident-artifact-${i + 1}.log`,
       mime: "text/plain",
