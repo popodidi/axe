@@ -56,7 +56,7 @@ export function activeText(cli: CliStatus): string {
   const a = cli.active;
   if (!a) return "No axe on your PATH";
   if (a.kind === "bundled") return `Desktop's axe (${a.path})`;
-  if (a.kind === "stale") return `A broken link to an old Axe Desktop (${a.path})`;
+  if (a.kind === "stale") return `A broken link to an old Axe (${a.path})`;
   return `Your own axe (${a.path})`;
 }
 
@@ -202,7 +202,7 @@ export function CliBanner() {
   const [error, setError] = useState<string | null>(null);
   const stale = cli?.bundled ? cli.entries.filter((e) => e.kind === "stale") : [];
   if (!stale.length) return null;
-  const text = error ?? `axe at ${stale.map((e) => e.path).join(", ")} points to an old Axe Desktop`;
+  const text = error ?? `axe at ${stale.map((e) => e.path).join(", ")} points to an old Axe`;
   return (
     <div className={banner.banner} role="alert" data-testid="cli-banner">
       <span title={text}>{text}</span>

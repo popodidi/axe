@@ -79,9 +79,9 @@ beforeEach(() => {
 describe("appMenuTemplate", () => {
   it("places Check for Updates… directly after About and preserves native macOS roles and platform menus", () => {
     const checkUpdates = vi.fn();
-    const tpl = appMenuTemplate({ appName: "Axe Desktop", update: state() }, { checkUpdates });
+    const tpl = appMenuTemplate({ appName: "Axe", update: state() }, { checkUpdates });
 
-    expect(tpl.map((m) => m.role ?? m.label)).toEqual(["Axe Desktop", "fileMenu", "editMenu", "viewMenu", "windowMenu"]);
+    expect(tpl.map((m) => m.role ?? m.label)).toEqual(["Axe", "fileMenu", "editMenu", "viewMenu", "windowMenu"]);
 
     const appSubmenu = tpl[0].submenu as MenuItemConstructorOptions[];
     expect(appSubmenu[0]).toEqual({ role: "about" });
@@ -151,7 +151,7 @@ describe("AppMenu + UpdateService integration", () => {
     });
 
     const menu = new AppMenu({ checkUpdates: () => void updates.check() });
-    const sync = () => menu.update({ appName: "Axe Desktop", update: updates.state });
+    const sync = () => menu.update({ appName: "Axe", update: updates.state });
     updates.onChange(sync);
     sync();
 
@@ -206,7 +206,7 @@ describe("AppMenu + UpdateService integration", () => {
     });
 
     const menu = new AppMenu({ checkUpdates: () => void updates.check() });
-    const sync = () => menu.update({ appName: "Axe Desktop", update: updates.state });
+    const sync = () => menu.update({ appName: "Axe", update: updates.state });
     updates.onChange(sync);
     sync();
 
@@ -241,7 +241,7 @@ describe("updateDialogSpec", () => {
   it("formats clear fallback dialogs for up-to-date, available, ready, held, and error states", () => {
     expect(updateDialogSpec(state({ phase: "up_to_date" }))).toMatchObject({
       type: "info",
-      message: "Axe Desktop is up to date",
+      message: "Axe is up to date",
       detail: "You are running v0.19.0.",
     });
     expect(updateDialogSpec(state({ phase: "available", release: RELEASE }))).toMatchObject({

@@ -443,7 +443,7 @@ export function SettingsDialog({
           </div>
           <div className={styles.group}>
             <div className={styles.groupHead}>
-              <span>Axe Desktop</span>
+              <span>Axe</span>
               <span className={styles.groupHint}>This Mac</span>
             </div>
             {APP_SECTIONS.map(([id, label]) => (
@@ -456,7 +456,7 @@ export function SettingsDialog({
             <div className={styles.paneTitle}>
               <h2>{TITLES[section]}</h2>
               <span className={styles.scope} data-testid="settings-scope">
-                {profileView ? `Profile · ${p.name}${isActive ? "" : " (idle)"}` : "Axe Desktop · This Mac"}
+                {profileView ? `Profile · ${p.name}${isActive ? "" : " (idle)"}` : "Axe · This Mac"}
               </span>
             </div>
             <div className={styles.paneActions}>

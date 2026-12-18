@@ -148,7 +148,7 @@ export class CliInstaller {
   }
 
   private need(): string {
-    if (!this.o.bundled || this.fs.lstat(this.o.bundled) === null) throw new CliError("This build of Axe Desktop has no bundled axe", 404);
+    if (!this.o.bundled || this.fs.lstat(this.o.bundled) === null) throw new CliError("This build of Axe has no bundled axe", 404);
     return this.o.bundled;
   }
 

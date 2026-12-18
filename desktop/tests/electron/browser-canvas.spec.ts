@@ -4,11 +4,13 @@
  * session reuse/isolation, and full link routing).
  *
  * Uses only synthetic local HTTP fixtures (no external network, no internal URLs).
+ * Composites main window + attached child `WebContentsView` surfaces via Electron
+ * `capturePage()` so rendered screenshots prove real loaded page visibility.
  * Needs a display: on headless Linux run under `xvfb-run -a`.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
@@ -19,10 +21,96 @@ let fixtureUrl = "";
 let chatId = 0;
 
 const shotsDir = process.env.AXE_BROWSER_SHOTS_DIR || "";
-async function snap(page: Page, name: string) {
-  if (!shotsDir) return;
-  mkdirSync(shotsDir, { recursive: true });
-  await page.screenshot({ path: join(shotsDir, `${name}.png`) });
+
+/**
+ * Captures a true composited screenshot of the Electron window:
+ * `win.webContents.capturePage()` (chrome, split layout, side chat, modals)
+ * plus every attached child `WebContentsView`'s `webContents.capturePage()`
+ * painted at its exact `getBounds()` DIP coordinates.
+ * Also returns per-child pixel diversity counts so tests verify real painted content.
+ */
+async function captureComposite(
+  app: ElectronApplication,
+  page: Page,
+  name?: string,
+): Promise<{ childCount: number; nonBlankChildren: number }> {
+  const captured = await app.evaluate(async ({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const mainImg = await win.webContents.capturePage();
+    const mainSize = mainImg.getSize();
+    const mainDataUrl = mainImg.toDataURL();
+
+    const childViews = (win.contentView.children as unknown as {
+      getBounds(): { x: number; y: number; width: number; height: number };
+      webContents?: {
+        id: number;
+        capturePage(): Promise<Electron.NativeImage>;
+      };
+    }[]).filter((c) => c.webContents && c.webContents.id !== win.webContents.id);
+
+    const children: { bounds: { x: number; y: number; width: number; height: number }; dataUrl: string; distinctColors: number }[] = [];
+    for (const c of childViews) {
+      const bounds = c.getBounds();
+      if (bounds.width <= 0 || bounds.height <= 0) continue;
+      let img: Electron.NativeImage;
+      try {
+        img = await c.webContents!.capturePage();
+      } catch {
+        // Transient Viz surface error during resize/reattach; caller can poll.
+        continue;
+      }
+      const bmp = img.toBitmap();
+      const colors = new Set<number>();
+      // Sample up to ~2000 pixels across the bitmap to verify non-blank painted content.
+      const totalPixels = Math.floor(bmp.length / 4);
+      const step = Math.max(1, Math.floor(totalPixels / 2000));
+      for (let i = 0; i < totalPixels; i += step) {
+        const o = i * 4;
+        const rgb = (bmp[o] << 16) | (bmp[o + 1] << 8) | bmp[o + 2];
+        colors.add(rgb);
+        if (colors.size >= 12) break;
+      }
+      children.push({ bounds, dataUrl: img.toDataURL(), distinctColors: colors.size });
+    }
+    return { mainDataUrl, mainSize, children };
+  });
+
+  if (shotsDir && name) {
+    mkdirSync(shotsDir, { recursive: true });
+    const pngBase64 = await page.evaluate(async ({ mainDataUrl, mainSize, children }) => {
+      const loadImg = (src: string) =>
+        new Promise<HTMLImageElement>((res, rej) => {
+          const i = new Image();
+          i.onload = () => res(i);
+          i.onerror = rej;
+          i.src = src;
+        });
+      const canvas = document.createElement("canvas");
+      canvas.width = mainSize.width;
+      canvas.height = mainSize.height;
+      const ctx = canvas.getContext("2d")!;
+      const mainImg = await loadImg(mainDataUrl);
+      ctx.drawImage(mainImg, 0, 0, mainSize.width, mainSize.height);
+      const dpr = mainSize.width / Math.max(1, window.innerWidth);
+      for (const ch of children) {
+        const cImg = await loadImg(ch.dataUrl);
+        ctx.drawImage(
+          cImg,
+          Math.round(ch.bounds.x * dpr),
+          Math.round(ch.bounds.y * dpr),
+          Math.round(ch.bounds.width * dpr),
+          Math.round(ch.bounds.height * dpr),
+        );
+      }
+      return canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
+    }, captured);
+    writeFileSync(join(shotsDir, `${name}.png`), Buffer.from(pngBase64, "base64"));
+  }
+
+  return {
+    childCount: captured.children.length,
+    nonBlankChildren: captured.children.filter((c) => c.distinctColors >= 2).length,
+  };
 }
 
 function startFixtureServer(): Promise<{ server: Server; url: string }> {
@@ -37,21 +125,25 @@ function startFixtureServer(): Promise<{ server: Server; url: string }> {
           "set-cookie": "axe_fixture_session=profile_cookie_ok; Path=/; SameSite=Lax",
         });
         reply.end(`<!doctype html><html><head><title>Frame Denied Fixture</title></head>
-          <body style="font-family:sans-serif;padding:20px;background:#111;color:#eee">
-            <h1 id="heading">Frame Denied OK</h1>
-            <p id="cookie-out"></p>
-            <a id="anchor-link" href="#section-2">Jump to Section 2</a>
+          <body style="font-family:system-ui,sans-serif;padding:24px;margin:0;background:#161b22;color:#e6edf3">
+            <div style="display:inline-block;padding:4px 10px;border-radius:6px;background:#1f6feb;color:#fff;font-size:12px;font-weight:600">X-Frame-Options: DENY</div>
+            <h1 id="heading" style="margin:14px 0 8px;font-size:22px">Frame Denied OK</h1>
+            <p style="color:#8b949e;font-size:13px;margin:0 0 12px">Rendered inside an isolated Electron WebContentsView (zero hub/privileged IPC).</p>
+            <p id="cookie-out" style="font-family:monospace;font-size:12px;padding:8px 10px;border-radius:6px;background:#0d1117;border:1px solid #30363d"></p>
+            <a id="anchor-link" href="#section-2" style="color:#58a6ff;font-size:13px">Jump to Section 2</a>
             <div style="height:400px"></div>
             <h2 id="section-2">Section 2</h2>
-            <script>document.getElementById('cookie-out').textContent = document.cookie;</script>
+            <script>document.getElementById('cookie-out').textContent = 'Cookie: ' + document.cookie;</script>
           </body></html>`);
         return;
       }
       if (u.pathname === "/session-check") {
         reply.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         reply.end(`<!doctype html><html><head><title>Session Check</title></head>
-          <body style="font-family:sans-serif;padding:20px;background:#111;color:#eee">
-            <h1 id="cookie-hdr">${req.headers.cookie ?? "none"}</h1>
+          <body style="font-family:system-ui,sans-serif;padding:24px;margin:0;background:#161b22;color:#e6edf3">
+            <div style="display:inline-block;padding:4px 10px;border-radius:6px;background:#238636;color:#fff;font-size:12px;font-weight:600">Profile Partition Reuse</div>
+            <h1 style="margin:14px 0 8px;font-size:22px">Shared Session Verified</h1>
+            <p id="cookie-hdr" style="font-family:monospace;font-size:12px;padding:8px 10px;border-radius:6px;background:#0d1117;border:1px solid #30363d">${req.headers.cookie ?? "none"}</p>
           </body></html>`);
         return;
       }
@@ -63,13 +155,18 @@ function startFixtureServer(): Promise<{ server: Server; url: string }> {
       if (u.pathname === "/redirected") {
         reply.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         reply.end(`<!doctype html><html><head><title>Redirected Target</title></head>
-          <body style="font-family:sans-serif;padding:20px;background:#111;color:#eee"><h1>Arrived via Redirect</h1></body></html>`);
+          <body style="font-family:system-ui,sans-serif;padding:24px;margin:0;background:#161b22;color:#e6edf3">
+            <div style="display:inline-block;padding:4px 10px;border-radius:6px;background:#8957e5;color:#fff;font-size:12px;font-weight:600">302 Redirect</div>
+            <h1 style="margin:14px 0 8px;font-size:22px">Arrived via Redirect</h1>
+          </body></html>`);
         return;
       }
       if (u.pathname === "/popup-target") {
         reply.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         reply.end(`<!doctype html><html><head><title>Popup Sibling</title></head>
-          <body style="font-family:sans-serif;padding:20px;background:#111;color:#eee"><h1>Opened as Sibling Pane</h1></body></html>`);
+          <body style="font-family:system-ui,sans-serif;padding:24px;margin:0;background:#161b22;color:#e6edf3">
+            <h1 style="margin:0;font-size:20px">Opened as Sibling Pane</h1>
+          </body></html>`);
         return;
       }
       if (u.pathname === "/slow") {
@@ -132,6 +229,12 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
   });
 
   try {
+    // Set explicit Dark theme first for dark-mode visual acceptance.
+    await page.evaluate(() =>
+      (window as unknown as { axe: { setAppSettings(p: unknown): Promise<unknown> } }).axe.setAppSettings({ theme: "dark" }),
+    );
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
+
     // Seed a chat message containing ordinary web URLs, a redirect URL, an unreachable error URL, and an expired tunnel ref.
     await axe.api("POST", `/api/chats/${chatId}/messages`, {
       text: [
@@ -176,7 +279,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     // Verify inside the actual child WebContentsView:
     // - Frame-denied HTML actually rendered
     // - External web has ZERO hub/privileged IPC (`window.axe`, `require`, `process` all undefined)
-    // - WebPreferences enforce sandbox + contextIsolation + nodeIntegration:false + profile partition
+    // - WebPreferences enforce sandbox + contextIsolation + nodeIntegration:false + isolated profile partition
     const childCheck = await app.evaluate(async ({ BrowserWindow, session }) => {
       const win = BrowserWindow.getAllWindows()[0];
       const hooks = (globalThis as { __axeDesktop?: { browserViews?: { inspect(): { views: { partition: string }[] } } } }).__axeDesktop;
@@ -258,6 +361,18 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       }, { timeout: 15_000 })
       .toContain("axe_fixture_session=profile_cookie_ok");
 
+    // Verify compact single-row toolbar density and zero horizontal overflow on browser panes.
+    const layoutMetrics = await page.evaluate(() => {
+      const toolbars = [...document.querySelectorAll('[role="toolbar"][aria-label="Browser navigation"]')];
+      const panes = [...document.querySelectorAll('[data-component-id="axe.browser"]')];
+      return {
+        maxToolbarHeight: Math.max(...toolbars.map((t) => Math.round(t.getBoundingClientRect().height))),
+        anyHorizontalOverflow: panes.some((p) => p.scrollWidth > p.clientWidth + 1),
+      };
+    });
+    expect(layoutMetrics.maxToolbarHeight).toBeLessThanOrEqual(40);
+    expect(layoutMetrics.anyHorizontalOverflow).toBe(false);
+
     // Verify a different profile partition is strictly isolated (has no cookie from Profile A).
     const otherPartitionCookies = await app.evaluate(async ({ session }, url) => {
       const other = session.fromPartition("persist:axe-browser-other-profile");
@@ -265,7 +380,45 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     }, fixtureUrl);
     expect(otherPartitionCookies).toBe(0);
 
-    await snap(page, "01-browser-split-dark");
+    // Capture Dark-mode loaded 2-pane composite screenshot and assert BOTH child views painted real non-blank pixels!
+    const darkComp = await captureComposite(app, page, "01-dark-loaded-split");
+    expect(darkComp).toEqual({ childCount: 2, nonBlankChildren: 2 });
+
+    // Switch to Light mode, wait two animation frames for Electron paint, then capture Light-mode composite.
+    await page.evaluate(() =>
+      (window as unknown as { axe: { setAppSettings(p: unknown): Promise<unknown> } }).axe.setAppSettings({ theme: "light" }),
+    );
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const lightComp = await captureComposite(app, page, "02-light-loaded-split");
+    expect(lightComp).toEqual({ childCount: 2, nonBlankChildren: 2 });
+
+    await page.evaluate(() =>
+      (window as unknown as { axe: { setAppSettings(p: unknown): Promise<unknown> } }).axe.setAppSettings({ theme: "dark" }),
+    );
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    // Zoom control updates real WebContentsView zoomFactor & canvas-only pane zoom keeps Side Chat visible.
+    const zoomIn = page.locator('[data-component-id="axe.browser"] button[aria-label="Zoom in"]').first();
+    await zoomIn.click();
+    await expect(page.locator('[data-testid^="browser-zoom-"]').first()).toHaveText("110%");
+    const realZoom = await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      const child = (win.contentView.children as unknown as {
+        webContents?: { id: number; getZoomFactor(): number };
+      }[]).find((c) => c.webContents && c.webContents.id !== win.webContents.id);
+      return Math.round(child!.webContents!.getZoomFactor() * 100);
+    });
+    expect(realZoom).toBe(110);
+
+    await page.locator('[data-component-id="axe.browser"] button[title="Zoom pane in canvas (⌘⇧Z)"]').first().click();
+    await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-layout-mode", "zoomed");
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
+    const zoomComp = await captureComposite(app, page, "03-zoomed-browser-dark");
+    expect(zoomComp).toEqual({ childCount: 1, nonBlankChildren: 1 });
+    await page.locator('[data-component-id="axe.browser"] button[title="Restore split layout (⌘⇧Z)"]').first().click();
+    await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-layout-mode", "split");
 
     // 3. Redirected URL -> opens bottom split and lands on /redirected.
     await page.getByRole("link", { name: "Redirected" }).click();
@@ -299,20 +452,10 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     await firstAddr.press("Enter");
     await expect(page.locator('[data-testid^="browser-blocked-"]').first()).toContainText(/Blocked disallowed scheme/i);
 
-    // 6. Zoom control updates real WebContentsView zoomFactor.
-    const zoomIn = page.locator('[data-component-id="axe.browser"] button[aria-label="Zoom in"]').first();
-    await zoomIn.click();
-    await expect(page.locator('[data-testid^="browser-zoom-"]').first()).toHaveText("110%");
-    const realZoom = await app.evaluate(({ BrowserWindow }) => {
-      const win = BrowserWindow.getAllWindows()[0];
-      const child = (win.contentView.children as unknown as {
-        webContents?: { id: number; getZoomFactor(): number };
-      }[]).find((c) => c.webContents && c.webContents.id !== win.webContents.id);
-      return Math.round(child!.webContents!.getZoomFactor() * 100);
-    });
-    expect(realZoom).toBe(110);
+    // Capture modal BEFORE state (4 live composited panes).
+    await captureComposite(app, page, "04a-modal-before");
 
-    // 7. Modal occlusion guard: opening ⌘K hides/detaches all native WebContentsViews; closing restores them.
+    // 6. Modal occlusion guard: opening ⌘K hides/detaches all native WebContentsViews; closing restores them.
     await page.getByTestId("chrome-search").click();
     await expect(page.getByTestId("cmdk-panel")).toBeVisible();
     await expect
@@ -327,7 +470,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
         });
       })
       .toEqual({ occluded: true, attachedCount: 0 });
-    await snap(page, "02-modal-occlusion-cmdk");
+    await captureComposite(app, page, "04b-modal-cmdk-occlusion");
 
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("cmdk-panel")).toBeHidden();
@@ -344,7 +487,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       })
       .toEqual({ occluded: false, attachedCount: 4 });
 
-    // 8. RC consent dialog occlusion: a pending RC consent prompt detaches all native WebContentsViews; clearing restores them.
+    // 7. RC consent dialog occlusion: a pending RC consent prompt detaches all native WebContentsViews with zero horizontal overflow.
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0].webContents.send("axe:rc-drive", {
         leases: [],
@@ -375,7 +518,11 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
         });
       })
       .toEqual({ occluded: true, attachedCount: 0 });
-    await snap(page, "02b-consent-occlusion");
+    const consentOverflow = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-component-id="axe.browser"]')].some((p) => p.scrollWidth > p.clientWidth + 1),
+    );
+    expect(consentOverflow).toBe(false);
+    await captureComposite(app, page, "04c-consent-occlusion");
 
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0].webContents.send("axe:rc-drive", {
@@ -400,26 +547,32 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
         });
       })
       .toEqual({ occluded: false, attachedCount: 4 });
+    await captureComposite(app, page, "04d-modal-after-restored");
 
-    // 9. Error state (unreachable URL) shows in-pane error card with Retry & Open in Browser fallback.
+    // 8. Error state (unreachable URL) shows in-pane error card with Retry & Open in Browser fallback.
     await page.getByRole("link", { name: "Broken Page" }).click();
     await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "5");
     await expect(page.locator('[data-testid^="browser-error-"]').first()).toBeVisible({ timeout: 15_000 });
-    await snap(page, "03-browser-error-state");
+    await captureComposite(app, page, "05a-browser-error-state");
 
-    // 10. Expired/missing POC tunnel ref shows read-only expired POC state with zero Extend/write UI.
+    // 9. Expired/missing POC tunnel ref shows read-only expired POC state with zero Extend/write UI.
     await page.getByRole("link", { name: "Expired POC" }).click();
     await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "6");
     await expect(page.locator('[data-testid^="browser-expired-"]').first()).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("button", { name: /extend/i })).toHaveCount(0);
-    await snap(page, "03b-expired-poc");
+    await captureComposite(app, page, "05b-expired-poc");
 
-    // 11. Narrow window fallback switches to focused-pane switcher pills and attaches at most 1 native view.
+    // 10. Narrow window fallback switches to focused-pane switcher pills and shows loaded browser content cleanly.
     await app.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0].setSize(700, 620);
+      BrowserWindow.getAllWindows()[0].setSize(760, 640);
     });
     await expect(page.getByTestId("canvas-narrow-switcher")).toBeVisible();
-    await snap(page, "04-narrow-switcher");
+    // Switch to the first loaded browser pane pill so narrow capture proves loaded content in narrow mode!
+    await page.getByTestId("canvas-narrow-switcher").getByRole("tab").first().click();
+    await expect
+      .poll(async () => (await captureComposite(app, page)).nonBlankChildren, { timeout: 10_000 })
+      .toBe(1);
+    await captureComposite(app, page, "06-narrow-loaded-dark");
 
     // Restore window size and test close cleanup: closing all browser panes destroys every WebContentsView.
     await app.evaluate(({ BrowserWindow }) => {

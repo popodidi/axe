@@ -73,7 +73,7 @@ describe("Settings → Updates", () => {
     await user.click(within(dialog).getByRole("button", { name: "Check Now" }));
     await eventually(() => {
       expect(within(dialog).getByTestId("update-status").textContent).toBe("Update available");
-      expect(within(dialog).getByTestId("update-detail").textContent).toContain("v0.13.0-edge.42.ab12cd3 — download the DMG and drag Axe Desktop into Applications");
+      expect(within(dialog).getByTestId("update-detail").textContent).toContain("v0.13.0-edge.42.ab12cd3 — download the DMG and drag Axe into Applications");
     });
     await user.click(within(dialog).getByRole("button", { name: "Download DMG ↗" }));
     expect(api.calls.filter((c) => c.method === "downloadUpdate")).toHaveLength(1);

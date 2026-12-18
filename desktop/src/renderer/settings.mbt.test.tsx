@@ -82,7 +82,7 @@ async function check(m: Model, r: Real) {
 
   const active = m.inspected === ACTIVE;
   const scope = within(d).getByTestId("settings-scope").textContent;
-  expect(scope).toBe(isProfile(m) ? `Profile · ${m.saved[m.inspected]}${active ? "" : " (idle)"}` : "Axe Desktop · This Mac");
+  expect(scope).toBe(isProfile(m) ? `Profile · ${m.saved[m.inspected]}${active ? "" : " (idle)"}` : "Axe · This Mac");
   expect(within(rail(d)).getByRole("combobox", { name: "Profile" }).dataset.value).toBe(m.inspected);
   cov.invariant("scope_header");
 

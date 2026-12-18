@@ -225,12 +225,12 @@ for (const theme of ["dark", "light"])
     await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
     const writes = await mockFleet(page);
     await page.goto(`/nodes?${server}`);
-    await page.getByRole("button", { name: "Connect Axe Desktop" }).click();
+    await page.getByRole("button", { name: "Connect Axe" }).click();
     await expect(dialog(page)).toContainText("works once and expires in 10 minutes");
     await dialog(page).getByRole("button", { name: "Create link" }).click();
     await expect(dialog(page).locator("[data-desktop-link]")).toHaveText("axe-desktop://connect?server=http%3A%2F%2Faxe.test&pair=axe_p_TESTCODE");
     await expect(dialog(page).getByRole("button", { name: "Copy the Desktop link" })).toBeVisible();
-    await expect(dialog(page).getByRole("button", { name: "Open in Axe Desktop" })).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Open in Axe" })).toBeVisible();
     expect(writes).toContainEqual({ method: "POST", path: "/api/tokens/pairing", body: {} });
     await dialog(page).screenshot({ path: info.outputPath(`connect-desktop-${theme}.png`) });
     await dialog(page).getByRole("button", { name: "Done" }).click();

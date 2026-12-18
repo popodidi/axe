@@ -7,9 +7,10 @@
  * `(kind, id)` identities and text offsets are stored; display labels are
  * always revalidated live via `GET /api/refs` under current permissions.
  */
-import type { SearchKind } from "./api-types";
+import type { Attachment, SearchKind } from "./api-types";
 
 export const MENTION_CAP = 32;
+export const ATTACHMENT_CAP = 10;
 export const DRAFT_V2_PREFIX = "\u0000AXE_DRAFT_V2:";
 export const CLIPBOARD_MIME = "application/x-axe-composer+json";
 
@@ -23,6 +24,7 @@ export type DraftMention = {
 export type CanonicalDraft = {
   text: string;
   mentions: DraftMention[];
+  attachments?: Attachment[];
 };
 
 export type StoredDraftEntry = string | CanonicalDraft;
@@ -45,10 +47,50 @@ export function isValidMentionRef(kind: unknown, id: unknown): kind is SearchKin
   return false;
 }
 
+const SHA256_RE = /^[a-f0-9]{64}$/i;
+
+function hasControlChars(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** Validates and strips an untrusted persisted attachment ref to canonical fields only. */
+export function sanitizeDraftAttachment(raw: unknown): Attachment | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.sha256 !== "string" || !SHA256_RE.test(rec.sha256)) return null;
+  if (typeof rec.name !== "string" || rec.name.length === 0 || rec.name.length > 255 || hasControlChars(rec.name)) {
+    return null;
+  }
+  const att: Attachment = {
+    sha256: rec.sha256.toLowerCase(),
+    name: rec.name,
+  };
+  if (rec.mime !== undefined) {
+    if (rec.mime === null) {
+      att.mime = null;
+    } else if (typeof rec.mime === "string" && rec.mime.length <= 128 && !hasControlChars(rec.mime)) {
+      att.mime = rec.mime;
+    }
+  }
+  if (rec.size !== undefined) {
+    if (rec.size === null) {
+      att.size = null;
+    } else if (typeof rec.size === "number" && Number.isSafeInteger(rec.size) && rec.size >= 0) {
+      att.size = rec.size;
+    }
+  }
+  return att;
+}
+
 /**
- * Validates and sanitizes an untrusted `{ text, mentions }` payload (from disk
- * or rich clipboard). Strips all non-canonical properties, drops overlapping,
- * out-of-bounds, or malformed mentions, and enforces `MENTION_CAP`.
+ * Validates and sanitizes an untrusted `{ text, mentions, attachments? }` payload
+ * (from disk or rich clipboard). Strips all non-canonical properties, drops
+ * overlapping, out-of-bounds, or malformed mentions and malformed attachments,
+ * and enforces `MENTION_CAP` and `ATTACHMENT_CAP`.
  */
 export function sanitizeCanonicalDraft(raw: unknown): CanonicalDraft | null {
   if (!raw || typeof raw !== "object") return null;
@@ -91,13 +133,27 @@ export function sanitizeCanonicalDraft(raw: unknown): CanonicalDraft | null {
       cursor = c.offset + c.length;
     }
   }
-  return { text, mentions: out };
+  const atts: Attachment[] = [];
+  if (Array.isArray(rec.attachments)) {
+    for (const rawAtt of rec.attachments) {
+      if (atts.length >= ATTACHMENT_CAP) break;
+      const cleanAtt = sanitizeDraftAttachment(rawAtt);
+      if (cleanAtt) atts.push(cleanAtt);
+    }
+  }
+  return atts.length > 0 ? { text, mentions: out, attachments: atts } : { text, mentions: out };
+}
+
+/** True when a canonical draft has neither text nor attachments. */
+export function isCanonicalDraftEmpty(draft: CanonicalDraft): boolean {
+  return draft.text.length === 0 && (draft.attachments?.length ?? 0) === 0;
 }
 
 /** Encodes a canonical draft into the wire string passed over `getDraft`/`setDraft` IPC. */
 export function encodeDraftWire(draft: CanonicalDraft): string {
-  if (draft.mentions.length === 0) return draft.text;
-  return DRAFT_V2_PREFIX + JSON.stringify({ text: draft.text, mentions: draft.mentions });
+  const atts = draft.attachments && draft.attachments.length > 0 ? draft.attachments : undefined;
+  if (draft.mentions.length === 0 && !atts) return draft.text;
+  return DRAFT_V2_PREFIX + JSON.stringify(atts ? { text: draft.text, mentions: draft.mentions, attachments: atts } : { text: draft.text, mentions: draft.mentions });
 }
 
 /** Decodes a wire string (plain v1 string or v2 canonical envelope) into a `CanonicalDraft`. */
@@ -117,7 +173,7 @@ export function decodeDraftWire(raw: string): CanonicalDraft {
 /** Converts a wire string into the canonical-only `DraftStore` v2 disk entry. */
 export function wireToStoredEntry(raw: string): StoredDraftEntry {
   const decoded = decodeDraftWire(raw);
-  return decoded.mentions.length > 0 ? decoded : decoded.text;
+  return decoded.mentions.length > 0 || (decoded.attachments && decoded.attachments.length > 0) ? decoded : decoded.text;
 }
 
 /** Converts a `DraftStore` v2 (or v1) disk entry back to the IPC wire string. */

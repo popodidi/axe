@@ -26,7 +26,7 @@ function scratch() {
   const brew = join(root, "brew-bin");
   for (const d of [home, sys, brew]) mkdirSync(d, { recursive: true });
   // The package's layout: <App>.app/Contents/Resources/bin/axe.
-  const bundled = join(root, "Axe Desktop.app/Contents/Resources/bin/axe");
+  const bundled = join(root, "Axe.app/Contents/Resources/bin/axe");
   mkdirSync(resolve(bundled, ".."), { recursive: true });
   copyFileSync(axeBinary(), bundled);
   chmodSync(bundled, 0o755);
@@ -49,7 +49,7 @@ async function launch(s: ReturnType<typeof scratch>, path: string[]): Promise<{ 
     },
   });
   const page = await app.firstWindow();
-  await expect(page.getByRole("heading", { name: "Welcome to Axe Desktop" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Welcome to Axe" })).toBeVisible({ timeout: 30_000 });
   return { app, page };
 }
 
@@ -72,7 +72,7 @@ test("no axe on PATH: the checkbox is on, Start Local links the bundled axe", as
   } catch (e) {
     out = String((e as { stderr?: string }).stderr);
   }
-  expect(out).toContain("axe is managed by Axe Desktop; update via Axe Desktop → Check for Updates");
+  expect(out).toContain("axe is managed by Axe; update via Axe → Check for Updates");
 });
 
 test("a manual axe on PATH: the checkbox starts off and Settings keeps it", async () => {

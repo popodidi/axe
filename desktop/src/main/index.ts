@@ -31,6 +31,7 @@ import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { BLOB_SCHEME, CH, type SettingsSection } from "../shared/ipc";
+import { APP_DISPLAY_NAME, resolveUserDataPath } from "./app-identity";
 import { AppMenu, updateDialogSpec } from "./app-menu";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
@@ -79,8 +80,14 @@ protocol.registerSchemesAsPrivileged([
   { scheme: BLOB_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
 
-// Tests and parallel runs keep their state apart.
-if (process.env.AXE_DESKTOP_USER_DATA) app.setPath("userData", process.env.AXE_DESKTOP_USER_DATA);
+// Tests and parallel runs keep their state apart; packaged builds keep the
+// legacy `Axe Desktop` userData directory so profiles and settings stay intact.
+const userDataOverride = resolveUserDataPath({
+  envUserData: process.env.AXE_DESKTOP_USER_DATA,
+  isPackaged: app.isPackaged,
+  appDataDir: app.getPath("appData"),
+});
+if (userDataOverride) app.setPath("userData", userDataOverride);
 
 
 const devServer = process.env.ELECTRON_RENDERER_URL;
@@ -175,6 +182,7 @@ for (const a of process.argv.slice(1)) if (a.startsWith(`${PAIRING_SCHEME}:`)) t
 
 function createWindow() {
   win = new BrowserWindow({
+    title: APP_DISPLAY_NAME,
     width: 1280,
     height: 860,
     minWidth: 560,
@@ -382,7 +390,7 @@ app.whenReady().then(async () => {
   };
   const updateAppMenu = () => {
     appMenu?.update({
-      appName: app.name,
+      appName: app.isPackaged ? app.name : APP_DISPLAY_NAME,
       update: updates.state,
     });
   };
@@ -591,7 +599,7 @@ app.whenReady().then(async () => {
       notify,
       enroller,
       pairing: { get: () => pairing, clear: () => (pairing = null) },
-      redeemPairing: (server, code) => redeemPairing(server, code, `Axe Desktop (${hostname()})`, fetcher),
+      redeemPairing: (server, code) => redeemPairing(server, code, `${APP_DISPLAY_NAME} (${hostname()})`, fetcher),
     },
     app: appRef,
     openExternal: (url) => shell.openExternal(url),

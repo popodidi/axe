@@ -195,11 +195,13 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
     if (ro && el) ro.observe(el);
     const onWin = () => sync(false);
     window.addEventListener("resize", onWin);
+    window.addEventListener("axe:canvas-bounds", onWin);
     const raf = requestAnimationFrame(() => sync(false));
     return () => {
       cancelAnimationFrame(raf);
       ro?.disconnect();
       window.removeEventListener("resize", onWin);
+      window.removeEventListener("axe:canvas-bounds", onWin);
     };
   }, [api, measureBounds, pane.paneId, shouldShowNative]);
 

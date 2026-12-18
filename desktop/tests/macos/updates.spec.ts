@@ -46,7 +46,7 @@ test.afterAll(() => new Promise<void>((ok) => server.close(() => ok())));
 async function launch(env: Record<string, string>): Promise<ElectronApplication> {
   const home = mkdtempSync(join(tmpdir(), "axe-desktop-updates-"));
   const app = await electron.launch({
-    ...(APP ? { executablePath: join(APP, "Contents", "MacOS", "Axe Desktop"), args: [] } : { args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])] }),
+    ...(APP ? { executablePath: join(APP, "Contents", "MacOS", "Axe"), args: [] } : { args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])] }),
     env: {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
       HOME: home,

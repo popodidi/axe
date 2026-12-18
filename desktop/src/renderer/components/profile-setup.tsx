@@ -114,7 +114,7 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
       {first && (
         <header className={styles.head}>
           <h1 id={`${id}-title`} className={styles.title}>
-            Welcome to Axe Desktop
+            Welcome to Axe
           </h1>
           <p className={styles.sub}>Where does your axe server run?</p>
         </header>

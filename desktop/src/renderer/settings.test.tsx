@@ -34,7 +34,7 @@ describe("Settings sheet", () => {
     const nav = rail(dialog);
     expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Connection", "Local Node", "Speech-to-Text", "Notification Rules", "General", "Remote Control", "Voice", "Notifications", "CLI", "Updates"]);
     expect(nav.textContent).toContain("ProfilePer server");
-    expect(nav.textContent).toContain("Axe DesktopThis Mac");
+    expect(nav.textContent).toContain("AxeThis Mac");
     // One profile: named, no picker.
     expect(within(nav).queryByRole("combobox")).toBeNull();
     expect(within(nav).getByTestId("settings-profile").textContent).toBe("This MacLocal · Active");
@@ -43,7 +43,7 @@ describe("Settings sheet", () => {
     expect(within(dialog).getByTestId("settings-scope").textContent).toBe("Profile · This Mac");
     // An app section: no profile tools, no Save.
     await goTo(user, dialog, "General");
-    expect(within(dialog).getByTestId("settings-scope").textContent).toBe("Axe Desktop · This Mac");
+    expect(within(dialog).getByTestId("settings-scope").textContent).toBe("Axe · This Mac");
     expect(within(dialog).queryByRole("button", { name: "Copy Shell Env" })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Open Portal ↗" })).toBeNull();
     expect(within(dialog).getByText("App settings apply immediately")).toBeTruthy();

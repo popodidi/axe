@@ -79,15 +79,15 @@ describe("menu bar menu", () => {
       "Server: Local 127.0.0.1:8790 · v0.11.0",
       "Local Node: Running · 1 active run",
       "CLI: /usr/local/bin/axe",
-      "Open Axe Desktop",
+      "Open Axe",
       "Open Portal in Browser ↗",
       "Switch Profile…",
       "Restart Local Daemons",
       "Stop Local Daemons",
       "View Logs",
       "Check for Updates (Beta)…",
-      "Quit Desktop",
-      "Quit Desktop & Stop Local Daemons",
+      "Quit Axe",
+      "Quit Axe & Stop Local Daemons",
     ]);
     for (const id of ["header", "server", "node", "cli"]) expect(byId(m, id)!.enabled).toBe(false);
     expect(byId(m, "quit")!.accelerator).toBe("CommandOrControl+Q");

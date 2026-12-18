@@ -107,7 +107,7 @@ describe("Stale link banner", () => {
     const api = new MockApi().setCli([{ path: SYS, kind: "stale", target: "/Users/me/Downloads/Axe Desktop.app/Contents/Resources/bin/axe", onPath: true }]);
     mountApp(api);
     const banner = await screen.findByTestId("cli-banner");
-    expect(banner.textContent).toContain(`axe at ${SYS} points to an old Axe Desktop`);
+    expect(banner.textContent).toContain(`axe at ${SYS} points to an old Axe`);
     fireEvent.click(within(banner).getByRole("button", { name: "Repair" }));
     await eventually(() => expect(screen.queryByTestId("cli-banner")).toBeNull());
     expect(api.cli.entries[0]?.kind).toBe("bundled");

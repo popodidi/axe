@@ -379,8 +379,8 @@ function ConnectDesktop({ base, open, onOpenChange }: { base: string; open: bool
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="Connect Axe Desktop"
-      description="A one-time link for Axe Desktop on your Mac: it connects to this server and gets its own API key. The link works once and expires in 10 minutes."
+      title="Connect Axe"
+      description="A one-time link for Axe on your Mac: it connects to this server and gets its own API key. The link works once and expires in 10 minutes."
       busy={busy}
       onClosed={() => {
         setCode(null);
@@ -393,7 +393,7 @@ function ConnectDesktop({ base, open, onOpenChange }: { base: string; open: bool
               Done
             </Button>
             <Button size="md" variant="primary" onClick={() => window.location.assign(link)}>
-              Open in Axe Desktop
+              Open in Axe
             </Button>
           </>
         ) : (
@@ -460,7 +460,7 @@ export function NodeList({
       ) : (
         <Panel aria-label="Nodes">
           <PanelHead label="Fleet" meta={`${all.length} enrolled · ${active} active`}>
-            <Button onClick={() => setDesktop(true)}>Connect Axe Desktop</Button>
+            <Button onClick={() => setDesktop(true)}>Connect Axe</Button>
             <Button variant="primary" onClick={() => setAdding(true)}>
               Add node
             </Button>

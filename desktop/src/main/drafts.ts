@@ -7,6 +7,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
+  isCanonicalDraftEmpty,
   sanitizeCanonicalDraft,
   storedEntryToWire,
   wireToStoredEntry,
@@ -39,8 +40,9 @@ export class DraftStore {
             this.drafts.set(k, raw);
           } else if (v.version === VERSION && raw && typeof raw === "object") {
             const clean = sanitizeCanonicalDraft(raw);
-            if (clean && clean.text) {
-              this.drafts.set(k, clean.mentions.length > 0 ? clean : clean.text);
+            if (clean && !isCanonicalDraftEmpty(clean)) {
+              const hasExtra = clean.mentions.length > 0 || (clean.attachments && clean.attachments.length > 0);
+              this.drafts.set(k, hasExtra ? clean : clean.text);
             }
           }
         }
@@ -58,7 +60,7 @@ export class DraftStore {
   set(key: string, text: string) {
     if (text) {
       const entry = wireToStoredEntry(text);
-      const isEmpty = typeof entry === "string" ? !entry : !entry.text;
+      const isEmpty = typeof entry === "string" ? !entry : isCanonicalDraftEmpty(entry);
       if (isEmpty) this.drafts.delete(key);
       else this.drafts.set(key, entry);
     } else {

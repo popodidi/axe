@@ -1,4 +1,4 @@
-# Axe Desktop for macOS on Apple Silicon (axe-desktop-app.md §3.4, §3.7):
+# Axe for macOS on Apple Silicon (axe-desktop-app.md §3.4, §3.7):
 # an arm64 .dmg to install and a .zip (the signed auto-update feed).
 #
 # Unsigned by default: `dist:mac` sets CSC_IDENTITY_AUTO_DISCOVERY=false
@@ -21,7 +21,7 @@
 # `axe upgrade` refuses to replace it there (crates/axe/src/upgrade.rs);
 # the app updates it. Settings links it into PATH (src/main/cli/).
 appId: io.axe-os.desktop
-productName: Axe Desktop
+productName: Axe
 copyright: Copyright © axe-os contributors
 directories:
   output: dist
@@ -38,9 +38,9 @@ extraResources:
   - from: ../target/release/axe
     to: bin/axe
 # `axe-desktop://connect?server=…&code=…` (Cloud Console, the Portal's
-# Connect Axe Desktop) opens the pairing dialog (src/main/index.ts).
+# Connect Axe) opens the pairing dialog (src/main/index.ts).
 protocols:
-  - name: Axe Desktop
+  - name: Axe
     schemes:
       - axe-desktop
 # The app icon from the Axe OS mark: `node scripts/make_icons.mjs` draws
@@ -62,10 +62,11 @@ mac:
   extendInfo:
     # Shown when macOS asks to allow Local Network access (macOS 15+): a
     # server on the LAN (http://<host>.lan, 192.168.x.x) needs it.
-    NSLocalNetworkUsageDescription: Axe Desktop connects to axe servers on your local network.
+    NSLocalNetworkUsageDescription: Axe connects to axe servers on your local network.
     # Shown when macOS asks to allow the microphone (voice input).
-    NSMicrophoneUsageDescription: Axe Desktop records your voice input and turns it into text on this Mac.
-  # The .zip; the .dmg names itself below.
+    NSMicrophoneUsageDescription: Axe records your voice input and turns it into text on this Mac.
+  # Keep the `Axe-Desktop-` artifact prefix so already-installed `Axe Desktop.app`
+  # clients discover and update to `Axe.app` on the existing GitHub Releases feed.
   artifactName: Axe-Desktop-${version}-${arch}-mac.${ext}
 win:
   icon: build/icon.ico

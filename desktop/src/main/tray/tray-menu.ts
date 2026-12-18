@@ -122,7 +122,7 @@ export function nodeText(m: TrayModel, p: ProfileView | undefined): string {
     case "stopped":
       return "Stopped";
     case "unmanaged":
-      return "Not run by Desktop";
+      return "Not run by Axe";
     default:
       return "Off";
   }
@@ -156,7 +156,7 @@ export function trayMenu(m: TrayModel, act: TrayActions): MenuItemConstructorOpt
   if (a.core) items.push(info("core", `Core update waits for ${plural(a.core.runs, "active run")}`));
   items.push(
     { type: "separator" },
-    { id: "open", label: "Open Axe Desktop", click: () => act.open() },
+    { id: "open", label: "Open Axe", click: () => act.open() },
     { id: "portal", label: "Open Portal in Browser ↗", enabled: !!p && m.conn.status === "connected", click: () => act.openPortal() },
     {
       id: "switch",
@@ -214,15 +214,15 @@ export function trayMenu(m: TrayModel, act: TrayActions): MenuItemConstructorOpt
       click: () => act.checkUpdates(),
     },
   );
-  if (u.nodeSkew) items.push(info("node-skew", `Local node paused: ${u.nodeSkew.host} needs protocol ${u.nodeSkew.need} — update Axe Desktop`));
+  if (u.nodeSkew) items.push(info("node-skew", `Local node paused: ${u.nodeSkew.host} needs protocol ${u.nodeSkew.need} — update Axe`));
   if (u.phase === "available" && u.release)
     items.push({ id: "update-download", label: `Update Available (v${u.release.version}) — Download DMG ↗`, click: () => act.downloadUpdate() });
   if (u.phase === "ready" && u.release)
     items.push({ id: "update-install", label: `Update Ready (v${u.release.version}) — Restart to Install`, click: () => act.installUpdate() });
   items.push(
     { type: "separator" },
-    { id: "quit", label: "Quit Desktop", accelerator: "CommandOrControl+Q", click: () => act.quit() },
+    { id: "quit", label: "Quit Axe", accelerator: "CommandOrControl+Q", click: () => act.quit() },
   );
-  if (managed) items.push({ id: "quit-stop", label: "Quit Desktop & Stop Local Daemons", click: () => act.quitAndStop() });
+  if (managed) items.push({ id: "quit-stop", label: "Quit Axe & Stop Local Daemons", click: () => act.quitAndStop() });
   return items;
 }

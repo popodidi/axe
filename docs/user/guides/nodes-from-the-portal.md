@@ -1,6 +1,6 @@
 ---
 title: "Nodes from the portal"
-description: "The portal's Nodes view (the fleet, its alerts, a node's overview, speech-to-text model, metrics, runtimes and daemon log; Add node, Connect Axe Desktop, drain, rotate key, reconcile, remove), Settings' Runtimes grouped by node and Rules, Stats' node picker, moving a bot to another node, and node filters on Bots, Tasks and Services."
+description: "The portal's Nodes view (the fleet, its alerts, a node's overview, speech-to-text model, metrics, runtimes and daemon log; Add node, Connect Axe, drain, rotate key, reconcile, remove), Settings' Runtimes grouped by node and Rules, Stats' node picker, moving a bot to another node, and node filters on Bots, Tasks and Services."
 ---
 
 Paths in `web/` unless noted. Every action here is a portal write on the
@@ -30,12 +30,12 @@ with a copy button, to run on the new host within 10 minutes. The host
 makes its own Ed25519 key; no key is shown or copied. A taken name gets a
 `-2` suffix. Then start the node there with `axe node`.
 
-**Connect Axe Desktop** makes the owner's one-time Desktop link
+**Connect Axe** makes the owner's one-time Desktop link
 (`POST /api/tokens/pairing`, the same as `axe token pair`): an
 `axe-desktop://connect?server=<url>&pair=<code>` line with a copy button and
-**Open in Axe Desktop**. Desktop trades the code for its own API key, so no
+**Open in Axe**. Desktop trades the code for its own API key, so no
 key is typed; the link works once and expires in 10 minutes
-([Axe Desktop](desktop.md#5b-a-local-node-on-a-remote-server)).
+([Axe (macOS)](desktop.md#5b-a-local-node-on-a-remote-server)).
 
 ## A node
 
