@@ -70,13 +70,18 @@ export function useRcDrive(): { drive: RcDriveView; flashTarget: "companion" | "
   }, [api, active]);
 
   // Owner input pauses an active bot driver until 2 s after last input.
+  // Exclude the drive pill ([data-rc-chrome]) and consent dialog ([data-rc-consent]
+  // or while a consent prompt is open) so answering a settings/destructive prompt
+  // does not immediately pause the driver and fail the approved write with rc_user_active.
   const hasDriver = drive.driver !== null;
+  const hasPrompt = drive.prompt !== null;
   useEffect(() => {
-    if (!hasDriver) return;
+    if (!hasDriver || hasPrompt) return;
     const report = (e: Event) => {
-      // Clicking Resume / Take over in the drive pill should act directly, not re-pause.
+      // Clicking Resume / Take over in the drive pill or buttons in the consent
+      // modal should act directly, not re-pause.
       const target = e.target as HTMLElement | null;
-      if (target?.closest?.("[data-rc-chrome]")) return;
+      if (target?.closest?.("[data-rc-chrome], [data-rc-consent]")) return;
       if (e instanceof KeyboardEvent && (e.metaKey || e.ctrlKey) && e.key === ".") return;
       const now = Date.now();
       if (now - lastInputAt.current < 200) return;
@@ -89,7 +94,7 @@ export function useRcDrive(): { drive: RcDriveView; flashTarget: "companion" | "
       removeEventListener("pointerdown", report, true);
       removeEventListener("keydown", report, true);
     };
-  }, [api, hasDriver]);
+  }, [api, hasDriver, hasPrompt]);
 
   return { drive, flashTarget };
 }
@@ -115,12 +120,19 @@ export function RcDrivePill({ drive }: { drive: RcDriveView }) {
   if (drive.driver?.state === "driving") {
     const bot = drive.driver.bot;
     const last = drive.lastChange && !drive.lastChange.isOwner && drive.lastChange.actor === bot ? drive.lastChange.summary : null;
+    const detail = `${bot} is controlling this window${last ? ` · ${last}` : ""}. Click Take over or press ⌘. to stop.`;
     return (
-      <div className={styles.pill} data-testid="rc-drive-pill" data-tone="driving" data-rc-chrome="" role="status">
+      <div
+        className={styles.pill}
+        data-testid="rc-drive-pill"
+        data-tone="driving"
+        data-rc-chrome=""
+        role="status"
+        title={detail}
+        aria-label={detail}
+      >
         <span className={styles.dot} aria-hidden="true" />
-        <span className={styles.pillText}>
-          {bot} is controlling this window{last ? ` · ${last}` : ""}
-        </span>
+        <span className={styles.pillText}>{bot} · Driving</span>
         <kbd className={styles.kbd} aria-hidden="true">
           ⌘.
         </kbd>
@@ -147,10 +159,19 @@ export function RcDrivePill({ drive }: { drive: RcDriveView }) {
   }
   if (drive.watcher) {
     const bot = drive.watcher.bot;
+    const detail = `${bot} can see this window (read only). Click Stop or press ⌘. to revoke.`;
     return (
-      <div className={styles.pill} data-testid="rc-drive-pill" data-tone="watching" data-rc-chrome="" role="status">
+      <div
+        className={styles.pill}
+        data-testid="rc-drive-pill"
+        data-tone="watching"
+        data-rc-chrome=""
+        role="status"
+        title={detail}
+        aria-label={detail}
+      >
         <span className={styles.dot} data-hollow="" aria-hidden="true" />
-        <span className={styles.pillText}>{bot} can see this window · read only</span>
+        <span className={styles.pillText}>{bot} · Watching</span>
         <button type="button" className={styles.pillBtn} data-testid="rc-stop" onClick={() => void api.rcTakeOver()}>
           Stop
         </button>
@@ -232,7 +253,7 @@ export function RcConsentDialog({ drive }: { drive: RcDriveView }) {
       title={title}
       busy={busy}
     >
-      <div className={styles.consentBody} data-testid="rc-consent-dialog">
+      <div className={styles.consentBody} data-testid="rc-consent-dialog" data-rc-consent="">
         {prompt.detail && (
           <div className={styles.consentReason} data-testid="rc-consent-detail">
             <code>{prompt.detail}</code>

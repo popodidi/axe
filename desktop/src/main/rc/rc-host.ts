@@ -29,8 +29,12 @@ import Ajv, { type ValidateFunction } from "ajv";
 import { DEFAULT_RC, type RcSettings, type Theme } from "../../shared/profiles";
 import {
   nearest,
+  RC_CONSENT_TIMEOUT_MAX_MS,
+  RC_CONSENT_TIMEOUT_MS,
+  RC_ENDED_RUNS_MAX,
   RC_IDLE_TIMEOUT_MS,
   RC_MAX_IN_FLIGHT_WRITES,
+  RC_MAX_PENDING_CONSENT,
   RC_MUTE_AFTER_REFUSALS,
   RC_PAUSE_RESUME_MS,
   RC_RATE_LIMIT_PER_SEC,
@@ -106,6 +110,7 @@ export type RcHostDeps = {
   now?: () => number;
   coalesceMs?: number;
   idleTimeoutMs?: number;
+  consentTimeoutMs?: number;
   pauseResumeMs?: number;
   undoWindowMs?: number;
 };
@@ -151,8 +156,18 @@ type LeaseRecord = {
   endReason?: RcLeaseEndReason;
 };
 
+type ConsentOutcome =
+  | { status: "approved"; decision: "allow_once" | "always_allow" }
+  | { status: "denied" }
+  | { status: "timed_out" }
+  | { status: "cancelled"; reason: RcLeaseEndReason | "cancelled" };
+
 type PendingPrompt = RcConsentPrompt & {
   fingerprint?: string;
+  rid?: number;
+  sid?: number;
+  timer: unknown;
+  resolve?: (outcome: ConsentOutcome) => void;
 };
 
 const err = (
@@ -214,6 +229,7 @@ export class RcHost {
   private readonly policy: RcPolicyStore;
   private readonly coalesceMs: number;
   private readonly idleTimeoutMs: number;
+  private readonly consentTimeoutMs: number;
   private readonly pauseResumeMs: number;
   private readonly undoWindowMs: number;
   readonly schemaRev: string;
@@ -260,6 +276,7 @@ export class RcHost {
     this.policy = deps.policy ?? memoryPolicy();
     this.coalesceMs = deps.coalesceMs ?? RC_WATCH_COALESCE_MS;
     this.idleTimeoutMs = deps.idleTimeoutMs ?? RC_IDLE_TIMEOUT_MS;
+    this.consentTimeoutMs = deps.consentTimeoutMs ?? RC_CONSENT_TIMEOUT_MS;
     this.pauseResumeMs = deps.pauseResumeMs ?? RC_PAUSE_RESUME_MS;
     this.undoWindowMs = deps.undoWindowMs ?? RC_UNDO_WINDOW_MS;
     const ajv = new Ajv({ allErrors: false, strict: true });
@@ -320,6 +337,7 @@ export class RcHost {
   onPolicyChanged(): void {
     const p = this.policy.get();
     if (!p.enabled) {
+      this.cancelAllPrompts("disabled");
       this.endAllLeases("disabled", false);
     } else {
       // If a bot was unmuted in Settings, reset its refusal counter.
@@ -328,6 +346,48 @@ export class RcHost {
       }
       this.emitDriveChange();
     }
+  }
+
+  /** Cancels a pending consent request whose caller disconnected or timed out (`rc_cancel`). */
+  cancelRequest(rid: number): boolean {
+    for (const [pid, p] of [...this.prompts.entries()]) {
+      if (p.rid === rid) {
+        this.resolvePrompt(pid, { status: "cancelled", reason: "cancelled" }, true);
+        this.emitDriveChange();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Called when the server signals a bot run finished (`rc_run_ended`, R7 = B).
+   * Immediately dismisses open prompts and clears Watching/Driving indicators
+   * without showing a "You took over" banner, and permanently marks the run ended. */
+  onRunEnded(run: number): void {
+    if (!Number.isSafeInteger(run) || run <= 0) return;
+    this.markEndedRun(run, "run_ended");
+    let changed = false;
+    for (const [pid, p] of [...this.prompts.entries()]) {
+      if (p.run === run) {
+        this.resolvePrompt(pid, { status: "cancelled", reason: "run_ended" }, false);
+        changed = true;
+      }
+    }
+    if (this.leases.has(run)) {
+      this.endLease(run, "run_ended", false);
+    } else if (changed) {
+      this.emitDriveChange();
+    }
+  }
+
+  /** Called when the server WebSocket drops or switches profile: cancels all
+   * pending prompts, closes watches, ends all active leases, and clears endedRuns. */
+  onDisconnect(): void {
+    this.cancelAllPrompts("disconnected");
+    this.unwatchAll();
+    this.endAllLeases("disconnected", false);
+    this.endedRuns.clear();
+    this.emitDriveChange();
   }
 
   /** Answers one relayed request. Never throws. */
@@ -343,20 +403,32 @@ export class RcHost {
       if (req.verb === "end") {
         return this.endVerb(actor);
       }
-      // Bot lease / consent gate BEFORE reading or touching any UI state.
+      // Pre-consent validation: reject unknown paths/actions, invalid schemas,
+      // read-only, private reads, and data writes BEFORE opening any prompt.
+      const preErr = this.validateBeforeConsent(req, actor);
+      if (preErr) return preErr;
+
+      // Bot lease / consent gate (awaits up to consent_timeout_ms when > 0).
       let lease: LeaseRecord | null = null;
       if (actor.kind === "bot") {
-        const gate = this.ensureBotLease(actor, req.reason);
+        const gate = await this.ensureBotLease(actor, req.reason, req.consent_timeout_ms, { rid: req.rid });
         if (!gate.ok) return gate.result;
         lease = gate.lease;
+        if (!this.policy.get().enabled) {
+          return err(403, "rc_denied", "Remote control is turned off in Settings", "enable Remote control in Settings > Remote control");
+        }
+        if (!this.leases.has(actor.run)) {
+          const endR = this.endedRuns.get(actor.run) ?? "ended";
+          return err(403, "rc_ended", `lease ended (${endR})`, undefined, { reason: endR });
+        }
       }
       switch (req.verb) {
         case "show":
           return await this.show(req.body, actor);
         case "set":
-          return await this.set(req.body, actor, lease, req.if_rev, req.reason);
+          return await this.set(req.body, actor, lease, req.if_rev, req.reason, req.consent_timeout_ms, req.rid);
         case "do":
-          return await this.act(req.path ?? "", req.body, actor, lease, req.if_rev, req.reason);
+          return await this.act(req.path ?? "", req.body, actor, lease, req.if_rev, req.reason, req.consent_timeout_ms, req.rid);
         default:
           return err(400, "rc_unknown", `unknown verb ${String(req.verb)}`, "show, set, do or end");
       }
@@ -365,9 +437,10 @@ export class RcHost {
     }
   }
 
-  /** Starts a watch stream (`rc_watch`): enforces access, leases, private
-   * paths, sends an initial `snapshot` (or `error`), then emits revisioned
-   * `patch` events (50 ms coalesced) and real `lease` events. */
+  /** Starts a watch stream (`rc_watch`): enforces access, pre-consent validation,
+   * leases (awaiting consent when consent_timeout_ms > 0), private paths, sends an
+   * initial `snapshot` (or `error`), then emits revisioned `patch` events (50 ms
+   * coalesced) and real `lease` events. */
   async watch(req: RcWatchRequest, emit: (ev: RcWatchEvent) => void): Promise<void> {
     try {
       if (!this.policy.get().enabled) {
@@ -385,27 +458,36 @@ export class RcHost {
         });
         return;
       }
-      if (actor.kind === "bot") {
-        const gate = this.ensureBotLease(actor, req.reason);
-        if (!gate.ok) {
-          emit({ type: "error", error: gate.result.error });
-          return;
-        }
-      }
       const requested = req.paths.length ? req.paths : undefined;
       const entries = this.manifest(requested).filter((e) => !e.action);
       if (requested && !entries.length) {
         emit({ type: "error", error: this.unknownError(requested[0], false) });
         return;
       }
+      if (actor.kind === "bot" && requested) {
+        // Explicit request for a private path -> rc_denied before prompting.
+        const priv = entries.find((e) => e.private);
+        if (priv) {
+          emit({ type: "error", error: rcError(403, "rc_denied", `${priv.name} is owner-only`) });
+          return;
+        }
+      }
       if (actor.kind === "bot") {
-        // Explicit request for a private path -> rc_denied; wildcard omits private paths.
-        if (requested) {
-          const priv = entries.find((e) => e.private);
-          if (priv) {
-            emit({ type: "error", error: rcError(403, "rc_denied", `${priv.name} is owner-only`) });
-            return;
-          }
+        const gate = await this.ensureBotLease(actor, req.reason, req.consent_timeout_ms, { sid: req.sid });
+        if (!gate.ok) {
+          emit({ type: "error", error: gate.result.error });
+          return;
+        }
+        if (!this.policy.get().enabled) {
+          emit({
+            type: "error",
+            error: rcError(403, "rc_denied", "Remote control is turned off in Settings", "enable Remote control in Settings > Remote control"),
+          });
+          return;
+        }
+        if (!this.leases.has(actor.run)) {
+          emit({ type: "error", error: rcError(403, "rc_ended", "lease ended", undefined, { reason: this.endedRuns.get(actor.run) ?? "ended" }) });
+          return;
         }
       }
       const visible = actor.kind === "owner" ? entries : entries.filter((e) => !e.private);
@@ -447,8 +529,17 @@ export class RcHost {
     }
   }
 
-  /** Stops one watch stream (`rc_unwatch`) and clears its coalesce timer. */
+  /** Stops one watch stream (`rc_unwatch`), clears its coalesce timer, and
+   * cancels any pending consent prompt waiting for that `sid`. */
   unwatch(sid: number): void {
+    let promptCancelled = false;
+    for (const [pid, p] of [...this.prompts.entries()]) {
+      if (p.sid === sid) {
+        this.resolvePrompt(pid, { status: "cancelled", reason: "cancelled" }, true);
+        promptCancelled = true;
+      }
+    }
+    if (promptCancelled) this.emitDriveChange();
     const w = this.watches.get(sid);
     if (!w) return;
     if (w.timer !== null) this.timers.clearTimeout(w.timer);
@@ -468,11 +559,13 @@ export class RcHost {
     const prompt = this.prompts.get(promptId);
     if (!prompt) return false;
     this.prompts.delete(promptId);
+    if (prompt.timer !== null) this.timers.clearTimeout(prompt.timer);
     if (prompt.kind === "lease") {
       const lease = this.leases.get(prompt.run);
-      if (!lease) {
+      if (!lease || this.endedRuns.has(prompt.run)) {
+        prompt.resolve?.({ status: "cancelled", reason: this.endedRuns.get(prompt.run) ?? "ended" });
         this.emitDriveChange();
-        return true;
+        return false;
       }
       if (decision === "deny") {
         const count = (this.refusals.get(prompt.bot) ?? 0) + 1;
@@ -483,6 +576,7 @@ export class RcHost {
             this.policy.set({ mutedBots: [...cur.mutedBots, prompt.bot].sort() });
           }
         }
+        prompt.resolve?.({ status: "denied" });
         this.endLease(prompt.run, "denied", false);
       } else {
         this.refusals.delete(prompt.bot);
@@ -497,10 +591,33 @@ export class RcHost {
         this.armIdle(lease);
         this.emitLeaseEvent(this.leaseView(lease));
         this.emitDriveChange();
+        prompt.resolve?.({ status: "approved", decision });
       }
       return true;
     }
     // Individual consent for a settings or destructive entry (no Always allow).
+    if (prompt.resolve) {
+      // If the owner explicitly approves a settings/destructive prompt for a
+      // momentarily paused driver, resume it so the approved action executes
+      // immediately rather than failing with rc_user_active.
+      if (decision !== "deny" && this.driverRun === prompt.run) {
+        const lease = this.leases.get(prompt.run);
+        if (lease && lease.state === "paused") {
+          if (this.pauseTimer !== null) {
+            this.timers.clearTimeout(this.pauseTimer);
+            this.pauseTimer = null;
+          }
+          this.pausedUntil = 0;
+          lease.state = "driving";
+          this.emitLeaseEvent(this.leaseView(lease));
+        }
+      }
+      // Single-shot continuation: resolve the waiting request directly without
+      // storing a reusable actionGrants entry.
+      this.emitDriveChange();
+      prompt.resolve(decision === "deny" ? { status: "denied" } : { status: "approved", decision });
+      return true;
+    }
     const grants = this.actionGrants.get(prompt.run) ?? new Map<string, "approved" | "denied">();
     if (prompt.fingerprint) {
       grants.set(prompt.fingerprint, decision === "deny" ? "denied" : "approved");
@@ -646,6 +763,91 @@ export class RcHost {
 
   // ---- internal lease & policy helpers -----------------------------------
 
+  private markEndedRun(run: number, reason: RcLeaseEndReason): void {
+    this.endedRuns.delete(run);
+    this.endedRuns.set(run, reason);
+    while (this.endedRuns.size > RC_ENDED_RUNS_MAX) {
+      const oldest = this.endedRuns.keys().next().value;
+      if (oldest === undefined) break;
+      this.endedRuns.delete(oldest);
+    }
+  }
+
+  private resolvePrompt(promptId: string, outcome: ConsentOutcome, deletePendingLease: boolean): void {
+    const prompt = this.prompts.get(promptId);
+    if (!prompt) return;
+    this.prompts.delete(promptId);
+    if (prompt.timer !== null) this.timers.clearTimeout(prompt.timer);
+    if (deletePendingLease && prompt.kind === "lease") {
+      const lease = this.leases.get(prompt.run);
+      if (lease && lease.state === "pending") {
+        this.leases.delete(prompt.run);
+      }
+    }
+    prompt.resolve?.(outcome);
+  }
+
+  private cancelAllPrompts(reason: RcLeaseEndReason): void {
+    for (const pid of [...this.prompts.keys()]) {
+      this.resolvePrompt(pid, { status: "cancelled", reason }, true);
+    }
+  }
+
+  private validateBeforeConsent(
+    req: RcRequest,
+    actor: { kind: "owner" } | { kind: "bot"; bot: string; run: number; principal: string },
+  ): RcResult | null {
+    switch (req.verb) {
+      case "show": {
+        const raw = (req.body as { paths?: unknown } | null)?.paths;
+        const paths = Array.isArray(raw) ? raw.filter((p): p is string => typeof p === "string") : undefined;
+        const entries = this.manifest(paths);
+        if (paths?.length && !entries.length) return this.unknown(paths[0], false);
+        if (actor.kind === "bot" && paths?.length) {
+          const priv = entries.find((e) => e.private);
+          if (priv) return err(403, "rc_denied", `${priv.name} is owner-only`);
+        }
+        return null;
+      }
+      case "set": {
+        const body = req.body;
+        if (typeof body !== "object" || body === null || Array.isArray(body) || !Object.keys(body).length) {
+          return err(400, "rc_invalid", "set takes an object of path -> value");
+        }
+        for (const [name, value] of Object.entries(body as Record<string, unknown>)) {
+          const e = this.entries.get(name);
+          if (!e || e.action) return this.unknown(name, false);
+          if (e.kind === "read") return err(403, "rc_denied", `${name} is read-only`);
+          const bad = this.invalid(name, value);
+          if (bad) return bad;
+          if (actor.kind === "bot" && e.scope === "data") {
+            return err(403, "rc_denied", `${e.name} is a data entry and never bot-writable`);
+          }
+        }
+        return null;
+      }
+      case "do": {
+        const name = req.path ?? "";
+        const e = this.entries.get(name);
+        if (!e?.action) return this.unknown(name, true);
+        const args = req.body ?? {};
+        const bad = this.invalid(name, args);
+        if (bad) return bad;
+        if (actor.kind === "bot" && e.scope === "data") {
+          return err(403, "rc_denied", `${e.name} is a data entry and never bot-writable`);
+        }
+        return null;
+      }
+      default:
+        return err(400, "rc_unknown", `unknown verb ${String(req.verb)}`, "show, set, do or end");
+    }
+  }
+
+  private normalizeConsentTimeout(raw?: number): number {
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return 0;
+    return Math.min(Math.round(raw), RC_CONSENT_TIMEOUT_MAX_MS);
+  }
+
   private leaseView(l: LeaseRecord, stateOverride?: RcLeaseState, endReason?: RcLeaseEndReason): RcLeaseView {
     const state = stateOverride ?? l.state;
     const reason = endReason ?? l.endReason;
@@ -660,10 +862,12 @@ export class RcHost {
     };
   }
 
-  private ensureBotLease(
+  private async ensureBotLease(
     actor: { bot: string; run: number; principal: string },
-    reason?: string,
-  ): { ok: true; lease: LeaseRecord } | { ok: false; result: { ok: false; error: RcError } } {
+    reason: string | undefined,
+    consentTimeoutMsRaw: number | undefined,
+    ids: { rid?: number; sid?: number },
+  ): Promise<{ ok: true; lease: LeaseRecord } | { ok: false; result: { ok: false; error: RcError } }> {
     const ended = this.endedRuns.get(actor.run);
     if (ended) {
       return {
@@ -681,7 +885,7 @@ export class RcHost {
           ok: false,
           result: {
             ok: false,
-            error: rcError(409, "rc_consent_pending", `waiting for the owner's consent for ${actor.bot}`, "retry after the owner answers the prompt"),
+            error: rcError(409, "rc_consent_pending", `waiting for the owner's consent for ${actor.bot}`, "wait for the pending request or retry after the owner answers"),
           },
         };
       }
@@ -729,11 +933,22 @@ export class RcHost {
           ok: false,
           result: {
             ok: false,
-            error: rcError(409, "rc_consent_pending", `consent prompt already open for ${actor.bot}`, "retry after the owner answers the prompt"),
+            error: rcError(409, "rc_consent_pending", `consent prompt already open for ${actor.bot}`, "wait for the pending request or retry after the owner answers"),
           },
         };
       }
     }
+    // Bounded pending consent prompts across distinct bots.
+    if (this.prompts.size >= RC_MAX_PENDING_CONSENT) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          error: rcError(429, "rc_busy", `too many consent prompts pending (max ${RC_MAX_PENDING_CONSENT})`, "retry after an open prompt is answered"),
+        },
+      };
+    }
+    const waitMs = this.normalizeConsentTimeout(consentTimeoutMsRaw);
     const lease: LeaseRecord = {
       run: actor.run,
       bot: actor.bot,
@@ -749,14 +964,81 @@ export class RcHost {
     };
     this.leases.set(actor.run, lease);
     const id = `rcp-${this.nextPromptId++}`;
-    this.prompts.set(id, { id, kind: "lease", run: actor.run, bot: actor.bot, reason: cleanReason });
-    this.emitLeaseEvent(this.leaseView(lease));
-    this.emitDriveChange();
+    if (waitMs <= 0) {
+      // --no-wait / legacy server: open non-executing lease prompt with bounded
+      // expiry so no orphan request is queued, and return rc_consent_pending now.
+      const timer = this.timers.setTimeout(() => {
+        this.resolvePrompt(id, { status: "timed_out" }, true);
+        this.emitDriveChange();
+      }, this.consentTimeoutMs);
+      this.prompts.set(id, { id, kind: "lease", run: actor.run, bot: actor.bot, reason: cleanReason, timer });
+      this.emitLeaseEvent(this.leaseView(lease));
+      this.emitDriveChange();
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          error: rcError(409, "rc_consent_pending", `waiting for the owner's consent for ${actor.bot}`, "retry after the owner answers the prompt"),
+        },
+      };
+    }
+    const outcome = await new Promise<ConsentOutcome>((resolve) => {
+      const timer = this.timers.setTimeout(() => {
+        this.resolvePrompt(id, { status: "timed_out" }, true);
+        this.emitDriveChange();
+      }, waitMs);
+      this.prompts.set(id, {
+        id,
+        kind: "lease",
+        run: actor.run,
+        bot: actor.bot,
+        reason: cleanReason,
+        rid: ids.rid,
+        sid: ids.sid,
+        timer,
+        resolve,
+      });
+      this.emitLeaseEvent(this.leaseView(lease));
+      this.emitDriveChange();
+    });
+    if (outcome.status === "approved") {
+      const active = this.leases.get(actor.run);
+      if (!active || active.state === "pending") {
+        const endR = this.endedRuns.get(actor.run) ?? "ended";
+        return {
+          ok: false,
+          result: { ok: false, error: rcError(403, "rc_ended", `lease ended (${endR})`, undefined, { reason: endR }) },
+        };
+      }
+      return { ok: true, lease: active };
+    }
+    if (outcome.status === "denied") {
+      return {
+        ok: false,
+        result: { ok: false, error: rcError(403, "rc_denied", `the owner refused control for ${actor.bot}`) },
+      };
+    }
+    if (outcome.status === "timed_out") {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          error: rcError(
+            408,
+            "rc_consent_timeout",
+            `no consent answer for ${actor.bot} within ${waitMs} ms`,
+            "ask again when the owner is ready, or pass a longer --consent-timeout",
+          ),
+        },
+      };
+    }
     return {
       ok: false,
       result: {
         ok: false,
-        error: rcError(409, "rc_consent_pending", `waiting for the owner's consent for ${actor.bot}`, "retry after the owner answers the prompt"),
+        error: rcError(403, "rc_ended", `consent cancelled (${outcome.reason})`, undefined, {
+          reason: outcome.reason === "cancelled" ? "ended" : outcome.reason,
+        }),
       },
     };
   }
@@ -802,10 +1084,12 @@ export class RcHost {
       lease.idleTimer = null;
     }
     this.leases.delete(run);
-    this.endedRuns.set(run, reason);
+    this.markEndedRun(run, reason);
     this.actionGrants.delete(run);
     for (const [pid, p] of [...this.prompts.entries()]) {
-      if (p.run === run) this.prompts.delete(pid);
+      if (p.run === run) {
+        this.resolvePrompt(pid, { status: "cancelled", reason }, false);
+      }
     }
     if (this.driverRun === run) {
       this.driverRun = null;
@@ -926,14 +1210,16 @@ export class RcHost {
     return null;
   }
 
-  private checkScopeConsent(
+  private async checkScopeConsent(
     entries: RcEntry[],
     lease: LeaseRecord,
     verb: "set" | "do",
     path: string | undefined,
     body: unknown,
     reason?: string,
-  ): RcResult | null {
+    consentTimeoutMsRaw?: number,
+    rid?: number,
+  ): Promise<RcResult | null> {
     for (const e of entries) {
       if (e.scope === "data") {
         return err(403, "rc_denied", `${e.name} is a data entry and never bot-writable`);
@@ -954,23 +1240,78 @@ export class RcHost {
     }
     for (const p of this.prompts.values()) {
       if (p.bot === lease.bot) {
-        return err(409, "rc_consent_pending", `consent prompt already open for ${lease.bot}`, "retry after the owner answers the prompt");
+        return err(409, "rc_consent_pending", `consent prompt already open for ${lease.bot}`, "wait for the pending request or retry after the owner answers");
       }
+    }
+    if (this.prompts.size >= RC_MAX_PENDING_CONSENT) {
+      return err(429, "rc_busy", `too many consent prompts pending (max ${RC_MAX_PENDING_CONSENT})`, "retry after an open prompt is answered");
     }
     const kind: RcConsentKind = sensitive.some((e) => e.kind === "destructive") ? "destructive" : "settings";
     const detail = verb === "set" ? Object.entries(body as Record<string, unknown>).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ") : `${path ?? ""}`;
     const id = `rcp-${this.nextPromptId++}`;
-    this.prompts.set(id, {
-      id,
-      kind,
-      run: lease.run,
-      bot: lease.bot,
-      reason: reason?.trim() || lease.reason,
-      detail,
-      fingerprint: fp,
+    const waitMs = this.normalizeConsentTimeout(consentTimeoutMsRaw);
+    if (waitMs <= 0) {
+      // --no-wait: no orphan executable request is queued; prompt expires cleanly.
+      const timer = this.timers.setTimeout(() => {
+        this.resolvePrompt(id, { status: "timed_out" }, false);
+        this.emitDriveChange();
+      }, this.consentTimeoutMs);
+      this.prompts.set(id, {
+        id,
+        kind,
+        run: lease.run,
+        bot: lease.bot,
+        reason: reason?.trim() || lease.reason,
+        detail,
+        fingerprint: fp,
+        timer,
+      });
+      this.emitDriveChange();
+      return err(409, "rc_consent_pending", `waiting for the owner's consent for ${detail}`, "retry after the owner answers the prompt");
+    }
+    const outcome = await new Promise<ConsentOutcome>((resolve) => {
+      const timer = this.timers.setTimeout(() => {
+        this.resolvePrompt(id, { status: "timed_out" }, false);
+        this.emitDriveChange();
+      }, waitMs);
+      this.prompts.set(id, {
+        id,
+        kind,
+        run: lease.run,
+        bot: lease.bot,
+        reason: reason?.trim() || lease.reason,
+        detail,
+        fingerprint: fp,
+        rid,
+        timer,
+        resolve,
+      });
+      this.emitDriveChange();
     });
-    this.emitDriveChange();
-    return err(409, "rc_consent_pending", `waiting for the owner's consent for ${detail}`, "retry after the owner answers the prompt");
+    if (outcome.status === "approved") {
+      if (!this.policy.get().enabled) {
+        return err(403, "rc_denied", "Remote control is turned off in Settings", "enable Remote control in Settings > Remote control");
+      }
+      if (!this.leases.has(lease.run)) {
+        const endR = this.endedRuns.get(lease.run) ?? "ended";
+        return err(403, "rc_ended", `lease ended (${endR})`, undefined, { reason: endR });
+      }
+      return null;
+    }
+    if (outcome.status === "denied") {
+      return err(403, "rc_denied", `the owner refused ${sensitive.map((e) => e.name).join(", ")}`);
+    }
+    if (outcome.status === "timed_out") {
+      return err(
+        408,
+        "rc_consent_timeout",
+        `no consent answer for ${detail} within ${waitMs} ms`,
+        "ask again when the owner is ready, or pass a longer --consent-timeout",
+      );
+    }
+    return err(403, "rc_ended", `consent cancelled (${outcome.reason})`, undefined, {
+      reason: outcome.reason === "cancelled" ? "ended" : outcome.reason,
+    });
   }
 
   private flush(w: WatchEntry): void {
@@ -1075,6 +1416,8 @@ export class RcHost {
     lease: LeaseRecord | null,
     ifRev?: number,
     reason?: string,
+    consentTimeoutMs?: number,
+    rid?: number,
   ): Promise<RcResult> {
     if (typeof body !== "object" || body === null || Array.isArray(body) || !Object.keys(body).length) {
       return err(400, "rc_invalid", "set takes an object of path -> value");
@@ -1090,7 +1433,7 @@ export class RcHost {
       touched.push(e);
     }
     if (actor.kind === "bot" && lease) {
-      const scopeErr = this.checkScopeConsent(touched, lease, "set", undefined, patch, reason);
+      const scopeErr = await this.checkScopeConsent(touched, lease, "set", undefined, patch, reason, consentTimeoutMs, rid);
       if (scopeErr) return scopeErr;
       const driveErr = this.checkDriverAndPause(lease);
       if (driveErr) return driveErr;
@@ -1183,6 +1526,8 @@ export class RcHost {
     lease: LeaseRecord | null,
     ifRev?: number,
     reason?: string,
+    consentTimeoutMs?: number,
+    rid?: number,
   ): Promise<RcResult> {
     const e = this.entries.get(name);
     if (!e?.action) return this.unknown(name, true);
@@ -1190,7 +1535,7 @@ export class RcHost {
     const bad = this.invalid(name, args);
     if (bad) return bad;
     if (actor.kind === "bot" && lease) {
-      const scopeErr = this.checkScopeConsent([e], lease, "do", name, args, reason);
+      const scopeErr = await this.checkScopeConsent([e], lease, "do", name, args, reason, consentTimeoutMs, rid);
       if (scopeErr) return scopeErr;
       const driveErr = this.checkDriverAndPause(lease);
       if (driveErr) return driveErr;

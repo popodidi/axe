@@ -4,7 +4,7 @@
  * never half-applied.
  */
 import type { Chat, ChatMessage, AxeNotification, NotifCursor } from "./api-types";
-import type { RcRequest, RcUnwatch, RcWatchRequest } from "./rc";
+import type { RcCancel, RcRequest, RcRunEnded, RcUnwatch, RcWatchRequest } from "./rc";
 
 type Tagged = { chat_id: number; parent_chat_id?: number; root_message_id?: number };
 
@@ -33,6 +33,8 @@ export type Frame =
   /** Remote control (`?rc=1`): a relayed request, watch control, or a
    * refused `rc_hello`. Main answers them; the renderer never sees them. */
   | ({ type: "rc_req" } & RcRequest)
+  | ({ type: "rc_cancel" } & RcCancel)
+  | ({ type: "rc_run_ended" } & RcRunEnded)
   | ({ type: "rc_watch" } & RcWatchRequest)
   | ({ type: "rc_unwatch" } & RcUnwatch)
   | { type: "rc_error"; error: string };
@@ -41,7 +43,17 @@ export type Frame =
  * a (re)connect to a server with notifications, whose unread set to read
  * again over the API. */
 export type BridgeEvent =
-  | Exclude<Frame, { type: "hello" } | { type: "ready" } | { type: "rc_req" } | { type: "rc_watch" } | { type: "rc_unwatch" } | { type: "rc_error" }>
+  | Exclude<
+      Frame,
+      | { type: "hello" }
+      | { type: "ready" }
+      | { type: "rc_req" }
+      | { type: "rc_cancel" }
+      | { type: "rc_run_ended" }
+      | { type: "rc_watch" }
+      | { type: "rc_unwatch" }
+      | { type: "rc_error" }
+    >
   | { type: "resync" }
   | { type: "notifications_sync"; cursor: NotifCursor };
 
@@ -144,6 +156,8 @@ export function parseFrame(text: string): Frame | null {
       if (v.path !== undefined && v.path !== null && !str(v.path)) return null;
       if (v.if_rev !== undefined && v.if_rev !== null && !num(v.if_rev)) return null;
       if (v.reason !== undefined && v.reason !== null && !str(v.reason)) return null;
+      if (v.consent_timeout_ms !== undefined && v.consent_timeout_ms !== null && (!num(v.consent_timeout_ms) || v.consent_timeout_ms < 0)) return null;
+      if (v.timeout_ms !== undefined && v.timeout_ms !== null && (!num(v.timeout_ms) || v.timeout_ms <= 0)) return null;
       return {
         type: "rc_req",
         rid: v.rid,
@@ -153,19 +167,29 @@ export function parseFrame(text: string): Frame | null {
         body: v.body ?? null,
         ...(num(v.if_rev) ? { if_rev: v.if_rev } : {}),
         ...(str(v.reason) ? { reason: v.reason } : {}),
+        ...(num(v.consent_timeout_ms) ? { consent_timeout_ms: v.consent_timeout_ms } : {}),
+        ...(num(v.timeout_ms) ? { timeout_ms: v.timeout_ms } : {}),
       };
     }
+    case "rc_cancel":
+      return num(v.rid) ? { type: "rc_cancel", rid: v.rid } : null;
+    case "rc_run_ended":
+      return num(v.run) ? { type: "rc_run_ended", run: v.run } : null;
     case "rc_watch": {
       const a = v.actor;
       if (!num(v.sid) || !obj(a) || !str(a.principal) || !str(a.kind)) return null;
       if (v.paths !== undefined && (!Array.isArray(v.paths) || !v.paths.every(str))) return null;
       if (v.reason !== undefined && v.reason !== null && !str(v.reason)) return null;
+      if (v.consent_timeout_ms !== undefined && v.consent_timeout_ms !== null && (!num(v.consent_timeout_ms) || v.consent_timeout_ms < 0)) return null;
+      if (v.timeout_ms !== undefined && v.timeout_ms !== null && (!num(v.timeout_ms) || v.timeout_ms <= 0)) return null;
       return {
         type: "rc_watch",
         sid: v.sid,
         actor: { principal: a.principal, kind: a.kind as RcRequest["actor"]["kind"], run: num(a.run) ? a.run : null },
         paths: Array.isArray(v.paths) ? (v.paths as string[]) : [],
         ...(str(v.reason) ? { reason: v.reason } : {}),
+        ...(num(v.consent_timeout_ms) ? { consent_timeout_ms: v.consent_timeout_ms } : {}),
+        ...(num(v.timeout_ms) ? { timeout_ms: v.timeout_ms } : {}),
       };
     }
     case "rc_unwatch":

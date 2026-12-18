@@ -133,17 +133,20 @@ request, with the caller it verified, to one of them.
   path filtering, 50 ms patch coalescing, real `lease` events, monotonic
   `rev`), and all policy enforced in Main independent of renderer visibility:
   owner calls apply directly (pausing any bot driver); task and non-run calls
-  get `rc_denied`; bot runs hold per-run leases with consent (**Allow once**
-  for this run or local revocable **Always allow**), 3-refusal muting,
+  get `rc_denied`; bot runs hold per-run leases with bounded consent continuation
+  (**Allow once** for this run or local revocable **Always allow**, executing the
+  validated request once on approval; `rc_consent_timeout` on expiry; `rc_cancel`
+  and `rc_run_ended` immediate cleanup), 3-refusal muting,
   individual consent for `settings`/`destructive` entries, `private` read and
   `data` write enforcement, one driver at a time (`rc_in_use`), human-wins
   2 s pause (`rc_user_active`), optimistic `if_rev` checks (`rc_conflict`),
-  bounded writes (20/s, 4 in flight), 2 min idle expiry, `axe rc end`, `⌘.`
+  bounded writes (20/s, 4 in flight), 2 min idle expiry fallback, `axe rc end`, `⌘.`
   takeover, and 10 s inverse-patch Undo / Undo all preserving subsequent
   human edits.
 - `src/renderer/components/rc-drive.tsx`: the Layer-4 consent dialog (above
-  global search ⌘K), full-window info-blue driving frame, chrome strip pill
-  (Watching / Driving / Paused / Taken over with Undo all), one-shot touched
+  global search ⌘K), full-window info-blue driving frame, compact chrome strip pill
+  (`<bot> · Watching` + Stop / `<bot> · Driving` + Take over, with full detail in
+  tooltip/aria-label; Paused; Taken over with Undo all), one-shot touched
   flash (off under reduced motion), attribution line with Undo, `⌘.` takeover
   (also in ⌘K), and **Settings → Remote Control** (On/Off, revocable allowed
   bots, muted bots).
@@ -158,9 +161,9 @@ request, with the caller it verified, to one of them.
 - `ClientBridge` opens the chat socket with `?rc=1` on a server with
   capability `rc`, sends `rc_hello` (the profile's random `rcClientId` in
   `profiles.json`, this Mac's name) after `hello`, answers each `rc_req`
-  with `rc_res` on the socket it came on, and forwards `rc_watch` /
-  `rc_unwatch` / `rc_event` (tearing down all watchers on disconnect or
-  profile switch).
+  with `rc_res` on the socket it came on, forwards `rc_cancel` / `rc_run_ended` /
+  `rc_watch` / `rc_unwatch` / `rc_event`, and calls `rcHost.onDisconnect()` on
+  disconnect or profile switch (cancelling prompts, watches and active leases).
 
 ## First run
 

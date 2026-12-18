@@ -45,12 +45,25 @@ export type RcRequest = {
   body: unknown;
   if_rev?: number;
   reason?: string;
+  /** Bounded consent wait in ms (`0` or omitted = no wait / immediate `rc_consent_pending`). */
+  consent_timeout_ms?: number;
+  /** Execution timeout in ms after consent is granted or not needed. */
+  timeout_ms?: number;
 };
-export type RcWatchRequest = { sid: number; actor: RcActor; paths: string[]; reason?: string };
+export type RcWatchRequest = {
+  sid: number;
+  actor: RcActor;
+  paths: string[];
+  reason?: string;
+  consent_timeout_ms?: number;
+  timeout_ms?: number;
+};
 export type RcUnwatch = { sid: number };
+export type RcCancel = { rid: number };
+export type RcRunEnded = { run: number };
 
 export type RcLeaseState = "pending" | "watching" | "driving" | "paused" | "ended";
-export type RcLeaseEndReason = "ended" | "taken_over" | "idle" | "disabled" | "denied" | "disconnected";
+export type RcLeaseEndReason = "ended" | "taken_over" | "idle" | "disabled" | "denied" | "disconnected" | "run_ended";
 
 /** One per-run bot lease, exposed read-only as `rc.leases` and in `lease` watch events. */
 export type RcLeaseView = {
@@ -149,8 +162,15 @@ export const RC_LEVEL = 1;
 export const RC_UI_TIMEOUT_MS = 4000;
 /** Watch patch coalescing window in ms. */
 export const RC_WATCH_COALESCE_MS = 50;
-/** Lease idle expiry: 2 minutes without an rc call (R7 A). */
+/** Lease idle expiry: 2 minutes without an rc call (fallback beside R7 = B `rc_run_ended`). */
 export const RC_IDLE_TIMEOUT_MS = 120_000;
+/** Default and max bounded consent wait in ms (C1 Option A). */
+export const RC_CONSENT_TIMEOUT_MS = 60_000;
+export const RC_CONSENT_TIMEOUT_MAX_MS = 120_000;
+/** Max concurrent pending consent prompts across distinct bots (`rc_busy` beyond). */
+export const RC_MAX_PENDING_CONSENT = 4;
+/** Bounded LRU capacity of `endedRuns` remembered per connection. */
+export const RC_ENDED_RUNS_MAX = 1_000;
 /** Human-wins pause: bot driver resumes 2 s after last owner input. */
 export const RC_PAUSE_RESUME_MS = 2_000;
 /** Undo all window after takeover/lease end: 10 seconds. */

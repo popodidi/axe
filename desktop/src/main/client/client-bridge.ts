@@ -74,6 +74,8 @@ export type WsLike = {
 export type RcEndpoint = {
   hello(): Record<string, unknown>;
   handle(req: RcRequest): Promise<RcResult>;
+  cancel?(rid: number): void;
+  runEnded?(run: number): void;
   watch?(req: RcWatchRequest, emit: (ev: RcWatchEvent) => void): Promise<void>;
   unwatch?(sid: number): void;
   reset?(): void;
@@ -565,6 +567,12 @@ export class ClientBridge {
           return;
         case "rc_req":
           this.answerRc(ws, epoch, f);
+          return;
+        case "rc_cancel":
+          this.rc?.cancel?.(f.rid);
+          return;
+        case "rc_run_ended":
+          this.rc?.runEnded?.(f.run);
           return;
         case "rc_watch":
           this.startRcWatch(ws, epoch, f);

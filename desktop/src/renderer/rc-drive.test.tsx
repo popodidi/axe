@@ -47,10 +47,14 @@ describe("Desktop remote-control UI", () => {
         watcher: { run: 7, bot: "cos", state: "watching", reason: "", since: "2026-12-17T00:00:00Z", changes: 0 },
       }),
     );
-    expect(screen.getByTestId("rc-drive-pill").getAttribute("data-tone")).toBe("watching");
+    const watchingPill = screen.getByTestId("rc-drive-pill");
+    expect(watchingPill.getAttribute("data-tone")).toBe("watching");
+    expect(watchingPill.textContent).toContain("cos · Watching");
+    expect(watchingPill.getAttribute("title")).toContain("cos can see this window (read only)");
+    expect(watchingPill.getAttribute("aria-label")).toContain("cos can see this window (read only)");
     expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe("idle");
 
-    // Driving: active frame, driving pill, attribution bar with Undo.
+    // Driving: active frame, compact driving pill with detail in tooltip/aria-label, attribution bar with Undo.
     act(() =>
       api.setRcDrive({
         ...EMPTY_RC_DRIVE,
@@ -68,8 +72,24 @@ describe("Desktop remote-control UI", () => {
       }),
     );
     expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe("driving");
-    expect(screen.getByTestId("rc-drive-pill").textContent).toContain("cos is controlling this window · docked the companion");
+    const drivingPill = screen.getByTestId("rc-drive-pill");
+    expect(drivingPill.textContent).toContain("cos · Driving");
+    expect(drivingPill.getAttribute("title")).toContain("cos is controlling this window · docked the companion");
+    expect(drivingPill.getAttribute("aria-label")).toContain("cos is controlling this window · docked the companion");
     expect(screen.getByTestId("rc-attribution").textContent).toContain("cos docked the companion");
+
+    // Clicking Allow once on a settings prompt while driving must NOT fire rcHumanInput().
+    act(() =>
+      api.setRcDrive({
+        ...EMPTY_RC_DRIVE,
+        driver: { run: 7, bot: "cos", state: "driving", reason: "", since: "2026-12-17T00:00:00Z", changes: 1 },
+        prompt: { id: "rcp-set", kind: "settings", run: 7, bot: "cos", reason: "switch theme", detail: 'settings.theme = "dark"' },
+      }),
+    );
+    const consent = await screen.findByTestId("rc-consent-dialog");
+    await user.click(within(consent).getByTestId("rc-consent-once"));
+    expect(api.calls.some((c) => c.method === "rcHumanInput")).toBe(false);
+    expect(api.calls.find((c) => c.method === "rcRespondConsent")?.args).toEqual(["rcp-set", "allow_once"]);
 
     // Global search includes "Take over from cos".
     act(() => hud.getState().setCmdk(true));

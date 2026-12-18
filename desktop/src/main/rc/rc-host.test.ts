@@ -144,9 +144,15 @@ describe("RcHost", () => {
       expect(await host.handle({ rid: 1, actor, verb: "show", body: {} })).toMatchObject({ ok: false, error: { status: 403, code: "rc_denied" } });
       expect(await host.handle({ rid: 1, actor, verb: "set", body: { "companion.form": "pill" } })).toMatchObject({ ok: false, error: { code: "rc_denied" } });
     }
-    // First bot run call opens consent without touching the window or reading private data.
+    // Explicit private read is denied BEFORE opening any consent prompt (no junk prompt, no leak).
     const botRun = { principal: "bot:cos", kind: "bot" as const, run: 7 };
     expect(await host.handle({ rid: 2, actor: botRun, verb: "show", body: { paths: ["companion.messages"] } })).toMatchObject({
+      ok: false,
+      error: { status: 403, code: "rc_denied" },
+    });
+    expect(host.driveView().prompt).toBeNull();
+    // First permitted bot run call opens consent without touching the window.
+    expect(await host.handle({ rid: 3, actor: botRun, verb: "show", body: { paths: ["companion.form"] } })).toMatchObject({
       ok: false,
       error: { status: 409, code: "rc_consent_pending" },
     });
@@ -430,6 +436,203 @@ describe("RcHost", () => {
     expect(botWatchEvs.length).toBe(countAfterExpiry);
     expect(ownerEvs.some((e) => e.type === "lease" && e.lease?.run === 301 && e.lease?.state === "driving")).toBe(true);
   });
+
+  it("validates requests before opening any consent prompt (no junk prompts or private leaks)", async () => {
+    const w = window();
+    const host = new RcHost({ ui: w.ui, info });
+    const bot = { principal: "bot:cos", kind: "bot" as const, run: 400 };
+
+    const unknown = await host.handle({ rid: 1, actor: bot, verb: "set", body: { "companion.nope": "x" }, consent_timeout_ms: 60_000 });
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok) expect(unknown.error.code).toBe("rc_unknown");
+    expect(host.driveView().prompt).toBeNull();
+    expect(host.driveView().leases).toEqual([]);
+
+    const invalid = await host.handle({ rid: 2, actor: bot, verb: "set", body: { "companion.width": 9999 }, consent_timeout_ms: 60_000 });
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.error.code).toBe("rc_invalid");
+    expect(host.driveView().prompt).toBeNull();
+
+    const ro = await host.handle({ rid: 3, actor: bot, verb: "set", body: { "profile.active": "x" }, consent_timeout_ms: 60_000 });
+    expect(ro.ok).toBe(false);
+    if (!ro.ok) expect(ro.error.code).toBe("rc_denied");
+    expect(host.driveView().prompt).toBeNull();
+
+    const priv = await host.handle({ rid: 4, actor: bot, verb: "show", body: { paths: ["companion.messages"] }, consent_timeout_ms: 60_000 });
+    expect(priv.ok).toBe(false);
+    if (!priv.ok) expect(priv.error.code).toBe("rc_denied");
+    expect(host.driveView().prompt).toBeNull();
+  });
+
+  it("continues Allow once read/write exact-once in same run, re-prompts on new run, and persists Always allow", async () => {
+    const w = window();
+    let theme: "system" | "dark" | "light" = "system";
+    const host = new RcHost({ ui: w.ui, info, theme: { get: () => theme, set: (t) => (theme = t) } });
+    const run1 = { principal: "bot:cos", kind: "bot" as const, run: 401 };
+
+    // Bot calls set with consent_timeout_ms > 0: stays pending while prompt is open.
+    const pendingWrite = host.handle({
+      rid: 10,
+      actor: run1,
+      verb: "set",
+      body: { "companion.form": "side" },
+      reason: "dock chat",
+      consent_timeout_ms: 60_000,
+    });
+    const prompt1 = host.driveView().prompt;
+    expect(prompt1).toMatchObject({ kind: "lease", run: 401, bot: "cos", reason: "dock chat" });
+
+    // Parallel call from the same pending run fails fast with rc_consent_pending.
+    const parallel = await host.handle({ rid: 11, actor: run1, verb: "show", body: {}, consent_timeout_ms: 60_000 });
+    expect(parallel.ok).toBe(false);
+    if (!parallel.ok) expect(parallel.error.code).toBe("rc_consent_pending");
+
+    // Clicking Allow once immediately executes the exact pending write and transitions to driving.
+    expect(host.respondConsent(prompt1!.id, "allow_once")).toBe(true);
+    const writeRes = await pendingWrite;
+    expect(writeRes.ok).toBe(true);
+    expect(w.state["companion.form"]).toBe("side");
+    expect(host.driveView().driver?.state).toBe("driving");
+    expect(host.driveView().prompt).toBeNull();
+
+    // Subsequent call in the same run needs no prompt.
+    const nextRead = await host.handle({ rid: 12, actor: run1, verb: "show", body: { paths: ["companion.form"] }, consent_timeout_ms: 60_000 });
+    expect(nextRead.ok).toBe(true);
+
+    // Settings write prompts individually and executes exact-once on Allow once.
+    const pendingSettings = host.handle({
+      rid: 13,
+      actor: run1,
+      verb: "set",
+      body: { "settings.theme": "dark" },
+      consent_timeout_ms: 60_000,
+    });
+    await Promise.resolve();
+    const settingsPrompt = host.driveView().prompt;
+    expect(settingsPrompt).toMatchObject({ kind: "settings", run: 401, bot: "cos" });
+    expect(host.respondConsent(settingsPrompt!.id, "allow_once")).toBe(true);
+    const settingsRes = await pendingSettings;
+    expect(settingsRes.ok).toBe(true);
+    expect(theme).toBe("dark");
+
+    // New run re-prompts; Always allow executes pending write AND persists.
+    const run2 = { principal: "bot:cos", kind: "bot" as const, run: 402 };
+    host.onRunEnded(401);
+    const pendingRun2 = host.handle({ rid: 14, actor: run2, verb: "set", body: { "companion.form": "focus" }, consent_timeout_ms: 60_000 });
+    const prompt2 = host.driveView().prompt;
+    expect(prompt2?.run).toBe(402);
+    expect(host.respondConsent(prompt2!.id, "always_allow")).toBe(true);
+    expect((await pendingRun2).ok).toBe(true);
+    expect(w.state["companion.form"]).toBe("focus");
+
+    // Run 3 gets immediate lease without prompting.
+    host.onRunEnded(402);
+    const run3 = { principal: "bot:cos", kind: "bot" as const, run: 403 };
+    const res3 = await host.handle({ rid: 15, actor: run3, verb: "show", body: {}, consent_timeout_ms: 60_000 });
+    expect(res3.ok).toBe(true);
+    expect(host.driveView().prompt).toBeNull();
+  });
+
+  it("handles consent timeout (no mute), rc_cancel race, rc_run_ended cleanup, disconnect, and multi-bot cap", async () => {
+    const clk = fakeTimers();
+    const w = window();
+    const host = new RcHost({ ui: w.ui, info, timers: clk.timers, now: clk.now });
+
+    // Consent timeout: expires cleanly with 408 rc_consent_timeout, no Watching pill, no refusal mute.
+    const botA = { principal: "bot:alpha", kind: "bot" as const, run: 501 };
+    const pTimeout = host.handle({ rid: 20, actor: botA, verb: "show", body: {}, consent_timeout_ms: 5_000 });
+    expect(host.driveView().prompt?.bot).toBe("alpha");
+    clk.advance(5_000);
+    const resTimeout = await pTimeout;
+    expect(resTimeout.ok).toBe(false);
+    if (!resTimeout.ok) expect([resTimeout.error.status, resTimeout.error.code]).toEqual([408, "rc_consent_timeout"]);
+    expect(host.driveView().prompt).toBeNull();
+    expect(host.driveView().watcher).toBeNull();
+    expect(host.driveView().leases).toEqual([]);
+
+    // Same run can prompt again after timeout, and rc_cancel dismisses it before approval.
+    const pCancel = host.handle({ rid: 21, actor: botA, verb: "set", body: { "companion.form": "pill" }, consent_timeout_ms: 60_000 });
+    const cancelPromptId = host.driveView().prompt!.id;
+    expect(host.cancelRequest(21)).toBe(true);
+    // Late click after cancel is a no-op (no execution, no Watching pill).
+    expect(host.respondConsent(cancelPromptId, "allow_once")).toBe(false);
+    const resCancel = await pCancel;
+    expect(resCancel.ok).toBe(false);
+    expect(w.state["companion.form"]).toBe("card");
+    expect(host.driveView().watcher).toBeNull();
+
+    // Multi-bot pending cap (4 FIFO prompts, 5th gets 429 rc_busy) while owner stays unblocked.
+    const pendingBots = [1, 2, 3, 4].map((i) =>
+      host.handle({ rid: 30 + i, actor: { principal: `bot:b${i}`, kind: "bot", run: 600 + i }, verb: "show", body: {}, consent_timeout_ms: 60_000 }),
+    );
+    expect(host.driveView().prompt?.bot).toBe("b1");
+    const fifth = await host.handle({ rid: 35, actor: { principal: "bot:b5", kind: "bot", run: 605 }, verb: "show", body: {}, consent_timeout_ms: 60_000 });
+    expect(fifth.ok).toBe(false);
+    if (!fifth.ok) expect([fifth.error.status, fifth.error.code]).toEqual([429, "rc_busy"]);
+    // Owner CLI call succeeds immediately even with 4 pending bot prompts.
+    const ownerRes = await host.handle({ rid: 36, actor: owner, verb: "set", body: { "companion.form": "side" } });
+    expect(ownerRes.ok).toBe(true);
+
+    // onRunEnded immediately clears a pending prompt and permanently blocks that run.
+    host.onRunEnded(601);
+    const b1Res = await pendingBots[0];
+    expect(b1Res.ok).toBe(false);
+    if (!b1Res.ok) expect(b1Res.error.code).toBe("rc_ended");
+    expect(host.driveView().prompt?.bot).toBe("b2");
+    expect(host.driveView().takenOver).toBeNull();
+    const revive = await host.handle({ rid: 37, actor: { principal: "bot:b1", kind: "bot", run: 601 }, verb: "show", body: {}, consent_timeout_ms: 60_000 });
+    expect(revive.ok).toBe(false);
+    if (!revive.ok) expect(revive.error.code).toBe("rc_ended");
+
+    // onDisconnect cancels all remaining prompts and active leases cleanly.
+    host.onDisconnect();
+    for (const p of pendingBots.slice(1)) {
+      const r = await p;
+      expect(r.ok).toBe(false);
+    }
+    expect(host.driveView().prompt).toBeNull();
+    expect(host.driveView().leases).toEqual([]);
+  });
+
+  it("supports watch continuation after Allow once and cancels watch prompt on rc_unwatch", async () => {
+    const w = window();
+    const host = new RcHost({ ui: w.ui, info });
+    const bot = { principal: "bot:watcher", kind: "bot" as const, run: 701 };
+    const evs: unknown[] = [];
+
+    // Watch waits for consent, then streams snapshot on Allow once.
+    const watchDone = host.watch({ sid: 1, actor: bot, paths: ["companion.form"], consent_timeout_ms: 60_000 }, (e) => evs.push(e));
+    const pid = host.driveView().prompt!.id;
+    expect(host.respondConsent(pid, "allow_once")).toBe(true);
+    await watchDone;
+    expect(evs[0]).toMatchObject({ type: "snapshot", state: { "companion.form": "card" } });
+    host.onRunEnded(701);
+    expect(host.watchCount).toBe(0);
+
+    // Watch cancelled by unwatch before approval dismisses prompt and clears pending lease.
+    const bot2 = { principal: "bot:watcher", kind: "bot" as const, run: 702 };
+    const evs2: unknown[] = [];
+    const watch2 = host.watch({ sid: 2, actor: bot2, paths: ["companion.form"], consent_timeout_ms: 60_000 }, (e) => evs2.push(e));
+    expect(host.driveView().prompt?.run).toBe(702);
+    host.unwatch(2);
+    await watch2;
+    expect(host.driveView().prompt).toBeNull();
+    expect(host.driveView().leases).toEqual([]);
+  });
+
+  it("re-checks if_rev after consent and returns rc_conflict when state moved", async () => {
+    const w = window();
+    const host = new RcHost({ ui: w.ui, info });
+    const bot = { principal: "bot:cos", kind: "bot" as const, run: 801 };
+    const pending = host.handle({ rid: 40, actor: bot, verb: "set", body: { "companion.form": "side" }, if_rev: 0, consent_timeout_ms: 60_000 });
+    const pid = host.driveView().prompt!.id;
+    // Owner changes state while modal is open -> rev becomes 1.
+    await host.handle({ rid: 41, actor: owner, verb: "set", body: { "companion.form": "focus" } });
+    host.respondConsent(pid, "allow_once");
+    const res = await pending;
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect([res.error.status, res.error.code, res.error.rev]).toEqual([409, "rc_conflict", 1]);
+  });
 });
 
 /** A tiny axe server with (or without) capability `rc`: it records the
@@ -479,9 +682,11 @@ async function connected(caps: string[]) {
   b.setRc({
     hello: () => ({ ...info(), rc: 1 }),
     handle: (r) => host.handle(r),
+    cancel: (rid) => host.cancelRequest(rid),
+    runEnded: (run) => host.onRunEnded(run),
     watch: (req, emit) => host.watch(req, emit),
     unwatch: (sid) => host.unwatch(sid),
-    reset: () => host.unwatchAll(),
+    reset: () => host.onDisconnect(),
   });
   cleanup.push(() => {
     b.stop();

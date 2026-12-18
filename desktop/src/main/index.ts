@@ -446,9 +446,11 @@ app.whenReady().then(async () => {
   bridge.setRc({
     hello: () => ({ ...rcInfo(), rc: RC_LEVEL, enabled: rcHost.enabled }),
     handle: (req) => rcHost.handle(req),
+    cancel: (rid) => rcHost.cancelRequest(rid),
+    runEnded: (run) => rcHost.onRunEnded(run),
     watch: (req, emit) => rcHost.watch(req, emit),
     unwatch: (sid) => rcHost.unwatch(sid),
-    reset: () => rcHost.unwatchAll(),
+    reset: () => rcHost.onDisconnect(),
   });
   // Voice input's model follows this Mac's node unless Settings picks one:
   // the active profile's enrolled node, or a local server's only node.
