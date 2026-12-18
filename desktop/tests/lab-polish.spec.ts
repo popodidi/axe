@@ -319,7 +319,7 @@ test("composer geometry: balanced side/bottom insets and concentric corner radiu
   const measure = (pane: "primary" | "thread") =>
     page.evaluate((p) => {
       const panel = document.querySelector<HTMLElement>('[data-testid="companion"]')!;
-      const row = document.querySelector<HTMLElement>(`[data-pane="${p}"] textarea[data-composer="${p}"]`)!.parentElement!;
+      const row = document.querySelector<HTMLElement>(`[data-pane="${p}"] [data-composer-host="${p}"]`)!.parentElement!;
       const composer = row.parentElement!;
       const pr = panel.getBoundingClientRect();
       const rr = row.getBoundingClientRect();

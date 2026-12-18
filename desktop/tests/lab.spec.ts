@@ -449,7 +449,7 @@ for (const scheme of ["dark", "light"] as const) {
     expect(b.x).toBeGreaterThan(c.x);
     expect(b.x + b.width).toBeLessThan(c.x + c.width);
     expect(b.y).toBeGreaterThan(c.y);
-    await expect(card.locator('[data-pane="primary"] textarea')).toBeVisible();
+    await expect(card.locator('[data-pane="primary"] [data-composer-input]')).toBeVisible();
     await shot("1-runtime-banner");
 
     // 2. The node's 426: the update is required.
@@ -580,7 +580,7 @@ for (const scheme of ["dark", "light"] as const) {
       const dt = new DataTransfer();
       dt.items.add(new File([blob], "screenshot.png", { type: "image/png" }));
       dt.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
-      document.querySelector('[data-pane="primary"] textarea')!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      document.querySelector('[data-pane="primary"] [data-composer-input]')!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
     });
     const thumb = page.getByTestId("attachment-thumb");
     await expect(thumb).toBeVisible();
@@ -601,7 +601,7 @@ for (const scheme of ["dark", "light"] as const) {
           padBottom: parseFloat(parentCs.paddingBottom),
         };
       });
-    const rowShape = await shape('[data-pane="primary"] [data-composer="primary"] >> xpath=..');
+    const rowShape = await shape('[data-pane="primary"] [data-composer-host="primary"] >> xpath=..');
     const panelShape = await page.getByTestId("companion").evaluate((el) => {
       const cs = getComputedStyle(el);
       return { radius: parseFloat(cs.borderBottomLeftRadius), bg: cs.backgroundColor, border: cs.borderTopWidth };

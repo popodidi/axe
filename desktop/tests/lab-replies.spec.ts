@@ -137,7 +137,7 @@ for (const scheme of ["dark", "light"] as const)
     await answer.hover();
     await answer.getByRole("button", { name: "Reply in thread" }).click();
     const pane = page.getByRole("region", { name: "Thread" });
-    const threadInput = pane.locator("textarea");
+    const threadInput = pane.locator("[data-composer-input]");
     await threadInput.fill("First thread message");
     await threadInput.press("Enter");
     const firstInThread = pane.locator("article").filter({ hasText: "First thread message" });
