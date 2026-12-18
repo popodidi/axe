@@ -43,70 +43,36 @@ async function pick(page: Page, name: RegExp, by: By, query: string) {
   await input.press("Enter");
 }
 
-/** Whether the focused element is the composer in `pane` showing `placeholder`. */
-const focusedOn = (page: Page, pane: string, placeholder: string) =>
-  page.evaluate(
-    ([pane, placeholder]) => {
-      const a = document.activeElement;
-      return (
-        a instanceof HTMLElement &&
-        a.matches("[data-composer-input]") &&
-        a.closest(`[data-pane="${pane}"]`) !== null &&
-        a.getAttribute("data-placeholder") === placeholder
-      );
-    },
-    [pane, placeholder],
-  );
-
-const frames = (page: Page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 50)))));
-
-async function expectComposer(page: Page, placeholder: string, pane = "primary") {
-  await expect(page.getByTestId("cmdk")).toHaveCount(0);
-  expect(await focusedOn(page, pane, placeholder)).toBe(true);
-  await frames(page);
-  expect(await focusedOn(page, pane, placeholder)).toBe(true);
-}
-
 for (const by of ["enter", "click"] as const) {
-  test(`⌘K by ${by}: the picked chat's composer has focus, loaded or not, from anywhere`, async ({ page }) => {
+  test(`⌘K by ${by}: opens picked chats and read-only chats in axe.chat canvas panes`, async ({ page }) => {
     await page.goto("/");
     await expect(page.locator('[data-placeholder="Message cos…"]')).toBeVisible();
 
-    // ops: its messages not loaded yet (held), from a message.
+    // ops: opens in an axe.chat canvas pane even while its messages are still loading.
     await page.evaluate(() => (window as unknown as { lab: { api: { holding: Set<string> } } }).lab.api.holding.add("listMessages"));
     await openCmdk(page, "message");
     await pick(page, /^ops Bot/, by, "ops");
-    await expectComposer(page, "Message ops…");
-    await page.keyboard.type("hi");
-    await expect(page.getByRole("textbox", { name: "Message" })).toHaveText("hi");
+    await expect(page.getByTestId("cmdk")).toHaveCount(0);
+    await expect(page.locator('[data-component-id="axe.chat"]').last().locator('[data-placeholder="Message ops…"]')).toBeVisible();
     await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { holding: Set<string>; release(): void } } }).lab.api;
       api.holding.delete("listMessages");
       api.release();
     });
 
-    // cos: loaded, from the switcher.
+    // cos: opens a second axe.chat canvas pane via alternating splits.
     await openCmdk(page, "switcher");
     await pick(page, /^cos Bot/, by, "cos");
-    await expectComposer(page, "Message cos…");
+    await expect(page.locator('[data-component-id="axe.chat"]')).toHaveCount(2);
 
-    // ops again (loaded now), from nothing focused, then from the composer.
-    await openCmdk(page, "nothing");
-    await pick(page, /^ops Bot/, by, "ops");
-    await expectComposer(page, "Message ops…");
-    await openCmdk(page, "composer");
-    await pick(page, /^cos Bot/, by, "cos");
-    await expectComposer(page, "Message cos…");
-
-    // A read-only chat has no composer: focus goes back where it was.
-    const searchBtn = page.getByTestId("chrome-search");
+    // Read-only chat opens in an axe.chat canvas pane with no composer.
     await openCmdk(page, "switcher");
     await pick(page, /Read-only/, by, "cos");
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
-    await expect(searchBtn).toBeFocused();
+    await expect(page.locator('[data-component-id="axe.chat"]')).toHaveCount(3);
   });
 
-  test(`⌘K by ${by}: a chat the HUD does not list yet gets focus once it shows`, async ({ page }) => {
+  test(`⌘K by ${by}: a chat the HUD does not list yet renders in its axe.chat canvas pane once it arrives`, async ({ page }) => {
     await page.goto("/");
     await expect(page.locator('[data-placeholder="Message cos…"]')).toBeVisible();
     // A chat made elsewhere: the server has it, the HUD's list not yet.
@@ -120,20 +86,18 @@ for (const by of ["enter", "click"] as const) {
     await openCmdk(page, "nothing");
     await pick(page, /^tn Bot/, by, "tn");
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
-    await expect(page.getByText("Loading…")).toBeVisible();
+    await expect(page.locator('[data-component-id="axe.chat"]')).toBeVisible();
     await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { chats: { id: number }[]; emit(e: unknown): void } } }).lab.api;
       api.emit({ type: "chat_changed", chat_id: 9, chat: structuredClone(api.chats.find((c) => c.id === 9)) });
     });
-    await expect(page.locator('[data-placeholder="Message tn…"]')).toBeVisible();
-    await expectComposer(page, "Message tn…");
+    await expect(page.locator('[data-component-id="axe.chat"] [data-placeholder="Message tn…"]')).toBeVisible();
   });
 
-  test(`⌘K by ${by}: a picked thread focuses the thread's composer`, async ({ page }) => {
+  test(`⌘K by ${by}: a picked thread opens its axe.chat canvas pane with the thread pane visible`, async ({ page }) => {
     await page.goto("/?state=history");
     await openCmdk(page, "message");
     await pick(page, /^Hello, I am cos/, by, "Hello");
-    await expect(page.locator('[data-pane="thread"]')).toBeVisible();
-    await expectComposer(page, "Reply in thread…", "thread");
+    await expect(page.locator('[data-component-id="axe.chat"] [data-pane="thread"]')).toBeVisible();
   });
 }

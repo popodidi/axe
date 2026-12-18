@@ -246,11 +246,10 @@ describe("clickable composer mention pills", () => {
     await app.user.click(blobPill);
     await eventually(() => expect(document.querySelector('[data-component-id="axe.blob"]')).toBeTruthy());
 
-    // 4. Click bot pill -> opens bot:cos in Portal via canonical link-router.
+    // 4. Click bot pill -> opens axe.chat canvas pane via canonical link-router (pairChat -> axe.chat).
     await app.user.click(botPill);
-    await eventually(() => {
-      expect(api.calls.some((c) => c.method === "openPortal" && c.args[0] === "bot:cos")).toBe(true);
-    });
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.chat"]')).toBeTruthy());
+    expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(0);
 
     // Draft and all 4 pills remain intact; nothing was submitted or duplicated.
     expect(sends(api)).toHaveLength(0);
@@ -303,16 +302,14 @@ describe("clickable composer mention pills", () => {
     fireEvent.keyDown(pill, { key: "Escape" });
     expect(document.activeElement).toBe(composer());
 
-    // Pressing Space on a focused bot pill activates it without inserting a space or sending.
+    // Pressing Space on a focused bot pill opens axe.chat in canvas without inserting a space or sending.
     api.refs.set("bot:cos", { ref: "bot:cos", kind: "bot", id: "cos", found: true, name: "cos", title: "cos" });
     pasteMentions(composer(), "bot:cos", [{ offset: 0, length: 7, kind: "bot", id: "cos" }]);
     await eventually(() => expect(composer().querySelector('[data-mention-ref="bot:cos"]')).toBeTruthy());
     const botPill = composer().querySelector<HTMLElement>('[data-mention-ref="bot:cos"]')!;
     botPill.focus();
     fireEvent.keyDown(botPill, { key: " " });
-    await eventually(() => {
-      expect(api.calls.some((c) => c.method === "openPortal" && c.args[0] === "bot:cos")).toBe(true);
-    });
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.chat"]')).toBeTruthy());
     expect(sends(api)).toHaveLength(0);
   });
 
@@ -432,10 +429,12 @@ describe("clickable composer mention pills", () => {
       await app.user.click(composer().querySelector<HTMLElement>('[data-mention-ref="task:412"]')!);
       await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
 
-      // Attachment is still present and its preview lightbox still works
+      // Attachment is still present and clicking it opens axe.blob in canvas (no lightbox modal)
+      await eventually(() => expect(document.querySelector('[data-pane="primary"] [aria-label="Attachments"] li')?.getAttribute("data-status")).toBe("ready"));
       const previewBtn = screen.getByRole("button", { name: "Preview shot.png" });
       await app.user.click(previewBtn);
-      await eventually(() => expect(app.hud.getState().lightbox?.name).toBe("shot.png"));
+      await eventually(() => expect(document.querySelector('[data-component-id="axe.blob"]')).toBeTruthy());
+      expect(app.hud.getState().lightbox).toBeNull();
       expect(sends(api)).toHaveLength(0);
     } finally {
       URL.createObjectURL = savedCreate;

@@ -32,7 +32,6 @@ type Lab = {
   };
 };
 
-const mod = process.platform === "darwin" ? "Meta" : "Control";
 const mainLane = (page: Page) => page.locator('[data-pane="primary"] [role="log"]');
 const threadLane = (page: Page) => page.locator('[data-pane="thread"] [role="log"]');
 
@@ -270,16 +269,16 @@ test("threads collapse both root and replies independently; incidental updates k
   await expect(replyInThread).toContainText("Live update appended.");
   await expect(replyInThread.getByTestId("message-expand-toggle")).toHaveText("Show less");
 
-  // Expand main chat root, switch to ops via ⌘K, switch back to cos -> expansion resets.
+  // Expand main chat root, switch to ops via local chat switcher, switch back to cos -> expansion resets.
   await page.getByRole("button", { name: /Back to cos|Close thread/ }).click();
   await rootInMain.getByTestId("message-expand-toggle").click();
   await expect(rootInMain.getByTestId("message-expand-toggle")).toHaveText("Show less");
 
-  await page.keyboard.press(`${mod}+K`);
+  await page.getByTestId("chat-title-trigger").click();
   await page.getByRole("option").filter({ hasText: /^ops/ }).first().click();
   await expect(page.getByRole("button", { name: /Switch chat \(current: ops\)/ })).toBeVisible();
 
-  await page.keyboard.press(`${mod}+K`);
+  await page.getByTestId("chat-title-trigger").click();
   await page.getByRole("option").filter({ hasText: /^cos/ }).first().click();
   await expect(mainLane(page).locator(`[data-message-id="${rootId}"]`).getByTestId("message-expand-toggle")).toHaveText("Show more");
 });
@@ -420,13 +419,10 @@ test("image-heavy mixed and image-only messages collapse after late load, guard 
   }));
   expect(naturalDims).toEqual({ w: 480, h: 860 });
 
-  // Open lightbox from previously clipped thumbnail and dismiss it cleanly.
+  // Open blob canvas pane from previously clipped thumbnail (unified canvas routing, no lightbox modal).
   await lastThumbExpanded.click();
-  const lightbox = page.getByRole("dialog");
-  await expect(lightbox).toBeVisible();
-  await expect(lightbox.locator('img[alt="landscape-6.png"]')).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(lightbox).toHaveCount(0);
+  await expect(page.locator('[data-component-id="axe.blob"]')).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   // Expanding persists across incidental reaction updates and narrow viewport resize.
   await page.evaluate((mid) => {

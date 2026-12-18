@@ -233,6 +233,25 @@
   border-radius: var(--radius-md);
   background: var(--surface-2);
 }
+.fileOpen {
+  grid-column: 1;
+  display: grid;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.fileOpen:hover .fileName,
+.fileOpen:focus-visible .fileName {
+  text-decoration: underline;
+}
+.fileOpen:focus-visible {
+  outline: none;
+}
 .fileName {
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;

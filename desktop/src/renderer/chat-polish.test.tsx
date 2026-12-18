@@ -68,7 +68,7 @@ describe("attachment chips", () => {
     expect(revoked).toEqual(["blob:preview-0"]);
   });
 
-  it("clicking an image pill thumbnail or name previews it in the lightbox without losing draft or attachments; × removes only", async () => {
+  it("clicking an uploaded image or file attachment opens axe.blob in canvas without losing draft or attachments; × removes only", async () => {
     const api = new MockApi();
     const app = mountApp(api);
     await eventually(() => expect(composer()).toBeTruthy());
@@ -81,52 +81,38 @@ describe("attachment chips", () => {
     await eventually(() => expect(chips()).toHaveLength(3));
     await eventually(() => expect(chips().every((c) => c.dataset.status === "ready")).toBe(true));
 
-    // Non-image chip has no preview button and clicking its name does not open the lightbox.
+    // Clicking an uploaded non-image file opens axe.blob in canvas (no lightbox dialog).
     const [, secondChip, fileChip] = chips();
-    expect(within(fileChip).queryByRole("button", { name: /^Preview/ })).toBeNull();
-    await app.user.click(within(fileChip).getByText("readme.txt"));
+    await app.user.click(within(fileChip).getByRole("button", { name: "Open readme.txt" }));
+    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(1));
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    // Clicking the second image's thumbnail opens the second image (no Download link for unsent preview).
+    // Clicking the second image's thumbnail opens axe.blob in canvas (no lightbox modal).
     await app.user.click(within(secondChip).getByTestId("attachment-thumb"));
-    const dialog = screen.getByRole("dialog", { name: "second.png" });
-    expect(within(dialog).getByRole("img", { name: "second.png" }).getAttribute("src")).toBe("blob:preview-1");
-    expect(within(dialog).queryByRole("link", { name: "Download" })).toBeNull();
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
-
-    // Escape closes the lightbox and returns focus to the pill button; draft and order are intact.
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await eventually(() => expect(screen.queryByRole("dialog")).toBeNull());
-    const secondPreviewBtn = screen.getByRole("button", { name: "Preview second.png" });
-    expect(document.activeElement).toBe(secondPreviewBtn);
+    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(2));
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(composerValue(composer())).toBe("draft note before send");
     expect(chips().map((c) => c.textContent)).toEqual([expect.stringContaining("first.png"), expect.stringContaining("second.png"), expect.stringContaining("readme.txt")]);
 
-    // Clicking the filename on the first image opens the first image; Close returns focus.
+    // Clicking the filename on the first image opens axe.blob; keyboard Enter also activates it.
     const firstChip = chips()[0]!;
     await app.user.click(within(firstChip).getByText("first.png"));
-    const firstDialog = screen.getByRole("dialog", { name: "first.png" });
-    expect(within(firstDialog).getByRole("img", { name: "first.png" }).getAttribute("src")).toBe("blob:preview-0");
-    await app.user.click(within(firstDialog).getByRole("button", { name: "Close" }));
-    await eventually(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Preview first.png" }));
-
-    // Keyboard activation (Enter) opens the preview and Escape restores focus.
+    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(3));
+    const firstPreviewBtn = screen.getByRole("button", { name: "Preview first.png" });
+    firstPreviewBtn.focus();
     await app.user.keyboard("{Enter}");
-    expect(screen.getByRole("dialog", { name: "first.png" })).toBeTruthy();
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await eventually(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Preview first.png" }));
+    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(4));
 
-    // Clicking × removes only the attachment and never opens the lightbox.
+    // Clicking × removes only the attachment and never opens another pane or lightbox.
     await app.user.click(screen.getByRole("button", { name: "Remove first.png" }));
     await eventually(() => expect(chips()).toHaveLength(2));
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(4);
     expect(revoked).toEqual(["blob:preview-0"]);
     expect(composerValue(composer())).toBe("draft note before send");
   });
 
-  it("works in the thread composer and Escape closes only the lightbox", async () => {
+  it("works in the thread composer and opens axe.blob without closing the thread or losing draft", async () => {
     const api = new MockApi();
     const app = mountApp(api);
     await eventually(() => expect(document.querySelector("article")).toBeTruthy());
@@ -138,15 +124,14 @@ describe("attachment chips", () => {
     await app.user.type(threadBox, "thread draft");
     fireEvent.paste(threadBox, { clipboardData: { files: [new File([new Uint8Array([9])], "thread-img.png", { type: "image/png" })], types: ["Files"] } });
     await eventually(() => expect(screen.getByRole("button", { name: "Preview thread-img.png" })).toBeTruthy());
+    await eventually(() => expect(document.querySelector('[data-pane="thread"] [aria-label="Attachments"] li')?.getAttribute("data-status")).toBe("ready"));
 
     await app.user.click(screen.getByRole("button", { name: "Preview thread-img.png" }));
-    expect(screen.getByRole("dialog", { name: "thread-img.png" })).toBeTruthy();
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await eventually(() => expect(screen.queryByRole("dialog")).toBeNull());
-    // Thread pane and draft remain open; focus returns to the pill.
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.blob"]')).toBeTruthy());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Thread pane and draft remain open.
     expect(document.querySelector('[data-pane="thread"]')).toBeTruthy();
     expect(composerValue(threadBox)).toBe("thread draft");
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Preview thread-img.png" }));
   });
 
   it("handles uploading, failed upload, and unavailable preview without losing the attachment", async () => {

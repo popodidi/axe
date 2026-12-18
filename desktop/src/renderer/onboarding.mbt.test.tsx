@@ -52,7 +52,7 @@ const active = (m: Model) => m.bots.filter((b) => !b.archived);
 const unchatted = (m: Model) => active(m).filter((b) => !m.chatted.includes(b.name));
 const stateOf = (m: Model) => (m.cmdk ? "cmdk" : m.current ? "chat" : active(m).length ? "picker" : "no_bots");
 
-const composer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]');
+const composer = () => document.querySelector<HTMLElement>('[data-testid="hud"] [data-pane="primary"] [data-composer="primary"]');
 
 async function check(m: Model, r: Real) {
   await eventually(() => expect(r.api.calls.filter((c) => c.method === "pairChat").length).toBe(m.pairs));
@@ -61,7 +61,7 @@ async function check(m: Model, r: Real) {
   if (m.current) {
     await eventually(() => {
       expect(screen.queryByTestId("bot-picker")).toBeNull();
-      expect(screen.getByRole("button", { name: /^Switch chat/, hidden: true }).textContent).toContain(m.current);
+      expect(within(screen.getByTestId("hud")).getByRole("button", { name: /^Switch chat/, hidden: true }).textContent).toContain(m.current);
       expect(composer()).toBeTruthy();
     });
     if (m.focused) await eventually(() => expect(document.activeElement).toBe(composer()));
@@ -162,8 +162,22 @@ class CmdkPick extends Cmd {
   async apply(m: Model, r: Real) {
     const b = unchatted(m)[this.i % unchatted(m).length];
     const opt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === b.name && o.textContent?.includes("Start a chat"))!;
+    const hadCurrent = m.current !== null;
     await r.app.user.click(opt);
-    paired(m, b.name);
+    m.pairs++;
+    m.cmdk = false;
+    if (m.failNext) {
+      m.failNext = false;
+      // Unified canvas routing reports failure through link-router without changing the companion picker.
+      m.focused = false;
+      cov.fault("pair_failed", true);
+      return;
+    }
+    m.error = false;
+    if (!m.chatted.includes(b.name)) m.chatted.push(b.name);
+    // In State (d) with no chat yet, Hud auto-selects the first paired chat; otherwise ⌘K opens it in a canvas pane.
+    if (!hadCurrent) m.current = b.name;
+    m.focused = false;
   }
   toString = () => `cmdk_pick_new(${this.i})`;
 }
@@ -179,7 +193,7 @@ class CmdkPickChat extends Cmd {
     const opt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === name && !o.textContent?.includes("Start a chat"))!;
     await r.app.user.click(opt);
     m.cmdk = false;
-    m.current = name;
+    // Unified canvas routing opens the picked chat in an axe.chat canvas pane without changing the companion's current chat.
     m.focused = false;
   }
   toString = () => `cmdk_pick_chat(${this.i})`;

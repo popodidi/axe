@@ -72,9 +72,15 @@ const size = (n?: number | null) =>
 
 function Attachments({ list }: { list: Attachment[] }) {
   const api = useAxe();
+  const links = useLinkDispatch();
   const setLightbox = useHud((s) => s.setLightbox);
   if (!list.length) return null;
   const images = list.filter((a) => a.mime?.startsWith("image/"));
+  const openBlob = (a: Attachment) => {
+    if (links) void links.openLink(`blob:${a.sha256}`, { name: a.name });
+    else if (a.mime?.startsWith("image/")) setLightbox({ src: api.blobUrl(a.sha256), name: a.name });
+    else void api.openPortal(`blob:${a.sha256}`);
+  };
   return (
     <>
       {images.length > 0 && (
@@ -85,7 +91,7 @@ function Attachments({ list }: { list: Attachment[] }) {
               type="button"
               className={styles.thumb}
               aria-label={`Open image ${a.name}`}
-              onClick={() => setLightbox({ src: api.blobUrl(a.sha256), name: a.name })}
+              onClick={() => openBlob(a)}
             >
               <img src={api.blobUrl(a.sha256)} alt={a.name} loading="lazy" />
             </button>
@@ -104,10 +110,17 @@ function Attachments({ list }: { list: Attachment[] }) {
             </div>
           ) : (
             <div key={a.sha256} className={styles.file}>
-              <span className={styles.fileName}>{a.name}</span>
-              <span className={styles.fileMeta}>
-                {[a.mime, size(a.size)].filter(Boolean).join(" · ")}
-              </span>
+              <button
+                type="button"
+                className={styles.fileOpen}
+                aria-label={`Open file ${a.name}`}
+                onClick={() => openBlob(a)}
+              >
+                <span className={styles.fileName}>{a.name}</span>
+                <span className={styles.fileMeta}>
+                  {[a.mime, size(a.size)].filter(Boolean).join(" · ")}
+                </span>
+              </button>
               <a className={styles.fileAction} href={api.blobUrl(a.sha256)} download={a.name}>
                 Download
               </a>
@@ -206,17 +219,13 @@ function Reactions({ chat, m, me, readOnly }: { chat: Chat; m: ChatMessage; me: 
   );
 }
 
-const CANVAS_REF_KINDS = new Set(["doc", "task", "blob"]);
+const CANVAS_REF_KINDS = new Set(["doc", "task", "blob", "chat", "bot"]);
 
-/** The words a ref's open action shows: in-app for a chat, in-canvas for
- * doc/task/blob, the Portal for the rest. */
-const refAction = (v: RefView) => (v.kind === "chat" ? "Switch →" : CANVAS_REF_KINDS.has(v.kind) ? "Open" : "↗");
+/** The words a ref's open action shows: in-canvas for supported primitives
+ * (doc/task/blob/chat/bot), the Portal for the rest. */
+const refAction = (v: RefView) => (CANVAS_REF_KINDS.has(v.kind) ? "Open" : "↗");
 const refHint = (v: RefView) =>
-  v.kind === "chat"
-    ? "Click to switch to this chat"
-    : CANVAS_REF_KINDS.has(v.kind)
-      ? "Click to open in canvas"
-      : "Click to open in Portal ↗";
+  CANVAS_REF_KINDS.has(v.kind) ? "Click to open in canvas" : "Click to open in Portal ↗";
 
 /** A message's refs as views, and how to open one. */
 function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
@@ -231,10 +240,12 @@ function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
     views.set(r, e === null ? { ...refView(r, undefined), status: "found" } : refView(r, e));
   }
   const open = (ref: string) => {
-    const p = parseRef(ref);
-    if (p?.kind === "chat") onChat(Number(p.id));
-    else if (links) void links.openLink(ref);
-    else void api.openPortal(ref);
+    if (links) void links.openLink(ref);
+    else {
+      const p = parseRef(ref);
+      if (p?.kind === "chat") onChat(Number(p.id));
+      else void api.openPortal(ref);
+    }
   };
   return { refs, views, open };
 }

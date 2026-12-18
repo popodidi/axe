@@ -28,6 +28,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/i;
 export type ParsedAppLink =
   | { kind: "anchor"; hash: string }
   | { kind: "preset"; componentId: "axe.doc" | "axe.task" | "axe.blob" | "axe.chat" | "axe.browser"; bindings: Record<string, unknown> }
+  | { kind: "bot"; bot: string }
   | { kind: "portal_ref"; ref: string }
   | { kind: "external"; url: string }
   | { kind: "denied"; reason: "unsafe_protocol" | "invalid_target" };
@@ -61,6 +62,10 @@ export type AppLinkOptions = {
   originPaneId?: string | null;
   explicitExternal?: boolean;
   download?: boolean;
+  /** Optional display filename forwarded when opening a `blob:` in `axe.blob`. */
+  name?: string;
+  /** Optional thread id forwarded when opening a `chat:` in `axe.chat`. */
+  threadId?: number;
   /** Optional handler for in-document `#anchor` navigation. */
   onAnchor?: (hash: string) => void;
 };
@@ -103,10 +108,21 @@ export function parseAppLink(rawTarget: string, serverHost?: string): ParsedAppL
         return { kind: "preset", componentId: "axe.blob", bindings: { sha256: ref.id.toLowerCase() } };
       }
       case "chat": {
-        if (!/^\d+$/.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
-        const chatId = Number(ref.id);
+        const [rawId, search = ""] = ref.id.split("?");
+        if (!/^\d+$/.test(rawId)) return { kind: "denied", reason: "invalid_target" };
+        const chatId = Number(rawId);
         if (!Number.isSafeInteger(chatId) || chatId <= 0) return { kind: "denied", reason: "invalid_target" };
-        return { kind: "preset", componentId: "axe.chat", bindings: { chatId } };
+        const threadRaw = new URLSearchParams(search).get("thread");
+        const threadId = threadRaw && /^\d+$/.test(threadRaw) ? Number(threadRaw) : undefined;
+        return {
+          kind: "preset",
+          componentId: "axe.chat",
+          bindings: { chatId, ...(threadId && Number.isSafeInteger(threadId) && threadId > 0 ? { threadId } : {}) },
+        };
+      }
+      case "bot": {
+        if (!/^[a-z0-9][a-z0-9-]{0,39}$/i.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
+        return { kind: "bot", bot: ref.id };
       }
       case "tunnel": {
         if (!/^[a-z0-9][a-z0-9-]*$/i.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
@@ -202,6 +218,27 @@ function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
     };
   }
 
+  // `/bots/<name>`
+  const botMatch = /^\/bots\/([a-z0-9][a-z0-9-]{0,39})(?:\/|$)/i.exec(pathname);
+  if (botMatch) {
+    return { kind: "bot", bot: botMatch[1] };
+  }
+
+  // `/chats/<id>`
+  const chatMatch = /^\/chats\/(\d+)(?:\/|$)/.exec(pathname);
+  if (chatMatch) {
+    const chatId = Number(chatMatch[1]);
+    if (Number.isSafeInteger(chatId) && chatId > 0) {
+      const threadRaw = params.get("thread");
+      const threadId = threadRaw && /^\d+$/.test(threadRaw) ? Number(threadRaw) : undefined;
+      return {
+        kind: "preset",
+        componentId: "axe.chat",
+        bindings: { chatId, ...(threadId && Number.isSafeInteger(threadId) && threadId > 0 ? { threadId } : {}) },
+      };
+    }
+  }
+
   return null;
 }
 
@@ -238,6 +275,11 @@ export async function dispatchAppLink(
       await ctx.api.openExternal(parsed.url);
       return { ok: true, action: "external", url: parsed.url };
     }
+    if (parsed.kind === "bot") {
+      const botRef = `bot:${parsed.bot}`;
+      await ctx.api.openPortal(botRef);
+      return { ok: true, action: "portal", ref: botRef };
+    }
     if (parsed.kind === "portal_ref") {
       await ctx.api.openPortal(parsed.ref);
       return { ok: true, action: "portal", ref: parsed.ref };
@@ -265,10 +307,40 @@ export async function dispatchAppLink(
     }
   }
 
+  if (parsed.kind === "bot") {
+    const paired = await ctx.api.hubAction({ type: "pairChat", bot: parsed.bot });
+    if (!paired.ok) {
+      return { ok: false, reason: "open_failed", message: paired.error };
+    }
+    const opened = ctx.workspace.getState().openAutoSplitPane({
+      componentId: "axe.chat",
+      bindings: { chatId: paired.value.id },
+      originPaneId: opts.originPaneId,
+    });
+    if (!opened.ok) {
+      return { ok: false, reason: "open_failed", message: opened.error.message };
+    }
+    revealCanvasFromFullChat(ctx.hud);
+    return { ok: true, action: "pane", paneId: opened.value.pane.paneId, position: opened.value.position };
+  }
+
   if (parsed.kind === "preset") {
+    const bindings: Record<string, unknown> = { ...parsed.bindings };
+    if (parsed.componentId === "axe.blob" && opts.name && !bindings.name) {
+      bindings.name = opts.name;
+    }
+    if (
+      parsed.componentId === "axe.chat" &&
+      typeof opts.threadId === "number" &&
+      Number.isSafeInteger(opts.threadId) &&
+      opts.threadId > 0 &&
+      !bindings.threadId
+    ) {
+      bindings.threadId = opts.threadId;
+    }
     const opened = ctx.workspace.getState().openAutoSplitPane({
       componentId: parsed.componentId,
-      bindings: parsed.bindings,
+      bindings,
       originPaneId: opts.originPaneId,
     });
     if (!opened.ok) {

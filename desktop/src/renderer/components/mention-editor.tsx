@@ -114,7 +114,7 @@ function createKindSvg(kind: string): SVGSVGElement {
   return svg;
 }
 
-const CANVAS_MENTION_KINDS = new Set(["task", "doc", "blob"]);
+const CANVAS_MENTION_KINDS = new Set(["task", "doc", "blob", "bot", "chat"]);
 
 function openHintForKind(kind: string): string {
   return CANVAS_MENTION_KINDS.has(kind) ? "Click to open in canvas" : "Click to open in Portal ↗";

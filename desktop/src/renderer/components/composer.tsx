@@ -41,6 +41,7 @@ import {
   useProfileId,
   type PendingAttachment,
 } from "../draft-store";
+import { useLinkDispatch } from "../canvas/link-context";
 import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";
 import { voicePrefs } from "../voice-prefs";
@@ -103,9 +104,21 @@ export function AttachmentChip({
           </svg>
         </span>
         <div className={styles.textBody}>
-          <span className={styles.textTitle} title={title}>
-            {title}
-          </span>
+          {onPreview && file.status === "ready" && !!file.att?.sha256 ? (
+            <button
+              type="button"
+              className={styles.textTitleBtn}
+              title={title}
+              aria-label={`Open ${file.name}`}
+              onClick={onPreview}
+            >
+              <span className={styles.textTitle}>{title}</span>
+            </button>
+          ) : (
+            <span className={styles.textTitle} title={title}>
+              {title}
+            </span>
+          )}
           <div className={styles.textActions}>
             {onRestore && (
               <button type="button" className={styles.restore} onClick={onRestore}>
@@ -151,11 +164,11 @@ export function AttachmentChip({
   );
   return (
     <li className={styles.file} data-status={file.status} data-kind={isImage ? "image" : "file"}>
-      {isImage && onPreview ? (
+      {onPreview && (isImage || (file.status === "ready" && !!file.att?.sha256)) ? (
         <button
           type="button"
           className={styles.preview}
-          aria-label={`Preview ${file.name}`}
+          aria-label={isImage ? `Preview ${file.name}` : `Open ${file.name}`}
           onClick={(e) => {
             e.currentTarget.focus();
             onPreview();
@@ -195,6 +208,7 @@ export function Composer({
   placeholder: string;
 }) {
   const api = useAxe();
+  const links = useLinkDispatch();
   const recorder = useRecorder();
   const hud = useHudStore();
   const drafts = useDraftStore();
@@ -699,7 +713,13 @@ export function Composer({
             <AttachmentChip
               key={f.id}
               file={f}
-              onPreview={() => hud.getState().setLightbox({ src: f.preview ?? "", name: f.name, download: false })}
+              onPreview={() => {
+                if (f.status === "ready" && f.att?.sha256 && links) {
+                  void links.openLink(`blob:${f.att.sha256}`, { name: f.name });
+                } else if (f.image || f.preview) {
+                  hud.getState().setLightbox({ src: f.preview ?? "", name: f.name, download: false });
+                }
+              }}
               onRestore={f.pastedText ? () => restorePastedText(f) : undefined}
               onRetry={f.pastedText || f.retryPayload ? () => retryAttachment(f) : undefined}
               onRemove={() => removeAttachment(f)}

@@ -112,8 +112,13 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   without `/api/search` degrade gracefully to an in-list notice. Click an inline
   mention pill in the unsent composer (or **Tab** to focus it and press **Enter**
   or **Space**) to open the referenced task, doc, blob, or bot through the same
-  canvas/Portal link routing without sending the message, deleting the pill, or
-  losing your draft; missing or denied refs show dashed and do nothing on click.
+  canonical canvas split/pane router without sending the message, deleting the
+  pill, or losing your draft; missing or denied refs show dashed and do nothing
+  on click. Inline message references, message image and file attachment cards,
+  uploaded composer attachments, app/Markdown links, and **⌘K** chat/thread/bot
+  resource results all share this same canvas routing (transitioning Full-area
+  chat to Side chat while keeping explicit **Download** / **Open in Portal ↗**
+  escape actions and **⌘K** shell commands distinct).
 - Hover a message for its actions. **Reply** answers it in the same chat:
   the composer shows **Replying to** the sender with the message's first
   line (**×** or **Esc** cancels), and the sent message carries a one-line

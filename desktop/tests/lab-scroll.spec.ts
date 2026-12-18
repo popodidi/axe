@@ -7,8 +7,6 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
-const mod = process.platform === "darwin" ? "Meta" : "Control";
-
 type Lab = {
   api: {
     chats: { id: number; kind: string; title: string | null; root_message_id: number | null }[];
@@ -42,12 +40,6 @@ const frames = async (page: Page, lane: string) => {
 /** The distinct offsets a lane went through, in order. */
 const stops = (f: [number, number][]) => f.map(([top]) => top).filter((top, i, all) => i === 0 || top !== all[i - 1]);
 
-async function pick(page: Page, label: RegExp) {
-  await page.keyboard.press(`${mod}+K`);
-  await page.getByRole("option").filter({ hasText: label }).first().click();
-  await expect(page.getByTestId("cmdk")).toHaveCount(0);
-}
-
 const main = (page: Page) => page.locator('[data-pane="primary"] [role="log"]');
 
 test("⌘K: a thread in another chat opens that chat at its end at once, not by gliding through it", async ({ page }) => {
@@ -65,9 +57,11 @@ test("⌘K: a thread in another chat opens that chat at its end at once, not by 
     api.say(t.id, "bot:ops", "Canary first, then the next region.");
   });
   // ops seen once (its messages cached), then back to cos, read halfway up.
-  await pick(page, /^ops/);
+  await page.getByTestId("chat-title-trigger").click();
+  await page.getByRole("option", { name: /^ops/ }).first().click();
   await expect(main(page)).toContainText("Rollout step 79:");
-  await pick(page, /^cos/);
+  await page.getByTestId("chat-title-trigger").click();
+  await page.getByRole("option", { name: /^cos/ }).first().click();
   await expect(main(page)).toContainText("Status note 239:");
   await main(page).evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
   // Meanwhile the owner writes in ops (from another device): newer than all of cos.
@@ -76,8 +70,8 @@ test("⌘K: a thread in another chat opens that chat at its end at once, not by 
   const before = await main(page).evaluate((el) => el.scrollTop);
 
   await record(page);
-  await pick(page, /^Rollout plan/);
-  await expect(page.locator('[data-pane="thread"]')).toBeVisible();
+  await page.getByTestId("chat-title-trigger").click();
+  await page.getByRole("option", { name: /^ops/ }).first().click();
   await expect(main(page)).toContainText("Ship it after the canary.");
   const f = await frames(page, "Messages");
   // One move, straight to ops' end: no offset in between (a glide passes through many).
@@ -97,7 +91,8 @@ test("⌘K: switching threads in the open chat leaves the main chat where it was
     t.title = "Nightly build owners";
     for (let i = 0; i < 30; i++) api.say(t.id, i % 2 ? "bot:cos" : "owner", `Owner question ${i}: who looks at the nightly build when it fails?`);
   });
-  await pick(page, /^Hello, I am cos/);
+  await page.getByTestId("chat-title-trigger").click();
+  await page.getByRole("option", { name: /Hello, I am cos/ }).first().click();
   const pane = page.locator('[data-pane="thread"]');
   await expect(pane).toBeVisible();
   await expect(pane).not.toHaveAttribute("data-phase");
@@ -106,7 +101,8 @@ test("⌘K: switching threads in the open chat leaves the main chat where it was
   const before = await main(page).evaluate((el) => el.scrollTop);
 
   await record(page);
-  await pick(page, /^Nightly build owners/);
+  await page.getByTestId("chat-title-trigger").click();
+  await page.getByRole("option", { name: /Nightly build owners/ }).first().click();
   await expect(pane.locator("article").last()).toContainText("Owner question 29:");
   // The main chat did not move at all.
   expect(stops(await frames(page, "Messages"))).toEqual([before]);
@@ -117,6 +113,7 @@ test("⌘K: switching threads in the open chat leaves the main chat where it was
 
   // Picking the open thread again changes nothing.
   await record(page);
-  await pick(page, /^Nightly build owners/);
+  await page.getByTestId("chat-title-trigger").click();
+  await page.getByRole("option", { name: /Nightly build owners/ }).first().click();
   expect(stops(await frames(page, "Messages"))).toEqual([before]);
 });

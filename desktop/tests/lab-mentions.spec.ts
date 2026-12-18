@@ -28,7 +28,7 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     await page.setViewportSize({ width: 1120, height: 760 });
     await page.goto("/");
 
-    const primary = page.locator('[data-pane="primary"] [data-composer="primary"]');
+    const primary = page.locator('[data-testid="hud"] [data-pane="primary"] [data-composer="primary"]');
     await expect(primary).toBeVisible();
     await primary.click();
 
@@ -100,7 +100,7 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/?theme=light");
 
-    const primary = page.locator('[data-pane="primary"] [data-composer="primary"]');
+    const primary = page.locator('[data-testid="hud"] [data-pane="primary"] [data-composer="primary"]');
     await expect(primary).toBeVisible();
     await primary.click();
     await page.keyboard.type("@ploy");
@@ -174,7 +174,7 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
       });
     });
 
-    const primary = page.locator('[data-pane="primary"] [data-composer="primary"]');
+    const primary = page.locator('[data-testid="hud"] [data-pane="primary"] [data-composer="primary"]');
     await expect(primary).toBeVisible();
     await primary.click();
 
@@ -352,7 +352,7 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
       });
     }, BLOB_SHA);
 
-    const primary = page.locator('[data-pane="primary"] [data-composer="primary"]');
+    const primary = page.locator('[data-testid="hud"] [data-pane="primary"] [data-composer="primary"]');
     await expect(primary).toBeVisible();
     await primary.click();
 
@@ -412,13 +412,14 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     await blobPill.click();
     await expect(page.locator('[data-component-id="axe.blob"]')).toBeVisible();
 
-    // 4. Click bot pill -> routes to Portal via canonical openPortal.
+    // 4. Click bot pill -> routes to axe.chat canvas pane via canonical link-router (pairChat -> axe.chat).
     await botPill.click();
+    await expect(page.locator('[data-component-id="axe.chat"]')).toBeVisible();
     const portalRefs = await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { calls: Array<{ method: string; args: unknown[] }> } } }).lab.api;
       return api.calls.filter((c) => c.method === "openPortal").map((c) => c.args[0]);
     });
-    expect(portalRefs).toContain("bot:cos");
+    expect(portalRefs).toHaveLength(0);
 
     // 5. Clicking unavailable pill does not open another pane or Portal.
     const paneCountBefore = await page.locator("[data-component-id]").count();

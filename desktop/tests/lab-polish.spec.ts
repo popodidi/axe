@@ -262,9 +262,8 @@ test.describe("reduced motion", () => {
 test("Show in chat: the main chat loads older history to the thread's root, scrolls to it and marks it", async ({ page }, info) => {
   await page.setViewportSize({ width: 720, height: 820 });
   await page.goto("/?state=history");
-  await page.getByLabel("Message", { exact: true }).focus();
-  await page.keyboard.press(`${mod}+K`);
-  await page.locator('[role="option"][data-kind="thread"]').first().click();
+  await page.getByTestId("chat-title-trigger").click();
+  await page.getByRole("option", { name: /Hello, I am cos/ }).first().click();
   const pane = page.locator('[data-pane="thread"]');
   const root = pane.locator("article").first();
   await expect(root).toContainText("Hello, I am");

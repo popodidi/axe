@@ -1,0 +1,403 @@
+// @vitest-environment jsdom
+/**
+ * Global primitive click consistency matrix (task 3999 / owner #1356):
+ *
+ * Verifies every supported entry point × primitive resource routes through the
+ * single canonical canvas split/pane router (`link-router.ts`):
+ *
+ * Entry points:
+ *  1. Composer primitive reference pills (`task`, `doc`, `blob`, `bot`, unavailable)
+ *  2. App / Markdown links (`task:`, `doc:`, `blob:`, `chat:`, `bot:`, `tunnel:`,
+ *     `https://`, `#anchor`, `mailto:`, explicit external/download, unsafe schemes)
+ *  3. Inline message primitive references & RefDock (`task`, `doc`, `blob`, `chat`, `bot`, missing)
+ *  4. Message attachment cards & images (image -> `axe.blob`, file card -> `axe.blob`,
+ *     explicit Download escape preserved)
+ *  5. Composer attachment chips (uploaded image, file, and pasted-text `.txt` -> `axe.blob`,
+ *     preserving draft, attachments, `Show in text field`, and `×` remove)
+ *  6. Cmd-K resource results vs shell commands (`bot`, `thread`, `readonly`, unchatted `bot`
+ *     -> `axe.chat` canvas pane; shell command `Take over` -> `rcTakeOver()` without canvas pane)
+ *
+ * Invariants:
+ *  - Alternating right -> bottom split placement and canvas-only pane zoom restoration
+ *  - Full-area chat -> Side chat transition (never introduces a floating `focus` transition)
+ *  - Shared DataHub (`getTask`, `getDoc`, `getBlobMeta`, `pairChat`) and permissions
+ *  - Unsent draft text, mention pills, and attachments preserved across opens
+ *  - Zero separate modal/lightbox/external-open defaults for supported resources
+ *  - Honest handling of unsupported/denied/unsafe refs without silent bypass
+ */
+import { fireEvent, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CLIPBOARD_MIME } from "../shared/draft";
+import { MockApi, botOf, chatOf } from "../test/mock-api";
+import { composerValue, eventually, mountApp } from "../test/render";
+import { createWorkspaceStore } from "./workspace-store";
+import { App } from "./app";
+import { createHud } from "./hud-store";
+import { render, cleanup } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { FakeMic } from "../test/mock-api";
+import { dispatchAppLink } from "./link-router";
+
+if (typeof globalThis.ResizeObserver === "undefined") {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+const BLOB_SHA = "c1d2e3f4a5b60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0";
+
+function mountWithWorkspace(api: MockApi) {
+  cleanup();
+  document.body.innerHTML = "";
+  const hud = createHud();
+  const workspace = createWorkspaceStore();
+  const user = userEvent.setup({ delay: null });
+  const view = render(<App api={api} hud={hud} workspace={workspace} recorder={new FakeMic()} />);
+  return { user, hud, workspace, ...view };
+}
+
+function seedPrimitives(api: MockApi) {
+  api.refs.set("task:412", {
+    ref: "task:412",
+    kind: "task",
+    id: "412",
+    found: true,
+    title: "Unified canvas routing",
+    state: "in_progress",
+  });
+  api.tasks.set(412, {
+    id: 412,
+    title: "Unified canvas routing",
+    detail: "Verify canonical canvas splits.",
+    state: "in_progress",
+    agent: "antigravity-1",
+    claimed_by: "node-1",
+    runs: 1,
+    created_at: "2026-12-18T08:00:00Z",
+    updated_at: "2026-12-18T09:00:00Z",
+    owner: "bot:cos",
+    labels: ["ui"],
+    repos: ["axe"],
+    not_before: null,
+    status: "in_progress",
+    waiting_on: [],
+    deps: { blocked_by: [], blocks: [] },
+  });
+  api.refs.set("doc:guides/routing.md", {
+    ref: "doc:guides/routing.md",
+    kind: "doc",
+    id: "guides/routing.md",
+    found: true,
+    title: "Routing Guide",
+  });
+  api.docs.set("guides/routing.md", {
+    path: "guides/routing.md",
+    version: "1111222233334444555566667777888899990000",
+    kind: "file",
+    updated_at: "2026-12-18T08:00:00Z",
+    content: "# Routing Guide\n\nAll primitives open in canvas panes.\n",
+  });
+  api.refs.set(`blob:${BLOB_SHA}`, {
+    ref: `blob:${BLOB_SHA}`,
+    kind: "blob",
+    id: BLOB_SHA,
+    found: true,
+    name: "metrics.txt",
+    content_type: "text/plain",
+    size: 42,
+  });
+  api.blobMetas.set(BLOB_SHA, {
+    sha256: BLOB_SHA,
+    name: "metrics.txt",
+    content_type: "text/plain",
+    size: 42,
+  });
+  api.blobs.set(BLOB_SHA, new TextEncoder().encode("latency_p99=12ms\n"));
+  api.refs.set("bot:ops", {
+    ref: "bot:ops",
+    kind: "bot",
+    id: "ops",
+    found: true,
+    name: "ops",
+    title: "ops",
+  });
+  api.refs.set("chat:2", {
+    ref: "chat:2",
+    kind: "chat",
+    id: "2",
+    found: true,
+    title: "",
+    chat_kind: "direct",
+    members: ["owner", "bot:ops"],
+    archived: false,
+  });
+  api.refs.set("task:9999", {
+    ref: "task:9999",
+    kind: "task",
+    id: "9999",
+    found: false,
+  });
+}
+
+describe("Entry-point x resource unified canvas routing matrix", () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("link-router dispatches task/doc/blob/chat/bot/tunnel/https to canvas panes with alternating splits, full->side, zoom restore, and honest denials", async () => {
+    const api = new MockApi();
+    seedPrimitives(api);
+    const hud = createHud({ form: "full" });
+    const workspace = createWorkspaceStore();
+    const ctx = { api, workspace, hud, serverHost: "axe.hlab" };
+
+    // 1. Unsafe protocols and invalid targets are denied and never advance autoSplitCount.
+    const unsafe = await dispatchAppLink("javascript:alert(1)", ctx);
+    expect(unsafe).toEqual({ ok: false, reason: "unsafe_protocol" });
+    const invalid = await dispatchAppLink("task:not-a-number", ctx);
+    expect(invalid).toEqual({ ok: false, reason: "invalid_target" });
+    expect(workspace.getState().autoSplitCount).toBe(0);
+    expect(hud.getState().form).toBe("full");
+
+    // 2. In-document anchor stays internal.
+    let anchorHash = "";
+    const anchorRes = await dispatchAppLink("#section-2", ctx, { onAnchor: (h) => (anchorHash = h) });
+    expect(anchorRes).toEqual({ ok: true, action: "anchor", hash: "section-2" });
+    expect(anchorHash).toBe("section-2");
+    expect(workspace.getState().autoSplitCount).toBe(0);
+
+    // 3. task -> fill (1st pane), reveals canvas full -> side.
+    const rTask = await dispatchAppLink("task:412", ctx);
+    expect(rTask).toMatchObject({ ok: true, action: "pane", position: "fill" });
+    expect(hud.getState().form).toBe("side");
+
+    // Zoom the first pane, then open doc -> unzooms and splits right (alternating).
+    if (rTask.ok && rTask.action === "pane") workspace.getState().toggleZoom(rTask.paneId);
+    expect(workspace.getState().zoomedPaneId).toBeTruthy();
+
+    const rDoc = await dispatchAppLink("doc:guides/routing.md", ctx);
+    expect(rDoc).toMatchObject({ ok: true, action: "pane", position: "right" });
+    expect(workspace.getState().zoomedPaneId).toBeNull();
+
+    // 4. blob -> bottom split.
+    const rBlob = await dispatchAppLink(`blob:${BLOB_SHA}`, ctx, { name: "metrics.txt" });
+    expect(rBlob).toMatchObject({ ok: true, action: "pane", position: "bottom" });
+
+    // 5. chat with threadId -> right split.
+    const rChat = await dispatchAppLink("chat:2", ctx, { threadId: 99 });
+    expect(rChat).toMatchObject({ ok: true, action: "pane", position: "right" });
+    if (rChat.ok && rChat.action === "pane") {
+      expect(workspace.getState().panes[rChat.paneId]?.bindings).toEqual({ chatId: 2, threadId: 99 });
+    }
+
+    // 6. bot -> pairs via DataHub and opens axe.chat -> bottom split.
+    const rBot = await dispatchAppLink("bot:ops", ctx);
+    expect(rBot).toMatchObject({ ok: true, action: "pane", position: "bottom" });
+    expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "ops")).toBe(true);
+
+    // 7. Denied / failing bot returns honest open_failed without opening a pane.
+    api.failing.set("pairChat", { status: 403, error: "forbidden" });
+    const countBeforeDenied = Object.keys(workspace.getState().panes).length;
+    const rDeniedBot = await dispatchAppLink("bot:secret", ctx);
+    expect(rDeniedBot).toEqual({ ok: false, reason: "open_failed", message: "forbidden" });
+    expect(Object.keys(workspace.getState().panes)).toHaveLength(countBeforeDenied);
+    api.failing.delete("pairChat");
+
+    // 8. Explicit external escape action still opens Portal/external without adding a pane.
+    const rExt = await dispatchAppLink("bot:ops", ctx, { explicitExternal: true });
+    expect(rExt).toEqual({ ok: true, action: "portal", ref: "bot:ops" });
+    expect(api.calls.some((c) => c.method === "openPortal" && c.args[0] === "bot:ops")).toBe(true);
+
+    // 9. tunnel and https open in axe.browser via shipped 3968 preset.
+    const rBrowser = await dispatchAppLink("https://example.com/docs", ctx);
+    expect(rBrowser).toMatchObject({ ok: true, action: "pane" });
+    if (rBrowser.ok && rBrowser.action === "pane") {
+      expect(workspace.getState().panes[rBrowser.paneId]?.componentId).toBe("axe.browser");
+    }
+  });
+
+  it("inline message refs, message image & file attachments, and markdown links all open in canvas panes while preserving explicit Download", async () => {
+    const api = new MockApi();
+    seedPrimitives(api);
+    api.messages.set(1, []);
+    api.say(
+      1,
+      "bot:cos",
+      "Check task:412, doc:guides/routing.md, chat:2, bot:ops, [portal link](/tasks/412), and [external docs](https://example.com). Gone: task:9999.",
+      {
+        refs: ["task:412", "doc:guides/routing.md", "chat:2", "bot:ops", "task:9999"],
+        attachments: [
+          { sha256: BLOB_SHA, name: "capture.png", mime: "image/png", size: 1200 },
+          { sha256: "d".repeat(64), name: "audit.log", mime: "text/plain", size: 512 },
+        ],
+      },
+    );
+
+    const app = mountWithWorkspace(api);
+    app.hud.getState().setForm("full");
+    await eventually(() => expect(screen.getByRole("button", { name: /^task:412 / })).toBeTruthy());
+
+    // Inline message refs: task, doc, chat, bot all open in canvas panes (zero openPortal calls).
+    await app.user.click(screen.getByRole("button", { name: /^task:412 / }));
+    await eventually(() => expect(app.hud.getState().form).toBe("side"));
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
+
+    await app.user.click(screen.getByRole("button", { name: /^doc:guides\/routing\.md / }));
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.doc"]')).toBeTruthy());
+
+    await app.user.click(screen.getByRole("button", { name: /^chat:2 / }));
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.chat"]')).toBeTruthy());
+
+    await app.user.click(screen.getByRole("button", { name: /^bot:ops / }));
+    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.chat"]').length).toBe(2));
+
+    // Missing/denied message ref is disabled and does not open a pane.
+    const paneCountBefore = Object.keys(app.workspace.getState().panes).length;
+    const missingChip = screen.getByRole("button", { name: "task:9999, Not found" });
+    expect(missingChip.getAttribute("aria-disabled")).toBe("true");
+    await app.user.click(missingChip);
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(paneCountBefore);
+
+    // Message image attachment opens axe.blob in canvas (no lightbox modal).
+    await app.user.click(screen.getByRole("button", { name: "Open image capture.png" }));
+    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(1));
+    expect(app.hud.getState().lightbox).toBeNull();
+
+    // Message file attachment card opens axe.blob in canvas, while explicit Download link stays intact.
+    await app.user.click(screen.getByRole("button", { name: "Open file audit.log" }));
+    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(2));
+    const dl = screen.getByRole("link", { name: "Download" });
+    expect(dl.getAttribute("download")).toBe("audit.log");
+
+    // Markdown same-host portal link opens axe.task in canvas, and external https link opens axe.browser.
+    await app.user.click(screen.getByRole("link", { name: "portal link" }));
+    await eventually(() =>
+      expect(Object.values(app.workspace.getState().panes).filter((p) => p.componentId === "axe.task")).toHaveLength(2),
+    );
+    await app.user.click(screen.getByRole("link", { name: "external docs" }));
+    await eventually(() =>
+      expect(Object.values(app.workspace.getState().panes).filter((p) => p.componentId === "axe.browser")).toHaveLength(1),
+    );
+    expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(0);
+  });
+
+  it("Cmd-K opens chat/thread/bot resource results in canvas panes while keeping shell commands distinct", async () => {
+    const api = new MockApi();
+    api.bots.push(botOf("nova"));
+    api.chats.push(chatOf(10, ["owner", "bot:cos"], { kind: "thread", parent_chat_id: 1, root_message_id: 1, last_message: 1, title: "Release thread" }));
+    api.messages.set(10, []);
+
+    const app = mountWithWorkspace(api);
+    app.hud.getState().setForm("full");
+    await eventually(() => expect(document.querySelector('[data-pane="primary"] [data-composer="primary"]')).toBeTruthy());
+
+    // Keep an unsent draft in the companion composer to prove Cmd-K canvas opens preserve it.
+    const comp = document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
+    await app.user.click(comp);
+    await app.user.type(comp, "Unsent companion draft");
+
+    // 1. Open Cmd-K and pick a bot chat -> opens axe.chat canvas pane, transitions full -> side, preserves draft.
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
+    const opsOpt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "ops")!;
+    await app.user.click(opsOpt);
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.chat"]')).toBeTruthy());
+    expect(app.hud.getState().form).toBe("side");
+    expect(composerValue(comp)).toBe("Unsent companion draft");
+
+    // 2. Open Cmd-K and pick a thread -> opens axe.chat canvas pane with threadId.
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
+    const threadOpt = screen.getAllByRole("option").find((o) => o.textContent?.includes("Release thread"))!;
+    await app.user.click(threadOpt);
+    await eventually(() => {
+      const chatPanes = Object.values(app.workspace.getState().panes).filter((p) => p.componentId === "axe.chat");
+      expect(chatPanes.some((p) => p.bindings.chatId === 1 && p.bindings.threadId === 10)).toBe(true);
+    });
+
+    // 3. Open Cmd-K and pick an unchatted bot -> pairs via DataHub and opens axe.chat canvas pane.
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
+    const novaOpt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "nova")!;
+    await app.user.click(novaOpt);
+    await eventually(() => expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "nova")).toBe(true));
+
+    // 4. Shell command (`Take over`) in Cmd-K executes rcTakeOver() and does NOT open a canvas pane.
+    const paneCountBeforeCmd = Object.keys(app.workspace.getState().panes).length;
+    api.setRcDrive({
+      leases: [],
+      driver: { run: 1, bot: "cos", state: "driving", reason: "test", since: "2026-12-18T12:00:00Z", changes: 0 },
+      watcher: null,
+      prompt: null,
+      lastChange: null,
+      takenOver: null,
+    });
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
+    const takeOverOpt = await screen.findByRole("option", { name: /Take over from cos/ });
+    await app.user.click(takeOverOpt);
+    await eventually(() => expect(api.calls.some((c) => c.method === "rcTakeOver")).toBe(true));
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(paneCountBeforeCmd);
+  });
+
+  it("composer pasted-text attachment opens in axe.blob canvas pane while preserving Show in text field", async () => {
+    const api = new MockApi();
+    const app = mountApp(api);
+    await eventually(() => expect(document.querySelector('[data-pane="primary"] [data-composer="primary"]')).toBeTruthy());
+
+    const comp = document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
+    const longText = "Long synthetic log line\n".repeat(250);
+    const dt = { files: [] as File[], getData: (t: string) => (t === "text/plain" ? longText : "") };
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: dt });
+    comp.dispatchEvent(ev);
+
+    const openBtn = await screen.findByRole("button", { name: /^Open pasted-/ });
+    await app.user.click(openBtn);
+    await eventually(() => expect(document.querySelector('[data-component-id="axe.blob"]')).toBeTruthy());
+
+    // Show in text field still restores the pasted text cleanly.
+    const restoreBtn = screen.getByRole("button", { name: /Show in text field/ });
+    await app.user.click(restoreBtn);
+    await eventually(() => expect(composerValue(comp)).toContain("Long synthetic log line"));
+  });
+
+  it("composer mention pills in unsent draft open all 4 primitives (task/doc/blob/bot) in canvas panes", async () => {
+    const api = new MockApi();
+    seedPrimitives(api);
+    const app = mountWithWorkspace(api);
+    await eventually(() => expect(document.querySelector('[data-pane="primary"] [data-composer="primary"]')).toBeTruthy());
+
+    const comp = document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
+    const t = "task:412";
+    const d = "doc:guides/routing.md";
+    const b = `blob:${BLOB_SHA}`;
+    const bot = "bot:ops";
+    const text = `${t} ${d} ${b} ${bot}`;
+    const mentions = [
+      { offset: text.indexOf(t), length: t.length, kind: "task", id: "412" },
+      { offset: text.indexOf(d), length: d.length, kind: "doc", id: "guides/routing.md" },
+      { offset: text.indexOf(b), length: b.length, kind: "blob", id: BLOB_SHA },
+      { offset: text.indexOf(bot), length: bot.length, kind: "bot", id: "ops" },
+    ];
+    const dt = {
+      files: [] as File[],
+      getData: (type: string) => (type === "text/plain" ? text : type === CLIPBOARD_MIME ? JSON.stringify({ text, mentions }) : ""),
+    };
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: dt });
+    comp.dispatchEvent(ev);
+
+    await eventually(() => expect(comp.querySelectorAll("[data-mention-ref]").length).toBe(4));
+    for (const ref of [t, d, b, bot]) {
+      await app.user.click(comp.querySelector<HTMLElement>(`[data-mention-ref="${ref}"]`)!);
+    }
+    await eventually(() => {
+      const ids = Object.values(app.workspace.getState().panes).map((p) => p.componentId);
+      expect(ids).toEqual(["axe.task", "axe.doc", "axe.blob", "axe.chat"]);
+    });
+  });
+});

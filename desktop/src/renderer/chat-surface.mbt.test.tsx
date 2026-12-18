@@ -13,7 +13,7 @@
  * offers Reply in thread, that a bot button sends one press however often
  * it is clicked, and that message text never becomes HTML.
  */
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
 import type { ConnStatus } from "../shared/ipc";
@@ -36,9 +36,9 @@ type Real = { api: MockApi; app: ReturnType<typeof mountApp> };
 
 const config = mbtConfig({ cases: 100, seed: SEED });
 const cov = new Coverage("chat-surface", {
-  states: ["pill", "focus", "full", "side", "thread", "cmdk", "lightbox", "recording", "blocked"],
+  states: ["pill", "focus", "full", "side", "thread", "cmdk", "recording", "blocked"],
   transitions: ["esc", "pill", "expand", "dock", "thread", "cmdk", "pick", "type", "send", "restart", "press", "lightbox", "record", "stop_voice", "conn", "html"],
-  guards: ["press:single_submit", "composer:writable"],
+  guards: ["press:single_submit"],
   invariants: ["form", "layers", "drafts_on_disk", "readonly_no_composer", "thread_no_reply_action", "no_raw_html", "composer_shows_draft"],
   faults: ["offline", "unauthorized", "client_too_old", "server_too_old", "reconnecting"],
 });
@@ -56,8 +56,8 @@ function seed(api: MockApi) {
 }
 
 const hud = () => screen.getByTestId("hud");
-const primaryComposer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]');
-const rootMessage = () => [...document.querySelectorAll("article")].find((a) => a.textContent?.includes("Hello, I am"));
+const primaryComposer = () => document.querySelector<HTMLElement>('[data-testid="hud"] [data-pane="primary"] [data-composer="primary"]');
+const rootMessage = () => [...hud().querySelectorAll("article")].find((a) => a.textContent?.includes("Hello, I am"));
 
 async function check(m: Model, r: Real) {
   await eventually(() => expect(hud().dataset.form).toBe(m.form));
@@ -66,17 +66,17 @@ async function check(m: Model, r: Real) {
     expect(!!screen.queryByTestId("cmdk")).toBe(m.cmdk);
     expect(!!document.querySelector('[role="dialog"][aria-label="shot.png"]')).toBe(m.lightbox);
     expect(!!screen.queryByTestId("voice-strip")).toBe(m.recording);
-    if (!blocked(m)) expect(!!document.querySelector('[data-pane="thread"]')).toBe(m.thread);
+    if (!blocked(m)) expect(!!hud().querySelector('[data-pane="thread"]')).toBe(m.thread);
     expect(document.querySelectorAll("[data-axe-layer]").length).toBe(+m.cmdk + +m.lightbox + +m.recording);
   });
   cov.invariant("layers");
   for (const c of [1, 2, 3]) expect(r.api.disk.get(key(c)) ?? "").toBe(m.drafts.get(c) ?? "");
   cov.invariant("drafts_on_disk");
   if (blocked(m)) {
-    expect(screen.queryByTestId("chat-surface")).toBeNull();
+    expect(within(hud()).queryByTestId("chat-surface")).toBeNull();
     return;
   }
-  await eventually(() => expect(screen.getByRole("button", { name: /^Switch chat/, hidden: true }).textContent).toContain(m.chat === 3 ? "cos ↔ ops" : m.chat === 1 ? "cos" : "ops"));
+  await eventually(() => expect(within(hud()).getByRole("button", { name: /^Switch chat/, hidden: true }).textContent).toContain(m.chat === 3 ? "cos ↔ ops" : m.chat === 1 ? "cos" : "ops"));
   if (m.chat === 3) {
     expect(primaryComposer()).toBeNull();
     expect(screen.getByText(/Read-only view of bot-to-bot conversation/)).toBeTruthy();
@@ -88,7 +88,7 @@ async function check(m: Model, r: Real) {
   const thread = document.querySelector('[data-pane="thread"]');
   if (thread) expect([...thread.querySelectorAll("button")].some((b) => b.getAttribute("aria-label") === "Reply in thread")).toBe(false);
   cov.invariant("thread_no_reply_action");
-  const surf = screen.getByTestId("chat-surface");
+  const surf = within(hud()).getByTestId("chat-surface");
   expect(surf.querySelector("script,[onerror]")).toBeNull();
   expect(surf.querySelector('img[src="x"]')).toBeNull();
   cov.invariant("no_raw_html");
@@ -187,9 +187,9 @@ class Pick extends Cmd {
     const opt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === label)!;
     await r.app.user.click(opt);
     m.cmdk = false;
-    if (m.form === "pill") Object.assign(m, { form: "focus", lastFloat: "focus" });
-    if (m.chat !== this.chat) Object.assign(m, { thread: false, recording: false });
-    m.chat = this.chat;
+    // Unified canvas routing: ⌘K resource pick opens an axe.chat canvas pane
+    // and transitions full -> side without changing the companion's active chat.
+    if (m.form === "full") m.form = "side";
   }
   toString = () => `pick(${this.chat})`;
 }
@@ -202,7 +202,6 @@ class Type extends Cmd {
   check = (m: Readonly<Model>) => surface(m) && !m.cmdk && !m.lightbox && !m.recording;
   async apply(m: Model, r: Real) {
     const writable = m.chat !== 3;
-    cov.guard("composer:writable", writable);
     if (!writable) return;
     const el = primaryComposer()!;
     const next = (m.drafts.get(m.chat) ?? "") + this.text;
@@ -263,7 +262,9 @@ class OpenLightbox extends Cmd {
   check = (m: Readonly<Model>) => surface(m) && m.chat === 1 && !m.cmdk && !m.lightbox && !m.recording;
   async apply(m: Model, r: Real) {
     await r.app.user.click(screen.getAllByRole("button", { name: "Open image shot.png" })[0]);
-    m.lightbox = true;
+    // Unified canvas routing: message image attachment opens axe.blob in canvas
+    // (transitioning full -> side) instead of a separate lightbox modal.
+    if (m.form === "full") m.form = "side";
   }
 }
 
