@@ -107,7 +107,7 @@ test("composer image pills preview in lightbox across multiple sizes, keyboard, 
 
   await page.setViewportSize({ width: 460, height: 700 });
   await chips.nth(1).getByTestId("attachment-thumb").click();
-  await expect(page.locator('[data-component-id="axe.blob"]').first()).toBeVisible();
+  await expect(page.locator('[data-component-id="axe.blob"]').last()).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("6-narrow-preview.png") });
 });
