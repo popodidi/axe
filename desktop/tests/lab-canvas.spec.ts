@@ -61,9 +61,15 @@ test("full-area chat transitions to side preserving draft, opens >=5 links alter
   await expect(composer).toHaveText("preserving this unsent draft");
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
 
-  // Verify doc preset shows left Contents rail in wide pane and internal #anchor stays internal.
+  // Verify doc preset shows shared web TocRail in wide pane, collapses to mini-outline, and internal #anchor stays internal.
   const firstPaneId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
-  await expect(page.getByTestId("doc-toc-rail")).toBeVisible();
+  const tocRail = page.getByTestId(`canvas-pane-${firstPaneId}`).locator("[data-toc-rail]");
+  await expect(tocRail).toBeVisible();
+  await expect(tocRail).toHaveAttribute("data-pinned", "");
+  await tocRail.getByRole("button", { name: "Collapse contents" }).click();
+  await expect(tocRail).not.toHaveAttribute("data-pinned", "");
+  await tocRail.getByRole("button", { name: "Pin contents open" }).click();
+  await expect(tocRail).toHaveAttribute("data-pinned", "");
   await page.getByRole("link", { name: "Rollback Steps", exact: true }).first().click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
 
@@ -80,6 +86,15 @@ test("full-area chat transitions to side preserving draft, opens >=5 links alter
   // 3. Click third link (Task 4101) from chat -> splits BOTTOM!
   await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "3");
+  const taskPaneId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
+  const taskPane = page.getByTestId(`canvas-pane-${taskPaneId}`);
+  const taskHeader = page.getByTestId(`pane-header-${taskPaneId}`);
+  // Task pane has single title (body h2, not duplicated in header) and single status badge (header only).
+  await expect(taskHeader).toContainText("#4101");
+  await expect(taskHeader).not.toContainText("Verify canary rollout");
+  await expect(taskPane.getByRole("heading", { level: 2, name: "Verify canary rollout" })).toBeVisible();
+  await expect(taskHeader).toContainText("in_progress");
+  await expect(taskPane.getByText(/^in_progress$/i)).toHaveCount(1);
   const dirsAfter3 = await page.locator('[data-testid^="canvas-split-"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-direction")));
   expect(dirsAfter3).toContain("vertical");
 
@@ -150,7 +165,7 @@ test("persists and restores layout across reload, handles narrow overflow & Cont
   await expect(page.getByTestId("canvas-narrow-switcher")).toBeVisible();
   // Switch to doc pane via pill and verify collapsible Contents fold is accessible.
   await page.getByTestId("canvas-narrow-switcher").getByRole("tab", { name: /release-checklist/i }).click();
-  await expect(page.getByTestId("doc-toc-fold")).toBeVisible();
+  await expect(page.locator("[data-toc-fold]")).toBeVisible();
 
   // Light mode renders cleanly.
   await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.api.setAppSettings({ theme: "light" }));

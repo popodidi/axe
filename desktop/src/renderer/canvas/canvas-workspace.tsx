@@ -8,6 +8,7 @@
  *   overflow with top switcher pills, and keyboard navigation.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
+import { StateBadge, type Tone } from "@axe-os/ui";
 import type { PaneInstance } from "../../shared/canvas/contract";
 import {
   collectPaneIds,
@@ -23,6 +24,18 @@ import { LinkDispatchProvider } from "./link-context";
 import { PaneContent } from "./pane-renderer";
 import styles from "./canvas-workspace.module.css";
 
+function badgeToTone(tone?: "neutral" | "info" | "warning" | "danger"): Tone {
+  switch (tone) {
+    case "info":
+      return "active";
+    case "warning":
+      return "warn";
+    case "danger":
+      return "bad";
+    default:
+      return "neutral";
+  }
+}
 const KIND_LABEL: Record<string, string> = {
   "axe.doc": "Doc",
   "axe.blob": "Blob",
@@ -131,11 +144,7 @@ function PaneBox({
           >
             <span className={styles.kind}>{kindText}</span>
             <span className={styles.title}>{label}</span>
-            {badge && (
-              <span className={styles.badge} data-tone={badge.tone ?? "neutral"}>
-                {badge.text}
-              </span>
-            )}
+            {badge && <StateBadge tone={badgeToTone(badge.tone)}>{badge.text}</StateBadge>}
           </div>
           <div className={styles.actions}>
             <button
@@ -193,7 +202,7 @@ function PaneBox({
             </button>
           </div>
         </header>
-        <div className={styles.body}>
+        <div className={styles.body} data-pane-body="">
           <PaneContent key={`${pane.paneId}:${pane.version}`} pane={pane} host={host} />
         </div>
       </section>

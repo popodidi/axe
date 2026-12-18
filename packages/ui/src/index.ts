@@ -43,3 +43,37 @@ export {
   type RefTone,
   type ResolvedRef,
 } from "./components/ref-view";
+export { TocRail, TocFold, useHeadings, useScrollSpy } from "./components/toc";
+export {
+  slugify,
+  rehypeHeadingIds,
+  activeHeading,
+  tocEntries,
+  markHtmlHeadings,
+  TOC_LEVELS,
+  TOC_MIN,
+  type TocHeading,
+  type TocEntry,
+} from "./lib/doc-toc";
+export { DOCK_REACH, DOCK_GAIN, dockFalloff, dockPosition, dockFocus, dockLayout, type DockRow } from "./lib/toc-dock";
+export { tocPinKey, readTocPinned, writeTocPinned, useTocPinned } from "./lib/toc-pin";
+export {
+  previewKind,
+  formatBytes,
+  fullDate,
+  splitFrontmatter,
+  TEXT_PREVIEW_BYTES,
+  type PreviewKind,
+} from "./lib/store-utils";
+export { StateBadge, Facts, Chips, PaneSection, type Tone, type Fact } from "./components/side-pane-primitives";
+export { StoreFacts } from "./components/store-facts";
+export {
+  DocPageLayout,
+  DocRailHeader,
+  DocRailFacts,
+  DocHistoryList,
+  DocOldVersionNotice,
+  DocClipped,
+  type DocRailTab,
+  type DocHistoryEntry,
+} from "./components/doc-page-layout";

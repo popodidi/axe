@@ -3,7 +3,7 @@
 // server when expired) and docs. HTML renders in a sandboxed frame with no
 // script or same-origin access, and the server also sends
 // `Content-Security-Policy: sandbox` with every blob it serves.
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Markdown from "../../app/markdown";
 import {
   docExportHref,
@@ -18,32 +18,13 @@ import {
   type PreviewKind,
   type StoreLink,
 } from "../../lib/store";
+import { fullDate, StoreFacts as Facts } from "@axe-os/ui";
 import { Alert, Button, CodeBlock, cx, Input, Skeleton } from "../ui";
 import { docPath } from "../../lib/doc-link";
 import styles from "./store.module.css";
 
-// A full local timestamp, or a dash.
-export function fullDate(s?: string | number) {
-  if (s === undefined || s === "") return "—";
-  const d = new Date(s);
-  return Number.isFinite(d.getTime())
-    ? d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
-    : "—";
-}
-
-// The item's metadata as label/value rows.
-export function Facts({ label, rows }: { label: string; rows: [string, ReactNode][] }) {
-  return (
-    <dl className={styles.facts} aria-label={label}>
-      {rows.map(([k, v]) => (
-        <div key={k} className={styles.fact}>
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
+// Re-exported from `@axe-os/ui` so Web Portal and Axe Desktop share one facts & date primitive.
+export { fullDate, Facts };
 
 // What the store pane knows about a blob beyond its link.
 // Rendered markdown; leading YAML frontmatter shows as a small facts block,

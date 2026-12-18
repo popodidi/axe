@@ -20,6 +20,9 @@
 /* The doc page (app/d) shows its metadata and contents rails from here. */
 @value bp-doc-rails: (min-width: 1280px);
 
+/* A canvas doc pane shows its left Contents and right metadata rails from this container width. */
+@value bp-doc-pane: (min-width: 780px);
+
 /* A rendered run prompt shows its contents beside the text, not folded
    above it, from this box width (components/dashboard/run-log.module.css). */
 @value bp-prompt-toc: (min-width: 560px);

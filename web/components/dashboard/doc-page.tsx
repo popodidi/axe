@@ -21,6 +21,7 @@ import {
   type DocAttachment,
   type StoreDoc,
 } from "../../lib/store";
+import { DocClipped, DocRailFacts, DocRailHeader } from "@axe-os/ui";
 import { Alert, cx, Skeleton, TocFold, TocRail, useHeadings, useScrollSpy } from "../ui";
 import { PaneResizer } from "./detail-resizer";
 import { DocComments, type RailTab } from "./doc-comments";
@@ -138,9 +139,9 @@ export function DocPage({
           />
         </section>
       ));
-  // The rail's header: the file name, its folder above it.
+  // The rail's header: the file name, its folder above it (shared DocRailHeader in @axe-os/ui).
   const cut = doc.path.lastIndexOf("/") + 1;
-  const [dir, name] = [doc.path.slice(0, cut), doc.path.slice(cut)];
+  const name = doc.path.slice(cut);
   return (
     <DocLayout
       railTop={single && !diff ? <div ref={setRailSlot} className={styles.railSlot} /> : null}
@@ -150,30 +151,27 @@ export function DocPage({
       bodyKey={`${doc.version}${diff ? ":diff" : ""}`}
       meta={
         <>
-          <header className={styles.head}>
-            <span className={styles.path} title={doc.path}>
-              {dir && <span className={styles.dir}>{dir}</span>}
-              <span className={styles.name}>{name}</span>
-            </span>
-            <span className={styles.version}>
-              {doc.kind} · version <span className={styles.mono}>{doc.version.slice(0, 12)}</span>
-            </span>
-            {single && (
-              // The shown version's stored file, as a download (task 2853).
-              <a
-                className={styles.export}
-                href={docExportHref(base, doc.path, doc.version)}
-                download={name}
-              >
-                Export
-              </a>
-            )}
-          </header>
-          <RailFacts
+          <DocRailHeader
+            path={doc.path}
+            kind={doc.kind}
+            version={doc.version}
+            exportAction={
+              single ? (
+                <a
+                  className={styles.export}
+                  href={docExportHref(base, doc.path, doc.version)}
+                  download={name}
+                >
+                  Export
+                </a>
+              ) : undefined
+            }
+          />
+          <DocRailFacts
             title="Details"
             label="Doc details"
             rows={[
-              ["Version", <Clipped key="v" text={doc.version} mono />],
+              ["Version", <DocClipped key="v" text={doc.version} mono />],
               [
                 "Versions",
                 versions === null
@@ -189,7 +187,7 @@ export function DocPage({
                 store === null
                   ? "…"
                   : store.scopes.length
-                    ? store.scopes.map((s) => <Clipped key={s} text={s} />)
+                    ? store.scopes.map((s) => <DocClipped key={s} text={s} />)
                     : "None",
               ],
             ]}
@@ -206,12 +204,12 @@ export function DocPage({
             </section>
           )}
           {split && split.meta.length > 0 && (
-            <RailFacts
+            <DocRailFacts
               title="Frontmatter"
               label="Frontmatter"
               rows={split.meta.map(([k, v]) => [
                 k,
-                /\s/.test(v) ? v : <Clipped key={k} text={v} />,
+                /\s/.test(v) ? v : <DocClipped key={k} text={v} />,
               ])}
             />
           )}
@@ -274,42 +272,6 @@ function MarkdownFile({
       {meta.length > 0 && <Facts label="Frontmatter" rows={meta} />}
       <Markdown body={body} headingIds={prefix} document blobBase={base} />
     </>
-  );
-}
-
-// A labelled key/value group in the metadata rail: muted keys in one column,
-// values aligned beside them.
-function RailFacts({
-  title,
-  label,
-  rows,
-}: {
-  title: string;
-  label: string;
-  rows: [string, ReactNode][];
-}) {
-  return (
-    <section className={styles.group}>
-      <h2 className={styles.railLabel}>{title}</h2>
-      <dl className={styles.facts} aria-label={label}>
-        {rows.map(([k, v]) => (
-          <div key={k} className={styles.fact}>
-            <dt>{k}</dt>
-            <dd>{v}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  );
-}
-
-// One line of a long unbroken value (a hash, a scope, a URL): cut with an
-// ellipsis, whole in its tooltip and when selected and copied.
-function Clipped({ text, mono = false }: { text: string; mono?: boolean }) {
-  return (
-    <span className={cx(styles.clip, mono && styles.mono)} title={text}>
-      {text}
-    </span>
   );
 }
 

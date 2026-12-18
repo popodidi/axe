@@ -1,46 +1,19 @@
 /**
  * Bundled `axe.blob` preset (`canvas.component.v1`, Tier 1, read-only per D5).
  *
- * Subscribes to `blob.meta` through `host.hub.subscribe` and streams bytes
- * through Main's `axe-blob://blob/<sha256>` protocol. Supports image fit/actual
- * toggle, text/markdown/json preview, and explicit external/download handoff.
+ * Directly reuses shared store-viewer primitives from `@axe-os/ui`
+ * (`StoreFacts`, `previewKind`, `formatBytes`, `TEXT_PREVIEW_BYTES`, `Alert`,
+ * `Skeleton`). Subscribes to `blob.meta` through `host.hub.subscribe` and
+ * streams bytes through Main's `axe-blob://blob/<sha256>` protocol.
  */
 import { useEffect, useState } from "react";
+import { Alert, formatBytes, previewKind, Skeleton, StoreFacts, TEXT_PREVIEW_BYTES } from "@axe-os/ui";
 import type { BlobMetaSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
 import styles from "./blob-preset.module.css";
-
-const TEXT_PREVIEW_BYTES = 1024 * 1024;
-
-function formatBytes(n?: number): string {
-  if (n === undefined || !Number.isFinite(n) || n < 0) return "—";
-  if (n < 1024) return `${n} B`;
-  const units = ["KiB", "MiB", "GiB"];
-  let v = n / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
-}
-
-function previewKind(contentType = "", name = ""): "image" | "text" | "download" {
-  const ct = contentType.split(";")[0].trim().toLowerCase();
-  const ext = (name.match(/\.([a-z0-9]{1,10})$/i)?.[1] || "").toLowerCase();
-  if (ct.startsWith("image/") || ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) return "image";
-  if (
-    ct.startsWith("text/") ||
-    ["application/json", "application/x-ndjson", "application/xml"].includes(ct) ||
-    ["md", "txt", "log", "json", "csv", "tsv", "yaml", "yml", "toml", "diff", "patch"].includes(ext)
-  ) {
-    return "text";
-  }
-  return "download";
-}
 
 export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const api = useAxe();
@@ -61,7 +34,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
 
   const meta = snap?.meta ?? null;
   const displayName = meta?.name || boundName || `${sha256.slice(0, 12)}`;
-  const kind = previewKind(meta?.content_type, displayName);
+  const kind = previewKind(meta?.content_type ?? "", displayName);
   const blobSrc = api.blobUrl(sha256);
 
   useEffect(() => {
@@ -77,9 +50,8 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
     }
   }, [host, snap, displayName, meta?.size]);
 
-  // Stream text previews from Main's `axe-blob://` protocol (no server bypass).
   useEffect(() => {
-    if (kind !== "text" || !snap || snap.status !== "ready") return;
+    if ((kind !== "text" && kind !== "markdown") || !snap || snap.status !== "ready") return;
     if ((meta?.size ?? 0) > TEXT_PREVIEW_BYTES) return;
     let live = true;
     fetch(blobSrc)
@@ -106,12 +78,18 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   };
 
   if (!snap || snap.status === "loading" || snap.status === "idle") {
-    return <div className={styles.stateBox}>Loading blob {sha256.slice(0, 12)}…</div>;
+    return (
+      <div className={styles.stateBox}>
+        <Skeleton label={`Loading blob ${sha256.slice(0, 12)}…`} lines={2} />
+      </div>
+    );
   }
   if (snap.status === "error" || !meta) {
     return (
-      <div className={styles.stateBox} role="alert">
-        Unable to open blob {sha256.slice(0, 12)}: {snap.error ?? "Not found"}
+      <div className={styles.stateBox}>
+        <Alert>
+          Unable to open blob {sha256.slice(0, 12)}: {snap.error ?? "Not found"}
+        </Alert>
       </div>
     );
   }
@@ -119,20 +97,14 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   return (
     <div className={styles.root} data-testid={`blob-preset-${pane.paneId}`}>
       <div className={styles.toolbar}>
-        <dl className={styles.facts} aria-label="Blob details">
-          <div className={styles.fact}>
-            <dt>SHA-256</dt>
-            <dd className={styles.mono}>{sha256.slice(0, 12)}</dd>
-          </div>
-          <div className={styles.fact}>
-            <dt>Type</dt>
-            <dd>{meta.content_type || "application/octet-stream"}</dd>
-          </div>
-          <div className={styles.fact}>
-            <dt>Size</dt>
-            <dd>{formatBytes(meta.size)}</dd>
-          </div>
-        </dl>
+        <StoreFacts
+          label="Blob details"
+          rows={[
+            ["SHA-256", <span key="s" className={styles.mono}>{sha256.slice(0, 12)}</span>],
+            ["Type", meta.content_type || "application/octet-stream"],
+            ["Size", meta.size !== undefined ? formatBytes(meta.size) : "—"],
+          ]}
+        />
         <div className={styles.controls}>
           {kind === "image" && (
             <>
@@ -164,7 +136,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
             alt={displayName}
             className={fitMode === "fit" ? styles.imgFit : styles.imgActual}
           />
-        ) : kind === "text" ? (
+        ) : kind === "text" || kind === "markdown" ? (
           textError ? (
             <div className={styles.stateBox}>Preview unavailable: {textError}</div>
           ) : textContent !== null ? (
@@ -173,7 +145,9 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
             <div className={styles.stateBox}>Loading preview…</div>
           )
         ) : (
-          <div className={styles.stateBox}>Binary file ({formatBytes(meta.size)}). Use Open / Download to view externally.</div>
+          <div className={styles.stateBox}>
+            Binary file ({meta.size !== undefined ? formatBytes(meta.size) : "—"}). Use Open / Download to view externally.
+          </div>
         )}
       </div>
     </div>

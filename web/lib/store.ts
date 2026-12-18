@@ -47,46 +47,13 @@ export function storeLink(href: string): StoreLink | undefined {
   };
 }
 
-export type PreviewKind = "image" | "html" | "markdown" | "text" | "download";
-
-// How the viewer shows a blob: by content type, else by file extension.
-export function previewKind(contentType: string, name = ""): PreviewKind {
-  const ct = contentType.split(";")[0].trim().toLowerCase();
-  const ext = (name.match(/\.([a-z0-9]{1,10})$/i)?.[1] || "").toLowerCase();
-  if (ct === "text/html" || (!ct && ["html", "htm"].includes(ext)))
-    return "html";
-  if (ct === "text/markdown" || ext === "md") return "markdown";
-  if (ct.startsWith("image/")) return "image";
-  if (
-    ct.startsWith("text/") ||
-    ["application/json", "application/x-ndjson", "application/xml"].includes(ct)
-  )
-    return "text";
-  if (!ct || ct === "application/octet-stream") {
-    if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext))
-      return "image";
-    if (["html", "htm"].includes(ext)) return "html";
-    if (["txt", "log", "json", "csv", "tsv", "yaml", "yml", "toml", "diff", "patch"].includes(ext))
-      return "text";
-  }
-  return "download";
-}
-
-// Text previews stop here; larger files download.
-export const TEXT_PREVIEW_BYTES = 1024 * 1024;
-
-export function formatBytes(n: number) {
-  if (!Number.isFinite(n) || n < 0) return "—";
-  if (n < 1024) return `${n} B`;
-  const units = ["KiB", "MiB", "GiB"];
-  let v = n / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
-}
+export {
+  previewKind,
+  formatBytes,
+  splitFrontmatter,
+  TEXT_PREVIEW_BYTES,
+  type PreviewKind,
+} from "@axe-os/ui";
 
 // `GET /api/blobs?refs=1` rows.
 export type StoreBlob = {
@@ -277,29 +244,4 @@ export function parentFolders(path: string) {
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
 }
 
-// A markdown doc's leading YAML frontmatter (`---` ... `---`) as key/value
-// rows, and the body after it. Shown as a small facts block instead of a
-// paragraph. Only top-level `key: value` lines become rows; indented or list
-// lines continue the previous value. No closing fence: no frontmatter.
-export function splitFrontmatter(text: string): {
-  meta: [string, string][];
-  body: string;
-} {
-  const m = text.match(/^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/);
-  if (!m) return { meta: [], body: text };
-  const meta: [string, string][] = [];
-  for (const line of m[1].split(/\r?\n/)) {
-    const kv = line.match(/^([A-Za-z0-9_][\w .-]*?)\s*:\s?(.*)$/);
-    if (kv) meta.push([kv[1], unquote(kv[2].trim())]);
-    else if (line.trim() && meta.length) {
-      const last = meta[meta.length - 1];
-      const item = line.trim().replace(/^-\s*/, "");
-      last[1] = last[1] ? `${last[1]}, ${unquote(item)}` : unquote(item);
-    }
-  }
-  return { meta, body: text.slice(m[0].length) };
-}
-
-function unquote(s: string) {
-  return /^(["']).*\1$/.test(s) ? s.slice(1, -1) : s;
-}
+// `splitFrontmatter` is re-exported from `@axe-os/ui` above.

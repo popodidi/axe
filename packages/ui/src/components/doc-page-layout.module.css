@@ -1,0 +1,364 @@
+@value bp-doc-rails, bp-doc-pane from "../styles/breakpoints.module.css";
+
+/* Shared DocPage layout & metadata rail (verbatim from web/components/dashboard/doc-page.module.css
+   and doc-history.module.css). Used directly by both Web Portal (/d DocPage) and
+   Axe Desktop (axe.doc preset).
+   - Default (viewport mode): switches to 3-column side rails at @media bp-doc-rails.
+   - Pane mode ([data-container="pane"]): switches at @container canvas-pane bp-doc-pane
+     with zero top wordmark clearance (--doc-bar-clear: 0px). */
+.layout {
+  --doc-meta-width: calc(var(--space-8) * 2);
+  --doc-meta-min: calc(var(--space-8) * 2 - var(--space-4));
+  --doc-meta-max: calc(var(--space-8) * 5);
+  --doc-body-min: calc(var(--space-8) * 4);
+  --doc-toc-width: calc(var(--space-8) * 2 - var(--space-2));
+  --doc-body-max: calc(var(--space-8) * 9);
+  --doc-rail-top: var(--space-snug);
+  --doc-meta-key: var(--space-5);
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  max-width: calc(var(--space-8) * 8);
+  margin: 0 auto;
+}
+
+.layout[data-container="pane"] {
+  --doc-meta-width: calc(var(--space-8) * 2 - var(--space-2));
+  --doc-meta-min: calc(var(--space-8) * 2 - var(--space-4));
+  --doc-toc-width: calc(var(--space-8) * 2 - var(--space-3));
+  --doc-body-min: calc(var(--space-8) * 3);
+  --doc-rail-top: var(--space-1);
+}
+
+.meta {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+}
+
+.info {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.railSlot {
+  display: none;
+}
+
+.head {
+  display: grid;
+  gap: var(--space-half);
+}
+
+.path {
+  display: grid;
+  min-width: 0;
+}
+
+.dir {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.name {
+  font-size: var(--text-h3);
+  line-height: var(--lh-h3);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.version {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+}
+
+.export {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min-height);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--link);
+  text-underline-offset: 0.18em;
+}
+
+.group {
+  display: grid;
+  min-width: 0;
+}
+
+.railLabel {
+  display: block;
+  margin: 0 0 var(--space-half);
+  font-size: var(--text-caption);
+  letter-spacing: normal;
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: minmax(var(--doc-meta-key), max-content) minmax(0, 1fr);
+  gap: var(--space-half) var(--space-snug);
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.fact {
+  display: contents;
+}
+
+.facts dt {
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.facts dd {
+  display: grid;
+  margin: 0;
+  min-width: 0;
+  color: var(--text-primary);
+  overflow-wrap: break-word;
+}
+
+.clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+}
+
+.body :is(h1, h2, h3)[id] {
+  scroll-margin-top: var(--space-3);
+}
+
+/* History timeline (verbatim from doc-history.module.css). */
+.history {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.versions {
+  display: grid;
+  gap: var(--space-half);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  display: grid;
+  gap: var(--space-quarter);
+  min-width: 0;
+  padding: var(--space-half) 0 var(--space-half) var(--space-snug);
+  box-shadow: inset var(--space-quarter) 0 0 var(--border-subtle);
+}
+
+.entry.open {
+  box-shadow: inset var(--space-quarter) 0 0 var(--link);
+}
+
+.when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-half);
+  align-items: baseline;
+}
+
+.whenBtn {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+  text-align: left;
+}
+
+.whenBtn[aria-current="page"] {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+
+.tag {
+  color: var(--text-tertiary);
+}
+
+.who {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.why {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-half) var(--space-2);
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--status-info-bg);
+  color: var(--text-primary);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+}
+
+.layout .tocRail {
+  display: none;
+}
+
+.layout > [role="separator"] {
+  display: none;
+}
+
+/* Viewport mode (Web Portal /d). */
+@media bp-doc-rails {
+  .layout:not([data-container="pane"]) {
+    grid-template-columns:
+      var(--doc-toc-width)
+      minmax(0, var(--doc-body-max))
+      clamp(var(--doc-meta-min), var(--doc-meta-size, var(--doc-meta-width)), var(--doc-meta-max));
+    justify-content: center;
+    align-items: start;
+    column-gap: var(--space-4);
+    max-width: none;
+  }
+
+  .layout:not([data-container="pane"]) .meta,
+  .layout:not([data-container="pane"]) .tocRail {
+    position: sticky;
+    top: var(--doc-rail-top);
+    max-height: calc(100vh - var(--doc-rail-top) * 2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    --doc-bar-clear: calc(var(--control-min-height) + var(--space-1));
+    padding-top: var(--doc-bar-clear);
+    clip-path: inset(var(--doc-bar-clear) 0 0);
+  }
+
+  .layout:not([data-container="pane"]) .tocRail {
+    display: block;
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .layout:not([data-container="pane"]) .body {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: var(--doc-body-min);
+  }
+
+  .layout:not([data-container="pane"]) .meta {
+    grid-column: 3;
+    grid-row: 1;
+    min-width: var(--doc-meta-min);
+    max-width: var(--doc-meta-max);
+  }
+
+  .layout:not([data-container="pane"]) .railSlot {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .layout:not([data-container="pane"]) .meta[data-rail-tab="comments"] .info {
+    display: none;
+  }
+
+  .layout:not([data-container="pane"]) .tocFold {
+    display: none;
+  }
+}
+
+/* Container-query mode (Axe Desktop canvas pane): zero wordmark clearance. */
+@container canvas-pane bp-doc-pane {
+  .layout[data-container="pane"] {
+    grid-template-columns:
+      var(--doc-toc-width)
+      minmax(0, var(--doc-body-max))
+      clamp(var(--doc-meta-min), var(--doc-meta-width), var(--doc-meta-max));
+    justify-content: center;
+    align-items: start;
+    column-gap: var(--space-3);
+    max-width: none;
+  }
+
+  .layout[data-container="pane"] .meta,
+  .layout[data-container="pane"] .tocRail {
+    position: sticky;
+    top: var(--doc-rail-top);
+    max-height: calc(100cqh - var(--doc-rail-top) * 2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    padding-top: 0;
+    clip-path: none;
+  }
+
+  .layout[data-container="pane"] .tocRail {
+    display: block;
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .layout[data-container="pane"] .body {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: var(--doc-body-min);
+  }
+
+  .layout[data-container="pane"] .meta {
+    grid-column: 3;
+    grid-row: 1;
+    min-width: var(--doc-meta-min);
+    max-width: var(--doc-meta-max);
+  }
+
+  .layout[data-container="pane"] .railSlot {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .layout[data-container="pane"] .meta[data-rail-tab="comments"] .info {
+    display: none;
+  }
+
+  .layout[data-container="pane"] .tocFold {
+    display: none;
+  }
+}

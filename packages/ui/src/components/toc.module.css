@@ -1,0 +1,306 @@
+/* The table of contents (toc.tsx): a compact numbered list, one line per
+   heading. Entries are secondary text on the canvas; hover gives a neutral
+   fill, the current section the selected fill in primary semibold text.
+   The level indents the entry; numbers are tabular and tertiary. */
+.list {
+  display: grid;
+  gap: var(--space-quarter);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+}
+.list a {
+  display: flex;
+  gap: var(--space-half);
+  padding: var(--space-half) var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover);
+}
+.list a[data-depth="1"] {
+  padding-left: calc(var(--space-1) + var(--space-snug));
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.list a[data-depth="2"] {
+  padding-left: calc(var(--space-1) + var(--space-3));
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.list a:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.list a.active {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.number {
+  flex: none;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-regular);
+}
+.active .number {
+  color: var(--text-secondary);
+}
+.text {
+  min-width: 0;
+}
+
+.rail {
+  --toc-collapsed-width: var(--space-4);
+  --toc-open-width: calc(var(--space-8) * 2 - var(--space-2));
+  --toc-pitch: var(--space-6px);
+
+  position: sticky;
+  top: 0;
+  align-self: start;
+  justify-self: start;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-lg);
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.rail:not([data-fixed]):is([data-open], [data-pinned][data-reveal]) {
+  animation: rail-in var(--transition-disclosure) both;
+}
+
+@keyframes rail-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--motion-distance) * -1));
+  }
+}
+.rail:hover {
+  scrollbar-color: var(--border-control-color) transparent;
+}
+.rail:not([data-pinned]) {
+  width: var(--toc-collapsed-width);
+}
+.rail[data-open] {
+  z-index: calc(var(--z-sticky) + 1);
+  width: var(--toc-open-width);
+  padding: 0 var(--space-half) var(--space-half);
+  margin-inline: calc(var(--space-half) * -1);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-overlay);
+}
+
+.rail[data-fixed] {
+  width: 100%;
+}
+.rail[data-fixed][data-open] {
+  padding: 0;
+  margin-inline: 0;
+  background: none;
+  box-shadow: none;
+}
+.rail[data-fixed]:not([data-pinned], [data-open]) > :not(.peek) {
+  width: var(--toc-collapsed-width);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rail[data-fixed] > :not(.peek) {
+    transition:
+      opacity var(--transition-layout),
+      transform var(--transition-layout);
+  }
+  .rail[data-fixed][data-leaving] > :not(.peek) {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+  .rail[data-fixed]:is([data-open], [data-pinned][data-reveal]):not([data-leaving]) > :not(.peek) {
+    animation: rail-slide-in var(--transition-layout) backwards;
+  }
+  .rail[data-fixed][data-reveal]:not([data-pinned], [data-open]) > :not(.peek) {
+    animation: rail-strip-in var(--transition-layout) backwards;
+  }
+}
+
+@keyframes rail-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes rail-strip-in {
+  from {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-half);
+  margin: 0 0 var(--space-half);
+}
+.label {
+  display: block;
+  padding-left: var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+.pin {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--space-3);
+  height: var(--space-3);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover);
+}
+.pin:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.pin[aria-pressed="true"] {
+  color: var(--text-secondary);
+}
+.pin svg {
+  width: var(--space-2);
+  height: var(--space-2);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tick {
+  display: none;
+}
+.peek {
+  display: none;
+}
+.rail:not([data-pinned]) .head {
+  min-height: var(--space-3);
+}
+.rail:not([data-pinned]) .list {
+  gap: 0;
+}
+.rail:not([data-pinned]) .list a {
+  box-sizing: border-box;
+  height: var(--space-3);
+  padding-block: 0;
+  align-items: center;
+  white-space: nowrap;
+}
+.rail:not([data-pinned]) .text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The collapsed strip (mini-outline ticks with dock magnification). */
+.rail:not([data-pinned], [data-open]) .label {
+  display: none;
+}
+.rail:not([data-pinned], [data-open]) .head {
+  justify-content: flex-start;
+}
+.rail:not([data-pinned], [data-open]) .pin {
+  justify-items: start;
+  width: 100%;
+  padding-left: var(--space-1);
+}
+.rail:not([data-pinned], [data-open]) .pin:not(:hover) {
+  opacity: 0.8;
+}
+.rail:not([data-pinned], [data-open]) .list li {
+  height: var(--dock-size, var(--toc-pitch));
+}
+.rail:not([data-pinned], [data-open]) .list a {
+  height: 100%;
+  padding-inline: var(--space-1);
+  border-radius: 0;
+  background: none;
+}
+.rail:not([data-pinned], [data-open]) .tick {
+  --tick-length: var(--space-2);
+
+  display: block;
+  flex: none;
+  width: calc(var(--tick-length) * (1 + var(--dock-zoom, 0) / 2));
+  height: calc(var(--space-quarter) * (1 + var(--dock-zoom, 0) * 0.75));
+  border-radius: var(--space-quarter);
+  background: var(--text-tertiary);
+  opacity: calc(0.55 + var(--dock-zoom, 0) * 0.3);
+  transition: background-color var(--transition-hover);
+}
+.rail:not([data-pinned], [data-open]) a[data-depth="1"] .tick {
+  --tick-length: var(--space-snug);
+
+  margin-left: var(--space-half);
+}
+.rail:not([data-pinned], [data-open]) a[data-depth="2"] .tick {
+  --tick-length: var(--space-1);
+
+  margin-left: var(--space-1);
+}
+.rail:not([data-pinned], [data-open]) a:is(.active, [data-dock]) .tick {
+  background: var(--text-primary);
+  opacity: 1;
+}
+.rail:not([data-pinned], [data-open]) :is(.number, .text) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.rail:not([data-pinned], [data-open]) .peek:popover-open {
+  display: block;
+  position: fixed;
+  inset: auto;
+  max-width: calc(var(--space-8) * 2);
+  margin: 0 0 0 var(--space-half);
+  padding: var(--space-quarter) var(--space-1);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  translate: 0 -50%;
+}
+
+.fold summary {
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.fold[open] summary {
+  margin-bottom: var(--space-half);
+}

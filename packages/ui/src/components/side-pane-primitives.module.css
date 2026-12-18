@@ -1,0 +1,115 @@
+/* Shared control-plane side-pane primitives (StateBadge, Facts, Chips, PaneSection)
+   used directly by both Web Portal (web/components/dashboard/side-pane.tsx)
+   and Axe Desktop canvas presets (desktop/src/renderer/canvas/presets/task-preset.tsx). */
+.badge {
+  display: inline-block;
+  padding: var(--pill-padding);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: var(--surface-2);
+}
+
+.badge[data-tone="ok"] {
+  color: var(--state-done-fg);
+  background: var(--state-done-bg);
+}
+
+.badge[data-tone="warn"] {
+  color: var(--state-blocked-fg);
+  background: var(--state-blocked-bg);
+}
+
+.badge[data-tone="bad"] {
+  color: var(--state-escalated-fg);
+  background: var(--state-escalated-bg);
+}
+
+.badge[data-tone="active"] {
+  color: var(--state-in-progress-fg);
+  background: var(--state-in-progress-bg);
+}
+
+.badge[data-tone="pending"] {
+  color: var(--state-pending-fg);
+  background: var(--state-pending-bg);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--space-8) + var(--space-3))), 1fr));
+  gap: var(--space-snug) var(--space-2);
+  padding: var(--space-snug) var(--space-2);
+  margin: 0 0 var(--space-2);
+  background: var(--bg);
+  border: var(--border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.facts dt {
+  margin-bottom: var(--space-quarter);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.facts dd {
+  margin: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-half);
+}
+
+.chip {
+  padding: 0 var(--space-6px);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-label);
+  line-height: var(--lh-control);
+  font-variant-numeric: normal;
+  color: var(--text-secondary);
+  background: var(--surface-2);
+}
+
+.empty {
+  color: var(--text-tertiary);
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.section {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
+.note {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}

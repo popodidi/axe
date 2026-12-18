@@ -1,5 +1,6 @@
-/* Bundled axe.task preset styling (reusing control-plane side-pane.tsx grammar:
-   StateBadge, Facts, Chips, PaneSection, restrained escalated-gate callout). */
+/* Thin Desktop pane wrapper around the shared @axe-os/ui side-pane primitives
+   (StateBadge, Facts, Chips, PaneSection, Tabs). Single title/status hierarchy
+   matching the approved Task visual (#1094 + #1090). */
 .root {
   display: flex;
   flex-direction: column;
@@ -7,61 +8,22 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  padding: var(--space-1) var(--space-2) var(--space-3);
-}
-
-.summary {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.titleRow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1);
+  padding: var(--space-half) var(--space-2) var(--space-3);
 }
 
 .title {
   margin: 0;
-  font-size: var(--text-h3);
-  line-height: var(--lh-h3);
+  font-size: var(--text-h2);
+  line-height: var(--lh-h2);
   font-weight: var(--weight-semibold);
   color: var(--text-primary);
-}
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 var(--space-1);
-  min-height: var(--chip-height);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
-  font-weight: var(--weight-medium);
-  background: var(--surface-2);
-  color: var(--text-secondary);
-}
-
-.badge[data-tone="ok"] {
-  color: var(--status-ok);
-}
-
-.badge[data-tone="warn"] {
-  color: var(--status-warn);
-}
-
-.badge[data-tone="bad"] {
-  color: var(--status-bad);
-}
-
-.badge[data-tone="active"] {
-  color: var(--status-info);
+  overflow-wrap: anywhere;
 }
 
 .callout {
   padding: var(--space-1) var(--space-snug);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+  border: var(--border-subtle);
   border-left: var(--drive-dot-border);
   border-left-color: var(--status-warn);
   background: var(--surface-1);
@@ -71,85 +33,17 @@
 }
 
 .facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(var(--settings-label-width), 1fr));
-  gap: var(--space-1) var(--space-2);
-  margin: 0;
-  padding: var(--space-snug);
-  border-radius: var(--radius-sm);
-  background: var(--surface-1);
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
-}
-
-.fact {
-  display: grid;
-  gap: var(--space-quarter);
-  min-width: 0;
-}
-
-.fact dt {
-  color: var(--text-tertiary);
-}
-
-.fact dd {
-  margin: 0;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
-
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-half);
-}
-
-.chip {
-  padding: 0 var(--space-half);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
-}
-
-.tabs {
-  display: flex;
-  gap: var(--space-1);
-  border-bottom: var(--canvas-pane-border);
-}
-
-.tab {
-  border: 0;
-  border-bottom: var(--space-quarter) solid transparent;
-  padding: var(--space-half) var(--space-1);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-label);
-  line-height: var(--lh-label);
-  cursor: pointer;
-}
-
-.tab:hover {
-  color: var(--text-primary);
-}
-
-.tab[aria-selected="true"] {
-  border-bottom-color: var(--text-primary);
-  color: var(--text-primary);
-  font-weight: var(--weight-medium);
-}
-
-.section {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
+  margin-bottom: 0;
 }
 
 .spec {
   font-size: var(--text-body);
   line-height: var(--lh-body);
   color: var(--text-primary);
+}
+
+.spec p {
+  margin: 0 0 var(--space-1);
 }
 
 .spec a {
@@ -175,22 +69,38 @@
   list-style: none;
 }
 
-.row {
-  display: grid;
-  gap: var(--space-quarter);
-  padding: var(--space-1) var(--space-snug);
-  border-radius: var(--radius-sm);
-  background: var(--surface-1);
+.artifactRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-half) 0;
+  border-bottom: var(--border-subtle);
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
 }
 
-.rowHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1);
+.artifactRow:last-child {
+  border-bottom: 0;
+}
+
+.activityRow {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-half) 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.metaText {
   color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.actor {
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .rowBody {
@@ -200,22 +110,20 @@
 }
 
 .linkBtn {
-  justify-self: start;
   border: 0;
   padding: 0;
   background: transparent;
   color: var(--link);
-  font-size: var(--text-caption);
+  font: inherit;
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 0.16em;
-}
-
-.mono {
-  font-family: var(--font-mono);
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .empty {
+  margin: 0;
   color: var(--text-tertiary);
   font-size: var(--text-caption);
 }

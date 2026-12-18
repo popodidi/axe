@@ -1,15 +1,16 @@
 /**
  * Bundled `axe.task` preset (`canvas.component.v1`, Tier 1, read-only per D5).
  *
- * Reuses the control-plane `side-pane.tsx` grammar (`StateBadge`, `Facts`,
- * `Chips`, `PaneSection`) inside the seamless canvas header. Subscribes to
- * `task.detail` and `task.events` exclusively through `host.hub.subscribe`.
- * Clicking links, artifact URLs, or dependency refs routes through the central
- * app link dispatcher anchored at this pane.
+ * Directly reuses the shared control-plane `side-pane.tsx` presentation
+ * primitives from `@axe-os/ui` (`Facts`, `Chips`, `PaneSection`, `Tabs`,
+ * `Alert`, `Skeleton`, `fullDate`; `StateBadge` renders once in the seamless
+ * pane header). Single title/status hierarchy — never duplicates title in the
+ * pane header or status badge in the body.
  */
 import { useEffect, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { Alert, Chips, Facts, fullDate, PaneSection, Skeleton, Tabs } from "@axe-os/ui";
 import type { TaskDetailSnapshot, TaskEventsSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useAxe } from "../../api";
@@ -17,27 +18,19 @@ import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
 import styles from "./task-preset.module.css";
 
-type TaskTab = "spec" | "events" | "artifacts" | "runs";
+type TaskTab = "spec" | "artifacts" | "events" | "runs";
 
-function stateTone(state: string): "ok" | "warn" | "bad" | "active" | "neutral" {
+function headerTone(state: string): "neutral" | "info" | "warning" | "danger" {
   switch (state) {
-    case "done":
-      return "ok";
     case "escalated":
-      return "warn";
+      return "danger";
     case "blocked":
-      return "bad";
+      return "warning";
     case "in_progress":
-      return "active";
+      return "info";
     default:
       return "neutral";
   }
-}
-
-function formatDate(iso?: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
 }
 
 export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
@@ -66,18 +59,19 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   const task = taskSnap?.task ?? null;
   const events = eventsSnap?.events ?? [];
 
+  // Single title/status hierarchy: header shows `#<id>` + single state badge;
+  // body shows the single `<h2>` task title (no duplicate title or status badge).
   useEffect(() => {
-    const fallback = `Task #${taskId}`;
+    const idLabel = `#${taskId}`;
     if (!taskSnap || taskSnap.status === "loading" || taskSnap.status === "idle") {
       host.setReadiness("loading");
-      host.setTitle(fallback);
+      host.setTitle(idLabel);
     } else if (taskSnap.status === "error") {
       host.setReadiness("error", taskSnap.error ?? "Failed to load task");
-      host.setTitle(fallback, { text: "Error", tone: "danger" });
+      host.setTitle(idLabel, { text: "Error", tone: "danger" });
     } else if (task) {
       host.setReadiness("ready");
-      const tone = task.state === "escalated" ? "warning" : task.state === "blocked" ? "danger" : task.state === "in_progress" ? "info" : "neutral";
-      host.setTitle(`#${task.id} ${task.title}`, { text: task.state, tone });
+      host.setTitle(`#${task.id}`, { text: task.state, tone: headerTone(task.state) });
     }
   }, [host, taskId, taskSnap, task]);
 
@@ -95,12 +89,18 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   };
 
   if (!taskSnap || taskSnap.status === "loading" || taskSnap.status === "idle") {
-    return <div className={styles.stateBox}>Loading task #{taskId}…</div>;
+    return (
+      <div className={styles.stateBox}>
+        <Skeleton label={`Loading task #${taskId}…`} lines={3} />
+      </div>
+    );
   }
   if (taskSnap.status === "error" || !task) {
     return (
-      <div className={styles.stateBox} role="alert">
-        Unable to open task #{taskId}: {taskSnap.error ?? "Not found"}
+      <div className={styles.stateBox}>
+        <Alert>
+          Unable to open task #{taskId}: {taskSnap.error ?? "Not found"}
+        </Alert>
       </div>
     );
   }
@@ -124,150 +124,118 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
 
   return (
     <div className={styles.root} data-testid={`task-preset-${pane.paneId}`}>
-      <div className={styles.summary}>
-        <div className={styles.titleRow}>
-          <h2 className={styles.title}>{task.title}</h2>
-          <span className={styles.badge} data-tone={stateTone(task.state)}>
-            {task.state}
-          </span>
+      <h2 className={styles.title}>{task.title}</h2>
+
+      <Tabs
+        aria-label="Task sections"
+        tabs={[
+          "Spec",
+          `Artifacts (${artifacts.length})`,
+          `Events (${events.length})`,
+          `Runs (${runs.length})`,
+        ]}
+        value={
+          tab === "spec"
+            ? "Spec"
+            : tab === "artifacts"
+              ? `Artifacts (${artifacts.length})`
+              : tab === "events"
+                ? `Events (${events.length})`
+                : `Runs (${runs.length})`
+        }
+        onChange={(next) => {
+          if (next === "Spec") setTab("spec");
+          else if (next.startsWith("Artifacts")) setTab("artifacts");
+          else if (next.startsWith("Events")) setTab("events");
+          else if (next.startsWith("Runs")) setTab("runs");
+        }}
+      />
+
+      {task.state === "escalated" && (
+        <div className={styles.callout} role="note">
+          Awaiting owner gate — read-only in Canvas v1. Use Side Chat or Portal to resolve or approve.
         </div>
-
-        {task.state === "escalated" && (
-          <div className={styles.callout} role="note">
-            Escalated — read-only in Canvas v1. Use Side Chat or Portal to resolve or approve.
-          </div>
-        )}
-
-        <dl className={styles.facts} aria-label="Task metadata">
-          <div className={styles.fact}>
-            <dt>Owner</dt>
-            <dd>{task.owner || "—"}</dd>
-          </div>
-          <div className={styles.fact}>
-            <dt>Runs</dt>
-            <dd>{task.runs}</dd>
-          </div>
-          <div className={styles.fact}>
-            <dt>Updated</dt>
-            <dd>{formatDate(task.updated_at)}</dd>
-          </div>
-          <div className={styles.fact}>
-            <dt>Labels</dt>
-            <dd>
-              {task.labels.length ? (
-                <span className={styles.chips}>
-                  {task.labels.map((l) => (
-                    <span key={l} className={styles.chip}>
-                      {l}
-                    </span>
-                  ))}
-                </span>
-              ) : (
-                "—"
-              )}
-            </dd>
-          </div>
-        </dl>
-      </div>
-
-      <div className={styles.tabs} role="tablist" aria-label="Task sections">
-        {(
-          [
-            ["spec", "Spec"],
-            ["events", `Events (${events.length})`],
-            ["artifacts", `Artifacts (${artifacts.length})`],
-            ["runs", `Runs (${runs.length})`],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={styles.tab}
-            onClick={() => setTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {tab === "spec" && (
-        <section className={styles.section} aria-label="Task specification">
-          {task.detail ? (
-            <div className={styles.spec}>
-              <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
-                {task.detail}
-              </ReactMarkdown>
-            </div>
-          ) : (
-            <p className={styles.empty}>No specification body.</p>
-          )}
-        </section>
       )}
 
-      {tab === "events" && (
-        <section className={styles.section} aria-label="Task events">
-          {events.length === 0 ? (
-            <p className={styles.empty}>No events recorded yet.</p>
-          ) : (
-            <ol className={styles.list}>
-              {events.map((ev) => (
-                <li key={ev.id} className={styles.row}>
-                  <div className={styles.rowHead}>
-                    <span className={styles.mono}>{ev.kind}</span>
-                    <span>
-                      {ev.actor} · {formatDate(ev.at)}
-                    </span>
-                  </div>
-                  {ev.body && <div className={styles.rowBody}>{ev.body}</div>}
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
+      {tab === "spec" && (
+        <>
+          <Facts
+            className={styles.facts}
+            items={[
+              { label: "Owner", value: task.owner || "—" },
+              task.repos && task.repos.length > 0 ? { label: "Repos", value: task.repos.join(", "), mono: true } : null,
+              { label: "Runs", value: String(task.runs) },
+              { label: "Updated", value: fullDate(task.updated_at) },
+              { label: "Labels", value: <Chips items={task.labels} />, wide: true },
+            ]}
+          />
+          <PaneSection title="Specification">
+            {task.detail ? (
+              <div className={styles.spec}>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+                  {task.detail}
+                </ReactMarkdown>
+              </div>
+            ) : (
+              <p className={styles.empty}>No specification body.</p>
+            )}
+          </PaneSection>
+        </>
       )}
 
       {tab === "artifacts" && (
-        <section className={styles.section} aria-label="Task artifacts">
+        <PaneSection title={`Artifacts (${artifacts.length})`}>
           {artifacts.length === 0 ? (
             <p className={styles.empty}>No artifacts recorded.</p>
           ) : (
             <ol className={styles.list}>
               {artifacts.map((ev) => (
-                <li key={ev.id} className={styles.row}>
-                  <div className={styles.rowHead}>
-                    <span>{ev.actor}</span>
-                    <span>{formatDate(ev.at)}</span>
-                  </div>
+                <li key={ev.id} className={styles.artifactRow}>
                   <button type="button" className={styles.linkBtn} onClick={() => openHref(ev.body ?? undefined)}>
                     {ev.body}
                   </button>
+                  <span className={styles.metaText}>{fullDate(ev.at)}</span>
                 </li>
               ))}
             </ol>
           )}
-        </section>
+        </PaneSection>
+      )}
+
+      {tab === "events" && (
+        <PaneSection title={`Events (${events.length})`}>
+          {events.length === 0 ? (
+            <p className={styles.empty}>No events recorded yet.</p>
+          ) : (
+            <ol className={styles.list}>
+              {events.map((ev) => (
+                <li key={ev.id} className={styles.activityRow}>
+                  <span className={styles.metaText}>{fullDate(ev.at)}</span>
+                  <span className={styles.actor}>{ev.actor}</span>
+                  <span className={styles.rowBody}>{ev.body || ev.kind}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </PaneSection>
       )}
 
       {tab === "runs" && (
-        <section className={styles.section} aria-label="Task runs">
+        <PaneSection title={`Runs (${runs.length})`}>
           {runs.length === 0 ? (
             <p className={styles.empty}>No run events recorded.</p>
           ) : (
             <ol className={styles.list}>
               {runs.map((ev) => (
-                <li key={ev.id} className={styles.row}>
-                  <div className={styles.rowHead}>
-                    <span className={styles.mono}>{ev.kind}</span>
-                    <span>{formatDate(ev.at)}</span>
-                  </div>
-                  {ev.body && <div className={styles.rowBody}>{ev.body}</div>}
+                <li key={ev.id} className={styles.activityRow}>
+                  <span className={styles.metaText}>{fullDate(ev.at)}</span>
+                  <span className={styles.actor}>{ev.kind}</span>
+                  <span className={styles.rowBody}>{ev.body || "—"}</span>
                 </li>
               ))}
             </ol>
           )}
-        </section>
+        </PaneSection>
       )}
     </div>
   );

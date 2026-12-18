@@ -1,88 +1,39 @@
 /**
  * Bundled `axe.doc` preset (`canvas.component.v1`, Tier 1, read-only per D5).
  *
- * Reuses the web `/d` DocPage structure directly:
- * - Left `Contents` rail (heading tree, active section highlight, collapse toggle)
- *   in wide panes, folding into an accessible collapsible `Contents` disclosure
- *   in narrow panes via `@container canvas-pane`.
- * - Centered Markdown body with heading IDs, internal `#anchor` navigation,
- *   and `axe-blob://` inline images.
- * - Right rail with `Info | Comments` switch, Details, History version picker,
- *   and YAML frontmatter.
- * - All data flows exclusively through `host.hub.subscribe` (`doc.detail`,
- *   `doc.log`, `doc.comments`) — zero per-pane `fetch`.
+ * Directly reuses the shared web `/d` DocPage presentation primitives from
+ * `@axe-os/ui` (`DocPageLayout` with `TocRail` + `TocFold`, `DocRailHeader`,
+ * `DocRailFacts`, `DocHistoryList`, `DocOldVersionNotice`, `DocClipped`,
+ * `Tabs`, `splitFrontmatter`, `formatBytes`, `fullDate`, `slugify`).
+ *
+ * All data flows exclusively through `host.hub.subscribe` (`doc.detail`,
+ * `doc.log`, `doc.comments`) — zero per-pane `fetch`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import {
+  Alert,
+  DocClipped,
+  DocHistoryList,
+  DocOldVersionNotice,
+  DocPageLayout,
+  DocRailFacts,
+  DocRailHeader,
+  formatBytes,
+  fullDate,
+  Skeleton,
+  slugify,
+  splitFrontmatter,
+  Tabs,
+  type DocRailTab,
+} from "@axe-os/ui";
 import type { DocCommentsSnapshot, DocDetailSnapshot, DocLogSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
 import styles from "./doc-preset.module.css";
-
-type TocEntry = { id: string; level: number; depth: number; number: string; text: string };
-
-function slugify(text: string): string {
-  return (
-    text
-      .toLowerCase()
-      .trim()
-      .replace(/[^\p{L}\p{N}\s_-]/gu, "")
-      .replace(/\s+/g, "-") || "section"
-  );
-}
-
-function splitFrontmatter(raw: string): { meta: [string, string][]; body: string } {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
-  if (!m) return { meta: [], body: raw };
-  const meta: [string, string][] = [];
-  for (const line of m[1].split(/\r?\n/)) {
-    const kv = /^([A-Za-z0-9_-]+):\s*(.+)$/.exec(line.trim());
-    if (kv) meta.push([kv[1], kv[2].replace(/^["']|["']$/g, "")]);
-  }
-  return { meta, body: m[2] };
-}
-
-function extractHeadings(markdown: string): TocEntry[] {
-  const lines = markdown.split(/\r?\n/);
-  const raw: { id: string; level: number; text: string }[] = [];
-  const seen = new Map<string, number>();
-  let inFence = false;
-  for (const line of lines) {
-    if (/^```/.test(line.trim())) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    const m = /^(#{1,3})\s+(.+?)\s*#*$/.exec(line);
-    if (!m) continue;
-    const level = m[1].length;
-    const text = m[2].replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[`*_]/g, "").trim();
-    const base = slugify(text);
-    const count = seen.get(base) ?? 0;
-    seen.set(base, count + 1);
-    raw.push({ id: count ? `${base}-${count}` : base, level, text });
-  }
-  let hs = raw;
-  if (hs.length > 1) {
-    const top = Math.min(...hs.map((h) => h.level));
-    if (hs[0].level === top && hs.filter((h) => h.level === top).length === 1) {
-      hs = hs.slice(1);
-    }
-  }
-  if (hs.length === 0) return [];
-  const base = Math.min(...hs.map((h) => h.level));
-  const own = hs.some((h) => /^\s*\d+(\.\d+)*[.):]?\s/.test(h.text));
-  const counters: number[] = [];
-  return hs.map((h) => {
-    const depth = Math.min(h.level - base, counters.length);
-    counters.length = depth + 1;
-    counters[depth] = (counters[depth] ?? 0) + 1;
-    return { ...h, depth, number: own ? "" : counters.join(".") };
-  });
-}
 
 function nodeText(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -93,26 +44,25 @@ function nodeText(node: ReactNode): string {
   return "";
 }
 
-function formatDate(iso?: string): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
-}
-
 export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const api = useAxe();
   const workspace = useWorkspaceStore();
   const links = useLinkDispatch();
   const path = String(pane.bindings.path ?? "");
   const version = typeof pane.bindings.version === "string" ? pane.bindings.version : undefined;
-  const railTab = pane.config.railTab === "comments" ? "comments" : "info";
+  const railTab: DocRailTab = pane.config.railTab === "comments" ? "comments" : "info";
   const tocOpen = pane.config.tocOpen !== false;
 
   const [docSnap, setDocSnap] = useState<DocDetailSnapshot | null>(null);
   const [logSnap, setLogSnap] = useState<DocLogSnapshot | null>(null);
   const [commentsSnap, setCommentsSnap] = useState<DocCommentsSnapshot | null>(null);
-  const [activeHeadingId, setActiveHeadingId] = useState<string>("");
-  const bodyRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const scrollBoxRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const el = rootRef.current;
+    scrollBoxRef.current = el?.closest<HTMLElement>("[data-pane-body]") ?? null;
+  }, [docSnap?.doc?.version]);
 
   useEffect(() => {
     if (!path) return;
@@ -133,17 +83,16 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
   }, [host, path, version]);
 
   useEffect(() => {
-    const fileName = path.split("/").pop() || path || "Document";
+    const title = path || "Document";
     if (!docSnap || docSnap.status === "loading" || docSnap.status === "idle") {
       host.setReadiness("loading");
-      host.setTitle(fileName);
+      host.setTitle(title);
     } else if (docSnap.status === "error") {
       host.setReadiness("error", docSnap.error ?? "Failed to load document");
-      host.setTitle(fileName, { text: "Error", tone: "danger" });
+      host.setTitle(title, { text: "Error", tone: "danger" });
     } else {
       host.setReadiness("ready");
-      const shortVer = docSnap.doc?.version ? docSnap.doc.version.slice(0, 7) : undefined;
-      host.setTitle(fileName, shortVer ? { text: shortVer, tone: "neutral" } : undefined);
+      host.setTitle(title);
     }
   }, [host, path, docSnap]);
 
@@ -151,55 +100,34 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
   const versions = logSnap?.versions ?? [];
   const comments = commentsSnap?.comments?.comments ?? [];
 
-  const { meta, body } = useMemo(() => {
-    if (!doc || doc.kind === "folder") return { meta: [] as [string, string][], body: "" };
+  const split = useMemo(() => {
+    if (!doc || doc.kind === "folder") return null;
     return splitFrontmatter(doc.content ?? "");
   }, [doc]);
 
-  const toc = useMemo(() => extractHeadings(body), [body]);
-
-  const jumpToHeading = useCallback((id: string) => {
-    const container = bodyRef.current;
-    if (!container) return;
-    const target = Array.from(container.querySelectorAll<HTMLElement>("h1[id], h2[id], h3[id]")).find((el) => el.id === id);
-    if (target) {
-      target.scrollIntoView({ behavior: host.reducedMotion ? "auto" : "smooth", block: "start" });
-      setActiveHeadingId(id);
-    }
-  }, [host.reducedMotion]);
-
-  // Track active heading as the pane body scrolls.
-  useEffect(() => {
-    const el = bodyRef.current;
-    const scroller = el?.closest<HTMLElement>("[class*='body']") ?? el;
-    if (!scroller || toc.length === 0) return;
-    const update = () => {
-      const top = scroller.getBoundingClientRect().top;
-      let current = toc[0]?.id ?? "";
-      for (const h of toc) {
-        const node = Array.from(el?.querySelectorAll<HTMLElement>("h1[id], h2[id], h3[id]") ?? []).find((n) => n.id === h.id);
-        if (node && node.getBoundingClientRect().top - top <= 80) {
-          current = h.id;
-        }
+  const jumpToHeading = useCallback(
+    (id: string) => {
+      const container = rootRef.current;
+      if (!container) return;
+      const target = Array.from(container.querySelectorAll<HTMLElement>("h1[id], h2[id], h3[id]")).find((el) => el.id === id);
+      if (target) {
+        target.scrollIntoView({ behavior: host.reducedMotion ? "auto" : "smooth", block: "start" });
       }
-      setActiveHeadingId(current);
-    };
-    update();
-    scroller.addEventListener("scroll", update, { passive: true });
-    return () => scroller.removeEventListener("scroll", update);
-  }, [toc]);
+    },
+    [host.reducedMotion],
+  );
 
-  const setRailTab = (nextTab: "info" | "comments") => {
+  const setRailTab = (nextTab: DocRailTab) => {
     workspace.getState().configurePane(pane.paneId, {
       mode: "patch",
       config: { railTab: nextTab },
     });
   };
 
-  const toggleToc = () => {
+  const setTocOpen = (nextOpen: boolean) => {
     workspace.getState().configurePane(pane.paneId, {
       mode: "patch",
-      config: { tocOpen: !tocOpen },
+      config: { tocOpen: nextOpen },
     });
   };
 
@@ -211,17 +139,27 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
   };
 
   if (!docSnap || docSnap.status === "loading" || docSnap.status === "idle") {
-    return <div className={styles.stateBox}>Loading {path}…</div>;
+    return (
+      <div className={styles.stateBox}>
+        <Skeleton label={`Opening ${path}…`} lines={3} />
+      </div>
+    );
   }
   if (docSnap.status === "error" || !doc) {
     return (
-      <div className={styles.stateBox} role="alert">
-        Unable to open {path}: {docSnap.error ?? "Not found"}
+      <div className={styles.stateBox}>
+        <Alert>
+          Unable to open {path}: {docSnap.error ?? "Not found"}
+        </Alert>
       </div>
     );
   }
 
-  const isOlderVersion = Boolean(version && versions.length > 0 && versions[0].version !== doc.version);
+  const oldVersion =
+    version && versions.length > 0 && versions[0].version !== doc.version
+      ? versions.find((v) => v.version === doc.version) ?? { version: doc.version }
+      : null;
+
   const headingSeen = new Map<string, number>();
   const nextHeadingId = (children: ReactNode) => {
     const base = slugify(nodeText(children));
@@ -266,164 +204,36 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
     },
   };
 
-  const renderTocList = () => (
-    <nav aria-label="Contents">
-      <ol className={styles.tocList}>
-        {toc.map((h) => (
-          <li key={h.id}>
-            <a
-              href={`#${encodeURIComponent(h.id)}`}
-              className={styles.tocLink}
-              data-depth={h.depth}
-              aria-current={activeHeadingId === h.id ? "location" : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                jumpToHeading(h.id);
-              }}
-            >
-              {h.number && <span className={styles.tocNum}>{h.depth ? h.number : `${h.number}.`}</span>}
-              <span>{h.text}</span>
-            </a>
-          </li>
-        ))}
-      </ol>
-    </nav>
-  );
+  const bodyText = split ? split.body : doc.content ?? "";
 
   return (
-    <div className={styles.root} data-testid={`doc-preset-${pane.paneId}`}>
-      <div className={styles.layout} data-toc-collapsed={!tocOpen ? "" : undefined}>
-        {toc.length > 0 && (
+    <div ref={rootRef} className={styles.root} data-testid={`doc-preset-${pane.paneId}`}>
+      <DocPageLayout
+        containerMode="pane"
+        scrollBox={scrollBoxRef}
+        markdown
+        bodyKey={`${doc.path}:${doc.version}`}
+        tocMin={2}
+        tocPinned={tocOpen}
+        onTocPinnedChange={setTocOpen}
+        onJumpHeading={jumpToHeading}
+        railTab={railTab}
+        railTop={
           <>
-            <aside className={styles.tocRail} aria-label="Document contents" data-testid="doc-toc-rail">
-              <div className={styles.tocHead}>
-                {tocOpen && <span className={styles.tocLabel}>Contents</span>}
-                <button
-                  type="button"
-                  className={styles.tocToggle}
-                  aria-pressed={tocOpen}
-                  aria-label={tocOpen ? "Collapse contents" : "Expand contents"}
-                  onClick={toggleToc}
-                >
-                  {tocOpen ? "Hide" : "Contents"}
-                </button>
-              </div>
-              {tocOpen && renderTocList()}
-            </aside>
-            <details className={styles.tocFold} data-testid="doc-toc-fold">
-              <summary>Contents</summary>
-              {renderTocList()}
-            </details>
-          </>
-        )}
-
-        <article ref={bodyRef} className={styles.body}>
-          {isOlderVersion && (
-            <div className={styles.notice} role="note">
-              <span>Viewing older version {doc.version.slice(0, 7)} (read-only).</span>
-              <button type="button" className={styles.linkBtn} onClick={() => selectVersion(undefined)}>
-                Current version
-              </button>
-            </div>
-          )}
-          {doc.kind === "folder" && Array.isArray(doc.files) ? (
-            doc.files.map((f) => (
-              <section key={f.path}>
-                <h2 className={styles.mono}>{f.path}</h2>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
-                  {f.content}
-                </ReactMarkdown>
-              </section>
-            ))
-          ) : (
-            <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
-              {body}
-            </ReactMarkdown>
-          )}
-        </article>
-
-        <aside className={styles.meta} aria-label="Document metadata">
-          <div className={styles.railTabs} role="tablist" aria-label="Document inspector">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={railTab === "info"}
-              className={styles.railTab}
-              onClick={() => setRailTab("info")}
-            >
-              Info
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={railTab === "comments"}
-              className={styles.railTab}
-              onClick={() => setRailTab("comments")}
-            >
-              Comments ({comments.length})
-            </button>
-          </div>
-
-          {railTab === "info" ? (
-            <>
-              <section className={styles.group}>
-                <h3 className={styles.railLabel}>Details</h3>
-                <dl className={styles.facts}>
-                  <dt>Path</dt>
-                  <dd className={styles.mono}>{doc.path}</dd>
-                  <dt>Version</dt>
-                  <dd className={styles.mono}>{doc.version.slice(0, 12)}</dd>
-                  <dt>Versions</dt>
-                  <dd>{versions.length || "—"}</dd>
-                  <dt>Updated</dt>
-                  <dd>{formatDate(doc.updated_at ?? versions[0]?.at)}</dd>
-                </dl>
-              </section>
-
-              {versions.length > 0 && (
-                <section className={styles.group}>
-                  <h3 className={styles.railLabel}>History</h3>
-                  <ol className={styles.versions}>
-                    {versions.slice(0, 6).map((v, i) => (
-                      <li key={v.version} className={styles.versionRow} data-current={v.version === doc.version ? "" : undefined}>
-                        <button
-                          type="button"
-                          className={styles.linkBtn}
-                          onClick={() => selectVersion(i === 0 ? undefined : v.version)}
-                        >
-                          {formatDate(v.at)}
-                        </button>
-                        <span className={styles.versionMeta}>
-                          {v.author || "—"} · <span className={styles.mono}>{v.version.slice(0, 7)}</span>
-                        </span>
-                        {v.message && <span>{v.message}</span>}
-                      </li>
-                    ))}
-                  </ol>
-                </section>
-              )}
-
-              {meta.length > 0 && (
-                <section className={styles.group}>
-                  <h3 className={styles.railLabel}>Frontmatter</h3>
-                  <dl className={styles.facts}>
-                    {meta.map(([k, v]) => (
-                      <div key={k} style={{ display: "contents" }}>
-                        <dt>{k}</dt>
-                        <dd>{v}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </section>
-              )}
-            </>
-          ) : (
-            <section className={styles.group} aria-label="Document comments">
-              {comments.length === 0 ? (
-                <p className={styles.empty}>No comments on this version (read-only).</p>
-              ) : (
-                <div className={styles.commentList}>
-                  {comments.map((c) => (
+            <Tabs
+              aria-label="Document inspector"
+              tabs={["Info", comments.length > 0 ? `Comments (${comments.length})` : "Comments"]}
+              value={railTab === "comments" ? (comments.length > 0 ? `Comments (${comments.length})` : "Comments") : "Info"}
+              onChange={(next) => {
+                setRailTab(next.startsWith("Comments") ? "comments" : "info");
+              }}
+            />
+            {railTab === "comments" && (
+              <div className={styles.commentsPanel} aria-label="Document comments">
+                {comments.length === 0 ? (
+                  <p className={styles.empty}>No comments on this version (read-only).</p>
+                ) : (
+                  comments.map((c) => (
                     <div key={c.id} className={styles.commentCard}>
                       <div className={styles.commentHead}>
                         <span>{c.author}</span>
@@ -431,13 +241,70 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
                       </div>
                       <div>{c.body}</div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </section>
+                  ))
+                )}
+              </div>
+            )}
+          </>
+        }
+        meta={
+          <>
+            <DocRailHeader path={doc.path} kind={doc.kind} version={doc.version} />
+            <DocRailFacts
+              title="Details"
+              label="Doc details"
+              rows={[
+                ["Version", <DocClipped key="v" text={doc.version} mono />],
+                [
+                  "Versions",
+                  versions.length
+                    ? `${versions.length} · first ${fullDate(versions[versions.length - 1]?.at)}`
+                    : "—",
+                ],
+                ["Size", doc.size !== undefined ? formatBytes(doc.size) : "—"],
+                ["Updated", fullDate(doc.updated_at ?? versions[0]?.at)],
+              ]}
+            />
+            {versions.length > 0 && (
+              <DocHistoryList
+                versions={versions}
+                shown={doc.version}
+                onSelectVersion={selectVersion}
+              />
+            )}
+            {split && split.meta.length > 0 && (
+              <DocRailFacts
+                title="Frontmatter"
+                label="Frontmatter"
+                rows={split.meta.map(([k, v]) => [
+                  k,
+                  /\s/.test(v) ? v : <DocClipped key={k} text={v} />,
+                ])}
+              />
+            )}
+          </>
+        }
+      >
+        {oldVersion && (
+          <DocOldVersionNotice version={oldVersion} onCurrent={() => selectVersion(undefined)} />
+        )}
+        <div className={styles.prose}>
+          {doc.kind === "folder" && Array.isArray(doc.files) ? (
+            doc.files.map((f) => (
+              <section key={f.path}>
+                <h2 className={styles.fileName}>{f.path}</h2>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+                  {f.content}
+                </ReactMarkdown>
+              </section>
+            ))
+          ) : (
+            <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+              {bodyText}
+            </ReactMarkdown>
           )}
-        </aside>
-      </div>
+        </div>
+      </DocPageLayout>
     </div>
   );
 }
