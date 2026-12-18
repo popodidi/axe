@@ -141,6 +141,38 @@ if (state === "replies") {
   gone.text = "";
   say("owner", "Great, thanks.", { replyTo: deploy.id + 4 });
 }
+if (state === "long") {
+  api.messages.set(1, []);
+  api.say(1, "owner", "Can you summarize the synthetic canary handoff and rollback checks?");
+  const sections = Array.from(
+    { length: 12 },
+    (_, i) =>
+      `### Step ${i + 1}: Canary verification\nChecked synthetic region ${i + 1} latency, error budget and rollout hooks. See [runbook](https://example.com/runbook/${i + 1}) for details.`,
+  ).join("\n\n");
+  const code = [
+    "```ts",
+    "export function rolloutGate(errorRate: number, p99Ms: number) {",
+    "  return errorRate < 0.005 && p99Ms < 250;",
+    "}",
+    "```",
+  ].join("\n");
+  api.say(1, "bot:cos", `Here is the full synthetic release handoff:\n\n${sections}\n\n${code}\n\nAll gates are green for promotion.`, {
+    refs: ["task:42"],
+    buttons: [
+      ["Promote", "promote"],
+      ["Hold", "hold"],
+    ],
+    attachments: [{ sha256: "c".repeat(64), name: "canary-metrics.json", mime: "application/json", size: 4096 }],
+  });
+  api.say(
+    1,
+    "owner",
+    Array.from(
+      { length: 16 },
+      (_, i) => `Owner checklist item ${i + 1}: confirmed dashboard metrics, alert silence window, and post-deploy smoke test.`,
+    ).join("\n\n"),
+  );
+}
 // A voice-like level, so the recording meter moves as it does on a Mac.
 setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);
 const hud = createHud();

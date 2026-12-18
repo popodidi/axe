@@ -25,7 +25,19 @@
  * stays while its menu is open.
  */
 import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
-import { memo, useMemo, useState, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import {
   attachmentsOf,
   flagsOf,
@@ -270,6 +282,8 @@ const ICONS = {
     </>
   ),
   check: <path d="m3 8.5 3.2 3L13 4.5" />,
+  chevronDown: <path d="m4 6 4 4 4-4" />,
+  chevronUp: <path d="m4 10 4-4 4 4" />,
   more: (
     <>
       <circle cx="3.5" cy="8" r=".6" />
@@ -297,6 +311,174 @@ function BarButton({ label, tip, children, ...rest }: { label: string; tip?: str
   return <Tooltip content={tip ?? label}>{button}</Tooltip>;
 }
 
+/** Extra height beyond the cap before a message collapses, so a 1-2 line
+ * overflow does not trade two lines of prose for a Show more button. */
+export const COLLAPSE_HYSTERESIS = 48;
+/** Fallback cap (matching 36vh at 900px) when CSS layout is absent (jsdom). */
+export const FALLBACK_COLLAPSE_CAP = 324;
+
+const FOCUSABLE_SELECTOR = 'a[href], button, input, select, textarea, [tabindex], [data-collapse-inert]';
+
+/** One shared window resize listener for all CollapsibleText instances. */
+const resizeListeners = new Set<() => void>();
+const onWindowResize = () => {
+  for (const fn of resizeListeners) fn();
+};
+function subscribeResize(fn: () => void) {
+  if (resizeListeners.size === 0) window.addEventListener("resize", onWindowResize);
+  resizeListeners.add(fn);
+  return () => {
+    resizeListeners.delete(fn);
+    if (resizeListeners.size === 0) window.removeEventListener("resize", onWindowResize);
+  };
+}
+
+/** Make interactive descendants clipped below the preview boundary non-focusable
+ * (inert + tabindex=-1) while collapsed, and restore them when expanded. */
+function syncClippedFocus(container: HTMLElement, collapsed: boolean) {
+  const nodes = container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+  if (!collapsed) {
+    for (const el of nodes) {
+      if (!el.hasAttribute("data-collapse-inert")) continue;
+      el.removeAttribute("inert");
+      el.removeAttribute("data-collapse-inert");
+      const prev = el.getAttribute("data-collapse-prev-tabindex");
+      el.removeAttribute("data-collapse-prev-tabindex");
+      if (prev === null || prev === "") el.removeAttribute("tabindex");
+      else el.setAttribute("tabindex", prev);
+    }
+    return;
+  }
+  container.scrollTop = 0;
+  const clip = container.getBoundingClientRect();
+  if (clip.bottom <= 0) return;
+  for (const el of nodes) {
+    const r = el.getBoundingClientRect();
+    const clipped = r.bottom > clip.bottom + 1 || r.top >= clip.bottom - 2;
+    if (clipped) {
+      if (!el.hasAttribute("data-collapse-inert")) {
+        const prev = el.getAttribute("tabindex");
+        el.setAttribute("data-collapse-prev-tabindex", prev ?? "");
+        el.setAttribute("data-collapse-inert", "true");
+        el.setAttribute("inert", "");
+        el.setAttribute("tabindex", "-1");
+      }
+    } else if (el.hasAttribute("data-collapse-inert")) {
+      el.removeAttribute("inert");
+      el.removeAttribute("data-collapse-inert");
+      const prev = el.getAttribute("data-collapse-prev-tabindex");
+      el.removeAttribute("data-collapse-prev-tabindex");
+      if (prev === null || prev === "") el.removeAttribute("tabindex");
+      else el.setAttribute("tabindex", prev);
+    }
+  }
+}
+
+/** Wraps long rendered message prose/transcript behind a viewport-responsive
+ * height cap with a soft fade and accessible Show more / Show less toggle.
+ * Attachments, sealed forms, ref cards and bot decision buttons stay outside
+ * so they remain visible and reachable. */
+function CollapsibleText({
+  expanded,
+  onToggle,
+  contentKey,
+  children,
+}: {
+  expanded: boolean;
+  onToggle: (next: boolean) => void;
+  contentKey: string;
+  children: ReactNode;
+}) {
+  const contentId = useId();
+  const capRef = useRef<HTMLSpanElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const guardedRef = useRef(false);
+  const [fit, setFit] = useState<"measure" | "short" | "long">("measure");
+
+  const measure = useCallback(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    // Without layout (jsdom), scrollHeight is 0: skip redundant re-renders.
+    if (el.scrollHeight === 0) return;
+    const cap = capRef.current?.offsetHeight || FALLBACK_COLLAPSE_CAP;
+    const next = el.scrollHeight > cap + COLLAPSE_HYSTERESIS ? "long" : "short";
+    setFit((prev) => (prev === next ? prev : next));
+  }, []);
+
+  const collapsible = fit === "long";
+  const collapsed = collapsible && !expanded;
+  const measuring = fit === "measure" && !expanded;
+
+  useLayoutEffect(() => {
+    measure();
+    const el = contentRef.current;
+    if (!el) return;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => measure()) : null;
+    ro?.observe(el);
+    const unsub = subscribeResize(measure);
+    return () => {
+      ro?.disconnect();
+      unsub();
+    };
+  }, [contentKey, measure]);
+
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    if (!collapsed) {
+      if (guardedRef.current) {
+        syncClippedFocus(el, false);
+        guardedRef.current = false;
+      }
+      return;
+    }
+    guardedRef.current = true;
+    syncClippedFocus(el, true);
+    const resync = () => syncClippedFocus(el, true);
+    const mo = typeof MutationObserver === "function" ? new MutationObserver(resync) : null;
+    mo?.observe(el, { childList: true, subtree: true });
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(resync) : null;
+    ro?.observe(el);
+    const unsub = subscribeResize(resync);
+    return () => {
+      mo?.disconnect();
+      ro?.disconnect();
+      unsub();
+    };
+  }, [collapsed, contentKey]);
+
+  return (
+    <>
+      <div
+        className={styles.textClip}
+        data-collapsible={collapsible || undefined}
+        data-collapsed={collapsed || undefined}
+        data-measuring={measuring || undefined}
+        data-testid="message-text-clip"
+      >
+        <span ref={capRef} className={styles.collapseCap} aria-hidden="true" />
+        <div ref={contentRef} id={contentId} className={styles.textContent} data-testid="message-text-content">
+          {children}
+        </div>
+        {collapsed && <div className={styles.textFade} aria-hidden="true" data-testid="message-text-fade" />}
+      </div>
+      {collapsible && (
+        <button
+          type="button"
+          className={styles.expandToggle}
+          aria-expanded={expanded}
+          aria-controls={contentId}
+          data-testid="message-expand-toggle"
+          onClick={() => onToggle(!expanded)}
+        >
+          <Icon name={expanded ? "chevronUp" : "chevronDown"} />
+          <span>{expanded ? "Show less" : "Show more"}</span>
+        </button>
+      )}
+    </>
+  );
+}
+
 export type MessageViewProps = {
   chat: Chat;
   m: ChatMessage;
@@ -310,6 +492,10 @@ export type MessageViewProps = {
   follows?: boolean;
   /** Briefly marked: a jump from its thread landed here. */
   flash?: boolean;
+  /** Whether a very long message is expanded beyond its collapsed preview. */
+  expanded?: boolean;
+  /** Toggle long-message expansion (coordinated with the list's scroll stability). */
+  onToggleExpand?: (id: number, expanded: boolean) => void;
   /** The press its buttons already got (chat-surface.tsx reads it from the `button` messages). */
   decided?: Decision;
   /** The message this one replies to, when it is in the loaded list. */
@@ -332,6 +518,8 @@ export const MessageView = memo(function MessageView({
   entering,
   follows = false,
   flash = false,
+  expanded,
+  onToggleExpand,
   decided,
   quoted,
   onShowQuoted,
@@ -348,6 +536,9 @@ export const MessageView = memo(function MessageView({
   const [picker, setPicker] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
+  const [localExpanded, setLocalExpanded] = useState(false);
+  const isExpanded = expanded ?? localExpanded;
+  const handleToggleExpand = (next: boolean) => (onToggleExpand ? onToggleExpand(m.id, next) : setLocalExpanded(next));
   const atts = attachmentsOf(m);
   const voice = atts.find(isVoice);
   const refs = useRefParts(m, m.text, onChat);
@@ -400,12 +591,11 @@ export const MessageView = memo(function MessageView({
     // A form link pasted as text (before `--channel chat`): a card in its place.
     const links = formLinksIn(m.text);
     const prose = links.reduce((t, l) => t.replace(l, ""), m.text);
-    const text = (
-      <>
-        {prose.trim() && <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} />}
-        {links.map((l) => (
-          <SealedFormCard key={l} card={{ id: "", link: l, purpose: "", expires: "", state: "open" }} readOnly={readOnly} />
-        ))}
+    const hasProse = !!prose.trim();
+    const transcriptText = voice ? (transcript ? (transcript.text?.trim() || transcript.error || "empty") : "pending") : "";
+    const textContent = (hasProse || voice) && (
+      <CollapsibleText expanded={isExpanded} onToggle={handleToggleExpand} contentKey={`${prose}\0${transcriptText}`}>
+        {hasProse && <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} />}
         {voice && (
           <p className={styles.transcript} aria-live="polite">
             {transcript
@@ -415,6 +605,14 @@ export const MessageView = memo(function MessageView({
               : "Transcribing…"}
           </p>
         )}
+      </CollapsibleText>
+    );
+    const text = (
+      <>
+        {textContent}
+        {links.map((l) => (
+          <SealedFormCard key={l} card={{ id: "", link: l, purpose: "", expires: "", state: "open" }} readOnly={readOnly} />
+        ))}
       </>
     );
     body = <Attachments list={atts} text={text} />;

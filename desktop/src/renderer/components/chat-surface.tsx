@@ -261,12 +261,58 @@ function MessageList({
   /** A jump's message once it is in the list, until it is scrolled to. */
   const [target, setTarget] = useState<number | null>(null);
   const [flash, setFlash] = useState<number | null>(null);
+  /** Very long messages expanded in this chat/thread view; resets on chat/thread switch,
+   * survives incidental message updates, edits, reactions and new arrivals. */
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(() => new Set());
+  /** Pending expand/collapse scroll anchor so reading position stays stable. */
+  const pendingToggle = useRef<{ id: number; expanded: boolean; prevScrollTop: number } | null>(null);
   const list = q.data;
   const last = list?.[list.length - 1];
   const stopGlide = useCallback(() => {
     glide.current?.cancel();
     glide.current = null;
   }, []);
+  const handleToggleExpand = useCallback(
+    (id: number, nextExpanded: boolean) => {
+      stopGlide();
+      burst.current = null;
+      const el = box.current;
+      // Unpin before state update so ResizeObserver does not jump to the bottom.
+      atEnd.current = false;
+      pendingToggle.current = { id, expanded: nextExpanded, prevScrollTop: el?.scrollTop ?? 0 };
+      setExpandedIds((prev) => {
+        const next = new Set(prev);
+        if (nextExpanded) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    },
+    [stopGlide],
+  );
+  useLayoutEffect(() => {
+    const toggle = pendingToggle.current;
+    const el = box.current;
+    if (!toggle || !el) return;
+    pendingToggle.current = null;
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (toggle.expanded) {
+      // Expanding keeps the reader's current top position instead of jumping to the end.
+      el.scrollTop = Math.min(toggle.prevScrollTop, max);
+    } else {
+      // Collapsing after scrolling down into a long message brings its top back into view.
+      const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
+      const mTop = messageTop(el, toggle.id);
+      el.scrollTop = mTop !== null && mTop < toggle.prevScrollTop ? Math.min(max, Math.max(0, mTop - pad)) : Math.min(toggle.prevScrollTop, max);
+    }
+    lastTop.current = el.scrollTop;
+    const end = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX;
+    atEnd.current = end;
+    setAway(!end);
+    if (end) {
+      setUnseen(0);
+      firstUnseen.current = null;
+    }
+  }, [expandedIds]);
   const startArrival = useCallback(
     (el: HTMLElement, id: number | null, smooth: boolean) => {
       stopGlide();
@@ -411,6 +457,8 @@ function MessageList({
         entering={entering.has(m.id) ? (m.sender === me ? "sent" : "received") : undefined}
         follows={i > 0 && list[i - 1].sender === m.sender}
         flash={m.id === flash}
+        expanded={expandedIds.has(m.id)}
+        onToggleExpand={handleToggleExpand}
         decided={decided.get(m.id)}
         quoted={m.reply_to != null ? byId.get(m.reply_to) : undefined}
         onShowQuoted={showQuoted}
@@ -466,6 +514,8 @@ function MessageList({
               inThread
               readOnly={root.readOnly}
               canThread={false}
+              expanded={expandedIds.has(root.m.id)}
+              onToggleExpand={handleToggleExpand}
               quoted={root.quoted}
               onShowQuoted={onShowInChat}
               onShowInChat={onShowInChat && (() => onShowInChat(root.m.id))}

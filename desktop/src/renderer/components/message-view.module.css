@@ -15,6 +15,7 @@
   align-self: flex-end;
 }
 .bubble {
+  --bubble-bg: var(--bubble-bot);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -23,10 +24,10 @@
   max-width: 100%;
   padding: var(--space-1) var(--space-12px);
   border-radius: var(--message-radius);
-  background: var(--bubble-bot);
+  background: var(--bubble-bg);
 }
 .message[data-own] .bubble {
-  background: var(--bubble-own);
+  --bubble-bg: var(--bubble-own);
 }
 /* The same sender again: closer to the message before (the column's gap
    separates sender changes). A reply keeps a clearer break above its quote
@@ -99,6 +100,66 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+}
+.textClip {
+  position: relative;
+  min-width: 0;
+}
+.collapseCap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: var(--message-collapse-max);
+  pointer-events: none;
+  visibility: hidden;
+}
+.textContent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.textClip[data-collapsed] .textContent,
+.textClip[data-measuring] .textContent {
+  max-height: var(--message-collapse-max);
+  overflow: hidden;
+}
+.textFade {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--message-collapse-fade);
+  background: linear-gradient(to bottom, transparent, var(--bubble-bg));
+  pointer-events: none;
+}
+.expandToggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-4px);
+  height: var(--control-height-compact);
+  margin-left: calc(var(--space-1) * -1);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  line-height: var(--lh-control);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.expandToggle:is(:hover, :focus-visible) {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+.message[data-own] .expandToggle:is(:hover, :focus-visible) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 .tombstone,
 .press,

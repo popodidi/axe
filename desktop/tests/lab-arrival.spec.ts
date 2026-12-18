@@ -8,13 +8,24 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-type Lab = { api: { say(chat: number, sender: string, text: string): { id: number }; openThread(chat: number, msg: number): Promise<{ id: number }> } };
+type SayOpts = { attachments?: { sha256: string; name: string; mime?: string; size?: number }[] };
+type Lab = { api: { say(chat: number, sender: string, text: string, opts?: SayOpts): { id: number }; openThread(chat: number, msg: number): Promise<{ id: number }> } };
 
-const say = (page: Page, chat: number, sender: string, text: string) =>
-  page.evaluate(([c, s, t]) => (window as unknown as { lab: Lab }).lab.api.say(c as number, s as string, t as string).id, [chat, sender, text] as const);
+const say = (page: Page, chat: number, sender: string, text: string, opts?: SayOpts) =>
+  page.evaluate(([c, s, t, o]) => (window as unknown as { lab: Lab }).lab.api.say(c as number, s as string, t as string, o as SayOpts | undefined).id, [chat, sender, text, opts] as const);
 
 const lane = (page: Page) => page.locator('[data-pane="primary"] [role="log"]');
 const tall = (lines: number) => Array.from({ length: lines }, (_, i) => `Line ${i + 1} of the incident report: what failed, what we saw and what we changed.`).join("\n\n");
+/** A message taller than the lane even after long prose collapses (prose + file cards). */
+const sayTall = (page: Page, chat: number, sender: string) =>
+  say(page, chat, sender, tall(40), {
+    attachments: Array.from({ length: 4 }, (_, i) => ({
+      sha256: String(i + 1).repeat(64),
+      name: `incident-artifact-${i + 1}.log`,
+      mime: "text/plain",
+      size: 4096 * (i + 1),
+    })),
+  });
 
 /** Start recording the lane's scrollTop every frame (starting immediately) for `ms`. */
 async function startRecord(lane: Locator, ms = 1200): Promise<() => Promise<number[]>> {
@@ -99,7 +110,7 @@ test("a short message rises into place and the lane glides to the end", async ({
 test("a message taller than the lane stops with its top at the lane's top", async ({ page }) => {
   await open(page);
   const stop = await startRecord(lane(page));
-  const id = await say(page, 1, "bot:cos", tall(40));
+  const id = await sayTall(page, 1, "bot:cos");
   const s = stops(await stop());
   expect(s.length).toBeGreaterThan(3);
   const w = await where(lane(page), id);
@@ -136,7 +147,7 @@ test("scrolled up to read, the lane stays put and a pill goes to the new message
   await page.waitForTimeout(100);
   const before = await lane(page).evaluate((el) => el.scrollTop);
   const stop = await startRecord(lane(page), 600);
-  const id = await say(page, 1, "bot:cos", tall(40));
+  const id = await sayTall(page, 1, "bot:cos");
   const pill = page.getByRole("button", { name: /^1 new message, scroll to the latest/ });
   await expect(pill).toBeVisible();
   expect(stops(await stop())).toEqual([before]);
@@ -159,7 +170,7 @@ test("reduced motion: no rise, no glide, the same top-anchoring at once", async 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page);
   const stop = await startRecord(lane(page), 600);
-  const id = await say(page, 1, "bot:cos", tall(40));
+  const id = await sayTall(page, 1, "bot:cos");
   const s = stops(await stop());
   // One jump straight to the message's top.
   expect(s.length).toBe(2);
@@ -190,7 +201,7 @@ test("threads follow the same rules", async ({ page }) => {
   });
   await page.waitForTimeout(400);
   const stop = await startRecord(pane);
-  const id = await say(page, thread, "bot:cos", tall(40));
+  const id = await sayTall(page, thread, "bot:cos");
   expect(stops(await stop()).length).toBeGreaterThan(3);
   const w = await where(pane, id);
   expect(Math.abs(w.top - w.pad)).toBeLessThan(2);

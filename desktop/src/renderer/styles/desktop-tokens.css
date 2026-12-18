@@ -107,6 +107,11 @@
   --composer-radius: calc(var(--companion-radius-card) - var(--composer-inset));
   --composer-max-height: 132px;
   --message-radius: 12px;
+  /* Long sent message preview cap: bounded to a fraction of the viewport so a
+     long handoff never fills the chat lane, with floor/ceiling for short and
+     tall displays. */
+  --message-collapse-max: clamp(200px, 36vh, 360px);
+  --message-collapse-fade: 48px;
   --media-max-height: 320px;
   --media-max-width: 420px;
   /* A sealed form card in chat (sealed-form-card.tsx). */
