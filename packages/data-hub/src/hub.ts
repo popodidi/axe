@@ -37,6 +37,7 @@ import type {
   ChatMessagesSnapshot,
   ChatsSearchSnapshot,
   ChatsSummarySnapshot,
+  ChatThreadsSnapshot,
   FormDetailSnapshot,
   HubAction,
   HubActionResult,
@@ -163,6 +164,24 @@ type SearchSlice = {
   lastUnobservedAt: number | null;
 };
 
+type ThreadSlice = {
+  key: string;
+  parentChatId: number;
+  q: string;
+  archived: boolean;
+  limit: number;
+  ids: number[];
+  next: string | null;
+  status: ViewStatus;
+  loadingMore: boolean;
+  error: string | null;
+  updatedAt: number;
+  rev: number;
+  inFlight: InFlight | null;
+  refCount: number;
+  lastUnobservedAt: number | null;
+};
+
 type NamedListSlice = {
   names: string[];
   status: ViewStatus;
@@ -218,6 +237,10 @@ type SubscriptionRecord = {
 
 function searchKey(q: string, limit: number, chatKind?: ChatSearchKind | null): string {
   return `${limit}:${chatKind ?? ""}:${q.trim()}`;
+}
+
+function threadsKey(parentChatId: number, q: string, archived: boolean, limit: number): string {
+  return `${parentChatId}:${archived ? "1" : "0"}:${limit}:${q.trim()}`;
 }
 
 export class AxeDataHub {
@@ -301,6 +324,7 @@ export class AxeDataHub {
   };
   private messagesByChat = new Map<number, MessagesSlice>();
   private chatSearches = new Map<string, SearchSlice>();
+  private chatThreads = new Map<string, ThreadSlice>();
   private resourceSearches = new Map<string, ResourceSearchSlice>();
 
   // Active subscriptions
@@ -592,6 +616,30 @@ export class AxeDataHub {
     }
     this.chatSearches = nextSearches;
 
+    const nextThreads = new Map<string, ThreadSlice>();
+    for (const [k, slice] of this.chatThreads) {
+      if (slice.refCount > 0) {
+        nextThreads.set(k, {
+          key: k,
+          parentChatId: slice.parentChatId,
+          q: slice.q,
+          archived: slice.archived,
+          limit: slice.limit,
+          ids: [],
+          next: null,
+          status: "idle",
+          loadingMore: false,
+          error: null,
+          updatedAt: 0,
+          rev: 0,
+          inFlight: null,
+          refCount: slice.refCount,
+          lastUnobservedAt: null,
+        });
+      }
+    }
+    this.chatThreads = nextThreads;
+
     const nextResourceSearches = new Map<string, ResourceSearchSlice>();
     for (const [k, slice] of this.resourceSearches) {
       if (slice.refCount > 0) {
@@ -736,6 +784,9 @@ export class AxeDataHub {
       for (const slice of this.chatSearches.values()) {
         if (slice.refCount > 0) void this.fetchSearch(slice.q, slice.limit, force, slice.chatKind);
       }
+      for (const slice of this.chatThreads.values()) {
+        if (slice.refCount > 0) void this.fetchThreads(slice.parentChatId, slice.q, slice.archived, slice.limit, force);
+      }
       return;
     }
     if (scope === "refs") {
@@ -768,6 +819,16 @@ export class AxeDataHub {
     }
     if (scope.kind === "chats.search") {
       void this.fetchSearch(scope.q, scope.limit ?? DEFAULT_SEARCH_LIMIT, force, scope.chatKind ?? null);
+      return;
+    }
+    if (scope.kind === "chat.threads") {
+      void this.fetchThreads(
+        scope.parentChatId,
+        scope.q ?? "",
+        scope.archived ?? false,
+        scope.limit ?? DEFAULT_SEARCH_LIMIT,
+        force,
+      );
       return;
     }
     if (scope.kind === "search.resources") {
@@ -823,6 +884,11 @@ export class AxeDataHub {
     for (const slice of this.chatSearches.values()) {
       if (slice.refCount > 0) {
         void this.fetchSearch(slice.q, slice.limit, force, slice.chatKind);
+      }
+    }
+    for (const slice of this.chatThreads.values()) {
+      if (slice.refCount > 0) {
+        void this.fetchThreads(slice.parentChatId, slice.q, slice.archived, slice.limit, force);
       }
     }
     for (const slice of this.resourceSearches.values()) {
@@ -921,6 +987,7 @@ export class AxeDataHub {
         const seq = ++this.liveSeq;
         this.upsertChat(e.chat, seq);
         this.addChatToList(e.chat.id);
+        this.syncThreadSlicesForChat(e.chat);
         this.notifyChatsAndSearches();
         return;
       }
@@ -931,6 +998,12 @@ export class AxeDataHub {
         this.chatsList.ids = this.chatsList.ids.filter((id) => id !== e.chat_id);
         this.chatsList.rev++;
         for (const slice of this.chatSearches.values()) {
+          if (slice.ids.includes(e.chat_id)) {
+            slice.ids = slice.ids.filter((id) => id !== e.chat_id);
+            slice.rev++;
+          }
+        }
+        for (const slice of this.chatThreads.values()) {
           if (slice.ids.includes(e.chat_id)) {
             slice.ids = slice.ids.filter((id) => id !== e.chat_id);
             slice.rev++;
@@ -951,6 +1024,7 @@ export class AxeDataHub {
         const seq = ++this.liveSeq;
         this.upsertChat(e.thread, seq);
         this.addChatToList(e.thread.id);
+        this.syncThreadSlicesForChat(e.thread);
         this.bumpThreadSummary(e.chat_id, e.root_message_id, e.thread.id, null, seq);
         this.notifyChatsAndSearches();
         this.notifyMessages(e.chat_id);
@@ -961,7 +1035,9 @@ export class AxeDataHub {
           const existing = this.chats.get(e.chat_id);
           if (existing && existing.data.unread !== 0) {
             const seq = ++this.liveSeq;
+            const prevUnread = existing.data.unread;
             this.upsertChat({ ...existing.data, unread: 0 }, seq);
+            this.adjustParentThreadSummary(existing.data.parent_chat_id ?? null, 0, -prevUnread, seq);
             this.notifyChatsAndSearches();
           }
         }
@@ -1002,17 +1078,20 @@ export class AxeDataHub {
         parentTouched = pId;
       }
       if (chat) {
+        const wasEmpty = chat.last_message == null;
         const isViewing = fromSelfAction || this.viewing.has(chat.id);
         const addUnread = m.sender !== this.principal && !isViewing ? 1 : 0;
-        this.upsertChat(
-          {
-            ...chat,
-            last_message: m.id,
-            updated_at: m.at,
-            unread: chat.unread + addUnread,
-          },
-          seq,
-        );
+        const updatedChat: Chat = {
+          ...chat,
+          last_message: m.id,
+          updated_at: m.at,
+          unread: chat.unread + addUnread,
+        };
+        this.upsertChat(updatedChat, seq);
+        if (updatedChat.kind === "thread" && updatedChat.parent_chat_id != null) {
+          this.syncThreadSlicesForChat(updatedChat);
+          this.adjustParentThreadSummary(updatedChat.parent_chat_id, wasEmpty ? 1 : 0, addUnread, seq);
+        }
         this.notifyChatsAndSearches();
       }
     }
@@ -1104,7 +1183,9 @@ export class AxeDataHub {
           const existing = this.chats.get(a.chatId)?.data;
           if (existing && existing.unread !== 0) {
             const seq = ++this.liveSeq;
+            const prevUnread = existing.unread;
             this.upsertChat({ ...existing, unread: 0 }, seq);
+            this.adjustParentThreadSummary(existing.parent_chat_id ?? null, 0, -prevUnread, seq);
             this.notifyChatsAndSearches();
           }
         }
@@ -1118,6 +1199,14 @@ export class AxeDataHub {
       }
       case "loadMoreChats": {
         return (await this.loadMoreChats(a.q, a.limit ?? DEFAULT_SEARCH_LIMIT, a.chatKind ?? null)) as HubActionResult<A>;
+      }
+      case "loadMoreThreads": {
+        return (await this.loadMoreThreads(
+          a.parentChatId,
+          a.q ?? "",
+          a.archived ?? false,
+          a.limit ?? DEFAULT_SEARCH_LIMIT,
+        )) as HubActionResult<A>;
       }
       case "createBot": {
         if (!this.transport.createBot) {
@@ -2073,6 +2162,201 @@ export class AxeDataHub {
     return slice;
   }
 
+  private ensureThreadsSlice(parentChatId: number, q: string, archived: boolean, limit: number): ThreadSlice {
+    const key = threadsKey(parentChatId, q, archived, limit);
+    let slice = this.chatThreads.get(key);
+    if (!slice) {
+      slice = {
+        key,
+        parentChatId,
+        q: q.trim(),
+        archived,
+        limit,
+        ids: [],
+        next: null,
+        status: "idle",
+        loadingMore: false,
+        error: null,
+        updatedAt: 0,
+        rev: 0,
+        inFlight: null,
+        refCount: 0,
+        lastUnobservedAt: null,
+      };
+      this.chatThreads.set(key, slice);
+    }
+    return slice;
+  }
+
+  private async fetchThreads(parentChatId: number, q: string, archived: boolean, limit: number, force: boolean): Promise<void> {
+    if (this.disposed || !this.connected) return;
+    const key = threadsKey(parentChatId, q, archived, limit);
+    const slice = this.ensureThreadsSlice(parentChatId, q, archived, limit);
+    const now = this.clock.now();
+    if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.search) {
+      return;
+    }
+    if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      return slice.inFlight.promise;
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const controller = new AbortController();
+
+    if (slice.status === "idle") {
+      slice.status = "loading";
+      slice.error = null;
+      this.notifyThreads(key);
+    }
+
+    const promise = (async () => {
+      let res: Result<{ chats: Chat[]; next: string | null }>;
+      try {
+        const trimmed = q.trim();
+        const query: ChatQuery = { parent_chat_id: parentChatId, kind: "thread", limit };
+        if (trimmed) query.q = trimmed;
+        if (archived) query.archived = true;
+        res = await this.transport.pageChats(query, controller.signal);
+      } catch (e) {
+        res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      }
+      if (this.disposed || reqEpoch !== this.epoch) return;
+      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+
+      if (!res.ok) {
+        slice.ids = [];
+        slice.next = null;
+        slice.status = "error";
+        slice.error = res.error;
+        slice.rev++;
+        this.notifyThreads(key);
+        return;
+      }
+
+      const nextIds: number[] = [];
+      const seen = new Set<number>();
+      for (const c of res.value.chats) {
+        const removedAt = this.removedChats.get(c.id);
+        if (removedAt !== undefined && removedAt > startSeq) continue;
+        this.mergeRestChat(c, startSeq);
+        if (!seen.has(c.id)) {
+          seen.add(c.id);
+          nextIds.push(c.id);
+        }
+      }
+
+      slice.ids = nextIds;
+      slice.next = res.value.next;
+      slice.status = "ready";
+      slice.error = null;
+      slice.updatedAt = this.clock.now();
+      slice.rev++;
+      this.notifyThreads(key);
+      this.notifyChatsSummary();
+    })();
+
+    slice.inFlight = { epoch: reqEpoch, startSeq, controller, promise };
+    return promise;
+  }
+
+  private async loadMoreThreads(
+    parentChatId: number,
+    q: string,
+    archived: boolean,
+    limit: number,
+  ): Promise<Result<{ loaded: number; next: string | null }>> {
+    const key = threadsKey(parentChatId, q, archived, limit);
+    const slice = this.chatThreads.get(key);
+    if (!slice || slice.status !== "ready" || !slice.next || slice.loadingMore) {
+      return { ok: true, value: { loaded: 0, next: slice?.next ?? null } };
+    }
+
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const cursor = slice.next;
+    slice.loadingMore = true;
+    this.notifyThreads(key);
+
+    let res: Result<{ chats: Chat[]; next: string | null }>;
+    try {
+      const trimmed = q.trim();
+      const query: ChatQuery = { parent_chat_id: parentChatId, kind: "thread", cursor, limit };
+      if (trimmed) query.q = trimmed;
+      if (archived) query.archived = true;
+      res = await this.transport.pageChats(query);
+    } catch (e) {
+      res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+    }
+    if (this.disposed || reqEpoch !== this.epoch) {
+      return { ok: false, status: 0, error: "connection changed" };
+    }
+
+    slice.loadingMore = false;
+    if (!res.ok) {
+      slice.next = null;
+      slice.error = res.error;
+      slice.rev++;
+      this.notifyThreads(key);
+      return res;
+    }
+
+    const seen = new Set(slice.ids);
+    let added = 0;
+    for (const c of res.value.chats) {
+      const removedAt = this.removedChats.get(c.id);
+      if (removedAt !== undefined && removedAt > startSeq) continue;
+      this.mergeRestChat(c, startSeq);
+      if (!seen.has(c.id)) {
+        seen.add(c.id);
+        slice.ids.push(c.id);
+        added++;
+      }
+    }
+    slice.next = res.value.next;
+    slice.error = null;
+    slice.rev++;
+    this.notifyThreads(key);
+    this.notifyChatsSummary();
+    return { ok: true, value: { loaded: added, next: slice.next } };
+  }
+
+  private syncThreadSlicesForChat(chat: Chat): void {
+    if (chat.kind !== "thread" || chat.parent_chat_id == null) return;
+    for (const slice of this.chatThreads.values()) {
+      if (slice.parentChatId !== chat.parent_chat_id) continue;
+      const excluded = !slice.archived && !!chat.archived_at;
+      const matchesQ = !slice.q || chat.title.toLowerCase().includes(slice.q.toLowerCase());
+      const has = slice.ids.includes(chat.id);
+      if (excluded || !matchesQ) {
+        if (has) {
+          slice.ids = slice.ids.filter((id) => id !== chat.id);
+          slice.rev++;
+        }
+        continue;
+      }
+      if (!has && slice.status === "ready") {
+        slice.ids = [chat.id, ...slice.ids];
+        slice.rev++;
+      } else if (has) {
+        slice.ids = [chat.id, ...slice.ids.filter((id) => id !== chat.id)];
+        slice.rev++;
+      }
+    }
+  }
+
+  private adjustParentThreadSummary(parentChatId: number | null, deltaTotal: number, deltaUnread: number, seq: number): void {
+    if (parentChatId == null || (deltaTotal === 0 && deltaUnread === 0)) return;
+    const parent = this.chats.get(parentChatId)?.data;
+    if (!parent || !parent.thread_summary) return;
+    const nextSummary = {
+      total: Math.max(0, parent.thread_summary.total + deltaTotal),
+      unread: Math.max(0, parent.thread_summary.unread + deltaUnread),
+      working: parent.thread_summary.working,
+    };
+    this.upsertChat({ ...parent, thread_summary: nextSummary }, seq);
+  }
+
   private ensureRef(ref: string): RefRecord {
     let rec = this.refs.get(ref);
     if (!rec) {
@@ -2140,6 +2424,12 @@ export class AxeDataHub {
         s.lastUnobservedAt = null;
         return;
       }
+      case "chat.threads": {
+        const s = this.ensureThreadsSlice(spec.parentChatId, spec.q ?? "", spec.archived ?? false, spec.limit);
+        s.refCount++;
+        s.lastUnobservedAt = null;
+        return;
+      }
       case "search.resources": {
         const s = this.ensureResourceSearchSlice(spec);
         s.refCount++;
@@ -2192,6 +2482,17 @@ export class AxeDataHub {
         return;
       case "chats.search": {
         const s = this.chatSearches.get(searchKey(spec.q, spec.limit, spec.chatKind ?? null));
+        if (s) {
+          s.refCount = Math.max(0, s.refCount - 1);
+          if (s.refCount === 0) {
+            s.lastUnobservedAt = now;
+            this.schedulePrune();
+          }
+        }
+        return;
+      }
+      case "chat.threads": {
+        const s = this.chatThreads.get(threadsKey(spec.parentChatId, spec.q ?? "", spec.archived ?? false, spec.limit));
         if (s) {
           s.refCount = Math.max(0, s.refCount - 1);
           if (s.refCount === 0) {
@@ -2277,6 +2578,9 @@ export class AxeDataHub {
         return;
       case "chats.search":
         void this.fetchSearch(spec.q, spec.limit, force, spec.chatKind ?? null);
+        return;
+      case "chat.threads":
+        void this.fetchThreads(spec.parentChatId, spec.q ?? "", spec.archived ?? false, spec.limit, force);
         return;
       case "search.resources":
         void this.fetchResourceSearch(spec, force);
@@ -2373,6 +2677,29 @@ export class AxeDataHub {
       }
       if (unobservedSearches.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedSearches.length > 0) {
+      hasUnobservedRemaining = true;
+    }
+
+    // 2a. Scoped thread slices
+    const unobservedThreads: ThreadSlice[] = [];
+    for (const s of this.chatThreads.values()) {
+      if (s.refCount > 0) continue;
+      if (s.lastUnobservedAt !== null && now - s.lastUnobservedAt >= this.lingerMs) {
+        s.inFlight?.controller.abort();
+        this.chatThreads.delete(s.key);
+      } else {
+        unobservedThreads.push(s);
+      }
+    }
+    if (unobservedThreads.length > this.maxUnobservedSearches) {
+      unobservedThreads.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
+      const excess = unobservedThreads.length - this.maxUnobservedSearches;
+      for (let i = 0; i < excess; i++) {
+        unobservedThreads[i].inFlight?.controller.abort();
+        this.chatThreads.delete(unobservedThreads[i].key);
+      }
+      if (unobservedThreads.length > excess) hasUnobservedRemaining = true;
+    } else if (unobservedThreads.length > 0) {
       hasUnobservedRemaining = true;
     }
 
@@ -2499,6 +2826,28 @@ export class AxeDataHub {
           kind: "chats.search",
           q: spec.q.trim(),
           chatKind: spec.chatKind ?? null,
+          status: slice?.status ?? "idle",
+          chats,
+          next: slice?.next ?? null,
+          loadingMore: slice?.loadingMore ?? false,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "chat.threads": {
+        const slice = this.chatThreads.get(threadsKey(spec.parentChatId, spec.q ?? "", spec.archived ?? false, spec.limit));
+        const chats: Chat[] = [];
+        if (slice) {
+          for (const id of slice.ids) {
+            const rec = this.chats.get(id);
+            if (rec) chats.push(rec.data);
+          }
+        }
+        const snap: ChatThreadsSnapshot = {
+          kind: "chat.threads",
+          parentChatId: spec.parentChatId,
+          q: (spec.q ?? "").trim(),
+          archived: spec.archived ?? false,
           status: slice?.status ?? "idle",
           chats,
           next: slice?.next ?? null,
@@ -2648,7 +2997,7 @@ export class AxeDataHub {
 
   private notifyChatsAndSearches(): void {
     for (const sub of this.subs.values()) {
-      if (sub.spec.kind === "chats.summary" || sub.spec.kind === "chats.search") {
+      if (sub.spec.kind === "chats.summary" || sub.spec.kind === "chats.search" || sub.spec.kind === "chat.threads") {
         this.emitSub(sub);
       }
     }
@@ -2657,6 +3006,17 @@ export class AxeDataHub {
   private notifySearch(key: string): void {
     for (const sub of this.subs.values()) {
       if (sub.spec.kind === "chats.search" && searchKey(sub.spec.q, sub.spec.limit, sub.spec.chatKind ?? null) === key) {
+        this.emitSub(sub);
+      }
+    }
+  }
+
+  private notifyThreads(key: string): void {
+    for (const sub of this.subs.values()) {
+      if (
+        sub.spec.kind === "chat.threads" &&
+        threadsKey(sub.spec.parentChatId, sub.spec.q ?? "", sub.spec.archived ?? false, sub.spec.limit) === key
+      ) {
         this.emitSub(sub);
       }
     }
@@ -2879,6 +3239,12 @@ export class AxeDataHub {
         s.inFlight = null;
       }
     }
+    for (const s of this.chatThreads.values()) {
+      if (s.inFlight) {
+        s.inFlight.controller.abort();
+        s.inFlight = null;
+      }
+    }
     for (const s of this.resourceSearches.values()) {
       if (s.inFlight) {
         s.inFlight.controller.abort();
@@ -2928,6 +3294,9 @@ function touchKey(scope: TouchScope): string {
   if (scope.kind === "form.detail") return `form.detail:${scope.formId}`;
   if (scope.kind === "node.stt") return `node.stt:${scope.node}`;
   if (scope.kind === "search.resources") return resourceSearchKey(scope);
+  if (scope.kind === "chat.threads") {
+    return `chat.threads:${threadsKey(scope.parentChatId, scope.q ?? "", scope.archived ?? false, scope.limit ?? DEFAULT_SEARCH_LIMIT)}`;
+  }
   return `chats.search:${scope.limit ?? DEFAULT_SEARCH_LIMIT}:${scope.chatKind ?? ""}:${scope.q.trim()}`;
 }
 

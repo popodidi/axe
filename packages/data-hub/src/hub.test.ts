@@ -884,4 +884,122 @@ describe("AxeDataHub", () => {
     sub3.unsubscribe();
     hub.dispose();
   });
+
+  it("scopes chat.threads by parent_chat_id, paginates, handles archived toggle, and updates unread rollups live", async () => {
+    const parent = makeChat(3, {
+      title: "ops-bot",
+      kind: "direct",
+      thread_summary: { total: 2, unread: 1, working: 0 },
+    });
+    const t1 = makeChat(31, {
+      title: "Webhook spike",
+      kind: "thread",
+      parent_chat_id: 3,
+      root_message_id: 100,
+      last_message: 101,
+      unread: 1,
+      updated_at: "2026-12-18T09:00:00Z",
+    });
+    const t2 = makeChat(32, {
+      title: "Older TLS rotation",
+      kind: "thread",
+      parent_chat_id: 3,
+      root_message_id: 90,
+      last_message: 91,
+      unread: 0,
+      updated_at: "2026-12-10T09:00:00Z",
+    });
+    const tArchived = makeChat(33, {
+      title: "Archived webhook",
+      kind: "thread",
+      parent_chat_id: 3,
+      root_message_id: 80,
+      last_message: 81,
+      archived_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    });
+
+    const pageChats = vi.fn(async (q: { parent_chat_id?: number; kind?: string; q?: string; archived?: boolean; cursor?: string; limit?: number }) => {
+      if (q.parent_chat_id === 3 && q.archived) {
+        return { ok: true as const, value: { chats: [t1, t2, tArchived], next: null } };
+      }
+      if (q.parent_chat_id === 3 && !q.cursor) {
+        return { ok: true as const, value: { chats: [t1], next: "31@2026-12-18T09:00:00Z" } };
+      }
+      if (q.parent_chat_id === 3 && q.cursor === "31@2026-12-18T09:00:00Z") {
+        return { ok: true as const, value: { chats: [t2], next: null } };
+      }
+      return { ok: true as const, value: { chats: [], next: null } };
+    });
+
+    const hub = new AxeDataHub({
+      transport: makeTransport({
+        listChats: vi.fn(async () => ({ ok: true as const, value: [parent] })),
+        pageChats,
+      }),
+    });
+
+    const summarySub = hub.subscribe({ kind: "chats.summary" }, () => {});
+    const threadSnaps: ViewSnapshot[] = [];
+    const threadSub = hub.subscribe({ kind: "chat.threads", parentChatId: 3, limit: 1 }, (s) => threadSnaps.push(s));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(pageChats).toHaveBeenCalledWith({ parent_chat_id: 3, kind: "thread", limit: 1 }, expect.any(AbortSignal));
+    let cur = hub.snapshot({ kind: "chat.threads", parentChatId: 3, limit: 1 });
+    expect(cur.chats.map((c) => c.id)).toEqual([31]);
+    expect(cur.next).toBe("31@2026-12-18T09:00:00Z");
+
+    // Load page 2 via loadMoreThreads -> old thread beyond first page arrives
+    const moreRes = await hub.action({ type: "loadMoreThreads", parentChatId: 3, limit: 1 });
+    expect(moreRes).toEqual({ ok: true, value: { loaded: 1, next: null } });
+    cur = hub.snapshot({ kind: "chat.threads", parentChatId: 3, limit: 1 });
+    expect(cur.chats.map((c) => c.id)).toEqual([31, 32]);
+
+    // Archived view is cached separately
+    const archSub = hub.subscribe({ kind: "chat.threads", parentChatId: 3, archived: true, limit: 50 }, () => {});
+    await Promise.resolve();
+    await Promise.resolve();
+    const archSnap = hub.snapshot({ kind: "chat.threads", parentChatId: 3, archived: true, limit: 50 });
+    expect(archSnap.chats.map((c) => c.id)).toEqual([31, 32, 33]);
+
+    // Live incoming message in thread t2 increments unread on t2 AND parent's thread_summary.unread
+    hub.applyEvent({
+      type: "message",
+      chat_id: 32,
+      parent_chat_id: 3,
+      root_message_id: 90,
+      message: makeMsg(201, 32, "New reply", { sender: "bot:ops-bot" }),
+    });
+    expect(hub.snapshot({ kind: "chat.threads", parentChatId: 3, limit: 1 }).chats.find((c) => c.id === 32)?.unread).toBe(1);
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 3)?.thread_summary?.unread).toBe(2);
+
+    // read_cursor_updated on t1 clears t1 unread and decrements parent's thread_summary.unread
+    hub.applyEvent({ type: "read_cursor_updated", chat_id: 31, principal: "owner", seq: 101 });
+    expect(hub.snapshot({ kind: "chat.threads", parentChatId: 3, limit: 1 }).chats.find((c) => c.id === 31)?.unread).toBe(0);
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 3)?.thread_summary?.unread).toBe(1);
+
+    // Live thread_created prepends to parent's thread slice
+    const tNew = makeChat(34, {
+      title: "Fresh incident",
+      kind: "thread",
+      parent_chat_id: 3,
+      root_message_id: 110,
+      last_message: 111,
+      updated_at: "2026-12-18T10:00:00Z",
+    });
+    hub.applyEvent({ type: "thread_created", chat_id: 3, root_message_id: 110, thread: tNew });
+    expect(hub.snapshot({ kind: "chat.threads", parentChatId: 3, limit: 1 }).chats[0]?.id).toBe(34);
+
+    // Diff roundtrip works for chat.threads
+    const beforeSnap = threadSnaps[threadSnaps.length - 2];
+    const afterSnap = threadSnaps[threadSnaps.length - 1];
+    const patch = computePatch("s1", 1, 2, beforeSnap, afterSnap);
+    expect(applyViewPatch(beforeSnap, patch)).toEqual(afterSnap);
+
+    archSub.unsubscribe();
+    threadSub.unsubscribe();
+    summarySub.unsubscribe();
+    hub.dispose();
+  });
 });

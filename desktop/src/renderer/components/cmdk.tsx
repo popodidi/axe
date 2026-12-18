@@ -27,6 +27,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { botsOf, isReadOnly, isThread, type BotSummary, type Chat, type ChatSearchKind } from "../../shared/api-types";
 import { useHubChatSearch } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
+import { BotMonogram } from "./bot-monogram";
 import { chatTitle } from "./chat-surface";
 import styles from "./cmdk.module.css";
 
@@ -208,14 +209,14 @@ export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = [], f
   return out.sort((a, b) => a.rank - b.rank);
 }
 
-/** Distinct geometric glyphs per item type (recognizable without color). */
+/** Distinct geometric glyphs per item type (non-mascot, recognizable without color). */
 function KindGlyph({ kind }: { kind: CmdkItemKind }) {
   switch (kind) {
     case "bot":
       return (
         <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="4.5" width="10.5" height="8.25" rx="2.5" />
-          <path d="M8 2.25v2.25M6 8.5h.01M10 8.5h.01" />
+          <rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.75" />
+          <path d="M5.75 10.25 8 5.25l2.25 5M6.5 8.75h3" />
         </svg>
       );
     case "thread":
@@ -496,9 +497,13 @@ export function Cmdk({
                 onClick={() => pick(i)}
               >
                 <span className={styles.main}>
-                  <span className={styles.icon} data-kind={i.kind} aria-hidden="true">
-                    <KindGlyph kind={i.kind} />
-                  </span>
+                  {i.kind === "bot" ? (
+                    <BotMonogram name={i.label} size="cmdk" working={i.state === "working"} selected={n === activeIndex} />
+                  ) : (
+                    <span className={styles.icon} data-kind={i.kind} aria-hidden="true">
+                      <KindGlyph kind={i.kind} />
+                    </span>
+                  )}
                   <span className={styles.label} data-label="">
                     {i.label}
                   </span>

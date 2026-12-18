@@ -53,6 +53,7 @@ import { ApiError, useAxe } from "../api";
 import { hasReplies, useHubMessages as useMessages } from "../hub-client";
 import { hubLoadUntil, hubThreadOf } from "../hub-client";
 import { StatusLine } from "./bot-status";
+import { cleanDisplayTitle } from "./cmdk";
 import { Composer } from "./composer";
 import { MessageView, type Decision } from "./message-view";
 import styles from "./chat-surface.module.css";
@@ -663,6 +664,14 @@ export type ChatSurfaceProps = {
   actions?: ReactNode;
   status?: ReactNode;
   onSwitcher?: () => void;
+  /** Optional subtitle next to the title trigger (e.g. `18 threads` in Full Area Option T1). */
+  switcherMeta?: string;
+  /** Whether the local title popover is currently open. */
+  switcherOpen?: boolean;
+  /** Ref attached to the title switcher button for outside-click & focus return. */
+  switcherRef?: React.RefObject<HTMLButtonElement | null>;
+  /** Anchored local chat/thread popover rendered directly under the title trigger. */
+  titlePopover?: React.ReactNode;
   /** The root message of a draft thread (nothing stored yet) in `chat`. */
   draft?: number | null;
   onOpenThread: (thread: Chat, opener: HTMLElement | null) => void;
@@ -687,6 +696,10 @@ export function ChatSurface({
   actions,
   status,
   onSwitcher,
+  switcherMeta,
+  switcherOpen = false,
+  switcherRef,
+  titlePopover,
   onOpenThread,
   onDraftThread,
   onCloseThread,
@@ -773,13 +786,27 @@ export function ChatSurface({
         <header className={styles.header}>
           <div className={styles.headerLeft}>
             {leading}
-            <button type="button" className={styles.switcher} onClick={onSwitcher} aria-label={`Switch chat (current: ${title})`}>
-              {title} <span aria-hidden="true">▾</span>
-            </button>
+            <div className={styles.titleAnchor}>
+              <button
+                ref={switcherRef}
+                type="button"
+                className={styles.switcher}
+                onClick={onSwitcher}
+                aria-label={`Switch chat (current: ${title})`}
+                aria-haspopup="dialog"
+                aria-expanded={switcherOpen}
+                data-testid="chat-title-trigger"
+              >
+                <span className={styles.switcherTitle}>{title}</span>
+                {switcherMeta && <span className={styles.switcherMeta}>· {switcherMeta}</span>}
+                <span className={styles.switcherCaret} aria-hidden="true">▾</span>
+              </button>
+              {titlePopover}
+            </div>
             {readOnly && <span className={styles.badge}>Read-only</span>}
             {status}
           </div>
-          <div className={styles.headerRight}>{actions}</div>
+          {actions && <div className={styles.headerRight}>{actions}</div>}
         </header>
         {error && (
           <p role="alert" className={styles.banner}>
@@ -822,11 +849,12 @@ export function ChatSurface({
                 <span aria-hidden="true">←</span>
                 <span className={styles.backLabel}>{title}</span>
               </button>
-              <h2 className={styles.threadTitle}>Thread</h2>
+              <h2 className={styles.threadTitle} title={shown.thread?.title ? cleanDisplayTitle(shown.thread.title) : "Thread"}>
+                {shown.thread?.title ? cleanDisplayTitle(shown.thread.title) : "Thread"}
+              </h2>
             </div>
             <div className={styles.headerRight}>
-              {actions && <div className={styles.threadActions}>{actions}</div>}
-              <button type="button" className={styles.close} onClick={onCloseThread} aria-label="Close thread">
+              <button type="button" className={styles.close} onClick={onCloseThread} aria-label="Close thread" title="Close thread pane">
                 ×
               </button>
             </div>

@@ -385,35 +385,42 @@ test("full-area left chat list: selection, unread, per-chat drafts, toggle, keyb
   await opsItem.click();
   await expect(primaryInput).toHaveText("Draft for ops");
 
-  // Collapse and reopen the left chat list via the header toggle.
+  // Collapse and reopen the left chat list via the outer TitleBar toggle (animated slot stays mounted for scroll stability).
   const toggle = page.getByTestId("chat-list-toggle");
+  const railSlot = page.getByTestId("chat-rail-slot");
   await expect(toggle).toHaveAttribute("aria-label", "Hide chat list");
+  await expect(railSlot).toHaveAttribute("data-open", "true");
   await toggle.click();
-  await expect(rail).toHaveCount(0);
+  await expect(railSlot).not.toHaveAttribute("data-open");
+  await expect(railSlot).toHaveAttribute("aria-hidden", "true");
   await expect(toggle).toHaveAttribute("aria-label", "Show chat list");
   await toggle.click();
+  await expect(railSlot).toHaveAttribute("data-open", "true");
   await expect(rail).toBeVisible();
 
   // Responsive fallback at narrow width (< 760px): rail auto-collapses; toggle opens overlay drawer; Esc closes it.
   await page.setViewportSize({ width: 640, height: 760 });
   await settled(page);
-  await expect(rail).toHaveCount(0);
+  await expect(railSlot).not.toHaveAttribute("data-open");
   await expect(toggle).toHaveAttribute("aria-label", "Show chat list");
   await toggle.click();
+  await expect(railSlot).toHaveAttribute("data-open", "true");
   await expect(rail).toBeVisible();
   await expect(page.getByTestId("chat-rail-scrim")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(rail).toHaveCount(0);
+  await expect(railSlot).not.toHaveAttribute("data-open");
+  await expect(toggle).toBeFocused();
   // Still in full-area mode after Esc closed only the narrow overlay.
   await expect(form(page)).toHaveAttribute("data-form", "full");
 
   // Resize back to wide: docked rail returns automatically.
   await page.setViewportSize({ width: W, height: H });
   await settled(page);
+  await expect(railSlot).toHaveAttribute("data-open", "true");
   await expect(rail).toBeVisible();
   await expect(page.getByTestId("chat-rail-scrim")).toHaveCount(0);
 
-  // Restore to wide floating view via header button: rail disappears, active chat and draft stay.
+  // Restore to wide floating view via outer TitleBar button: rail disappears, active chat and draft stay.
   await page.getByRole("button", { name: "Restore wide view (⌘⇧F)" }).click();
   await expect(form(page)).toHaveAttribute("data-form", "focus");
   await expect(rail).toHaveCount(0);

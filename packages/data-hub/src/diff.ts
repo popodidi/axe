@@ -9,6 +9,7 @@ import type {
   ChatMessagesSnapshot,
   ChatsSearchSnapshot,
   ChatsSummarySnapshot,
+  ChatThreadsSnapshot,
   NodesListSnapshot,
   RefsBatchSnapshot,
   ViewPatch,
@@ -26,6 +27,8 @@ export function viewKey(spec: ViewSpec): string {
       return "chats.summary";
     case "chats.search":
       return `chats.search:${spec.limit}:${spec.chatKind ?? ""}:${spec.q.trim()}`;
+    case "chat.threads":
+      return `chat.threads:${spec.parentChatId}:${spec.archived ? "1" : "0"}:${spec.limit}:${(spec.q ?? "").trim()}`;
     case "search.resources": {
       const kinds = spec.kinds && spec.kinds.length > 0 ? [...new Set(spec.kinds)].sort().join(",") : "all";
       return `search.resources:${kinds}:${spec.scope ?? ""}:${spec.limit ?? ""}:${spec.q.trim()}`;
@@ -142,6 +145,35 @@ export function computePatch(
           kind: "chats.search",
           q: next.q,
           chatKind: next.chatKind,
+          status: next.status,
+          next: next.next,
+          loadingMore: next.loadingMore,
+          error: next.error,
+          upsert,
+          remove,
+          order: next.chats.map((c) => c.id),
+        },
+      };
+    }
+    case "chat.threads": {
+      const p = prev as ChatThreadsSnapshot;
+      if (p.parentChatId !== next.parentChatId || p.q !== next.q || p.archived !== next.archived) {
+        return { subId, prevRev, rev, kind: "snapshot", data: next };
+      }
+      const { upsert, remove } = diffById(p.chats, next.chats);
+      if (upsert.length + remove.length > threshold) {
+        return { subId, prevRev, rev, kind: "snapshot", data: next };
+      }
+      return {
+        subId,
+        prevRev,
+        rev,
+        kind: "diff",
+        data: {
+          kind: "chat.threads",
+          parentChatId: next.parentChatId,
+          q: next.q,
+          archived: next.archived,
           status: next.status,
           next: next.next,
           loadingMore: next.loadingMore,
@@ -298,6 +330,29 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
         kind: "chats.search",
         q: d.q,
         chatKind: d.chatKind,
+        status: d.status,
+        chats,
+        next: d.next,
+        loadingMore: d.loadingMore,
+        error: d.error,
+      };
+    }
+    case "chat.threads": {
+      const cur = current as ChatThreadsSnapshot;
+      const byId = new Map<number, Chat>();
+      for (const c of cur.chats) byId.set(c.id, c);
+      for (const id of d.remove) byId.delete(id);
+      for (const c of d.upsert) byId.set(c.id, c);
+      const chats: Chat[] = [];
+      for (const id of d.order) {
+        const c = byId.get(id);
+        if (c) chats.push(c);
+      }
+      return {
+        kind: "chat.threads",
+        parentChatId: d.parentChatId,
+        q: d.q,
+        archived: d.archived,
         status: d.status,
         chats,
         next: d.next,

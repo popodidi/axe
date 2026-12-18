@@ -105,23 +105,34 @@
   align-items: center;
   min-height: var(--control-height-default);
   padding: 0 var(--space-1);
-  border: 0;
-  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
 .item:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
-.item[aria-current="page"] {
-  background: var(--surface-selected);
+.item:focus-visible {
+  border: var(--pill-focus-border);
+  background: var(--surface-hover);
   color: var(--text-primary);
-  font-weight: var(--weight-medium);
+  outline: none;
+}
+.item[aria-current="page"] {
+  border: var(--pill-selected-border);
+  background: var(--pill-selected-bg);
+  box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.item[aria-current="page"]:focus-visible {
+  border: var(--pill-selected-focus-border);
 }
 
 /* The pane */

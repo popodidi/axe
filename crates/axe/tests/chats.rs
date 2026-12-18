@@ -2667,7 +2667,7 @@ fn all_pages_kind(
 ) -> (Vec<i64>, usize) {
     let (mut ids, mut pages, mut after) = (vec![], 0, None);
     loop {
-        let p = chat::page(c, who, None, archived, kind, q, after.as_ref(), limit).unwrap();
+        let p = chat::page(c, who, None, archived, kind, None, q, after.as_ref(), limit).unwrap();
         assert!(p.chats.len() as i64 <= limit);
         pages += 1;
         ids.extend(p.chats.iter().map(|c| c.id));
@@ -2746,7 +2746,7 @@ fn chat_pages_go_by_last_activity_and_search_titles_and_bots() {
         );
     }
     // A page ends with a cursor only when more follow.
-    let p = chat::page(&c, "owner", None, false, None, "", None, 6).unwrap();
+    let p = chat::page(&c, "owner", None, false, None, None, "", None, 6).unwrap();
     assert_eq!(p.next, None);
 
     // Search: a title (any case), a bot member, a thread's parent title.
@@ -3271,4 +3271,208 @@ fn chat_ws_topics_enforces_stats_read_authorization() {
     // With ?topics=1: forbidden (403, lacks stats.read).
     let err = chat_socket_with_token(&srv, "topics=1", &narrow_tok).unwrap_err();
     assert_eq!(err.0, 403, "expected 403 without stats.read, got {err:?}");
+}
+
+#[test]
+fn chat_page_parent_chat_id_and_thread_summary_rollup() {
+    let (_d, mut c) = rig();
+    c.execute("DELETE FROM bot_wakes", []).unwrap();
+    let mk = |c: &mut Connection, with: &str, at: i64| {
+        chat::create(
+            c,
+            &chat::NoopSink,
+            "owner",
+            &NewChat {
+                title: None,
+                with: vec![with.into()],
+                bot_wake: None,
+            },
+            at,
+        )
+        .unwrap()
+        .id
+    };
+    let ca = mk(&mut c, "bot:a", T0);
+    let cb = mk(&mut c, "bot:b", T0 + 1);
+
+    // Direct chats start with zeroed thread_summary.
+    let initial = chat::list(&c, "owner", None, false).unwrap();
+    let ca_row = initial.iter().find(|x| x.id == ca).unwrap();
+    assert_eq!(
+        ca_row.thread_summary,
+        Some(chat::ChatThreadSummary {
+            total: 0,
+            unread: 0,
+            working: 0,
+        })
+    );
+
+    // Create 3 threads in ca (one empty, one archived, one active with unread)
+    // and 1 thread in cb.
+    let r1 = post(&mut c, "owner", ca, "Webhook retry spike", (T0 + 10) * 1000);
+    let r2 = post(&mut c, "owner", ca, "Archived rollout", (T0 + 11) * 1000);
+    let r3 = post(&mut c, "owner", ca, "Empty draft thread", (T0 + 12) * 1000);
+    let rb = post(&mut c, "owner", cb, "Other bot thread", (T0 + 13) * 1000);
+
+    let (t1, _) = chat::thread(&mut c, &chat::NoopSink, "owner", ca, r1, T0 + 20).unwrap();
+    let (t2, _) = chat::thread(&mut c, &chat::NoopSink, "owner", ca, r2, T0 + 21).unwrap();
+    let (t3, _) = chat::thread(&mut c, &chat::NoopSink, "owner", ca, r3, T0 + 22).unwrap();
+    let (tb, _) = chat::thread(&mut c, &chat::NoopSink, "owner", cb, rb, T0 + 23).unwrap();
+
+    // Replies: bot:a sends 2 unread messages in t1; owner sends 1 in t2; t3 stays empty; bot:b sends 1 in tb.
+    let m1 = post(&mut c, "bot:a", t1.id, "Checking logs", (T0 + 30) * 1000);
+    let m2 = post(&mut c, "bot:a", t1.id, "Found 409", (T0 + 31) * 1000);
+    let _ = post(&mut c, "owner", t2.id, "Closing this", (T0 + 32) * 1000);
+    let _ = post(&mut c, "bot:b", tb.id, "In cb", (T0 + 33) * 1000);
+
+    // Archive t2.
+    chat::set(
+        &mut c,
+        &chat::NoopSink,
+        "owner",
+        t2.id,
+        &ChatEdit {
+            archived: Some(true),
+            ..ChatEdit::default()
+        },
+        T0 + 40,
+    )
+    .unwrap();
+
+    // Mark t1 as having a live run on bot:a's context so working == 1.
+    let bot_a_id: i64 = c
+        .query_row("SELECT id FROM bots WHERE name='a'", [], |r| r.get(0))
+        .unwrap();
+    c.execute(
+        "INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
+         VALUES(?1, 'claude', 'fresh', 'c1', 'n1', 'g1', '2026-12-18T00:00:00Z')",
+        [bot_a_id],
+    )
+    .unwrap();
+    let run_id = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO bot_contexts(bot_id, context_key, channel, chat_id, live_run_id, created_at)
+         VALUES(?1, ?2, 'axe_chat', ?3, ?4, '2026-12-18T00:00:00Z')
+         ON CONFLICT(bot_id, context_key) DO UPDATE SET live_run_id=?4",
+        rusqlite::params![bot_a_id, format!("chat:{}", t1.id), t1.id, run_id],
+    )
+    .unwrap();
+
+    // Verify thread_summary on ca: excludes archived t2 and empty t3; counts t1 (unread=2, working=1).
+    let list = chat::list(&c, "owner", None, false).unwrap();
+    let ca_after = list.iter().find(|x| x.id == ca).unwrap();
+    assert_eq!(
+        ca_after.thread_summary,
+        Some(chat::ChatThreadSummary {
+            total: 1,
+            unread: 2,
+            working: 1,
+        })
+    );
+    let cb_after = list.iter().find(|x| x.id == cb).unwrap();
+    assert_eq!(
+        cb_after.thread_summary,
+        Some(chat::ChatThreadSummary {
+            total: 1,
+            unread: 1,
+            working: 0,
+        })
+    );
+    // Threads themselves have thread_summary: None.
+    assert_eq!(
+        list.iter().find(|x| x.id == t1.id).unwrap().thread_summary,
+        None
+    );
+
+    // Mark t1 read up to m1 -> unread drops from 2 to 1; up to m2 -> drops to 0.
+    chat::mark_read(&mut c, &chat::NoopSink, "owner", t1.id, m1).unwrap();
+    assert_eq!(
+        chat::get(&c, "owner", ca)
+            .unwrap()
+            .thread_summary
+            .unwrap()
+            .unread,
+        1
+    );
+    chat::mark_read(&mut c, &chat::NoopSink, "owner", t1.id, m2).unwrap();
+    assert_eq!(
+        chat::get(&c, "owner", ca)
+            .unwrap()
+            .thread_summary
+            .unwrap()
+            .unread,
+        0
+    );
+
+    // Scoped cursor pagination via parent_chat_id:
+    // Non-archived threads of ca: t1 and t3 (newest first by updated_at: t1 was messaged at T0+31, t3 created at T0+22).
+    let p1 = chat::page(
+        &c,
+        "owner",
+        None,
+        false,
+        Some(chat::THREAD),
+        Some(ca),
+        "",
+        None,
+        1,
+    )
+    .unwrap();
+    assert_eq!(p1.chats.len(), 1);
+    assert_eq!(p1.chats[0].id, t1.id);
+    let cur = chat::Cursor::decode(p1.next.as_deref().unwrap()).unwrap();
+    let p2 = chat::page(
+        &c,
+        "owner",
+        None,
+        false,
+        Some(chat::THREAD),
+        Some(ca),
+        "",
+        Some(&cur),
+        10,
+    )
+    .unwrap();
+    assert_eq!(
+        p2.chats.iter().map(|x| x.id).collect::<Vec<_>>(),
+        vec![t3.id]
+    );
+    assert_eq!(p2.next, None);
+
+    // With archived=true, t2 is included too, and cb's tb is never included.
+    let with_arch = chat::page(
+        &c,
+        "owner",
+        None,
+        true,
+        Some(chat::THREAD),
+        Some(ca),
+        "",
+        None,
+        50,
+    )
+    .unwrap();
+    let arch_ids: Vec<i64> = with_arch.chats.iter().map(|x| x.id).collect();
+    assert!(arch_ids.contains(&t1.id));
+    assert!(arch_ids.contains(&t2.id));
+    assert!(arch_ids.contains(&t3.id));
+    assert!(!arch_ids.contains(&tb.id));
+
+    // Query filter q works within parent_chat_id scope.
+    let q_hit = chat::page(
+        &c,
+        "owner",
+        None,
+        true,
+        Some(chat::THREAD),
+        Some(ca),
+        "archived",
+        None,
+        50,
+    )
+    .unwrap();
+    assert_eq!(
+        q_hit.chats.iter().map(|x| x.id).collect::<Vec<_>>(),
+        vec![t2.id]
+    );
 }

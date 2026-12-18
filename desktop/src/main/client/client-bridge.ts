@@ -675,11 +675,13 @@ export class ClientBridge {
     return r.ok ? { ok: true, value: Array.isArray(r.value?.chats) ? r.value.chats : [] } : r;
   }
 
-  /** `GET /api/chats` with `q`/`kind`/`cursor`/`limit`: one page by last activity. */
+  /** `GET /api/chats` with `q`/`kind`/`parent_chat_id`/`archived`/`cursor`/`limit`: one page by last activity. */
   async pageChats(q: ChatQuery, signal?: AbortSignal): Promise<Result<ChatPage>> {
     const p = new URLSearchParams();
     if (q.q?.trim()) p.set("q", q.q.trim());
     if (q.kind) p.set("kind", q.kind);
+    if (q.parent_chat_id !== undefined) p.set("parent_chat_id", String(q.parent_chat_id));
+    if (q.archived) p.set("archived", "true");
     if (q.cursor) p.set("cursor", q.cursor);
     p.set("limit", String(q.limit ?? 50));
     const r = await this.request<{ chats?: unknown; next?: unknown }>("GET", `/api/chats?${p}`, undefined, signal);

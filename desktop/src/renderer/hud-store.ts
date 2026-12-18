@@ -40,7 +40,7 @@ export type Form = "pill" | "focus" | "full" | "side";
 export type FloatForm = "focus" | "full";
 /** Legacy persisted or caller-supplied form names accepted for safe migration. */
 export type LegacyForm = Form | "card";
-export type Layer = "lightbox" | "cmdk" | "recording" | "reply" | "thread" | "full" | "focus";
+export type Layer = "lightbox" | "cmdk" | "recording" | "title_popover" | "reply" | "thread" | "full" | "focus";
 export type LightboxItem = { src: string; name: string; download?: boolean };
 
 /** Maps any form (including legacy small-modal `"card"`) safely to a current `Form`. */
@@ -68,6 +68,12 @@ export type HudState = {
   threadId: number | null;
   /** The root message (in chat `chatId`) of a thread being drafted. */
   threadDraft: number | null;
+  /** Full-area wide docked left sidebar collapsed state. */
+  railCollapsed: boolean;
+  /** Full-area narrow overlay left sidebar open state. */
+  narrowRailOpen: boolean;
+  /** Anchored local chat/thread title popover open state. */
+  titlePopoverOpen: boolean;
   cmdk: boolean;
   composerFocus: number | null;
   lightbox: LightboxItem | null;
@@ -102,6 +108,10 @@ export type HudState = {
   /** Focuses chat (or thread) `id`'s composer once it renders; null drops it. */
   focusComposer(id: number | null): void;
   setCmdk(open: boolean): void;
+  toggleRail(narrow: boolean): void;
+  setRailCollapsed(collapsed: boolean): void;
+  setNarrowRailOpen(open: boolean): void;
+  setTitlePopoverOpen(open: boolean): void;
   setLightbox(l: LightboxItem | null): void;
   setRecording(on: boolean): void;
   /** Replies to `message` in its chat `chat` (and focuses that composer); null cancels. */
@@ -128,6 +138,9 @@ export function createHud(init: HudInit = {}) {
     chatId: init.chatId ?? null,
     threadId: init.threadId ?? null,
     threadDraft: null,
+    railCollapsed: false,
+    narrowRailOpen: false,
+    titlePopoverOpen: false,
     cmdk: false,
     composerFocus: null,
     lightbox: null,
@@ -135,33 +148,49 @@ export function createHud(init: HudInit = {}) {
     reply: null,
     cancelRecording: 0,
     open: () => set((s) => (s.form === "pill" ? { form: "focus", lastFloat: "focus" } : {})),
-    collapse: () => set({ form: "pill", cmdk: false, lightbox: null }),
+    collapse: () => set({ form: "pill", cmdk: false, lightbox: null, titlePopoverOpen: false, narrowRailOpen: false }),
     toggleFocus: () =>
       set((s) => {
         if (s.form === "side") return {};
         const next: FloatForm = s.form === "full" ? "focus" : "full";
-        return { form: next, lastFloat: next };
+        return { form: next, lastFloat: next, titlePopoverOpen: false, narrowRailOpen: false };
       }),
     toggleDock: () =>
-      set((s) => (s.form === "side" ? { form: s.lastFloat } : { form: "side", lastFloat: s.form === "full" ? "full" : "focus" })),
+      set((s) =>
+        s.form === "side"
+          ? { form: s.lastFloat, titlePopoverOpen: false, narrowRailOpen: false }
+          : { form: "side", lastFloat: s.form === "full" ? "full" : "focus", titlePopoverOpen: false, narrowRailOpen: false },
+      ),
     setForm: (raw) => {
       const next = normalizeForm(raw);
       const s = get();
       if (s.form === next) return;
       if (next === "pill") return s.collapse();
-      if (next === "side") return set({ form: next, lastFloat: s.form === "full" ? "full" : s.form === "focus" ? "focus" : s.lastFloat });
-      set({ form: next, lastFloat: next });
+      if (next === "side")
+        return set({
+          form: next,
+          lastFloat: s.form === "full" ? "full" : s.form === "focus" ? "focus" : s.lastFloat,
+          titlePopoverOpen: false,
+          narrowRailOpen: false,
+        });
+      set({ form: next, lastFloat: next, titlePopoverOpen: false, narrowRailOpen: false });
     },
     setSide: (side) => set({ side }),
     setWidth: (width) => set({ width: clampWidth(width) }),
     setResizing: (resizing) => set({ resizing }),
     takeOver: () => false,
-    setChat: (id) => set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, threadDraft: null, composerFocus: null, reply: null })),
-    openThread: (id) => set({ threadId: id, threadDraft: null }),
-    draftThread: (root) => set({ threadId: null, threadDraft: root }),
+    setChat: (id) =>
+      set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, threadDraft: null, composerFocus: null, reply: null, titlePopoverOpen: false })),
+    openThread: (id) => set({ threadId: id, threadDraft: null, titlePopoverOpen: false }),
+    draftThread: (root) => set({ threadId: null, threadDraft: root, titlePopoverOpen: false }),
     closeThread: () => set((s) => ({ threadId: null, threadDraft: null, ...(s.reply && s.reply.chat === s.threadId ? { reply: null } : {}) })),
     focusComposer: (composerFocus) => set({ composerFocus }),
-    setCmdk: (open) => set({ cmdk: open }),
+    setCmdk: (open) => set((s) => ({ cmdk: open, ...(open && s.titlePopoverOpen ? { titlePopoverOpen: false } : {}) })),
+    toggleRail: (narrow) =>
+      set((s) => (narrow ? { narrowRailOpen: !s.narrowRailOpen } : { railCollapsed: !s.railCollapsed })),
+    setRailCollapsed: (railCollapsed) => set({ railCollapsed }),
+    setNarrowRailOpen: (narrowRailOpen) => set({ narrowRailOpen }),
+    setTitlePopoverOpen: (titlePopoverOpen) => set({ titlePopoverOpen }),
     setLightbox: (lightbox) => set({ lightbox }),
     setRecording: (recording) => set({ recording }),
     replyTo: (chat, message) => {
@@ -173,6 +202,7 @@ export function createHud(init: HudInit = {}) {
       if (s.lightbox) return set({ lightbox: null }), "lightbox";
       if (s.cmdk) return set({ cmdk: false }), "cmdk";
       if (s.recording) return set({ recording: false, cancelRecording: s.cancelRecording + 1 }), "recording";
+      if (s.titlePopoverOpen) return set({ titlePopoverOpen: false }), "title_popover";
       if (s.form === "pill") return null;
       if (s.reply) return set({ reply: null }), "reply";
       if (s.threadId !== null || s.threadDraft !== null) return s.closeThread(), "thread";

@@ -60,7 +60,7 @@ async function expectNoOverlap(locators: Locator[]) {
   }
 }
 
-test("compact thread header exposes Dock, Full area and Collapse; preserves thread, draft, attachment and scroll across full-area, collapse/reopen and back", async ({
+test("outer TitleBar owns Dock, Full area and Collapse while thread header stays conversation-only; preserves thread, draft, attachment and scroll", async ({
   page,
 }, info) => {
   // Narrow viewport (< 820 px) puts the wide floating view into compact thread mode.
@@ -70,22 +70,23 @@ test("compact thread header exposes Dock, Full area and Collapse; preserves thre
   await expect(hud).toHaveAttribute("data-form", "focus");
   await expect(page.locator('[data-pane="primary"]')).toBeHidden();
 
-  // Header controls are visible in compact thread view, with Close hidden.
+  // Outer TitleBar owns Dock, Full area, and Collapse; inner thread header has only Back + thread title (no duplicate layout chrome).
+  const titleBar = page.getByTestId("title-bar");
   const back = thread.getByRole("button", { name: /^Back to cos/ });
-  const heading = thread.getByRole("heading", { name: "Thread" });
-  const dock = thread.getByRole("button", { name: "Dock right (⌘B)" });
-  const expand = thread.getByRole("button", { name: "Full area (⌘⇧F)" });
-  const collapse = thread.getByRole("button", { name: "Collapse" });
+  const heading = thread.getByRole("heading");
+  const dock = titleBar.getByTestId("chrome-dock");
+  const expand = titleBar.getByTestId("chrome-full");
+  const collapse = titleBar.getByTestId("chrome-collapse");
   await expect(back).toBeVisible();
   await expect(heading).toBeVisible();
   await expect(dock).toBeVisible();
   await expect(expand).toBeVisible();
   await expect(collapse).toBeVisible();
-  await expect(thread.getByRole("button", { name: "Close thread" })).toBeHidden();
-  await expectNoOverlap([back, heading, dock, expand, collapse]);
+  await expect(thread.getByRole("button", { name: /Dock|Float|Full area|Restore wide|Collapse/ })).toHaveCount(0);
+  await expectNoOverlap([back, heading]);
 
-  // Every control in the thread header stays out of window drag regions.
-  for (const control of [back, dock, expand, collapse]) {
+  // Every outer TitleBar layout control stays out of window drag regions.
+  for (const control of [dock, expand, collapse]) {
     const region = await control.evaluate((el) => {
       const s = getComputedStyle(el) as CSSStyleDeclaration & { webkitAppRegion?: string; appRegion?: string };
       return s.webkitAppRegion || s.appRegion || "";
@@ -108,13 +109,12 @@ test("compact thread header exposes Dock, Full area and Collapse; preserves thre
   expect(scrolledTop).toBe(0);
   await page.screenshot({ path: info.outputPath("1-compact-focus-thread.png") });
 
-  // 1. Expand to full-area at wide viewport -> side-by-side primary + thread; controls stay accessible.
+  // 1. Expand to full-area at wide viewport -> side-by-side primary + thread; controls stay in outer TitleBar.
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.waitForTimeout(100);
   const primary = page.locator('[data-pane="primary"]');
   await expect(primary).toBeVisible();
-  const primaryExpand = primary.getByRole("button", { name: "Full area (⌘⇧F)" });
-  await primaryExpand.focus();
+  await expand.focus();
   await page.keyboard.press("Enter");
   await expect(hud).toHaveAttribute("data-form", "full");
   await expect(page.getByTestId("chat-rail")).toBeVisible();
@@ -122,13 +122,11 @@ test("compact thread header exposes Dock, Full area and Collapse; preserves thre
   await page.waitForTimeout(350);
   await page.screenshot({ path: info.outputPath("2-full-area-thread.png") });
 
-  // Full-area wide mode: primary owns the companion controls (Restore wide view); thread shows only Close.
-  const primaryRestoreBtn = primary.getByRole("button", { name: "Restore wide view (⌘⇧F)" });
-  await expect(primaryRestoreBtn).toBeVisible();
-  await expect(primaryRestoreBtn).toBeFocused();
+  // Full-area wide mode: outer TitleBar shows Restore wide view; thread shows only Close thread.
+  await expect(expand).toHaveAttribute("aria-label", "Restore wide view (⌘⇧F)");
+  await expect(expand).toBeFocused();
   await expect(thread.getByRole("button", { name: "Close thread" })).toBeVisible();
-  await expect(thread.getByRole("button", { name: "Restore wide view (⌘⇧F)" })).toBeHidden();
-  await expect(thread.getByRole("button", { name: "Collapse" })).toBeHidden();
+  await expect(primary.getByRole("button", { name: /Dock|Full area|Restore wide|Collapse/ })).toHaveCount(0);
 
   // Thread, draft, attachment and reading position all survived expanding to full-area.
   await expect(threadInput).toHaveText("Unsent thread draft kept across view switches");
@@ -183,7 +181,7 @@ for (const scheme of ["dark", "light"] as const) {
     const hud = page.getByTestId("hud");
     await page.screenshot({ path: info.outputPath(`5-wide-focus-thread-${scheme}.png`) });
 
-    await page.locator('[data-pane="primary"]').getByRole("button", { name: "Dock right (⌘B)" }).click();
+    await page.getByTestId("chrome-dock").click();
     await expect(hud).toHaveAttribute("data-form", "side");
 
     // Shrink docked companion to minimum width (320 px) via keyboard on its resizer.
@@ -193,29 +191,26 @@ for (const scheme of ["dark", "light"] as const) {
     await expect.poll(async () => Math.round((await box(page.getByTestId("chat-surface"))).width)).toBeLessThanOrEqual(324);
 
     const back = thread.getByRole("button", { name: /^Back to cos/ });
-    const heading = thread.getByRole("heading", { name: "Thread" });
-    const floatBtn = thread.getByRole("button", { name: "Float (⌘B)" });
-    const collapse = thread.getByRole("button", { name: "Collapse" });
+    const heading = thread.getByRole("heading");
     await expect(back).toBeVisible();
     await expect(heading).toBeVisible();
-    await expect(floatBtn).toBeVisible();
-    await expect(collapse).toBeVisible();
-    // Full-area button is intentionally absent while docked.
-    await expect(thread.getByRole("button", { name: /Full area|Restore wide/ })).toHaveCount(0);
-    await expectNoOverlap([back, heading, floatBtn, collapse]);
+    // Outer TitleBar holds Float, Full area, and Collapse; thread header stays clean without layout duplicates.
+    await expect(page.getByTestId("chrome-dock")).toHaveAttribute("aria-label", "Float companion (⌘B)");
+    await expect(page.getByTestId("chrome-full")).toBeVisible();
+    await expect(page.getByTestId("chrome-collapse")).toBeVisible();
+    await expect(thread.getByRole("button", { name: /Dock|Float|Full area|Restore wide|Collapse/ })).toHaveCount(0);
+    await expectNoOverlap([back, heading]);
 
     // Every button stays inside the header box.
     const headerBox = await box(thread.locator("header").first());
-    for (const control of [back, floatBtn, collapse]) {
-      const b = await box(control);
-      expect(b.x).toBeGreaterThanOrEqual(headerBox.x - 1);
-      expect(b.x + b.width).toBeLessThanOrEqual(headerBox.x + headerBox.width + 1);
-    }
+    const b = await box(back);
+    expect(b.x).toBeGreaterThanOrEqual(headerBox.x - 1);
+    expect(b.x + b.width).toBeLessThanOrEqual(headerBox.x + headerBox.width + 1);
     await page.waitForTimeout(350);
     await page.screenshot({ path: info.outputPath(`6-docked-320-thread-${scheme}.png`) });
 
     // Float returns to wide Focus with the thread still open.
-    await floatBtn.click();
+    await page.getByTestId("chrome-dock").click();
     await expect(hud).toHaveAttribute("data-form", "focus");
     await expect(thread).toBeVisible();
   });

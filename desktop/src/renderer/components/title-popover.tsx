@@ -1,0 +1,569 @@
+/**
+ * Anchored local navigation popovers:
+ * 1. `LocalChatSwitcher` (Focus & Side modes): local chat & recent thread
+ *    switcher under `<bot> ▾` with a `Global search… ⌘K` footer.
+ * 2. `ScopedThreadPopover` (Full Area Option T1 `<bot> · N threads ▾` AND
+ *    sidebar `All N threads · Filter…`): cursor-paged scoped thread browser
+ *    backed by `useHubChatThreads` (`GET /api/chats?parent_chat_id=<id>&kind=thread`),
+ *    with debounced search, `Include archived` toggle, and keyboard navigation.
+ */
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { botsOf, isReadOnly, isThread, type BotSummary, type Chat } from "../../shared/api-types";
+import { useHubChatThreads } from "../hub-client";
+import { botState, WorkingGlyph } from "./bot-status";
+import { BotMonogram } from "./bot-monogram";
+import { chatTitle } from "./chat-surface";
+import { ago, cleanDisplayTitle } from "./cmdk";
+import styles from "./title-popover.module.css";
+
+const THREAD_PAGE_SIZE = 50;
+const NEAR_END_PX = 120;
+
+export function displayThreadTitle(t: Pick<Chat, "id" | "title">): string {
+  const cleaned = t.title ? cleanDisplayTitle(t.title) : "";
+  return cleaned || `Thread #${t.id}`;
+}
+
+/** Shared outside-click dismiss hook (ignores clicks inside `containerRef` or `anchorRef`). */
+function useOutsideDismiss(
+  open: boolean,
+  containerRef: React.RefObject<HTMLElement | null>,
+  anchorRef: React.RefObject<HTMLElement | null> | undefined,
+  onClose: () => void,
+) {
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (containerRef.current?.contains(target)) return;
+      if (anchorRef?.current?.contains(target)) return;
+      onClose();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [open, containerRef, anchorRef, onClose]);
+}
+
+type LocalRow =
+  | { kind: "chat"; id: string; chatId: number; label: string; readOnly: boolean; working: boolean; unread: number; at: string | null }
+  | { kind: "bot"; id: string; bot: string; label: string; working: boolean }
+  | { kind: "thread"; id: string; thread: Chat; label: string; working: boolean; unread: number; at: string | null };
+
+export function LocalChatSwitcher({
+  chats,
+  fresh,
+  me,
+  activeChatId,
+  activeThread,
+  anchorRef,
+  onSelectChat,
+  onSelectBot,
+  onSelectThread,
+  onOpenCmdk,
+  onClose,
+}: {
+  chats: Chat[];
+  fresh: BotSummary[];
+  me: string;
+  activeChatId: number | null;
+  activeThread: Chat | null;
+  anchorRef?: React.RefObject<HTMLElement | null>;
+  onSelectChat: (chatId: number, readOnly: boolean) => void;
+  onSelectBot: (botName: string) => void;
+  onSelectThread: (thread: Chat) => void;
+  onOpenCmdk: () => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [sel, setSel] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useOutsideDismiss(true, rootRef, anchorRef, onClose);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const scopedThreads = useHubChatThreads(activeChatId, { limit: 8, enabled: activeChatId !== null });
+
+  const { primaryRows, threadRows, readOnlyRows, allRows } = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    const pRows: LocalRow[] = [];
+    const roRows: LocalRow[] = [];
+    for (const c of chats) {
+      if (c.archived_at || isThread(c)) continue;
+      const label = chatTitle(c, me);
+      if (term && !label.toLowerCase().includes(term)) continue;
+      if (isReadOnly(c, me)) {
+        if (botsOf(c).length < 2) continue;
+        roRows.push({
+          kind: "chat",
+          id: `c${c.id}`,
+          chatId: c.id,
+          label,
+          readOnly: true,
+          working: botState(c.status) === "working",
+          unread: 0,
+          at: c.updated_at,
+        });
+      } else {
+        pRows.push({
+          kind: "chat",
+          id: `c${c.id}`,
+          chatId: c.id,
+          label,
+          readOnly: false,
+          working: botState(c.status) === "working",
+          unread: c.unread + (c.thread_summary?.unread ?? 0),
+          at: c.updated_at,
+        });
+      }
+    }
+    for (const b of fresh) {
+      if (term && !b.name.toLowerCase().includes(term)) continue;
+      pRows.push({ kind: "bot", id: `b${b.name}`, bot: b.name, label: b.name, working: b.live_run !== null });
+    }
+
+    // Recent threads of active chat
+    const candidateThreads = new Map<number, Chat>();
+    if (activeThread && activeThread.parent_chat_id === activeChatId) {
+      candidateThreads.set(activeThread.id, activeThread);
+    }
+    for (const t of scopedThreads.chats) {
+      if (t.archived_at || t.last_message == null) continue;
+      candidateThreads.set(t.id, t);
+    }
+    for (const c of chats) {
+      if (!isThread(c) || c.parent_chat_id !== activeChatId || c.archived_at || c.last_message == null) continue;
+      if (!candidateThreads.has(c.id)) candidateThreads.set(c.id, c);
+    }
+    const tRows: LocalRow[] = [];
+    for (const t of candidateThreads.values()) {
+      const label = displayThreadTitle(t);
+      if (term && !label.toLowerCase().includes(term)) continue;
+      tRows.push({
+        kind: "thread",
+        id: `t${t.id}`,
+        thread: t,
+        label,
+        working: botState(t.status) === "working",
+        unread: t.unread,
+        at: t.updated_at,
+      });
+      if (tRows.length >= 4) break;
+    }
+
+    return {
+      primaryRows: pRows,
+      threadRows: tRows,
+      readOnlyRows: roRows,
+      allRows: [...pRows, ...tRows, ...roRows],
+    };
+  }, [chats, fresh, me, q, activeChatId, activeThread, scopedThreads.chats]);
+
+  const activeIndex = allRows.length > 0 ? Math.min(sel, allRows.length - 1) : -1;
+
+  const activate = (row: LocalRow | undefined) => {
+    if (!row) return;
+    if (row.kind === "bot") onSelectBot(row.bot);
+    else if (row.kind === "chat") onSelectChat(row.chatId, row.readOnly);
+    else onSelectThread(row.thread);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (allRows.length) setSel((i) => Math.min(i + 1, allRows.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (allRows.length) setSel((i) => Math.max(i - 1, 0));
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      setSel(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      if (allRows.length) setSel(allRows.length - 1);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      activate(allRows[activeIndex]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    }
+  };
+
+  const activeChatName = useMemo(() => {
+    const c = chats.find((x) => x.id === activeChatId);
+    return c ? chatTitle(c, me) : "";
+  }, [chats, activeChatId, me]);
+
+  const renderRow = (row: LocalRow, idx: number) => {
+    const highlighted = idx === activeIndex;
+    const isCurrent =
+      (row.kind === "chat" && row.chatId === activeChatId && !activeThread) ||
+      (row.kind === "thread" && activeThread?.id === row.thread.id);
+    const time = row.kind === "bot" ? "" : ago(row.at);
+    return (
+      <li key={row.id} role="option" aria-selected={highlighted} className={styles.rowWrap}>
+        <button
+          type="button"
+          className={styles.row}
+          data-highlighted={highlighted || undefined}
+          data-current={isCurrent || undefined}
+          title={row.label}
+          onMouseEnter={() => setSel(idx)}
+          onClick={() => activate(row)}
+        >
+          <span className={styles.rowMain}>
+            {row.kind === "thread" ? (
+              <span className={styles.threadDot} data-active={isCurrent || undefined} data-unread={row.unread > 0 || undefined} aria-hidden="true" />
+            ) : row.kind === "chat" && row.readOnly ? (
+              <span className={styles.roGlyph} aria-hidden="true">
+                <svg viewBox="0 0 16 16" className={styles.svgIcon}>
+                  <path d="M2.5 8s2.25-3.5 5.5-3.5S13.5 8 13.5 8s-2.25 3.5-5.5 3.5S2.5 8 2.5 8Z" />
+                  <circle cx="8" cy="8" r="1.5" />
+                </svg>
+              </span>
+            ) : (
+              <BotMonogram name={row.label} size="cmdk" working={row.working} selected={highlighted || isCurrent} />
+            )}
+            <span className={styles.rowLabel}>{row.label}</span>
+          </span>
+          <span className={styles.rowSide}>
+            {row.working && (
+              <span className={styles.working} aria-label="Working">
+                <WorkingGlyph />
+              </span>
+            )}
+            {row.kind !== "bot" && row.unread > 0 && (
+              <span className={styles.unread} aria-label={`${row.unread} unread`}>
+                {row.unread}
+              </span>
+            )}
+            {row.kind === "bot" && <span className={styles.meta}>New</span>}
+            {time && <time className={styles.ago}>{time}</time>}
+          </span>
+        </button>
+      </li>
+    );
+  };
+
+  let cursor = 0;
+  return (
+    <div
+      ref={rootRef}
+      className={styles.popover}
+      data-mode="local-chats"
+      data-testid="local-chat-switcher"
+      data-axe-layer="title-popover"
+      data-hud-layer="title-popover"
+      role="dialog"
+      aria-label="Switch chat or thread"
+      onKeyDown={onKeyDown}
+    >
+      <div className={styles.searchBox}>
+        <input
+          ref={inputRef}
+          type="text"
+          className={styles.input}
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setSel(0);
+          }}
+          placeholder="Filter chats & threads…"
+          aria-label="Filter chats and threads"
+        />
+      </div>
+      <div className={styles.scroll} role="listbox" aria-label="Chats and threads">
+        {allRows.length === 0 ? (
+          <div className={styles.empty}>No matching chats or threads</div>
+        ) : (
+          <>
+            {primaryRows.length > 0 && (
+              <>
+                <div className={styles.section}>Chats</div>
+                <ul className={styles.list}>{primaryRows.map((r) => renderRow(r, cursor++))}</ul>
+              </>
+            )}
+            {threadRows.length > 0 && (
+              <>
+                <div className={styles.section}>Recent threads{activeChatName ? ` in ${activeChatName}` : ""}</div>
+                <ul className={styles.list}>{threadRows.map((r) => renderRow(r, cursor++))}</ul>
+              </>
+            )}
+            {readOnlyRows.length > 0 && (
+              <>
+                <div className={styles.section}>Read-only</div>
+                <ul className={styles.list}>{readOnlyRows.map((r) => renderRow(r, cursor++))}</ul>
+              </>
+            )}
+          </>
+        )}
+      </div>
+      <div className={styles.footer}>
+        <button
+          type="button"
+          className={styles.footerAction}
+          data-testid="local-switcher-global-search"
+          onClick={onOpenCmdk}
+        >
+          <span>Global search…</span>
+          <kbd className={styles.kbd}>⌘K</kbd>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function ScopedThreadPopover({
+  parentChatId,
+  parentTitle,
+  totalThreads,
+  activeThread,
+  fallbackThreads = [],
+  anchorRef,
+  align = "header",
+  onSelectThread,
+  onClose,
+}: {
+  parentChatId: number;
+  parentTitle: string;
+  totalThreads: number;
+  activeThread: Chat | null;
+  fallbackThreads?: Chat[];
+  anchorRef?: React.RefObject<HTMLElement | null>;
+  align?: "header" | "sidebar";
+  onSelectThread: (thread: Chat) => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const [sel, setSel] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  useOutsideDismiss(true, rootRef, anchorRef, onClose);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const pages = useHubChatThreads(parentChatId, {
+    q,
+    archived: includeArchived,
+    limit: THREAD_PAGE_SIZE,
+    debounceMs: 200,
+    enabled: true,
+  });
+
+  const { activeAndUnread, recent, allThreads } = useMemo(() => {
+    const byId = new Map<number, Chat>();
+    const source = pages.chats.length > 0 || pages.loaded ? pages.chats : fallbackThreads;
+    const term = q.trim().toLowerCase();
+    for (const t of source) {
+      if (t.parent_chat_id !== parentChatId) continue;
+      if (!includeArchived && t.archived_at && activeThread?.id !== t.id) continue;
+      if (t.last_message == null && activeThread?.id !== t.id) continue;
+      if (term && !displayThreadTitle(t).toLowerCase().includes(term)) continue;
+      byId.set(t.id, t);
+    }
+    // Pin active open thread if it matches the filter (even if from page 2+)
+    if (
+      activeThread &&
+      activeThread.parent_chat_id === parentChatId &&
+      (!term || displayThreadTitle(activeThread).toLowerCase().includes(term)) &&
+      (includeArchived || !activeThread.archived_at)
+    ) {
+      byId.set(activeThread.id, activeThread);
+    }
+
+    const activeGrp: Chat[] = [];
+    const recentGrp: Chat[] = [];
+    for (const t of byId.values()) {
+      const isHot = t.id === activeThread?.id || t.unread > 0 || botState(t.status) === "working";
+      if (isHot) activeGrp.push(t);
+      else recentGrp.push(t);
+    }
+    // Keep activeThread first in Active & Unread
+    activeGrp.sort((a, b) => {
+      if (a.id === activeThread?.id) return -1;
+      if (b.id === activeThread?.id) return 1;
+      return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
+    });
+    return {
+      activeAndUnread: activeGrp,
+      recent: recentGrp,
+      allThreads: [...activeGrp, ...recentGrp],
+    };
+  }, [pages.chats, pages.loaded, fallbackThreads, parentChatId, includeArchived, q, activeThread]);
+
+  const activeIndex = allThreads.length > 0 ? Math.min(sel, allThreads.length - 1) : -1;
+
+  const maybeLoadMore = () => {
+    const el = listRef.current;
+    if (!el || !pages.next || pages.loadingMore) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END_PX) {
+      pages.more();
+    }
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (allThreads.length) {
+        const nextIdx = Math.min(activeIndex + 1, allThreads.length - 1);
+        setSel(nextIdx);
+        if (allThreads.length - nextIdx <= 5 && pages.next && !pages.loadingMore) pages.more();
+      }
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (allThreads.length) setSel(Math.max(activeIndex - 1, 0));
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      setSel(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      if (allThreads.length) setSel(allThreads.length - 1);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const picked = allThreads[activeIndex];
+      if (picked) onSelectThread(picked);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    }
+  };
+
+  const renderThreadRow = (t: Chat, idx: number) => {
+    const highlighted = idx === activeIndex;
+    const isCurrent = activeThread?.id === t.id;
+    const title = displayThreadTitle(t);
+    const time = ago(t.updated_at);
+    const working = botState(t.status) === "working";
+    return (
+      <li key={t.id} role="option" aria-selected={highlighted} className={styles.rowWrap}>
+        <button
+          type="button"
+          className={styles.row}
+          data-highlighted={highlighted || undefined}
+          data-current={isCurrent || undefined}
+          data-archived={t.archived_at ? "" : undefined}
+          title={t.archived_at ? `${title} · Archived` : title}
+          onMouseEnter={() => setSel(idx)}
+          onClick={() => onSelectThread(t)}
+        >
+          <span className={styles.rowMain}>
+            <span className={styles.threadDot} data-active={isCurrent || undefined} data-unread={t.unread > 0 || undefined} aria-hidden="true" />
+            <span className={styles.rowLabel}>{title}</span>
+          </span>
+          <span className={styles.rowSide}>
+            {t.archived_at && <span className={styles.meta}>Archived</span>}
+            {working && (
+              <span className={styles.working} aria-label="Working">
+                <WorkingGlyph />
+              </span>
+            )}
+            {t.unread > 0 && (
+              <span className={styles.unread} aria-label={`${t.unread} unread`}>
+                {t.unread}
+              </span>
+            )}
+            {time && <time className={styles.ago}>{time}</time>}
+          </span>
+        </button>
+      </li>
+    );
+  };
+
+  let cursor = 0;
+  const placeholder = totalThreads > 0 ? `Filter ${totalThreads} threads in ${parentTitle}…` : `Filter threads in ${parentTitle}…`;
+  return (
+    <div
+      ref={rootRef}
+      className={styles.popover}
+      data-mode="scoped-threads"
+      data-align={align}
+      data-testid="scoped-thread-popover"
+      data-axe-layer="title-popover"
+      data-hud-layer="title-popover"
+      role="dialog"
+      aria-label={`Threads in ${parentTitle}`}
+      onKeyDown={onKeyDown}
+    >
+      <div className={styles.searchBox}>
+        <input
+          ref={inputRef}
+          type="text"
+          className={styles.input}
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setSel(0);
+          }}
+          placeholder={placeholder}
+          aria-label={`Filter threads in ${parentTitle}`}
+        />
+      </div>
+      <div ref={listRef} className={styles.scroll} role="listbox" aria-label={`Threads in ${parentTitle}`} onScroll={maybeLoadMore}>
+        {pages.loading && allThreads.length === 0 ? (
+          <div className={styles.empty} role="status">
+            Loading threads…
+          </div>
+        ) : pages.error && allThreads.length === 0 ? (
+          <div className={styles.empty} role="alert">
+            {pages.error}
+          </div>
+        ) : allThreads.length === 0 ? (
+          <div className={styles.empty} data-testid="scoped-threads-empty">
+            {q.trim() ? `No threads matching "${q.trim()}"` : "No threads yet"}
+          </div>
+        ) : (
+          <>
+            {activeAndUnread.length > 0 && (
+              <>
+                <div className={styles.section}>Active &amp; Unread</div>
+                <ul className={styles.list}>{activeAndUnread.map((t) => renderThreadRow(t, cursor++))}</ul>
+              </>
+            )}
+            {recent.length > 0 && (
+              <>
+                <div className={styles.section}>Recent</div>
+                <ul className={styles.list}>{recent.map((t) => renderThreadRow(t, cursor++))}</ul>
+              </>
+            )}
+            {pages.next && (
+              <button
+                type="button"
+                className={styles.loadMore}
+                disabled={pages.loadingMore}
+                onClick={() => pages.more()}
+                data-testid="scoped-threads-load-more"
+              >
+                {pages.loadingMore ? "Loading more…" : "Load more threads…"}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      <div className={styles.footer}>
+        <label className={styles.archiveToggle}>
+          <input
+            type="checkbox"
+            checked={includeArchived}
+            onChange={(e) => {
+              setIncludeArchived(e.target.checked);
+              setSel(0);
+            }}
+            data-testid="scoped-threads-include-archived"
+          />
+          <span>Include archived</span>
+        </label>
+        <span className={styles.footerHint}>Esc to close</span>
+      </div>
+    </div>
+  );
+}

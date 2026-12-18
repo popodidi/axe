@@ -166,7 +166,50 @@
   overflow: visible;
 }
 .stage[data-form="full"] .body {
-  gap: var(--frame);
+  gap: 0;
+}
+/* Animated wide docked sidebar slot (275ms layout clock; inner nav stays fixed
+   width and glides -12px -> 0 so row text never squishes or reflows). */
+.railSlot {
+  flex: 0 0 auto;
+  width: 0;
+  margin-right: 0;
+  min-height: 0;
+  overflow: hidden;
+  transition:
+    width var(--rail-duration) var(--ease-layout),
+    margin-right var(--rail-duration) var(--ease-layout);
+}
+.railSlot[data-open] {
+  width: var(--chat-rail-width);
+  margin-right: var(--frame);
+}
+.railSlot > nav {
+  opacity: 0;
+  transform: translateX(var(--rail-glide));
+  transition:
+    transform var(--rail-duration) var(--ease-layout),
+    opacity var(--rail-fade) var(--ease-standard);
+}
+.railSlot[data-open] > nav {
+  opacity: 1;
+  transform: translateX(0);
+}
+/* Animated narrow overlay drawer (<760px): fading scrim + compositor translateX. */
+.railOverlayWrap {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-popover);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--rail-scrim-fade) var(--ease-standard);
+}
+.railOverlayWrap[data-open] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.railOverlayWrap[data-open] nav[data-overlay] {
+  transform: translateX(0);
 }
 .stage[data-form="full"] .main:not([data-chat]) {
   border: var(--border-subtle);

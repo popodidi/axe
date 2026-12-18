@@ -1,3 +1,5 @@
+@value titleBarNarrow from "../styles/breakpoints.module.css";
+
 /* The chrome strip on macOS (titleBarStyle "hiddenInset"): the window's
    top band, level with the traffic lights, that drags the window. It comes
    first in the document, so every control drawn over it later (its own
@@ -79,6 +81,15 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.divider {
+  display: inline-block;
+  flex: none;
+  width: 1px;
+  height: var(--space-2);
+  margin: 0 var(--space-2px);
+  background: var(--border-color);
+  opacity: 0.7;
+}
 
 /* Controls inside the chrome strip, plus floating overlays/dialogs that can
    cross y=0..40, cut themselves out with `no-drag`. Interactive elements
@@ -89,4 +100,26 @@
 .bar :is(button, input, select, textarea, a, label, [role="button"]),
 :global(:is([role="dialog"], [role="menu"], [role="listbox"], [data-axe-layer], [data-no-drag]):not([data-scrim])) {
   -webkit-app-region: no-drag;
+}
+
+/* Narrow windows: tighten outer chrome gaps and buttons so banners stay one
+   line and the draggable title-bar strip keeps ample grab area. */
+@media titleBarNarrow {
+  .bar {
+    column-gap: var(--space-4px);
+    padding: 0 var(--space-1);
+  }
+  .group {
+    gap: var(--space-2px);
+  }
+  .group:first-child {
+    padding-left: calc(var(--chrome-lights) - var(--space-1));
+  }
+  .button {
+    width: var(--chrome-button-compact);
+    height: var(--chrome-button-compact);
+  }
+  .divider {
+    margin: 0;
+  }
 }

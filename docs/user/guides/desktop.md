@@ -165,10 +165,13 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
 
 The window has three layers (`desktop/src/renderer/app.tsx`):
 
-- **Chrome:** the strip across the top (it drags the window) with **Search
-  (⌘K)** after the traffic lights and, on the right, the profile menu,
+- **Chrome:** the strip across the top (it drags the window) owns all window
+  and layout controls: the **Sidebar toggle** (in Full area mode) and **Search
+  (⌘K)** after the traffic lights; on the right, the profile menu,
   **Open Portal**, the **Theme** toggle (switches light/dark appearance
-  directly) and the companion's **Dock** toggle.
+  directly), and the unified layout group (**Dock / Float (⌘B)**, **Full area /
+  Restore wide (⌘⇧F)**, and **Collapse to HUD pill (—)**). Inner conversation
+  headers hold only conversation and thread actions.
 - **Workspace:** the card inset under the strip, the dot canvas today.
 - **Companion:** the chat, one surface above or beside the workspace in four
   forms that glide into each other (`desktop/src/renderer/hud-store.ts`,
@@ -178,16 +181,25 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 |---|---|---|
 | **Pill** | a bar at the bottom of the workspace: the bot, its status and unread count | **Esc** from Focus (wide) or **Collapse** |
 | **Focus** | the wide floating chat, centered on the workspace (the default) | click or type on the Pill; **Esc** or **Restore wide view** from Full area |
-| **Full** | the expanded chat inset below the title bar with rounded surfaces and a collapsible left chat list | **⌘⇧F** or **Full area** from Focus or the Pill (again: back to Focus) |
+| **Full** | the expanded chat inset below the title bar with rounded surfaces and an animated left chat sidebar | **⌘⇧F** or **Full area** from Focus, Side, or the Pill (again: back to Focus) |
 | **Side** | the chat docked full height on the companion side; the workspace makes room | **⌘B** or **Dock** from any other form; **⌘B** again floats it back to Focus (or Full, if it was in Full) |
 
 - Floating forms center on the workspace, not the window. In **Full** mode,
-  the left chat list sits beside the conversation where space permits
-  (collapsing automatically into a toggleable drawer on narrow windows).
+  the left chat sidebar displays two-line chat rows with two-letter monogram
+  tiles, honest status/thread subtitles, and a bounded inline thread sublayer
+  (up to four threads beneath an expanded chat, with the active open thread
+  always pinned first, plus **All N threads · Filter…** for cursor-paged
+  search and optional archived threads). Clicking the chat title opens an
+  anchored local switcher (**Focus** / **Side**: chats, recent threads, and a
+  **Global search… ⌘K** footer; **Full**: a scoped thread switcher for the
+  active chat). The sidebar slides open and closed smoothly (docked on wide
+  windows, overlay drawer on narrow windows; instant under reduced motion),
+  preserving scroll position and returning focus to the toggle button on close.
   Docked, drag the side's inner edge (or focus it and use the arrow keys) to
   set its width from 320 to 560 px; the width is saved with the profile.
 - **Esc** closes only the topmost thing: an image, ⌘K, a voice recording,
-  a narrow chat-list drawer, a reply quote, the thread, then Full (to Focus)
+  a narrow chat-list drawer, a local title popover, a reply quote, the thread,
+  then Full (to Focus)
   and Focus (to the Pill). Docked, Esc closes only the reply and the thread.
 - **⌘K** opens search, always centered across the full window (whether the
   companion is floating, docked left/right, or resized) over a scrim; the

@@ -327,6 +327,15 @@ pub struct Member {
     pub read_seq: i64,
 }
 
+/// Rollup of non-archived, non-empty child threads for a direct chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatThreadSummary {
+    pub total: i64,
+    pub unread: i64,
+    pub working: i64,
+}
+
 /// A chat as the API shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -359,6 +368,9 @@ pub struct Chat {
     /// A thread's root: the message of its parent it is about.
     #[serde(default)]
     pub root_message_id: Option<i64>,
+    /// Derived for `direct` chats: counts of non-archived, non-empty child threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_summary: Option<ChatThreadSummary>,
 }
 
 /// A message as the API shows it.
@@ -695,6 +707,7 @@ fn chat_row(r: &rusqlite::Row) -> rusqlite::Result<Chat> {
         status: String::new(),
         parent_chat_id: r.get(8)?,
         root_message_id: r.get(9)?,
+        thread_summary: None,
     })
 }
 
@@ -716,8 +729,8 @@ fn members(conn: &Connection, chat: i64) -> Result<Vec<Member>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Chat `id` with its derived fields, as `who` sees it.
-fn load(conn: &Connection, who: &str, id: i64) -> Result<Chat> {
+/// Chat `id` with its derived fields (except batchable `thread_summary`), as `who` sees it.
+fn load_raw(conn: &Connection, who: &str, id: i64) -> Result<Chat> {
     let mut c = conn
         .query_row(
             &format!("SELECT {CHAT_COLS} FROM chats c WHERE c.id=?1"),
@@ -760,6 +773,91 @@ fn load(conn: &Connection, who: &str, id: i64) -> Result<Chat> {
         "idle"
     }
     .into();
+    Ok(c)
+}
+
+/// Populates `thread_summary` on all `direct` chats in `chats` using one
+/// indexed `GROUP BY parent_chat_id` query (reusing `chats_parent`).
+fn attach_thread_summaries(conn: &Connection, who: &str, chats: &mut [Chat]) -> Result<()> {
+    let direct_ids: Vec<i64> = chats
+        .iter()
+        .filter(|c| c.kind == DIRECT)
+        .map(|c| c.id)
+        .collect();
+    if direct_ids.is_empty() {
+        return Ok(());
+    }
+    let mut map: std::collections::HashMap<i64, ChatThreadSummary> =
+        std::collections::HashMap::with_capacity(direct_ids.len());
+    // Chunk IN-clause to stay well below SQLite's parameter limit.
+    for chunk in direct_ids.chunks(500) {
+        let placeholders = (0..chunk.len())
+            .map(|i| format!("?{}", i + 2))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT
+               t.parent_chat_id,
+               COUNT(*) AS total,
+               COALESCE(SUM(
+                 CASE WHEN m.principal IS NOT NULL THEN (
+                   SELECT COUNT(*) FROM chat_messages cm
+                   WHERE cm.chat_id = t.id AND cm.id > m.read_seq AND cm.sender <> ?1
+                 ) ELSE 0 END
+               ), 0) AS unread,
+               COALESCE(SUM(
+                 CASE WHEN EXISTS(
+                   SELECT 1 FROM bot_contexts bc
+                   WHERE bc.context_key = 'chat:' || t.id AND bc.live_run_id IS NOT NULL
+                 ) THEN 1 ELSE 0 END
+               ), 0) AS working
+             FROM chats t
+             LEFT JOIN chat_members m
+               ON m.chat_id = t.id AND m.principal = ?1 AND m.left_at IS NULL
+             WHERE t.parent_chat_id IN ({placeholders})
+               AND t.kind = 'thread'
+               AND t.archived_at IS NULL
+               AND EXISTS (SELECT 1 FROM chat_messages cm WHERE cm.chat_id = t.id)
+               AND (?1 = 'owner' OR m.principal IS NOT NULL)
+             GROUP BY t.parent_chat_id"
+        );
+        let mut params_vec: Vec<rusqlite::types::Value> = Vec::with_capacity(chunk.len() + 1);
+        params_vec.push(rusqlite::types::Value::Text(who.to_string()));
+        for &id in chunk {
+            params_vec.push(rusqlite::types::Value::Integer(id));
+        }
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                ChatThreadSummary {
+                    total: r.get(1)?,
+                    unread: r.get(2)?,
+                    working: r.get(3)?,
+                },
+            ))
+        })?;
+        for row in rows {
+            let (pid, summary) = row?;
+            map.insert(pid, summary);
+        }
+    }
+    for c in chats.iter_mut() {
+        if c.kind == DIRECT {
+            c.thread_summary = Some(map.remove(&c.id).unwrap_or(ChatThreadSummary {
+                total: 0,
+                unread: 0,
+                working: 0,
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// Chat `id` with its derived fields, as `who` sees it.
+fn load(conn: &Connection, who: &str, id: i64) -> Result<Chat> {
+    let mut c = load_raw(conn, who, id)?;
+    attach_thread_summaries(conn, who, std::slice::from_mut(&mut c))?;
     Ok(c)
 }
 
@@ -1003,7 +1101,12 @@ pub fn list(conn: &Connection, who: &str, bot: Option<&str>, archived: bool) -> 
         )?
         .query_map(params![archived, who, bot], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    ids.into_iter().map(|id| load(conn, who, id)).collect()
+    let mut chats: Vec<Chat> = ids
+        .into_iter()
+        .map(|id| load_raw(conn, who, id))
+        .collect::<Result<_>>()?;
+    attach_thread_summaries(conn, who, &mut chats)?;
+    Ok(chats)
 }
 
 /// Where a [`page`] continues: after the chat with this rank, `updated_at`
@@ -1064,6 +1167,7 @@ pub fn page(
     bot: Option<&str>,
     archived: bool,
     kind: Option<&str>,
+    parent_chat_id: Option<i64>,
     q: &str,
     after: Option<&Cursor>,
     limit: i64,
@@ -1084,6 +1188,7 @@ pub fn page(
                  AND (?3 IS NULL OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
                       AND m.principal=?3 AND m.left_at IS NULL))
                  AND (?9 IS NULL OR c.kind=?9)
+                 AND (?10 IS NULL OR c.parent_chat_id=?10)
                  AND (?4='' OR instr(lower(c.title), ?4) > 0
                       OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
                         AND m.left_at IS NULL AND m.principal LIKE 'bot:%'
@@ -1104,7 +1209,8 @@ pub fn page(
                 after.map(|a| a.id),
                 after.is_some_and(|a| a.read_only),
                 limit + 1,
-                kind
+                kind,
+                parent_chat_id
             ],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?
@@ -1119,10 +1225,11 @@ pub fn page(
         }
         .encode()
     });
-    let chats = rows
+    let mut chats: Vec<Chat> = rows
         .iter()
-        .map(|(id, _, _)| load(conn, who, *id))
+        .map(|(id, _, _)| load_raw(conn, who, *id))
         .collect::<Result<_>>()?;
+    attach_thread_summaries(conn, who, &mut chats)?;
     Ok(ChatPage { chats, next })
 }
 

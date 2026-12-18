@@ -59,6 +59,7 @@ fn bindings() -> String {
         iam::KeyPerm::decl(&cfg),
         iam::KeyAccess::decl(&cfg),
         messaging::Chat::decl(&cfg),
+        messaging::ChatThreadSummary::decl(&cfg),
         messaging::Member::decl(&cfg),
         messaging::Policy::decl(&cfg),
         messaging::ChatMessage::decl(&cfg),

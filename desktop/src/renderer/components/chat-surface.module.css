@@ -68,6 +68,8 @@
   }
 }
 .header {
+  position: relative;
+  z-index: 4;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -76,6 +78,26 @@
   flex-shrink: 0;
   padding: 0 var(--space-12px) 0 var(--space-2);
   border-bottom: var(--border-subtle);
+}
+.titleAnchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.switcherTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.switcherMeta {
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+}
+.switcherCaret {
+  color: var(--text-tertiary);
 }
 .headerLeft,
 .headerRight {
@@ -135,9 +157,11 @@
   color: var(--text-secondary);
 }
 .threadTitle {
-  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--text-body);
   line-height: var(--lh-body);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .threadActions {

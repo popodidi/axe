@@ -106,15 +106,17 @@ test("⌘K: bot: and thread: filters, distinct type glyphs, and narrow-width lay
   await page.keyboard.press(`${mod}+K`);
   const options = page.getByRole("option");
   await expect(options.first()).toBeVisible();
-  // Leading SVG glyphs for bot vs thread have distinct geometry (not color-only).
-  const glyphs = await page.evaluate(() => {
-    const bot = document.querySelector('[role="option"][data-kind="bot"] svg')?.innerHTML;
-    const thread = document.querySelector('[role="option"][data-kind="thread"] svg')?.innerHTML;
-    return { bot, thread };
+  // Bot rows render the Option I1 typographic monogram tile (no robot-face SVG),
+  // while thread rows render the circular thread-arrow SVG.
+  const icons = await page.evaluate(() => {
+    const botMonogram = document.querySelector('[role="option"][data-kind="bot"] [data-testid="bot-monogram"] [data-initials]')?.getAttribute("data-initials");
+    const botSvg = document.querySelector('[role="option"][data-kind="bot"] svg');
+    const threadSvg = document.querySelector('[role="option"][data-kind="thread"] svg')?.innerHTML;
+    return { botMonogram, hasBotSvg: !!botSvg, threadSvg };
   });
-  expect(glyphs.bot).toBeTruthy();
-  expect(glyphs.thread).toBeTruthy();
-  expect(glyphs.bot).not.toBe(glyphs.thread);
+  expect(icons.botMonogram).toBeTruthy();
+  expect(icons.hasBotSvg).toBe(false);
+  expect(icons.threadSvg).toBeTruthy();
   // Narrow width: panel fits inside viewport without horizontal overflow.
   const box = (await page.getByTestId("cmdk-panel").boundingBox())!;
   expect(box.width).toBeLessThanOrEqual(390);

@@ -237,6 +237,16 @@ describe("ClientBridge.pageChats", () => {
     await b.pageChats({ kind: "thread", limit: 50 });
     expect(seen.map((s) => s.path)).toEqual(["/api/chats?q=alex&kind=direct&limit=50", "/api/chats?kind=thread&limit=50"]);
   });
+
+  it("serializes parent_chat_id and archived for scoped thread discovery", async () => {
+    const { b, seen } = recorder(() => Response.json({ chats: [], next: null }));
+    await b.pageChats({ parent_chat_id: 3, kind: "thread", q: "polar", limit: 50 });
+    await b.pageChats({ parent_chat_id: 3, kind: "thread", archived: true, limit: 50 });
+    expect(seen.map((s) => s.path)).toEqual([
+      "/api/chats?q=polar&kind=thread&parent_chat_id=3&limit=50",
+      "/api/chats?kind=thread&parent_chat_id=3&archived=true&limit=50",
+    ]);
+  });
 });
 
 describe("ClientBridge.sendMessage", () => {

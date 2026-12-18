@@ -25,20 +25,35 @@ export type MessageEditBody = { text: string } | { react: string } | { delete: t
 
 export type Member = WireMember;
 
-export type Chat = Omit<WireChat, "kind" | "parent_chat_id" | "root_message_id"> & {
+export type ChatThreadSummary = {
+  total: number;
+  unread: number;
+  working: number;
+};
+
+export type Chat = Omit<WireChat, "kind" | "parent_chat_id" | "root_message_id" | "thread_summary"> & {
   /** `direct` or `thread`; `group` only on legacy rows. */
   kind: string;
   parent_chat_id?: number | null;
   root_message_id?: number | null;
+  /** Derived for `direct` chats: non-archived, non-empty child thread rollup. */
+  thread_summary?: ChatThreadSummary | null;
 };
 
 /** Optional server-side chat kind filter for `GET /api/chats?kind=`. */
 export type ChatSearchKind = "direct" | "thread";
 
-/** One page of `GET /api/chats?q=&kind=&cursor=&limit=`: by last activity,
- * newest first; `next` is the following page's cursor (null on the last). */
+/** One page of `GET /api/chats?q=&kind=&parent_chat_id=&archived=&cursor=&limit=`:
+ * by last activity, newest first; `next` is the following page's cursor (null on the last). */
 export type ChatPage = { chats: Chat[]; next: string | null };
-export type ChatQuery = { q?: string; kind?: ChatSearchKind; cursor?: string; limit?: number };
+export type ChatQuery = {
+  q?: string;
+  kind?: ChatSearchKind;
+  parent_chat_id?: number;
+  archived?: boolean;
+  cursor?: string;
+  limit?: number;
+};
 /** The largest page the server serves. */
 export const CHAT_PAGE_MAX = 200;
 

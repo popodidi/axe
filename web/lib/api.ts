@@ -851,7 +851,13 @@ parent_chat_id: number | null,
 /**
  * A thread's root: the message of its parent it is about.
  */
-root_message_id: number | null, };
+root_message_id: number | null, 
+/**
+ * Derived for `direct` chats: counts of non-archived, non-empty child threads.
+ */
+thread_summary?: ChatThreadSummary | null, };
+
+export type ChatThreadSummary = { total: number, unread: number, working: number, };
 
 export type Member = { principal: string, 
 /**

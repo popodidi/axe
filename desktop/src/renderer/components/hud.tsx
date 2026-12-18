@@ -42,13 +42,13 @@ import { useHud, useHudStore } from "../hud-store";
 import { useConnection } from "../use-connection";
 import { BotPicker } from "./bot-picker";
 import { botState, STATE_LABEL, StateDot, WorkingGlyph } from "./bot-status";
-import { ChatListGlyph, ChatRail } from "./chat-rail";
+import { ChatRail } from "./chat-rail";
 import { chatTitle, ChatSurface } from "./chat-surface";
 import { Cmdk } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
 import { Lightbox } from "./lightbox";
-import { DockGlyph, FloatGlyph } from "./title-bar";
 import { Onboarding } from "./onboarding";
+import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
 import styles from "./hud.module.css";
 
 /** The chat to show first: the newest the owner can write in. */
@@ -84,6 +84,7 @@ const WIDTH_STEP = 16;
 const FULL_RAIL_MIN_WIDTH = 760;
 
 export function Hud({
+  profileId,
   onSettings,
   onWidth,
   local = false,
@@ -91,6 +92,7 @@ export function Hud({
   drive,
   flashCompanion = false,
 }: {
+  profileId?: string;
   onSettings?: () => void;
   onWidth?: (w: number) => void;
   local?: boolean;
@@ -110,29 +112,49 @@ export function Hud({
   const chatId = useHud((s) => s.chatId);
   const threadId = useHud((s) => s.threadId);
   const threadDraft = useHud((s) => s.threadDraft);
+  const railCollapsed = useHud((s) => s.railCollapsed);
+  const narrowRailOpen = useHud((s) => s.narrowRailOpen);
+  const titlePopoverOpen = useHud((s) => s.titlePopoverOpen);
   const cmdk = useHud((s) => s.cmdk);
   const lightbox = useHud((s) => s.lightbox);
   const connected = conn.status === "connected" || conn.status === "reconnecting";
   const chats = useHubChats();
   const list = useMemo(() => chats.data ?? [], [chats.data]);
+  const [pickedThread, setPickedThread] = useState<Chat | null>(null);
   const chat = list.find((c) => c.id === chatId) ?? null;
-  const thread = list.find((c) => c.id === threadId) ?? null;
+  const thread = list.find((c) => c.id === threadId) ?? (pickedThread?.id === threadId ? pickedThread : null);
   const opener = useRef<HTMLElement | null>(null);
   const pill = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const railContainerRef = useRef<HTMLDivElement>(null);
+  const titleTriggerRef = useRef<HTMLButtonElement>(null);
   const [refs] = useState(() => ({ frame, content, pill, chat: card }));
   const win = useWindowSize();
   useCompanionLayout(refs, form, side, width);
-  const [chatListCollapsed, setChatListCollapsed] = useState(false);
-  const [narrowChatListOpen, setNarrowChatListOpen] = useState(false);
   const isFull = form === "full";
   const isNarrowFull = win.w < FULL_RAIL_MIN_WIDTH;
-  if (narrowChatListOpen && (!isFull || !isNarrowFull)) setNarrowChatListOpen(false);
-  const railDocked = isFull && !isNarrowFull && !chatListCollapsed;
-  const railOverlay = isFull && isNarrowFull && narrowChatListOpen;
+  useEffect(() => {
+    if (narrowRailOpen && (!isFull || !isNarrowFull)) {
+      store.getState().setNarrowRailOpen(false);
+    }
+  }, [narrowRailOpen, isFull, isNarrowFull, store]);
+  const railDocked = isFull && !isNarrowFull && !railCollapsed;
+  const railOverlay = isFull && isNarrowFull && narrowRailOpen;
   const railVisible = railDocked || railOverlay;
+
+  // Focus handoff: closing the sidebar while focus is inside it returns focus
+  // to the outer Sidebar toggle button before inert hides the subtree.
+  const prevRailVisible = useRef(railVisible);
+  useEffect(() => {
+    if (prevRailVisible.current && !railVisible) {
+      if (railContainerRef.current?.contains(document.activeElement)) {
+        document.querySelector<HTMLButtonElement>('[data-testid="chat-list-toggle"]')?.focus();
+      }
+    }
+    prevRailVisible.current = railVisible;
+  }, [railVisible]);
   const unread = list.filter((c) => !isReadOnly(c, me)).reduce((n, c) => n + c.unread, 0);
   /** State (d): chats loaded, none to show. */
   const noChat = !!chats.data && pickDefault(list, me) === null;
@@ -156,19 +178,6 @@ export function Hud({
       card.current?.querySelector<HTMLElement>(`[data-pane="${pane}"] [data-composer-input]`) ??
       card.current?.querySelector<HTMLElement>('[data-pane="primary"] [data-composer-input]')
     )?.focus();
-  };
-  /** When toggling form crosses the wide/narrow thread breakpoint, the button
-   * just activated can become hidden (display: none or visibility: hidden);
-   * hand focus to its visible counterpart so keyboard navigation never drops
-   * to document.body. */
-  const handoffFocus = (action: "dock" | "focus", from: HTMLButtonElement) => {
-    requestAnimationFrame(() => {
-      const hidden = from.getClientRects().length === 0 || getComputedStyle(from).visibility === "hidden";
-      if (!hidden) return;
-      const buttons = card.current?.querySelectorAll<HTMLButtonElement>(`[data-companion-action="${action}"]`) ?? [];
-      const visible = [...buttons].find((b) => b !== from && b.getClientRects().length > 0 && getComputedStyle(b).visibility !== "hidden");
-      visible?.focus();
-    });
   };
   /** Focus left the thread's composer: writing goes on in the chat's. */
   const typingInThread = () => !!document.activeElement?.matches('[data-pane="thread"] [data-composer-input]');
@@ -298,13 +307,15 @@ export function Hud({
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         if (railOverlay) {
           e.preventDefault();
-          setNarrowChatListOpen(false);
+          store.getState().setNarrowRailOpen(false);
+          requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="chat-list-toggle"]')?.focus());
           return;
         }
         const typing = typingInThread();
         const before = store.getState();
         const closed = before.escape();
         if (closed) e.preventDefault();
+        if (closed === "title_popover") requestAnimationFrame(() => titleTriggerRef.current?.focus());
         if (closed === "thread") returnFocus(typing);
         if (closed === "focus") requestAnimationFrame(() => pill.current?.focus());
       }
@@ -336,69 +347,25 @@ export function Hud({
   const state = botState(chat?.status);
 
   const docked = form === "side";
-  const hasThread = threadId !== null || threadDraft !== null;
-  const chatListToggle = isFull ? (
-    <button
-      type="button"
-      className={styles.icon}
-      aria-label={railVisible ? "Hide chat list" : "Show chat list"}
-      title={railVisible ? "Hide chat list" : "Show chat list"}
-      aria-pressed={railVisible}
-      onClick={() => {
-        if (isNarrowFull) setNarrowChatListOpen((v) => !v);
-        else setChatListCollapsed((v) => !v);
-      }}
-      data-testid="chat-list-toggle"
-    >
-      <ChatListGlyph />
-    </button>
-  ) : undefined;
-  const actions = (
-    <>
-      <button
-        type="button"
-        className={styles.icon}
-        aria-label={docked ? "Float (⌘B)" : `Dock ${side} (⌘B)`}
-        title={docked ? "Float (⌘B)" : `Dock ${side} (⌘B)`}
-        onClick={(e) => {
-          store.getState().toggleDock();
-          handoffFocus("dock", e.currentTarget);
-        }}
-        data-companion-action="dock"
-        data-testid="companion-dock"
-      >
-        {docked ? <FloatGlyph /> : <DockGlyph side={side} />}
-      </button>
-      {!docked && (
-        <button
-          type="button"
-          className={styles.icon}
-          aria-label={isFull ? "Restore wide view (⌘⇧F)" : "Full area (⌘⇧F)"}
-          title={isFull ? "Restore wide view (⌘⇧F)" : "Full area (⌘⇧F)"}
-          aria-pressed={isFull}
-          onClick={(e) => {
-            store.getState().toggleFocus();
-            handoffFocus("focus", e.currentTarget);
-          }}
-          data-companion-action="focus"
-        >
-          {isFull ? "⤡" : "⤢"}
-        </button>
-      )}
-      <button
-        type="button"
-        className={styles.icon}
-        aria-label={docked || isFull || hasThread ? "Collapse" : "Collapse (Esc)"}
-        title={docked || isFull || hasThread ? "Collapse" : "Collapse (Esc)"}
-        onClick={() => {
-          store.getState().collapse();
-          requestAnimationFrame(() => pill.current?.focus());
-        }}
-        data-companion-action="collapse"
-      >
-        —
-      </button>
-    </>
+  const closeTitlePopover = useCallback(
+    (returnTriggerFocus = false) => {
+      store.getState().setTitlePopoverOpen(false);
+      if (returnTriggerFocus) requestAnimationFrame(() => titleTriggerRef.current?.focus());
+    },
+    [store],
+  );
+  const selectThread = useCallback(
+    (t: Chat) => {
+      setPickedThread(t);
+      const s = store.getState();
+      if (t.parent_chat_id && s.chatId !== t.parent_chat_id) {
+        s.setChat(t.parent_chat_id);
+      }
+      s.openThread(t.id);
+      if (!isReadOnly(t, me)) s.focusComposer(t.id);
+      if (railOverlay) s.setNarrowRailOpen(false);
+    },
+    [store, me, railOverlay],
   );
 
   /** The docked side's inner edge: drag (pointer-exact) or arrow keys. */
@@ -457,8 +424,8 @@ export function Hud({
       </div>
     );
   else if (!chat && noChat && active.length > 0 && !creating)
-    body = <BotPicker bots={active} host={conn.host} pairing={pairing} error={pairError} onPick={(b) => void openBot(b)} actions={actions} />;
-  else if (!chat && noChat && bots.data) body = <Onboarding actions={actions} onCreate={createBot} />;
+    body = <BotPicker bots={active} host={conn.host} pairing={pairing} error={pairError} onPick={(b) => void openBot(b)} />;
+  else if (!chat && noChat && bots.data) body = <Onboarding onCreate={createBot} />;
   else if (!chat)
     body = (
       <div className={styles.empty}>
@@ -467,16 +434,70 @@ export function Hud({
     );
   else {
     showsChat = true;
+    const activeThreadCount =
+      chat.thread_summary?.total ??
+      list.filter((c) => isThread(c) && c.parent_chat_id === chat.id && !c.archived_at && c.last_message != null).length;
+    const activeThreadObj = thread && !isThread(chat) && thread.parent_chat_id === chat.id ? thread : null;
+    const titlePopover = titlePopoverOpen ? (
+      isFull ? (
+        <ScopedThreadPopover
+          parentChatId={chat.id}
+          parentTitle={chatTitle(chat, me)}
+          totalThreads={activeThreadCount}
+          activeThread={activeThreadObj}
+          fallbackThreads={list.filter((c) => isThread(c) && c.parent_chat_id === chat.id)}
+          anchorRef={titleTriggerRef}
+          onSelectThread={(t) => {
+            closeTitlePopover(false);
+            selectThread(t);
+          }}
+          onClose={() => closeTitlePopover(true)}
+        />
+      ) : (
+        <LocalChatSwitcher
+          chats={list}
+          fresh={fresh}
+          me={me}
+          activeChatId={chatId}
+          activeThread={activeThreadObj}
+          anchorRef={titleTriggerRef}
+          onSelectChat={(id, readOnly) => {
+            closeTitlePopover(false);
+            const s = store.getState();
+            s.setChat(id);
+            if (!readOnly) s.focusComposer(id);
+          }}
+          onSelectBot={(botName) => {
+            closeTitlePopover(false);
+            void openBot(botName);
+          }}
+          onSelectThread={(t) => {
+            closeTitlePopover(false);
+            selectThread(t);
+          }}
+          onOpenCmdk={() => {
+            closeTitlePopover(false);
+            store.getState().setCmdk(true);
+          }}
+          onClose={() => closeTitlePopover(true)}
+        />
+      )
+    ) : null;
     body = (
       <ChatSurface
         chat={chat}
-        thread={thread && !isThread(chat) && thread.parent_chat_id === chat.id ? thread : null}
+        thread={activeThreadObj}
         me={me}
         capabilities={conn.capabilities}
         status={status}
-        onSwitcher={() => store.getState().setCmdk(true)}
+        onSwitcher={() => store.getState().setTitlePopoverOpen(!store.getState().titlePopoverOpen)}
+        switcherMeta={isFull && activeThreadCount > 0 ? `${activeThreadCount} ${activeThreadCount === 1 ? "thread" : "threads"}` : undefined}
+        switcherOpen={titlePopoverOpen}
+        switcherRef={titleTriggerRef}
+        titlePopover={titlePopover}
         draft={threadDraft}
         onOpenThread={(t, o) => {
+          setPickedThread(t);
           // A draft's first send keeps the draft's opener (and the focus).
           const s = store.getState();
           s.openThread(t.id);
@@ -491,8 +512,6 @@ export function Hud({
         }}
         onCloseThread={closeThread}
         onChat={(id) => store.getState().setChat(id)}
-        leading={chatListToggle}
-        actions={actions}
         splitSurface={isFull}
       />
     );
@@ -543,25 +562,37 @@ export function Hud({
         >
           {noRuntime && showsChat && <RuntimeBanner nodeRunning={nodeRunning} />}
           <div className={styles.body}>
-            {showsChat && railVisible && (
-              <ChatRail
-                chats={list}
-                fresh={fresh}
-                me={me}
-                activeChatId={chatId}
-                overlay={railOverlay}
-                onSelectChat={(id, readOnly) => {
-                  const s = store.getState();
-                  s.setChat(id);
-                  if (!readOnly) s.focusComposer(id);
-                  if (railOverlay) setNarrowChatListOpen(false);
-                }}
-                onSelectBot={(botName) => {
-                  if (railOverlay) setNarrowChatListOpen(false);
-                  void openBot(botName);
-                }}
-                onClose={() => setNarrowChatListOpen(false)}
-              />
+            {showsChat && isFull && (
+              <div
+                ref={railContainerRef}
+                className={isNarrowFull ? styles.railOverlayWrap : styles.railSlot}
+                data-open={railVisible || undefined}
+                data-testid="chat-rail-slot"
+                aria-hidden={!railVisible}
+                inert={!railVisible}
+              >
+                <ChatRail
+                  chats={list}
+                  fresh={fresh}
+                  me={me}
+                  profileId={profileId}
+                  activeChatId={chatId}
+                  activeThread={thread && thread.parent_chat_id === chatId ? thread : null}
+                  overlay={isNarrowFull}
+                  onSelectChat={(id, readOnly) => {
+                    const s = store.getState();
+                    s.setChat(id);
+                    if (!readOnly) s.focusComposer(id);
+                    if (railOverlay) s.setNarrowRailOpen(false);
+                  }}
+                  onSelectBot={(botName) => {
+                    if (railOverlay) store.getState().setNarrowRailOpen(false);
+                    void openBot(botName);
+                  }}
+                  onSelectThread={selectThread}
+                  onClose={() => store.getState().setNarrowRailOpen(false)}
+                />
+              </div>
             )}
             <div className={styles.main} data-chat={showsChat || undefined}>
               {body}

@@ -20,6 +20,7 @@ import {
   type ChatMessagesSnapshot,
   type ChatsSearchSnapshot,
   type ChatsSummarySnapshot,
+  type ChatThreadsSnapshot,
   type FormDetailSnapshot,
   type HubAction,
   type HubActionResult,
@@ -59,6 +60,18 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
       return { kind: "chats.summary", status: "loading", chats: [], error: null };
     case "chats.search":
       return { kind: "chats.search", q: spec.q.trim(), chatKind: spec.chatKind ?? null, status: "loading", chats: [], next: null, loadingMore: false, error: null };
+    case "chat.threads":
+      return {
+        kind: "chat.threads",
+        parentChatId: spec.parentChatId,
+        q: (spec.q ?? "").trim(),
+        archived: spec.archived ?? false,
+        status: "loading",
+        chats: [],
+        next: null,
+        loadingMore: false,
+        error: null,
+      };
     case "search.resources":
       return { kind: "search.resources", q: spec.q.trim(), status: "loading", items: [], facets: {}, nextCursor: null, unsupported: false, error: null };
     case "chat.messages":
@@ -425,6 +438,73 @@ export function useHubChatSearch(query: string, debounceMs = 200, limit = DEFAUL
     loading: !currentReady || trimmed !== activeQ || requestedKind !== activeKind,
     loadingMore: shown.loadingMore,
     error: shown.error,
+    more,
+  };
+}
+
+/**
+ * Subscribes to `chat.threads` in the Main-hosted hub for a single parent chat
+ * with optional search query debounce, `archived` toggle, and cursor pagination
+ * via `loadMoreThreads`. Passing `parentChatId = null` or `enabled = false`
+ * avoids subscribing or fetching.
+ */
+export function useHubChatThreads(
+  parentChatId: number | null,
+  opts: { q?: string; archived?: boolean; limit?: number; debounceMs?: number; enabled?: boolean } = {},
+) {
+  const api = useAxe();
+  const { q = "", archived = false, limit = DEFAULT_SEARCH_LIMIT, debounceMs = 200, enabled = true } = opts;
+  const trimmed = q.trim();
+  const [debouncedQ, setDebouncedQ] = useState(trimmed);
+
+  useEffect(() => {
+    if (!trimmed) return;
+    const t = setTimeout(() => setDebouncedQ(trimmed), debounceMs);
+    return () => clearTimeout(t);
+  }, [trimmed, debounceMs]);
+
+  const activeQ = trimmed === "" ? "" : debouncedQ;
+  const spec = useMemo<ViewSpec | null>(
+    () =>
+      enabled && parentChatId !== null
+        ? {
+            kind: "chat.threads",
+            parentChatId,
+            ...(activeQ ? { q: activeQ } : {}),
+            ...(archived ? { archived: true } : {}),
+            limit,
+          }
+        : null,
+    [enabled, parentChatId, activeQ, archived, limit],
+  );
+  const snap = useHubView(spec) as ChatThreadsSnapshot | null;
+
+  const [settled, setSettled] = useState<{ parentChatId: number; snap: ChatThreadsSnapshot } | null>(null);
+  const currentReady = !!snap && (snap.status === "ready" || snap.status === "error");
+  if (currentReady && parentChatId !== null && settled?.snap !== snap) {
+    setSettled({ parentChatId, snap });
+  }
+  const shown = currentReady ? snap : settled?.parentChatId === parentChatId ? settled.snap : snap;
+
+  const more = useCallback(() => {
+    if (!enabled || parentChatId === null || trimmed !== activeQ) return;
+    if (!snap || snap.status !== "ready" || !snap.next || snap.loadingMore) return;
+    void api.hubAction({
+      type: "loadMoreThreads",
+      parentChatId,
+      ...(activeQ ? { q: activeQ } : {}),
+      ...(archived ? { archived: true } : {}),
+      limit,
+    });
+  }, [api, enabled, parentChatId, trimmed, activeQ, archived, limit, snap]);
+
+  return {
+    chats: shown?.chats ?? [],
+    next: shown?.next ?? null,
+    loaded: !!shown && (shown.status === "ready" || shown.status === "error"),
+    loading: enabled && parentChatId !== null && (!currentReady || trimmed !== activeQ),
+    loadingMore: shown?.loadingMore ?? false,
+    error: shown?.error ?? null,
     more,
   };
 }

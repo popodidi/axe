@@ -15,7 +15,7 @@ type From = "composer" | "switcher" | "message" | "nothing";
 type By = "enter" | "click";
 
 async function openCmdk(page: Page, from: From) {
-  if (from === "switcher") await page.getByRole("button", { name: /^Switch chat/ }).click();
+  if (from === "switcher") await page.getByTestId("chrome-search").click();
   else {
     if (from === "composer") await page.getByLabel("Message", { exact: true }).focus();
     if (from === "message") await page.locator('[data-pane="primary"] article').first().click();
@@ -99,11 +99,11 @@ for (const by of ["enter", "click"] as const) {
     await expectComposer(page, "Message cos…");
 
     // A read-only chat has no composer: focus goes back where it was.
-    const switcher = page.getByRole("button", { name: /^Switch chat/ });
+    const searchBtn = page.getByTestId("chrome-search");
     await openCmdk(page, "switcher");
     await pick(page, /Read-only/, by, "cos");
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
-    await expect(switcher).toBeFocused();
+    await expect(searchBtn).toBeFocused();
   });
 
   test(`⌘K by ${by}: a chat the HUD does not list yet gets focus once it shows`, async ({ page }) => {

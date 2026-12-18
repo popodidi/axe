@@ -1,0 +1,47 @@
+/* Quiet monochrome typographic monogram tile (Option I1). */
+.tile {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--monogram-size);
+  height: var(--monogram-size);
+  border: var(--border-subtle);
+  border-radius: var(--monogram-radius);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: var(--monogram-font);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.02em;
+  line-height: 1;
+  user-select: none;
+}
+.tile[data-size="cmdk"] {
+  width: var(--cmdk-icon-well);
+  height: var(--cmdk-icon-well);
+  border-radius: var(--monogram-radius-sm);
+}
+.tile[data-selected] {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+.letters {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+.letters::before {
+  content: attr(data-initials);
+}
+.pip {
+  position: absolute;
+  right: var(--monogram-pip-offset);
+  bottom: var(--monogram-pip-offset);
+  width: var(--monogram-pip);
+  height: var(--monogram-pip);
+  border: var(--monogram-pip-border);
+  border-radius: 50%;
+  background: var(--status-info);
+}

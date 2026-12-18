@@ -92,3 +92,31 @@ export const FloatGlyph = () => (
     <rect x="5" y="6" width="6" height="4.5" rx="1" />
   </Svg>
 );
+/** Left sidebar toggle (full-area mode). */
+export const SidebarGlyph = () => (
+  <Svg>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.5" />
+    <path d="M6 2.75v10.5" />
+    <path d="M3.4 5.75h1.2M3.4 8h1.2M3.4 10.25h1.2" />
+  </Svg>
+);
+/** Full area expand glyph (⌘⇧F). */
+export const ExpandGlyph = () => (
+  <Svg>
+    <path d="M9.5 3.25h3.25V6.5M12.75 3.25 8.75 7.25M6.5 12.75H3.25V9.5M3.25 12.75l4-4" />
+  </Svg>
+);
+/** Restore wide floating view glyph (⌘⇧F). */
+export const RestoreGlyph = () => (
+  <Svg>
+    <path d="M10.25 2.75V6h3.25M13.5 2.75 10.25 6M5.75 13.25V10H2.5M2.5 13.25 5.75 10" />
+  </Svg>
+);
+/** Collapse companion to HUD pill glyph (—). */
+export const CollapseGlyph = () => (
+  <Svg>
+    <path d="M3.5 8h9" />
+  </Svg>
+);
+/** Subtle vertical divider between utility controls and the layout control group. */
+export const ChromeDivider = () => <span className={styles.divider} aria-hidden="true" />;

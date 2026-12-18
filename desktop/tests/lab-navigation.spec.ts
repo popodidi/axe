@@ -1,0 +1,303 @@
+/**
+ * Browser verification for approved Desktop chat navigation, bot monograms,
+ * bounded K=4 inline thread sublayer, mode-aware local title popovers,
+ * consolidated outer TitleBar layout controls, animated sidebar motion,
+ * reduced-motion/transparency fallbacks, and real WCAG contrast measurements.
+ */
+import { expect, test, type Page } from "@playwright/test";
+
+const EVIDENCE_DIR = process.env.EVIDENCE_DIR || "";
+
+function luminance(r: number, g: number, b: number): number {
+  const c = [r, g, b].map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+
+function contrastRatio(fg: [number, number, number], bg: [number, number, number]): number {
+  const l1 = luminance(...fg);
+  const l2 = luminance(...bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+async function seedCrowdedWorkspace(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      lab: {
+        api: {
+          chats: Array<Record<string, unknown>>;
+          messages: Map<number, Array<Record<string, unknown>>>;
+          emit(e: unknown): void;
+        };
+      };
+    };
+    const api = w.lab.api;
+    const mkMembers = (bot: string) => [
+      { principal: "owner", role: "owner", joined_at: "2026-12-01T00:00:00Z", left_at: null, read_seq: 0 },
+      { principal: `bot:${bot}`, role: "member", joined_at: "2026-12-01T00:00:00Z", left_at: null, read_seq: 0 },
+    ];
+    const roMembers = (a: string, b: string) => [
+      { principal: `bot:${a}`, role: "owner", joined_at: "2026-12-01T00:00:00Z", left_at: null, read_seq: 0 },
+      { principal: `bot:${b}`, role: "member", joined_at: "2026-12-01T00:00:00Z", left_at: null, read_seq: 0 },
+    ];
+    const bots = [
+      { id: 1, name: "ops-bot", status: "working", unread: 0, total: 64, tUnread: 2, tWorking: 1, at: "2026-12-18T09:27:00Z" },
+      { id: 2, name: "eng-lead", status: "idle", unread: 1, total: 12, tUnread: 1, tWorking: 0, at: "2026-12-18T09:00:00Z" },
+      { id: 3, name: "infra-ops", status: "idle", unread: 0, total: 9, tUnread: 0, tWorking: 0, at: "2026-12-18T06:00:00Z" },
+      { id: 4, name: "billing-ops", status: "idle", unread: 0, total: 6, tUnread: 0, tWorking: 0, at: "2026-12-18T02:00:00Z" },
+      { id: 5, name: "quant-desk-long-bot-name-overflow-check", status: "idle", unread: 0, total: 0, tUnread: 0, tWorking: 0, at: "2026-12-17T10:00:00Z" },
+    ];
+    const chats: Array<Record<string, unknown>> = bots.map((b) => ({
+      id: b.id,
+      title: "",
+      kind: "direct",
+      created_by: "owner",
+      policy: { bot_wake: "always" },
+      archived_at: null,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: b.at,
+      members: mkMembers(b.name),
+      last_message: b.id * 100,
+      unread: b.unread,
+      status: b.status,
+      parent_chat_id: null,
+      root_message_id: null,
+      thread_summary: { total: b.total, unread: b.tUnread, working: b.tWorking },
+    }));
+    chats.push({
+      id: 90,
+      title: "",
+      kind: "direct",
+      created_by: "bot:ops-bot",
+      policy: { bot_wake: "always" },
+      archived_at: null,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-18T07:00:00Z",
+      members: roMembers("ops-bot", "billing-ops"),
+      last_message: 9000,
+      unread: 0,
+      status: "idle",
+      parent_chat_id: null,
+      root_message_id: null,
+      thread_summary: { total: 0, unread: 0, working: 0 },
+    });
+
+    // 64 threads under ops-bot (id=1), with an old target thread beyond page 1 (index 55)
+    const threadTitles = [
+      "Staging webhook retry spike after proxy header change",
+      "Q4 onboarding copy review with very long title ellipsis verification",
+      "TLS cert rotation runbook",
+      "Billing alert thresholds",
+    ];
+    for (let i = 0; i < 64; i++) {
+      const tid = 1000 + i;
+      const day = Math.max(1, 18 - Math.floor(i / 4));
+      const hour = 23 - (i % 24);
+      const ts = `2026-12-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:00:00Z`;
+      const title = i === 55 ? "Cloud billing Polar webhook retry" : threadTitles[i] ?? `Incident review #${i + 1}`;
+      chats.push({
+        id: tid,
+        title,
+        kind: "thread",
+        created_by: "owner",
+        policy: { bot_wake: "always" },
+        archived_at: null,
+        created_at: ts,
+        updated_at: ts,
+        members: mkMembers("ops-bot"),
+        last_message: tid * 10,
+        unread: i === 1 ? 2 : 0,
+        status: i === 0 ? "working" : "idle",
+        parent_chat_id: 1,
+        root_message_id: 100,
+        thread_summary: null,
+      });
+      api.messages.set(tid, [
+        {
+          id: tid * 10,
+          chat_id: tid,
+          sender: "bot:ops-bot",
+          kind: "text",
+          text: `Trace notes for ${title}.`,
+          refs: [],
+          attachments: [],
+          reply_to: null,
+          flags: {},
+          at: ts,
+        },
+      ]);
+    }
+    api.chats = chats;
+    api.messages.set(1, [
+      {
+        id: 100,
+        chat_id: 1,
+        sender: "bot:ops-bot",
+        kind: "text",
+        text: "Checking staging logs and the Polar webhook queue now. I opened a thread for the trace breakdown.",
+        refs: [],
+        attachments: [],
+        reply_to: null,
+        flags: {},
+        thread: { chat_id: 1000, reply_count: 6, last_at: "2026-12-18T09:25:00Z", unread: 0 },
+        at: "2026-12-18T09:12:00Z",
+      },
+    ]);
+    api.emit({ type: "resync" });
+  });
+}
+
+test("crowded sidebar, bounded K=4 threads, old thread beyond page 1, title popovers, and contrast in dark & light", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByTestId("chat-surface")).toBeVisible();
+  await seedCrowdedWorkspace(page);
+
+  // Enter Full Area via outer TitleBar button
+  await page.getByTestId("chrome-full").click();
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+  const sublayer = page.getByTestId("chat-threads-1");
+  await expect(sublayer).toBeVisible();
+  await expect(sublayer.locator("button[data-thread-id]")).toHaveCount(4);
+
+  // Open first thread -> child thread wears raised pill, parent wears active-ancestor
+  await sublayer.locator("button[data-thread-id]").first().click();
+  await expect(page.locator('[data-pane="thread"]')).toBeVisible();
+  await expect(page.locator('[data-pane="thread"] h2')).toContainText("Staging webhook retry spike");
+  await expect(page.getByTestId("chat-rail").locator('button[data-active-ancestor="true"]')).toHaveCount(1);
+
+  // Verify contrast ratios in Dark theme (actual computed colors on surface)
+  const measureContrast = async () =>
+    page.evaluate(() => {
+      const parseRgb = (s: string): [number, number, number] => {
+        const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+      };
+      const shell = document.querySelector("[data-form]") as HTMLElement;
+      const navBg = parseRgb(getComputedStyle(shell).backgroundColor);
+      const selectedRow = document.querySelector('[data-testid="chat-rail"] button[data-selected="true"]') as HTMLElement;
+      const selectedFg = parseRgb(getComputedStyle(selectedRow).color);
+      const primaryLabel = document.querySelector('[data-testid="chat-rail"] [data-active-ancestor="true"]') as HTMLElement;
+      const primaryFg = parseRgb(getComputedStyle(primaryLabel).color);
+      const subtitleEl = document.querySelector('[data-testid="chat-rail"] [data-active-ancestor="true"] span:last-child') as HTMLElement | null;
+      const subtitleFg = subtitleEl ? parseRgb(getComputedStyle(subtitleEl).color) : primaryFg;
+      return { navBg, selectedFg, primaryFg, subtitleFg };
+    });
+
+  const darkC = await measureContrast();
+  expect(contrastRatio(darkC.selectedFg, darkC.navBg)).toBeGreaterThan(7);
+  expect(contrastRatio(darkC.primaryFg, darkC.navBg)).toBeGreaterThan(7);
+
+  if (EVIDENCE_DIR) {
+    await page.waitForTimeout(320);
+    await page.screenshot({ path: `${EVIDENCE_DIR}/01-full-area-dark.png` });
+  }
+
+  // Retrieve 3-week-old thread beyond page 1 via Full Area Option T1 title dropdown
+  await page.getByTestId("chat-title-trigger").click();
+  const popover = page.getByTestId("scoped-thread-popover");
+  await expect(popover).toBeVisible();
+  if (EVIDENCE_DIR) await page.screenshot({ path: `${EVIDENCE_DIR}/03-title-popover-full-t1-dark.png` });
+  await popover.getByRole("textbox").fill("polar");
+  await expect(popover.getByRole("button", { name: /Cloud billing Polar webhook retry/ })).toBeVisible();
+  await popover.getByRole("button", { name: /Cloud billing Polar webhook retry/ }).click();
+  await expect(popover).toHaveCount(0);
+
+  // Old thread is now pinned at slot 1 of ops-bot's K=4 inline sublayer!
+  const firstSlotTitle = await sublayer.locator("button[data-thread-id]").first().getAttribute("title");
+  expect(firstSlotTitle).toBe("Cloud billing Polar webhook retry");
+
+  // Switch to Light theme and verify contrast + screenshot
+  await page.getByTestId("chrome-theme").click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.waitForTimeout(250);
+  const lightC = await measureContrast();
+  expect(contrastRatio(lightC.selectedFg, lightC.navBg)).toBeGreaterThan(7);
+  expect(contrastRatio(lightC.primaryFg, lightC.navBg)).toBeGreaterThan(7);
+  if (EVIDENCE_DIR) {
+    await page.screenshot({ path: `${EVIDENCE_DIR}/02-full-area-light.png` });
+  }
+  console.log(
+    JSON.stringify({
+      contrast_dark_selected: Number(contrastRatio(darkC.selectedFg, darkC.navBg).toFixed(2)),
+      contrast_dark_primary: Number(contrastRatio(darkC.primaryFg, darkC.navBg).toFixed(2)),
+      contrast_light_selected: Number(contrastRatio(lightC.selectedFg, lightC.navBg).toFixed(2)),
+      contrast_light_primary: Number(contrastRatio(lightC.primaryFg, lightC.navBg).toFixed(2)),
+    }),
+  );
+
+  // Focus mode: local chat & thread switcher with Global search… ⌘K footer
+  await page.getByTestId("chrome-full").click();
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
+  await page.getByTestId("chat-title-trigger").click();
+  await expect(page.getByTestId("local-chat-switcher")).toBeVisible();
+  if (EVIDENCE_DIR) await page.screenshot({ path: `${EVIDENCE_DIR}/04-focus-local-switcher-light.png` });
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("local-chat-switcher")).toHaveCount(0);
+  await expect(page.getByTestId("chat-title-trigger")).toBeFocused();
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
+
+  // Global ⌘K search: verify Option I1 monogram tiles & zero robot-face SVGs
+  await page.getByTestId("chrome-search").click();
+  await expect(page.getByTestId("cmdk")).toBeVisible();
+  const botMonograms = await page.locator('[data-testid="cmdk"] [data-kind="bot"] [data-testid="bot-monogram"]').count();
+  const leadingBotSvgs = await page.locator('[data-testid="cmdk"] [data-kind="bot"] > span:first-child svg').count();
+  expect(botMonograms).toBeGreaterThan(0);
+  expect(leadingBotSvgs).toBe(0);
+  if (EVIDENCE_DIR) {
+    await page.getByRole("combobox").fill("ops");
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: `${EVIDENCE_DIR}/05-cmdk-monograms-light.png` });
+  }
+  await page.keyboard.press("Escape");
+});
+
+test("animated sidebar motion: interruptibility, focus handoff, scroll preservation, narrow overlay, and reduced motion", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await seedCrowdedWorkspace(page);
+  await page.getByTestId("chrome-full").click();
+  const toggle = page.getByTestId("chat-list-toggle");
+  const slot = page.getByTestId("chat-rail-slot");
+  await expect(slot).toHaveAttribute("data-open", "true");
+
+  // Focus an item inside sidebar, then close via keyboard/click -> focus returns to toggle before inert
+  const firstRailBtn = page.getByTestId("chat-rail").locator("button[data-chat-rail-item]").first();
+  await firstRailBtn.focus();
+  await expect(firstRailBtn).toBeFocused();
+  await toggle.click();
+  await expect(slot).not.toHaveAttribute("data-open");
+  // Interrupt mid-flight (~80ms into 275ms transition) and reverse back open
+  await page.waitForTimeout(80);
+  const midWidth = await slot.evaluate((el) => el.getBoundingClientRect().width);
+  expect(midWidth).toBeGreaterThan(0);
+  expect(midWidth).toBeLessThan(248);
+  await toggle.click();
+  await expect(slot).toHaveAttribute("data-open", "true");
+  await page.waitForTimeout(320);
+  const finalWidth = await slot.evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  expect(finalWidth).toBe(248);
+
+  // Narrow viewport (<760px): overlay drawer + scrim
+  await page.setViewportSize({ width: 640, height: 760 });
+  await toggle.click();
+  await expect(slot).toHaveAttribute("data-open", "true");
+  await expect(page.getByTestId("chat-rail-scrim")).toBeVisible();
+  if (EVIDENCE_DIR) {
+    await page.waitForTimeout(320);
+    await page.screenshot({ path: `${EVIDENCE_DIR}/06-narrow-overlay-dark.png` });
+  }
+  await page.keyboard.press("Escape");
+  await expect(slot).not.toHaveAttribute("data-open");
+  await expect(toggle).toBeFocused();
+
+  // Reduced motion: duration drops to 0ms
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const dur = await slot.evaluate((el) => getComputedStyle(el).transitionDuration);
+  expect(dur).toBe("0s, 0s");
+});

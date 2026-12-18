@@ -12,6 +12,7 @@
   /* The traffic lights' room at the chrome strip's start (hiddenInset). */
   --chrome-lights: 84px;
   --chrome-button: 28px;
+  --chrome-button-compact: 24px;
   /* The companion: one surface in four forms (companion-geometry.ts mirrors
      the geometry). Form changes glide on the layout clock, the faces
      cross-fade on the feedback clock, the entering one a beat late. */
@@ -27,6 +28,41 @@
   /* Full-area mode's left chat navigation column. */
   --chat-rail-width: 248px;
   --chat-rail-row-height: 36px;
+  --chat-rail-primary-height: 46px;
+  --chat-rail-thread-height: 30px;
+  --chat-rail-radius: 11px;
+  --rail-duration: var(--duration-layout);
+  --rail-fade: 160ms;
+  --rail-scrim-fade: 200ms;
+  --rail-glide: -12px;
+  /* Bot typographic monogram tile (Option I1). */
+  --monogram-size: 24px;
+  --monogram-radius: 7px;
+  --monogram-radius-sm: 6px;
+  --monogram-font: 10px;
+  --monogram-pip: 7px;
+  --monogram-pip-offset: -2px;
+  --monogram-pip-border: 1.5px solid var(--surface-nav);
+  --rail-expand-size: 20px;
+  --rail-chevron-size: 11px;
+  --rail-thread-dot: 5px;
+  --rail-mini-glyph: 12px;
+  --rail-eye-glyph: 14px;
+  --popover-thread-dot: 6px;
+  /* Scoped liquid-glass-like selected pill tokens (list-selection surfaces
+     only: sidebar, ⌘K, local title switchers, Settings rail). Pure CSS
+     luminance gradient + top specular + rim + soft depth; zero backdrop blur. */
+  --pill-selected-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.125) 0%, rgba(255, 255, 255, 0.058) 100%);
+  --pill-selected-border: 1px solid rgba(255, 255, 255, 0.13);
+  --pill-selected-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --pill-selected-shadow: 0 2px 8px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --pill-focus-border: 1px solid rgba(255, 255, 255, 0.15);
+  --pill-selected-focus-border: 1px solid rgba(255, 255, 255, 0.26);
+  --pill-ancestor-bg: rgba(255, 255, 255, 0.045);
+  /* Local title navigation & scoped thread popovers. */
+  --popover-width-chat: 280px;
+  --popover-width-thread: 308px;
+  --popover-max-height: 360px;
   /* The docked side's width and drag range (SIDE_WIDTH in shared/profiles.ts). */
   --side-width: 380px;
   --side-min: 320px;
@@ -178,6 +214,30 @@
   --dot-color: #000000;
   --dot-alpha: 0.075;
   --dot-hover-alpha: 0.32;
+  --pill-selected-bg: linear-gradient(180deg, #ffffff 0%, #f7f7f9 100%);
+  --pill-selected-border: 1px solid rgba(0, 0, 0, 0.09);
+  --pill-selected-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.98);
+  --pill-selected-shadow: 0 2px 6px rgba(0, 0, 0, 0.075), 0 1px 2px rgba(0, 0, 0, 0.045);
+  --pill-focus-border: 1px solid rgba(0, 0, 0, 0.18);
+  --pill-selected-focus-border: 1px solid rgba(0, 0, 0, 0.28);
+  --pill-ancestor-bg: rgba(0, 0, 0, 0.04);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --pill-selected-bg: #2b2b2d;
+    --pill-selected-border: 1.5px solid var(--border-control);
+    --pill-selected-highlight: inset 0 0 0 0 transparent;
+    --pill-selected-shadow: none;
+    --pill-ancestor-bg: var(--surface-2);
+  }
+  :root[data-theme="light"] {
+    --pill-selected-bg: #ffffff;
+    --pill-selected-border: 1.5px solid var(--border-control);
+    --pill-selected-highlight: inset 0 0 0 0 transparent;
+    --pill-selected-shadow: none;
+    --pill-ancestor-bg: var(--surface-2);
+  }
 }
 
 /* Voice input (components/voice.tsx): the live meter and the menu. */
@@ -201,6 +261,10 @@
     --send-duration: 0ms;
     --drive-pill-drop: 0px;
     --drive-flash-duration: 0ms;
+    --rail-duration: 0ms;
+    --rail-fade: 0ms;
+    --rail-scrim-fade: 0ms;
+    --rail-glide: 0px;
   }
 }
 

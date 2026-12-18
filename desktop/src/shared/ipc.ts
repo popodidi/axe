@@ -393,6 +393,11 @@ export const validate = {
       if (r.kind !== "direct" && r.kind !== "thread") throw new InvalidPayload("kind: expected direct or thread");
       out.kind = r.kind;
     }
+    if (r.parent_chat_id !== undefined) out.parent_chat_id = id(r.parent_chat_id, "parent_chat_id");
+    if (r.archived !== undefined) {
+      if (typeof r.archived !== "boolean") throw new InvalidPayload("archived: boolean");
+      out.archived = r.archived;
+    }
     if (r.cursor !== undefined) out.cursor = text(r.cursor, "cursor", 128);
     return [out] as const;
   },
@@ -629,6 +634,26 @@ export const validate = {
         const chatKind = optChatKind(r.chatKind);
         return [{ kind: "chats.search", q, ...(chatKind ? { chatKind } : {}), limit }] as const;
       }
+      case "chat.threads": {
+        const parentChatId = id(r.parentChatId, "parentChatId");
+        const q = r.q === undefined ? undefined : text(r.q, "q", 200);
+        let archived: boolean | undefined;
+        if (r.archived !== undefined) {
+          if (typeof r.archived !== "boolean") throw new InvalidPayload("archived: boolean");
+          archived = r.archived;
+        }
+        const limit = id(r.limit, "limit");
+        if (limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
+        return [
+          {
+            kind: "chat.threads",
+            parentChatId,
+            ...(q !== undefined ? { q } : {}),
+            ...(archived !== undefined ? { archived } : {}),
+            limit,
+          },
+        ] as const;
+      }
       case "search.resources": {
         const q = text(r.q, "q", 200);
         let kinds: ("bot" | "task" | "doc" | "blob")[] | undefined;
@@ -692,6 +717,23 @@ export const validate = {
         if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
         const chatKind = optChatKind(r.chatKind);
         parsedScope = { kind: "chats.search", q: text(r.q, "q", 200), ...(chatKind ? { chatKind } : {}), ...(limit !== undefined ? { limit } : {}) };
+      } else if (r.kind === "chat.threads") {
+        const parentChatId = id(r.parentChatId, "parentChatId");
+        const q = r.q === undefined ? undefined : text(r.q, "q", 200);
+        let archived: boolean | undefined;
+        if (r.archived !== undefined) {
+          if (typeof r.archived !== "boolean") throw new InvalidPayload("archived: boolean");
+          archived = r.archived;
+        }
+        const limit = optId(r.limit, "limit");
+        if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
+        parsedScope = {
+          kind: "chat.threads",
+          parentChatId,
+          ...(q !== undefined ? { q } : {}),
+          ...(archived !== undefined ? { archived } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        };
       } else if (r.kind === "search.resources") {
         const q = r.q === undefined ? "" : text(r.q, "q", 200);
         const scope = r.scope === undefined ? undefined : text(r.scope, "scope", 64);
@@ -759,6 +801,26 @@ export const validate = {
         if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
         const chatKind = optChatKind(r.chatKind);
         return [{ type: "loadMoreChats", q, ...(chatKind ? { chatKind } : {}), ...(limit !== undefined ? { limit } : {}) }] as const;
+      }
+      case "loadMoreThreads": {
+        const parentChatId = id(r.parentChatId, "parentChatId");
+        const q = r.q === undefined ? undefined : text(r.q, "q", 200);
+        let archived: boolean | undefined;
+        if (r.archived !== undefined) {
+          if (typeof r.archived !== "boolean") throw new InvalidPayload("archived: boolean");
+          archived = r.archived;
+        }
+        const limit = optId(r.limit, "limit");
+        if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
+        return [
+          {
+            type: "loadMoreThreads",
+            parentChatId,
+            ...(q !== undefined ? { q } : {}),
+            ...(archived !== undefined ? { archived } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+          },
+        ] as const;
       }
       case "createBot": {
         const [bot] = validate.createBot(r.bot);

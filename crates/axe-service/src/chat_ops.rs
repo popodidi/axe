@@ -415,13 +415,19 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
             )));
         }
     };
-    let (q, cursor, limit) = (
+    let (q, cursor, limit, parent_chat_id) = (
         c.req.query("q"),
         c.req.query("cursor"),
         query_num(c, "limit")?,
+        query_num(c, "parent_chat_id")?,
     );
     let conn = c.host.conn(true);
-    if q.is_none() && cursor.is_none() && limit.is_none() && kind.is_none() {
+    if q.is_none()
+        && cursor.is_none()
+        && limit.is_none()
+        && kind.is_none()
+        && parent_chat_id.is_none()
+    {
         let all = messaging::list(&conn, &who, c.req.query("bot"), archived)?;
         return Reply::ok(json!({ "chats": all }));
     }
@@ -444,6 +450,7 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
         c.req.query("bot"),
         archived,
         kind,
+        parent_chat_id,
         q.unwrap_or(""),
         after.as_ref(),
         limit,

@@ -10,6 +10,8 @@ export type {
   ChatsSearchSnapshot,
   ChatsSummaryDiff,
   ChatsSummarySnapshot,
+  ChatThreadsDiff,
+  ChatThreadsSnapshot,
   FormDetailSnapshot,
   HubAction,
   HubActionResult,
