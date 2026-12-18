@@ -63,6 +63,7 @@ type SubEntry = {
   latestSnapshot: ViewSnapshot;
   dirty: boolean;
   forceSnapshot: boolean;
+  paused: boolean;
   lastFlushAt: number;
   flushTimer: unknown;
 };
@@ -176,6 +177,7 @@ export class HubIpcBridge {
       latestSnapshot: snapshot,
       dirty: false,
       forceSnapshot: false,
+      paused: false,
       lastFlushAt: -Infinity,
       flushTimer: null,
     };
@@ -196,6 +198,26 @@ export class HubIpcBridge {
     const sub = this.subs.get(subId);
     if (!sub || sub.ownerId !== ownerId) return false;
     this.removeSub(sub);
+    return true;
+  }
+
+  /** Pauses or resumes patch delivery for one subscription (e.g. occluded pane). */
+  setPaused(ownerId: number, subId: string, paused: boolean): boolean {
+    const sub = this.subs.get(subId);
+    if (!sub || sub.ownerId !== ownerId) return false;
+    if (sub.paused === paused) return true;
+    sub.paused = paused;
+    if (paused) {
+      if (sub.flushTimer !== null) {
+        this.clock.clearTimeout(sub.flushTimer);
+        sub.flushTimer = null;
+      }
+      return true;
+    }
+    if (sub.dirty && !this.suspended.has(sub.ownerId)) {
+      sub.forceSnapshot = true;
+      this.flushSub(sub);
+    }
     return true;
   }
 
@@ -295,7 +317,7 @@ export class HubIpcBridge {
     sub.latestSnapshot = snapshot;
     sub.dirty = true;
 
-    if (this.suspended.has(sub.ownerId)) return;
+    if (this.suspended.has(sub.ownerId) || sub.paused) return;
 
     const now = this.clock.now();
     if (sub.flushTimer === null && (this.flushMs <= 0 || now - sub.lastFlushAt >= this.flushMs)) {
@@ -317,7 +339,7 @@ export class HubIpcBridge {
       this.cleanupOwner(sub.ownerId);
       return;
     }
-    if (this.suspended.has(sub.ownerId)) return;
+    if (this.suspended.has(sub.ownerId) || sub.paused) return;
 
     const patch: ViewPatch = computePatch(
       sub.subId,

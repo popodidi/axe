@@ -122,22 +122,21 @@ describe("refs in a message", () => {
     const p = await screen.findByRole("dialog", { name: "Preview of task:3675" });
     expect(p.textContent).toContain("Chat primitive components");
     expect(p.textContent).toContain("escalated");
-    expect(p.textContent).toContain("Click to open in Portal ↗");
+    expect(p.textContent).toContain("Click to open in canvas");
     await user.keyboard("{Escape}");
     await settle();
     expect(screen.queryByRole("dialog", { name: "Preview of task:3675" })).toBeNull();
   });
 
-  it("opens a ref: the Portal, a blob by Main's signed link, a chat in the app", async () => {
+  it("opens doc/task/blob refs in the canvas and non-canvas refs in the Portal", async () => {
     const { api, user } = setup("Two refs.", ["task:3674", `blob:${SHA}`]);
     await eventually(() => expect(dock(message("Two refs."))).toBeTruthy());
     const d = dock(message("Two refs."))!;
     await user.click(await within(d).findByRole("button", { name: /^task:3674 / }));
     await user.click(await within(d).findByRole("button", { name: /^blob:/ }));
-    // Main turns `blob:` into a freshly signed link (ipc.test.ts); the
-    // renderer never builds a /b/ URL itself.
-    expect(api.calls.filter((c) => c.method === "openPortal").map((c) => c.args[0])).toEqual(["task:3674", `blob:${SHA}`]);
-    expect(within(d).getByRole("button", { name: /^blob:/ }).textContent).toContain("Open ↗");
+    // Task and blob refs now open in the canvas via central link dispatch instead of Portal.
+    expect(api.calls.filter((c) => c.method === "openPortal")).toEqual([]);
+    expect(within(d).getByRole("button", { name: /^blob:/ }).textContent).toContain("Open");
   });
 
   it("switches to a chat ref in the app", async () => {

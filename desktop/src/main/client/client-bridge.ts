@@ -887,4 +887,99 @@ export class ClientBridge {
     if (range) headers.range = range;
     return this.deps.fetch(`${this.serverUrl}/api/blobs/${sha256}`, { headers });
   }
+
+  /** Canvas primitive reads (routed exclusively through Main's AxeDataHub). */
+  getDoc(path: string, version?: string, signal?: AbortSignal) {
+    const p = new URLSearchParams({ path });
+    if (version) p.set("version", version);
+    return this.request<import("@axe-os/api-types").DocBody>("GET", `/api/docs/file?${p}`, undefined, signal);
+  }
+
+  async getDocLog(path: string, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").DocVersion[]>> {
+    const p = new URLSearchParams({ path });
+    const r = await this.request<unknown>("GET", `/api/docs/log?${p}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").DocVersion[]) : [] } : r;
+  }
+
+  async getDocComments(path: string, version?: string, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").DocCommentList>> {
+    const p = new URLSearchParams({ path });
+    if (version) p.set("version", version);
+    const r = await this.request<unknown>("GET", `/api/docs/comments?${p}`, undefined, signal);
+    if (!r.ok) return r;
+    const v = r.value as { comments?: unknown; version?: unknown } | unknown[];
+    if (Array.isArray(v)) {
+      return { ok: true, value: { comments: v as import("@axe-os/api-types").DocComment[], version } };
+    }
+    const comments = Array.isArray(v?.comments) ? (v.comments as import("@axe-os/api-types").DocComment[]) : [];
+    return { ok: true, value: { comments, version: typeof v?.version === "string" ? v.version : version } };
+  }
+
+  async getBlobMeta(sha256: string, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").BlobMeta>> {
+    const sha = sha256.toLowerCase();
+    const refRes = await this.resolveRefs([`blob:${sha}`], signal);
+    const meta: import("@axe-os/api-types").BlobMeta = { sha256: sha };
+    if (refRes.ok && refRes.value.length > 0) {
+      const ref = refRes.value[0];
+      if (ref.status === "missing") return fail(404, `Blob ${sha.slice(0, 12)} not found`);
+      if (typeof ref.title === "string") meta.name = ref.title;
+      if (typeof ref.mime === "string") meta.content_type = ref.mime;
+      if (typeof ref.size === "number") meta.size = ref.size;
+    }
+    if (!meta.content_type || meta.size === undefined) {
+      try {
+        const head = await this.raw("HEAD", `/api/blobs/${sha}`, undefined, undefined, signal);
+        if (head.ok) {
+          const ct = head.headers.get("content-type");
+          const cl = head.headers.get("content-length");
+          if (ct && !meta.content_type) meta.content_type = ct;
+          if (cl && meta.size === undefined) {
+            const parsed = Number(cl);
+            if (Number.isFinite(parsed) && parsed >= 0) meta.size = parsed;
+          }
+        } else if (!refRes.ok) {
+          return fail(head.status, `HTTP ${head.status}`);
+        }
+      } catch {
+        if (!refRes.ok) return refRes;
+      }
+    }
+    return { ok: true, value: meta };
+  }
+
+  getTask(taskId: number, signal?: AbortSignal) {
+    return this.request<import("@axe-os/api-types").Task>("GET", `/api/tasks/${taskId}`, undefined, signal);
+  }
+
+  async getTaskEvents(taskId: number, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").TaskEvent[]>> {
+    const r = await this.request<unknown>("GET", `/api/tasks/${taskId}/events`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").TaskEvent[]) : [] } : r;
+  }
+
+  async listTasks(opts?: { state?: string }, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").TaskSummary[]>> {
+    const r = await this.request<{ tasks?: unknown } | unknown[]>("GET", "/api/tasks?all=1&fields=list", undefined, signal);
+    if (!r.ok) return r;
+    const raw = Array.isArray(r.value) ? r.value : Array.isArray(r.value?.tasks) ? r.value.tasks : [];
+    const list = raw as import("@axe-os/api-types").TaskSummary[];
+    return { ok: true, value: opts?.state ? list.filter((t) => t.state === opts.state) : list };
+  }
+
+  async listTunnels(signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").Tunnel[]>> {
+    const r = await this.request<unknown>("GET", "/api/tunnels", undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Tunnel[]) : [] } : r;
+  }
+
+  getTunnel(tunnelId: string, signal?: AbortSignal) {
+    return this.request<import("@axe-os/api-types").TunnelDetail>("GET", `/api/tunnels/${encodeURIComponent(tunnelId)}`, undefined, signal);
+  }
+
+  getStats(metric: "cost" | "history" | "attention" | "flow", q?: import("@axe-os/api-types").StatsQuery, signal?: AbortSignal) {
+    const p = new URLSearchParams();
+    if (q?.since) p.set("since", q.since);
+    if (q?.until) p.set("until", q.until);
+    if (q?.breakdown) p.set("breakdown", q.breakdown);
+    if (q?.stepDays !== undefined) p.set("step_days", String(q.stepDays));
+    if (q?.bot) p.set("bot", q.bot);
+    const qs = p.toString();
+    return this.request<import("@axe-os/api-types").StatsData>("GET", `/api/stats/${metric}${qs ? `?${qs}` : ""}`, undefined, signal);
+  }
 }

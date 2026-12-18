@@ -1,0 +1,292 @@
+/* Canvas split-tree inside [data-testid="workspace"]:
+   - Inset by --canvas-inset (6px) so panes never sit flush against .workspace's rim.
+   - Concentric --canvas-pane-radius (8px) corners and --canvas-gutter (6px) gutters.
+   - Seamless pane headers: continuous --surface-overlay surface with zero
+     horizontal header/body divider or contrasting header fill (#1090). */
+.canvas {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: var(--canvas-inset);
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-overlay);
+}
+
+.tree {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.split {
+  display: grid;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.split[data-direction="horizontal"] {
+  grid-template-columns: minmax(0, var(--split-first, 50%)) var(--canvas-gutter) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.split[data-direction="vertical"] {
+  grid-template-rows: minmax(0, var(--split-first, 50%)) var(--canvas-gutter) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.slot {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.gutter {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  user-select: none;
+  touch-action: none;
+}
+
+.split[data-direction="horizontal"] > .gutter {
+  cursor: col-resize;
+}
+
+.split[data-direction="vertical"] > .gutter {
+  cursor: row-resize;
+}
+
+.gutter::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  transition: background-color var(--transition-hover);
+}
+
+.gutter:hover::before,
+.gutter[data-dragging]::before {
+  background: var(--border-control-color);
+}
+
+.ratioPill {
+  position: absolute;
+  z-index: 4;
+  padding: var(--space-quarter) var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-overlay);
+}
+
+.pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--canvas-pane-radius);
+  background: var(--surface-overlay);
+  border: var(--canvas-pane-border);
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: canvas-pane;
+}
+
+.pane[data-focused] {
+  box-shadow: var(--canvas-pane-focus-ring);
+}
+
+.pane[data-drop-target] {
+  outline: var(--drive-dot-border);
+  outline-color: var(--status-info);
+}
+
+/* Seamless header (#1090): same continuous surface, zero divider, hierarchy via spacing/type. */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-height: var(--canvas-header-height);
+  padding: 0 var(--space-snug);
+  background: transparent;
+  border-bottom: none;
+  flex: 0 0 auto;
+  user-select: none;
+}
+
+.headerMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 auto;
+  cursor: grab;
+}
+
+.headerMeta:active {
+  cursor: grabbing;
+}
+
+.kind {
+  flex: 0 0 auto;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label);
+}
+
+.title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.badge {
+  flex: 0 0 auto;
+  padding: 0 var(--space-half);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+
+.badge[data-tone="info"] {
+  color: var(--status-info);
+}
+
+.badge[data-tone="warning"] {
+  color: var(--status-warn);
+}
+
+.badge[data-tone="danger"] {
+  color: var(--status-bad);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-quarter);
+  flex: 0 0 auto;
+  opacity: 0.72;
+  transition: opacity var(--transition-hover);
+}
+
+.pane:hover .actions,
+.pane[data-focused] .actions,
+.actions:focus-within {
+  opacity: 1;
+}
+
+.actionBtn {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--action-button);
+  height: var(--action-button);
+  padding: 0 var(--space-half);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover);
+}
+
+.actionBtn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.actionBtn[aria-pressed="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+.body {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Narrow overflow mode: top switcher pills + single comfortable focused reading pane. */
+.switcher {
+  display: flex;
+  align-items: center;
+  gap: var(--space-half);
+  padding: 0 0 var(--canvas-inset);
+  overflow-x: auto;
+  flex: 0 0 auto;
+  scrollbar-width: thin;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-half);
+  min-height: var(--chrome-button);
+  padding: 0 var(--space-1);
+  border: var(--canvas-pane-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover);
+}
+
+.pill:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.pill[aria-selected="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.unsupported {
+  padding: var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+}

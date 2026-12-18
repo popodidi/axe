@@ -31,12 +31,17 @@ import {
   type SearchKind,
   type SttView,
 } from "@axe-os/api-types";
+import { viewKey } from "./diff";
 import type {
   AxeTransport,
+  BlobMetaSnapshot,
   BotsListSnapshot,
   ChatMessagesSnapshot,
   ChatsSearchSnapshot,
   ChatsSummarySnapshot,
+  DocCommentsSnapshot,
+  DocDetailSnapshot,
+  DocLogSnapshot,
   FormDetailSnapshot,
   HubAction,
   HubActionResult,
@@ -48,7 +53,16 @@ import type {
   RefsBatchSnapshot,
   RuntimesListSnapshot,
   SearchResourcesSnapshot,
+  StatsAttentionSnapshot,
+  StatsCostSnapshot,
+  StatsFlowSnapshot,
+  StatsHistorySnapshot,
+  TaskDetailSnapshot,
+  TaskEventsSnapshot,
+  TasksListSnapshot,
   TouchScope,
+  TunnelsDetailSnapshot,
+  TunnelsListSnapshot,
   ViewSnapshot,
   ViewSnapshotFor,
   ViewSpec,
@@ -66,6 +80,11 @@ export const DEFAULT_FRESH_MS = {
   runtimes: 15_000,
   forms: 15_000,
   nodeStt: 15_000,
+  docs: 15_000,
+  blobs: 60_000,
+  tasks: 15_000,
+  tunnels: 15_000,
+  stats: 30_000,
 } as const;
 
 export const DEFAULT_COALESCE_MS = 250;
@@ -208,6 +227,59 @@ type NodeSttSlice = {
   lastUnobservedAt: number | null;
 };
 
+type CanvasResourceSpec = Extract<
+  ViewSpec,
+  | { kind: "doc.detail" }
+  | { kind: "doc.log" }
+  | { kind: "doc.comments" }
+  | { kind: "blob.meta" }
+  | { kind: "task.detail" }
+  | { kind: "task.events" }
+  | { kind: "tasks.list" }
+  | { kind: "tunnels.list" }
+  | { kind: "tunnels.detail" }
+  | { kind: "stats.cost" }
+  | { kind: "stats.history" }
+  | { kind: "stats.attention" }
+  | { kind: "stats.flow" }
+>;
+
+type CanvasViewSlice = {
+  key: string;
+  spec: CanvasResourceSpec;
+  data: unknown;
+  status: ViewStatus;
+  error: string | null;
+  updatedAt: number;
+  rev: number;
+  inFlight: InFlight | null;
+  refCount: number;
+  lastUnobservedAt: number | null;
+};
+
+function isCanvasResourceSpec(spec: { kind: string }): spec is CanvasResourceSpec {
+  switch (spec.kind) {
+    case "doc.detail":
+    case "doc.log":
+    case "doc.comments":
+    case "blob.meta":
+    case "task.detail":
+    case "task.events":
+    case "tasks.list":
+    case "tunnels.list":
+    case "tunnels.detail":
+    case "stats.cost":
+    case "stats.history":
+    case "stats.attention":
+    case "stats.flow":
+      return true;
+    default:
+      return false;
+  }
+}
+
+const MAX_UNOBSERVED_CANVAS_VIEWS = 60;
+
 type SubscriptionRecord = {
   id: number;
   spec: ViewSpec;
@@ -234,6 +306,11 @@ export class AxeDataHub {
     runtimes: number;
     forms: number;
     nodeStt: number;
+    docs: number;
+    blobs: number;
+    tasks: number;
+    tunnels: number;
+    stats: number;
   };
   private readonly coalesceMs: number;
   private readonly lingerMs: number;
@@ -302,6 +379,7 @@ export class AxeDataHub {
   private messagesByChat = new Map<number, MessagesSlice>();
   private chatSearches = new Map<string, SearchSlice>();
   private resourceSearches = new Map<string, ResourceSearchSlice>();
+  private canvasViews = new Map<string, CanvasViewSlice>();
 
   // Active subscriptions
   private subs = new Map<number, SubscriptionRecord>();
@@ -617,6 +695,25 @@ export class AxeDataHub {
     }
     this.resourceSearches = nextResourceSearches;
 
+    const nextCanvasViews = new Map<string, CanvasViewSlice>();
+    for (const [k, slice] of this.canvasViews) {
+      if (slice.refCount > 0) {
+        nextCanvasViews.set(k, {
+          key: k,
+          spec: slice.spec,
+          data: null,
+          status: "idle",
+          error: null,
+          updatedAt: 0,
+          rev: 0,
+          inFlight: null,
+          refCount: slice.refCount,
+          lastUnobservedAt: null,
+        });
+      }
+    }
+    this.canvasViews = nextCanvasViews;
+
     // Re-seed refCounts for subscribed refs.batch views
     for (const sub of this.subs.values()) {
       if (sub.spec.kind === "refs.batch") {
@@ -761,6 +858,26 @@ export class AxeDataHub {
       void this.fetchRuntimes(force);
       return;
     }
+    if (scope === "docs") {
+      this.refreshCanvasViews((s) => s.kind === "doc.detail" || s.kind === "doc.log" || s.kind === "doc.comments", force);
+      return;
+    }
+    if (scope === "blobs") {
+      this.refreshCanvasViews((s) => s.kind === "blob.meta", force);
+      return;
+    }
+    if (scope === "tasks") {
+      this.refreshCanvasViews((s) => s.kind === "task.detail" || s.kind === "task.events" || s.kind === "tasks.list", force);
+      return;
+    }
+    if (scope === "tunnels") {
+      this.refreshCanvasViews((s) => s.kind === "tunnels.list" || s.kind === "tunnels.detail", force);
+      return;
+    }
+    if (scope === "stats") {
+      this.refreshCanvasViews((s) => s.kind.startsWith("stats."), force);
+      return;
+    }
     if (scope.kind === "chat.messages") {
       const slice = this.messagesByChat.get(scope.chatId);
       if (slice) void this.fetchMessages(scope.chatId, slice.limit, force);
@@ -788,6 +905,15 @@ export class AxeDataHub {
     }
     if (scope.kind === "node.stt") {
       void this.fetchNodeStt(scope.node, force);
+      return;
+    }
+    if (scope.kind === "stats") {
+      const m = scope.metric;
+      this.refreshCanvasViews((s) => (m ? s.kind === `stats.${m}` : s.kind.startsWith("stats.")), force);
+      return;
+    }
+    if (isCanvasResourceSpec(scope)) {
+      void this.fetchCanvasView(scope, force);
     }
   }
 
@@ -846,6 +972,11 @@ export class AxeDataHub {
       }
     }
     if (staleRefs.length) this.queueRefs(staleRefs, force);
+    for (const slice of this.canvasViews.values()) {
+      if (slice.refCount > 0) {
+        void this.fetchCanvasView(slice.spec, force);
+      }
+    }
   }
 
   // ---- Live Events (from WS) ---------------------------------------------
@@ -887,6 +1018,19 @@ export class AxeDataHub {
         }
         if (wildcard || e.topics.some((t) => t === "bots" || t === "tasks" || t === "docs" || t === "blobs")) {
           this.invalidateResourceSearches();
+        }
+        if (wildcard || e.topics.includes("docs")) {
+          this.touch("docs", { force: true });
+        }
+        if (wildcard || e.topics.includes("blobs")) {
+          this.touch("blobs", { force: true });
+        }
+        if (wildcard || e.topics.includes("tasks") || e.topics.includes("activity")) {
+          this.touch("tasks", { force: true });
+          this.touch("stats", { force: true });
+        }
+        if (wildcard || e.topics.includes("tunnels")) {
+          this.touch("tunnels", { force: true });
         }
         return;
       }
@@ -2181,6 +2325,14 @@ export class AxeDataHub {
         slice.lastUnobservedAt = null;
         return;
       }
+      default: {
+        if (isCanvasResourceSpec(spec)) {
+          const slice = this.ensureCanvasViewSlice(spec);
+          slice.refCount++;
+          slice.lastUnobservedAt = null;
+        }
+        return;
+      }
     }
   }
 
@@ -2267,6 +2419,19 @@ export class AxeDataHub {
         }
         return;
       }
+      default: {
+        if (isCanvasResourceSpec(spec)) {
+          const slice = this.canvasViews.get(viewKey(spec));
+          if (slice) {
+            slice.refCount = Math.max(0, slice.refCount - 1);
+            if (slice.refCount === 0) {
+              slice.lastUnobservedAt = now;
+              this.schedulePrune();
+            }
+          }
+        }
+        return;
+      }
     }
   }
 
@@ -2301,6 +2466,11 @@ export class AxeDataHub {
         return;
       case "node.stt":
         void this.fetchNodeStt(spec.node, force);
+        return;
+      default:
+        if (isCanvasResourceSpec(spec)) {
+          void this.fetchCanvasView(spec, force);
+        }
         return;
     }
   }
@@ -2465,6 +2635,29 @@ export class AxeDataHub {
       hasUnobservedRemaining = true;
     }
 
+    // 6. Canvas resource views
+    const unobservedCanvas: CanvasViewSlice[] = [];
+    for (const slice of this.canvasViews.values()) {
+      if (slice.refCount > 0) continue;
+      if (slice.lastUnobservedAt !== null && now - slice.lastUnobservedAt >= this.lingerMs) {
+        slice.inFlight?.controller.abort();
+        this.canvasViews.delete(slice.key);
+      } else {
+        unobservedCanvas.push(slice);
+      }
+    }
+    if (unobservedCanvas.length > MAX_UNOBSERVED_CANVAS_VIEWS) {
+      unobservedCanvas.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
+      const excess = unobservedCanvas.length - MAX_UNOBSERVED_CANVAS_VIEWS;
+      for (let i = 0; i < excess; i++) {
+        unobservedCanvas[i].inFlight?.controller.abort();
+        this.canvasViews.delete(unobservedCanvas[i].key);
+      }
+      if (unobservedCanvas.length > excess) hasUnobservedRemaining = true;
+    } else if (unobservedCanvas.length > 0) {
+      hasUnobservedRemaining = true;
+    }
+
     if (hasUnobservedRemaining) this.schedulePrune();
   }
 
@@ -2622,6 +2815,156 @@ export class AxeDataHub {
           node: spec.node,
           status: slice?.status ?? "idle",
           stt: slice?.data ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "doc.detail": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: DocDetailSnapshot = {
+          kind: "doc.detail",
+          path: spec.path,
+          ...(spec.version !== undefined ? { version: spec.version } : {}),
+          status: slice?.status ?? "idle",
+          doc: (slice?.data as DocDetailSnapshot["doc"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "doc.log": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: DocLogSnapshot = {
+          kind: "doc.log",
+          path: spec.path,
+          status: slice?.status ?? "idle",
+          versions: (slice?.data as DocLogSnapshot["versions"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "doc.comments": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: DocCommentsSnapshot = {
+          kind: "doc.comments",
+          path: spec.path,
+          ...(spec.version !== undefined ? { version: spec.version } : {}),
+          status: slice?.status ?? "idle",
+          comments: (slice?.data as DocCommentsSnapshot["comments"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "blob.meta": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: BlobMetaSnapshot = {
+          kind: "blob.meta",
+          sha256: spec.sha256,
+          status: slice?.status ?? "idle",
+          meta: (slice?.data as BlobMetaSnapshot["meta"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "task.detail": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: TaskDetailSnapshot = {
+          kind: "task.detail",
+          taskId: spec.taskId,
+          status: slice?.status ?? "idle",
+          task: (slice?.data as TaskDetailSnapshot["task"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "task.events": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: TaskEventsSnapshot = {
+          kind: "task.events",
+          taskId: spec.taskId,
+          status: slice?.status ?? "idle",
+          events: (slice?.data as TaskEventsSnapshot["events"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "tasks.list": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: TasksListSnapshot = {
+          kind: "tasks.list",
+          ...(spec.state !== undefined ? { state: spec.state } : {}),
+          status: slice?.status ?? "idle",
+          tasks: (slice?.data as TasksListSnapshot["tasks"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "tunnels.list": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: TunnelsListSnapshot = {
+          kind: "tunnels.list",
+          status: slice?.status ?? "idle",
+          tunnels: (slice?.data as TunnelsListSnapshot["tunnels"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "tunnels.detail": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: TunnelsDetailSnapshot = {
+          kind: "tunnels.detail",
+          tunnelId: spec.tunnelId,
+          status: slice?.status ?? "idle",
+          tunnel: (slice?.data as TunnelsDetailSnapshot["tunnel"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "stats.cost": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: StatsCostSnapshot = {
+          kind: "stats.cost",
+          ...(spec.since !== undefined ? { since: spec.since } : {}),
+          ...(spec.until !== undefined ? { until: spec.until } : {}),
+          ...(spec.breakdown !== undefined ? { breakdown: spec.breakdown } : {}),
+          status: slice?.status ?? "idle",
+          data: (slice?.data as StatsCostSnapshot["data"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "stats.history": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: StatsHistorySnapshot = {
+          kind: "stats.history",
+          ...(spec.since !== undefined ? { since: spec.since } : {}),
+          ...(spec.until !== undefined ? { until: spec.until } : {}),
+          status: slice?.status ?? "idle",
+          data: (slice?.data as StatsHistorySnapshot["data"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "stats.attention": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: StatsAttentionSnapshot = {
+          kind: "stats.attention",
+          ...(spec.since !== undefined ? { since: spec.since } : {}),
+          ...(spec.until !== undefined ? { until: spec.until } : {}),
+          ...(spec.bot !== undefined ? { bot: spec.bot } : {}),
+          status: slice?.status ?? "idle",
+          data: (slice?.data as StatsAttentionSnapshot["data"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "stats.flow": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: StatsFlowSnapshot = {
+          kind: "stats.flow",
+          ...(spec.since !== undefined ? { since: spec.since } : {}),
+          ...(spec.until !== undefined ? { until: spec.until } : {}),
+          status: slice?.status ?? "idle",
+          data: (slice?.data as StatsFlowSnapshot["data"]) ?? null,
           error: slice?.error ?? null,
         };
         return snap;
@@ -2836,6 +3179,147 @@ export class AxeDataHub {
     }
   }
 
+  private ensureCanvasViewSlice(spec: CanvasResourceSpec): CanvasViewSlice {
+    const key = viewKey(spec);
+    let slice = this.canvasViews.get(key);
+    if (!slice) {
+      slice = {
+        key,
+        spec,
+        data: null,
+        status: "idle",
+        error: null,
+        updatedAt: 0,
+        rev: 0,
+        inFlight: null,
+        refCount: 0,
+        lastUnobservedAt: null,
+      };
+      this.canvasViews.set(key, slice);
+    }
+    return slice;
+  }
+
+  private canvasFreshMs(spec: CanvasResourceSpec): number {
+    switch (spec.kind) {
+      case "doc.detail":
+      case "doc.log":
+      case "doc.comments":
+        return this.freshMs.docs;
+      case "blob.meta":
+        return this.freshMs.blobs;
+      case "task.detail":
+      case "task.events":
+      case "tasks.list":
+        return this.freshMs.tasks;
+      case "tunnels.list":
+      case "tunnels.detail":
+        return this.freshMs.tunnels;
+      case "stats.cost":
+      case "stats.history":
+      case "stats.attention":
+      case "stats.flow":
+        return this.freshMs.stats;
+    }
+  }
+
+  private refreshCanvasViews(pred: (spec: CanvasResourceSpec) => boolean, force: boolean): void {
+    for (const slice of this.canvasViews.values()) {
+      if (slice.refCount > 0 && pred(slice.spec)) {
+        void this.fetchCanvasView(slice.spec, force);
+      }
+    }
+  }
+
+  private async fetchCanvasView(spec: CanvasResourceSpec, force: boolean): Promise<void> {
+    if (this.disposed || !this.connected) return;
+    const slice = this.ensureCanvasViewSlice(spec);
+    const now = this.clock.now();
+    const fresh = this.canvasFreshMs(spec);
+    if (!force && slice.status === "ready" && now - slice.updatedAt < fresh) return;
+    if (slice.inFlight && !force) return;
+    if (slice.inFlight) {
+      slice.inFlight.controller.abort();
+      slice.inFlight = null;
+    }
+    const fetcher = (signal: AbortSignal): Promise<Result<unknown>> | null => {
+      switch (spec.kind) {
+        case "doc.detail":
+          return this.transport.getDoc ? this.transport.getDoc(spec.path, spec.version, signal) : null;
+        case "doc.log":
+          return this.transport.getDocLog ? this.transport.getDocLog(spec.path, signal) : null;
+        case "doc.comments":
+          return this.transport.getDocComments ? this.transport.getDocComments(spec.path, spec.version, signal) : null;
+        case "blob.meta":
+          return this.transport.getBlobMeta ? this.transport.getBlobMeta(spec.sha256, signal) : null;
+        case "task.detail":
+          return this.transport.getTask ? this.transport.getTask(spec.taskId, signal) : null;
+        case "task.events":
+          return this.transport.getTaskEvents ? this.transport.getTaskEvents(spec.taskId, signal) : null;
+        case "tasks.list":
+          return this.transport.listTasks ? this.transport.listTasks({ state: spec.state }, signal) : null;
+        case "tunnels.list":
+          return this.transport.listTunnels ? this.transport.listTunnels(signal) : null;
+        case "tunnels.detail":
+          return this.transport.getTunnel ? this.transport.getTunnel(spec.tunnelId, signal) : null;
+        case "stats.cost":
+          return this.transport.getStats
+            ? this.transport.getStats("cost", { since: spec.since, until: spec.until, breakdown: spec.breakdown }, signal)
+            : null;
+        case "stats.history":
+          return this.transport.getStats ? this.transport.getStats("history", { since: spec.since, until: spec.until }, signal) : null;
+        case "stats.attention":
+          return this.transport.getStats
+            ? this.transport.getStats("attention", { since: spec.since, until: spec.until, bot: spec.bot }, signal)
+            : null;
+        case "stats.flow":
+          return this.transport.getStats ? this.transport.getStats("flow", { since: spec.since, until: spec.until }, signal) : null;
+      }
+    };
+    const controller = new AbortController();
+    const call = fetcher(controller.signal);
+    if (!call) {
+      slice.status = "error";
+      slice.error = `Transport does not support ${spec.kind}`;
+      slice.rev++;
+      this.notifyCanvasView(slice.key);
+      return;
+    }
+    const epoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const promise = (async () => {
+      const res = await call;
+      if (this.disposed || epoch !== this.epoch || slice.inFlight?.controller !== controller) return;
+      slice.inFlight = null;
+      if (res.ok) {
+        slice.data = res.value;
+        slice.status = "ready";
+        slice.error = null;
+        slice.updatedAt = this.clock.now();
+        slice.rev++;
+      } else {
+        slice.status = "error";
+        slice.error = res.error;
+        slice.rev++;
+      }
+      this.notifyCanvasView(slice.key);
+    })();
+    slice.inFlight = { controller, epoch, startSeq, promise };
+    if (slice.status === "idle") {
+      slice.status = "loading";
+      this.notifyCanvasView(slice.key);
+    }
+    await promise;
+  }
+
+  private notifyCanvasView(key: string): void {
+    for (const sub of this.subs.values()) {
+      if (isCanvasResourceSpec(sub.spec) && viewKey(sub.spec) === key) {
+        this.emitSub(sub);
+      }
+    }
+  }
+
   // ---- Cleanup Helpers ---------------------------------------------------
 
   private abortAllInFlight(): void {
@@ -2885,6 +3369,12 @@ export class AxeDataHub {
         s.inFlight = null;
       }
     }
+    for (const s of this.canvasViews.values()) {
+      if (s.inFlight) {
+        s.inFlight.controller.abort();
+        s.inFlight = null;
+      }
+    }
     for (const c of this.refControllers) c.abort();
     this.refControllers.clear();
     this.refInFlight.clear();
@@ -2928,6 +3418,8 @@ function touchKey(scope: TouchScope): string {
   if (scope.kind === "form.detail") return `form.detail:${scope.formId}`;
   if (scope.kind === "node.stt") return `node.stt:${scope.node}`;
   if (scope.kind === "search.resources") return resourceSearchKey(scope);
+  if (scope.kind === "stats") return `stats:${scope.metric ?? "all"}`;
+  if (isCanvasResourceSpec(scope)) return viewKey(scope);
   return `chats.search:${scope.limit ?? DEFAULT_SEARCH_LIMIT}:${scope.chatKind ?? ""}:${scope.q.trim()}`;
 }
 

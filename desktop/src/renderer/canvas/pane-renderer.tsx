@@ -1,0 +1,33 @@
+/**
+ * Dispatches a mounted `canvas.component.v1` `PaneInstance` to its host-owned
+ * bundled preset renderer (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`).
+ *
+ * Non-bundled (`source: "store"`) components are schema-validated by the
+ * shared contract in Phase 1, but generated execution is intentionally gated
+ * until Phase 3.
+ */
+import type { CanvasBoxHost, PaneInstance } from "../../shared/canvas/contract";
+import { BlobPreset } from "./presets/blob-preset";
+import { ChatPreset } from "./presets/chat-preset";
+import { DocPreset } from "./presets/doc-preset";
+import { TaskPreset } from "./presets/task-preset";
+import styles from "./canvas-workspace.module.css";
+
+export function PaneContent({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+  switch (pane.componentId) {
+    case "axe.doc":
+      return <DocPreset pane={pane} host={host} />;
+    case "axe.blob":
+      return <BlobPreset pane={pane} host={host} />;
+    case "axe.task":
+      return <TaskPreset pane={pane} host={host} />;
+    case "axe.chat":
+      return <ChatPreset pane={pane} host={host} />;
+    default:
+      return (
+        <div className={styles.unsupported} role="status">
+          Component <code>{pane.componentId}</code> is validated under <code>canvas.component.v1</code>; sandboxed execution lands in Phase 3.
+        </div>
+      );
+  }
+}

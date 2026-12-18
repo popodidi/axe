@@ -52,10 +52,13 @@ export type AxeApi = {
   // Main-hosted data hub (packages/data-hub): bounded per-view subscriptions.
   hubSubscribe(view: ViewSpec): Promise<Result<{ subId: string; rev: number; snapshot: ViewSnapshot }>>;
   hubUnsubscribe(subId: string): void;
+  hubSetPaused?(subId: string, paused: boolean): void;
   hubTouch(scope: TouchScope, opts?: { force?: boolean }): void;
   hubAction<A extends HubAction>(action: A): Promise<HubActionResult<A>>;
   hubResync(subId: string): Promise<Result<{ rev: number; snapshot: ViewSnapshot }>>;
   onHubPatch(cb: (patch: ViewPatch) => void): () => void;
+  getWorkspace?(): Promise<unknown | null>;
+  setWorkspace?(state: unknown | null): void;
   retry(): Promise<Result<null>>;
   listChats(): Promise<Result<Chat[]>>;
   /** A page of chats by last activity whose title or bot matches `q`. */
@@ -222,10 +225,13 @@ export const CH = {
   event: "axe:event",
   hubSubscribe: "axe:hub-subscribe",
   hubUnsubscribe: "axe:hub-unsubscribe",
+  hubSetPaused: "axe:hub-set-paused",
   hubTouch: "axe:hub-touch",
   hubAction: "axe:hub-action",
   hubResync: "axe:hub-resync",
   hubPatch: "axe:hub-patch",
+  getWorkspace: "axe:get-workspace",
+  setWorkspace: "axe:set-workspace",
   retry: "axe:retry",
   listChats: "axe:list-chats",
   pageChats: "axe:page-chats",
@@ -670,6 +676,65 @@ export const validate = {
         const [node] = validate.nodeStt(r.node);
         return [{ kind: "node.stt", node }] as const;
       }
+      case "doc.detail": {
+        const path = text(r.path, "path", 512);
+        if (!path) throw new InvalidPayload("path: required");
+        const version = r.version === undefined ? undefined : text(r.version, "version", 128);
+        return [{ kind: "doc.detail", path, ...(version ? { version } : {}) }] as const;
+      }
+      case "doc.log": {
+        const path = text(r.path, "path", 512);
+        if (!path) throw new InvalidPayload("path: required");
+        return [{ kind: "doc.log", path }] as const;
+      }
+      case "doc.comments": {
+        const path = text(r.path, "path", 512);
+        if (!path) throw new InvalidPayload("path: required");
+        const version = r.version === undefined ? undefined : text(r.version, "version", 128);
+        return [{ kind: "doc.comments", path, ...(version ? { version } : {}) }] as const;
+      }
+      case "blob.meta": {
+        const sha256 = text(r.sha256, "sha256", 64).toLowerCase();
+        if (!SHA.test(sha256)) throw new InvalidPayload("sha256: 64 hex digits");
+        return [{ kind: "blob.meta", sha256 }] as const;
+      }
+      case "task.detail":
+        return [{ kind: "task.detail", taskId: id(r.taskId, "taskId") }] as const;
+      case "task.events":
+        return [{ kind: "task.events", taskId: id(r.taskId, "taskId") }] as const;
+      case "tasks.list": {
+        const state = r.state === undefined ? undefined : text(r.state, "state", 32);
+        return [{ kind: "tasks.list", ...(state ? { state } : {}) }] as const;
+      }
+      case "tunnels.list":
+        return [{ kind: "tunnels.list" }] as const;
+      case "tunnels.detail": {
+        const tunnelId = text(r.tunnelId, "tunnelId", 128);
+        if (!tunnelId) throw new InvalidPayload("tunnelId: required");
+        return [{ kind: "tunnels.detail", tunnelId }] as const;
+      }
+      case "stats.cost": {
+        const since = r.since === undefined ? undefined : text(r.since, "since", 64);
+        const until = r.until === undefined ? undefined : text(r.until, "until", 64);
+        const breakdown = r.breakdown === undefined ? undefined : text(r.breakdown, "breakdown", 32);
+        return [{ kind: "stats.cost", ...(since ? { since } : {}), ...(until ? { until } : {}), ...(breakdown ? { breakdown } : {}) }] as const;
+      }
+      case "stats.history": {
+        const since = r.since === undefined ? undefined : text(r.since, "since", 64);
+        const until = r.until === undefined ? undefined : text(r.until, "until", 64);
+        return [{ kind: "stats.history", ...(since ? { since } : {}), ...(until ? { until } : {}) }] as const;
+      }
+      case "stats.attention": {
+        const since = r.since === undefined ? undefined : text(r.since, "since", 64);
+        const until = r.until === undefined ? undefined : text(r.until, "until", 64);
+        const bot = r.bot === undefined ? undefined : text(r.bot, "bot", 64);
+        return [{ kind: "stats.attention", ...(since ? { since } : {}), ...(until ? { until } : {}), ...(bot ? { bot } : {}) }] as const;
+      }
+      case "stats.flow": {
+        const since = r.since === undefined ? undefined : text(r.since, "since", 64);
+        const until = r.until === undefined ? undefined : text(r.until, "until", 64);
+        return [{ kind: "stats.flow", ...(since ? { since } : {}), ...(until ? { until } : {}) }] as const;
+      }
       default:
         throw new InvalidPayload("view.kind: unknown view");
     }
@@ -679,9 +744,32 @@ export const validate = {
     if (!/^[a-z0-9_-]+$/i.test(s)) throw new InvalidPayload("subId: invalid id");
     return [s] as const;
   },
+  hubSetPaused(subId: unknown, paused: unknown): readonly [string, boolean] {
+    const [idVal] = validate.hubSubId(subId);
+    if (typeof paused !== "boolean") throw new InvalidPayload("paused: boolean");
+    return [idVal, paused] as const;
+  },
+  workspaceState(state: unknown): readonly [unknown | null] {
+    if (state === null || state === undefined) return [null] as const;
+    const r = record(state, "workspace");
+    if (JSON.stringify(r).length > 512 * 1024) throw new InvalidPayload("workspace: at most 512 KiB");
+    return [r] as const;
+  },
   hubTouch(scope: unknown, opts: unknown): readonly [TouchScope, { force?: boolean } | undefined] {
     let parsedScope: TouchScope;
-    if (scope === "subscribed" || scope === "chats" || scope === "refs" || scope === "bots" || scope === "nodes" || scope === "runtimes") {
+    if (
+      scope === "subscribed" ||
+      scope === "chats" ||
+      scope === "refs" ||
+      scope === "bots" ||
+      scope === "nodes" ||
+      scope === "runtimes" ||
+      scope === "docs" ||
+      scope === "blobs" ||
+      scope === "tasks" ||
+      scope === "tunnels" ||
+      scope === "stats"
+    ) {
       parsedScope = scope;
     } else {
       const r = record(scope, "scope");
@@ -704,6 +792,35 @@ export const validate = {
       } else if (r.kind === "node.stt") {
         const [node] = validate.nodeStt(r.node);
         parsedScope = { kind: "node.stt", node };
+      } else if (r.kind === "doc.detail") {
+        const path = text(r.path, "path", 512);
+        const version = r.version === undefined ? undefined : text(r.version, "version", 128);
+        parsedScope = { kind: "doc.detail", path, ...(version ? { version } : {}) };
+      } else if (r.kind === "doc.log") {
+        parsedScope = { kind: "doc.log", path: text(r.path, "path", 512) };
+      } else if (r.kind === "doc.comments") {
+        const path = text(r.path, "path", 512);
+        const version = r.version === undefined ? undefined : text(r.version, "version", 128);
+        parsedScope = { kind: "doc.comments", path, ...(version ? { version } : {}) };
+      } else if (r.kind === "blob.meta") {
+        const sha256 = text(r.sha256, "sha256", 64).toLowerCase();
+        if (!SHA.test(sha256)) throw new InvalidPayload("sha256: 64 hex digits");
+        parsedScope = { kind: "blob.meta", sha256 };
+      } else if (r.kind === "task.detail") {
+        parsedScope = { kind: "task.detail", taskId: id(r.taskId, "taskId") };
+      } else if (r.kind === "task.events") {
+        parsedScope = { kind: "task.events", taskId: id(r.taskId, "taskId") };
+      } else if (r.kind === "tasks.list") {
+        const state = r.state === undefined ? undefined : text(r.state, "state", 32);
+        parsedScope = { kind: "tasks.list", ...(state ? { state } : {}) };
+      } else if (r.kind === "tunnels.detail") {
+        parsedScope = { kind: "tunnels.detail", tunnelId: text(r.tunnelId, "tunnelId", 128) };
+      } else if (r.kind === "stats") {
+        const metric = r.metric;
+        if (metric !== undefined && metric !== "cost" && metric !== "history" && metric !== "attention" && metric !== "flow") {
+          throw new InvalidPayload("metric: cost, history, attention, or flow");
+        }
+        parsedScope = { kind: "stats", ...(metric ? { metric } : {}) };
       } else {
         throw new InvalidPayload("scope: unknown touch scope");
       }

@@ -149,11 +149,20 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   current caret or selection (removing the pending card without reconverting).
   Short pastes and ordinary typing stay inline; pasting images or files never
   double-ingests plain-text alternatives.
-- Clicking a ref opens it in your browser: a task, routine, doc, goal, bot
-  or service opens its portal page; a blob opens a link the server signs
-  for it (valid one hour, the same signature as `axe blob add --link`), so
-  no portal sign-in is needed. A `chat:` ref switches to that chat in
-  Desktop (`desktop/src/main/ipc.ts`).
+- Clicking a `doc:`, `task:`, or `blob:` ref (or a link to a doc, task, or blob
+  inside chat or another canvas pane) opens it directly in the Desktop canvas
+  through the central link router (`desktop/src/renderer/link-router.ts`): the
+  first open fills an empty canvas, and subsequent successful automatic splits
+  alternate **right → bottom → right → bottom** anchored to the originating or
+  focused pane. Manual splits (**⌘D** right, **⌘⇧D** down) and failed/unsafe
+  opens do not advance the sequence. If chat is in **Full** area mode, opening
+  a link switches it to **Side** chat automatically while preserving your
+  conversation, draft, and scroll position. Other portal refs (`routine:`,
+  `goal:`, `bot:`, `service:`) and explicit external-open/download actions
+  retain their Portal/external behavior; ordinary `http:`/`https:` links pass
+  through the browser resolver hook (temporarily handing off to your system
+  browser via `openExternal` until the Phase 2 `axe.browser` preset lands). A
+  `chat:` ref in companion chat switches to that chat in Desktop.
 - The chat stays live after the Mac sleeps, the screen locks or the network
   changes: Desktop pings the server every 15 s and reconnects when nothing
   comes back for 45 s, at once on wake, unlock or window focus, then fetches
@@ -171,7 +180,25 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   (⌘K)** after the traffic lights and, on the right, the profile menu,
   **Open Portal**, the **Theme** toggle (switches light/dark appearance
   directly) and the companion's **Dock** toggle.
-- **Workspace:** the card inset under the strip, the dot canvas today.
+- **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
+  When empty it shows the dot canvas; when populated it renders a recursive
+  binary split-tree of bundled `canvas.component.v1` presets (`axe.doc`,
+  `axe.blob`, `axe.task`, `axe.chat`) backed by the shared Main-hosted data
+  hub (`@axe-os/data-hub`):
+  - **Read-only viewers & preserved chat:** `axe.doc` (with the left `Contents`
+    rail on wide panes and a collapsible `Contents` disclosure on narrow panes,
+    plus `Info | Comments` and version history), `axe.blob` (image fit/actual
+    and text previews over `axe-blob://`), and `axe.task` (`Spec | Events |
+    Artifacts | Runs`) are read-only; `axe.chat` wraps the existing chat surface
+    with sending preserved.
+  - **Pane interactions & persistence:** drag split gutters to resize (double-click
+    for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** for manual split
+    right/down, **⌘⌥←/→/↑/↓** or **⌘[** / **⌘]** for focus, **⌘⌃←/→/↑/↓** for
+    5% keyboard resize, **⌘⇧Z** for non-destructive **canvas-only** pane zoom
+    (keeping Side Chat visible; opening a link restores the split layout), and
+    **⌘W** to close the focused pane (UI view only). Narrow windows switch to a
+    focused reading pane with top switcher pills. Layout, component configs, and
+    bounded pane UI state persist per profile.
 - **Companion:** the chat, one surface above or beside the workspace in four
   forms that glide into each other (`desktop/src/renderer/hud-store.ts`,
   `companion-motion.ts`):

@@ -1,0 +1,567 @@
+/**
+ * Unified `canvas.component.v1` component definition, host box SDK contract,
+ * JSON Schema subset validation, RFC 7396 merge patch, optimistic concurrency
+ * (`configRev` / `ifConfigRev`), and host-owned trust tier registry.
+ *
+ * Every Canvas v1 component — both bundled Axe presets (`axe.doc`, `axe.blob`,
+ * `axe.task`, `axe.chat`) and store/agent-generated components — uses this
+ * exact contract. There is no parallel special-case built-in model.
+ */
+import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
+
+export const CANVAS_COMPONENT_SCHEMA_VERSION = "canvas.component.v1" as const;
+export const MAX_PANE_UI_STATE_BYTES = 16 * 1024;
+
+export type HostTrustTier = 1 | 2 | 3 | 4;
+export type ReadinessState = "loading" | "ready" | "error" | "stale";
+export type BadgeTone = "neutral" | "info" | "warning" | "danger";
+
+export type PaneBadge = {
+  text: string;
+  tone?: BadgeTone;
+};
+
+export type ComponentEntry =
+  | { kind: "bundled"; preset: string }
+  | { kind: "blob"; ref: string };
+
+export type ComponentSizing = {
+  minWidth: number;
+  minHeight: number;
+  preferredRatio?: number;
+};
+
+export type RequestedCapability = {
+  view: string;
+  access: "read";
+};
+
+/** Minimal JSON Schema draft-2020-12 subset for component config & bindings. */
+export type JsonSchemaProperty = {
+  type: "string" | "number" | "integer" | "boolean" | "object" | "array";
+  enum?: readonly (string | number | boolean)[];
+  minimum?: number;
+  maximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+};
+
+export type JsonSchemaObject = {
+  type: "object";
+  additionalProperties?: boolean;
+  required?: readonly string[];
+  properties?: Readonly<Record<string, JsonSchemaProperty>>;
+  oneOf?: readonly { required?: readonly string[] }[];
+};
+
+export type ComponentManifest = {
+  schemaVersion: typeof CANVAS_COMPONENT_SCHEMA_VERSION;
+  id: string;
+  version: string;
+  source: "bundled" | "store";
+  title: string;
+  entry: ComponentEntry;
+  sizing: ComponentSizing;
+  requestedCapabilities: readonly RequestedCapability[];
+  bindingsSchema: JsonSchemaObject;
+  configSchema: JsonSchemaObject;
+  defaults: Readonly<Record<string, unknown>>;
+};
+
+export type RegisteredComponent = {
+  manifest: ComponentManifest;
+  /** Strictly host-owned; never self-declared by a manifest. */
+  trustTier: HostTrustTier;
+};
+
+export type ResourceOpenRef = {
+  kind: "doc" | "task" | "blob" | "chat" | "browser";
+  resource: Record<string, unknown>;
+};
+
+export type PaneConfigSnapshot<C = Record<string, unknown>> = {
+  configRev: number;
+  config: C;
+  bindings: Record<string, unknown>;
+};
+
+/** Host-provided Box SDK contract (axe-desktop-canvas-v1.md §4.1). */
+export interface CanvasBoxHost {
+  readonly paneId: string;
+  readonly windowId: string;
+  readonly theme: "dark" | "light";
+  readonly reducedMotion: boolean;
+  readonly focused: boolean;
+  readonly visible: boolean;
+
+  readonly hub: {
+    subscribe<S extends ViewSpec>(
+      spec: S,
+      onSnapshot: (snap: ViewSnapshotFor<S>, rev: number) => void,
+    ): () => void;
+    touch(scope: TouchScope, opts?: { force?: boolean }): void;
+    action?<A extends HubAction>(a: A): Promise<HubActionResult<A>>;
+  };
+
+  setReadiness(state: ReadinessState, detail?: string): void;
+  setTitle(title: string, badge?: PaneBadge): void;
+  onResize(cb: (rect: { width: number; height: number }) => void): () => void;
+  onVisibilityChange(cb: (visible: boolean) => void): () => void;
+  openResource(ref: ResourceOpenRef): void;
+
+  getConfig<C = Record<string, unknown>>(): PaneConfigSnapshot<C>;
+  onConfigChange<C = Record<string, unknown>>(cb: (next: PaneConfigSnapshot<C>) => void): () => void;
+
+  getState<T>(): T | undefined;
+  setState<T>(next: T): void;
+
+  // Reserved extension points for deferred Terminal follow-up (§7)
+  setKeyboardCapture?(mode: "default" | "passthrough"): void;
+  onFocusChange?(cb: (focused: boolean) => void): () => void;
+}
+
+export type FieldValidationError = {
+  path: string;
+  message: string;
+};
+
+export type ContractError =
+  | { status: 400; code: "rc_invalid"; message: string; fields?: FieldValidationError[] }
+  | { status: 403; code: "rc_denied"; message: string }
+  | { status: 404; code: "rc_not_found"; message: string }
+  | { status: 409; code: "rc_conflict"; message: string; currentRev: number };
+
+export type ContractResult<T> = { ok: true; value: T } | { ok: false; error: ContractError };
+
+export type PaneInstance = {
+  paneId: string;
+  componentId: string;
+  version: string;
+  configRev: number;
+  bindings: Record<string, unknown>;
+  config: Record<string, unknown>;
+  uiState?: Record<string, unknown>;
+};
+
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const COMPONENT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const BLOB_REF_RE = /^blob:[0-9a-f]{64}$/;
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Validates an object against the minimal JSON Schema draft-2020-12 subset. */
+export function validateSchemaObject(schema: JsonSchemaObject, value: unknown, prefix = ""): FieldValidationError[] {
+  const errors: FieldValidationError[] = [];
+  if (!isPlainObject(value)) {
+    errors.push({ path: prefix || "$", message: "expected an object" });
+    return errors;
+  }
+  const props = schema.properties ?? {};
+  if (schema.required) {
+    for (const key of schema.required) {
+      if (!(key in value) || value[key] === undefined) {
+        errors.push({ path: prefix ? `${prefix}.${key}` : key, message: "is required" });
+      }
+    }
+  }
+  if (schema.oneOf && schema.oneOf.length > 0) {
+    let matched = 0;
+    for (const branch of schema.oneOf) {
+      const req = branch.required ?? [];
+      if (req.length > 0 && req.every((k) => value[k] !== undefined)) {
+        matched++;
+      }
+    }
+    if (matched !== 1) {
+      errors.push({ path: prefix || "$", message: "must match exactly one schema branch" });
+    }
+  }
+  for (const [key, val] of Object.entries(value)) {
+    const fieldPath = prefix ? `${prefix}.${key}` : key;
+    const prop = props[key];
+    if (!prop) {
+      if (schema.additionalProperties === false) {
+        errors.push({ path: fieldPath, message: "additional property is not allowed" });
+      }
+      continue;
+    }
+    if (val === undefined) continue;
+    switch (prop.type) {
+      case "string":
+        if (typeof val !== "string") {
+          errors.push({ path: fieldPath, message: "expected a string" });
+          continue;
+        }
+        if (prop.minLength !== undefined && val.length < prop.minLength) {
+          errors.push({ path: fieldPath, message: `length must be >= ${prop.minLength}` });
+        }
+        if (prop.maxLength !== undefined && val.length > prop.maxLength) {
+          errors.push({ path: fieldPath, message: `length must be <= ${prop.maxLength}` });
+        }
+        if (prop.pattern !== undefined && !new RegExp(prop.pattern).test(val)) {
+          errors.push({ path: fieldPath, message: `must match pattern ${prop.pattern}` });
+        }
+        break;
+      case "number":
+        if (typeof val !== "number" || !Number.isFinite(val)) {
+          errors.push({ path: fieldPath, message: "expected a finite number" });
+          continue;
+        }
+        if (prop.minimum !== undefined && val < prop.minimum) {
+          errors.push({ path: fieldPath, message: `must be >= ${prop.minimum}` });
+        }
+        if (prop.maximum !== undefined && val > prop.maximum) {
+          errors.push({ path: fieldPath, message: `must be <= ${prop.maximum}` });
+        }
+        break;
+      case "integer":
+        if (typeof val !== "number" || !Number.isSafeInteger(val)) {
+          errors.push({ path: fieldPath, message: "expected an integer" });
+          continue;
+        }
+        if (prop.minimum !== undefined && val < prop.minimum) {
+          errors.push({ path: fieldPath, message: `must be >= ${prop.minimum}` });
+        }
+        if (prop.maximum !== undefined && val > prop.maximum) {
+          errors.push({ path: fieldPath, message: `must be <= ${prop.maximum}` });
+        }
+        break;
+      case "boolean":
+        if (typeof val !== "boolean") {
+          errors.push({ path: fieldPath, message: "expected a boolean" });
+          continue;
+        }
+        break;
+      case "object":
+        if (!isPlainObject(val)) {
+          errors.push({ path: fieldPath, message: "expected an object" });
+          continue;
+        }
+        break;
+      case "array":
+        if (!Array.isArray(val)) {
+          errors.push({ path: fieldPath, message: "expected an array" });
+          continue;
+        }
+        break;
+    }
+    if (prop.enum && !prop.enum.includes(val as string | number | boolean)) {
+      errors.push({ path: fieldPath, message: `must be one of: ${prop.enum.join(", ")}` });
+    }
+  }
+  return errors;
+}
+
+/** RFC 7396 JSON Merge Patch for plain objects. */
+export function applyMergePatch(
+  target: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...target };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) {
+      delete next[k];
+    } else if (isPlainObject(v) && isPlainObject(next[k])) {
+      next[k] = applyMergePatch(next[k] as Record<string, unknown>, v);
+    } else {
+      next[k] = v;
+    }
+  }
+  return next;
+}
+
+/** Validates a `canvas.component.v1` manifest structure and security invariants. */
+export function validateManifest(raw: unknown): ContractResult<ComponentManifest> {
+  if (!isPlainObject(raw)) {
+    return { ok: false, error: { status: 400, code: "rc_invalid", message: "manifest must be an object" } };
+  }
+  if (raw.schemaVersion !== CANVAS_COMPONENT_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      error: {
+        status: 400,
+        code: "rc_invalid",
+        message: `unsupported schemaVersion: expected ${CANVAS_COMPONENT_SCHEMA_VERSION}`,
+        fields: [{ path: "schemaVersion", message: `must be ${CANVAS_COMPONENT_SCHEMA_VERSION}` }],
+      },
+    };
+  }
+  if (typeof raw.id !== "string" || !COMPONENT_ID_RE.test(raw.id)) {
+    return {
+      ok: false,
+      error: {
+        status: 400,
+        code: "rc_invalid",
+        message: "invalid component id",
+        fields: [{ path: "id", message: "must match /^[a-z0-9][a-z0-9._-]{0,63}$/" }],
+      },
+    };
+  }
+  if (typeof raw.version !== "string" || !SEMVER_RE.test(raw.version)) {
+    return {
+      ok: false,
+      error: {
+        status: 400,
+        code: "rc_invalid",
+        message: "invalid component version",
+        fields: [{ path: "version", message: "must be semver" }],
+      },
+    };
+  }
+  if (raw.source !== "bundled" && raw.source !== "store") {
+    return {
+      ok: false,
+      error: {
+        status: 400,
+        code: "rc_invalid",
+        message: "invalid component source",
+        fields: [{ path: "source", message: "must be bundled or store" }],
+      },
+    };
+  }
+  if (typeof raw.title !== "string" || !raw.title.trim()) {
+    return {
+      ok: false,
+      error: { status: 400, code: "rc_invalid", message: "title is required", fields: [{ path: "title", message: "is required" }] },
+    };
+  }
+  if (!isPlainObject(raw.entry)) {
+    return {
+      ok: false,
+      error: { status: 400, code: "rc_invalid", message: "entry must be an object", fields: [{ path: "entry", message: "is required" }] },
+    };
+  }
+  // Security invariant: store manifests can NEVER claim axe.* IDs or entry.kind === "bundled".
+  if (raw.source === "store") {
+    if (raw.id.startsWith("axe.")) {
+      return { ok: false, error: { status: 403, code: "rc_denied", message: "store manifest cannot claim reserved axe.* component id" } };
+    }
+    if (raw.entry.kind === "bundled") {
+      return { ok: false, error: { status: 403, code: "rc_denied", message: "store manifest cannot declare bundled entry" } };
+    }
+    if (raw.entry.kind !== "blob" || typeof raw.entry.ref !== "string" || !BLOB_REF_RE.test(raw.entry.ref)) {
+      return {
+        ok: false,
+        error: {
+          status: 400,
+          code: "rc_invalid",
+          message: "store component entry must reference an immutable blob:<sha256>",
+          fields: [{ path: "entry.ref", message: "must match blob:<64-hex>" }],
+        },
+      };
+    }
+  } else {
+    if (!raw.id.startsWith("axe.")) {
+      return { ok: false, error: { status: 400, code: "rc_invalid", message: "bundled preset id must start with axe." } };
+    }
+    if (raw.entry.kind !== "bundled" || raw.entry.preset !== raw.id) {
+      return { ok: false, error: { status: 400, code: "rc_invalid", message: "bundled entry preset must match id" } };
+    }
+  }
+  if (
+    !isPlainObject(raw.sizing) ||
+    typeof raw.sizing.minWidth !== "number" ||
+    raw.sizing.minWidth < 120 ||
+    typeof raw.sizing.minHeight !== "number" ||
+    raw.sizing.minHeight < 100
+  ) {
+    return {
+      ok: false,
+      error: { status: 400, code: "rc_invalid", message: "sizing.minWidth (>=120) and sizing.minHeight (>=100) are required" },
+    };
+  }
+  if (!Array.isArray(raw.requestedCapabilities)) {
+    return { ok: false, error: { status: 400, code: "rc_invalid", message: "requestedCapabilities must be an array" } };
+  }
+  for (const cap of raw.requestedCapabilities) {
+    if (!isPlainObject(cap) || typeof cap.view !== "string" || cap.access !== "read") {
+      return {
+        ok: false,
+        error: { status: 400, code: "rc_invalid", message: "requestedCapabilities entries must have string view and access: 'read'" },
+      };
+    }
+  }
+  if (!isPlainObject(raw.bindingsSchema) || raw.bindingsSchema.type !== "object") {
+    return { ok: false, error: { status: 400, code: "rc_invalid", message: "bindingsSchema must be an object schema" } };
+  }
+  if (!isPlainObject(raw.configSchema) || raw.configSchema.type !== "object") {
+    return { ok: false, error: { status: 400, code: "rc_invalid", message: "configSchema must be an object schema" } };
+  }
+  if (!isPlainObject(raw.defaults)) {
+    return { ok: false, error: { status: 400, code: "rc_invalid", message: "defaults must be an object" } };
+  }
+  const defaultErrors = validateSchemaObject(raw.configSchema as JsonSchemaObject, raw.defaults, "defaults");
+  if (defaultErrors.length > 0) {
+    return {
+      ok: false,
+      error: { status: 400, code: "rc_invalid", message: "manifest defaults do not satisfy configSchema", fields: defaultErrors },
+    };
+  }
+  return { ok: true, value: raw as ComponentManifest };
+}
+
+export type ConfigureMode = "replace" | "patch";
+
+export type ConfigureInput = {
+  mode: ConfigureMode;
+  ifConfigRev?: number;
+  config?: Record<string, unknown>;
+  bindings?: Record<string, unknown>;
+  version?: string;
+};
+
+export type ConfigureOutcome = {
+  instance: PaneInstance;
+  applied: "live" | "remount";
+};
+
+/**
+ * Host-owned registry for all `canvas.component.v1` definitions.
+ * Bundled presets are registered by Desktop with host-assigned trust tiers;
+ * store manifests can be validated/registered under Tier 2 without ever
+ * escalating privileges or overriding bundled `axe.*` presets.
+ */
+export class ComponentRegistry {
+  private readonly items = new Map<string, RegisteredComponent>();
+
+  registerBundled(manifest: ComponentManifest, trustTier: HostTrustTier = 1): void {
+    const checked = validateManifest(manifest);
+    if (!checked.ok) {
+      throw new Error(`Invalid bundled manifest ${manifest.id}: ${checked.error.message}`);
+    }
+    if (checked.value.source !== "bundled") {
+      throw new Error(`registerBundled requires source === "bundled"`);
+    }
+    this.items.set(checked.value.id, { manifest: checked.value, trustTier });
+  }
+
+  /** Validates and registers a store manifest under Tier 2 (schema-only in Phase 1; execution lands in Phase 3). */
+  registerStore(rawManifest: unknown): ContractResult<RegisteredComponent> {
+    const checked = validateManifest(rawManifest);
+    if (!checked.ok) return checked;
+    if (checked.value.source !== "store") {
+      return { ok: false, error: { status: 403, code: "rc_denied", message: "store registration requires source === 'store'" } };
+    }
+    if (this.items.get(checked.value.id)?.manifest.source === "bundled") {
+      return { ok: false, error: { status: 403, code: "rc_denied", message: `cannot override bundled preset ${checked.value.id}` } };
+    }
+    const entry: RegisteredComponent = { manifest: checked.value, trustTier: 2 };
+    this.items.set(checked.value.id, entry);
+    return { ok: true, value: entry };
+  }
+
+  get(componentId: string): RegisteredComponent | undefined {
+    return this.items.get(componentId);
+  }
+
+  list(): RegisteredComponent[] {
+    return [...this.items.values()];
+  }
+
+  /** Instantiates a validated pane instance with materialized defaults. */
+  createInstance(
+    paneId: string,
+    componentId: string,
+    bindings: Record<string, unknown> = {},
+    config: Record<string, unknown> = {},
+  ): ContractResult<PaneInstance> {
+    const entry = this.items.get(componentId);
+    if (!entry) {
+      return { ok: false, error: { status: 404, code: "rc_not_found", message: `unknown component ${componentId}` } };
+    }
+    const { manifest } = entry;
+    const materializedConfig = { ...manifest.defaults, ...config };
+    const bindingErrors = validateSchemaObject(manifest.bindingsSchema, bindings, "bindings");
+    const configErrors = validateSchemaObject(manifest.configSchema, materializedConfig, "config");
+    const fields = [...bindingErrors, ...configErrors];
+    if (fields.length > 0) {
+      return {
+        ok: false,
+        error: { status: 400, code: "rc_invalid", message: `invalid ${componentId} configuration`, fields },
+      };
+    }
+    return {
+      ok: true,
+      value: {
+        paneId,
+        componentId: manifest.id,
+        version: manifest.version,
+        configRev: 1,
+        bindings: { ...bindings },
+        config: materializedConfig,
+      },
+    };
+  }
+
+  /**
+   * Validates and applies a `replace` or RFC 7396 `patch` update with
+   * optimistic concurrency (`ifConfigRev`). On validation error or conflict,
+   * returns an error and leaves the prior instance untouched.
+   */
+  configureInstance(current: PaneInstance, input: ConfigureInput): ContractResult<ConfigureOutcome> {
+    const entry = this.items.get(current.componentId);
+    if (!entry) {
+      return { ok: false, error: { status: 404, code: "rc_not_found", message: `unknown component ${current.componentId}` } };
+    }
+    if (input.ifConfigRev !== undefined && input.ifConfigRev !== current.configRev) {
+      return {
+        ok: false,
+        error: {
+          status: 409,
+          code: "rc_conflict",
+          message: `stale configRev: expected ${current.configRev}, got ${input.ifConfigRev}`,
+          currentRev: current.configRev,
+        },
+      };
+    }
+    const { manifest } = entry;
+    const nextConfig =
+      input.config === undefined
+        ? current.config
+        : input.mode === "patch"
+          ? applyMergePatch(current.config, input.config)
+          : { ...manifest.defaults, ...input.config };
+    const nextBindings =
+      input.bindings === undefined
+        ? current.bindings
+        : input.mode === "patch"
+          ? applyMergePatch(current.bindings, input.bindings)
+          : { ...input.bindings };
+
+    const bindingErrors = validateSchemaObject(manifest.bindingsSchema, nextBindings, "bindings");
+    const configErrors = validateSchemaObject(manifest.configSchema, nextConfig, "config");
+    const fields = [...bindingErrors, ...configErrors];
+    if (fields.length > 0) {
+      return {
+        ok: false,
+        error: { status: 400, code: "rc_invalid", message: `invalid ${current.componentId} configuration`, fields },
+      };
+    }
+    const nextVersion = input.version ?? current.version;
+    const applied: "live" | "remount" = nextVersion !== current.version ? "remount" : "live";
+    return {
+      ok: true,
+      value: {
+        instance: {
+          ...current,
+          version: nextVersion,
+          configRev: current.configRev + 1,
+          config: nextConfig,
+          bindings: nextBindings,
+        },
+        applied,
+      },
+    };
+  }
+}
+
+/** Bounds transient-like persisted pane UI state to <= 16 KiB JSON. */
+export function boundPaneUiState(next: unknown): Record<string, unknown> | undefined {
+  if (!isPlainObject(next)) return undefined;
+  const encoded = JSON.stringify(next);
+  if (encoded.length > MAX_PANE_UI_STATE_BYTES) return undefined;
+  return JSON.parse(encoded) as Record<string, unknown>;
+}

@@ -46,6 +46,32 @@ export function viewKey(spec: ViewSpec): string {
       return `form.detail:${spec.formId}`;
     case "node.stt":
       return `node.stt:${spec.node}`;
+    case "doc.detail":
+      return `doc.detail:${spec.path}:${spec.version ?? ""}`;
+    case "doc.log":
+      return `doc.log:${spec.path}`;
+    case "doc.comments":
+      return `doc.comments:${spec.path}:${spec.version ?? ""}`;
+    case "blob.meta":
+      return `blob.meta:${spec.sha256.toLowerCase()}`;
+    case "task.detail":
+      return `task.detail:${spec.taskId}`;
+    case "task.events":
+      return `task.events:${spec.taskId}`;
+    case "tasks.list":
+      return `tasks.list:${spec.state ?? ""}`;
+    case "tunnels.list":
+      return "tunnels.list";
+    case "tunnels.detail":
+      return `tunnels.detail:${spec.tunnelId}`;
+    case "stats.cost":
+      return `stats.cost:${spec.since ?? ""}:${spec.until ?? ""}:${spec.breakdown ?? ""}`;
+    case "stats.history":
+      return `stats.history:${spec.since ?? ""}:${spec.until ?? ""}`;
+    case "stats.attention":
+      return `stats.attention:${spec.since ?? ""}:${spec.until ?? ""}:${spec.bot ?? ""}`;
+    case "stats.flow":
+      return `stats.flow:${spec.since ?? ""}:${spec.until ?? ""}`;
   }
 }
 
@@ -258,6 +284,19 @@ export function computePatch(
     case "runtimes.list":
     case "form.detail":
     case "node.stt":
+    case "doc.detail":
+    case "doc.log":
+    case "doc.comments":
+    case "blob.meta":
+    case "task.detail":
+    case "task.events":
+    case "tasks.list":
+    case "tunnels.list":
+    case "tunnels.detail":
+    case "stats.cost":
+    case "stats.history":
+    case "stats.attention":
+    case "stats.flow":
       return { subId, prevRev, rev, kind: "snapshot", data: next };
   }
 }

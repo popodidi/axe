@@ -143,6 +143,19 @@ export class MockApi implements AxeApi {
   /** Real Main-hosted data hub backing `hub*` IPC methods in tests and the browser lab. */
   readonly hub: AxeDataHub;
   readonly hubBridge: HubIpcBridge;
+  /** Synthetic canvas resource fixtures (for unit tests & Playwright browser lab). */
+  docs = new Map<string, import("@axe-os/api-types").DocBody>();
+  docLogs = new Map<string, import("@axe-os/api-types").DocVersion[]>();
+  docComments = new Map<string, import("@axe-os/api-types").DocCommentList>();
+  blobMetas = new Map<string, import("@axe-os/api-types").BlobMeta>();
+  blobs = new Map<string, Uint8Array>();
+  tasks = new Map<number, import("@axe-os/api-types").Task>();
+  taskEvents = new Map<number, import("@axe-os/api-types").TaskEvent[]>();
+  workspaces = new Map<string, unknown>();
+  /** Optional persistence key (used by browser lab reload tests). */
+  workspaceStorageKey: string | null = null;
+  /** Counts of transport reads per resource key (for hub dedupe verification). */
+  resourceReads = new Map<string, number>();
   private readonly hubSender: WebContentsLike;
 
   constructor(
@@ -192,6 +205,40 @@ export class MockApi implements AxeApi {
         installNodeStt: (node, model) => this.installNodeStt(node, model),
         cancelNodeStt: (node, model) => this.cancelNodeStt(node, model),
         removeNodeStt: (node, model) => this.removeNodeStt(node, model),
+        getDoc: async (path, version) => {
+          const key = `doc.detail:${path}:${version ?? ""}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          const d = this.docs.get(version ? `${path}@${version}` : path) ?? this.docs.get(path);
+          return d ? { ok: true, value: structuredClone(d) } : { ok: false, status: 404, error: `Doc not found: ${path}` };
+        },
+        getDocLog: async (path) => {
+          const key = `doc.log:${path}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.docLogs.get(path) ?? []) };
+        },
+        getDocComments: async (path, version) => {
+          const key = `doc.comments:${path}:${version ?? ""}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.docComments.get(path) ?? { comments: [] }) };
+        },
+        getBlobMeta: async (sha256) => {
+          const sha = sha256.toLowerCase();
+          const key = `blob.meta:${sha}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          const m = this.blobMetas.get(sha);
+          return m ? { ok: true, value: structuredClone(m) } : { ok: false, status: 404, error: `Blob not found: ${sha.slice(0, 12)}` };
+        },
+        getTask: async (taskId) => {
+          const key = `task.detail:${taskId}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          const t = this.tasks.get(taskId);
+          return t ? { ok: true, value: structuredClone(t) } : { ok: false, status: 404, error: `Task #${taskId} not found` };
+        },
+        getTaskEvents: async (taskId) => {
+          const key = `task.events:${taskId}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.taskEvents.get(taskId) ?? []) };
+        },
       },
       connected: true,
       principal: this.state.principal,
@@ -378,6 +425,34 @@ export class MockApi implements AxeApi {
   }
   hubUnsubscribe(subId: string) {
     this.hubBridge.unsubscribe(this.hubSender.id, subId);
+  }
+  hubSetPaused(subId: string, paused: boolean) {
+    this.hubBridge.setPaused(this.hubSender.id, subId, paused);
+  }
+  async getWorkspace(): Promise<unknown | null> {
+    const id = this.profiles.activation.activeId ?? "none";
+    if (this.workspaceStorageKey && typeof localStorage !== "undefined") {
+      try {
+        const raw = localStorage.getItem(`${this.workspaceStorageKey}:${id}`);
+        if (raw) return JSON.parse(raw);
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+    return this.workspaces.get(id) ?? null;
+  }
+  setWorkspace(state: unknown | null): void {
+    const id = this.profiles.activation.activeId ?? "none";
+    if (state === null) this.workspaces.delete(id);
+    else this.workspaces.set(id, structuredClone(state));
+    if (this.workspaceStorageKey && typeof localStorage !== "undefined") {
+      try {
+        if (state === null) localStorage.removeItem(`${this.workspaceStorageKey}:${id}`);
+        else localStorage.setItem(`${this.workspaceStorageKey}:${id}`, JSON.stringify(state));
+      } catch {
+        // Ignore storage errors.
+      }
+    }
   }
   hubTouch(scope: TouchScope, opts?: { force?: boolean }) {
     this.hubBridge.touch(scope, opts);
@@ -848,6 +923,14 @@ export class MockApi implements AxeApi {
     return this.reply("copyText", [text], () => (this.clipboard.unshift(text), { ok: true as const, value: null }));
   }
   blobUrl(sha256: string) {
+    const sha = sha256.toLowerCase();
+    const bytes = this.blobs.get(sha);
+    if (bytes) {
+      const mime = this.blobMetas.get(sha)?.content_type || "application/octet-stream";
+      let bin = "";
+      for (const b of bytes) bin += String.fromCharCode(b);
+      return `data:${mime};base64,${btoa(bin)}`;
+    }
     return blobUrl(sha256);
   }
 

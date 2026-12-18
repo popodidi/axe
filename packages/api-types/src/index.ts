@@ -8,13 +8,21 @@
 import type {
   Chat as WireChat,
   ChatMessage as WireMessage,
+  DepRef as WireDepRef,
+  Deps as WireDeps,
+  Event as WireEvent,
   FacetStatus as WireFacetStatus,
   Member as WireMember,
+  Run as WireRun,
   SearchFacet as WireSearchFacet,
   SearchItem as WireSearchItem,
   SearchKind as WireSearchKind,
   SearchResponse as WireSearchResponse,
   ServerVersion as WireVersion,
+  Task as WireTask,
+  TaskSummary as WireTaskSummary,
+  Tunnel as WireTunnel,
+  TunnelRequest as WireTunnelRequest,
 } from "../../../web/lib/api";
 
 /** Result envelope used across transport and IPC boundaries (keeps HTTP status). */
@@ -446,3 +454,80 @@ export type SearchQuery = {
   limit?: number;
   cursor?: string;
 };
+
+/** Canvas primitive wire types (read-only views via @axe-os/data-hub). */
+export type Task = WireTask;
+export type TaskSummary = WireTaskSummary;
+export type TaskEvent = WireEvent;
+export type TaskRun = WireRun;
+export type Deps = WireDeps;
+export type DepRef = WireDepRef;
+export type Tunnel = WireTunnel;
+export type TunnelRequest = WireTunnelRequest;
+export type TunnelDetail = Tunnel & { requests?: TunnelRequest[] };
+
+export type DocFileEntry = { path: string; content: string };
+export type DocBody = {
+  path: string;
+  version: string;
+  kind: string;
+  content?: string;
+  content_type?: string;
+  files?: DocFileEntry[];
+  size?: number;
+  updated_at?: string;
+};
+
+export type DocVersion = {
+  version: string;
+  at: string;
+  author?: string;
+  message?: string;
+};
+
+export type DocCommentReply = {
+  id: number;
+  author: string;
+  body: string;
+  at: string;
+};
+
+export type DocComment = {
+  id: number;
+  path: string;
+  version: string;
+  kind: string;
+  state: string;
+  author: string;
+  body: string;
+  at: string;
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+  resolved_note?: string | null;
+  anchor?: Record<string, unknown> | null;
+  replies?: DocCommentReply[];
+};
+
+export type DocCommentList = {
+  comments: DocComment[];
+  version?: string;
+};
+
+export type BlobMeta = {
+  sha256: string;
+  name?: string;
+  content_type?: string;
+  size?: number;
+  created_at?: string;
+  url?: string;
+};
+
+export type StatsQuery = {
+  since?: string;
+  until?: string;
+  breakdown?: string;
+  stepDays?: number;
+  bot?: string;
+};
+
+export type StatsData = Record<string, unknown>;

@@ -25,6 +25,7 @@
  * stays while its menu is open.
  */
 import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
+import { useLinkDispatch } from "../canvas/link-context";
 import {
   memo,
   useCallback,
@@ -205,14 +206,22 @@ function Reactions({ chat, m, me, readOnly }: { chat: Chat; m: ChatMessage; me: 
   );
 }
 
-/** The words a ref's open action shows: in-app for a chat, the signed
- * file for a blob, the Portal for the rest. */
-const refAction = (v: RefView) => (v.kind === "chat" ? "Switch →" : v.kind === "blob" ? "Open ↗" : "↗");
-const refHint = (v: RefView) => (v.kind === "chat" ? "Click to switch to this chat" : v.kind === "blob" ? "Click to open the file ↗" : "Click to open in Portal ↗");
+const CANVAS_REF_KINDS = new Set(["doc", "task", "blob"]);
+
+/** The words a ref's open action shows: in-app for a chat, in-canvas for
+ * doc/task/blob, the Portal for the rest. */
+const refAction = (v: RefView) => (v.kind === "chat" ? "Switch →" : CANVAS_REF_KINDS.has(v.kind) ? "Open" : "↗");
+const refHint = (v: RefView) =>
+  v.kind === "chat"
+    ? "Click to switch to this chat"
+    : CANVAS_REF_KINDS.has(v.kind)
+      ? "Click to open in canvas"
+      : "Click to open in Portal ↗";
 
 /** A message's refs as views, and how to open one. */
 function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
   const api = useAxe();
+  const links = useLinkDispatch();
   const refs = refsOf(m);
   const got = useRefs(refs);
   const views = new Map<string, RefView>();
@@ -224,6 +233,7 @@ function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
   const open = (ref: string) => {
     const p = parseRef(ref);
     if (p?.kind === "chat") onChat(Number(p.id));
+    else if (links) void links.openLink(ref);
     else void api.openPortal(ref);
   };
   return { refs, views, open };

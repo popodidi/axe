@@ -16,10 +16,14 @@ import {
   DEFAULT_HISTORY_LIMIT,
   DEFAULT_SEARCH_LIMIT,
   viewKey,
+  type BlobMetaSnapshot,
   type BotsListSnapshot,
   type ChatMessagesSnapshot,
   type ChatsSearchSnapshot,
   type ChatsSummarySnapshot,
+  type DocCommentsSnapshot,
+  type DocDetailSnapshot,
+  type DocLogSnapshot,
   type FormDetailSnapshot,
   type HubAction,
   type HubActionResult,
@@ -28,7 +32,12 @@ import {
   type RefsBatchSnapshot,
   type RuntimesListSnapshot,
   type SearchResourcesSnapshot,
+  type TaskDetailSnapshot,
+  type TaskEventsSnapshot,
+  type TasksListSnapshot,
   type TouchScope,
+  type TunnelsDetailSnapshot,
+  type TunnelsListSnapshot,
   type ViewPatch,
   type ViewSnapshot,
   type ViewSnapshotFor,
@@ -80,6 +89,32 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
       return { kind: "form.detail", formId: spec.formId, status: "loading", form: undefined, error: null };
     case "node.stt":
       return { kind: "node.stt", node: spec.node, status: "loading", stt: null, error: null };
+    case "doc.detail":
+      return { kind: "doc.detail", path: spec.path, ...(spec.version ? { version: spec.version } : {}), status: "loading", doc: null, error: null };
+    case "doc.log":
+      return { kind: "doc.log", path: spec.path, status: "loading", versions: [], error: null };
+    case "doc.comments":
+      return { kind: "doc.comments", path: spec.path, ...(spec.version ? { version: spec.version } : {}), status: "loading", comments: null, error: null };
+    case "blob.meta":
+      return { kind: "blob.meta", sha256: spec.sha256, status: "loading", meta: null, error: null };
+    case "task.detail":
+      return { kind: "task.detail", taskId: spec.taskId, status: "loading", task: null, error: null };
+    case "task.events":
+      return { kind: "task.events", taskId: spec.taskId, status: "loading", events: [], error: null };
+    case "tasks.list":
+      return { kind: "tasks.list", ...(spec.state ? { state: spec.state } : {}), status: "loading", tasks: [], error: null };
+    case "tunnels.list":
+      return { kind: "tunnels.list", status: "loading", tunnels: [], error: null };
+    case "tunnels.detail":
+      return { kind: "tunnels.detail", tunnelId: spec.tunnelId, status: "loading", tunnel: null, error: null };
+    case "stats.cost":
+      return { kind: "stats.cost", ...(spec.since ? { since: spec.since } : {}), ...(spec.until ? { until: spec.until } : {}), ...(spec.breakdown ? { breakdown: spec.breakdown } : {}), status: "loading", data: null, error: null };
+    case "stats.history":
+      return { kind: "stats.history", ...(spec.since ? { since: spec.since } : {}), ...(spec.until ? { until: spec.until } : {}), status: "loading", data: null, error: null };
+    case "stats.attention":
+      return { kind: "stats.attention", ...(spec.since ? { since: spec.since } : {}), ...(spec.until ? { until: spec.until } : {}), ...(spec.bot ? { bot: spec.bot } : {}), status: "loading", data: null, error: null };
+    case "stats.flow":
+      return { kind: "stats.flow", ...(spec.since ? { since: spec.since } : {}), ...(spec.until ? { until: spec.until } : {}), status: "loading", data: null, error: null };
   }
 }
 
@@ -91,6 +126,8 @@ type ViewEntry = {
   rev: number;
   snapshot: ViewSnapshot;
   listeners: Set<() => void>;
+  pausedListeners: Set<() => void>;
+  pausedInMain: boolean;
   resyncing: boolean;
 };
 
@@ -133,6 +170,8 @@ export class HubClient {
         rev: 0,
         snapshot: emptySnapshot(spec),
         listeners: new Set(),
+        pausedListeners: new Set(),
+        pausedInMain: false,
         resyncing: false,
       };
       this.views.set(key, entry);
@@ -145,6 +184,7 @@ export class HubClient {
       const cur = this.views.get(key);
       if (!cur) return;
       cur.listeners.delete(listener);
+      cur.pausedListeners.delete(listener);
       cur.refCount--;
       if (cur.refCount <= 0) {
         this.views.delete(key);
@@ -154,8 +194,31 @@ export class HubClient {
           this.api.hubUnsubscribe(cur.subId);
         }
         this.maybeStopPatchListener();
+      } else {
+        this.syncPaused(cur);
       }
     };
+  }
+
+  /** Marks one listener as paused/resumed; Main pauses the IPC sub when all listeners are paused. */
+  setListenerPaused(spec: ViewSpec, listener: () => void, paused: boolean): void {
+    const entry = this.views.get(viewKey(spec));
+    if (!entry || !entry.listeners.has(listener)) return;
+    if (paused) entry.pausedListeners.add(listener);
+    else entry.pausedListeners.delete(listener);
+    this.syncPaused(entry);
+  }
+
+  private syncPaused(entry: ViewEntry): void {
+    const shouldPause = entry.listeners.size > 0 && entry.pausedListeners.size >= entry.listeners.size;
+    if (shouldPause === entry.pausedInMain) return;
+    entry.pausedInMain = shouldPause;
+    if (entry.subId) this.api.hubSetPaused?.(entry.subId, shouldPause);
+  }
+
+  /** Returns the current revision number for a view spec. */
+  getRev(spec: ViewSpec): number {
+    return this.views.get(viewKey(spec))?.rev ?? 0;
   }
 
   /** Returns the current cached snapshot for `spec` (referentially stable for `useSyncExternalStore`). */
@@ -195,6 +258,7 @@ export class HubClient {
         entry.rev = rev;
         entry.snapshot = snapshot;
         this.bySubId.set(subId, entry);
+        if (entry.pausedInMain) this.api.hubSetPaused?.(subId, true);
         this.notify(entry);
 
         // Drain any patches that raced ahead of the subscribe invoke reply.
@@ -650,4 +714,58 @@ export async function hubLoadUntil(api: AxeApi, chatId: number, targetId: number
 /** Opens (or finds) the thread of message `m` via the Main hub. */
 export async function hubThreadOf(api: AxeApi, chatId: number, msgId: number): Promise<Chat> {
   return unwrap(api.hubAction({ type: "openThread", chatId, msgId }));
+}
+
+/** Subscribes to `doc.detail` via the Main-hosted data hub. */
+export function useHubDoc(path: string | null, version?: string) {
+  const spec = useMemo<ViewSpec | null>(() => (path ? { kind: "doc.detail", path, ...(version ? { version } : {}) } : null), [path, version]);
+  return useHubView(spec) as DocDetailSnapshot | null;
+}
+
+/** Subscribes to `doc.log` via the Main-hosted data hub. */
+export function useHubDocLog(path: string | null) {
+  const spec = useMemo<ViewSpec | null>(() => (path ? { kind: "doc.log", path } : null), [path]);
+  return useHubView(spec) as DocLogSnapshot | null;
+}
+
+/** Subscribes to `doc.comments` via the Main-hosted data hub. */
+export function useHubDocComments(path: string | null, version?: string) {
+  const spec = useMemo<ViewSpec | null>(() => (path ? { kind: "doc.comments", path, ...(version ? { version } : {}) } : null), [path, version]);
+  return useHubView(spec) as DocCommentsSnapshot | null;
+}
+
+/** Subscribes to `blob.meta` via the Main-hosted data hub. */
+export function useHubBlobMeta(sha256: string | null) {
+  const spec = useMemo<ViewSpec | null>(() => (sha256 ? { kind: "blob.meta", sha256: sha256.toLowerCase() } : null), [sha256]);
+  return useHubView(spec) as BlobMetaSnapshot | null;
+}
+
+/** Subscribes to `task.detail` via the Main-hosted data hub. */
+export function useHubTask(taskId: number | null) {
+  const spec = useMemo<ViewSpec | null>(() => (taskId && taskId > 0 ? { kind: "task.detail", taskId } : null), [taskId]);
+  return useHubView(spec) as TaskDetailSnapshot | null;
+}
+
+/** Subscribes to `task.events` via the Main-hosted data hub. */
+export function useHubTaskEvents(taskId: number | null) {
+  const spec = useMemo<ViewSpec | null>(() => (taskId && taskId > 0 ? { kind: "task.events", taskId } : null), [taskId]);
+  return useHubView(spec) as TaskEventsSnapshot | null;
+}
+
+/** Subscribes to `tasks.list` via the Main-hosted data hub. */
+export function useHubTasksList(state?: string) {
+  const spec = useMemo<ViewSpec>(() => ({ kind: "tasks.list", ...(state ? { state } : {}) }), [state]);
+  return useHubView(spec) as TasksListSnapshot;
+}
+
+/** Subscribes to `tunnels.list` via the Main-hosted data hub. */
+export function useHubTunnelsList() {
+  const spec = useMemo<ViewSpec>(() => ({ kind: "tunnels.list" }), []);
+  return useHubView(spec) as TunnelsListSnapshot;
+}
+
+/** Subscribes to `tunnels.detail` via the Main-hosted data hub. */
+export function useHubTunnel(tunnelId: string | null) {
+  const spec = useMemo<ViewSpec | null>(() => (tunnelId ? { kind: "tunnels.detail", tunnelId } : null), [tunnelId]);
+  return useHubView(spec) as TunnelsDetailSnapshot | null;
 }

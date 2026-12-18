@@ -5,12 +5,16 @@
  */
 import type {
   Attachment,
+  BlobMeta,
   BotSummary,
   Chat,
   ChatMessage,
   ChatPage,
   ChatQuery,
   ChatSearchKind,
+  DocBody,
+  DocCommentList,
+  DocVersion,
   FormState,
   FormSubmitted,
   MessageEditBody,
@@ -24,7 +28,14 @@ import type {
   SearchKind,
   SearchQuery,
   SearchResponse,
+  StatsData,
+  StatsQuery,
   SttView,
+  Task,
+  TaskEvent,
+  TaskSummary,
+  Tunnel,
+  TunnelDetail,
   WebLogin,
 } from "@axe-os/api-types";
 
@@ -61,6 +72,16 @@ export type AxeTransport = {
   installNodeStt?(node: string, model: string): Promise<Result<null>>;
   cancelNodeStt?(node: string, model: string): Promise<Result<null>>;
   removeNodeStt?(node: string, model: string): Promise<Result<null>>;
+  getDoc?(path: string, version?: string, signal?: AbortSignal): Promise<Result<DocBody>>;
+  getDocLog?(path: string, signal?: AbortSignal): Promise<Result<DocVersion[]>>;
+  getDocComments?(path: string, version?: string, signal?: AbortSignal): Promise<Result<DocCommentList>>;
+  getBlobMeta?(sha256: string, signal?: AbortSignal): Promise<Result<BlobMeta>>;
+  getTask?(taskId: number, signal?: AbortSignal): Promise<Result<Task>>;
+  getTaskEvents?(taskId: number, signal?: AbortSignal): Promise<Result<TaskEvent[]>>;
+  listTasks?(opts?: { state?: string }, signal?: AbortSignal): Promise<Result<TaskSummary[]>>;
+  listTunnels?(signal?: AbortSignal): Promise<Result<Tunnel[]>>;
+  getTunnel?(tunnelId: string, signal?: AbortSignal): Promise<Result<TunnelDetail>>;
+  getStats?(metric: "cost" | "history" | "attention" | "flow", q?: StatsQuery, signal?: AbortSignal): Promise<Result<StatsData>>;
 };
 
 type Tagged = { chat_id: number; parent_chat_id?: number; root_message_id?: number };
@@ -87,7 +108,20 @@ export type ViewSpec =
   | { kind: "nodes.list" }
   | { kind: "runtimes.list" }
   | { kind: "form.detail"; formId: string }
-  | { kind: "node.stt"; node: string };
+  | { kind: "node.stt"; node: string }
+  | { kind: "doc.detail"; path: string; version?: string }
+  | { kind: "doc.log"; path: string }
+  | { kind: "doc.comments"; path: string; version?: string }
+  | { kind: "blob.meta"; sha256: string }
+  | { kind: "task.detail"; taskId: number }
+  | { kind: "task.events"; taskId: number }
+  | { kind: "tasks.list"; state?: string }
+  | { kind: "tunnels.list" }
+  | { kind: "tunnels.detail"; tunnelId: string }
+  | { kind: "stats.cost"; since?: string; until?: string; breakdown?: string }
+  | { kind: "stats.history"; since?: string; until?: string }
+  | { kind: "stats.attention"; since?: string; until?: string; bot?: string }
+  | { kind: "stats.flow"; since?: string; until?: string };
 
 export type ViewStatus = "idle" | "loading" | "ready" | "error";
 
@@ -176,6 +210,117 @@ export type SearchResourcesSnapshot = {
   error: string | null;
 };
 
+export type DocDetailSnapshot = {
+  kind: "doc.detail";
+  path: string;
+  version?: string;
+  status: ViewStatus;
+  doc: DocBody | null;
+  error: string | null;
+};
+
+export type DocLogSnapshot = {
+  kind: "doc.log";
+  path: string;
+  status: ViewStatus;
+  versions: DocVersion[];
+  error: string | null;
+};
+
+export type DocCommentsSnapshot = {
+  kind: "doc.comments";
+  path: string;
+  version?: string;
+  status: ViewStatus;
+  comments: DocCommentList | null;
+  error: string | null;
+};
+
+export type BlobMetaSnapshot = {
+  kind: "blob.meta";
+  sha256: string;
+  status: ViewStatus;
+  meta: BlobMeta | null;
+  error: string | null;
+};
+
+export type TaskDetailSnapshot = {
+  kind: "task.detail";
+  taskId: number;
+  status: ViewStatus;
+  task: Task | null;
+  error: string | null;
+};
+
+export type TaskEventsSnapshot = {
+  kind: "task.events";
+  taskId: number;
+  status: ViewStatus;
+  events: TaskEvent[];
+  error: string | null;
+};
+
+export type TasksListSnapshot = {
+  kind: "tasks.list";
+  state?: string;
+  status: ViewStatus;
+  tasks: TaskSummary[];
+  error: string | null;
+};
+
+export type TunnelsListSnapshot = {
+  kind: "tunnels.list";
+  status: ViewStatus;
+  tunnels: Tunnel[];
+  error: string | null;
+};
+
+export type TunnelsDetailSnapshot = {
+  kind: "tunnels.detail";
+  tunnelId: string;
+  status: ViewStatus;
+  tunnel: TunnelDetail | null;
+  error: string | null;
+};
+
+export type StatsCostSnapshot = {
+  kind: "stats.cost";
+  since?: string;
+  until?: string;
+  breakdown?: string;
+  status: ViewStatus;
+  data: StatsData | null;
+  error: string | null;
+};
+
+export type StatsHistorySnapshot = {
+  kind: "stats.history";
+  since?: string;
+  until?: string;
+  status: ViewStatus;
+  data: StatsData | null;
+  error: string | null;
+};
+
+export type StatsAttentionSnapshot = {
+  kind: "stats.attention";
+  since?: string;
+  until?: string;
+  bot?: string;
+  status: ViewStatus;
+  data: StatsData | null;
+  error: string | null;
+};
+
+export type StatsFlowSnapshot = {
+  kind: "stats.flow";
+  since?: string;
+  until?: string;
+  status: ViewStatus;
+  data: StatsData | null;
+  error: string | null;
+};
+
 export type ViewSnapshot =
   | ChatsSummarySnapshot
   | ChatsSearchSnapshot
@@ -186,7 +331,20 @@ export type ViewSnapshot =
   | NodesListSnapshot
   | RuntimesListSnapshot
   | FormDetailSnapshot
-  | NodeSttSnapshot;
+  | NodeSttSnapshot
+  | DocDetailSnapshot
+  | DocLogSnapshot
+  | DocCommentsSnapshot
+  | BlobMetaSnapshot
+  | TaskDetailSnapshot
+  | TaskEventsSnapshot
+  | TasksListSnapshot
+  | TunnelsListSnapshot
+  | TunnelsDetailSnapshot
+  | StatsCostSnapshot
+  | StatsHistorySnapshot
+  | StatsAttentionSnapshot
+  | StatsFlowSnapshot;
 
 export type ViewSnapshotFor<S extends ViewSpec> =
   S extends { kind: "chats.summary" }
@@ -209,7 +367,33 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                     ? FormDetailSnapshot
                     : S extends { kind: "node.stt" }
                       ? NodeSttSnapshot
-                      : never;
+                      : S extends { kind: "doc.detail" }
+                        ? DocDetailSnapshot
+                        : S extends { kind: "doc.log" }
+                          ? DocLogSnapshot
+                          : S extends { kind: "doc.comments" }
+                            ? DocCommentsSnapshot
+                            : S extends { kind: "blob.meta" }
+                              ? BlobMetaSnapshot
+                              : S extends { kind: "task.detail" }
+                                ? TaskDetailSnapshot
+                                : S extends { kind: "task.events" }
+                                  ? TaskEventsSnapshot
+                                  : S extends { kind: "tasks.list" }
+                                    ? TasksListSnapshot
+                                    : S extends { kind: "tunnels.list" }
+                                      ? TunnelsListSnapshot
+                                      : S extends { kind: "tunnels.detail" }
+                                        ? TunnelsDetailSnapshot
+                                        : S extends { kind: "stats.cost" }
+                                          ? StatsCostSnapshot
+                                          : S extends { kind: "stats.history" }
+                                            ? StatsHistorySnapshot
+                                            : S extends { kind: "stats.attention" }
+                                              ? StatsAttentionSnapshot
+                                              : S extends { kind: "stats.flow" }
+                                                ? StatsFlowSnapshot
+                                                : never;
 
 export type ChatsSummaryDiff = {
   kind: "chats.summary";
@@ -289,11 +473,25 @@ export type TouchScope =
   | "bots"
   | "nodes"
   | "runtimes"
+  | "docs"
+  | "blobs"
+  | "tasks"
+  | "tunnels"
+  | "stats"
   | { kind: "chat.messages"; chatId: number }
   | { kind: "chats.search"; q: string; chatKind?: ChatSearchKind; limit?: number }
   | { kind: "search.resources"; q?: string; kinds?: SearchKind[]; scope?: string; limit?: number }
   | { kind: "form.detail"; formId: string }
-  | { kind: "node.stt"; node: string };
+  | { kind: "node.stt"; node: string }
+  | { kind: "doc.detail"; path: string; version?: string }
+  | { kind: "doc.log"; path: string }
+  | { kind: "doc.comments"; path: string; version?: string }
+  | { kind: "blob.meta"; sha256: string }
+  | { kind: "task.detail"; taskId: number }
+  | { kind: "task.events"; taskId: number }
+  | { kind: "tasks.list"; state?: string }
+  | { kind: "tunnels.detail"; tunnelId: string }
+  | { kind: "stats"; metric?: "cost" | "history" | "attention" | "flow" };
 
 export type HubAction =
   | { type: "sendMessage"; chatId: number; text: string; refs?: string[]; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }
@@ -368,6 +566,11 @@ export type HubOptions = {
     runtimes: number;
     forms: number;
     nodeStt: number;
+    docs: number;
+    blobs: number;
+    tasks: number;
+    tunnels: number;
+    stats: number;
   }>;
   /** Coalescing window in ms for burst `touch()` calls (default: 250). */
   coalesceMs?: number;

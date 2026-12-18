@@ -1,0 +1,184 @@
+/**
+ * Bundled Axe component presets (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`)
+ * registered under the unified `canvas.component.v1` contract, plus the
+ * `ops-pulse` generated-component contract fixture proving shared schema
+ * validation without shipping generated execution before Phase 3.
+ */
+import { CANVAS_COMPONENT_SCHEMA_VERSION, ComponentRegistry, type ComponentManifest } from "./contract";
+
+export const AXE_DOC_MANIFEST: ComponentManifest = {
+  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+  id: "axe.doc",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Document",
+  entry: { kind: "bundled", preset: "axe.doc" },
+  sizing: { minWidth: 280, minHeight: 200, preferredRatio: 0.62 },
+  requestedCapabilities: [
+    { view: "doc.detail", access: "read" },
+    { view: "doc.log", access: "read" },
+    { view: "doc.comments", access: "read" },
+  ],
+  bindingsSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["path"],
+    properties: {
+      path: { type: "string", minLength: 1, maxLength: 512 },
+      version: { type: "string", minLength: 1, maxLength: 128 },
+    },
+  },
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      railTab: { type: "string", enum: ["info", "comments"] },
+      tocOpen: { type: "boolean" },
+    },
+  },
+  defaults: { railTab: "info", tocOpen: true },
+};
+
+export const AXE_BLOB_MANIFEST: ComponentManifest = {
+  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+  id: "axe.blob",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Blob",
+  entry: { kind: "bundled", preset: "axe.blob" },
+  sizing: { minWidth: 280, minHeight: 200, preferredRatio: 0.5 },
+  requestedCapabilities: [{ view: "blob.meta", access: "read" }],
+  bindingsSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["sha256"],
+    properties: {
+      sha256: { type: "string", pattern: "^[0-9a-fA-F]{64}$" },
+      name: { type: "string", maxLength: 255 },
+    },
+  },
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      fitMode: { type: "string", enum: ["fit", "actual"] },
+    },
+  },
+  defaults: { fitMode: "fit" },
+};
+
+export const AXE_TASK_MANIFEST: ComponentManifest = {
+  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+  id: "axe.task",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Task",
+  entry: { kind: "bundled", preset: "axe.task" },
+  sizing: { minWidth: 280, minHeight: 200, preferredRatio: 0.45 },
+  requestedCapabilities: [
+    { view: "task.detail", access: "read" },
+    { view: "task.events", access: "read" },
+  ],
+  bindingsSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["taskId"],
+    properties: {
+      taskId: { type: "integer", minimum: 1 },
+    },
+  },
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      tab: { type: "string", enum: ["spec", "artifacts", "events", "runs"] },
+    },
+  },
+  defaults: { tab: "spec" },
+};
+
+export const AXE_CHAT_MANIFEST: ComponentManifest = {
+  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+  id: "axe.chat",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Chat",
+  entry: { kind: "bundled", preset: "axe.chat" },
+  sizing: { minWidth: 280, minHeight: 200, preferredRatio: 0.48 },
+  requestedCapabilities: [
+    { view: "chats.summary", access: "read" },
+    { view: "chat.messages", access: "read" },
+    { view: "refs.batch", access: "read" },
+  ],
+  bindingsSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["chatId"],
+    properties: {
+      chatId: { type: "integer", minimum: 1 },
+      threadId: { type: "integer", minimum: 1 },
+    },
+  },
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      showHeader: { type: "boolean" },
+    },
+  },
+  defaults: { showHeader: true },
+};
+
+export const BUNDLED_PRESETS: readonly ComponentManifest[] = [
+  AXE_DOC_MANIFEST,
+  AXE_BLOB_MANIFEST,
+  AXE_TASK_MANIFEST,
+  AXE_CHAT_MANIFEST,
+];
+
+/**
+ * Generated-component contract fixture (schema validation proof only —
+ * generated execution is intentionally not shipped in Phase 1).
+ */
+export const OPS_PULSE_CONTRACT_FIXTURE: ComponentManifest = {
+  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+  id: "ops-pulse",
+  version: "2.0.0",
+  source: "store",
+  title: "Ops Pulse",
+  entry: {
+    kind: "blob",
+    ref: "blob:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  },
+  sizing: { minWidth: 360, minHeight: 260, preferredRatio: 0.58 },
+  requestedCapabilities: [
+    { view: "stats.cost", access: "read" },
+    { view: "stats.history", access: "read" },
+    { view: "tasks.list", access: "read" },
+  ],
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      since: { type: "string", enum: ["24h", "7d", "30d"] },
+      breakdown: { type: "string", enum: ["model", "runtime"] },
+      showEscalated: { type: "boolean" },
+    },
+  },
+  bindingsSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      taskState: { type: "string", enum: ["escalated"] },
+    },
+  },
+  defaults: { since: "7d", breakdown: "model", showEscalated: true },
+};
+
+export function createDefaultRegistry(): ComponentRegistry {
+  const registry = new ComponentRegistry();
+  for (const manifest of BUNDLED_PRESETS) {
+    registry.registerBundled(manifest, 1);
+  }
+  return registry;
+}
