@@ -503,8 +503,11 @@ overrides the channel for a single launch.
    (`desktop/src/renderer/components/update-settings.tsx`).
 2. Under **Channel**, choose **Beta** (`v*` releases) or **Edge** (releases
    plus every `main` build).
-3. Click **Check Now** — or click **Check for Updates (Beta)…** /
-   **Check for Updates (Edge)…** in the menu bar.
+3. Click **Check Now**, choose **Axe Desktop** → **Check for Updates…** in the
+   macOS application menu (directly below **About**), or click **Check for
+   Updates (Beta)…** / **Check for Updates (Edge)…** in the menu bar. Both menu
+   items use the same update check, bring the window forward if hidden, and open
+   **Settings** → **Updates** to show progress and results.
 
 **What you should see:**
 - **Settings** → **Updates** → **Status** transitions through **Checking…** to

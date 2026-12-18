@@ -55,6 +55,7 @@ async function launch(env: Record<string, string> = {}): Promise<{ app: Electron
       AXE_TOKEN_FILE: join(home, "no-token"),
       AXE_DESKTOP_USER_DATA: join(home, "user-data"),
       AXE_DESKTOP_UPDATE_API: base,
+      AXE_DESKTOP_APP_MENU: "1",
       AXE_DESKTOP_TRAY: "1",
       AXE_DESKTOP_TEST_HOOKS: "1",
       ...env,
@@ -69,6 +70,18 @@ async function launch(env: Record<string, string> = {}): Promise<{ app: Electron
   const page = await app.firstWindow();
   return { app, page };
 }
+
+type AppMenuItem = { id: string; label: string; role?: string; enabled: boolean };
+const appMenu = (app: ElectronApplication) =>
+  app.evaluate(() => {
+    const m = (globalThis as { __axeDesktop?: { appMenu?: { items(): AppMenuItem[] } } }).__axeDesktop?.appMenu;
+    return m?.items() ?? [];
+  });
+const clickAppMenu = (app: ElectronApplication, id: string) =>
+  app.evaluate((_, itemId) => {
+    const m = (globalThis as { __axeDesktop?: { appMenu?: { click(i: string): boolean } } }).__axeDesktop?.appMenu;
+    return m?.click(itemId) ?? false;
+  }, id);
 
 type TrayItem = { id: string; label: string; enabled: boolean };
 const tray = (app: ElectronApplication) =>
@@ -143,5 +156,42 @@ test("AXE_DESKTOP_CHANNEL locks the channel", async () => {
   await expect(dialog.getByRole("radio", { name: "Edge" })).toBeChecked();
   await expect(dialog.getByRole("radio", { name: "Beta" })).toBeDisabled();
   await expect(dialog.getByText("Set by AXE_DESKTOP_CHANNEL for this launch")).toBeVisible();
+  await app.close();
+});
+
+test("native app menu Check for Updates… reveals a hidden window and surfaces up-to-date, available, and error feedback", async () => {
+  gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);
+  const { app, page } = await launch();
+
+  // Wait for launch check to settle as up-to-date, then verify the menu item and hide the window.
+  await expect.poll(() => app.evaluate(() => (globalThis as { __axeDesktop?: { updates?: { state: { phase: string } } } }).__axeDesktop?.updates?.state.phase)).toBe("up_to_date");
+  const items = await appMenu(app);
+  expect(items.find((i) => i.id === "check-for-updates")).toMatchObject({ label: "Check for Updates…", enabled: true });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.hide());
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible())).toBe(false);
+
+  // Triggering Check for Updates… from the app menu restores the window and opens Settings → Updates.
+  expect(await clickAppMenu(app, "check-for-updates")).toBe(true);
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible())).toBe(true);
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId("update-status")).toHaveText("Up to date");
+  if (shots) await page.screenshot({ path: join(shots, "menu-check-up-to-date.png") });
+
+  // Publish a newer release and re-trigger from the app menu.
+  gh.publish({ version: "0.15.0", channel: "beta", schema: 54 });
+  expect(await clickAppMenu(app, "check-for-updates")).toBe(true);
+  await expect(dialog.getByTestId("update-status")).toHaveText("Update available");
+  await expect(dialog.getByTestId("update-detail")).toContainText("v0.15.0");
+  if (shots) await page.screenshot({ path: join(shots, "menu-check-available.png") });
+
+  // Simulate feed error and re-trigger from the app menu.
+  gh.unpublish("0.15.0");
+  gh.fault = "rate_limited_403";
+  gh.resetAt = Math.floor(Date.now() / 1000) + 900;
+  expect(await clickAppMenu(app, "check-for-updates")).toBe(true);
+  await expect(dialog.getByText("Last check: GitHub's rate limit: checking again when it resets")).toBeVisible();
+  if (shots) await page.screenshot({ path: join(shots, "menu-check-error.png") });
+
   await app.close();
 });

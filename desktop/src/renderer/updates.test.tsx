@@ -102,4 +102,28 @@ describe("Settings → Updates", () => {
     expect(within(dialog).getByTestId("update-status").textContent).toBe("Updates are checked in the installed app");
     expect((within(dialog).getByRole("button", { name: "Check Now" }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("opens Settings → Updates on Main's open-settings push and surfaces checking, up-to-date, ready, and error states", async () => {
+    const api = new MockApi();
+    mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+
+    await act(async () => {
+      api.setUpdates({ phase: "checking" });
+      api.emitOpenSettings("updates");
+    });
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    expect(within(dialog).getByTestId("update-status").textContent).toBe("Checking…");
+
+    await act(async () => void api.setUpdates({ phase: "up_to_date" }));
+    expect(within(dialog).getByTestId("update-status").textContent).toBe("Up to date");
+
+    await act(async () => void api.setUpdates({ mode: "signed", phase: "ready", release: BETA }));
+    expect(within(dialog).getByTestId("update-status").textContent).toBe("Update ready");
+    expect(within(dialog).getByRole("button", { name: "Restart to install" })).toBeTruthy();
+
+    await act(async () => void api.setUpdates({ phase: "error", release: null, error: "GitHub is unreachable" }));
+    expect(within(dialog).getByTestId("update-status").textContent).toBe("Update check failed");
+    expect(within(dialog).getByTestId("update-detail").textContent).toContain("GitHub is unreachable");
+  });
 });

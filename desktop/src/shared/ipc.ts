@@ -179,6 +179,8 @@ export type AxeApi = {
   setViewing(chatIds: number[]): void;
   /** A notification was clicked: open this chat (a thread over its parent). */
   onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void): () => void;
+  /** A native menu item asked to open Settings on a specific section. */
+  onOpenSettings(cb: (section: SettingsSection) => void): () => void;
 
   // Remote control: Main's RcHost asks the window to read or apply a
   // validated request (main/rc/rc-host.ts), pushes drive/consent state,
@@ -207,6 +209,9 @@ export type AxeApi = {
   /** macOS System Settings → Notifications (allow, banners, Focus). */
   openNotificationSettings(): Promise<Result<null>>;
 };
+
+/** A section in Settings (`settings-dialog.tsx`). */
+export type SettingsSection = "connection" | "node" | "speech" | "rules" | "general" | "remote" | "voice" | "notifications" | "cli" | "updates";
 
 /** A delivery subscriber change: Desktop on or off; Telegram's bot and delay. */
 export type SinkChange = { sink: "desktop" | "telegram"; enabled?: boolean; config?: { bot?: string; delay_seconds?: number } };
@@ -286,6 +291,7 @@ export const CH = {
   installUpdate: "axe:install-update",
   setViewing: "axe:set-viewing",
   openChat: "axe:open-chat",
+  openSettings: "axe:open-settings",
   rcCall: "axe:rc-call",
   rcReply: "axe:rc-reply",
   rcState: "axe:rc-state",

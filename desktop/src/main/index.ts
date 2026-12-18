@@ -30,7 +30,8 @@ import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, net, powe
 import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
-import { BLOB_SCHEME, CH } from "../shared/ipc";
+import { BLOB_SCHEME, CH, type SettingsSection } from "../shared/ipc";
+import { AppMenu, updateDialogSpec } from "./app-menu";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { bridgeTransport } from "./hub/bridge-transport";
@@ -66,6 +67,7 @@ import { localSchema } from "./updater/local-schema";
 import { ReleaseFeed } from "./updater/release-feed";
 import { electronSignedUpdater } from "./updater/signed-updater";
 import { UpdateService, type SignedUpdater } from "./updater/update-service";
+import type { UpdateState } from "../shared/updates";
 import { LocalStt, Transcriber } from "./voice/transcriber";
 import type { CliStatus } from "../shared/cli";
 import { PAIRING_SCHEME, pairingLink, type PairingRequest } from "../shared/profiles";
@@ -99,6 +101,7 @@ let hub: AxeDataHub;
 let hubBridge: HubIpcBridge;
 let trayHubUnsub: (() => void) | null = null;
 let win: BrowserWindow | null = null;
+let appMenu: AppMenu | null = null;
 let tray: AppTray | null = null;
 let localStt: LocalStt | undefined;
 /** Set once Desktop is really quitting: closing the window then closes it. */
@@ -130,7 +133,7 @@ async function confirmDrain(q: DrainQuestion): Promise<StopHow | "cancel"> {
 }
 
 /** The macOS end-to-end check's handle on Main (`AXE_DESKTOP_TEST_HOOKS=1`). */
-type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter };
+type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; appMenu?: AppMenu | null; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter };
 const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? { asked: [] } : null;
 if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
 
@@ -229,6 +232,12 @@ app.whenReady().then(async () => {
     if (fresh) win?.webContents.once("did-finish-load", () => send(CH.openChat, t));
     else send(CH.openChat, t);
   };
+  const openSettings = (section: SettingsSection) => {
+    const fresh = !win;
+    showWindow();
+    if (fresh || win?.webContents.isLoading()) win?.webContents.once("did-finish-load", () => send(CH.openSettings, section));
+    else send(CH.openSettings, section);
+  };
   let notificationsChanged = () => {};
   const center = new NotificationCenter({
     prefs: () => settings.app.notifications,
@@ -320,6 +329,56 @@ app.whenReady().then(async () => {
     beforeInstall: () => (quitting = true),
   });
   if (hooks) hooks.updates = updates;
+  let manualUpdateDialog: Promise<void> | null = null;
+  const showUpdateFallbackDialog = async (state: UpdateState) => {
+    const spec = updateDialogSpec(state);
+    const opts = {
+      type: spec.type,
+      message: spec.message,
+      ...(spec.detail ? { detail: spec.detail } : {}),
+      buttons: spec.buttons,
+      defaultId: spec.defaultId,
+      cancelId: spec.cancelId,
+    };
+    const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+    if (response !== 0) return;
+    if (spec.action === "download") void updates.download().catch(() => {});
+    else if (spec.action === "install") {
+      try {
+        updates.install();
+      } catch {
+        // Nothing ready.
+      }
+    }
+  };
+  const checkUpdatesFromMenu = () => {
+    if (store.list().length > 0) {
+      openSettings("updates");
+      void updates.check();
+      return;
+    }
+    showWindow();
+    if (manualUpdateDialog) return;
+    const p = updates
+      .check()
+      .then((s) => showUpdateFallbackDialog(s))
+      .catch(() => {})
+      .finally(() => {
+        if (manualUpdateDialog === p) manualUpdateDialog = null;
+      });
+    manualUpdateDialog = p;
+  };
+  const updateAppMenu = () => {
+    appMenu?.update({
+      appName: app.name,
+      update: updates.state,
+    });
+  };
+  if (process.platform === "darwin" || process.env.AXE_DESKTOP_APP_MENU === "1") {
+    appMenu = new AppMenu({ checkUpdates: checkUpdatesFromMenu });
+    if (hooks) hooks.appMenu = appMenu;
+    updateAppMenu();
+  }
   let cli: CliStatus | null = null;
   const updateTray = () => {
     const connected = bridge.state.status === "connected";
@@ -355,6 +414,7 @@ app.whenReady().then(async () => {
   updates.onChange((s) => {
     send(CH.updates, s);
     updateTray();
+    updateAppMenu();
   });
   // The local node below its server's min_protocol (426): only a Desktop
   // update brings a newer node.
@@ -590,10 +650,7 @@ app.whenReady().then(async () => {
       restart: () => void activator.reload(),
       stop: () => void activator.stopDaemons(),
       logs: logsOf,
-      checkUpdates: () => {
-        showWindow();
-        void updates.check();
-      },
+      checkUpdates: checkUpdatesFromMenu,
       downloadUpdate: () => void updates.download().catch(() => {}),
       installUpdate: () => {
         try {

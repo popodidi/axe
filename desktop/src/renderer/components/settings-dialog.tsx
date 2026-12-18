@@ -32,6 +32,7 @@
  */
 import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
 import { useState } from "react";
+import type { SettingsSection } from "../../shared/ipc";
 import { shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type Theme, type CompanionSide } from "../../shared/profiles";
 import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
@@ -65,7 +66,7 @@ export function partText(s: PartStatus, part: "server" | "node"): string {
   }
 }
 
-export type SettingsSection = "connection" | "node" | "speech" | "rules" | "general" | "remote" | "voice" | "notifications" | "cli" | "updates";
+export type { SettingsSection };
 const PROFILE_SECTIONS: [SettingsSection, string][] = [
   ["connection", "Connection"],
   ["node", "Local Node"],

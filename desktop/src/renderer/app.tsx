@@ -99,14 +99,21 @@ function Shell() {
   // Settings mounts afresh on each open, on the active profile.
   const [opened, setOpened] = useState(0);
   const [section, setSection] = useState<SettingsSection | undefined>(undefined);
+  const sectionRef = useRef<SettingsSection | undefined>(undefined);
   const openAt = useCallback((at?: SettingsSection) => {
+    const prev = sectionRef.current;
+    sectionRef.current = at;
     setSection(at);
-    setOpened((n) => n + 1);
-    setSettings(true);
+    setSettings((wasOpen) => {
+      if (!wasOpen || at !== prev) setOpened((n) => n + 1);
+      return true;
+    });
   }, []);
   const openSettings = () => openAt();
   // The voice menu's "Manage models…".
   useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
+  // Native menu actions (e.g. Check for Updates…) open Settings on that section.
+  useEffect(() => api.onOpenSettings((at) => openAt(at)), [api, openAt]);
   const [adding, setAdding] = useState(false);
   const activeId = state?.activation.activeId;
   const active = state?.profiles.find((p) => p.id === activeId);
