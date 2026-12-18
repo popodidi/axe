@@ -8,7 +8,7 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-type SayOpts = { attachments?: { sha256: string; name: string; mime?: string; size?: number }[] };
+type SayOpts = { buttons?: [string, string][] };
 type Lab = { api: { say(chat: number, sender: string, text: string, opts?: SayOpts): { id: number }; openThread(chat: number, msg: number): Promise<{ id: number }> } };
 
 const say = (page: Page, chat: number, sender: string, text: string, opts?: SayOpts) =>
@@ -16,15 +16,13 @@ const say = (page: Page, chat: number, sender: string, text: string, opts?: SayO
 
 const lane = (page: Page) => page.locator('[data-pane="primary"] [role="log"]');
 const tall = (lines: number) => Array.from({ length: lines }, (_, i) => `Line ${i + 1} of the incident report: what failed, what we saw and what we changed.`).join("\n\n");
-/** A message taller than the lane even after long prose collapses (prose + file cards). */
+/** A message taller than the lane even after long content collapses (prose + unclipped decision buttons). */
 const sayTall = (page: Page, chat: number, sender: string) =>
   say(page, chat, sender, tall(40), {
-    attachments: Array.from({ length: 8 }, (_, i) => ({
-      sha256: String(i + 1).repeat(64),
-      name: `incident-artifact-${i + 1}.log`,
-      mime: "text/plain",
-      size: 4096 * (i + 1),
-    })),
+    buttons: Array.from({ length: 16 }, (_, i) => [
+      `Approve synthetic deployment stage ${i + 1} with rollback verification`,
+      `stage-${i + 1}`,
+    ]),
   });
 
 /** Start recording the lane's scrollTop every frame (starting immediately) for `ms`. */

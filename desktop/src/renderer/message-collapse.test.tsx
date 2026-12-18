@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 /**
- * Long sent message collapsing (task 3905): short messages stay unchanged,
- * overflowing text renders behind Show more / Show less with full-text copy,
- * decision buttons / attachments / refs remain reachable, incidental updates
- * preserve expansion, and switching chats resets it.
+ * Long sent message collapsing (tasks 3905, 3965): short messages stay unchanged,
+ * overflowing text and attachment/image galleries render behind Show more / Show less
+ * with full-text copy, decision buttons and refs remain reachable outside the clip,
+ * async image loads and attachment updates re-evaluate without collapsing expanded
+ * messages, and switching chats resets expansion.
  */
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -59,12 +60,13 @@ describe("long message collapsing", () => {
     expect(within(longEl).getByTestId("message-text-clip").dataset.collapsed).toBe("true");
     expect(within(longEl).getByTestId("message-text-fade")).toBeTruthy();
 
-    // Attachments, ref cards and bot decision buttons stay outside the clipped container and reachable.
+    // Ref cards and bot decision buttons stay outside the clipped container and reachable;
+    // attachments are included in the collapsible content so tall galleries are height-capped too.
     const clip = within(longEl).getByTestId("message-text-clip");
     const approveBtn = within(longEl).getByRole("button", { name: "Approve" });
     const downloadLink = within(longEl).getByRole("link", { name: "Download" });
     expect(clip.contains(approveBtn)).toBe(false);
-    expect(clip.contains(downloadLink)).toBe(false);
+    expect(clip.contains(downloadLink)).toBe(true);
     expect(approveBtn.hasAttribute("disabled")).toBe(false);
 
     // Copy message copies the full original text while collapsed.
@@ -143,5 +145,57 @@ describe("long message collapsing", () => {
     const editor = within(el).getByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement;
     expect(editor.value).toBe(LONG_PROSE);
     expect(within(el).queryByTestId("message-text-clip")).toBeNull();
+  });
+
+  it("collapses image-only and mixed image-heavy messages after async image load and preserves expansion", async () => {
+    const api = new MockApi();
+    const gallery = Array.from({ length: 6 }, (_, i) => ({
+      sha256: `${i + 1}`.repeat(64),
+      name: `shot-${i + 1}.png`,
+      mime: "image/png",
+      size: 4096,
+    }));
+    const imageOnly = api.say(1, "owner", "", { attachments: gallery });
+    const mixed = api.say(1, "bot:cos", "Short caption above six mockups.", {
+      attachments: gallery,
+      buttons: [["Approve", "approve"]],
+    });
+
+    const app = mountApp(api);
+    await eventually(() => expect(document.querySelector(`[data-message-id="${mixed.id}"]`)).toBeTruthy());
+
+    const imgOnlyEl = document.querySelector<HTMLElement>(`[data-message-id="${imageOnly.id}"]`)!;
+    const mixedEl = document.querySelector<HTMLElement>(`[data-message-id="${mixed.id}"]`)!;
+    const imgOnlyContent = within(imgOnlyEl).getByTestId("message-text-content");
+    const mixedContent = within(mixedEl).getByTestId("message-text-content");
+
+    // Before images load, content is short: no toggle yet.
+    mockScrollHeight(imgOnlyContent, 80);
+    mockScrollHeight(mixedContent, 120);
+    act(() => void window.dispatchEvent(new Event("resize")));
+    expect(within(imgOnlyEl).queryByTestId("message-expand-toggle")).toBeNull();
+    expect(within(mixedEl).queryByTestId("message-expand-toggle")).toBeNull();
+
+    // After images finish loading, total rendered height exceeds the cap: both collapse.
+    mockScrollHeight(imgOnlyContent, FALLBACK_COLLAPSE_CAP + COLLAPSE_HYSTERESIS + 480);
+    mockScrollHeight(mixedContent, FALLBACK_COLLAPSE_CAP + COLLAPSE_HYSTERESIS + 560);
+    fireEvent.load(within(imgOnlyEl).getByAltText("shot-1.png"));
+    fireEvent.load(within(mixedEl).getByAltText("shot-1.png"));
+
+    const imgToggle = await within(imgOnlyEl).findByTestId("message-expand-toggle");
+    const mixedToggle = await within(mixedEl).findByTestId("message-expand-toggle");
+    expect(imgToggle.textContent).toContain("Show more");
+    expect(mixedToggle.textContent).toContain("Show more");
+
+    // Decision button stays outside the clipped region and enabled.
+    const approveBtn = within(mixedEl).getByRole("button", { name: "Approve" });
+    expect(within(mixedEl).getByTestId("message-text-clip").contains(approveBtn)).toBe(false);
+    expect(approveBtn.hasAttribute("disabled")).toBe(false);
+
+    // Expanding persists across subsequent image loads and message updates.
+    await app.user.click(imgToggle);
+    expect(imgToggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.load(within(imgOnlyEl).getByAltText("shot-6.png"));
+    expect(within(imgOnlyEl).getByTestId("message-expand-toggle").getAttribute("aria-expanded")).toBe("true");
   });
 });

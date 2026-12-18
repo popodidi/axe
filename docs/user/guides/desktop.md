@@ -121,15 +121,17 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   nothing stored. Your first send creates the thread with that message;
   closing the draft leaves no thread. A thread opened earlier and never
   written in shows as none (`desktop/src/renderer/components/chat-surface.tsx`).
-- Very long sent messages (both yours and a bot's, in main chats and
-  threads) render behind a viewport-responsive preview height with a soft
-  bottom fade and a **Show more** / **Show less** toggle
-  (`desktop/src/renderer/components/message-view.tsx`). Attachments, sealed
-  forms, ref cards, and bot decision buttons stay visible and reachable
-  below the preview, **Copy** always copies the full original text, and
-  expanding or collapsing keeps your scroll position steady without jumping
-  to the end of the chat. Expansion stays open across incidental updates
-  (such as reactions or edits) and resets when switching chats.
+- Very long sent messages — including tall attachment and image galleries
+  as well as prose (both yours and a bot's, in main chats and threads) —
+  render behind a viewport-responsive preview height with a soft bottom fade
+  and a **Show more** / **Show less** toggle
+  (`desktop/src/renderer/components/message-view.tsx`). Sealed forms, ref
+  cards, and bot decision buttons stay visible and reachable below the
+  preview, **Copy** always copies the full original text, full images remain
+  accessible after expanding and in the lightbox, and expanding or collapsing
+  keeps your scroll position steady without jumping to the end of the chat.
+  Expansion stays open across incidental updates (such as late image loads,
+  reactions, or edits) and resets when switching chats.
 - Attach files in the main chat, compact HUD, or thread composer by pasting,
   dragging and dropping, or clicking **+** (`desktop/src/renderer/components/composer.tsx`).
   Image attachments appear as pills with a local thumbnail: click the thumbnail
