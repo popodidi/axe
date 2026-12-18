@@ -58,6 +58,7 @@ pub mod runtime_config;
 pub mod runtime_views;
 pub mod schedule;
 pub mod sealed;
+pub mod search;
 pub mod service;
 pub mod setup;
 pub mod subscription;

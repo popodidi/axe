@@ -298,8 +298,26 @@ pub trait Host: Send + Sync + 'static {
     fn run_meta_files(&self, run_id: i64, owner: Option<String>) -> Value;
     /// Renders an owner view (`GET /api/views/{view}`).
     fn owner_view(&self, view: &str, bot: &str, arg: &str) -> Result<String, ServiceError>;
-    /// Resolves chat/doc/blob/task refs for `who` (`GET /api/refs`).
-    fn resolve_refs(&self, who: &str, ids: &[String]) -> Result<Value, ServiceError>;
+    /// Resolves chat/doc/blob/task refs for `who` (`GET /api/refs`), enforcing
+    /// per-kind IAM checks when `iam` is `Some`.
+    fn resolve_refs(
+        &self,
+        who: &str,
+        iam: Option<&axe_core::iam::Ctx>,
+        ids: &[String],
+    ) -> Result<Value, ServiceError>;
+    /// Shared metadata-only substring search (`GET /api/search`).
+    #[allow(clippy::too_many_arguments)]
+    fn search(
+        &self,
+        who: &str,
+        iam: Option<&axe_core::iam::Ctx>,
+        q: &str,
+        kinds: &[axe_core::search::SearchKind],
+        scope_chat_id: Option<i64>,
+        limit: Option<usize>,
+        cursor: Option<&str>,
+    ) -> Result<Value, ServiceError>;
     /// Server config view (`GET /api/config`).
     fn server_config(&self) -> Result<Value, ServiceError>;
     /// Server version and protocol view (`GET /api/version`).

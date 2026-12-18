@@ -44,6 +44,7 @@ opus-pure.workspace = true
 bzip2.workspace = true
 tar.workspace = true
 flate2.workspace = true
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

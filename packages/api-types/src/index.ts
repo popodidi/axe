@@ -8,7 +8,12 @@
 import type {
   Chat as WireChat,
   ChatMessage as WireMessage,
+  FacetStatus as WireFacetStatus,
   Member as WireMember,
+  SearchFacet as WireSearchFacet,
+  SearchItem as WireSearchItem,
+  SearchKind as WireSearchKind,
+  SearchResponse as WireSearchResponse,
   ServerVersion as WireVersion,
 } from "../../../web/lib/api";
 
@@ -426,4 +431,18 @@ export type SttView = {
   active: string;
   default: string;
   models: SttModel[];
+};
+
+/** Shared metadata-only resource search (`GET /api/search`). */
+export type SearchKind = WireSearchKind;
+export type SearchItem = WireSearchItem;
+export type FacetStatus = WireFacetStatus;
+export type SearchFacet = WireSearchFacet;
+export type SearchResponse = WireSearchResponse;
+export type SearchQuery = {
+  q?: string;
+  kinds?: SearchKind[];
+  scope?: string;
+  limit?: number;
+  cursor?: string;
 };

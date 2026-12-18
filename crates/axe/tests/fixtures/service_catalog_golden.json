@@ -11510,6 +11510,38 @@
       }
     },
     {
+      "id": "meta.search",
+      "kind": "read",
+      "summary": "Search bots, tasks, docs and blobs by normalized substring metadata",
+      "http": {
+        "method": "GET",
+        "path": "/api/search"
+      },
+      "outlets": {
+        "api": true,
+        "cli": false,
+        "call": true,
+        "mcp": true
+      },
+      "mcp_name": "meta_search",
+      "annotations": {
+        "title": "meta.search",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
       "id": "meta.config",
       "kind": "read",
       "summary": "Show server configuration and paths",

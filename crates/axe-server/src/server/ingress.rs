@@ -555,7 +555,7 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
     if let Some(body) = upload {
         // The checks either accepted the upload or answered already.
         if let Ok((up, tx)) = accepted.await {
-            let resp = super::blob_stored(spool(&st, body, up).await);
+            let resp = super::blob_stored(&st, spool(&st, body, up).await);
             st.metrics.observe(&method, route, resp.status, start, 0.0);
             let mut out = Vec::new();
             if write_response(&mut out, &resp, None).is_ok() {

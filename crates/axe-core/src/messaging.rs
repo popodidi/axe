@@ -1806,6 +1806,18 @@ fn post_kind(
         ],
     )?;
     let id = tx.last_insert_rowid();
+    let msg_at = ts_ms(now_ms);
+    for a in &p.attachments {
+        crate::search::upsert_blob(
+            &tx,
+            &a.sha256,
+            Some(&a.name),
+            a.mime.as_deref().unwrap_or(""),
+            a.size.unwrap_or(0).max(0) as u64,
+            Some(chat),
+            &msg_at,
+        )?;
+    }
     // The sender has read its own message.
     tx.execute(
         "UPDATE chat_members SET read_seq=MAX(read_seq, ?3) WHERE chat_id=?1 AND principal=?2",

@@ -1488,6 +1488,7 @@ impl axe_service::Host for State {
     fn resolve_refs(
         &self,
         who: &str,
+        iam: Option<&axe_core::iam::Ctx>,
         ids: &[String],
     ) -> Result<serde_json::Value, axe_service::ServiceError> {
         let conn = self.conn();
@@ -1497,10 +1498,67 @@ impl axe_service::Host for State {
             blobs: Some(&self.blobs),
             links: self.links(),
             who,
+            iam,
             now: crate::remote::epoch(),
         };
         let resolved = crate::refs::resolve(&src, ids).map_err(service_error)?;
         serde_json::to_value(resolved).map_err(|e| service_error(e.into()))
+    }
+
+    fn search(
+        &self,
+        who: &str,
+        iam: Option<&axe_core::iam::Ctx>,
+        q: &str,
+        kinds: &[axe_core::search::SearchKind],
+        scope_chat_id: Option<i64>,
+        limit: Option<usize>,
+        cursor: Option<&str>,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        // Reconcile docs.git incrementally if docs are requested. If git sync
+        // fails, keep previously indexed docs searchable and flag staleness.
+        let mut docs_stale = false;
+        if kinds.contains(&axe_core::search::SearchKind::Doc) {
+            if let Err(e) = axe_core::search::sync_docs(
+                &self.db,
+                &self.docs,
+                axe_core::search::DEFAULT_BATCH_SIZE,
+            ) {
+                axe_core::warn!("search: docs sync failed: {e:#}");
+                docs_stale = true;
+            }
+        }
+
+        let (conn, _) = self.db.read();
+        // Verify scope=chat:<id> membership before allowing contextual boost
+        // so a scope hint can never broaden visibility or probe chat membership.
+        let (verified_chat_id, verified_chat_bot) = match scope_chat_id {
+            Some(cid) => match crate::messaging::get(&conn, who, cid) {
+                Ok(chat) => {
+                    let bot = chat
+                        .members
+                        .iter()
+                        .find(|m| m.principal.starts_with("bot:"))
+                        .map(|m| m.principal.clone());
+                    (Some(cid), bot)
+                }
+                Err(_) => (None, None),
+            },
+            None => (None, None),
+        };
+
+        let req = axe_core::search::SearchRequest {
+            q,
+            kinds: kinds.to_vec(),
+            scope_chat_id: verified_chat_id,
+            scope_chat_bot: verified_chat_bot.as_deref(),
+            limit,
+            cursor,
+            docs_stale,
+            ..Default::default()
+        };
+        let resp = axe_core::search::query(&conn, iam, &req).map_err(service_error)?;
+        serde_json::to_value(resp).map_err(|e| service_error(e.into()))
     }
 
     fn server_config(&self) -> Result<serde_json::Value, axe_service::ServiceError> {
@@ -2012,6 +2070,19 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     {
         let st = Arc::clone(&state);
         spawn_named("housekeeping", move || housekeeping_loop(&st));
+    }
+    {
+        let st = Arc::clone(&state);
+        spawn_named("search-backfill", move || {
+            if let Err(e) = axe_core::search::ensure_backfilled(
+                &st.db,
+                Some(&st.docs),
+                Some(&st.blobs),
+                axe_core::search::DEFAULT_BATCH_SIZE,
+            ) {
+                axe_core::warn!("search: startup backfill failed: {e:#}");
+            }
+        });
     }
     {
         let st = Arc::clone(&state);
@@ -3616,9 +3687,21 @@ fn send_blob(
 }
 
 /// The answer to an upload [`blob_api`] accepted, once its body is stored.
-fn blob_stored(stored: Result<(blob::Meta, bool)>) -> Response {
+fn blob_stored(st: &State, stored: Result<(blob::Meta, bool)>) -> Response {
     stored
         .and_then(|(meta, created)| {
+            {
+                let (conn, _) = st.db.write();
+                let _ = axe_core::search::upsert_blob(
+                    &conn,
+                    &meta.sha256,
+                    None,
+                    &meta.content_type,
+                    meta.size,
+                    None,
+                    meta.created_at.as_deref().unwrap_or(""),
+                );
+            }
             let mut v = serde_json::to_value(&meta)?;
             v["created"] = created.into();
             ok(if created { 201 } else { 200 }, &v)

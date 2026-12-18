@@ -1035,4 +1035,14 @@ service: { [key in string]: number },
  */
 scheduled: { [key in string]: number }, };
 
+export type SearchKind = "bot" | "task" | "doc" | "blob";
+
+export type SearchItem = { ref: string, kind: SearchKind, id: string, title: string, subtitle: string, path_or_id: string, owner: string, archived: boolean, updated_at: string, };
+
+export type FacetStatus = "ok" | "denied" | "truncated" | "stale" | "error";
+
+export type SearchFacet = { status: FacetStatus, has_more: boolean, next_cursor: string | null, hint: string | null, };
+
+export type SearchResponse = { q: string, items: Array<SearchItem>, facets: { [key in string]: SearchFacet }, next_cursor: string | null, };
+
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;

@@ -315,6 +315,7 @@ pub fn archive(
         }
     }
     bot::event(&tx, b.id, actor, "archive", &serde_json::to_string(&c)?)?;
+    crate::search::upsert_bot(&tx, &b.name)?;
     tx.commit()?;
     Ok(c)
 }
@@ -404,6 +405,7 @@ pub fn unarchive(
         }
     }
     bot::event(&tx, b.id, actor, "unarchive", &serde_json::to_string(&c)?)?;
+    crate::search::upsert_bot(&tx, &b.name)?;
     tx.commit()?;
     Ok(c)
 }

@@ -777,6 +777,7 @@ pub fn create_on(
         &at,
         actor,
     )?;
+    crate::search::upsert_bot(&tx, &b.name)?;
     tx.commit()?;
     get(conn, &b.name)
 }
@@ -929,6 +930,7 @@ pub fn rename(
             "tasks": tasks, "rules": rules, "routines": routines})
         .to_string(),
     )?;
+    crate::search::rename_bot(&tx, &b.name, new)?;
     tx.commit()?;
     Ok((get(conn, new)?, moved))
 }
@@ -1435,6 +1437,7 @@ pub fn edit(
             "UPDATE bots SET updated_at=?1 WHERE id=?2",
             params![ts(crate::remote::epoch()), b.id],
         )?;
+        crate::search::upsert_bot(&tx, name)?;
     }
     tx.commit()?;
     get(conn, name)

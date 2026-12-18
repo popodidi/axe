@@ -808,6 +808,117 @@ impl Store {
         self.head()
     }
 
+    /// Incremental diff between `from` and `to` under `docs/`. Returns `Ok(None)`
+    /// when `from` is not an ancestor of `to` (caller should perform a full resync).
+    /// Each entry is `(status_char, path, rename_target_path)` with the `docs/`
+    /// prefix stripped.
+    #[allow(clippy::type_complexity)]
+    pub fn diff_paths(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Result<Option<Vec<(char, String, Option<String>)>>> {
+        if !self.is_ancestor(from, to)? {
+            return Ok(None);
+        }
+        let raw = self.git(
+            &["diff", "--name-status", "-z", from, to, "--", "docs/"],
+            None,
+        )?;
+        let mut parts = raw.split('\0').peekable();
+        let mut out = Vec::new();
+        while let Some(status) = parts.next() {
+            if status.is_empty() {
+                continue;
+            }
+            let code = status.chars().next().unwrap_or('M');
+            if code == 'R' || code == 'C' {
+                let Some(old_p) = parts.next() else { break };
+                let Some(new_p) = parts.next() else { break };
+                let old_clean = old_p.strip_prefix("docs/").unwrap_or(old_p).to_string();
+                let new_clean = new_p.strip_prefix("docs/").unwrap_or(new_p).to_string();
+                out.push((code, old_clean, Some(new_clean)));
+            } else {
+                let Some(p) = parts.next() else { break };
+                let clean = p.strip_prefix("docs/").unwrap_or(p).to_string();
+                out.push((code, clean, None));
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Reads up to `max_bytes` from each doc at `head` in one `git cat-file --batch`
+    /// pass (bounded memory and O(1) process spawns for metadata indexing).
+    pub fn read_prefixes_at(
+        &self,
+        head: &str,
+        paths: &[String],
+        max_bytes: usize,
+    ) -> Result<BTreeMap<String, String>> {
+        use std::io::{BufRead, BufReader, Read};
+
+        let mut out = BTreeMap::new();
+        if paths.is_empty() {
+            return Ok(out);
+        }
+        let mut c = self.cmd(&["cat-file", "--batch"]);
+        c.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = c.spawn().context("run git cat-file --batch")?;
+        let mut stdin = child.stdin.take().context("git cat-file stdin")?;
+        let specs: Vec<String> = paths.iter().map(|p| format!("{head}:docs/{p}\n")).collect();
+        let writer = std::thread::spawn(move || -> std::io::Result<()> {
+            for s in specs {
+                stdin.write_all(s.as_bytes())?;
+            }
+            Ok(())
+        });
+
+        let stdout = child.stdout.take().context("git cat-file stdout")?;
+        let mut reader = BufReader::new(stdout);
+        let mut header_line = String::new();
+        for path in paths {
+            header_line.clear();
+            if reader.read_line(&mut header_line)? == 0 {
+                break;
+            }
+            let trimmed = header_line.trim_end_matches(['\r', '\n']);
+            if trimmed.ends_with(" missing") {
+                continue;
+            }
+            let size: usize = trimmed
+                .split_whitespace()
+                .nth(2)
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+            let to_read = size.min(max_bytes);
+            let mut buf = vec![0u8; to_read];
+            if to_read > 0 {
+                reader.read_exact(&mut buf)?;
+            }
+            let mut rem = size.saturating_sub(to_read);
+            let mut discard = [0u8; 4096];
+            while rem > 0 {
+                let n = rem.min(discard.len());
+                reader.read_exact(&mut discard[..n])?;
+                rem -= n;
+            }
+            // Consume trailing newline after blob payload.
+            let mut nl = [0u8; 1];
+            let _ = reader.read_exact(&mut nl);
+            let text = String::from_utf8_lossy(&buf).into_owned();
+            out.insert(path.clone(), text);
+        }
+
+        let _ = writer.join();
+        let status = child.wait()?;
+        if !status.success() {
+            bail!("git cat-file --batch exited with {status}");
+        }
+        Ok(out)
+    }
+
     /// The content of the doc (a file) at `path` in the current commit;
     /// `None` when there is no such file.
     pub fn read(&self, path: &str) -> Result<Option<String>> {

@@ -428,7 +428,12 @@ impl Host for Db {
     fn owner_view(&self, _: &str, _: &str, _: &str) -> Result<String, ServiceError> {
         Err(ServiceError::bad_request("not in this test"))
     }
-    fn resolve_refs(&self, who: &str, ids: &[String]) -> Result<Value, ServiceError> {
+    fn resolve_refs(
+        &self,
+        who: &str,
+        iam: Option<&axe_core::iam::Ctx>,
+        ids: &[String],
+    ) -> Result<Value, ServiceError> {
         let conn = self.conn.lock().unwrap();
         let src = axe_core::refs::Sources {
             conn: &conn,
@@ -436,10 +441,33 @@ impl Host for Db {
             blobs: Some(&self.blobs),
             links: axe_core::hosts::Links::default(),
             who,
+            iam,
             now: axe_core::remote::epoch(),
         };
         let resolved = axe_core::refs::resolve(&src, ids)?;
         Ok(serde_json::to_value(resolved).unwrap_or_default())
+    }
+    fn search(
+        &self,
+        _who: &str,
+        iam: Option<&axe_core::iam::Ctx>,
+        q: &str,
+        kinds: &[axe_core::search::SearchKind],
+        scope_chat_id: Option<i64>,
+        limit: Option<usize>,
+        cursor: Option<&str>,
+    ) -> Result<Value, ServiceError> {
+        let conn = self.conn.lock().unwrap();
+        let req = axe_core::search::SearchRequest {
+            q,
+            kinds: kinds.to_vec(),
+            scope_chat_id,
+            limit,
+            cursor,
+            ..Default::default()
+        };
+        let resp = axe_core::search::query(&conn, iam, &req)?;
+        Ok(serde_json::to_value(resp).unwrap_or_default())
     }
     fn server_config(&self) -> Result<Value, ServiceError> {
         Err(ServiceError::bad_request("not in this test"))

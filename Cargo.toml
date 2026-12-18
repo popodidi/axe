@@ -27,7 +27,7 @@ axe-telegram = { path = "crates/axe-telegram", version = "0.13.0" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["bundled", "hooks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -63,6 +63,7 @@ bzip2 = "0.6"
 tar = { version = "0.4", default-features = false }
 # Harness CLI release archives (tar.gz; task 2735).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+unicode-normalization = "0.1"
 tempfile = "3"
 proptest = { version = "1", default-features = false, features = ["std"] }
 # axe-server only (tests/crates.rs keeps tokio out of the other crates): the

@@ -281,13 +281,15 @@ pub struct Sources<'a> {
     /// The chat principal asking (`owner`, `bot:<name>`): a chat resolves
     /// only when it may see it.
     pub who: &'a str,
+    /// Optional IAM context for per-kind permission checks (`None` for open/owner).
+    pub iam: Option<&'a crate::iam::Ctx>,
     /// Epoch seconds.
     pub now: i64,
 }
 
 /// A doc's title (`title:` front matter, else its first `# ` heading) and
 /// description (`description:` front matter).
-fn doc_meta(text: &str) -> (Option<String>, Option<String>) {
+pub(crate) fn doc_meta(text: &str) -> (Option<String>, Option<String>) {
     let front = |key: &str| -> Option<String> {
         let body = text.strip_prefix("---\n")?;
         let end = body.find("\n---")?;
@@ -319,9 +321,34 @@ fn blob_name(conn: &Connection, sha: &str) -> Result<Option<String>> {
         .flatten())
 }
 
+/// Enforces per-kind IAM authorization (including token `role_override` and
+/// `acts_as`) before loading any ref metadata.
+fn check_ref_iam(src: &Sources, r: &Ref) -> Result<()> {
+    let Some(ctx) = src.iam else {
+        return Ok(());
+    };
+    let (perm, resource): (&str, String) = match r.kind.as_str() {
+        "task" => ("task.rw", "*".into()),
+        "routine" => ("routine.rw", "*".into()),
+        "doc" => ("doc.rw", "*".into()),
+        "blob" => ("blob.rw", "*".into()),
+        "service" => ("service.manage", "*".into()),
+        "tunnel" => ("tunnel.rw", "*".into()),
+        "goal" => ("goal.rw", "*".into()),
+        "bot" => ("bot.read", format!("bot:{}", r.id)),
+        "chat" => ("chat.member", "*".into()),
+        _ => bail!("unavailable"),
+    };
+    if !crate::iam::check(src.conn, ctx, perm, &resource)? {
+        bail!("unavailable");
+    }
+    Ok(())
+}
+
 /// The metadata a preview card shows for `r`; an error when it does not
 /// resolve (not found, not visible).
 fn meta(src: &Sources, r: &Ref) -> Result<Value> {
+    check_ref_iam(src, r)?;
     let conn = src.conn;
     Ok(match r.kind.as_str() {
         "task" => {

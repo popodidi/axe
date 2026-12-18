@@ -352,8 +352,88 @@ pub static REFS: Op = Op {
                 .chat_principal(&conn, None, None)
                 .unwrap_or_default()
         };
-        let resolved = call.host.resolve_refs(&who, &ids)?;
+        let resolved = call
+            .host
+            .resolve_refs(&who, call.caller.checked.as_ref(), &ids)?;
         Reply::ok(json!({"refs": resolved}))
+    },
+};
+
+pub static SEARCH: Op = Op {
+    id: "meta.search",
+    kind: OpKind::Read,
+    summary: "Search bots, tasks, docs and blobs by normalized substring metadata",
+    http: Route {
+        method: "GET",
+        path: "/api/search",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "meta.read",
+    resource_of: None,
+    class: None,
+    work_of: None,
+    security_check: None,
+    handler: |call| {
+        let q = call.req.query("q").unwrap_or_default().to_string();
+        let kinds = match call.req.query("kinds") {
+            Some(raw) if !raw.trim().is_empty() => {
+                let mut parsed = Vec::new();
+                for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    let k = axe_core::search::SearchKind::parse(part).ok_or_else(|| {
+                        ServiceError::bad_request(format!(
+                            "kinds: unknown kind {part:?} (expected bot, task, doc, blob)"
+                        ))
+                    })?;
+                    if !parsed.contains(&k) {
+                        parsed.push(k);
+                    }
+                }
+                parsed
+            }
+            _ => axe_core::search::SearchKind::ALL.to_vec(),
+        };
+        let scope_chat_id = match call.req.query("scope") {
+            Some(raw) if !raw.trim().is_empty() => {
+                let trimmed = raw.trim();
+                let id_s = trimmed.strip_prefix("chat:").ok_or_else(|| {
+                    ServiceError::bad_request(format!("scope: expected chat:<id>, got {trimmed:?}"))
+                })?;
+                let id = id_s.parse::<i64>().map_err(|_| {
+                    ServiceError::bad_request(format!("scope: invalid chat id {id_s:?}"))
+                })?;
+                Some(id)
+            }
+            _ => None,
+        };
+        let limit = match call.req.query("limit") {
+            Some(raw) if !raw.trim().is_empty() => {
+                let n = raw.trim().parse::<usize>().map_err(|_| {
+                    ServiceError::bad_request(format!(
+                        "limit: expected positive integer, got {raw:?}"
+                    ))
+                })?;
+                Some(n)
+            }
+            _ => None,
+        };
+        let cursor = call.req.query("cursor").map(str::to_string);
+        let who = {
+            let conn = call.host.conn(true);
+            call.caller
+                .chat_principal(&conn, None, None)
+                .unwrap_or_default()
+        };
+        let resp = call.host.search(
+            &who,
+            call.caller.checked.as_ref(),
+            &q,
+            &kinds,
+            scope_chat_id,
+            limit,
+            cursor.as_deref(),
+        )?;
+        Reply::ok(resp)
     },
 };
 

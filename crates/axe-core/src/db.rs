@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 57;
+const SCHEMA_VERSION: i64 = 58;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -539,6 +539,8 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     // v57: each message's and operator wake's client build version (task
     // 3819).
     crate::messaging::migrate_client_version(tx)?;
+    // v58: shared metadata-only substring search index (task 3932).
+    tx.execute_batch(crate::search::SCHEMA)?;
     Ok(())
 }
 
@@ -1703,6 +1705,7 @@ pub fn rename_owner(tx: &Transaction, actor: &Actor, from: &str, to: &str) -> Re
             Some(to),
             Some("bot renamed"),
         )?;
+        crate::search::upsert_task(tx, *id)?;
     }
     Ok(ids.len())
 }
@@ -1749,6 +1752,7 @@ pub fn add_task_in(
         ],
     )?;
     let id = tx.last_insert_rowid();
+    crate::search::upsert_task(tx, id)?;
     inserted(id)?;
     let body = match created {
         Some(c) => format!("state={} {c}", t.state),
@@ -2550,6 +2554,7 @@ pub fn apply_changes(
             "UPDATE tasks SET updated_at = ?1 WHERE id = ?2",
             params![now(), id],
         )?;
+        crate::search::upsert_task(tx, id)?;
     }
     Ok(changed)
 }

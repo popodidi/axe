@@ -383,8 +383,12 @@ requires `client`, the sending interface (`headless_cli`, `telegram`,
 `channel`: `chat` (with `chat`, a chat id the caller is a member of, else
 403) posts the form's card there as `flags.form`; `tg` (with `bot`) sends
 the Telegram prompt ([Forms in chat](../concepts/sealed-forms.md#forms-in-chat)). `GET /api/refs?ids=`
-resolves typed refs in one batch
-([Refs](../guides/axe-chat.md#refs)).
+resolves typed refs in one batch, enforcing per-kind IAM before returning metadata
+([Refs](../guides/axe-chat.md#refs)). `GET /api/search?q=&kinds=&scope=&limit=&cursor=`
+searches bots, tasks, docs, and blobs over a shared metadata-only normalized
+substring index (FTS5 trigram for 3+ characters, dedicated short-query path for
+1–2 characters including CJK, and contextual recents for empty queries), applying
+per-kind IAM before resolution, ranking, and limits.
 
 The route table starts at `route` in `crates/axe-server/src/server.rs`
 (with the route files in `crates/axe-server/src/server/`), which hands the
@@ -696,6 +700,7 @@ CLI and the registry against each other.
 | `meta.overview` | Read | `GET /api/overview` | | | `stats.read` | |
 | `meta.view` | Read | `GET /api/views/{view}` | | | `stats.read` | |
 | `meta.refs` | Read | `GET /api/refs` | | | `chat.member` | |
+| `meta.search` | Read | `GET /api/search` | | | `meta.read` | |
 | `meta.config` | Read | `GET /api/config` | | | `stats.read` | |
 | `meta.version` | Read | `GET /api/version` | | | `meta.read` | |
 | `meta.ops` | Read | `GET /api/meta/ops` | | | `meta.read` | |
