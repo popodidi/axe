@@ -206,6 +206,11 @@ impl Store {
         }
     }
 
+    /// Whether this store is backed by a local directory (fast walk, no network).
+    pub fn is_local(&self) -> bool {
+        matches!(self.backend, Backend::Local(_))
+    }
+
     /// Every stored blob, oldest first when creation times are known.
     pub fn list(&self) -> Result<Vec<Meta>> {
         let mut all = match &self.backend {

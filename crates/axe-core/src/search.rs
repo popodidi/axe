@@ -1479,7 +1479,7 @@ pub fn rebuild_index(
     }
     let mut blob_map: BTreeMap<String, BlobEntry> = BTreeMap::new();
 
-    if let Some(store) = blobs {
+    if let Some(store) = blobs.filter(|s| s.is_local()) {
         for m in store.list()? {
             blob_map.insert(
                 m.sha256,
