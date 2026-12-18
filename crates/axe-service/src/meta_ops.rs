@@ -411,6 +411,28 @@ pub static ROUTING: Op = Op {
     handler: |call| Reply::ok(call.host.server_routing()?),
 };
 
+pub static OPS: Op = Op {
+    id: "meta.ops",
+    kind: OpKind::Read,
+    summary: "Discover operations visible to the caller",
+    http: Route {
+        method: "GET",
+        path: "/api/meta/ops",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "meta.read",
+    resource_of: None,
+    class: None,
+    work_of: None,
+    security_check: None,
+    handler: |call| {
+        let conn = call.host.conn(true);
+        let catalog = crate::catalog::for_caller(&conn, call.caller, call.req.query("outlet"))?;
+        Reply::ok(catalog)
+    },
+};
+
 pub static STORE_STATS: Op = Op {
     id: "store.stats",
     kind: OpKind::Read,

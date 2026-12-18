@@ -435,3 +435,237 @@ const UNMIGRATED: &[&str] = &[
     "POST /api/dispatcher/services",
     "POST /api/dispatcher/upgrade",
 ];
+
+/// Every `Op` in `OPS` has a well-formed catalog descriptor and MCP projection:
+/// unique ids and MCP tool names, OpKind-derived ToolAnnotations, valid
+/// input/output schemas covering every path parameter, explicit MCP outlet
+/// exclusions, and zero binary/internal transport routes advertised.
+#[test]
+fn catalog_and_mcp_completeness_and_annotations() {
+    use axe_service::catalog::{self, MCP_EXCLUDED, OPEN_WORLD_OPS};
+
+    let cat = catalog::all();
+    assert_eq!(cat.version, catalog::CATALOG_VERSION);
+    assert_eq!(cat.ops.len(), OPS.len(), "catalog must match OPS 1:1");
+
+    let op_ids: BTreeSet<&str> = OPS.iter().map(|o| o.id).collect();
+    for excluded in MCP_EXCLUDED {
+        assert!(
+            op_ids.contains(excluded),
+            "MCP_EXCLUDED contains unknown op {excluded:?}"
+        );
+    }
+    for ow in OPEN_WORLD_OPS {
+        assert!(
+            op_ids.contains(ow),
+            "OPEN_WORLD_OPS contains unknown op {ow:?}"
+        );
+    }
+
+    let mut seen_ids = BTreeSet::new();
+    let mut seen_mcp_names = BTreeSet::new();
+
+    for (op, desc) in OPS.iter().zip(&cat.ops) {
+        assert_eq!(desc.id, op.id);
+        assert!(seen_ids.insert(desc.id.clone()), "duplicate id {}", desc.id);
+        assert_eq!(desc.http.method, op.http.method);
+        assert_eq!(desc.http.path, op.http.path);
+        assert!(
+            desc.http.path.starts_with("/api/"),
+            "{}: canonical path must start with /api/",
+            desc.id
+        );
+        assert!(
+            axe::call::validate_catalog_route(&desc.http).is_ok(),
+            "{}: canonical route failed client route validation",
+            desc.id
+        );
+
+        // No binary/internal transport routes may ever appear in the catalog.
+        let sample_arm = format!(
+            "{} /{}",
+            desc.http.method,
+            desc.http
+                .path
+                .trim_start_matches('/')
+                .split('/')
+                .map(|s| if s.starts_with('{') { "x" } else { s })
+                .collect::<Vec<_>>()
+                .join("/")
+        );
+        assert!(
+            !UNMIGRATED.contains(&sample_arm.as_str()),
+            "{}: transport route {sample_arm} must not be in catalog",
+            desc.id
+        );
+
+        // OpKind <-> ToolAnnotations contract.
+        let ann = &desc.annotations;
+        assert_eq!(ann.title, op.id);
+        match op.kind {
+            OpKind::Read => {
+                assert!(ann.read_only_hint, "{}: Read must be readOnly", op.id);
+                assert!(
+                    !ann.destructive_hint,
+                    "{}: Read must not be destructive",
+                    op.id
+                );
+                assert!(ann.idempotent_hint, "{}: Read must be idempotent", op.id);
+                assert!(
+                    !ann.open_world_hint,
+                    "{}: Read must not be openWorld",
+                    op.id
+                );
+            }
+            OpKind::Write => {
+                assert!(!ann.read_only_hint, "{}: Write must not be readOnly", op.id);
+                assert!(
+                    !ann.destructive_hint,
+                    "{}: Write must not be destructive",
+                    op.id
+                );
+                assert_eq!(
+                    ann.idempotent_hint,
+                    op.http.method == "PUT",
+                    "{}: Write idempotentHint must match PUT",
+                    op.id
+                );
+                assert_eq!(
+                    ann.open_world_hint,
+                    OPEN_WORLD_OPS.contains(&op.id),
+                    "{}: Write openWorldHint mismatch",
+                    op.id
+                );
+            }
+            OpKind::Destructive => {
+                assert!(
+                    !ann.read_only_hint,
+                    "{}: Destructive must not be readOnly",
+                    op.id
+                );
+                assert!(
+                    ann.destructive_hint,
+                    "{}: Destructive must be destructive",
+                    op.id
+                );
+                assert!(
+                    !ann.idempotent_hint,
+                    "{}: Destructive must not be idempotent",
+                    op.id
+                );
+            }
+        }
+
+        // Input schema must be an object with every `{param}` required.
+        assert_eq!(desc.input_schema["type"], "object", "{}", desc.id);
+        let props = desc.input_schema["properties"]
+            .as_object()
+            .expect("input_schema.properties must be an object");
+        let req: BTreeSet<&str> = desc.input_schema["required"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+            .collect();
+        for p in &desc.path_params {
+            assert!(
+                props.contains_key(p),
+                "{}: path param {p:?} missing from input_schema.properties",
+                desc.id
+            );
+            assert!(
+                req.contains(p.as_str()),
+                "{}: path param {p:?} missing from input_schema.required",
+                desc.id
+            );
+        }
+
+        // Output schema must declare a JSON type; MCP outputSchema is always object.
+        assert!(
+            matches!(
+                desc.output_schema["type"].as_str(),
+                Some("object" | "array")
+            ),
+            "{}: output_schema must be object or array",
+            desc.id
+        );
+        assert_eq!(
+            desc.mcp_output_schema()["type"],
+            "object",
+            "{}: MCP outputSchema must be root object",
+            desc.id
+        );
+
+        // Outlet exclusions and unique MCP tool names.
+        if MCP_EXCLUDED.contains(&op.id) {
+            assert!(!desc.outlets.mcp, "{}: must be excluded from MCP", op.id);
+            assert!(desc.mcp_name.is_none());
+            assert!(desc.mcp_tool(true).is_none());
+        } else {
+            assert!(desc.outlets.mcp, "{}: must be exposed on MCP", op.id);
+            let name = desc.mcp_name.as_deref().expect("mcp_name");
+            assert!(
+                seen_mcp_names.insert(name.to_string()),
+                "duplicate MCP tool name {name:?} for {}",
+                desc.id
+            );
+            let tool = desc.mcp_tool(true).expect("mcp_tool");
+            assert_eq!(tool.name, name);
+            assert_eq!(
+                tool.output_schema.as_ref().unwrap()["type"],
+                "object",
+                "{}: MCP tool outputSchema must be object",
+                desc.id
+            );
+        }
+    }
+}
+
+/// Golden snapshot guard for `GET /api/meta/ops` and MCP `tools/list`.
+/// Refresh intentionally with `AXE_BLESS=1 scripts/cargo_shared.sh test --locked --test service_ops`.
+#[test]
+fn catalog_and_mcp_golden() {
+    use axe_service::catalog;
+
+    let bless = std::env::var("AXE_BLESS").ok().as_deref() == Some("1");
+    let fixtures = workspace().join("crates/axe/tests/fixtures");
+
+    let cat = catalog::all();
+    let cat_json = format!("{}\n", serde_json::to_string_pretty(&cat).unwrap());
+    let cat_path = fixtures.join("service_catalog_golden.json");
+    if bless {
+        std::fs::write(&cat_path, &cat_json).unwrap();
+    } else {
+        let expected = std::fs::read_to_string(&cat_path).unwrap_or_else(|_| {
+            panic!(
+                "missing golden fixture {}; run AXE_BLESS=1 to generate",
+                cat_path.display()
+            )
+        });
+        assert_eq!(
+            cat_json, expected,
+            "service_catalog_golden.json drifted; refresh with AXE_BLESS=1 if intentional"
+        );
+    }
+
+    let mcp_tools: Vec<_> = cat.ops.iter().filter_map(|op| op.mcp_tool(true)).collect();
+    let mcp_json = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&serde_json::json!({ "tools": mcp_tools })).unwrap()
+    );
+    let mcp_path = fixtures.join("mcp_tools_golden.json");
+    if bless {
+        std::fs::write(&mcp_path, &mcp_json).unwrap();
+    } else {
+        let expected = std::fs::read_to_string(&mcp_path).unwrap_or_else(|_| {
+            panic!(
+                "missing golden fixture {}; run AXE_BLESS=1 to generate",
+                mcp_path.display()
+            )
+        });
+        assert_eq!(
+            mcp_json, expected,
+            "mcp_tools_golden.json drifted; refresh with AXE_BLESS=1 if intentional"
+        );
+    }
+}

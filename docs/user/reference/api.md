@@ -698,6 +698,7 @@ CLI and the registry against each other.
 | `meta.refs` | Read | `GET /api/refs` | | | `chat.member` | |
 | `meta.config` | Read | `GET /api/config` | | | `stats.read` | |
 | `meta.version` | Read | `GET /api/version` | | | `meta.read` | |
+| `meta.ops` | Read | `GET /api/meta/ops` | | | `meta.read` | |
 | `meta.routing` | Read | `GET /api/routing` | | | `stats.read` | |
 | `store.stats` | Read | `GET /api/store/stats` | | | `doc.rw` | |
 
@@ -847,6 +848,26 @@ The portal reads lighter shapes (`write_task_list` in
 
 `since` needs `all=1` and no other filter; `q` needs `fields=id`. The
 portal opens a task's detail with `GET /api/tasks/<id>`.
+
+## Operation discovery and MCP
+
+`GET /api/meta/ops` (`meta.ops`, permission `meta.read`) returns the live
+catalog of service operations visible to the authenticated caller:
+
+- Optional query filter: `?outlet=api|cli|call|mcp` (invalid values return 400).
+- Each entry includes `id` (`<noun>.<verb>`), `kind` (`read`, `write`,
+  `destructive`), `summary`, canonical `http` (`method` and `/api/...` `path`),
+  `outlets`, `path_params`, `query_params`, `mcp_name`, `OpKind`-derived
+  `annotations`, `input_schema` and `output_schema`.
+- Operations the caller's credential does not hold permission for are omitted
+  from discovery. Resource-specific ownership and IAM checks still run on every
+  execution in `Service::dispatch`; visibility never grants authorization.
+- Binary, streaming, pairing and internal node-protocol transport routes are
+  not part of `axe_service::OPS` and are never advertised in `/api/meta/ops`.
+
+Both `axe call` (the version-skew CLI escape hatch) and `axe mcp` (the stdio
+MCP server) consume `GET /api/meta/ops` with the CLI's configured server and
+credentials; see [MCP and live operation discovery](../guides/mcp.md).
 
 ## Versions and protocol levels
 

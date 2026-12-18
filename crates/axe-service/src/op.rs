@@ -83,7 +83,8 @@ impl Route {
     }
 }
 
-fn encode_segment(s: &str) -> String {
+/// Percent-encodes one HTTP path segment (`RFC 3986` unreserved chars pass through).
+pub fn encode_segment(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {

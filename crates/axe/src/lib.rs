@@ -20,6 +20,8 @@ pub use axe_server::web;
 pub use axe_server::{login, server};
 pub use axe_telegram::{telegram, tg_board};
 
+pub mod call;
 pub mod cli;
+pub mod mcp;
 pub mod skill;
 pub mod upgrade;

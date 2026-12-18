@@ -222,6 +222,52 @@ impl Client {
         r
     }
 
+    /// Sends a JSON request for any HTTP method, with optional query
+    /// parameters and JSON body (used by `axe call` and `axe mcp`).
+    ///
+    /// For non-GET methods, fills `actor` and `session` into the body object
+    /// only if not already provided; the server's auth/actor binding remains
+    /// authoritative.
+    pub fn request_json(
+        &self,
+        method: &str,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> Result<Value> {
+        if method == "GET" {
+            return self.get_private(path, query);
+        }
+        let mut body = body.unwrap_or_else(|| serde_json::json!({}));
+        if let Some(obj) = body.as_object_mut() {
+            if self.actor != "human" {
+                obj.entry("actor".to_string())
+                    .or_insert_with(|| Value::from(self.actor.as_str()));
+            }
+            if let Some(session) = self.session.as_deref() {
+                obj.entry("session".to_string())
+                    .or_insert_with(|| Value::from(session));
+            }
+        }
+        let start = Instant::now();
+        let r = self.attempts(true, |id| {
+            let mut req = self.agent.request(method, &format!("{}{path}", self.base));
+            if let Some(n) = &self.node {
+                req = req.query("node", n);
+            }
+            for (k, v) in query {
+                req = req.query(k, v);
+            }
+            req = self.authed(req)?;
+            if let Some(id) = id {
+                req = req.set(REQUEST_ID_HEADER, id);
+            }
+            self.finish(req.send_json(body.clone()))
+        });
+        self.trace(start, method, path, query, r.is_ok());
+        r
+    }
+
     /// A GET with the token.
     pub fn get_private<T: DeserializeOwned>(
         &self,
@@ -273,6 +319,7 @@ impl Client {
                 code: None,
                 ingress_unavailable: false,
                 message: format!("cannot reach axe server at {}: {e}", self.base),
+                body: None,
             }
             .into()),
         }
@@ -416,6 +463,7 @@ impl Client {
                     code: None,
                     ingress_unavailable: false,
                     message: format!("incomplete server response: {e}"),
+                    body: None,
                 }
                 .into()
             }),
@@ -429,20 +477,29 @@ impl Client {
                 {
                     return Err(u.into());
                 }
-                let server_error = body.and_then(|v| v["error"].as_str().map(String::from));
+                let server_error = body
+                    .as_ref()
+                    .and_then(|v| v["error"].as_str().map(String::from));
                 // Traefik returns a plain 404 while a Recreate service has no
                 // endpoints. Keep semantic axe JSON errors non-retryable.
                 let ingress_unavailable = code == 404 && server_error.is_none();
                 let msg = server_error.unwrap_or_else(|| format!("HTTP {code}"));
                 if code == 401 {
-                    bail!(
-                        "{msg}: set AXE_TOKEN or AXE_TOKEN_FILE to an API key (`axe token create`, or `axe web login-link` and the portal's Access page)"
-                    );
+                    return Err(ClientError {
+                        code: Some(401),
+                        ingress_unavailable: false,
+                        message: format!(
+                            "{msg}: set AXE_TOKEN or AXE_TOKEN_FILE to an API key (`axe token create`, or `axe web login-link` and the portal's Access page)"
+                        ),
+                        body,
+                    }
+                    .into());
                 }
                 Err(ClientError {
                     code: Some(code),
                     ingress_unavailable,
                     message: msg,
+                    body,
                 }
                 .into())
             }
@@ -450,6 +507,7 @@ impl Client {
                 code: None,
                 ingress_unavailable: false,
                 message: format!("cannot reach axe server at {}: {e}", self.base),
+                body: None,
             }
             .into()),
         }
@@ -493,6 +551,7 @@ pub struct ClientError {
     pub code: Option<u16>,
     pub ingress_unavailable: bool,
     pub message: String,
+    pub body: Option<Value>,
 }
 impl std::fmt::Display for ClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

@@ -33,7 +33,8 @@ the exact rules. Every noun takes the same verbs where they apply (`add`,
 - [Primitives](primitives/index.md): what axe gives you to get there: task,
   routine, goal, bot, service, tunnel and store.
 - [How it works](concepts/architecture.md), [Guides](guides/working-locally.md)
-  and [Reference](reference/config.md): internals, how-tos and every setting.
+  (including [MCP and live operation discovery](guides/mcp.md)) and
+  [Reference](reference/config.md): internals, how-tos and every setting.
 
 ## Design notes
 

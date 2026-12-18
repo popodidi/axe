@@ -467,6 +467,26 @@ enum Cmd {
         #[arg(long)]
         cargo: bool,
     },
+    /// Call any server operation discovered from GET /api/meta/ops
+    ///
+    /// Discovers operations from the live server at runtime so an older CLI
+    /// can invoke newer server operations without upgrading first.
+    Call {
+        /// Operation id (<noun>.<verb>, e.g. task.list)
+        #[arg(required_unless_present = "list")]
+        op: Option<String>,
+        /// List operations available to this credential from the live server
+        #[arg(long)]
+        list: bool,
+        /// Arguments as a JSON object (or `-` for stdin), or a flag with `--list` to emit raw JSON
+        #[arg(long, num_args = 0..=1, default_missing_value = "", value_name = "JSON")]
+        json: Option<String>,
+    },
+    /// Run a stdio MCP server over the configured axe server
+    ///
+    /// Reuses AXE_SERVER and the CLI's configured credentials (AXE_TOKEN or token file).
+    /// Writes JSON-RPC 2.0 protocol messages to stdout and diagnostics to stderr.
+    Mcp {},
 }
 
 #[derive(Subcommand)]
@@ -9044,6 +9064,8 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "label",
             "skill",
             "upgrade",
+            "call",
+            "mcp",
         ],
     ),
 ];
@@ -9262,6 +9284,10 @@ pub fn run() -> Result<()> {
                 check: *check,
                 cargo: *cargo,
             })
+        }
+        Cmd::Mcp {} => {
+            let client = Client::from_env(cli.actor.clone());
+            return crate::mcp::serve_stdio(&client);
         }
         _ => {}
     }
@@ -10301,7 +10327,12 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             }
         }
         Cmd::Usage { command } => run_usage(&client(), command)?,
-        Cmd::Skill { .. } | Cmd::Upgrade { .. } => unreachable!("handled in run"),
+        Cmd::Call { op, list, json } => {
+            crate::call::run_call(&client(), op.as_deref(), *list, json.as_deref())?;
+        }
+        Cmd::Skill { .. } | Cmd::Upgrade { .. } | Cmd::Mcp {} => {
+            unreachable!("handled in run")
+        }
         Cmd::Stats {
             label,
             since,

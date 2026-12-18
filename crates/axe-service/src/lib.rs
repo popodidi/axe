@@ -22,6 +22,7 @@ mod ask_ops;
 mod blob_ops;
 mod bot_ops;
 mod caller;
+pub mod catalog;
 mod chat_ops;
 mod doc_ops;
 mod error;
@@ -50,7 +51,7 @@ mod tunnel_ops;
 pub use caller::{Caller, Class, Work};
 pub use error::ServiceError;
 pub use host::{Host, Service};
-pub use op::{Body, Op, OpKind, Reply, Request, Route};
+pub use op::{encode_segment, Body, Op, OpKind, Reply, Request, Route};
 
 /// Every operation the service layer serves, grouped by noun.
 pub static OPS: &[&Op] = &[
@@ -304,6 +305,7 @@ pub static OPS: &[&Op] = &[
     &meta_ops::REFS,
     &meta_ops::CONFIG,
     &meta_ops::VERSION,
+    &meta_ops::OPS,
     &meta_ops::ROUTING,
     &meta_ops::STORE_STATS,
 ];
@@ -446,7 +448,7 @@ pub mod ops {
         pub use crate::meta_ops::{UsageIngest, USAGE_CATALOG as CATALOG, USAGE_INGEST as INGEST};
     }
     pub mod meta {
-        pub use crate::meta_ops::{CONFIG, OVERVIEW, REFS, ROUTING, VERSION, VIEW};
+        pub use crate::meta_ops::{CONFIG, OPS, OVERVIEW, REFS, ROUTING, VERSION, VIEW};
     }
     pub mod store {
         pub use crate::meta_ops::STORE_STATS as STATS;

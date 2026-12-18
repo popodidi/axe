@@ -1,0 +1,7509 @@
+{
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "rule.list"
+      },
+      "description": "Rules in the order they win",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "bot": {
+            "description": "Query parameter `bot`",
+            "type": "string"
+          },
+          "goal": {
+            "description": "Query parameter `goal`",
+            "type": "string"
+          },
+          "label": {
+            "description": "Query parameter `label`",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Query parameter `owner`",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Query parameter `repo`",
+            "type": "string"
+          },
+          "workload": {
+            "description": "Query parameter `workload`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "rule_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "rule.add"
+      },
+      "description": "Add a rule (`{\"rule\": {\"match\", \"use\", \"priority\"}}`); a bot's is its own",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "rule_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "rule.rm"
+      },
+      "description": "Remove a rule (a bot: only its own)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "rule_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "rule.log"
+      },
+      "description": "Rule edits, newest first, 100 per page (`?before=<event id>`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "rule_log",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "rule.explain"
+      },
+      "description": "The runtime config a task or bot resolves to (`?task=` or `?bot=`) and what its node has of it",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "bot": {
+            "description": "Query parameter `bot`",
+            "type": "string"
+          },
+          "task": {
+            "description": "Query parameter `task`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "rule_explain",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "repo.list"
+      },
+      "description": "Every registered repo, by name",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "repo_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "repo.show"
+      },
+      "description": "One registered repo (404 when none)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "repo_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "repo.set"
+      },
+      "description": "Register a repo's clone URL, or replace it (`{\"url\", \"default_branch\"}`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "repo_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "repo.rm"
+      },
+      "description": "Remove a repo from the registry (clones are untouched); returns what it held",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "repo_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "stt.use"
+      },
+      "description": "Set a node's speech-to-text model (`{\"model\"}`, `null`: the default); a connected node starts downloading it",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "node": {
+            "description": "Path parameter `node`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "type": "object"
+      },
+      "name": "stt_use",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "stt.install"
+      },
+      "description": "Download a speech model on a connected node without switching to it (`{\"model\"}`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "node": {
+            "description": "Path parameter `node`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "type": "object"
+      },
+      "name": "stt_install",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "stt.cancel"
+      },
+      "description": "Stop a speech model's download on a node (`{\"model\"}`); its partial files are removed",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "node": {
+            "description": "Path parameter `node`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "type": "object"
+      },
+      "name": "stt_cancel",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "stt.rm"
+      },
+      "description": "Remove a cached speech model from a node (`?force=1`: even the active one)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "force": {
+            "description": "Query parameter `force`",
+            "type": "string"
+          },
+          "model": {
+            "description": "Path parameter `model`",
+            "type": "string"
+          },
+          "node": {
+            "description": "Path parameter `node`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "model"
+        ],
+        "type": "object"
+      },
+      "name": "stt_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "task.list"
+      },
+      "description": "Open tasks (`?state=`, `?label=`, `?owner=`, `?repo=`, `?all=1` with done; `?fields=list|id`, `?q=`, `?since=` for the portal)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "all": {
+            "description": "Query parameter `all`",
+            "type": "string"
+          },
+          "goal": {
+            "description": "Query parameter `goal`",
+            "type": "string"
+          },
+          "label": {
+            "description": "Query parameter `label`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Query parameter `owner`",
+            "type": "string"
+          },
+          "project": {
+            "description": "Query parameter `project`",
+            "type": "string"
+          },
+          "routine": {
+            "description": "Query parameter `routine`",
+            "type": "string"
+          },
+          "state": {
+            "description": "Query parameter `state`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "task_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "task.show"
+      },
+      "description": "One task",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "task.log"
+      },
+      "description": "A task's events, oldest first",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_log",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "task.routine"
+      },
+      "description": "The routine that made a task, if any",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_routine",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.add"
+      },
+      "description": "Queue a task; 201 with `{\"id\", \"task\"}`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "task_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.set"
+      },
+      "description": "Change a task's fields or state; `{\"changed\", \"task\"}`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.done"
+      },
+      "description": "Mark a task done, with a note (as `PATCH` with `state: done`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_done",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.note"
+      },
+      "description": "Add a note; 201",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_note",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.artifact"
+      },
+      "description": "Add an artifact; 201",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_artifact",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.classify"
+      },
+      "description": "Classify an escalation, episode or workload",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_classify",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.protect"
+      },
+      "description": "Protect a task's run from a drain, or clear it",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_protect",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.wait"
+      },
+      "description": "Wait on tasks or until a time",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_wait",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.escalate"
+      },
+      "description": "Hold a task for a human",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_escalate",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.deps"
+      },
+      "description": "Add or remove prerequisites",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_deps",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.approve"
+      },
+      "description": "Approve shipping a head; never from a node credential",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_approve",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "task.abort"
+      },
+      "description": "Abort a task's run; 200 once confirmed, else 202",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "task_abort",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "goal.list"
+      },
+      "description": "Goals (`?bot=`, `?state=`, `?label=`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "all": {
+            "description": "Query parameter `all`",
+            "type": "string"
+          },
+          "label": {
+            "description": "Query parameter `label`",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Query parameter `owner`",
+            "type": "string"
+          },
+          "state": {
+            "description": "Query parameter `state`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "goal_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "goal.show"
+      },
+      "description": "One goal with its bots, tasks, budget and recent events",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          },
+          "trajectory": {
+            "description": "Query parameter `trajectory`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "goal.log"
+      },
+      "description": "A goal's events, newest first (`?limit=`, `?trajectory=1`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_log",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "goal.add"
+      },
+      "description": "Propose a goal (`{\"goal\", \"owner_ref\"}`); 201",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "goal_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "goal.set"
+      },
+      "description": "Edit a goal's intent, deadline, budgets or labels, with `why`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "goal.activate"
+      },
+      "description": "Activate a proposed or paused goal, with `why`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_activate",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "goal.pause"
+      },
+      "description": "Pause a goal, with `why`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_pause",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "goal.resume"
+      },
+      "description": "Resume a paused goal, with `why`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_resume",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "goal.done"
+      },
+      "description": "Mark a goal done, with `why`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_done",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "goal.rm"
+      },
+      "description": "Drop a goal, with `why` (its history stays)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "goal.join"
+      },
+      "description": "Attach a bot (`bot`) to a goal, with `why`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_join",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "goal.leave"
+      },
+      "description": "Detach a bot (`bot`) from a goal, with `why`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_leave",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "goal.rename"
+      },
+      "description": "Rename a goal (`to`), with `why`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_rename",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "goal.record"
+      },
+      "description": "Record a trajectory event (`kind`, `body`, `task_id`); 201 with `{\"event\"}`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "goal_record",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "routine.list"
+      },
+      "description": "Every routine (`?owner=`, `?label=`, `?repo=`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "all": {
+            "description": "Query parameter `all`",
+            "type": "string"
+          },
+          "label": {
+            "description": "Query parameter `label`",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Query parameter `owner`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "routine_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "routine.show"
+      },
+      "description": "One routine: its template, schedule and state",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "routine_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "routine.tasks"
+      },
+      "description": "The tasks a routine created, newest first (`?before=<task id>`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "routine_tasks",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "routine.log"
+      },
+      "description": "A routine's events, newest first (`?before=<event id>`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "routine_log",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "routine.add"
+      },
+      "description": "Create a routine from a complete template (`{\"template\"}`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "routine_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "routine.set"
+      },
+      "description": "Replace a routine's template (`{\"template\"}`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "routine_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "routine.pause"
+      },
+      "description": "Stop creating tasks until resumed",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "routine_pause",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "routine.resume"
+      },
+      "description": "Create tasks again after a pause",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "routine_resume",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "routine.trigger"
+      },
+      "description": "Create its task now (`key`: a retry with the same key returns the same task); `{\"task_id\"}`",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "routine_trigger",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "routine.rm"
+      },
+      "description": "Archive a routine: it creates no more tasks; its history stays",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "routine_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "chat.empty"
+      },
+      "description": "Threads nobody wrote in: opened, no message, no bot context (oldest first)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "chat_empty",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "chat.prune"
+      },
+      "description": "Delete the threads nobody wrote in (`chat.empty`); returns them",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "chat_prune",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "chat.list"
+      },
+      "description": "List or paginate chats visible to the caller",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "archived": {
+            "description": "Query parameter `archived`",
+            "type": "string"
+          },
+          "bot": {
+            "description": "Query parameter `bot`",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "Query parameter `cursor`",
+            "type": "string"
+          },
+          "q": {
+            "description": "Query parameter `q`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "chat_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "chat.new"
+      },
+      "description": "Create a new chat",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "chat_new",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "chat.pair"
+      },
+      "description": "Get or create the caller's direct chat with a bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "chat_pair",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "chat.show"
+      },
+      "description": "Show one chat and its members",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "chat_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "chat.set"
+      },
+      "description": "Edit a chat's title, archive state or settings",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "chat_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "chat.log"
+      },
+      "description": "Read messages in a chat",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "after": {
+            "description": "Query parameter `after`",
+            "type": "string"
+          },
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "chat_log",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "chat.message"
+      },
+      "description": "Read one message in a chat",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "msg": {
+            "description": "Path parameter `msg`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "msg"
+        ],
+        "type": "object"
+      },
+      "name": "chat_message",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "chat.send"
+      },
+      "description": "Post a message in a chat",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "chat_send",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "chat.thread"
+      },
+      "description": "Open or get the thread on a chat message",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "msg": {
+            "description": "Path parameter `msg`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "msg"
+        ],
+        "type": "object"
+      },
+      "name": "chat_thread",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "chat.press"
+      },
+      "description": "Press an interactive button on a chat message",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "msg": {
+            "description": "Path parameter `msg`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "msg"
+        ],
+        "type": "object"
+      },
+      "name": "chat_press",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "chat.edit"
+      },
+      "description": "Edit, react to or delete a chat message",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "msg": {
+            "description": "Path parameter `msg`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "msg"
+        ],
+        "type": "object"
+      },
+      "name": "chat_edit",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "chat.read"
+      },
+      "description": "Advance the caller's read cursor in a chat",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "chat_read",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "chat.members"
+      },
+      "description": "List members of a chat",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "chat_members",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "chat.member_add"
+      },
+      "description": "Add a member to a chat",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "chat_member_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "chat.member_rm"
+      },
+      "description": "Remove a member from a chat",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "member": {
+            "description": "Path parameter `member`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "member"
+        ],
+        "type": "object"
+      },
+      "name": "chat_member_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "rc.list"
+      },
+      "description": "The clients connected for remote control (`?rc=1` on the chat WebSocket)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "rc_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "rc.show"
+      },
+      "description": "A client's manifest and state, from the client (`?paths=a,b` narrows it)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "client": {
+            "description": "Path parameter `client`",
+            "type": "string"
+          },
+          "paths": {
+            "description": "Query parameter `paths`",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Query parameter `reason`",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "description": "Query parameter `timeout_ms`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client"
+        ],
+        "type": "object"
+      },
+      "name": "rc_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "rc.set"
+      },
+      "description": "Change a client's state (`{\"state\": {path: value}}`), as the client validates it",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "client": {
+            "description": "Path parameter `client`",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Query parameter `reason`",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "description": "Query parameter `timeout_ms`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client"
+        ],
+        "type": "object"
+      },
+      "name": "rc_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "rc.do"
+      },
+      "description": "Run one of a client's actions (`{\"args\": {...}}`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "description": "Path parameter `action`",
+            "type": "string"
+          },
+          "client": {
+            "description": "Path parameter `client`",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Query parameter `reason`",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "description": "Query parameter `timeout_ms`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client",
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "rc_do",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "rc.end"
+      },
+      "description": "End the caller's remote-control lease on a client",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "client": {
+            "description": "Path parameter `client`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client"
+        ],
+        "type": "object"
+      },
+      "name": "rc_end",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "doc.list"
+      },
+      "description": "List docs and folders (`?prefix=`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "prefix": {
+            "description": "Query parameter `prefix`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "doc_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "doc.show"
+      },
+      "description": "Read a doc or folder (`?path=`, `?version=`; `?download=1` streams the file)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "description": "Query parameter `path`",
+            "type": "string"
+          },
+          "version": {
+            "description": "Query parameter `version`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "doc_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "doc.log"
+      },
+      "description": "Version history of a doc (`?path=`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "description": "Query parameter `path`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "doc_log",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "doc.diff"
+      },
+      "description": "Diff two versions of a doc (`?path=`, `?from=`, `?to=`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "from": {
+            "description": "Query parameter `from`",
+            "type": "string"
+          },
+          "path": {
+            "description": "Query parameter `path`",
+            "type": "string"
+          },
+          "to": {
+            "description": "Query parameter `to`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "doc_diff",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "doc.attachments"
+      },
+      "description": "List scope attachments (`?scope=`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "scope": {
+            "description": "Query parameter `scope`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "doc_attachments",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "doc.set"
+      },
+      "description": "Write a doc or folder (201 when changed, 200 when unchanged)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "doc_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "doc.attach"
+      },
+      "description": "Attach a doc or folder to a scope (`global`, `label:`, `owner:`, `repo:`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "doc_attach",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "doc.detach"
+      },
+      "description": "Detach a doc or folder from a scope",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "doc_detach",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "doc.rm"
+      },
+      "description": "Remove a doc or folder (history kept; `detach` removes attachments)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "detach": {
+            "description": "Query parameter `detach`",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path parameter `path`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "doc_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "doc.comments"
+      },
+      "description": "List a doc's comment threads (`?path=`, `?state=`, `?version=`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "description": "Query parameter `path`",
+            "type": "string"
+          },
+          "state": {
+            "description": "Query parameter `state`",
+            "type": "string"
+          },
+          "version": {
+            "description": "Query parameter `version`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "doc_comments",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "doc.comment_show"
+      },
+      "description": "Show one doc comment thread",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "doc_comment_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "doc.comment_add"
+      },
+      "description": "Add a comment to a doc (201)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "doc_comment_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "doc.comment_reply"
+      },
+      "description": "Reply to a doc comment thread",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "doc_comment_reply",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "doc.comment_resolve"
+      },
+      "description": "Resolve a doc comment thread",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "doc_comment_resolve",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "doc.comment_reopen"
+      },
+      "description": "Reopen a doc comment thread",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "doc_comment_reopen",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "doc.comment_rm"
+      },
+      "description": "Delete a doc comment thread or one reply (`reply` / `?reply=`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "reply": {
+            "description": "Query parameter `reply`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "doc_comment_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "blob.list"
+      },
+      "description": "List stored blobs (`?refs=1` adds doc and task references)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "refs": {
+            "description": "Query parameter `refs`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "blob_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "blob.resolve"
+      },
+      "description": "Resolve a signed or mapped blob URL to its metadata (`?url=`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "blob_resolve",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "blob.link"
+      },
+      "description": "Mint an expiring signed link to a stored blob (201)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "sha": {
+            "description": "Path parameter `sha`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha"
+        ],
+        "type": "object"
+      },
+      "name": "blob_link",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "service.list"
+      },
+      "description": "List services (`?owner=`, `?label=`, `?kind=`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "all": {
+            "description": "Query parameter `all`",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Query parameter `kind`",
+            "type": "string"
+          },
+          "label": {
+            "description": "Query parameter `label`",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Query parameter `owner`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "service_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "service.show"
+      },
+      "description": "Show one service: declaration, state and tunnel address",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "service_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "service.set"
+      },
+      "description": "Declare or replace a service",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "service_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "service.start"
+      },
+      "description": "Enable a service so its node runs it",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "service_start",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "service.stop"
+      },
+      "description": "Disable a service so its node stops it",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "service_stop",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "service.rm"
+      },
+      "description": "Remove a service declaration and close its tunnel",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "service_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "service.log"
+      },
+      "description": "Tail a service's log from its node (`?lines=`, default 100)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "lines": {
+            "description": "Query parameter `lines`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "service_log",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "tunnel.list"
+      },
+      "description": "List open tunnels (`?all=1` includes closed and expired)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "all": {
+            "description": "Query parameter `all`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "tunnel_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "tunnel.show"
+      },
+      "description": "Show one tunnel, its events and recent requests (`?limit=`)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "tunnel_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "tunnel.add"
+      },
+      "description": "Open a tunnel to a local port on the owner's node (201)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "tunnel_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "tunnel.extend"
+      },
+      "description": "Extend a tunnel's lifetime from now",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "tunnel_extend",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "tunnel.rm"
+      },
+      "description": "Close a tunnel",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "tunnel_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "admission.show"
+      },
+      "description": "Show whether the node admits new task sessions and any active hold",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "admission_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "admission.hold"
+      },
+      "description": "Hold new task admission until a time or duration",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "admission_hold",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "admission.release"
+      },
+      "description": "End the active admission hold now",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "admission_release",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "admission.lapsed"
+      },
+      "description": "Notify the holder when an admission hold lapses (node)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "admission_lapsed",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "ask.list"
+      },
+      "description": "List asks in a time window",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "bot": {
+            "description": "Query parameter `bot`",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Query parameter `kind`",
+            "type": "string"
+          },
+          "label": {
+            "description": "Query parameter `label`",
+            "type": "string"
+          },
+          "since": {
+            "description": "Query parameter `since`",
+            "type": "string"
+          },
+          "unrated": {
+            "description": "Query parameter `unrated`",
+            "type": "string"
+          },
+          "until": {
+            "description": "Query parameter `until`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "ask_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "ask.stats"
+      },
+      "description": "Summarize ask counts and ratings over a window",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "bot": {
+            "description": "Query parameter `bot`",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Query parameter `kind`",
+            "type": "string"
+          },
+          "label": {
+            "description": "Query parameter `label`",
+            "type": "string"
+          },
+          "since": {
+            "description": "Query parameter `since`",
+            "type": "string"
+          },
+          "until": {
+            "description": "Query parameter `until`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "ask_stats",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "ask.retro"
+      },
+      "description": "Preview the retro card of unrated asks",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "bot": {
+            "description": "Query parameter `bot`",
+            "type": "string"
+          },
+          "label": {
+            "description": "Query parameter `label`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "since": {
+            "description": "Query parameter `since`",
+            "type": "string"
+          },
+          "until": {
+            "description": "Query parameter `until`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "ask_retro",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "ask.show"
+      },
+      "description": "Show one ask by id",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "ask_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "ask.rate"
+      },
+      "description": "Rate an ask",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "ask_rate",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "ask.rec"
+      },
+      "description": "Record a rating recommendation for one ask",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "ask_rec",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "ask.recs"
+      },
+      "description": "Record rating recommendations for several asks",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "ask_recs",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "ask.accept"
+      },
+      "description": "Accept the current recommendations of unrated asks",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "ask_accept",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "form.list"
+      },
+      "description": "List open and recently finished sealed forms",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "state": {
+            "description": "Query parameter `state`",
+            "type": "string"
+          },
+          "target": {
+            "description": "Query parameter `target`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "form_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "form.show"
+      },
+      "description": "Show one sealed form (optionally waiting for completion)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "form_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "form.ask"
+      },
+      "description": "Create and sign a sealed form request",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "form_ask",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "iam.list"
+      },
+      "description": "List IAM role and permission bindings",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "perm": {
+            "description": "Query parameter `perm`",
+            "type": "string"
+          },
+          "principal": {
+            "description": "Query parameter `principal`",
+            "type": "string"
+          },
+          "resource": {
+            "description": "Query parameter `resource`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "iam_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "iam.grant"
+      },
+      "description": "Grant an IAM role or permission binding",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "iam_grant",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "iam.revoke"
+      },
+      "description": "Revoke an IAM role or permission binding",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "iam_revoke",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "iam.audit_wakes"
+      },
+      "description": "Audit recent cross-bot wakes",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "iam_audit_wakes",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "token.list"
+      },
+      "description": "List API keys, sessions and tokens with effective access",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "all": {
+            "description": "Query parameter `all`",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Query parameter `kind`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "token_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "token.create"
+      },
+      "description": "Create a new API key or node token",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "token_create",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "token.revoke"
+      },
+      "description": "Revoke a token by id",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "token_revoke",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.access"
+      },
+      "description": "Show a bot's reach policy and access list",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_access",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.access_allow"
+      },
+      "description": "Allow a principal to reach a bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_access_allow",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.access_deny"
+      },
+      "description": "Revoke a principal's reach permission on a bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_access_deny",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.list"
+      },
+      "description": "List bots with wake-hold and Telegram channel status",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "all": {
+            "description": "Query parameter `all`",
+            "type": "string"
+          },
+          "label": {
+            "description": "Query parameter `label`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "bot_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.add"
+      },
+      "description": "Create a new bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "bot_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.show"
+      },
+      "description": "Show one bot and its wake-hold status",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.set"
+      },
+      "description": "Edit a bot's settings or replace its notes",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.notes_append"
+      },
+      "description": "Append lines to a bot's notes",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_notes_append",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.notes_archive"
+      },
+      "description": "Archive text into a bot's dated notes archive doc",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_notes_archive",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.contexts"
+      },
+      "description": "List a bot's conversation contexts",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_contexts",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.log"
+      },
+      "description": "Read a bot's event log",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_log",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.activity"
+      },
+      "description": "Read a bot's recent activity stream",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_activity",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.rename"
+      },
+      "description": "Rename a bot while preserving its data and reservations",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_rename",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.archive"
+      },
+      "description": "Archive a bot (optionally transferring open work)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_archive",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.unarchive"
+      },
+      "description": "Unarchive a previously archived bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_unarchive",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.pause"
+      },
+      "description": "Pause a bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_pause",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.resume"
+      },
+      "description": "Resume a paused bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_resume",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.stop"
+      },
+      "description": "Stop a bot's live run(s)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_stop",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.reset"
+      },
+      "description": "Reset a bot's session(s)",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_reset",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.inbox"
+      },
+      "description": "Peek or take pending wakes in a bot's inbox",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          },
+          "run": {
+            "description": "Query parameter `run`",
+            "type": "string"
+          },
+          "take": {
+            "description": "Query parameter `take`",
+            "type": "string"
+          },
+          "undelivered": {
+            "description": "Query parameter `undelivered`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_inbox",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.wakes"
+      },
+      "description": "List a bot's queued and recent wakes",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_wakes",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.wake"
+      },
+      "description": "Queue a wake for a bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_wake",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.wake_set"
+      },
+      "description": "Edit a queued wake",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "bot_wake_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.wake_rm"
+      },
+      "description": "Cancel a queued wake",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "bot_wake_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.runs"
+      },
+      "description": "List bot runs",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "live": {
+            "description": "Query parameter `live`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "bot_runs",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.run_show"
+      },
+      "description": "Show one bot run",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "bot_run_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.run_log"
+      },
+      "description": "Read a bot run's log slice from its node",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Query parameter `offset`",
+            "type": "string"
+          },
+          "tail": {
+            "description": "Query parameter `tail`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "bot_run_log",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.run_meta"
+      },
+      "description": "Show a bot run's metadata and log file info",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "bot_run_meta",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.schedules"
+      },
+      "description": "List a bot's schedules",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_schedules",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.schedule_add"
+      },
+      "description": "Add a schedule to a bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_schedule_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.schedule_set"
+      },
+      "description": "Edit a bot schedule's goal or runtime uses",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          },
+          "sched": {
+            "description": "Path parameter `sched`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sched"
+        ],
+        "type": "object"
+      },
+      "name": "bot_schedule_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.schedule_pause"
+      },
+      "description": "Pause a bot schedule",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          },
+          "sched": {
+            "description": "Path parameter `sched`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sched"
+        ],
+        "type": "object"
+      },
+      "name": "bot_schedule_pause",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.schedule_resume"
+      },
+      "description": "Resume a bot schedule",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          },
+          "sched": {
+            "description": "Path parameter `sched`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sched"
+        ],
+        "type": "object"
+      },
+      "name": "bot_schedule_resume",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.schedule_rm"
+      },
+      "description": "Remove a bot schedule",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          },
+          "sched": {
+            "description": "Path parameter `sched`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sched"
+        ],
+        "type": "object"
+      },
+      "name": "bot_schedule_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.subscriptions"
+      },
+      "description": "List a bot's event subscriptions",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_subscriptions",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.subscribe"
+      },
+      "description": "Subscribe a bot to task, label, service or routine events",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_subscribe",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.unsubscribe"
+      },
+      "description": "Remove a bot's event subscription or task watch",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_unsubscribe",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.board"
+      },
+      "description": "Read a bot's board view",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          },
+          "since": {
+            "description": "Query parameter `since`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_board",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.board_items"
+      },
+      "description": "List a bot's board items",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_board_items",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.board_add"
+      },
+      "description": "Add an item to a bot's board",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_board_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.board_set"
+      },
+      "description": "Edit an item on a bot's board",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "bot_board_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.board_done"
+      },
+      "description": "Mark a bot board item done",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "bot_board_done",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.board_reopen"
+      },
+      "description": "Reopen a bot board item",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "bot_board_reopen",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.board_drop"
+      },
+      "description": "Drop a bot board item",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "bot_board_drop",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.board_park"
+      },
+      "description": "Park a card onto a bot's board",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_board_park",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.board_views"
+      },
+      "description": "List a bot's pinned board views",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_board_views",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.board_view_set"
+      },
+      "description": "Configure a bot's pinned board view in a channel chat",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "channel": {
+            "description": "Path parameter `channel`",
+            "type": "string"
+          },
+          "chat": {
+            "description": "Path parameter `chat`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "channel",
+          "chat"
+        ],
+        "type": "object"
+      },
+      "name": "bot_board_view_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.channels"
+      },
+      "description": "List all configured bot channels",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "bot_channels",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.channel_list"
+      },
+      "description": "List channels configured for one bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_channel_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.channel_events"
+      },
+      "description": "Read recent events for a bot's channel",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "description": "Path parameter `kind`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "bot_channel_events",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "bot.channel_connect"
+      },
+      "description": "Connect or replace a bot's channel",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "description": "Path parameter `kind`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "bot_channel_connect",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "bot.channel_set"
+      },
+      "description": "Update a bot channel's state, options or token",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "description": "Path parameter `kind`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "bot_channel_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "bot.channel_pair"
+      },
+      "description": "Restart owner pairing for a bot's channel",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "description": "Path parameter `kind`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "bot_channel_pair",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.channel_rm"
+      },
+      "description": "Disconnect and remove a bot's channel",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "description": "Path parameter `kind`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "bot_channel_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "bot.tg_history"
+      },
+      "description": "Read a bot's stored Telegram message history",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "chat": {
+            "description": "Query parameter `chat`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_tg_history",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "bot.tg_send"
+      },
+      "description": "Send a Telegram message as a bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_tg_send",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "bot.tg_edit"
+      },
+      "description": "Edit a Telegram message sent by a bot",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_tg_edit",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "bot.tg_retro"
+      },
+      "description": "Send a bot's ask retro card on Telegram",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_tg_retro",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "bot.tg_pin"
+      },
+      "description": "Pin a Telegram message",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_tg_pin",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "bot.tg_unpin"
+      },
+      "description": "Unpin a Telegram message",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_tg_unpin",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "bot.tg_react"
+      },
+      "description": "React to a Telegram message",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_tg_react",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "bot.tg_delete"
+      },
+      "description": "Delete a Telegram message",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_tg_delete",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "bot.tg_typing"
+      },
+      "description": "Send a typing chat action on Telegram",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "bot_tg_typing",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "node.list"
+      },
+      "description": "List enrolled nodes",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "all": {
+            "description": "Query parameter `all`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "node_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "node.show"
+      },
+      "description": "Show one enrolled node",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "node_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "node.add"
+      },
+      "description": "Enroll a node with a static key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "node_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "node.code"
+      },
+      "description": "Mint a 10-minute node join code",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "node_code",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "node.logs"
+      },
+      "description": "Read a connected node's recent daemon log",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "lines": {
+            "description": "Query parameter `lines`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "node_logs",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "node.drain"
+      },
+      "description": "Soft-drain a node",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "node_drain",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "node.undrain"
+      },
+      "description": "Undrain a drained node",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "node_undrain",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "node.set"
+      },
+      "description": "Set or remove informational labels on a node",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "node_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "node.migrate"
+      },
+      "description": "Move all bots from one node to another",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "node_migrate",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "node.rotate-key"
+      },
+      "description": "Mint a new key for a node with a grace window for old keys",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "node_rotate-key",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "node.rm"
+      },
+      "description": "Remove an enrolled node and revoke its keys",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "node_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "node.current"
+      },
+      "description": "Show the server's primary or selected node report",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "node_current",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "node.identity"
+      },
+      "description": "Show the principal and bound node of the caller's token",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "node_identity",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "node.metrics"
+      },
+      "description": "Show node CPU, memory, disk and network telemetry series",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "range": {
+            "description": "Query parameter `range`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "node_metrics",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "node.tunnels"
+      },
+      "description": "Show node tunnel traffic series on the node metrics grid",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "range": {
+            "description": "Query parameter `range`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "node_tunnels",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "runtimes.list"
+      },
+      "description": "List node runtimes, health, quotas and installed CLIs",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "runtimes_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "runtimes.add"
+      },
+      "description": "Add a runtime of a harness on the node",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "runtimes_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "runtimes.login"
+      },
+      "description": "Start login for a runtime",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "runtimes_login",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "runtimes.check"
+      },
+      "description": "Probe a runtime's login status now",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "runtimes_check",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "runtimes.retry"
+      },
+      "description": "Clear a limited or degraded runtime and wake held tasks",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "runtimes_retry",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "runtimes.install"
+      },
+      "description": "Install a runtime or harness CLI on the node",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "runtimes_install",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "runtimes.upgrade"
+      },
+      "description": "Upgrade one or all runtime CLIs within their pinned line",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "runtimes_upgrade",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "runtimes.rm"
+      },
+      "description": "Remove a runtime from the node",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          },
+          "pending": {
+            "description": "Query parameter `pending`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "runtimes_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "subscription.list"
+      },
+      "description": "List a principal's subscriptions",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "principal": {
+            "description": "Query parameter `principal`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "subscription_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "subscription.add"
+      },
+      "description": "Add or update a principal's subscription",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "subscription_add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "subscription.rm"
+      },
+      "description": "Remove a principal's subscription",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "subscription_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "notification.list"
+      },
+      "description": "List a principal's notifications and unread cursor",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "principal": {
+            "description": "Query parameter `principal`",
+            "type": "string"
+          },
+          "unread": {
+            "description": "Query parameter `unread`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "notification_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "notification.show"
+      },
+      "description": "Show one notification of a principal",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "notification_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "notification.read"
+      },
+      "description": "Mark notifications read for a principal",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "notification_read",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "notification.read_one"
+      },
+      "description": "Mark one notification read for a principal",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "notification_read_one",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "notification.sinks"
+      },
+      "description": "List a principal's notification delivery sinks",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "notification_sinks",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "notification.sink_set"
+      },
+      "description": "Register or update a principal's notification delivery sink",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "notification_sink_set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "setup.show"
+      },
+      "description": "Show instance setup checklist and readiness",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "setup_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "setup.dismiss"
+      },
+      "description": "Dismiss a setup checklist item",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "setup_dismiss",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "setup.undismiss"
+      },
+      "description": "Restore a dismissed setup checklist item",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "setup_undismiss",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "owner.identities"
+      },
+      "description": "List paired external owner identities",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "owner_identities",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "owner.identity_rm"
+      },
+      "description": "Remove the paired owner identity for a channel kind",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "description": "Path parameter `kind`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "owner_identity_rm",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "label.rename"
+      },
+      "description": "Rename a label across tasks, bots, goals, services, routines, rules and docs",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "label_rename",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "run.list"
+      },
+      "description": "List task runs",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "live": {
+            "description": "Query parameter `live`",
+            "type": "string"
+          },
+          "task": {
+            "description": "Query parameter `task`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "run_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "run.log"
+      },
+      "description": "Read a task run's log slice from its node",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Query parameter `offset`",
+            "type": "string"
+          },
+          "tail": {
+            "description": "Query parameter `tail`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "run_log",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "run.meta"
+      },
+      "description": "Show a task run's metadata and log file info",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "run_meta",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "session.list"
+      },
+      "description": "List resumable and known agent sessions",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "limit": {
+            "description": "Query parameter `limit`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "session_list",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "session.show"
+      },
+      "description": "Show one agent session by id",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "session_show",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "stats.history"
+      },
+      "description": "Show historical task and run counts",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "stats_history",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "stats.cost"
+      },
+      "description": "Show token and cost usage statistics",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "agent": {
+            "description": "Query parameter `agent`",
+            "type": "string"
+          },
+          "bot": {
+            "description": "Query parameter `bot`",
+            "type": "string"
+          },
+          "breakdown": {
+            "description": "Query parameter `breakdown`",
+            "type": "string"
+          },
+          "goal": {
+            "description": "Query parameter `goal`",
+            "type": "string"
+          },
+          "label": {
+            "description": "Query parameter `label`",
+            "type": "string"
+          },
+          "model": {
+            "description": "Query parameter `model`",
+            "type": "string"
+          },
+          "options": {
+            "description": "Query parameter `options`",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Query parameter `owner`",
+            "type": "string"
+          },
+          "routine": {
+            "description": "Query parameter `routine`",
+            "type": "string"
+          },
+          "since": {
+            "description": "Query parameter `since`",
+            "type": "string"
+          },
+          "source": {
+            "description": "Query parameter `source`",
+            "type": "string"
+          },
+          "step_days": {
+            "description": "Query parameter `step_days`",
+            "type": "string"
+          },
+          "tz": {
+            "description": "Query parameter `tz`",
+            "type": "string"
+          },
+          "until": {
+            "description": "Query parameter `until`",
+            "type": "string"
+          },
+          "workload": {
+            "description": "Query parameter `workload`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "stats_cost",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "stats.attention"
+      },
+      "description": "Show owner attention and escalation statistics",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "bot": {
+            "description": "Query parameter `bot`",
+            "type": "string"
+          },
+          "heatmap_days": {
+            "description": "Query parameter `heatmap_days`",
+            "type": "string"
+          },
+          "since": {
+            "description": "Query parameter `since`",
+            "type": "string"
+          },
+          "step_days": {
+            "description": "Query parameter `step_days`",
+            "type": "string"
+          },
+          "tz": {
+            "description": "Query parameter `tz`",
+            "type": "string"
+          },
+          "until": {
+            "description": "Query parameter `until`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "stats_attention",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "stats.flow"
+      },
+      "description": "Show task flow and throughput statistics for a label",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "label": {
+            "description": "Query parameter `label`",
+            "type": "string"
+          },
+          "origin": {
+            "description": "Query parameter `origin`",
+            "type": "string"
+          },
+          "since": {
+            "description": "Query parameter `since`",
+            "type": "string"
+          },
+          "until": {
+            "description": "Query parameter `until`",
+            "type": "string"
+          },
+          "workload": {
+            "description": "Query parameter `workload`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
+      },
+      "name": "stats_flow",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "usage.catalog"
+      },
+      "description": "List runs awaiting usage backfill",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "usage_catalog",
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "meta.overview"
+      },
+      "description": "Show instance overview with admission and bot summaries",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "meta_overview",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "meta.view"
+      },
+      "description": "Render a named owner view",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "arg": {
+            "description": "Query parameter `arg`",
+            "type": "string"
+          },
+          "bot": {
+            "description": "Query parameter `bot`",
+            "type": "string"
+          },
+          "view": {
+            "description": "Path parameter `view`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "type": "object"
+      },
+      "name": "meta_view",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "meta.refs"
+      },
+      "description": "Resolve a batch of preview refs for the caller",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "ids": {
+            "description": "Query parameter `ids`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "name": "meta_refs",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "meta.config"
+      },
+      "description": "Show server configuration and paths",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "meta_config",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "meta.version"
+      },
+      "description": "Show server version, protocol levels and capabilities",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "meta_version",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "meta.routing"
+      },
+      "description": "Show effective harness and runtime routing",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "meta_routing",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "store.stats"
+      },
+      "description": "Show blob and doc store totals",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "store_stats",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    }
+  ]
+}
