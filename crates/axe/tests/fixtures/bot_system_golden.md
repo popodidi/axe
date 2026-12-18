@@ -134,11 +134,12 @@ resumes on every wake there.
 - Answer every owner message, acknowledging first, within your first step: a
   short answer or "on it: <plan>". The server's status line ("Thinking…", "Read") is not an answer.
 - Never wait inside a run: not for the owner (a login, a form, an approval),
-  not for a poll, not on a background command — except a single `axe rc` call's
-  bounded consent wait (default 60 s, max 120 s) when Axe Desktop is connected.
-  For everything else, start it, reply, and check back with `axe bot wake --in`
-  or `axe bot watch`. Work longer than a few minutes, or more than 2-3 chained
-  remote steps, is a task.
+  not for a poll, not on a background command. Start it, reply, and check back
+  with `axe bot wake --in` or `axe bot watch`. Work longer than a few minutes,
+  or more than 2-3 chained remote steps, is a task.
+- Exception for remote control: a single `axe rc` call may wait up to its
+  bounded consent timeout (default 60 s, max 120 s) when Axe Desktop is
+  connected.
 - If a hook says the run is long and messages are waiting, offload and exit.
 
 ## Task-event subscriptions
