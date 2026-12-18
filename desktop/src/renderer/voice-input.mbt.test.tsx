@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
 import { MIN_VOICE_MS } from "../shared/voice";
 import { MockApi, type FakeMic } from "../test/mock-api";
-import { COMMAND, SEED, eventually, mountApp, settle } from "../test/render";
+import { COMMAND, SEED, composerValue, eventually, mountApp, setComposerValue, settle } from "../test/render";
 import { NO_SOUND, NO_SPEECH, TOO_SHORT } from "./components/composer";
 import { reloadVoicePrefs } from "./voice-prefs";
 
@@ -46,7 +46,7 @@ async function check(m: Model, r: Real) {
   await eventually(() => expect(!!screen.queryByTestId("voice-strip")).toBe(m.recording));
   cov.invariant("strip");
   if (!m.recording) {
-    await eventually(() => expect(field().value).toBe(m.draft));
+    await eventually(() => expect(composerValue(field())).toBe(m.draft));
     cov.invariant("field_text");
   }
   expect(r.api.calls.filter((c) => c.method === "sendMessage").map((c) => (c.args[0] as { text: string }).text)).toEqual(m.sent);
@@ -80,7 +80,7 @@ class Type extends Cmd {
   }
   check = () => true;
   async apply(m: Model) {
-    fireEvent.change(field(), { target: { value: m.draft + this.text } });
+    await setComposerValue(null, field(), m.draft + this.text);
     m.draft += this.text;
     m.note = "";
   }

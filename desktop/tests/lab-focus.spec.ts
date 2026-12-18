@@ -48,7 +48,12 @@ const focusedOn = (page: Page, pane: string, placeholder: string) =>
   page.evaluate(
     ([pane, placeholder]) => {
       const a = document.activeElement;
-      return a instanceof HTMLTextAreaElement && a.closest(`[data-pane="${pane}"]`) !== null && a.placeholder === placeholder;
+      return (
+        a instanceof HTMLElement &&
+        a.matches("[data-composer-input]") &&
+        a.closest(`[data-pane="${pane}"]`) !== null &&
+        a.getAttribute("data-placeholder") === placeholder
+      );
     },
     [pane, placeholder],
   );
@@ -65,7 +70,7 @@ async function expectComposer(page: Page, placeholder: string, pane = "primary")
 for (const by of ["enter", "click"] as const) {
   test(`⌘K by ${by}: the picked chat's composer has focus, loaded or not, from anywhere`, async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByPlaceholder("Message cos…")).toBeVisible();
+    await expect(page.locator('[data-placeholder="Message cos…"]')).toBeVisible();
 
     // ops: its messages not loaded yet (held), from a message.
     await page.evaluate(() => (window as unknown as { lab: { api: { holding: Set<string> } } }).lab.api.holding.add("listMessages"));
@@ -73,7 +78,7 @@ for (const by of ["enter", "click"] as const) {
     await pick(page, /^ops Bot/, by, "ops");
     await expectComposer(page, "Message ops…");
     await page.keyboard.type("hi");
-    await expect(page.getByPlaceholder("Message ops…")).toHaveValue("hi");
+    await expect(page.getByRole("textbox", { name: "Message" })).toHaveText("hi");
     await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { holding: Set<string>; release(): void } } }).lab.api;
       api.holding.delete("listMessages");
@@ -103,7 +108,7 @@ for (const by of ["enter", "click"] as const) {
 
   test(`⌘K by ${by}: a chat the HUD does not list yet gets focus once it shows`, async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByPlaceholder("Message cos…")).toBeVisible();
+    await expect(page.locator('[data-placeholder="Message cos…"]')).toBeVisible();
     // A chat made elsewhere: the server has it, the HUD's list not yet.
     await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { chats: { id: number; title: string; members: { principal: string }[]; updated_at: string }[]; messages: Map<number, unknown[]> } } }).lab.api;

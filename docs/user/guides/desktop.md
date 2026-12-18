@@ -98,6 +98,17 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   or as chips past two (the first four, then **+N more**). Hover a chip for
   a moment to see its preview (owner, state, labels, description); a ref the
   server cannot find shows dashed and does nothing on click.
+- Type `@` in the main chat or thread composer to open the caret-anchored
+  inline primitive picker (`desktop/src/renderer/components/mention-editor.tsx`,
+  `mention-picker.tsx`) backed by `GET /api/search` (shared metadata-only
+  normalized substring search for bots, tasks, docs, and blobs, including
+  two-character CJK substring matching). Narrow types inline with `@bot:`,
+  `@task:`, `@doc:`, or `@blob:`. Press **Enter** or **Tab** to insert an atomic
+  inline pill without sending, or **Esc** to close the picker leaving raw text
+  intact. Plain email addresses (`alice@example.com`) and `@` followed by a
+  space never open the picker. Drafts persist only canonical `kind:id`
+  identities and revalidate labels live under current permissions; older servers
+  without `/api/search` degrade gracefully to an in-list notice.
 - Hover a message for its actions. **Reply** answers it in the same chat:
   the composer shows **Replying to** the sender with the message's first
   line (**×** or **Esc** cancels), and the sent message carries a one-line

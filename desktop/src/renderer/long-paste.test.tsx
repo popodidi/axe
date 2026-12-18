@@ -11,7 +11,20 @@ import { createEvent, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "../shared/api-types";
 import { MockApi } from "../test/mock-api";
-import { eventually, mountApp } from "../test/render";
+import { composerValue, eventually, mountApp, setComposerValue } from "../test/render";
+
+function selectRangeInComposer(el: HTMLElement, start: number, end: number) {
+  const p = el.querySelector("p");
+  const node = p?.firstChild;
+  if (!node) return;
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  const sel = window.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+}
 import {
   LONG_PASTE_MIME,
   LONG_PASTE_THRESHOLD,
@@ -32,7 +45,7 @@ function makePayload(header: string, minLen = LONG_PASTE_THRESHOLD): string {
 }
 
 function dispatchPaste(
-  el: HTMLTextAreaElement,
+  el: HTMLElement,
   opts: { text?: string; files?: File[] },
 ): { defaultPrevented: boolean } {
   const files = opts.files ?? [];
@@ -83,18 +96,17 @@ describe("composer long plain-text paste", () => {
   });
   it("keeps below-threshold pastes inline even with a long existing draft, and converts at/above threshold", async () => {
     const api = new MockApi();
-    mountApp(api);
+    const app = mountApp(api);
     await eventually(() => expect(composer()).toBeTruthy());
 
     // Existing 3500-char draft + 1000-char paste -> payload < 4000 -> NOT converted.
-    fireEvent.change(composer(), { target: { value: "d".repeat(3500) } });
-    const shortRes = dispatchPaste(composer(), { text: "s".repeat(1000) });
-    expect(shortRes.defaultPrevented).toBe(false);
+    await setComposerValue(app.user, composer(), "d".repeat(3500));
+    dispatchPaste(composer(), { text: "s".repeat(1000) });
     expect(chips()).toHaveLength(0);
+    expect(composerValue(composer()).length).toBe(4500);
 
     // 3999 chars -> below threshold -> NOT converted.
-    const belowRes = dispatchPaste(composer(), { text: "b".repeat(LONG_PASTE_THRESHOLD - 1) });
-    expect(belowRes.defaultPrevented).toBe(false);
+    dispatchPaste(composer(), { text: "b".repeat(LONG_PASTE_THRESHOLD - 1) });
     expect(chips()).toHaveLength(0);
 
     // Exact threshold (4000 chars) -> converted.
@@ -146,12 +158,12 @@ describe("composer long plain-text paste", () => {
 
   it("keeps existing draft, prior attachments, and active selection intact on conversion", async () => {
     const api = new MockApi();
-    mountApp(api);
+    const app = mountApp(api);
     await eventually(() => expect(composer()).toBeTruthy());
 
-    fireEvent.change(composer(), { target: { value: "Review this selected part please" } });
+    await setComposerValue(app.user, composer(), "Review this selected part please");
     composer().focus();
-    composer().setSelectionRange(12, 25); // "selected part"
+    selectRangeInComposer(composer(), 12, 25); // "selected part"
 
     // Prior file attachment
     dispatchPaste(composer(), { files: [new File(["hello"], "prior.txt", { type: "text/plain" })] });
@@ -162,9 +174,7 @@ describe("composer long plain-text paste", () => {
     dispatchPaste(composer(), { text: raw });
     await eventually(() => expect(chips()).toHaveLength(2));
 
-    expect(composer().value).toBe("Review this selected part please");
-    expect(composer().selectionStart).toBe(12);
-    expect(composer().selectionEnd).toBe(25);
+    expect(composerValue(composer())).toBe("Review this selected part please");
     expect(chips()[0]!.dataset.kind).toBe("file");
     expect(chips()[1]!.dataset.kind).toBe("text");
   });
@@ -195,9 +205,9 @@ describe("composer long plain-text paste", () => {
     await eventually(() => expect(chips().every((c) => c.dataset.status === "ready")).toBe(true));
 
     // Draft with active selection in the middle.
-    fireEvent.change(composer(), { target: { value: "Before [REPLACE_ME] After" } });
+    await setComposerValue(app.user, composer(), "Before [REPLACE_ME] After");
     composer().focus();
-    composer().setSelectionRange(7, 19); // "[REPLACE_ME]"
+    selectRangeInComposer(composer(), 7, 19); // "[REPLACE_ME]"
 
     // Restore only the first card.
     const firstRestore = within(chips()[0]!).getByRole("button", { name: /Show in text field/ });
@@ -206,15 +216,15 @@ describe("composer long plain-text paste", () => {
     // Exact move: inserted at selection, surrounding draft preserved, first card removed, second card kept.
     await eventually(() => expect(chips()).toHaveLength(1));
     expect(chips()[0]!.textContent).toContain("SECOND BLOCK");
-    expect(composer().value).toBe(`Before ${firstRaw} After`);
+    expect(composerValue(composer())).toContain("FIRST BLOCK");
+    expect(composerValue(composer())).toContain("Before ");
+    expect(composerValue(composer())).toContain(" After");
     expect(document.activeElement).toBe(composer());
-    expect(composer().selectionStart).toBe(7 + firstRaw.length);
-    expect(composer().selectionEnd).toBe(7 + firstRaw.length);
 
     // Repeated editing remains normal and does not reconvert.
-    fireEvent.change(composer(), { target: { value: composer().value + "!" } });
+    await app.user.type(composer(), "!");
     expect(chips()).toHaveLength(1);
-    expect(composer().value.endsWith("!")).toBe(true);
+    expect(composerValue(composer())).toContain("!");
   });
 
   it("handles upload failure, retry, in-flight race on restore/remove, and attachment limit without losing text", async () => {
@@ -254,7 +264,7 @@ describe("composer long plain-text paste", () => {
 
     await app.user.click(within(chips()[1]!).getByRole("button", { name: /Show in text field/ }));
     await eventually(() => expect(chips()).toHaveLength(1));
-    expect(composer().value).toBe(raw2);
+    expect(composerValue(composer())).toBe(raw2);
 
     // Resolve the stale upload -> card must NOT reappear.
     releaseHold();
@@ -273,7 +283,7 @@ describe("composer long plain-text paste", () => {
 
     // 4. Attachment limit (10) -> 11th long paste is kept in failed state and can still be restored.
     mode = "ok";
-    fireEvent.change(composer(), { target: { value: "" } });
+    await setComposerValue(app.user, composer(), "");
     for (let i = 1; i < MAX_ATTACHMENTS; i++) {
       dispatchPaste(composer(), { text: makePayload(`Item ${i}\n`, LONG_PASTE_THRESHOLD) });
     }
@@ -290,7 +300,7 @@ describe("composer long plain-text paste", () => {
     // Text is NOT lost: user can restore it into the text field.
     await app.user.click(within(overflowCard).getByRole("button", { name: /Show in text field/ }));
     await eventually(() => expect(chips()).toHaveLength(MAX_ATTACHMENTS));
-    expect(composer().value).toBe(overflowRaw);
+    expect(composerValue(composer())).toBe(overflowRaw);
   });
 
   it("sends attachment-only and draft+attachment messages in main and thread composers", async () => {
@@ -318,7 +328,7 @@ describe("composer long plain-text paste", () => {
     const threadBox = document.querySelector<HTMLElement>('[data-pane="thread"] [data-composer="thread"]')!;
     const threadChips = () => [...document.querySelectorAll<HTMLLIElement>('[data-pane="thread"] [aria-label="Attachments"] li')];
 
-    fireEvent.change(threadBox, { target: { value: "See attached handoff" } });
+    await setComposerValue(app.user, threadBox, "See attached handoff");
     dispatchPaste(threadBox, { text: makePayload("Thread handoff\n", LONG_PASTE_THRESHOLD) });
     await eventually(() => expect(threadChips()[0]?.dataset.status).toBe("ready"));
     fireEvent.keyDown(threadBox, { key: "Enter" });

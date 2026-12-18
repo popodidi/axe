@@ -88,7 +88,7 @@ test("composer image pills preview in lightbox across multiple sizes, keyboard, 
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Preview landscape-wide.png" })).toBeFocused();
-  await expect(input).toHaveValue("Checking attached screenshots before sending");
+  await expect(input).toHaveText("Checking attached screenshots before sending");
 
   // Portrait tall image fits vertically inside the viewport.
   await chips.nth(1).getByText("portrait-tall.png").click();
@@ -129,7 +129,7 @@ test("composer image pills preview in lightbox across multiple sizes, keyboard, 
   await page.getByRole("button", { name: "Remove broken.png" }).click();
   await expect(chips).toHaveCount(4);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(input).toHaveValue("Checking attached screenshots before sending");
+  await expect(input).toHaveText("Checking attached screenshots before sending");
 
   // Light theme and narrow viewport verification.
   await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
@@ -171,6 +171,6 @@ test("thread composer image pill previews in lightbox and Escape keeps the threa
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('[data-pane="thread"]')).toBeVisible();
-  await expect(threadInput).toHaveValue("Thread draft text");
+  await expect(threadInput).toHaveText("Thread draft text");
   await expect(previewBtn).toBeFocused();
 });

@@ -11,7 +11,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockApi } from "../test/mock-api";
-import { eventually, mountApp, settle } from "../test/render";
+import { composerValue, eventually, mountApp, setComposerValue, settle } from "../test/render";
 import { NO_SOUND, NO_SPEECH, TOO_SHORT } from "./components/composer";
 import { elapsedText } from "./components/voice";
 import { reloadVoicePrefs, VOICE_PREFS_KEY } from "./voice-prefs";
@@ -76,14 +76,14 @@ describe("voice input: recording state", () => {
 
 describe("voice input: nothing is sent without review", () => {
   it("Done puts the transcript in the field after the draft; only Enter sends it, once", async () => {
-    const { api, mic } = await ready();
+    const { api, mic, user } = await ready();
     api.transcript = "please ship it";
-    fireEvent.change(composer(), { target: { value: "Note:" } });
+    await setComposerValue(user, composer(), "Note:");
     await startRecording();
     advance(2_000);
     fireEvent.click(screen.getByRole("button", { name: "Stop and transcribe" }));
     await eventually(() => expect(strip()).toBeNull());
-    expect(composer().value).toBe("Note: please ship it");
+    expect(composerValue(composer())).toBe("Note: please ship it");
     expect(composer().hidden).toBe(false);
     expect(transcribes(api)).toEqual([{ method: "transcribe", args: ["audio/webm;codecs=opus", 7, "auto"] }]);
     expect(mic.ended).toEqual(["stopped"]);
@@ -98,8 +98,8 @@ describe("voice input: nothing is sent without review", () => {
   });
 
   it("Cancel discards the recording: nothing transcribed, nothing sent, draft kept", async () => {
-    const { api, mic, hud } = await ready();
-    fireEvent.change(composer(), { target: { value: "keep me" } });
+    const { api, mic, hud, user } = await ready();
+    await setComposerValue(user, composer(), "keep me");
     await startRecording();
     advance(3_000);
     fireEvent.click(screen.getByRole("button", { name: "Cancel voice input" }));
@@ -108,7 +108,7 @@ describe("voice input: nothing is sent without review", () => {
     expect(mic.ended).toEqual(["cancelled"]);
     expect(transcribes(api)).toEqual([]);
     expect(sends(api)).toEqual([]);
-    expect(composer().value).toBe("keep me");
+    expect(composerValue(composer())).toBe("keep me");
     expect(hud.getState().recording).toBe(false);
   });
 
@@ -136,7 +136,7 @@ describe("voice input: nothing is sent without review", () => {
     await eventually(() => expect(strip()).toBeNull());
     await act(async () => api.release());
     await settle();
-    expect(composer().value).toBe("");
+    expect(composerValue(composer())).toBe("");
     expect(sends(api)).toEqual([]);
   });
 
@@ -145,7 +145,7 @@ describe("voice input: nothing is sent without review", () => {
     api.transcript = "a long one";
     await startRecording();
     advance(AUTO_STOP_MS + 100);
-    await eventually(() => expect(composer().value).toBe("a long one"));
+    await eventually(() => expect(composerValue(composer())).toBe("a long one"));
     expect(mic.ended).toEqual(["stopped"]);
     expect(AUTO_STOP_MS).toBeLessThan(MAX_VOICE_MS);
     await settle();
@@ -162,7 +162,7 @@ describe("voice input: nothing is sent without review", () => {
     expect(mic.ended).toEqual(["cancelled"]);
     expect(transcribes(api)).toEqual([]);
     expect(sends(api)).toEqual([]);
-    expect(composer().value).toBe("");
+    expect(composerValue(composer())).toBe("");
   });
 
   it("a recording with no sound is dropped before transcription", async () => {
@@ -177,27 +177,27 @@ describe("voice input: nothing is sent without review", () => {
   });
 
   it("no speech heard adds nothing and sends nothing", async () => {
-    const { api } = await ready();
+    const { api, user } = await ready();
     api.transcript = "";
-    fireEvent.change(composer(), { target: { value: "draft" } });
+    await setComposerValue(user, composer(), "draft");
     await startRecording();
     advance(2_000);
     fireEvent.click(screen.getByRole("button", { name: "Stop and transcribe" }));
     await eventually(() => expect(screen.getByText(NO_SPEECH)).toBeTruthy());
     expect(transcribes(api).length).toBe(1);
-    expect(composer().value).toBe("draft");
+    expect(composerValue(composer())).toBe("draft");
     expect(sends(api)).toEqual([]);
   });
 
   it("a failed transcription shows the error and keeps the draft", async () => {
-    const { api } = await ready();
+    const { api, user } = await ready();
     api.failing.set("transcribe", { status: 500, error: "Transcription failed: the speech engine exited" });
-    fireEvent.change(composer(), { target: { value: "draft" } });
+    await setComposerValue(user, composer(), "draft");
     await startRecording();
     advance(2_000);
     fireEvent.click(screen.getByRole("button", { name: "Stop and transcribe" }));
     await eventually(() => expect(screen.getByRole("alert").textContent).toContain("speech engine exited"));
-    expect(composer().value).toBe("draft");
+    expect(composerValue(composer())).toBe("draft");
     expect(sends(api)).toEqual([]);
   });
 
@@ -217,7 +217,7 @@ describe("voice input: nothing is sent without review", () => {
     await eventually(() => expect(strip()?.dataset.voice).toBe("recording"));
     advance(1_500);
     fireEvent.keyUp(window, { code: "Space", key: " " });
-    await eventually(() => expect(composer().value).toBe("held talk"));
+    await eventually(() => expect(composerValue(composer())).toBe("held talk"));
     await settle();
     expect(sends(api)).toEqual([]);
   });

@@ -112,10 +112,10 @@ test("the composer records from a (fake) microphone, transcribes, and sends only
   // is sent.
   await expect(strip).toHaveCount(0, { timeout: 120_000 });
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(composer).toHaveValue(/^Beep test:/);
+  await expect(composer).toHaveText(/^Beep test:/);
   let { messages } = await axe.api<{ messages: { sender: string; text: string }[] }>("GET", `/api/chats/${chat.id}/messages`);
   expect(messages.filter((m) => m.sender === "owner")).toEqual([]);
-  const draft = await composer.inputValue();
+  const draft = (await composer.textContent()) ?? "";
   await composer.press("Enter");
   await expect
     .poll(async () => (await axe.api<{ messages: { sender: string; text: string }[] }>("GET", `/api/chats/${chat.id}/messages`)).messages.filter((m) => m.sender === "owner").map((m) => m.text))

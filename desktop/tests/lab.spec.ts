@@ -55,19 +55,19 @@ test("wide: primary left and thread right, side by side; the switch keeps thread
   expect(primary.x + primary.width).toBeLessThanOrEqual(thread.x + 1);
   await expect(page.getByRole("button", { name: "Close thread" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Back to cos/ })).toBeHidden();
-  await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveValue("half-written reply");
+  await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveText("half-written reply");
   // No sideways scroll at either size.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // Expanding to full area keeps primary + thread side by side and preserves draft.
   await page.keyboard.press(`${mod}+Shift+F`);
   await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "full");
   await expect(page.locator('[data-pane="primary"]')).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveValue("half-written reply");
+  await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveText("half-written reply");
   // Docking to narrow side switches thread to overlay mode while keeping draft.
   await page.keyboard.press(`${mod}+B`);
   await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "side");
   await expect(page.locator('[data-pane="primary"]')).toBeHidden();
-  await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveValue("half-written reply");
+  await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveText("half-written reply");
 });
 
 test("closing the thread returns focus to what opened it", async ({ page }) => {
@@ -1003,7 +1003,7 @@ for (const scheme of ["dark", "light"] as const) {
     await expect(strip).toHaveAttribute("data-voice", "transcribing");
     await shot("4-transcribing");
     await page.evaluate(() => (window as unknown as VoiceLab).lab.api.release());
-    await expect(composer).toHaveValue("Quick note: please ship the voice input fix today");
+    await expect(composer).toHaveText("Quick note: please ship the voice input fix today");
     await expect(composer).toBeFocused();
     expect(await calls("sendMessage")).toBe(0);
     await shot("5-transcribed");

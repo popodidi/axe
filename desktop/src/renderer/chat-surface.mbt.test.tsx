@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
 import type { ConnStatus } from "../shared/ipc";
 import { MockApi } from "../test/mock-api";
-import { COMMAND, SEED, eventually, mountApp, settle } from "../test/render";
+import { COMMAND, SEED, composerValue, eventually, mountApp, setComposerValue, settle } from "../test/render";
 
 type Form = "pill" | "focus" | "full" | "side";
 type Model = {
@@ -81,7 +81,7 @@ async function check(m: Model, r: Real) {
     expect(primaryComposer()).toBeNull();
     expect(screen.getByText(/Read-only view of bot-to-bot conversation/)).toBeTruthy();
   } else {
-    await eventually(() => expect(primaryComposer()?.value).toBe(m.drafts.get(m.chat) ?? ""));
+    await eventually(() => expect(composerValue(primaryComposer())).toBe(m.drafts.get(m.chat) ?? ""));
     cov.invariant("composer_shows_draft");
   }
   cov.invariant("readonly_no_composer");
@@ -205,9 +205,9 @@ class Type extends Cmd {
     cov.guard("composer:writable", writable);
     if (!writable) return;
     const el = primaryComposer()!;
-    await r.app.user.click(el);
-    await r.app.user.type(el, this.text);
-    m.drafts.set(m.chat, (m.drafts.get(m.chat) ?? "") + this.text);
+    const next = (m.drafts.get(m.chat) ?? "") + this.text;
+    await setComposerValue(r.app.user, el, next);
+    m.drafts.set(m.chat, next);
   }
   toString = () => `type(${JSON.stringify(this.text)})`;
 }

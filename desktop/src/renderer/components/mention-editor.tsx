@@ -10,7 +10,7 @@
  * - Live permission-safe label resolution via `useHubRefs` (never caches protected
  *   titles in doc attrs or `DraftStore`).
  */
-import { history, redo, undo } from "prosemirror-history";
+import { closeHistory, history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, NodeSelection, TextSelection } from "prosemirror-state";
@@ -21,6 +21,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -273,7 +274,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           id: item.id,
         });
         const space = mentionSchema.text(" ");
-        const tr = view.state.tr.replaceWith(cur.from, cur.to, [node, space]);
+        const tr = closeHistory(view.state.tr.replaceWith(cur.from, cur.to, [node, space]));
         tr.setSelection(TextSelection.create(tr.doc, cur.from + node.nodeSize + 1));
         view.dispatch(tr.scrollIntoView());
         view.focus();
@@ -288,8 +289,8 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     const insertMentionRef = useRef(insertMentionItem);
     insertMentionRef.current = insertMentionItem;
 
-    // Mount ProseMirror once.
-    useEffect(() => {
+    // Mount ProseMirror synchronously before paint so parent useLayoutEffect focus calls always find the live view.
+    useLayoutEffect(() => {
       const host = hostRef.current;
       if (!host) return;
 
@@ -338,7 +339,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         if (nodeBefore && nodeBefore.type.name === "mention") {
           if (dispatch) {
             const from = selection.from - nodeBefore.nodeSize;
-            dispatch(state.tr.delete(from, selection.from).scrollIntoView());
+            dispatch(closeHistory(state.tr.delete(from, selection.from)).scrollIntoView());
             setAnnouncement(`Removed ${nodeBefore.attrs.kind} ${nodeBefore.attrs.id}`);
           }
           return true;
@@ -354,7 +355,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         if (nodeAfter && nodeAfter.type.name === "mention") {
           if (dispatch) {
             const to = selection.from + nodeAfter.nodeSize;
-            dispatch(state.tr.delete(selection.from, to).scrollIntoView());
+            dispatch(closeHistory(state.tr.delete(selection.from, to)).scrollIntoView());
             setAnnouncement(`Removed ${nodeAfter.attrs.kind} ${nodeAfter.attrs.id}`);
           }
           return true;
@@ -388,6 +389,8 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           "data-composer": variant,
           "data-composer-input": "true",
           "data-no-drag": "true",
+          "data-placeholder": placeholder,
+          "aria-placeholder": placeholder,
         },
         nodeViews: {
           mention(node: PMNode): NodeView {
@@ -609,12 +612,15 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Keep dynamic ARIA attributes on ProseMirror DOM in sync.
+    // Keep dynamic ARIA attributes and hidden state on ProseMirror DOM in sync.
     useEffect(() => {
       const el = viewRef.current?.dom;
       if (!el) return;
+      el.hidden = hidden;
       el.setAttribute("aria-label", ariaLabel);
       el.setAttribute("data-composer", variant);
+      el.setAttribute("data-placeholder", placeholder);
+      el.setAttribute("aria-placeholder", placeholder);
       el.setAttribute("aria-expanded", pickerOpen ? "true" : "false");
       if (pickerOpen) {
         el.setAttribute("aria-controls", pickerId);
@@ -630,7 +636,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         el.removeAttribute("aria-controls");
         el.removeAttribute("aria-activedescendant");
       }
-    }, [ariaLabel, variant, pickerOpen, pickerId, search.items.length, activeIndex]);
+    }, [hidden, ariaLabel, variant, placeholder, pickerOpen, pickerId, search.items.length, activeIndex]);
 
     // rAF-coalesced geometry recomputation on scroll and pane/window resize.
     useEffect(() => {

@@ -73,7 +73,7 @@ test("handshake, send, live reply, thread, quit and reopen", async () => {
   await composer.fill("hello from desktop");
   await composer.press("Enter");
   await expect(page.locator("article").filter({ hasText: "hello from desktop" })).toHaveCount(1);
-  await expect(composer).toHaveValue("");
+  await expect(composer).toHaveText("");
   let msgs = (await axe.api<{ messages: Msg[] }>("GET", `/api/chats/${chat.id}/messages`)).messages;
   expect(msgs.filter((m) => m.text === "hello from desktop")).toHaveLength(1);
   expect(msgs.find((m) => m.text === "hello from desktop")?.sender).toBe("owner");
@@ -122,7 +122,7 @@ test("handshake, send, live reply, thread, quit and reopen", async () => {
 
   ({ app, page } = await launch());
   await expect(page.locator("article").filter({ hasText: "missed while closed" })).toHaveCount(1);
-  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("unsent draft");
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveText("unsent draft");
   const shown = await texts(page);
   for (const text of ["hello from desktop", "Reply from cos", "missed while closed"])
     expect(shown.filter((s) => s.includes(text)), text).toHaveLength(1);

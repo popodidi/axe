@@ -171,7 +171,7 @@ export class MockApi implements AxeApi {
         pageChats: (q) => this.pageChats(q),
         listMessages: (chatId, q) => this.listMessages(chatId, q),
         resolveRefs: (refs) => this.resolveRefs(refs),
-        searchResources: (q, signal) => this.searchResources(q, signal),
+        searchResources: (q) => this.searchResources(q),
         sendMessage: (m) => this.sendMessage(m),
         editMessage: (chatId, msgId, body) => this.editMessage(chatId, msgId, body),
         pressButton: (chatId, msgId, data, idempotencyKey) => this.pressButton(chatId, msgId, data, idempotencyKey),
@@ -415,7 +415,7 @@ export class MockApi implements AxeApi {
   ];
   searchUnsupported = false;
 
-  searchResources(q: import("../shared/api-types").SearchQuery, _signal?: AbortSignal) {
+  searchResources(q: import("../shared/api-types").SearchQuery) {
     return this.reply("searchResources", [q], (): Result<import("../shared/api-types").SearchResponse> => {
       if (this.searchUnsupported) return { ok: false, status: 404, error: "Not Found" };
       const needle = (q.q ?? "").normalize("NFKC").toLowerCase().trim();
@@ -435,10 +435,11 @@ export class MockApi implements AxeApi {
         facets[k] = {
           status: "ok",
           has_more: matches.length > limit,
-          ...(needle.length === 1 && page.length === 0 ? { hint: "Keep typing for substring matches" } : {}),
+          next_cursor: null,
+          hint: needle.length === 1 && page.length === 0 ? "Keep typing for substring matches" : null,
         };
       }
-      return { ok: true, value: { q: q.q ?? "", items, facets } };
+      return { ok: true, value: { q: q.q ?? "", items, facets, next_cursor: null } };
     });
   }
 
