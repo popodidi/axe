@@ -1363,7 +1363,11 @@ mod tests {
         }
         assert_eq!(
             ops_routes.into_iter().collect::<Vec<_>>(),
-            ["GET /api/version", "POST /api/login-links"]
+            [
+                "GET /api/meta/ops",
+                "GET /api/version",
+                "POST /api/login-links"
+            ]
         );
     }
 
