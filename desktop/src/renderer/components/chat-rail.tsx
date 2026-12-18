@@ -19,7 +19,7 @@
  *   root scroll position, expanded state, and focus.
  * - Compact single-line read-only bot-to-bot rows with eye glyph.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { botsOf, isReadOnly, isThread, type BotSummary, type Chat } from "../../shared/api-types";
 import { useHubChatThreads } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
@@ -36,9 +36,219 @@ const THREAD_PAGE_SIZE = 50;
 const NEAR_END_PX = 120;
 const SECTION_UNMOUNT_MS = 220;
 const PAGE_EXIT_MS = 290;
+const PILL_TAU_MS = 52;
+const PILL_TRACK_MS = 340;
+const PILL_EPSILON_PX = 0.4;
 
 function prefersReducedMotion(): boolean {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+type PillRect = { x: number; y: number; w: number; h: number; radius: "primary" | "compact" };
+
+/**
+ * Shared sliding selection surface behind stable sidebar row content:
+ * - Animates smoothly from the previous selected row to the newly selected row
+ *   using continuous rAF exponential damping against the live target rect.
+ * - Retargets smoothly mid-flight on rapid clicks/reversals with zero jump or
+ *   double-selected flash.
+ * - Coordinates with concurrent bot-section expand/collapse height shifts and
+ *   sidebar resize via live target re-measurement + ResizeObserver.
+ * - Snaps immediately with zero motion under `prefers-reduced-motion: reduce`.
+ */
+function useSlidingSelection(
+  stageRef: React.RefObject<HTMLDivElement | null>,
+  pillRef: React.RefObject<HTMLDivElement | null>,
+  selectedKey: string | null,
+  layoutDeps: unknown,
+) {
+  const animRef = useRef<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    radius: "primary" | "compact";
+    visible: boolean;
+    key: string | null;
+    rafId: number | null;
+    lastTime: number;
+    trackUntil: number;
+  }>({
+    x: 0,
+    y: 0,
+    w: 0,
+    h: 0,
+    radius: "primary",
+    visible: false,
+    key: null,
+    rafId: null,
+    lastTime: 0,
+    trackUntil: 0,
+  });
+
+  const measureTarget = useCallback((): PillRect | null => {
+    const stage = stageRef.current;
+    if (!stage || !selectedKey) return null;
+    const candidates = stage.querySelectorAll<HTMLElement>("[data-selection-target]");
+    let target: HTMLElement | null = null;
+    for (const el of candidates) {
+      if (el.dataset.selectionTarget === selectedKey && !el.closest("[inert]")) {
+        target = el;
+        break;
+      }
+    }
+    if (!target) return null;
+    const sr = stage.getBoundingClientRect();
+    const tr = target.getBoundingClientRect();
+    if (tr.width <= 0 || tr.height <= 0) return null;
+    return {
+      x: tr.left - sr.left,
+      y: tr.top - sr.top,
+      w: tr.width,
+      h: tr.height,
+      radius: target.dataset.selectionRadius === "compact" ? "compact" : "primary",
+    };
+  }, [stageRef, selectedKey]);
+
+  const applyPill = useCallback(
+    (rect: PillRect | null, moving = false) => {
+      const stage = stageRef.current;
+      const pill = pillRef.current;
+      if (!stage || !pill) return;
+      if (!rect) {
+        pill.style.opacity = "0";
+        pill.removeAttribute("data-moving");
+        stage.removeAttribute("data-pill-managed");
+        return;
+      }
+      pill.style.transform = `translate3d(${rect.x.toFixed(2)}px, ${rect.y.toFixed(2)}px, 0)`;
+      pill.style.width = `${rect.w.toFixed(2)}px`;
+      pill.style.height = `${rect.h.toFixed(2)}px`;
+      pill.style.opacity = "1";
+      pill.dataset.radius = rect.radius;
+      if (moving) pill.setAttribute("data-moving", "true");
+      else pill.removeAttribute("data-moving");
+      stage.setAttribute("data-pill-managed", "true");
+    },
+    [stageRef, pillRef],
+  );
+
+  useLayoutEffect(() => {
+    const anim = animRef.current;
+    const stopLoop = () => {
+      if (anim.rafId !== null) {
+        cancelAnimationFrame(anim.rafId);
+        anim.rafId = null;
+      }
+    };
+
+    const snapTo = (rect: PillRect | null) => {
+      stopLoop();
+      if (!rect) {
+        anim.visible = false;
+        anim.key = selectedKey;
+        applyPill(null, false);
+        return;
+      }
+      anim.x = rect.x;
+      anim.y = rect.y;
+      anim.w = rect.w;
+      anim.h = rect.h;
+      anim.radius = rect.radius;
+      anim.visible = true;
+      anim.key = selectedKey;
+      applyPill(rect, false);
+    };
+
+    const startTracking = (durationMs: number) => {
+      anim.trackUntil = Math.max(anim.trackUntil, performance.now() + durationMs);
+      if (anim.rafId !== null) return;
+      anim.lastTime = performance.now();
+      const step = (now: number) => {
+        anim.rafId = null;
+        const target = measureTarget();
+        if (!target) {
+          anim.visible = false;
+          applyPill(null, false);
+          return;
+        }
+        if (prefersReducedMotion()) {
+          snapTo(target);
+          return;
+        }
+        const dt = Math.max(1, Math.min(48, now - anim.lastTime));
+        anim.lastTime = now;
+        const alpha = 1 - Math.exp(-dt / PILL_TAU_MS);
+        anim.x += (target.x - anim.x) * alpha;
+        anim.y += (target.y - anim.y) * alpha;
+        anim.w += (target.w - anim.w) * alpha;
+        anim.h += (target.h - anim.h) * alpha;
+        anim.radius = target.radius;
+        anim.visible = true;
+
+        const close =
+          Math.abs(target.x - anim.x) < PILL_EPSILON_PX &&
+          Math.abs(target.y - anim.y) < PILL_EPSILON_PX &&
+          Math.abs(target.w - anim.w) < PILL_EPSILON_PX &&
+          Math.abs(target.h - anim.h) < PILL_EPSILON_PX;
+        if (close && now >= anim.trackUntil) {
+          snapTo(target);
+          return;
+        }
+        applyPill({ x: anim.x, y: anim.y, w: anim.w, h: anim.h, radius: anim.radius }, true);
+        anim.rafId = requestAnimationFrame(step);
+      };
+      anim.rafId = requestAnimationFrame(step);
+    };
+
+    const target = measureTarget();
+    const keyChanged = anim.key !== selectedKey;
+    anim.key = selectedKey;
+
+    if (!target) {
+      snapTo(null);
+    } else if (prefersReducedMotion() || !anim.visible) {
+      snapTo(target);
+    } else if (keyChanged) {
+      startTracking(PILL_TRACK_MS);
+    } else if (anim.rafId === null) {
+      // Layout/height changed without a selection change: keep pill locked to the selected row.
+      snapTo(target);
+    }
+
+    const stage = stageRef.current;
+    let ro: ResizeObserver | null = null;
+    if (stage && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => {
+        const live = measureTarget();
+        if (!live) {
+          snapTo(null);
+          return;
+        }
+        if (anim.rafId !== null) {
+          // Concurrent section height shift while sliding: extend tracking window slightly.
+          anim.trackUntil = Math.max(anim.trackUntil, performance.now() + 120);
+          return;
+        }
+        snapTo(live);
+      });
+      ro.observe(stage);
+    }
+
+    return () => {
+      ro?.disconnect();
+    };
+  }, [stageRef, pillRef, selectedKey, layoutDeps, measureTarget, applyPill]);
+
+  useEffect(() => {
+    const anim = animRef.current;
+    return () => {
+      if (anim.rafId !== null) {
+        cancelAnimationFrame(anim.rafId);
+        anim.rafId = null;
+      }
+    };
+  }, []);
 }
 
 export type ChatRailItem = {
@@ -386,6 +596,8 @@ function ChatThreadSublayer({
                 data-chat-rail-item=""
                 data-thread-id={t.id}
                 data-selected={selected || undefined}
+                data-selection-target={selected ? `t:${t.id}` : undefined}
+                data-selection-radius="compact"
                 data-unread={t.unread > 0 || undefined}
                 title={title}
                 onClick={() => onSelectThread(t)}
@@ -719,6 +931,8 @@ export function ChatRail({
   const readOnly = useMemo(() => items.filter((i) => i.readOnly), [items]);
   const navRef = useRef<HTMLElement>(null);
   const rootScrollRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLDivElement>(null);
   const returnFocusElRef = useRef<HTMLButtonElement | null>(null);
   const savedRootScrollRef = useRef<number>(0);
 
@@ -819,6 +1033,15 @@ export function ChatRail({
 
   const isPageActive = pageTarget !== null && pagePhase !== null && pagePhase !== "closing";
 
+  const selectedTargetKey = useMemo(() => {
+    if (activeThread && activeThread.parent_chat_id === activeChatId) return `t:${activeThread.id}`;
+    if (activeChatId !== null) return `c:${activeChatId}`;
+    return null;
+  }, [activeChatId, activeThread]);
+
+  const layoutDeps = useMemo(() => ({ items, overrides }), [items, overrides]);
+  useSlidingSelection(stageRef, pillRef, selectedTargetKey, layoutDeps);
+
   const threadsByParent = useMemo(() => {
     const m = new Map<number, Chat[]>();
     for (const c of chats) {
@@ -862,6 +1085,8 @@ export function ChatRail({
             aria-current={selected ? "true" : undefined}
             data-chat-rail-item=""
             data-selected={selected || undefined}
+            data-selection-target={selected ? `c:${item.chatId}` : undefined}
+            data-selection-radius="compact"
             data-readonly=""
             title={`${item.label} · Read-only`}
             onClick={() => {
@@ -896,6 +1121,9 @@ export function ChatRail({
           className={styles.primaryWrap}
           data-selected={selected || undefined}
           data-active-ancestor={activeAncestor || undefined}
+          data-has-threads={hasThreads || undefined}
+          data-selection-target={selected && item.chatId !== null ? `c:${item.chatId}` : undefined}
+          data-selection-radius="primary"
         >
           <button
             type="button"
@@ -1000,16 +1228,19 @@ export function ChatRail({
             </span>
           </div>
           <div ref={rootScrollRef} className={styles.scroll} data-testid="chat-rail-scroll">
-            <ul className={styles.list}>{writable.map(renderItem)}</ul>
-            {readOnly.length > 0 && (
-              <>
-                <div className={styles.section}>
-                  <span>Read-only</span>
-                  <span className={styles.count}>{readOnly.length}</span>
-                </div>
-                <ul className={styles.list}>{readOnly.map(renderItem)}</ul>
-              </>
-            )}
+            <div ref={stageRef} className={styles.listStage} data-testid="chat-rail-stage">
+              <div ref={pillRef} className={styles.selectionSurface} data-testid="sidebar-selection-pill" aria-hidden="true" />
+              <ul className={styles.list}>{writable.map(renderItem)}</ul>
+              {readOnly.length > 0 && (
+                <>
+                  <div className={styles.section}>
+                    <span>Read-only</span>
+                    <span className={styles.count}>{readOnly.length}</span>
+                  </div>
+                  <ul className={styles.list}>{readOnly.map(renderItem)}</ul>
+                </>
+              )}
+            </div>
           </div>
         </div>
         {pageTarget && pagePhase && onSelectThread && (

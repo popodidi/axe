@@ -397,3 +397,102 @@ test("sidebar full-panel thread page push/back, resize persistence, and animated
   await expect(opsCollapse).not.toHaveAttribute("inert");
   await expect(composer).toContainText("Keep this draft intact");
 });
+
+test("bot row trailing controls never overlap metadata, and shared selection pill slides smoothly across rows", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByTestId("chat-surface")).toBeVisible();
+  await seedCrowdedWorkspace(page);
+  await page.getByTestId("chrome-full").click();
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+  await page.waitForTimeout(340);
+
+  const rail = page.getByTestId("chat-rail");
+  const stage = page.getByTestId("chat-rail-stage");
+  const pill = page.getByTestId("sidebar-selection-pill");
+
+  // 1. Trailing controls geometry: expand chevron and trailing metadata (working glyph + timestamp) never overlap,
+  //    both at default width (248px) and narrow min width (200px), in dark & light themes.
+  const assertNoTrailingOverlap = async (chatId: number) => {
+    const expandBtn = page.getByTestId(`chat-expand-${chatId}`);
+    const rowBtn = rail.locator(`button[data-chat-id="${chatId}"]`);
+    const expandBox = await expandBtn.boundingBox();
+    const rowBox = await rowBtn.boundingBox();
+    expect(expandBox).not.toBeNull();
+    expect(rowBox).not.toBeNull();
+    // Expand button sits strictly to the right of the primary row button (zero overlap with timestamp/working glyph)
+    expect(rowBox!.x + rowBox!.width).toBeLessThanOrEqual(expandBox!.x + 0.5);
+    expect(Math.round(expandBox!.width)).toBe(24);
+    expect(Math.round(expandBox!.height)).toBe(24);
+  };
+  await assertNoTrailingOverlap(1);
+  await assertNoTrailingOverlap(2);
+
+  // Shrink sidebar to narrow minimum (200px) and re-verify zero overlap
+  const resizer = page.getByTestId("chat-rail-resizer");
+  await resizer.focus();
+  await page.keyboard.press("Home");
+  await expect(resizer).toHaveAttribute("aria-valuenow", "200");
+  await assertNoTrailingOverlap(1);
+  await assertNoTrailingOverlap(2);
+
+  // Reset sidebar width to default (248px) via double-click
+  await resizer.dblclick();
+  await expect(resizer).toHaveAttribute("aria-valuenow", "248");
+
+  // 2. Shared sliding selection surface: managed pill with zero double-selected background
+  await expect(stage).toHaveAttribute("data-pill-managed", "true");
+  await expect(pill).toHaveCSS("opacity", "1");
+
+  const rectOf = async (loc: ReturnType<typeof page.locator>) => {
+    const b = await loc.boundingBox();
+    expect(b).not.toBeNull();
+    return b!;
+  };
+  const wrapOf = (chatId: number) => rail.locator(`[data-selection-target="c:${chatId}"]`);
+  const btnOf = (chatId: number) => rail.locator(`button[data-chat-id="${chatId}"]`);
+
+  // Click non-adjacent bot (from ops-bot id=1 to billing-ops id=4) -> pill visibly slides mid-flight and settles on target
+  const startPill = await rectOf(pill);
+  await btnOf(4).dispatchEvent("click");
+  await page.waitForTimeout(45);
+  const midPill = await rectOf(pill);
+  expect(midPill.y).toBeGreaterThan(startPill.y + 4);
+  await page.waitForTimeout(360);
+  const settled4 = await rectOf(pill);
+  const target4 = await rectOf(wrapOf(4));
+  expect(Math.abs(settled4.y - target4.y)).toBeLessThanOrEqual(1.5);
+  expect(Math.abs(settled4.height - target4.height)).toBeLessThanOrEqual(1.5);
+
+  // Rapid reversal mid-flight: click ops-bot (id=1), then 50ms later reverse to infra-ops (id=3)
+  await btnOf(1).dispatchEvent("click");
+  await page.waitForTimeout(50);
+  await btnOf(3).dispatchEvent("click");
+  await page.waitForTimeout(420);
+  const settled3 = await rectOf(pill);
+  const target3 = await rectOf(wrapOf(3));
+  expect(Math.abs(settled3.y - target3.y)).toBeLessThanOrEqual(1.5);
+
+  // Adjacent keyboard selection: focus bot 2 and press Enter -> pill slides to bot 2
+  await btnOf(2).focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(420);
+  const settled2 = await rectOf(pill);
+  const target2 = await rectOf(wrapOf(2));
+  expect(Math.abs(settled2.y - target2.y)).toBeLessThanOrEqual(1.5);
+
+  // Verify Light theme too
+  await page.getByTestId("chrome-theme").click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await assertNoTrailingOverlap(1);
+
+  // Reduced motion: selection snaps immediately with no mid-flight lag
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await btnOf(4).click();
+  await page.waitForTimeout(20);
+  const reducedPill = await rectOf(pill);
+  const reducedTarget = await rectOf(wrapOf(4));
+  expect(Math.abs(reducedPill.y - reducedTarget.y)).toBeLessThanOrEqual(1.5);
+  await expect(pill).not.toHaveAttribute("data-moving");
+});

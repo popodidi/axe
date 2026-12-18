@@ -60,8 +60,8 @@
   --monogram-pip: 7px;
   --monogram-pip-offset: -2px;
   --monogram-pip-border: 1.5px solid var(--surface-nav);
-  --rail-expand-size: 20px;
-  --rail-chevron-size: 11px;
+  --rail-expand-size: 24px;
+  --rail-chevron-size: 12px;
   --rail-thread-dot: 5px;
   --rail-mini-glyph: 12px;
   --rail-eye-glyph: 14px;

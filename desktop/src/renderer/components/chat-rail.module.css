@@ -293,7 +293,29 @@
 .rail[data-overlay] .scroll {
   padding: var(--space-1);
 }
+.listStage {
+  position: relative;
+  min-width: 0;
+}
+.selectionSurface {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border: var(--pill-selected-border);
+  border-radius: var(--chat-rail-radius);
+  background: var(--pill-selected-bg);
+  box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, width, height;
+}
+.selectionSurface[data-radius="compact"] {
+  border-radius: var(--radius-md);
+}
 .list {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: var(--space-2px);
@@ -315,55 +337,70 @@
 }
 .primaryWrap {
   position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
+  width: 100%;
   min-width: 0;
+  border: 1px solid transparent;
+  border-radius: var(--chat-rail-radius);
+  background: transparent;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+.primaryWrap:hover:not([data-selected]) {
+  background: var(--surface-hover);
+}
+.primaryWrap[data-active-ancestor] {
+  background: var(--pill-ancestor-bg);
+}
+.primaryWrap[data-selected] {
+  border: var(--pill-selected-border);
+  background: var(--pill-selected-bg);
+  box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
+}
+.listStage[data-pill-managed] .primaryWrap[data-selected] {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.primaryWrap:has(.item:focus-visible) {
+  border: var(--pill-focus-border);
+}
+.primaryWrap[data-selected]:has(.item:focus-visible) {
+  border: var(--pill-selected-focus-border);
 }
 .item {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
   gap: var(--space-10px);
-  width: 100%;
   min-width: 0;
   min-height: var(--chat-rail-primary-height);
   padding: var(--space-6px) var(--space-10px);
-  border: 1px solid transparent;
-  border-radius: var(--chat-rail-radius);
+  border: 0;
+  border-radius: inherit;
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
   font-size: var(--text-control);
   text-align: left;
   cursor: pointer;
-  transition:
-    background var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
-    box-shadow var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard);
+  transition: color var(--duration-fast) var(--ease-standard);
 }
-.item:hover {
-  background: var(--surface-hover);
+.primaryWrap[data-has-threads] .item {
+  padding-right: var(--space-4px);
+}
+.item:hover,
+.item:focus-visible,
+.item[data-active-ancestor],
+.item[data-selected] {
   color: var(--text-primary);
 }
 .item:focus-visible {
-  border: var(--pill-focus-border);
-  background: var(--surface-hover);
-  color: var(--text-primary);
   outline: none;
-}
-.item[data-active-ancestor] {
-  background: var(--pill-ancestor-bg);
-  color: var(--text-primary);
-}
-.item[data-selected] {
-  border: var(--pill-selected-border);
-  background: var(--pill-selected-bg);
-  box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
-  color: var(--text-primary);
-}
-.item[data-selected]:focus-visible {
-  border: var(--pill-selected-focus-border);
 }
 .textCol {
   display: flex;
@@ -409,31 +446,27 @@
   gap: var(--space-4px);
 }
 .expandBtn {
-  position: absolute;
-  top: 50%;
-  right: var(--space-2px);
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: var(--rail-expand-size);
   height: var(--rail-expand-size);
+  margin-right: var(--space-6px);
   padding: 0;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-tertiary);
-  opacity: 0;
-  transform: translateY(-50%);
   cursor: pointer;
-  transition: opacity var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard);
+  transition: color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
 }
-.primaryWrap:hover .expandBtn,
-.primaryWrap:focus-within .expandBtn,
-.expandBtn:focus-visible {
-  opacity: 1;
+.expandBtn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
-.expandBtn:hover,
 .expandBtn:focus-visible {
+  border: var(--pill-focus-border);
   background: var(--surface-hover);
   color: var(--text-primary);
   outline: none;
@@ -522,6 +555,11 @@
   box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
+}
+.listStage[data-pill-managed] .threadItem[data-selected] {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 .threadItem[data-selected]:focus-visible {
   border: var(--pill-selected-focus-border);
@@ -632,6 +670,11 @@
   box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
+}
+.listStage[data-pill-managed] .roItem[data-selected] {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 .roItem[data-selected]:focus-visible {
   border: var(--pill-selected-focus-border);
