@@ -206,15 +206,17 @@ export function RcAttributionBar({ drive }: { drive: RcDriveView }) {
   // Show while driving/paused, or for owner CLI writes (which have no frame/pill).
   if (!ch.isOwner && !drive.driver) return null;
   return (
-    <div className={styles.attribution} data-testid="rc-attribution" role="status">
-      <span>
-        {ch.isOwner ? `You (CLI) ${ch.summary}` : `${ch.actor} ${ch.summary}`}
-      </span>
-      {ch.canUndo && (
-        <button type="button" className={styles.attributionBtn} data-testid="rc-undo-one" onClick={() => void api.rcUndo(ch.id)}>
-          Undo
-        </button>
-      )}
+    <div className={styles.attributionWrap}>
+      <div className={styles.attribution} data-testid="rc-attribution" role="status">
+        <span className={styles.attributionText}>
+          {ch.isOwner ? `You (CLI) ${ch.summary}` : `${ch.actor} ${ch.summary}`}
+        </span>
+        {ch.canUndo && (
+          <button type="button" className={styles.attributionBtn} data-testid="rc-undo-one" onClick={() => void api.rcUndo(ch.id)}>
+            Undo
+          </button>
+        )}
+      </div>
     </div>
   );
 }

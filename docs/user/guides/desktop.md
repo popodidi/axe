@@ -525,11 +525,12 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   `settings` and `destructive` entries always ask individually (and execute once
   on approval), and `data` entries are never bot-writable.
 - **Driving indicator, pause, takeover and undo:** a reading bot shows a
-  compact neutral `<bot> · Watching` pill (**Stop**, full detail in tooltip);
-  a writing bot shows an inset info-blue window frame, a compact `<bot> · Driving`
-  pill with `⌘.` and **Take over** (full detail in tooltip), a one-shot
-  touched flash (disabled under reduced motion), and an attribution line
-  with **Undo**. Any owner pointer/keyboard input outside the pill/consent modal
+  compact neutral `<bot> · Watching` pill (**Stop**, full detail in tooltip)
+  centered in the title bar; a writing bot shows an inset info-blue window
+  frame, a compact `<bot> · Driving` pill with `⌘.` and **Take over** (full
+  detail in tooltip) centered across the window, a one-shot touched flash
+  (disabled under reduced motion), and an app-centered attribution line with
+  **Undo**. Any owner pointer/keyboard input outside the pill/consent modal
   (or owner CLI write) pauses the bot driver (`rc_user_active` with `retry_after_ms`)
   until 2 s after the last input or **Resume**. Pressing **⌘.**, clicking **Take
   over**/**Stop**, or choosing **Take over** in ⌘K ends the lease

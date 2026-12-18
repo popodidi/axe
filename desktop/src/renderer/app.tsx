@@ -5,10 +5,9 @@
  * dialogs come over all three. Until a profile exists the First-Run picker
  * shows over the workspace.
  *
- * Remote control's driving indicator (the window frame, the chrome pill
- * and the consent dialog) is not built yet: it goes in the chrome strip
- * (`end`, before the profile) and over the root, fed by the store's
- * `takeOver` seam. */
+ * Remote control's driving indicator (the window frame, the centered chrome
+ * pill, the app-centered attribution line and the consent dialog) sits in the
+ * chrome strip (`middle`) and over the root, fed by `useRcDrive`. */
 import { Dialog, ToastProvider } from "@axe-os/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AxeApi } from "../shared/ipc";
@@ -144,6 +143,7 @@ function Shell() {
     <Frame
       middle={
         <div className={banners.pills}>
+          <RcDrivePill drive={drive} />
           <ActivationBanner state={state} onSettings={openSettings} />
           {!state.activation.error && <CliBanner />}
           <UpdateBanner state={updates} />
@@ -158,7 +158,6 @@ function Shell() {
       }
       end={
         <>
-          <RcDrivePill drive={drive} />
           <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />
           <ChromeButton label="Open Portal" disabled={!activeId} onClick={() => void api.openPortal()}>
             <PortalGlyph />
@@ -181,7 +180,6 @@ function Shell() {
       <div className={banners.stack}>
         <UpdateRequired state={updates} />
         <NotifyOffer profile={activeId ?? null} />
-        <RcAttributionBar drive={drive} />
       </div>
       {activeId && (
         <Hud
@@ -194,6 +192,7 @@ function Shell() {
           flashCompanion={flashTarget === "companion"}
         />
       )}
+      <RcAttributionBar drive={drive} />
       <RcDriveFrame drive={drive} flash={flashTarget === "window"} />
       <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} section={section} />
       {pair}
