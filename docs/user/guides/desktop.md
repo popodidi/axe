@@ -119,14 +119,23 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   expanding or collapsing keeps your scroll position steady without jumping
   to the end of the chat. Expansion stays open across incidental updates
   (such as reactions or edits) and resets when switching chats.
-- Attach files in the main chat or thread composer by pasting, dragging and
-  dropping, or clicking **+** (`desktop/src/renderer/components/composer.tsx`).
+- Attach files in the main chat, compact HUD, or thread composer by pasting,
+  dragging and dropping, or clicking **+** (`desktop/src/renderer/components/composer.tsx`).
   Image attachments appear as pills with a local thumbnail: click the thumbnail
   or filename (or press **Enter**/**Space** while focused) to inspect a larger
   preview in the in-app lightbox before sending. **Esc** or **Close** dismisses
   the preview and returns focus to the pill while keeping your draft and
   attachments intact; **×** removes the attachment without opening the preview.
   Non-image attachments show their filename and remove button.
+- Pasting long plain text (4,000 characters or more in the pasted payload)
+  converts it into a compact UTF-8 `.txt` attachment card instead of flooding
+  the composer, keeping your existing draft, selection, and other attachments
+  intact (`desktop/src/renderer/components/long-paste.ts`). The card shows a
+  short title from the first meaningful line, **×** to remove it, and **Show in
+  text field** to move the exact original text back into the composer at the
+  current caret or selection (removing the pending card without reconverting).
+  Short pastes and ordinary typing stay inline; pasting images or files never
+  double-ingests plain-text alternatives.
 - Clicking a ref opens it in your browser: a task, routine, doc, goal, bot
   or service opens its portal page; a blob opens a link the server signs
   for it (valid one hour, the same signature as `axe blob add --link`), so

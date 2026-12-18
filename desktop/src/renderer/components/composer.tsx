@@ -30,12 +30,22 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { Attachment } from "../../shared/api-types";
+import { TEXT_CAP } from "../../shared/ipc";
 import { newKey, unwrap, useAxe } from "../api";
 import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";
 import { voicePrefs } from "../voice-prefs";
 import { AUTO_STOP_MS, MIN_VOICE_MS } from "../../shared/voice";
 import styles from "./composer.module.css";
+import {
+  LONG_PASTE_MIME,
+  MAX_ATTACHMENTS,
+  encodeUtf8,
+  filenameOfPastedText,
+  insertAtSelection,
+  isLongPlainTextPaste,
+  titleOfPastedText,
+} from "./long-paste";
 import { ReplyChip } from "./reply-quote";
 import { FirstUsePicker, MicButton, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
 import { getLocalSttCached, setLocalSttCached } from "../stt";
@@ -55,7 +65,16 @@ function micError(e: unknown) {
   return e instanceof Error ? e.message : "No microphone";
 }
 
-type Pending = { id: string; name: string; status: "uploading" | "ready" | "failed"; att?: Attachment; error?: string; image?: boolean; preview?: string };
+type Pending = {
+  id: string;
+  name: string;
+  status: "uploading" | "ready" | "failed";
+  att?: Attachment;
+  error?: string;
+  image?: boolean;
+  preview?: string;
+  pastedText?: { raw: string; title: string };
+};
 
 /** A local preview for an image file; none for other files (or without a URL API). */
 export function previewOf(f: File): string | undefined {
@@ -64,11 +83,62 @@ export function previewOf(f: File): string | undefined {
 }
 const release = (list: Pending[]) => list.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
 
-/** One attachment in the composer: an image pill opens its local preview; other files show their name. */
-export function AttachmentChip({ file, onPreview, onRemove }: { file: Pending; onPreview?: () => void; onRemove: () => void }) {
+/** One attachment in the composer: an image pill opens its local preview; a long paste card can be moved back into the text field; other files show their name. */
+export function AttachmentChip({
+  file,
+  onPreview,
+  onRestore,
+  onRetry,
+  onRemove,
+}: {
+  file: Pending;
+  onPreview?: () => void;
+  onRestore?: () => void;
+  onRetry?: () => void;
+  onRemove: () => void;
+}) {
   const isImage = !!(file.image || file.preview);
   const [failedPreview, setFailedPreview] = useState<string | null>(null);
   const thumbFailed = !!(file.preview && failedPreview === file.preview);
+  if (file.pastedText) {
+    const { title } = file.pastedText;
+    return (
+      <li className={styles.file} data-status={file.status} data-kind="text">
+        <span className={styles.textIconBox} aria-hidden="true">
+          <svg viewBox="0 0 16 16" className={styles.textIcon}>
+            <path d="M5 2.5H3.5a1 1 0 0 0-1 1V5M11 2.5h1.5a1 1 0 0 1 1 1V5M5 13.5H3.5a1 1 0 0 1-1-1V11M11 13.5h1.5a1 1 0 0 0 1-1V11M5.5 6.5h5M5.5 9.5h3.5" />
+          </svg>
+        </span>
+        <div className={styles.textBody}>
+          <span className={styles.textTitle} title={title}>
+            {title}
+          </span>
+          <div className={styles.textActions}>
+            {onRestore && (
+              <button type="button" className={styles.restore} onClick={onRestore}>
+                <span className={styles.restoreLabel}>Show in text field</span>
+                <span aria-hidden="true">›</span>
+              </button>
+            )}
+            {file.status === "uploading" && <span className={styles.fileStatus}>Uploading…</span>}
+            {file.status === "failed" && (
+              <>
+                <span className={styles.fileStatus}>{file.error}</span>
+                {onRetry && (
+                  <button type="button" className={styles.retry} onClick={onRetry}>
+                    Retry
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+        <button type="button" className={styles.remove} aria-label={`Remove ${title}`} onClick={onRemove}>
+          ×
+        </button>
+      </li>
+    );
+  }
   const body = (
     <>
       {file.preview && !thumbFailed ? (
@@ -170,9 +240,24 @@ export function Composer({
     el.focus({ preventScroll: true });
   }, [focusWanted, voice, hud, chatId]);
   const touched = useRef(false);
-  const key = useRef<{ key: string; text: string; reply?: number } | null>(null);
+  const key = useRef<{ key: string; text: string; reply?: number; atts: string } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  /** Bumped on chat switch/unmount so late upload completions cannot race. */
+  const chatGen = useRef(0);
+  /** Per-attachment latest upload attempt token; deleted on remove/restore. */
+  const attempts = useRef(new Map<string, number>());
+  /** Target caret position after restoring a long pasted text card into the field. */
+  const pendingCaret = useRef<number | null>(null);
+  const [caretTick, setCaretTick] = useState(0);
+  useLayoutEffect(() => {
+    const pos = pendingCaret.current;
+    const el = area.current;
+    if (pos === null || !el) return;
+    pendingCaret.current = null;
+    el.focus();
+    el.setSelectionRange(pos, pos);
+  }, [text, caretTick]);
   // The previews alive now, released when the composer leaves.
   const live = useRef<Pending[]>([]);
   live.current = files;
@@ -185,6 +270,8 @@ export function Composer({
   };
   useEffect(
     () => () => {
+      chatGen.current++;
+      attempts.current.clear();
       const current = hud.getState().lightbox;
       if (current && live.current.some((f) => (f.preview ? f.preview === current.src : f.image && !current.src && f.name === current.name))) {
         hud.getState().setLightbox(null);
@@ -197,6 +284,9 @@ export function Composer({
   // The saved draft, unless the user already typed.
   useEffect(() => {
     let live = true;
+    chatGen.current++;
+    attempts.current.clear();
+    pendingCaret.current = null;
     touched.current = false;
     setText("");
     setFiles((p) => {
@@ -244,18 +334,87 @@ export function Composer({
     touched.current = true;
     setNote("");
     setText(t);
-    if (chatId !== null) api.setDraft(chatId, t);
+    if (chatId !== null && t.length <= TEXT_CAP) api.setDraft(chatId, t);
+  };
+
+  const startTextUpload = async (id: string, name: string, raw: string) => {
+    const cg = chatGen.current;
+    const attempt = (attempts.current.get(id) ?? 0) + 1;
+    attempts.current.set(id, attempt);
+    try {
+      const bytes = encodeUtf8(raw);
+      const att = await unwrap(api.uploadBlob({ name, mime: LONG_PASTE_MIME, bytes }));
+      if (cg !== chatGen.current || attempts.current.get(id) !== attempt) return;
+      setFiles((p) => p.map((x) => (x.id === id ? { ...x, status: "ready", att, error: undefined } : x)));
+    } catch (e) {
+      if (cg !== chatGen.current || attempts.current.get(id) !== attempt) return;
+      setFiles((p) => p.map((x) => (x.id === id ? { ...x, status: "failed", error: e instanceof Error ? e.message : "Upload failed" } : x)));
+    }
+  };
+
+  const attachLongPaste = (raw: string) => {
+    setError("");
+    setNote("");
+    const id = newKey();
+    const title = titleOfPastedText(raw);
+    const name = filenameOfPastedText(live.current.map((f) => f.name));
+    const overLimit = live.current.filter((f) => f.status !== "failed").length >= MAX_ATTACHMENTS;
+    if (overLimit) {
+      setFiles((p) => [...p, { id, name, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments`, pastedText: { raw, title } }]);
+      return;
+    }
+    setFiles((p) => [...p, { id, name, status: "uploading", pastedText: { raw, title } }]);
+    void startTextUpload(id, name, raw);
+  };
+
+  const retryTextUpload = (f: Pending) => {
+    if (!f.pastedText) return;
+    setError("");
+    const overLimit = live.current.filter((x) => x.id !== f.id && x.status !== "failed").length >= MAX_ATTACHMENTS;
+    if (overLimit) {
+      setFiles((p) => p.map((x) => (x.id === f.id ? { ...x, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments` } : x)));
+      return;
+    }
+    setFiles((p) => p.map((x) => (x.id === f.id ? { ...x, status: "uploading", error: undefined } : x)));
+    void startTextUpload(f.id, f.name, f.pastedText.raw);
+  };
+
+  const restorePastedText = (f: Pending) => {
+    if (!f.pastedText) return;
+    const el = area.current;
+    const cur = el?.value ?? text;
+    const start = el?.selectionStart ?? cur.length;
+    const end = el?.selectionEnd ?? start;
+    const { text: nextText, caret } = insertAtSelection(cur, f.pastedText.raw, start, end);
+    attempts.current.delete(f.id);
+    setFiles((p) => p.filter((x) => x.id !== f.id));
+    setError("");
+    pendingCaret.current = caret;
+    setCaretTick((n) => n + 1);
+    change(nextText);
   };
 
   const upload = async (list: File[]) => {
+    const cg = chatGen.current;
+    let activeCount = live.current.filter((f) => f.status !== "failed").length;
     for (const f of list) {
       const id = newKey();
-      setFiles((p) => [...p, { id, name: f.name || "pasted", status: "uploading", image: f.type.startsWith("image/"), preview: previewOf(f) }]);
+      const name = f.name || "pasted";
+      if (activeCount >= MAX_ATTACHMENTS) {
+        setFiles((p) => [...p, { id, name, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments`, image: f.type.startsWith("image/"), preview: previewOf(f) }]);
+        continue;
+      }
+      activeCount++;
+      const attempt = (attempts.current.get(id) ?? 0) + 1;
+      attempts.current.set(id, attempt);
+      setFiles((p) => [...p, { id, name, status: "uploading", image: f.type.startsWith("image/"), preview: previewOf(f) }]);
       try {
         const bytes = new Uint8Array(await f.arrayBuffer());
-        const att = await unwrap(api.uploadBlob({ name: f.name || "pasted", mime: f.type || "application/octet-stream", bytes }));
+        const att = await unwrap(api.uploadBlob({ name, mime: f.type || "application/octet-stream", bytes }));
+        if (cg !== chatGen.current || attempts.current.get(id) !== attempt) continue;
         setFiles((p) => p.map((x) => (x.id === id ? { ...x, status: "ready", att } : x)));
       } catch (e) {
+        if (cg !== chatGen.current || attempts.current.get(id) !== attempt) continue;
         setFiles((p) => p.map((x) => (x.id === id ? { ...x, status: "failed", error: e instanceof Error ? e.message : "Upload failed" } : x)));
       }
     }
@@ -263,19 +422,24 @@ export function Composer({
 
   const send = async () => {
     if (sending) return;
+    if (files.some((f) => f.status === "uploading")) return setError("Wait for the upload to finish");
+    if (files.some((f) => f.status === "failed")) return setError("Remove or retry failed attachments before sending");
     const ready = files.filter((f) => f.status === "ready").map((f) => f.att!);
     const attachments = ready;
     if (!text.trim() && !attachments.length) return;
-    if (files.some((f) => f.status === "uploading")) return setError("Wait for the upload to finish");
-    // The same text (and reply) retried keeps its key: the server returns the first post.
+    // The same text, reply and attachments retried keep their key: the server returns the first post.
     const replyTo = reply?.id;
-    if (!key.current || key.current.text !== text || key.current.reply !== replyTo) key.current = { key: newKey(), text, reply: replyTo };
+    const atts = attachments.map((a) => a.sha256).join(",");
+    if (!key.current || key.current.text !== text || key.current.reply !== replyTo || key.current.atts !== atts) {
+      key.current = { key: newKey(), text, reply: replyTo, atts };
+    }
     setSending(true);
     setError("");
     try {
       const to = chatId ?? (await create!());
       await unwrap(api.hubAction({ type: "sendMessage", chatId: to, text, attachments, idempotencyKey: key.current.key, ...(replyTo ? { replyTo } : {}) }));
       key.current = null;
+      attempts.current.clear();
       if (replyTo) hud.getState().replyTo(to, null);
       touched.current = true;
       setText("");
@@ -421,6 +585,12 @@ export function Composer({
     if (list.length) {
       e.preventDefault();
       void upload(list);
+      return;
+    }
+    const raw = e.clipboardData.getData("text/plain");
+    if (isLongPlainTextPaste(raw)) {
+      e.preventDefault();
+      attachLongPaste(raw);
     }
   };
   const onDrop = (e: DragEvent) => {
@@ -462,12 +632,15 @@ export function Composer({
               key={f.id}
               file={f}
               onPreview={() => hud.getState().setLightbox({ src: f.preview ?? "", name: f.name, download: false })}
-              onRemove={() =>
+              onRestore={f.pastedText ? () => restorePastedText(f) : undefined}
+              onRetry={f.pastedText ? () => retryTextUpload(f) : undefined}
+              onRemove={() => {
+                attempts.current.delete(f.id);
                 setFiles((p) => {
                   releaseFiles(p.filter((x) => x.id === f.id));
                   return p.filter((x) => x.id !== f.id);
-                })
-              }
+                });
+              }}
             />
           ))}
         </ul>
