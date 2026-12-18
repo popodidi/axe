@@ -1,0 +1,49 @@
+{
+  "contract_version": "1.0.0",
+  "adapter_id": "axe-control-plane-chromium",
+  "target_name": "Axe Control Plane (web/)",
+  "target_repo": "popodidi/axe",
+  "runtime_kind": "chromium",
+  "capabilities": {
+    "loaf": true,
+    "event_timing": true,
+    "cdp_tracing": true,
+    "cdp_cpu_profiler": true,
+    "cdp_heap_profiler": true,
+    "electron_app_metrics": false,
+    "electron_content_tracing": false,
+    "react_profiling_build": false,
+    "perfetto_trace_processor": false
+  },
+  "build_flags": {
+    "profile_build_env": "PROFILE_BUILD=1",
+    "source_maps": "external"
+  },
+  "workloads": [
+    {
+      "id": "seeded-nav",
+      "strategy": "seeded",
+      "default_seed": 42,
+      "pacing_ms": { "action": 120, "background_event": 0 }
+    },
+    {
+      "id": "concurrent-sse-burst",
+      "strategy": "concurrent",
+      "default_seed": 42,
+      "pacing_ms": { "action": 80, "background_event": 100 }
+    },
+    {
+      "id": "pane-cycles",
+      "strategy": "cycles",
+      "default_seed": 42,
+      "pacing_ms": { "action": 100, "background_event": 0 }
+    },
+    {
+      "id": "idle-dwell",
+      "strategy": "idle",
+      "default_seed": 42,
+      "pacing_ms": { "action": 0, "background_event": 0 }
+    }
+  ],
+  "entrypoint": "web/perf/adapter.mjs"
+}

@@ -1,0 +1,49 @@
+{
+  "contract_version": "1.0.0",
+  "adapter_id": "axe-desktop-electron",
+  "target_name": "Axe Desktop (desktop/)",
+  "target_repo": "popodidi/axe",
+  "runtime_kind": "electron",
+  "capabilities": {
+    "loaf": true,
+    "event_timing": true,
+    "cdp_tracing": true,
+    "cdp_cpu_profiler": true,
+    "cdp_heap_profiler": true,
+    "electron_app_metrics": true,
+    "electron_content_tracing": true,
+    "react_profiling_build": false,
+    "perfetto_trace_processor": false
+  },
+  "build_flags": {
+    "profile_build_env": "PROFILE_BUILD=1",
+    "source_maps": "hidden"
+  },
+  "workloads": [
+    {
+      "id": "typing-under-stream",
+      "strategy": "concurrent",
+      "default_seed": 42,
+      "pacing_ms": { "action": 65, "background_event": 120 }
+    },
+    {
+      "id": "seeded-chat-nav",
+      "strategy": "seeded",
+      "default_seed": 42,
+      "pacing_ms": { "action": 120, "background_event": 0 }
+    },
+    {
+      "id": "thread-and-dialog-cycles",
+      "strategy": "cycles",
+      "default_seed": 42,
+      "pacing_ms": { "action": 100, "background_event": 0 }
+    },
+    {
+      "id": "idle-dwell",
+      "strategy": "idle",
+      "default_seed": 42,
+      "pacing_ms": { "action": 0, "background_event": 0 }
+    }
+  ],
+  "entrypoint": "desktop/perf/adapter.mjs"
+}
