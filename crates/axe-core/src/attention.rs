@@ -7,7 +7,14 @@
 //!   from the Telegram owner identity): `message` (text, photo, file, ...),
 //!   `voice` (voice note, audio, video note), `press` (a button) or
 //!   `reaction`. An edit of a message already sent is not counted again;
-//! - an `approval` a person gave outside Telegram (portal or CLI). A bot's
+//! - a native `axe_chat` message or button press from the authenticated owner
+//!   (`chat_messages`, `sender = 'owner'`, excluding `client = 'telegram'`
+//!   mirrors, `system`/`edit` rows and form cards): `message` (text or
+//!   non-audio attachments), `voice` (`text` carrying an `audio/*`
+//!   attachment) or `press` (`button`). In-place edits and idempotent retries
+//!   do not add rows; native chat reactions are stored only as current state
+//!   without timestamps and are not counted as time-series events;
+//! - an `approval` a person gave outside chat (portal or CLI). A bot's
 //!   `axe task approve` on the owner's message is that message, already
 //!   counted, so approvals by `bot:` actors are left out.
 //!
@@ -18,7 +25,7 @@
 //!
 //! The activity heatmaps (task 2934) count the same interactions, and every
 //! task and bot run by its start, per local calendar day and hour of day.
-use std::collections::BTreeMap;
+use std::collections::{hash_map::Entry, BTreeMap, HashMap};
 
 use anyhow::{bail, Result};
 use chrono_tz::Tz;
@@ -36,7 +43,7 @@ pub const MAX_HEATMAP_DAYS: i64 = 90;
 /// The bot key of an approval or ask with no bot (a task no bot owns).
 pub const NO_BOT: &str = crate::usage::NO_BOT;
 
-/// The interaction kind of an inbound message kind; `None` is not counted.
+/// The interaction kind of an inbound Telegram message kind; `None` is not counted.
 pub fn kind_of(message_kind: &str) -> Option<&'static str> {
     match message_kind {
         "edit" => None,
@@ -44,6 +51,16 @@ pub fn kind_of(message_kind: &str) -> Option<&'static str> {
         "reaction" => Some("reaction"),
         "voice" | "audio" | "video_note" => Some("voice"),
         _ => Some("message"),
+    }
+}
+
+/// The interaction kind of a native `axe_chat` message; `None` is not counted.
+pub fn chat_kind_of(message_kind: &str, has_audio: bool) -> Option<&'static str> {
+    match message_kind {
+        "text" if has_audio => Some("voice"),
+        "text" => Some("message"),
+        "button" => Some("press"),
+        _ => None,
     }
 }
 
@@ -160,6 +177,59 @@ struct Event {
     kind: &'static str,
 }
 
+/// The bot attributed to an owner message in `chat_id`: the single active bot
+/// member (or single historical bot member if it left), else for a legacy
+/// multi-bot group chat the unique bot woken in `flags.woke`, else [`NO_BOT`].
+fn chat_bot(
+    conn: &Connection,
+    cache: &mut HashMap<i64, (Vec<String>, Vec<String>)>,
+    chat_id: i64,
+    flags: &str,
+) -> Result<String> {
+    let (active, all) = match cache.entry(chat_id) {
+        Entry::Occupied(e) => e.into_mut(),
+        Entry::Vacant(e) => {
+            let mut stmt = conn.prepare(
+                "SELECT principal, left_at IS NULL FROM chat_members
+                 WHERE chat_id=?1 AND principal LIKE 'bot:%'
+                 ORDER BY principal",
+            )?;
+            let mut active = Vec::new();
+            let mut all = Vec::new();
+            let mut rows = stmt.query([chat_id])?;
+            while let Some(r) = rows.next()? {
+                let principal: String = r.get(0)?;
+                let is_active: bool = r.get(1)?;
+                if let Some(name) = principal.strip_prefix("bot:") {
+                    all.push(name.to_string());
+                    if is_active {
+                        active.push(name.to_string());
+                    }
+                }
+            }
+            e.insert((active, all))
+        }
+    };
+    if active.len() == 1 {
+        return Ok(active[0].clone());
+    }
+    if active.is_empty() && all.len() == 1 {
+        return Ok(all[0].clone());
+    }
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(flags) {
+        if let Some(woke) = v.get("woke").and_then(|w| w.as_array()) {
+            let bots: Vec<&str> = woke
+                .iter()
+                .filter_map(|x| x.as_str()?.strip_prefix("bot:"))
+                .collect();
+            if bots.len() == 1 {
+                return Ok(bots[0].to_string());
+            }
+        }
+    }
+    Ok(NO_BOT.to_string())
+}
+
 /// The owner's interactions in `[since, until)`, oldest first.
 fn interactions(conn: &Connection, q: &Query) -> Result<Vec<Event>> {
     let mut out = Vec::new();
@@ -180,6 +250,41 @@ fn interactions(conn: &Connection, q: &Query) -> Result<Vec<Event>> {
             bot: r.get(0)?,
             kind,
         });
+    }
+    // Native `axe_chat` messages from the authenticated owner (`sender = 'owner'`).
+    // `chat_messages.at` uses `ts_ms`, where `...:05.500Z` sorts before `...:05Z`
+    // as text, so SQL pads the bounds by 1 s and Rust checks `[since, until)`.
+    // Telegram-mirrored rows (`client = 'telegram'`) are skipped so actions
+    // already recorded in `bot_messages` are never counted twice.
+    let audio_sql = crate::voice::chat_audio_sql("m");
+    let chat_sql = format!(
+        "SELECT m.chat_id, m.kind, {audio_sql}, m.flags, m.at FROM chat_messages m
+         WHERE m.sender=?1 AND m.client<>'telegram'
+           AND m.kind IN ('text','button')
+           AND json_type(m.flags, '$.form') IS NULL
+           AND m.at >= ?2 AND m.at < ?3"
+    );
+    let mut stmt = conn.prepare(&chat_sql)?;
+    let mut rows = stmt.query(params![
+        crate::iam::OWNER,
+        ts(q.since.saturating_sub(1)),
+        ts(q.until.saturating_add(1)),
+    ])?;
+    let mut chat_bots = HashMap::new();
+    while let Some(r) = rows.next()? {
+        let chat_id: i64 = r.get(0)?;
+        let raw_kind: String = r.get(1)?;
+        let has_audio: bool = r.get(2)?;
+        let flags: String = r.get(3)?;
+        let at_str: String = r.get(4)?;
+        let (Some(kind), Some(at)) = (chat_kind_of(&raw_kind, has_audio), epoch_of(&at_str)) else {
+            continue;
+        };
+        if at < q.since || at >= q.until {
+            continue;
+        }
+        let bot = chat_bot(conn, &mut chat_bots, chat_id, &flags)?;
+        out.push(Event { at, bot, kind });
     }
     let mut stmt = conn.prepare(
         "SELECT e.at, t.owner FROM events e JOIN tasks t ON t.id=e.task_id
@@ -390,6 +495,15 @@ mod tests {
         assert_eq!(kind_of("button"), Some("press"));
         assert_eq!(kind_of("reaction"), Some("reaction"));
         assert_eq!(kind_of("edit"), None);
+    }
+
+    #[test]
+    fn chat_kinds_map_native_message_kinds() {
+        assert_eq!(chat_kind_of("text", false), Some("message"));
+        assert_eq!(chat_kind_of("text", true), Some("voice"));
+        assert_eq!(chat_kind_of("button", false), Some("press"));
+        assert_eq!(chat_kind_of("system", false), None);
+        assert_eq!(chat_kind_of("edit", false), None);
     }
 
     #[test]

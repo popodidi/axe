@@ -9,6 +9,7 @@ use axe::attention::{self, Query};
 use axe::bot::{self, ts, NewBot, NewMessage};
 use axe::db::{self, Actor, Changes, NewTask};
 use axe::goal::{self, NewGoal};
+use axe::messaging::{self, Attachment, Chain, MessageEdit, NewChat, NoopSink, Post};
 use rusqlite::Connection;
 use serde_json::json;
 
@@ -442,4 +443,432 @@ fn archived_bots_leave_who_and_the_filter() {
     axe::bot_archive::unarchive(&mut c, &human(), "b", None).unwrap();
     let s = attention::stats(&c, &query(t - 7 * DAY, t + 60)).unwrap();
     assert_eq!(s.bot_options, ["a", "b"]);
+}
+
+fn direct_chat(c: &mut Connection, bot: &str, at_sec: i64) -> i64 {
+    messaging::create(
+        c,
+        &NoopSink,
+        "owner",
+        &NewChat {
+            with: vec![format!("bot:{bot}")],
+            ..Default::default()
+        },
+        at_sec,
+    )
+    .unwrap()
+    .id
+}
+
+fn post_native(
+    c: &mut Connection,
+    who: &str,
+    chat: i64,
+    text: &str,
+    client: &str,
+    at_ms: i64,
+) -> messaging::ChatMessage {
+    messaging::post(
+        c,
+        &NoopSink,
+        who,
+        chat,
+        &Post {
+            text: text.into(),
+            client: client.into(),
+            ..Default::default()
+        },
+        at_ms,
+    )
+    .unwrap()
+}
+
+#[test]
+fn counts_native_chat_interactions_and_excludes_non_owner_edits_replays_and_mirrors() {
+    let (_d, mut c) = setup();
+    let t = now();
+    let chat_a = direct_chat(&mut c, "a", t - 15 * DAY);
+    let chat_b = direct_chat(&mut c, "b", t - 15 * DAY);
+
+    // Historical pre-v48 native message (client = "") 10 days ago: counted when
+    // the window includes it, excluded in the 3-day window.
+    c.execute(
+        "INSERT INTO chat_messages (chat_id, sender, kind, text, at, client)
+         VALUES (?1, 'owner', 'text', 'historical', ?2, '')",
+        rusqlite::params![chat_b, ts(t - 10 * DAY)],
+    )
+    .unwrap();
+
+    // 1. Desktop text message to bot a (with ms fraction) -> message.
+    let m1 = post_native(
+        &mut c,
+        "owner",
+        chat_a,
+        "hello from desktop",
+        "axe_desktop_app",
+        (t - 2 * DAY) * 1000 + 500,
+    );
+    // In-place edit and reaction on m1 do NOT add extra interactions.
+    messaging::change(
+        &mut c,
+        &NoopSink,
+        "owner",
+        chat_a,
+        m1.id,
+        &MessageEdit {
+            text: Some("hello edited".into()),
+            react: Some("👍".into()),
+            ..Default::default()
+        },
+        t - 2 * DAY + 30,
+    )
+    .unwrap();
+
+    // 2. CLI message with idempotency_key replayed -> counts once as message.
+    for _ in 0..2 {
+        messaging::post(
+            &mut c,
+            &NoopSink,
+            "owner",
+            chat_a,
+            &Post {
+                text: "idempotent".into(),
+                client: "headless_cli".into(),
+                idempotency_key: Some("idem-1".into()),
+                ..Default::default()
+            },
+            (t - 2 * DAY + 60) * 1000,
+        )
+        .unwrap();
+    }
+
+    // 3. Native audio voice note to bot a -> voice.
+    messaging::post(
+        &mut c,
+        &NoopSink,
+        "owner",
+        chat_a,
+        &Post {
+            text: String::new(),
+            client: "axe_desktop_app".into(),
+            attachments: vec![Attachment {
+                sha256: "a".repeat(64),
+                name: "note.ogg".into(),
+                mime: Some("audio/ogg".into()),
+                size: Some(1234),
+            }],
+            ..Default::default()
+        },
+        (t - 2 * DAY + 120) * 1000,
+    )
+    .unwrap();
+
+    // 4. Bot posts a message with buttons (bot message excluded), owner presses
+    // a button (replayed with idempotency_key) -> press counted once.
+    let bot_card = messaging::post(
+        &mut c,
+        &NoopSink,
+        "bot:a",
+        chat_a,
+        &Post {
+            text: "Approve?".into(),
+            client: "headless_cli".into(),
+            buttons: vec![("Approve".into(), "approve:1".into())],
+            ..Default::default()
+        },
+        (t - DAY) * 1000,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        messaging::press(
+            &mut c,
+            &NoopSink,
+            "owner",
+            chat_a,
+            bot_card.id,
+            "approve:1",
+            "axe_desktop_app",
+            "",
+            Some("press-1".into()),
+            (t - DAY + 10) * 1000,
+            Chain::Latest,
+        )
+        .unwrap();
+    }
+
+    // 5. Thread reply off bot_card in chat_a -> attributed to bot a as message.
+    let (thread, _) = messaging::thread(
+        &mut c,
+        &NoopSink,
+        "owner",
+        chat_a,
+        bot_card.id,
+        t - DAY + 20,
+    )
+    .unwrap();
+    post_native(
+        &mut c,
+        "owner",
+        thread.id,
+        "thread reply",
+        "axe_desktop_app",
+        (t - DAY + 30) * 1000,
+    );
+
+    // 6. Native message to bot b with a non-audio image attachment -> message.
+    messaging::post(
+        &mut c,
+        &NoopSink,
+        "owner",
+        chat_b,
+        &Post {
+            text: "screenshot".into(),
+            client: "axe_desktop_app".into(),
+            attachments: vec![Attachment {
+                sha256: "b".repeat(64),
+                name: "shot.png".into(),
+                mime: Some("image/png".into()),
+                size: Some(456),
+            }],
+            ..Default::default()
+        },
+        (t - DAY + 40) * 1000,
+    )
+    .unwrap();
+
+    // 7. Telegram message to bot b mirrored into canonical chat_messages with
+    // client = "telegram" -> counts ONCE (from bot_messages, not doubled).
+    inbound(&mut c, "b", 101, "text", OWNER, t - DAY + 50);
+    post_native(
+        &mut c,
+        "owner",
+        chat_b,
+        "mirrored tg",
+        "telegram",
+        (t - DAY + 50) * 1000,
+    );
+
+    // 8. Exclusions: other human/non-owner sender even with desktop client,
+    // system/edit rows, and a form card.
+    for (sender, kind) in [
+        ("user:other", "text"),
+        ("human", "text"),
+        ("owner", "system"),
+        ("owner", "edit"),
+    ] {
+        c.execute(
+            "INSERT INTO chat_messages (chat_id, sender, kind, text, at, client)
+             VALUES (?1, ?2, ?3, 'ignored', ?4, 'axe_desktop_app')",
+            rusqlite::params![chat_a, sender, kind, ts(t - DAY + 60)],
+        )
+        .unwrap();
+    }
+    messaging::post_form(
+        &mut c,
+        &NoopSink,
+        "owner",
+        chat_a,
+        &Post {
+            text: "Sealed form".into(),
+            client: "axe_forms".into(),
+            ..Default::default()
+        },
+        (t - DAY + 70) * 1000,
+        Chain::Latest,
+        json!({"form": "f1", "state": "open"}),
+    )
+    .unwrap();
+
+    // 9. Approvals: one direct human approval on bot a (counted once), plus a
+    // bot-recorded approval on bot a (excluded, already counted as the press).
+    let ta = escalated(&mut c, Some("bot:a"));
+    db::approve(&mut c, &human(), ta, "abc", "main", None, None).unwrap();
+    let tb = escalated(&mut c, Some("bot:a"));
+    c.execute(
+        "INSERT INTO events(task_id, at, actor, kind, body)
+         SELECT ?1, at, 'bot:a', kind, body FROM events WHERE task_id=?2 AND kind='approval'",
+        [tb, ta],
+    )
+    .unwrap();
+
+    // 3-day window:
+    // bot a: m1 (message), idem-1 (message), voice (voice), press-1 (press),
+    //        thread reply (message), human approval (approval) = 6
+    // bot b: image msg (message), mirrored tg (1x message) = 2
+    // Total = 8 (message=5, voice=1, press=1, approval=1).
+    let s = attention::stats(&c, &query(t - 3 * DAY, t + 3600)).unwrap();
+    assert_eq!(s.total.interactions, 8, "{s:#?}");
+    assert_eq!(kind(&s.total, "message"), 5);
+    assert_eq!(kind(&s.total, "voice"), 1);
+    assert_eq!(kind(&s.total, "press"), 1);
+    assert_eq!(kind(&s.total, "reaction"), 0);
+    assert_eq!(kind(&s.total, "approval"), 1);
+    assert_eq!(s.bots["a"].interactions, 6);
+    assert_eq!(s.bots["b"].interactions, 2);
+
+    // Consistency: sum of series buckets and per-bot counts agree with total.
+    let buckets = &s.series.as_ref().unwrap().buckets;
+    let bucket_sum: u64 = buckets.iter().map(|b| b.tally.interactions).sum();
+    assert_eq!(bucket_sum, s.total.interactions);
+    let bots_sum: u64 = s.bots.values().map(|t| t.interactions).sum();
+    assert_eq!(bots_sum, s.total.interactions);
+    let kinds_sum: u64 = s.total.kinds.values().sum();
+    assert_eq!(kinds_sum, s.total.interactions);
+
+    // Bot filter isolates bot b (2 interactions: 1 native + 1 mirrored TG).
+    let sb = attention::stats(
+        &c,
+        &Query {
+            bot: Some("b"),
+            ..query(t - 3 * DAY, t + 3600)
+        },
+    )
+    .unwrap();
+    assert_eq!(sb.total.interactions, 2);
+    assert_eq!(sb.bots["b"].interactions, 2);
+    assert!(!sb.bots.contains_key("a"));
+
+    // Wider 11-day window picks up the retained historical pre-v48 native row.
+    let wide = attention::stats(&c, &query(t - 11 * DAY, t + 3600)).unwrap();
+    assert_eq!(wide.total.interactions, 9);
+    assert_eq!(wide.bots["b"].interactions, 3);
+
+    // Native-chat-only install (no Telegram owner paired, owner = None) still
+    // excludes non-owner chat senders like "user:other" and "human".
+    let no_tg_owner = attention::stats(
+        &c,
+        &Query {
+            owner: None,
+            ..query(t - 3 * DAY, t + 3600)
+        },
+    )
+    .unwrap();
+    assert_eq!(no_tg_owner.total.interactions, 8);
+}
+
+#[test]
+fn heatmap_includes_native_chat_with_taipei_and_subsecond_boundaries() {
+    let (_d, mut c) = setup();
+    // 11:00 on 2026-12-08 in Asia/Taipei (UTC+8), so 14 days = 2026-11-25..=2026-12-08.
+    let now = at("2026-12-08T03:00:00Z");
+    let chat_a = direct_chat(&mut c, "a", at("2026-11-20T00:00:00Z"));
+    let chat_b = direct_chat(&mut c, "b", at("2026-11-20T00:00:00Z"));
+
+    // Just before Taipei 11-25 00:00 (2026-11-24 23:59:59.500 Taipei): outside heatmap.
+    post_native(
+        &mut c,
+        "owner",
+        chat_a,
+        "before",
+        "axe_desktop_app",
+        at("2026-11-24T15:59:59Z") * 1000 + 500,
+    );
+    // Exactly at Taipei 11-25 00:00:00.500 (sub-second ms!): first cell.
+    post_native(
+        &mut c,
+        "owner",
+        chat_a,
+        "first",
+        "axe_desktop_app",
+        at("2026-11-24T16:00:00Z") * 1000 + 500,
+    );
+    // Taipei 12-07 23:59:59.750 on bot b + Telegram message in the same hour on bot a.
+    post_native(
+        &mut c,
+        "owner",
+        chat_b,
+        "late b",
+        "axe_desktop_app",
+        at("2026-12-07T15:59:59Z") * 1000 + 750,
+    );
+    inbound(&mut c, "a", 1, "text", OWNER, at("2026-12-07T15:30:00Z"));
+    // Taipei 12-08 00:00:00.250 on bot b.
+    post_native(
+        &mut c,
+        "owner",
+        chat_b,
+        "midnight b",
+        "headless_cli",
+        at("2026-12-07T16:00:00Z") * 1000 + 250,
+    );
+    // Bot reply in same hour: excluded.
+    post_native(
+        &mut c,
+        "bot:b",
+        chat_b,
+        "bot reply",
+        "headless_cli",
+        at("2026-12-07T16:05:00Z") * 1000,
+    );
+
+    let q = |tz, bot| Query {
+        tz: Some(tz),
+        bot,
+        now,
+        heatmap_days: Some(14),
+        // Exact 14-day local Taipei window [2026-11-25 00:00+08, 2026-12-08 11:00+08].
+        ..query(at("2026-11-24T16:00:00Z"), now + 1)
+    };
+    let s = attention::stats(&c, &q(chrono_tz::Asia::Taipei, None)).unwrap();
+    let h = s.heatmap.as_ref().unwrap();
+    let cell = |d: &str, hr: usize, n: u64| (d.to_string(), hr, n);
+    assert_eq!(
+        cells(&h.days, &h.owner),
+        vec![
+            cell("2026-11-25", 0, 1),
+            cell("2026-12-07", 23, 2),
+            cell("2026-12-08", 0, 1),
+        ]
+    );
+    // Heatmap sum agrees with total interactions over the same window.
+    let heat_sum: u64 = h.owner.iter().flatten().sum();
+    assert_eq!(heat_sum, s.total.interactions);
+    assert_eq!(s.total.interactions, 4);
+
+    // Bot filter: only bot b's native messages appear.
+    let sb = attention::stats(&c, &q(chrono_tz::Asia::Taipei, Some("b"))).unwrap();
+    let hb = sb.heatmap.as_ref().unwrap();
+    assert_eq!(
+        cells(&hb.days, &hb.owner),
+        vec![cell("2026-12-07", 23, 1), cell("2026-12-08", 0, 1)]
+    );
+    assert_eq!(
+        hb.owner.iter().flatten().sum::<u64>(),
+        sb.total.interactions
+    );
+}
+
+#[test]
+fn api_counts_native_chat_messages_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = common::Server::start(dir.path());
+    srv.ok(&["bot", "add", "cos"]);
+    let post = |path: &str, body: serde_json::Value| -> serde_json::Value {
+        let mut r = ureq::post(&format!("{}{path}", srv.url));
+        if let Some(t) = srv.token() {
+            r = r.set("Authorization", &format!("Bearer {t}"));
+        }
+        r.send_json(body).unwrap().into_json().unwrap()
+    };
+    let chat = post("/api/chats", json!({"with": ["bot:cos"]}));
+    let chat_id = chat["id"].as_i64().unwrap();
+    post(
+        &format!("/api/chats/{chat_id}/messages"),
+        json!({"text": "hello native", "client": "axe_desktop_app"}),
+    );
+    let v = srv.get(&format!(
+        "/api/stats/attention?since=7d&until={}&step_days=1&heatmap_days=14&tz=Asia/Taipei",
+        ts(now() + 60)
+    ));
+    assert_eq!(v["total"]["interactions"], 1);
+    assert_eq!(v["total"]["kinds"]["message"], 1);
+    assert_eq!(v["bots"]["cos"]["interactions"], 1);
+    let heat_sum: u64 = v["heatmap"]["owner"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|row| row.as_array().unwrap())
+        .map(|n| n.as_u64().unwrap())
+        .sum();
+    assert_eq!(heat_sum, 1);
 }

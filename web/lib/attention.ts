@@ -3,8 +3,9 @@ import type { DateRange } from "./stats";
 
 // The Attention view (`GET /api/stats/attention`, crates/axe-core/src/attention.rs):
 // one unit is one thing the owner did (a Telegram message, voice note, button
-// press or reaction to any bot, or an approval given outside Telegram); asks
-// are what bots asked of the owner, split by the owner's rating.
+// press or reaction to any bot; a native axe chat message, audio voice note or
+// button press from the authenticated owner; or an approval given outside chat);
+// asks are what bots asked of the owner, split by the owner's rating.
 
 export type AttentionTally = {
   interactions: number;
