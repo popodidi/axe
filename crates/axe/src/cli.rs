@@ -2967,11 +2967,14 @@ fn run_stt_cmd(client: &dyn Fn() -> Client, command: SttCmd) -> Result<()> {
 }
 
 fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
-    // Node names are ids (`node_bind::parse`): nothing to escape.
-    let path = |name: &str| format!("/api/nodes/{name}");
+    use axe_service::ops::node as op;
     match command {
         NodeCmd::Add { name, json } => {
-            let v: Value = c.send("POST", "/api/nodes", json!({"name": name}))?;
+            let v: Value = c.send(
+                op::ADD.method(),
+                &op::ADD.url(&[]),
+                serde_json::to_value(op::Add { name: name.clone() })?,
+            )?;
             if json {
                 return print_json(&v);
             }
@@ -2987,7 +2990,7 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
         }
         NodeCmd::List { all, json } => {
             let q: &[(&str, &str)] = if all { &[("all", "1")] } else { &[] };
-            let v: Value = c.get("/api/nodes", q)?;
+            let v: Value = c.get(&op::LIST.url(&[]), q)?;
             if json {
                 return print_json(&v);
             }
@@ -2996,7 +2999,7 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
             }
         }
         NodeCmd::Show { name, json } => {
-            let v: Value = c.get(&path(&name), &[])?;
+            let v: Value = c.get(&op::SHOW.url(&[&name]), &[])?;
             if json {
                 return print_json(&v);
             }
@@ -3037,9 +3040,9 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
             timeout,
         } => {
             let v: Value = c.send(
-                "POST",
-                &format!("{}/drain", path(&name)),
-                json!({"stop_services": stop_services}),
+                op::DRAIN.method(),
+                &op::DRAIN.url(&[&name]),
+                serde_json::to_value(op::Drain { stop_services })?,
             )?;
             println!("{}", node_line(&v));
             if wait {
@@ -3062,9 +3065,9 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
                 anyhow::bail!("nothing to set: pass --label K[=V] or --unlabel K");
             }
             let v: Value = c.send(
-                "PATCH",
-                &path(&name),
-                json!({"label": label, "unlabel": unlabel}),
+                op::SET.method(),
+                &op::SET.url(&[&name]),
+                serde_json::to_value(op::Set { label, unlabel })?,
             )?;
             if json {
                 return print_json(&v);
@@ -3081,9 +3084,14 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
         } => {
             let to = axe_core::node_bind::name(&to)?;
             let v: Value = c.send(
-                "POST",
-                &format!("{}/migrate", path(&from)),
-                json!({"to": to, "dry_run": dry_run, "stop": stop, "why": why}),
+                op::MIGRATE.method(),
+                &op::MIGRATE.url(&[&from]),
+                serde_json::to_value(op::Migrate {
+                    to: to.clone(),
+                    dry_run,
+                    stop,
+                    why,
+                })?,
             )?;
             if json {
                 return print_json(&v);
@@ -3152,7 +3160,11 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
             }
         }
         NodeCmd::Code { name, json } => {
-            let v: Value = c.send("POST", "/api/nodes/join-codes", json!({"name": name}))?;
+            let v: Value = c.send(
+                op::CODE.method(),
+                &op::CODE.url(&[]),
+                serde_json::to_value(op::JoinCode { name })?,
+            )?;
             if json {
                 return print_json(&v);
             }
@@ -3162,7 +3174,7 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
             );
         }
         NodeCmd::Undrain { name } => {
-            let v: Value = c.send("POST", &format!("{}/undrain", path(&name)), json!({}))?;
+            let v: Value = c.send(op::UNDRAIN.method(), &op::UNDRAIN.url(&[&name]), json!({}))?;
             println!("{}", node_line(&v));
         }
         NodeCmd::Join { server, code, name } => {
@@ -3177,10 +3189,7 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
             );
         }
         NodeCmd::Logs { name, lines } => {
-            let v: Value = c.get(
-                &format!("{}/logs", path(&name)),
-                &[("lines", &lines.to_string())],
-            )?;
+            let v: Value = c.get(&op::LOGS.url(&[&name]), &[("lines", &lines.to_string())])?;
             for l in v["lines"].as_array().into_iter().flatten() {
                 println!("{}", l.as_str().unwrap_or_default());
             }
@@ -3192,9 +3201,11 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
                 None => None,
             };
             let v: Value = c.send(
-                "POST",
-                &format!("{}/rotate-key", path(&name)),
-                json!({"grace_seconds": grace}),
+                op::ROTATE_KEY.method(),
+                &op::ROTATE_KEY.url(&[&name]),
+                serde_json::to_value(op::RotateKey {
+                    grace_seconds: grace,
+                })?,
             )?;
             if json {
                 return print_json(&v);
@@ -3215,17 +3226,17 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
         }
         NodeCmd::Reconcile { name, note } => {
             let v: Value = c.send(
-                "POST",
-                &format!("{}/reconcile", path(&name)),
-                json!({"note": note}),
+                op::RECONCILE.method(),
+                &op::RECONCILE.url(&[&name]),
+                serde_json::to_value(op::Reconcile { note })?,
             )?;
             println!("{}", node_line(&v));
         }
         NodeCmd::Rm { name, force, note } => {
             let v: Value = c.send(
-                "DELETE",
-                &path(&name),
-                json!({"force": force, "note": note}),
+                op::RM.method(),
+                &op::RM.url(&[&name]),
+                serde_json::to_value(op::Rm { force, note })?,
             )?;
             println!(
                 "node {name} removed: revoked keys {}, closed {} tunnel(s){}{}",
@@ -3474,7 +3485,7 @@ fn run_web(c: &Client, command: WebCmd) -> Result<()> {
             };
             if bot.is_some() {
                 // No portal address to send: refuse before minting a code.
-                let v: Value = c.get("/api/config", &[])?;
+                let v: Value = c.get(&axe_service::ops::meta::CONFIG.url(&[]), &[])?;
                 if v["config"]["server"]["domain"].is_null() {
                     anyhow::bail!(
                         "--tg: the server has no [server] domain (control plane off), so there is no portal link to send"
@@ -6163,7 +6174,7 @@ fn run_subscription(c: &Client, command: &SubscriptionCmd) -> Result<()> {
             if let Some(p) = principal {
                 q.push(("principal", p));
             }
-            let v: Value = c.get("/api/subscriptions", &q)?;
+            let v: Value = c.get(&axe_service::ops::subscription::LIST.url(&[]), &q)?;
             if *json {
                 println!("{}", serde_json::to_string_pretty(&v)?);
                 return Ok(());
@@ -6187,7 +6198,11 @@ fn run_subscription(c: &Client, command: &SubscriptionCmd) -> Result<()> {
             body["principal"] = json!(principal);
             body["wake"] = json!(event_list(events));
             body["why"] = json!(why);
-            let s: Subscription = c.send("POST", "/api/subscriptions", body)?;
+            let s: Subscription = c.send(
+                axe_service::ops::subscription::ADD.method(),
+                &axe_service::ops::subscription::ADD.url(&[]),
+                body,
+            )?;
             println!("{}", format_subscription(&s));
         }
         SubscriptionCmd::Rm {
@@ -6198,7 +6213,11 @@ fn run_subscription(c: &Client, command: &SubscriptionCmd) -> Result<()> {
             let mut body = target.body();
             body["principal"] = json!(principal);
             body["why"] = json!(why);
-            let _: Value = c.send("POST", "/api/subscriptions/remove", body)?;
+            let _: Value = c.send(
+                axe_service::ops::subscription::RM.method(),
+                &axe_service::ops::subscription::RM.url(&[]),
+                body,
+            )?;
             println!("unsubscribed");
         }
     }
@@ -7615,7 +7634,7 @@ fn run_telegram_channel(c: &Client, command: &TelegramChannelCmd) -> Result<()> 
                 Some(b) => c.get(&format!("/api/bots/{b}/channels"), &[])?,
                 None => c.get("/api/channels", &[])?,
             };
-            let owners: Value = c.get("/api/owner/identities", &[])?;
+            let owners: Value = c.get(&axe_service::ops::owner::IDENTITIES.url(&[]), &[])?;
             if *json {
                 println!(
                     "{}",
@@ -9751,7 +9770,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Token { command } => run_token(&client(), command.clone())?,
         Cmd::Iam { command } => run_iam(&client(), command.clone())?,
         Cmd::Setup { json } => {
-            let v: Value = client().get("/api/setup", &[])?;
+            let v: Value = client().get(&axe_service::ops::setup::SHOW.url(&[]), &[])?;
             match json {
                 true => println!("{}", serde_json::to_string_pretty(&v)?),
                 false => print!("{}", setup_text(serde_json::from_value(v)?)),
@@ -9998,10 +10017,16 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     json,
                 },
         } => {
+            use axe_service::ops::label as op;
             let r: Value = client().send(
-                "POST",
-                &format!("/api/labels/{name}/rename"),
-                json!({"to": new_name, "why": why, "owner_ref": owner_ref, "dry_run": dry_run}),
+                op::RENAME.method(),
+                &op::RENAME.url(&[name]),
+                serde_json::to_value(op::Rename {
+                    to: new_name.clone(),
+                    why: why.clone(),
+                    owner_ref: owner_ref.clone(),
+                    dry_run: *dry_run,
+                })?,
             )?;
             if *json {
                 println!("{}", serde_json::to_string_pretty(&r)?);
@@ -10112,15 +10137,18 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             }
         }
         Cmd::Runtimes { command, node } => {
+            use axe_service::ops::runtimes as op;
             let client = || client().with_node(node.clone());
             match command {
                 RuntimesCmd::List { json } if node.is_none() => {
                     // Every enrolled node, grouped: never one node's list
                     // standing in for all (a server from before node
                     // lifecycle has one node and no node list).
-                    let nodes: Vec<Value> = client().get("/api/nodes", &[]).unwrap_or_default();
+                    let nodes: Vec<Value> = client()
+                        .get(&axe_service::ops::node::LIST.url(&[]), &[])
+                        .unwrap_or_default();
                     let one = || -> Result<()> {
-                        let v: Value = client().get("/api/runtimes", &[])?;
+                        let v: Value = client().get(&op::LIST.url(&[]), &[])?;
                         if *json {
                             print_json(&v)
                         } else {
@@ -10136,7 +10164,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                         let id = n["name"].as_str().unwrap_or_default().to_string();
                         let v = client()
                             .with_node(Some(id.clone()))
-                            .get::<Value>("/api/runtimes", &[]);
+                            .get::<Value>(&op::LIST.url(&[]), &[]);
                         groups.push((id, n, v));
                     }
                     if *json {
@@ -10169,7 +10197,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     }
                 }
                 RuntimesCmd::List { json } => {
-                    let v: Value = client().get("/api/runtimes", &[])?;
+                    let v: Value = client().get(&op::LIST.url(&[]), &[])?;
                     if *json {
                         print_json(&v)?;
                     } else {
@@ -10178,9 +10206,12 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 }
                 RuntimesCmd::Add { harness, bot, json } => {
                     let v: Value = client().send(
-                        "POST",
-                        "/api/runtimes",
-                        json!({"harness": harness, "bot": bot}),
+                        op::ADD.method(),
+                        &op::ADD.url(&[]),
+                        serde_json::to_value(op::Add {
+                            harness: harness.clone(),
+                            bot: bot.clone(),
+                        })?,
                     )?;
                     if *json {
                         print_json(&v)?;
@@ -10198,18 +10229,22 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     provider,
                     bot,
                 } => {
-                    let mut body = json!({"method": method, "bot": bot});
-                    if let Some(p) = provider {
-                        body["provider"] = json!(p);
-                    }
-                    let v: Value =
-                        client().send("POST", &format!("/api/runtimes/{runtime}/login"), body)?;
+                    let v: Value = client().send(
+                        op::LOGIN.method(),
+                        &op::LOGIN.url(&[runtime]),
+                        serde_json::to_value(op::Login {
+                            method: method.clone(),
+                            provider: provider.clone(),
+                            via: None,
+                            bot: Some(bot.clone()),
+                        })?,
+                    )?;
                     println!("{}", v["text"].as_str().unwrap_or_default());
                 }
                 RuntimesCmd::Install { target } => {
                     let v: Value = client().send(
-                        "POST",
-                        &format!("/api/runtimes/{target}/install"),
+                        op::INSTALL.method(),
+                        &op::INSTALL.url(&[target]),
                         json!({}),
                     )?;
                     let h = v["harness"].as_str().unwrap_or_default().to_string();
@@ -10223,20 +10258,19 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     }
                 }
                 RuntimesCmd::Retry { runtime } => {
-                    let v: Value = client().send(
-                        "POST",
-                        &format!("/api/runtimes/{runtime}/retry"),
-                        json!({}),
-                    )?;
+                    let v: Value =
+                        client().send(op::RETRY.method(), &op::RETRY.url(&[runtime]), json!({}))?;
                     println!("{}", v["note"].as_str().unwrap_or_default());
                     let woken = v["woken"].as_array().map_or(0, Vec::len);
                     println!("woke {woken} held task(s)");
                 }
                 RuntimesCmd::Upgrade { runtime } => {
                     let v: Value = client().send(
-                        "POST",
-                        "/api/runtimes/upgrade",
-                        json!({"runtime": runtime}),
+                        op::UPGRADE.method(),
+                        &op::UPGRADE.url(&[]),
+                        serde_json::to_value(op::Upgrade {
+                            runtime: runtime.clone(),
+                        })?,
                     )?;
                     let mut ok = true;
                     if let Some(refused) = v["refused"].as_object() {
@@ -10258,7 +10292,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 }
                 RuntimesCmd::Rm { runtime } => {
                     let v: Value =
-                        client().send("DELETE", &format!("/api/runtimes/{runtime}"), json!({}))?;
+                        client().send(op::RM.method(), &op::RM.url(&[runtime]), json!({}))?;
                     match v["note"].as_str().filter(|n| !n.is_empty()) {
                         Some(n) => println!("runtime {runtime} removed: {n}"),
                         None => println!("runtime {runtime} removed"),
@@ -10286,7 +10320,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             if let Some(o) = origin {
                 q.push(("origin", o.as_str()));
             }
-            let v: Value = client().get("/api/stats/flow", &q)?;
+            let v: Value = client().get(&axe_service::ops::stats::FLOW.url(&[]), &q)?;
             println!("{}", serde_json::to_string_pretty(&v)?);
         }
     }
@@ -10305,8 +10339,10 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             let run = match run {
                 Some(run) => *run,
                 None => {
-                    let runs: Value =
-                        c.get("/api/runs", &[("task", &id.to_string()), ("limit", "1")])?;
+                    let runs: Value = c.get(
+                        &axe_service::ops::run::LIST.url(&[]),
+                        &[("task", &id.to_string()), ("limit", "1")],
+                    )?;
                     runs[0]["id"].as_i64().context("task has no run")?
                 }
             };
@@ -10665,7 +10701,7 @@ fn run_usage(client: &Client, command: &UsageCmd) -> Result<()> {
         .and_then(|c| crate::runtime::Registry::load(&c).ok())
         .map(|r| usage::transcript_logins(&r.runtimes))
         .unwrap_or_default();
-    let catalog: Vec<CatalogRun> = client.get("/api/usage/catalog", &[])?;
+    let catalog: Vec<CatalogRun> = client.get(&axe_service::ops::usage::CATALOG.url(&[]), &[])?;
     let items: Vec<IngestItem> = catalog
         .into_iter()
         .map(|c| {
@@ -10693,14 +10729,17 @@ fn run_usage(client: &Client, command: &UsageCmd) -> Result<()> {
     if !dry_run {
         for batch in items.chunks(BATCH) {
             let r: serde_json::Value = client.send(
-                "POST",
-                "/api/usage/ingest",
+                axe_service::ops::usage::INGEST.method(),
+                &axe_service::ops::usage::INGEST.url(&[]),
                 serde_json::json!({ "items": batch }),
             )?;
             changed += r["changed"].as_u64().unwrap_or(0);
         }
     }
-    let stats: serde_json::Value = client.get("/api/stats/cost", &[("since", "36500d")])?;
+    let stats: serde_json::Value = client.get(
+        &axe_service::ops::stats::COST.url(&[]),
+        &[("since", "36500d")],
+    )?;
     let report = serde_json::json!({
         "dry_run": dry_run,
         "examined": items.len(),

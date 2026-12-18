@@ -649,8 +649,9 @@ fn src_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
 
 /// Telegram acts as the sender it verified as the owner (session
 /// `tg:<user id>`), never a hard-coded owner, and storage takes that actor
-/// as a parameter. The one bare owner actor left is the web read session's
-/// board press (`server.rs`, `presser`), which names no one else.
+/// as a parameter. The one bare owner actor left for portal sessions lives
+/// in `axe-service/src/caller.rs` (`Caller::writer`), nowhere in the
+/// adapters or storage.
 #[test]
 fn telegram_owner_actor_comes_from_the_verified_sender() {
     let files = all_src_files();
@@ -658,13 +659,11 @@ fn telegram_owner_actor_comes_from_the_verified_sender() {
     for f in &files {
         hits.extend(count(f, &[r#"Actor::new("owner")"#]).1);
     }
-    assert_eq!(
-        hits.len(),
-        1,
-        "one Actor::new(\"owner\") (server.rs presser); Telegram builds the owner from the verified sender:\n  {}",
+    assert!(
+        hits.is_empty(),
+        "no Actor::new(\"owner\") outside axe-service Caller::writer; Telegram builds the owner from the verified sender:\n  {}",
         hits.join("\n  ")
     );
-    assert!(hits[0].starts_with("axe-server/src/server.rs:"), "{hits:?}");
     let (n, _) = count("telegram.rs", &[r#"name: "owner".into()"#]);
     assert_eq!(
         n, 1,

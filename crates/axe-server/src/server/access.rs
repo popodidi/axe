@@ -620,11 +620,13 @@ pub(super) fn bearer_gate(st: &State, req: &Request) -> Gate {
     }
 }
 
-/// The permission a route needs and the resource it acts on (`*`, or
-/// `bot:<name>` for explicit bot transport adapters). `None`: a route the
-/// table does not know, the owner's alone; the unit test below fails for any
-/// unmigrated route arm in the server that is missing here. Migrated
-/// operations declare their permission and resource in `axe_service::OPS`.
+/// The permission an explicit transport adapter needs and the resource it
+/// acts on (`*`, or `bot:<name>` for binary bot adapters). `None`: a route
+/// this table does not know (migrated JSON operations declare their
+/// permission and resource in `axe_service::OPS`; anything else is the
+/// owner's alone). Every arm here is an explicit transport, binary,
+/// streaming, unauthenticated-pairing, UI-session or internal-dispatcher
+/// adapter.
 pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)> {
     let read = method == "GET";
     let resource = match path {
@@ -632,57 +634,31 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         _ => "*".to_string(),
     };
     let perm = match path {
-        // Pages and probes: the data they show comes from the API.
+        // Portal HTML/static pages and probes (`/healthz`, `/metrics`).
         [first, ..] if *first != "api" => "meta.read",
         [] => "meta.read",
-        ["api", "version"] | ["api", "session" | "session-end"] => "meta.read",
+        // Browser UI session cookie endpoints.
+        ["api", "session" | "session-end"] => "meta.read",
+        // Streaming / SSE / WebSocket adapters.
         ["api", "rc", "clients", _, "watch"] if read => "rc.read",
-        // Unauthenticated Desktop pairing redeem stays an explicit adapter.
+        ["api", "stream"] | ["api", "chat", "ws"] if read => "stats.read",
+        // Unauthenticated credential-exchange / pairing adapters (code is the credential).
         ["api", "tokens", "pairing", "redeem"] => "iam.admin",
-        // Node lifecycle is the human's (store doc
-        // harvis/docs/decisions/axe-principal-isolation.md §3.6): its own
-        // permission, so an orchestrator may hold it without `iam.admin`.
-        ["api", "nodes", ..] if read => "stats.read",
-        ["api", "nodes", ..] => "node.manage",
-        ["api", "dispatcher"] => "stats.read",
-        ["api", "dispatcher", "admission" | "services" | "log-catalog" | "upgrade" | "runtime-alert"
-        | "service-notice" | "adopt-logs"] => "dispatcher.report",
-        ["api", "dispatcher", ..] => "dispatcher.claim",
-        // Security config reads: any signed-in principal reads; only the human changes.
-        ["api", "runtimes" | "routing" | "setup", ..] if read => "stats.read",
-        ["api", "claim"] | ["api", "runs", ..] | ["api", "sessions", ..] => "task.rw",
-        ["api", "store", ..] => "doc.rw",
+        ["api", "nodes", "join"] => "node.manage",
+        // Binary upload / download / backup adapters.
         ["api", "blobs", ..] => "blob.rw",
-        // Explicit binary bot transport adapters (JSON bot ops are in axe_service).
         ["api", "bots", _, "tg", "send-file"] => "bot.self",
         ["api", "bots", _, "tg", "file", _] | ["api", "bots", _, "tg", "file", _, _] if read => {
             "bot.self"
         }
-        ["api", "bots", _, "wakes", _, "voice"] => "bot.self",
-        ["api", "runtimes", ..] => "runtime.manage",
-        ["api", "routing"] => "rule.rw",
-        ["api", "node", "tunnels"] => "tunnel.rw",
-        ["api", "labels", _, "rename"] => "label.rename",
-        ["api", "setup", ..] => "setup.rw",
-        // A principal's own subscriptions and notifications (store doc
-        // harvis/docs/decisions/axe-desktop-notifications-design.md §1):
-        // the principal is checked per request (`notify_api`) and, on a
-        // write, by the owned-work gate (`Work::Principal`).
-        ["api", "subscriptions" | "notifications" | "notification-sinks", ..] if read => "bot.read",
-        ["api", "subscriptions" | "notifications" | "notification-sinks", ..] => "bot.self",
-        // Preview cards of chat refs; a chat ref resolves per membership.
-        ["api", "refs"] => "chat.member",
-        ["api", "owner", "identities", ..] => "owner.identity",
-        ["api", "usage", "ingest"] => "usage.rw",
+        ["api", "bots", _, "wakes", _, "voice"] if read => "bot.self",
         ["api", "backup"] => "backup",
-        ["api", "stats", ..]
-        | ["api", "overview"]
-        | ["api", "views", _]
-        | ["api", "node", ..]
-        | ["api", "config"]
-        | ["api", "usage", "catalog"]
-        | ["api", "stream"]
-        | ["api", "chat", "ws"] => "stats.read",
+        // Internal node / dispatcher protocol adapters.
+        ["api", "dispatcher"] if read => "stats.read",
+        ["api", "dispatcher", "admission" | "services" | "log-catalog" | "upgrade" | "runtime-alert"
+        | "service-notice" | "adopt-logs"] => "dispatcher.report",
+        ["api", "dispatcher", ..] => "dispatcher.claim",
+        ["api", "claim"] => "task.rw",
         _ => return None,
     };
     Some((perm, resource))
@@ -696,7 +672,7 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
 /// route skips the owner check.
 pub use axe_service::Class;
 
-/// The owned item an unmigrated work route changes ([`work_of`]).
+/// The owned item an explicit transport write changes ([`work_of`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Work {
     /// The legacy `POST /api/claim`: whichever task is next.
@@ -704,28 +680,24 @@ pub enum Work {
     /// Explicit binary Telegram upload (`POST /api/bots/{name}/tg/send-file`):
     /// `route_perm`'s `bot:<name>` resource is its owner check.
     BotUpload,
-    /// A principal's subscriptions, notifications and delivery
-    /// subscribers: the body's `principal` (none: the caller's own).
-    Principal,
 }
 
-/// The owned item an unmigrated write changes; `None` for reads and for
-/// routes that change no owned work.
+/// The owned item an explicit transport write changes; `None` for reads and
+/// for routes that change no owned work.
 pub fn work_of(method: &str, path: &[&str]) -> Option<Work> {
     if method == "GET" {
         return None;
     }
     Some(match *path {
         ["api", "claim"] => Work::AnyTask,
-        ["api", "subscriptions" | "notifications" | "notification-sinks", ..] => Work::Principal,
         ["api", "bots", _, "tg", "send-file"] => Work::BotUpload,
         _ => return None,
     })
 }
 
-/// The class of an unmigrated write ([`Class`]); `None` for a read or a route
-/// this table does not know (the route coverage test fails for any unmigrated
-/// write route missing here).
+/// The class of an explicit transport write ([`Class`]); `None` for a read
+/// or a route this table does not know (migrated JSON operations declare
+/// their class in `axe_service::OPS`).
 pub fn route_class(method: &str, path: &[&str]) -> Option<Class> {
     if method == "GET" {
         return None;
@@ -734,28 +706,15 @@ pub fn route_class(method: &str, path: &[&str]) -> Option<Class> {
         return Some(Class::Work);
     }
     Some(match path {
-        // Shared content (binary blobs, store, refs).
-        ["api", "store" | "blobs", ..] | ["api", "refs"] => Class::Collaboration,
-        // Unmigrated security config & transport endpoints.
+        // Binary blob upload.
+        ["api", "blobs", ..] => Class::Collaboration,
+        // Unauthenticated pairing/join, internal dispatcher protocol, binary backup, session end.
         ["api", "tokens", "pairing", "redeem"]
-        | ["api", "dispatcher" | "nodes" | "runtimes" | "routing", ..]
-        | ["api", "labels" | "setup" | "owner" | "usage", ..]
+        | ["api", "nodes", "join"]
+        | ["api", "dispatcher", ..]
         | ["api", "backup" | "session-end"] => Class::Security,
         _ => return None,
     })
-}
-
-/// The principal whose work a bot or task run credential changes freely:
-/// a bot's own `bot:<name>`; a task run's task owner (the run acts for
-/// it, `iam::acts_as`). `None`: no work of its own.
-fn work_self(conn: &rusqlite::Connection, ctx: &iam::Ctx) -> Result<Option<String>> {
-    if ctx.principal.starts_with("bot:") {
-        return Ok(Some(ctx.principal.clone()));
-    }
-    let Some(task) = ctx.task.filter(|_| ctx.principal == iam::AGENT) else {
-        return Ok(None);
-    };
-    axe_core::db::task_owner(conn, task)
 }
 
 /// A refused change to owned work: whose it is and why.
@@ -776,26 +735,13 @@ fn ask_hint(owner: &str) -> String {
     }
 }
 
-/// Whether `ctx` (a bot or task run) may change work `work`, given the
-/// request body: its own, or another bot's with `bot.control` on that bot
-/// (the human's to grant). Store doc
-/// harvis/docs/decisions/axe-principal-isolation.md §3.2.
+/// Whether `ctx` (a bot or task run) may change work `work`.
 pub(super) fn work_denial(
-    conn: &rusqlite::Connection,
+    _conn: &rusqlite::Connection,
     ctx: &iam::Ctx,
     work: &Work,
-    body: &serde_json::Value,
+    _body: &serde_json::Value,
 ) -> Result<Option<NotYours>> {
-    let me = work_self(conn, ctx)?;
-    let may = |owner: &str| -> Result<bool> {
-        if me.as_deref() == Some(owner) {
-            return Ok(true);
-        }
-        if owner.starts_with("bot:") {
-            return iam::check(conn, ctx, "bot.control", owner);
-        }
-        Ok(false)
-    };
     let who = &ctx.principal;
     let refuse = |owner: String, target: String, what: String| {
         let why = format!(
@@ -804,29 +750,8 @@ pub(super) fn work_denial(
         );
         NotYours { owner, target, why }
     };
-    let field = |v: &serde_json::Value, k: &str| -> Option<String> {
-        v.get(k)
-            .and_then(|o| o.as_str())
-            .map(str::trim)
-            .filter(|o| !o.is_empty())
-            .map(String::from)
-    };
     Ok(match *work {
         Work::BotUpload => None,
-        Work::Principal => {
-            let target = field(body, "principal").map(|p| match p.as_str() {
-                "human" => iam::OWNER.to_string(),
-                _ => p,
-            });
-            match target {
-                Some(t) if !may(&t)? => Some(refuse(
-                    t.clone(),
-                    format!("{t}'s subscriptions and notifications"),
-                    format!("change {t}'s subscriptions or notifications"),
-                )),
-                _ => None,
-            }
-        }
         Work::AnyTask => Some(refuse(
             "the node".into(),
             "the next task".into(),
@@ -1128,11 +1053,18 @@ pub(super) fn caller_of(st: &State, req: &Request) -> axe_service::Caller {
             ..iam::Ctx::default()
         },
     };
+    let by = match &auth.cred {
+        Cred::None => iam::By {
+            token_id: session_tok.as_ref().map(|t| t.id),
+            actor: iam::OWNER.into(),
+        },
+        _ => auth.by(),
+    };
     axe_service::Caller {
         checked,
         bot,
         iam_ctx,
-        by: auth.by(),
+        by,
         actor_of: actor_name,
         node: node_caller(req, st),
         owner,
@@ -1191,7 +1123,7 @@ mod tests {
                 rest = &body[end..];
             }
         }
-        assert!(arms.len() > 40, "found only {} route arms", arms.len());
+        assert!(arms.len() >= 15, "found only {} route arms", arms.len());
         arms
     }
 
@@ -1277,7 +1209,7 @@ mod tests {
             writes.push((m.to_string(), p.iter().map(|s| s.to_string()).collect()));
         }
         assert!(
-            writes.len() > 20,
+            writes.len() >= 15,
             "found only {} write routes",
             writes.len()
         );
@@ -1303,7 +1235,7 @@ mod tests {
             missing.join("\n")
         );
         // Reads have none; the owned items resolve as the gate needs.
-        assert_eq!(route_class("GET", &["api", "nodes"]), None);
+        assert_eq!(route_class("GET", &["api", "blobs", "x"]), None);
         assert_eq!(work_of("POST", &["api", "claim"]), Some(Work::AnyTask));
         assert_eq!(
             work_of("POST", &["api", "bots", "x", "tg", "send-file"]),
@@ -1326,29 +1258,71 @@ mod tests {
             route_perm("GET", &["api", "bots", "cos", "tg", "file", "1", "2", "3"]),
             None
         );
-        // Retired S4 matchers are served by axe_service, not access.rs.
-        assert_eq!(route_perm("PATCH", &["api", "bots", "x"]), None);
-        assert_eq!(route_class("PATCH", &["api", "bots", "x"]), None);
-        assert_eq!(route_perm("POST", &["api", "chats"]), None);
-        assert_eq!(route_perm("POST", &["api", "forms"]), None);
-        assert_eq!(route_perm("GET", &["api", "asks"]), None);
-        assert_eq!(route_perm("GET", &["api", "admission"]), None);
-        assert_eq!(route_perm("GET", &["api", "iam", "bindings"]), None);
-        assert_eq!(route_perm("GET", &["api", "tokens"]), None);
-        // Node lifecycle is the human's (§3.6); reading it is not.
+        // Explicit unauthenticated pairing/join adapters stay in route_perm/route_class.
+        assert_eq!(
+            route_perm("POST", &["api", "nodes", "join"]),
+            Some(("node.manage", "*".into()))
+        );
+        assert_eq!(
+            route_class("POST", &["api", "nodes", "join"]),
+            Some(Class::Security)
+        );
+        assert_eq!(
+            route_perm("POST", &["api", "tokens", "pairing", "redeem"]),
+            Some(("iam.admin", "*".into()))
+        );
+        // Retired S4a + S4b matchers are served by axe_service, not access.rs.
         for (m, p) in [
-            ("POST", &["api", "nodes"][..]),
+            ("PATCH", &["api", "bots", "x"][..]),
+            ("POST", &["api", "chats"]),
+            ("POST", &["api", "forms"]),
+            ("GET", &["api", "asks"]),
+            ("GET", &["api", "admission"]),
+            ("GET", &["api", "iam", "bindings"]),
+            ("GET", &["api", "tokens"]),
+            ("GET", &["api", "nodes"]),
+            ("POST", &["api", "nodes"]),
             ("POST", &["api", "nodes", "a", "drain"]),
             ("POST", &["api", "nodes", "a", "rotate-key"]),
             ("DELETE", &["api", "nodes", "a"]),
+            ("GET", &["api", "node"]),
+            ("GET", &["api", "node", "identity"]),
+            ("GET", &["api", "node", "metrics"]),
+            ("GET", &["api", "node", "tunnels"]),
+            ("GET", &["api", "runtimes"]),
+            ("POST", &["api", "runtimes"]),
+            ("DELETE", &["api", "runtimes", "x"]),
+            ("GET", &["api", "subscriptions"]),
+            ("POST", &["api", "subscriptions"]),
+            ("DELETE", &["api", "subscriptions"]),
+            ("GET", &["api", "notifications"]),
+            ("POST", &["api", "notifications", "read"]),
+            ("GET", &["api", "notification-sinks"]),
+            ("GET", &["api", "setup"]),
+            ("POST", &["api", "setup", "dismissals"]),
+            ("GET", &["api", "owner", "identities"]),
+            ("DELETE", &["api", "owner", "identities", "telegram"]),
+            ("POST", &["api", "labels", "a", "rename"]),
+            ("GET", &["api", "runs"]),
+            ("GET", &["api", "sessions"]),
+            ("GET", &["api", "stats", "history"]),
+            ("GET", &["api", "usage", "catalog"]),
+            ("POST", &["api", "usage", "ingest"]),
+            ("GET", &["api", "overview"]),
+            ("GET", &["api", "views", "status"]),
+            ("GET", &["api", "refs"]),
+            ("GET", &["api", "config"]),
+            ("GET", &["api", "version"]),
+            ("GET", &["api", "routing"]),
+            ("GET", &["api", "store", "stats"]),
         ] {
-            assert_eq!(route_class(m, p), Some(Class::Security), "{m} {p:?}");
-            assert_eq!(route_perm(m, p).unwrap().0, "node.manage", "{m} {p:?}");
+            assert_eq!(route_perm(m, p), None, "{m} {p:?} should be retired");
+            assert_eq!(route_class(m, p), None, "{m} {p:?} should be retired");
+            assert!(
+                axe_service::route(m, p).is_some(),
+                "{m} {p:?} must be served by axe_service"
+            );
         }
-        assert_eq!(
-            route_perm("GET", &["api", "nodes"]).unwrap().0,
-            "stats.read"
-        );
     }
 
     #[test]
@@ -1413,6 +1387,20 @@ mod tests {
                 p.join("/")
             );
             if p.starts_with(&["api", "stats"]) {
+                reached += 1;
+            }
+        }
+        for op in axe_service::OPS {
+            if !stats.contains(&op.perm) {
+                continue;
+            }
+            assert_eq!(
+                op.kind,
+                axe_service::OpKind::Read,
+                "the stats role may call non-read op {}",
+                op.id
+            );
+            if op.http.path.starts_with("/api/stats") {
                 reached += 1;
             }
         }

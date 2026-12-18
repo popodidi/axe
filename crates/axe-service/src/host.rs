@@ -279,6 +279,82 @@ pub trait Host: Send + Sync + 'static {
     /// Dispatches a JSON Telegram gateway action (`send`, `send-sealed`,
     /// `edit`, `retro`, `pin`, `unpin`, `react`, `delete`, `typing`).
     fn bot_tg_action(&self, name: &str, action: &str, body: Value) -> Result<Value, ServiceError>;
+    /// Clears any cached owner identity in channel gateways after `owner.identity_rm`.
+    fn owner_identity_cleared(&self);
+    /// Current setup checklist view (`GET /api/setup`).
+    fn setup_view(&self) -> Result<Value, ServiceError>;
+    /// Sets or clears a setup dismissal and returns the updated setup view.
+    fn setup_dismiss(&self, id: &str, dismissed: bool) -> Result<Value, ServiceError>;
+    /// Server-config warnings for `label.rename` (`[metrics] labels`, `[[rule]]`).
+    fn label_rename_warnings(&self, from: &str, to: &str) -> Vec<String>;
+    /// Fetches a task run's log slice from its node.
+    fn run_log(
+        &self,
+        run: Value,
+        owner: Option<String>,
+        query: &[(String, String)],
+    ) -> Result<Value, ServiceError>;
+    /// Fetches a task run's log file metadata from its node.
+    fn run_meta_files(&self, run_id: i64, owner: Option<String>) -> Value;
+    /// Renders an owner view (`GET /api/views/{view}`).
+    fn owner_view(&self, view: &str, bot: &str, arg: &str) -> Result<String, ServiceError>;
+    /// Resolves chat/doc/blob/task refs for `who` (`GET /api/refs`).
+    fn resolve_refs(&self, who: &str, ids: &[String]) -> Result<Value, ServiceError>;
+    /// Server config view (`GET /api/config`).
+    fn server_config(&self) -> Result<Value, ServiceError>;
+    /// Server version and protocol view (`GET /api/version`).
+    fn server_version(&self) -> Value;
+    /// Effective routing view (`GET /api/routing`).
+    fn server_routing(&self) -> Result<Value, ServiceError>;
+    /// Blob and doc store totals (`GET /api/store/stats`).
+    fn store_stats(&self) -> Result<Value, ServiceError>;
+    /// Current runtimes view (`GET /api/runtimes`).
+    fn runtimes_view(&self) -> Value;
+    /// Adds a runtime of `harness` on the target node (`POST /api/runtimes`).
+    fn runtime_add(
+        &self,
+        actor: &axe_core::db::Actor,
+        harness: &str,
+        bot: Option<&str>,
+    ) -> Result<Value, ServiceError>;
+    /// Starts a runtime login (`POST /api/runtimes/{name}/login`).
+    fn runtime_login(
+        &self,
+        name: &str,
+        method: &str,
+        provider: Option<&str>,
+        via: Option<&str>,
+        bot: Option<&str>,
+    ) -> Result<Value, ServiceError>;
+    /// Relays a runtime job (`runtime_check`, `runtime_upgrade`) to the target node.
+    fn runtime_job(&self, job: Value) -> Result<Value, ServiceError>;
+    /// Clears a limited/degraded runtime and wakes held tasks (`POST /api/runtimes/{name}/retry`).
+    fn runtime_retry(&self, name: &str) -> Result<(String, Vec<i64>), ServiceError>;
+    /// Installs a runtime or harness CLI on the target node (`POST /api/runtimes/{name}/install`).
+    fn runtime_install(&self, target: &str) -> Result<Value, ServiceError>;
+    /// Removes a runtime on the target node (`DELETE /api/runtimes/{name}`).
+    fn runtime_remove(&self, name: &str, pending: bool) -> Result<String, ServiceError>;
+    /// Formats a node row with its live connection/register/stt state.
+    fn node_view(&self, node: axe_core::node_bind::Node) -> Value;
+    /// The server's current/primary node report (`GET /api/node`).
+    fn node_current(&self) -> Option<Value>;
+    /// One node's telemetry series (`GET /api/node/metrics`).
+    fn node_metrics(&self, range: &str) -> Result<Value, ServiceError>;
+    /// Node tunnel chart series (`GET /api/node/tunnels`).
+    fn node_tunnels(&self, range: &str) -> Result<Value, ServiceError>;
+    /// Relays a node's daemon log (`GET /api/nodes/{name}/logs`).
+    fn node_logs(&self, name: &str, lines: usize) -> Result<Value, ServiceError>;
+    /// Warns bots on `name` that the node is draining.
+    fn node_warn_drain(&self, name: &str, stop_services: bool, now: i64);
+    /// Plans a node-to-node bot migration (`POST /api/nodes/{name}/migrate`).
+    fn node_migrate_plan(
+        &self,
+        from: &str,
+        to: &str,
+        stop: bool,
+    ) -> Result<Vec<Value>, ServiceError>;
+    /// Cleans up in-memory state, forms, metrics and link after a node is removed.
+    fn node_removed(&self, name: &str, now: i64) -> Vec<String>;
 }
 
 /// The service layer over one host.
@@ -813,6 +889,20 @@ fn item_denial(
             })
         }
         Work::Bot => None,
+        Work::Principal => {
+            let target = field(body, "principal").map(|p| match p.as_str() {
+                "human" => iam::OWNER.to_string(),
+                _ => p,
+            });
+            match target {
+                Some(t) if !may(&t)? => Some(refuse(
+                    t.clone(),
+                    format!("{t}'s subscriptions and notifications"),
+                    format!("change {t}'s subscriptions or notifications"),
+                )),
+                _ => None,
+            }
+        }
     })
 }
 

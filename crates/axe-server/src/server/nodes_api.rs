@@ -6,19 +6,16 @@
 //! is connected, what it said at register) and ends a removed node's link.
 //! `GET /api/node/identity` tells a node which node its key speaks for.
 use anyhow::Result;
-use serde::Deserialize;
 use serde_json::json;
 
-use super::access::Cred;
 use super::{
-    first_conflict, node_link, ok, owner_alert, relay_job, request_by, HttpError, Request,
-    Response, State,
+    first_conflict, node_link, ok, owner_alert, relay_job, HttpError, Request, Response, State,
 };
 use crate::{iam, node_bind, node_identity, node_metrics, remote};
 
 /// A node as the API returns it: its row ([`node_bind::Node`]) and what the
 /// server holds in memory of it.
-fn view(st: &State, n: node_bind::Node) -> serde_json::Value {
+pub(super) fn view(st: &State, n: node_bind::Node) -> serde_json::Value {
     let connected = node_link::is_connected(st, &n.name);
     let registered = st
         .node
@@ -218,105 +215,12 @@ fn named(name: &str) -> Result<String> {
     node_bind::name(name).map_err(|e| HttpError(400, format!("{e:#}")).into())
 }
 
+/// Unauthenticated node join (`POST /api/nodes/join`): the join code is its
+/// own credential (`server::gate`). All authenticated `/api/nodes` and
+/// `/api/node/*` operations live in `axe_service`.
 pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
     let now = remote::epoch();
     let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "node", "identity"]) => {
-            let (principal, node) = match &req.auth(st).cred {
-                Cred::Token { t, .. } => (
-                    Some(t.principal.clone()),
-                    super::reading(|| node_bind::key_node(&st.conn(), t.id))?,
-                ),
-                _ => (None, None),
-            };
-            ok(200, &json!({"principal": principal, "node": node}))
-        }
-        ("GET", ["api", "nodes"]) => {
-            let list = super::reading(|| node_bind::list(&st.conn(), req.flag("all")))?;
-            let views: Vec<_> = list.into_iter().map(|n| view(st, n)).collect();
-            ok(200, &views)
-        }
-        ("GET", ["api", "nodes", name]) => {
-            let n = super::reading(|| node_bind::get(&st.conn(), &named(name)?))?;
-            ok(200, &view(st, n))
-        }
-        ("POST", ["api", "nodes"]) => {
-            #[derive(Deserialize)]
-            struct Add {
-                name: String,
-            }
-            let b: Add = req.json()?;
-            let name = named(&b.name)?;
-            let by = request_by(st, req);
-            let (token, secret) = {
-                let mut conn = st.conn();
-                let tx =
-                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                node_bind::add(&tx, &name)?;
-                let key = node_bind::mint_key(&tx, &name, &by, now)?;
-                iam::record(
-                    &tx,
-                    &by,
-                    "node_add",
-                    &node_bind::of_dispatcher(&name),
-                    &json!({"token": key.0}),
-                    None,
-                    now,
-                )?;
-                tx.commit()?;
-                key
-            };
-            axe_core::info!("axe server: node {name} enrolled (key {token})");
-            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
-            ok(
-                201,
-                &json!({"node": view(st, n), "token": token, "secret": secret,
-                    "server": st.links().portal()}),
-            )
-        }
-        // A join code (decision C of store doc
-        // harvis/docs/decisions/axe-multi-node-ux.md): `axe node join
-        // <server> <code>` on the new host within 10 minutes.
-        ("POST", ["api", "nodes", "join-codes"]) => {
-            #[derive(Deserialize, Default)]
-            struct Code {
-                name: Option<String>,
-            }
-            let b: Code = if req.body.is_empty() {
-                Code::default()
-            } else {
-                req.json()?
-            };
-            let by = request_by(st, req);
-            let (code, expires) = {
-                let mut conn = st.conn();
-                let tx =
-                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                let r = node_identity::create_code(&tx, b.name.as_deref(), &by.actor, now)
-                    .map_err(|e| HttpError(400, format!("{e:#}")))?;
-                iam::record(
-                    &tx,
-                    &by,
-                    "node_join_code",
-                    "node:*",
-                    &json!({"name": b.name, "expires_at": r.1}),
-                    None,
-                    now,
-                )?;
-                tx.commit()?;
-                r
-            };
-            let server = st.links().portal();
-            let command = format!(
-                "axe node join {} {code}",
-                server.as_deref().unwrap_or("<server>")
-            );
-            ok(
-                201,
-                &json!({"code": code, "expires_at": expires, "name": b.name,
-                    "server": server, "command": command}),
-            )
-        }
         // No credential: the code is the credential (`server::gate`).
         ("POST", ["api", "nodes", "join"]) => {
             let b: node_identity::JoinRequest = req.json()?;
@@ -353,384 +257,81 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 &json!({"name": joined.name, "principal": node_bind::of_dispatcher(&joined.name)}),
             )
         }
-        // The node's own process log (`axe_core::log::recent`), relayed:
-        // the last `lines` (default 200, at most 2000).
-        ("GET", ["api", "nodes", name, "logs"]) => {
-            let name = named(name)?;
-            super::reading(|| node_bind::get(&st.conn(), &name))?;
-            let lines = match req.query("lines") {
-                Some(l) => l
-                    .parse::<usize>()
-                    .map_err(|_| HttpError(400, format!("invalid lines {l:?}")))?,
-                None => 200,
-            }
-            .clamp(1, axe_core::log::RECENT_LINES);
-            if !node_link::is_connected(st, &name) {
-                return Err(HttpError(503, format!("node {name} is not connected")).into());
-            }
-            let v = relay_job(
-                st,
-                json!({"kind": "daemon_log", "lines": lines}),
-                Some(&name),
-                super::FORM_RELAY_TIMEOUT,
-            )
-            .map_err(|e| HttpError(503, format!("node {name}: {e}")))?;
-            if v.get("ok").is_some() || !v["lines"].is_array() {
-                return Err(HttpError(
-                    501,
-                    format!("node {name} is too old to relay its log; upgrade it"),
-                )
-                .into());
-            }
-            ok(200, &json!({"node": name, "lines": v["lines"]}))
-        }
-        ("POST", ["api", "nodes", name, action @ ("drain" | "undrain")]) => {
-            #[derive(Deserialize, Default)]
-            struct Drain {
-                /// Stop its long-running services too (they start again
-                /// when it is undrained).
-                #[serde(default)]
-                stop_services: bool,
-            }
-            let b: Drain = if req.body.is_empty() {
-                Drain::default()
-            } else {
-                serde_json::from_slice(&req.body).unwrap_or_default()
-            };
-            let name = named(name)?;
-            let to = if *action == "drain" {
-                "draining"
-            } else {
-                "active"
-            };
-            let by = request_by(st, req);
-            let (from, was_stopping) = {
-                let mut conn = st.conn();
-                let tx =
-                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                let was = node_bind::meta(&tx, &name)
-                    .map(|m| m.stop_services)
-                    .unwrap_or(false);
-                let from = node_bind::set_state(&tx, &name, to, b.stop_services)?;
-                if from != to || was != (to == "draining" && b.stop_services) {
-                    iam::record(
-                        &tx,
-                        &by,
-                        &format!("node_{action}"),
-                        &node_bind::of_dispatcher(&name),
-                        &json!({"from": from, "to": to, "stop_services": b.stop_services}),
-                        None,
-                        now,
-                    )?;
-                }
-                tx.commit()?;
-                (from, was)
-            };
-            if from != to || was_stopping != b.stop_services {
-                axe_core::info!(
-                    "axe server: node {name}: {from} -> {to}{}",
-                    if to == "draining" && b.stop_services {
-                        " (services stop too)"
-                    } else {
-                        ""
-                    }
-                );
-            }
-            // Its bots hear of it now (they keep answering while it drains):
-            // one keyed wake each per drain.
-            if to == "draining" && (from != to || was_stopping != b.stop_services) {
-                warn_bots(st, &name, b.stop_services, now);
-            }
-            // The node hears of it on its next control-socket query (at most
-            // a heartbeat away); bots and the board see it now.
-            st.changes.bump(&super::Topics::of([super::Topic::Node]));
-            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
-            ok(200, &view(st, n))
-        }
-        // The owner's informational labels (`axe node set --label`).
-        ("PATCH", ["api", "nodes", name]) => {
-            #[derive(Deserialize)]
-            struct Set {
-                #[serde(default)]
-                label: Vec<String>,
-                #[serde(default)]
-                unlabel: Vec<String>,
-            }
-            let b: Set = req.json()?;
-            let name = named(name)?;
-            let by = request_by(st, req);
-            {
-                let mut conn = st.conn();
-                let tx =
-                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                let before = node_bind::meta(&tx, &name).map(|m| m.labels).ok();
-                let after = node_bind::set_labels(&tx, &name, &b.label, &b.unlabel)
-                    .map_err(|e| HttpError(400, format!("{e:#}")))?;
-                if before.as_ref() != Some(&after) {
-                    iam::record(
-                        &tx,
-                        &by,
-                        "node_set",
-                        &node_bind::of_dispatcher(&name),
-                        &json!({"labels": {"from": before, "to": after}}),
-                        None,
-                        now,
-                    )?;
-                }
-                tx.commit()?;
-            }
-            st.changes.bump(&super::Topics::of([super::Topic::Node]));
-            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
-            ok(200, &view(st, n))
-        }
-        // Every bot of `name` to another node at once (`axe node migrate`,
-        // decision F of store doc harvis/docs/decisions/axe-multi-node-ux.md),
-        // after checking each one's runtimes on the target: one bot that
-        // could not run there (or still runs, without `stop`) moves none.
-        ("POST", ["api", "nodes", name, "migrate"]) => {
-            let b: Migrate = req.json()?;
-            let from = named(name)?;
-            let to = named(&b.to)?;
-            let why = b.why.trim().to_string();
-            if why.is_empty() {
-                return Err(HttpError(400, "why must not be empty".into()).into());
-            }
-            let actor = super::writer(st, req, b.who);
-            let plan = migrate_plan(st, &from, &to, b.stop)?;
-            let blocked = plan.iter().any(|p| p["ok"] != true);
-            let mut out = json!({"from": from, "to": to, "dry_run": b.dry_run,
-                "bots": plan, "moved": []});
-            if b.dry_run {
-                return Ok(Some(ok(200, &out)?));
-            }
-            if blocked {
-                return Err(HttpError(
-                    409,
-                    format!(
-                        "no bot moved: {}",
-                        migrate_problems(&out["bots"]).join("; ")
-                    ),
-                )
-                .into());
-            }
-            let mut moved = vec![];
-            for p in out["bots"].as_array().cloned().unwrap_or_default() {
-                let bot = p["bot"].as_str().unwrap_or_default().to_string();
-                let e = crate::bot::Edit {
-                    node: Some(to.clone()),
-                    stop: b.stop,
-                    ..Default::default()
-                };
-                let why = format!("axe node migrate {from} {to}: {why}");
-                if let Err(err) = crate::core::Axe::bot_edit(st, &actor, &bot, &e, &why) {
-                    let done = if moved.is_empty() {
-                        "none moved".to_string()
-                    } else {
-                        format!("moved before it: {}", moved.join(", "))
-                    };
-                    return Err(HttpError(
-                        409,
-                        format!("bot {bot} did not move ({done}): {err:#}"),
-                    )
-                    .into());
-                }
-                moved.push(bot);
-            }
-            out["moved"] = json!(moved);
-            iam::record(
-                &st.conn(),
-                &request_by(st, req),
-                "node_migrate",
-                &node_bind::of_dispatcher(&from),
-                &json!({"to": to, "bots": out["moved"], "stop": b.stop}),
-                Some(&why),
-                now,
-            )?;
-            axe_core::info!(
-                "axe server: node {from}: {} bot(s) moved to {to}",
-                out["moved"].as_array().map_or(0, Vec::len)
-            );
-            ok(200, &out)
-        }
-        ("POST", ["api", "nodes", name, "rotate-key"]) => {
-            #[derive(Deserialize, Default)]
-            struct Rotate {
-                /// Seconds the old keys keep working; 0 revokes them now.
-                grace_seconds: Option<i64>,
-            }
-            let b: Rotate = if req.body.is_empty() {
-                Rotate::default()
-            } else {
-                req.json()?
-            };
-            let name = named(name)?;
-            let grace = b.grace_seconds.unwrap_or(ROTATE_GRACE);
-            if grace < 0 {
-                return Err(HttpError(400, "grace_seconds must be 0 or more".into()).into());
-            }
-            let by = request_by(st, req);
-            let (token, secret, old) = {
-                let mut conn = st.conn();
-                let tx =
-                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                let r = node_bind::rotate_key(&tx, &name, grace, &by, now)?;
-                tx.commit()?;
-                r
-            };
-            axe_core::info!(
-                "axe server: node {name}: new key {token}, old {old:?} (grace {grace} s)"
-            );
-            ok(
-                201,
-                &json!({"node": name, "token": token, "secret": secret, "old_tokens": old,
-                    "grace_seconds": grace, "server": st.links().portal()}),
-            )
-        }
-        ("POST", ["api", "nodes", name, "reconcile"]) => {
-            #[derive(Deserialize)]
-            struct Note {
-                note: String,
-            }
-            let b: Note = req.json()?;
-            let name = named(name)?;
-            let conn = st.conn();
-            node_bind::get(&conn, &name)?;
-            let live = remote::leases(&conn)?
-                .into_iter()
-                .any(|(id, expires)| id == name && expires > now);
-            if live || node_link::is_connected(st, &name) {
-                return Err(HttpError(
-                    409,
-                    format!(
-                        "node {name} is live (its lease is held): stop it, or let it reconcile itself (`axe node --reconcile-note`)"
-                    ),
-                )
-                .into());
-            }
-            remote::reconcile_node_to(&conn, &name, &b.note, &st.chat_sink())?;
-            iam::record(
-                &conn,
-                &request_by(st, req),
-                "node_reconcile",
-                &node_bind::of_dispatcher(&name),
-                &json!({}),
-                Some(&b.note),
-                now,
-            )?;
-            drop(conn);
-            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
-            ok(200, &view(st, n))
-        }
-        ("DELETE", ["api", "nodes", name]) => {
-            #[derive(Deserialize, Default)]
-            struct Rm {
-                #[serde(default)]
-                force: bool,
-                note: Option<String>,
-            }
-            let b: Rm = if req.body.is_empty() {
-                Rm::default()
-            } else {
-                serde_json::from_slice(&req.body).unwrap_or_default()
-            };
-            let name = named(name)?;
-            let note = b
-                .note
-                .as_deref()
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .unwrap_or("axe node rm")
-                .to_string();
-            let by = request_by(st, req);
-            let removed = node_bind::remove(&mut st.conn(), &name, b.force, &note, &by)
-                .map_err(|e| HttpError(409, format!("{e:#}")))?;
-            iam::record(
-                &st.conn(),
-                &by,
-                "node_rm",
-                &node_bind::of_dispatcher(&name),
-                &serde_json::to_value(&removed)?,
-                Some(&note),
-                now,
-            )?;
-            node_link::kick(st, &name);
-            st.node
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&name);
-            st.admission
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&name);
-            st.upgrade
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&name);
-            st.pause
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&name);
-            // Its sealed forms can never be delivered now, and its samples
-            // describe a machine that is gone.
-            let forms = st.forms.invalidate_node(&name, now);
-            if !forms.is_empty() {
-                axe_core::info!(
-                    "axe server: node {name} removed: {} open form(s) closed",
-                    forms.len()
-                );
-            }
-            if let Err(e) = node_metrics::forget(&st.conn(), &name) {
-                axe_core::warn!("axe server: node {name} removed: its samples: {e:#}");
-            }
-            st.changes.bump(&super::Topics::of([
-                super::Topic::Node,
-                super::Topic::Bots,
-                super::Topic::Forms,
-            ]));
-            if b.force {
-                let bots = if removed.paused_bots.is_empty() {
-                    "no bots were bound to it".to_string()
-                } else {
-                    format!(
-                        "paused and unbound: {}; bind each again (`axe bot set <bot> --node <other>`, then `axe bot resume <bot>`)",
-                        removed.paused_bots.join(", ")
-                    )
-                };
-                let text = format!("Node {name} was force-removed ({note}). {bots}.");
-                let told = owner_alert(st, "", &text);
-                axe_core::info!("axe server: node {name} force-removed: {told}");
-            } else {
-                axe_core::info!("axe server: node {name} removed");
-            }
-            let mut v = serde_json::to_value(&removed)?;
-            v["closed_forms"] = json!(forms);
-            ok(200, &v)
-        }
         _ => return Ok(None),
     }?;
     Ok(Some(r))
 }
 
-/// `POST /api/nodes/<from>/migrate`.
-#[derive(Deserialize)]
-struct Migrate {
-    to: String,
-    why: String,
-    /// Check only: report what would move and what blocks it.
-    #[serde(default)]
-    dry_run: bool,
-    /// Stop the bots' live runs to move them (else a live run blocks).
-    #[serde(default)]
-    stop: bool,
-    #[serde(flatten)]
-    who: super::Who,
+/// Relays a daemon log fetch to connected node `name`.
+pub(super) fn node_logs(st: &State, name: &str, lines: usize) -> Result<serde_json::Value> {
+    if !node_link::is_connected(st, name) {
+        return Err(HttpError(503, format!("node {name} is not connected")).into());
+    }
+    let v = relay_job(
+        st,
+        json!({"kind": "daemon_log", "lines": lines}),
+        Some(name),
+        super::FORM_RELAY_TIMEOUT,
+    )
+    .map_err(|e| HttpError(503, format!("node {name}: {e}")))?;
+    if v.get("ok").is_some() || !v["lines"].is_array() {
+        return Err(HttpError(
+            501,
+            format!("node {name} is too old to relay its log; upgrade it"),
+        )
+        .into());
+    }
+    Ok(json!({"node": name, "lines": v["lines"]}))
+}
+
+/// Cleans up in-memory state, forms, metrics and control link after node `name`
+/// is removed; returns the ids of any open forms closed.
+pub(super) fn node_removed(st: &State, name: &str, now: i64) -> Vec<String> {
+    node_link::kick(st, name);
+    st.node
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(name);
+    st.admission
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(name);
+    st.upgrade
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(name);
+    st.pause
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(name);
+    let forms = st.forms.invalidate_node(name, now);
+    if !forms.is_empty() {
+        axe_core::info!(
+            "axe server: node {name} removed: {} open form(s) closed",
+            forms.len()
+        );
+    }
+    if let Err(e) = node_metrics::forget(&st.conn(), name) {
+        axe_core::warn!("axe server: node {name} removed: its samples: {e:#}");
+    }
+    st.changes.bump(&super::Topics::of([
+        super::Topic::Node,
+        super::Topic::Bots,
+        super::Topic::Forms,
+    ]));
+    forms
 }
 
 /// What moving every bot of node `from` to node `to` meets, one entry per
 /// bot (not archived: an archived bot stays, as `axe node rm` allows):
 /// the runtimes its config names and those `to` lacks (the same check a
 /// single move makes, `runtimes_on_node`), its live run, and `ok`.
-fn migrate_plan(st: &State, from: &str, to: &str, stop: bool) -> Result<Vec<serde_json::Value>> {
+pub(super) fn migrate_plan(
+    st: &State,
+    from: &str,
+    to: &str,
+    stop: bool,
+) -> Result<Vec<serde_json::Value>> {
     use crate::runtime_config::{Layers, Limits, RuntimeConfig};
     if from == to {
         return Err(HttpError(400, format!("{from} is already where its bots live")).into());
@@ -805,27 +406,9 @@ fn migrate_plan(st: &State, from: &str, to: &str, stop: bool) -> Result<Vec<serd
     Ok(plan)
 }
 
-/// Each blocked bot of a [`migrate_plan`] with its problems.
-fn migrate_problems(plan: &serde_json::Value) -> Vec<String> {
-    plan.as_array()
-        .into_iter()
-        .flatten()
-        .filter(|p| p["ok"] != true)
-        .map(|p| {
-            let why: Vec<&str> = p["problems"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|x| x.as_str())
-                .collect();
-            format!("{}: {}", p["bot"].as_str().unwrap_or("?"), why.join(", "))
-        })
-        .collect()
-}
-
 /// Wakes every bot that lives on node `name` (not archived) once: the
 /// owner drained it (`stop_services`: its services stop too).
-fn warn_bots(st: &State, name: &str, stop_services: bool, now: i64) {
+pub(super) fn warn_bots(st: &State, name: &str, stop_services: bool, now: i64) {
     let principal = node_bind::of_dispatcher(name);
     let bots: Vec<String> = match super::reading(|| crate::bot::list(&st.conn())) {
         Ok(list) => list
@@ -857,7 +440,3 @@ fn warn_bots(st: &State, name: &str, stop_services: bool, now: i64) {
         }
     }
 }
-
-/// How long a rotated-out node key keeps working by default: time to
-/// restart the node with its new one.
-const ROTATE_GRACE: i64 = 3600;

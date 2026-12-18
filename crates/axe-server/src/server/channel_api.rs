@@ -9,7 +9,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{ok, writer, HttpError, Request, Response, State};
+use super::{ok, HttpError, Response, State};
 use crate::channels::{self, Channel, Key, Options, ACTIVE, DISABLED, ERROR, PAIRING, TELEGRAM};
 use crate::db::Actor;
 
@@ -221,36 +221,6 @@ struct Patch {
     new_bot: bool,
     #[serde(default)]
     take_over: bool,
-}
-
-/// The owner identity routes (bot channel routes live in `axe_service`);
-/// `None` when the path is not one.
-pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
-    let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "owner", "identities"]) => ok(
-            200,
-            &json!({"identities": channels::identities(&st.conn())?}),
-        ),
-        ("DELETE", ["api", "owner", "identities", kind]) => {
-            channels::check_kind(kind).map_err(|e| bad(format!("{e:#}")))?;
-            let actor = writer(st, req, req.json()?);
-            let removed = {
-                let conn = st.conn();
-                let removed = channels::delete_owner(&conn, kind)?;
-                if removed {
-                    channels::event(&conn, None, "owner_reset", &actor, &json!({"kind": kind}))?;
-                }
-                removed
-            };
-            if let Some(gw) = &st.telegram {
-                gw.set_owner(None);
-            }
-            changed(st);
-            ok(200, &json!({"removed": removed}))
-        }
-        _ => return Ok(None),
-    };
-    r.map(Some)
 }
 
 fn channel_of(st: &State, bot: &str, kind: &str) -> Result<Channel> {

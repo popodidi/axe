@@ -251,6 +251,7 @@ version = "0.13.0"
 dependencies = [
  "anyhow",
  "axe-core",
+ "chrono-tz",
  "serde",
  "serde_json",
  "time",

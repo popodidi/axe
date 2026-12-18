@@ -103,7 +103,7 @@ and never the owner's (403).
 |---|---|
 | `GET /api/subscriptions[?principal=]` | `{principal, subscriptions}` |
 | `POST /api/subscriptions` | `principal`, one target (`label`, `all`, `task`, `service`, `routine`, `chat`, `bot`), `wake`, `why` (a bot's) |
-| `POST /api/subscriptions/remove` | the same target fields |
+| `DELETE /api/subscriptions` (legacy `POST /api/subscriptions/remove`) | the same target fields |
 | `GET /api/notifications[?principal=&unread=1&after=ID&limit=N]` | `{principal, notifications, cursor: {last, read_seq, unread}}`, newest first (oldest first with `after`) |
 | `GET /api/notifications/{id}` | one |
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read` | `{read: [ids]}` |

@@ -45,6 +45,9 @@ pub enum Work {
     /// and wakes: its `bot:<name>` or `wake:<id>` resource check
     /// (`bot.self` -> `bot.control`) is its owner check.
     Bot,
+    /// A principal's subscriptions, notifications and delivery sinks: the
+    /// body's `principal` (none: the caller's own).
+    Principal,
 }
 
 /// Who calls, as the adapter resolved its credential.

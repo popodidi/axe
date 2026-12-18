@@ -643,6 +643,63 @@ CLI and the registry against each other.
 | `bot.tg_react` | Write | `POST /api/bots/{name}/tg/react` | | | `bot.self` | Work |
 | `bot.tg_delete` | Write | `POST /api/bots/{name}/tg/delete` | | | `bot.self` | Work |
 | `bot.tg_typing` | Write | `POST /api/bots/{name}/tg/typing` | | | `bot.self` | Work |
+| `node.list` | Read | `GET /api/nodes` | | `axe node list` | `stats.read` | |
+| `node.show` | Read | `GET /api/nodes/{name}` | | `axe node show` | `stats.read` | |
+| `node.add` | Write | `POST /api/nodes` | | `axe node add` | `node.manage` | Security |
+| `node.code` | Write | `POST /api/nodes/join-codes` | | `axe node code` | `node.manage` | Security |
+| `node.logs` | Read | `GET /api/nodes/{name}/logs` | | `axe node logs` | `stats.read` | |
+| `node.drain` | Write | `POST /api/nodes/{name}/drain` | | `axe node drain` | `node.manage` | Security |
+| `node.undrain` | Write | `POST /api/nodes/{name}/undrain` | | `axe node undrain` | `node.manage` | Security |
+| `node.set` | Write | `PATCH /api/nodes/{name}` | | `axe node set` | `node.manage` | Security |
+| `node.migrate` | Write | `POST /api/nodes/{name}/migrate` | | `axe node migrate` | `node.manage` | Security |
+| `node.rotate-key` | Write | `POST /api/nodes/{name}/rotate-key` | | `axe node rotate-key` | `node.manage` | Security |
+| `node.reconcile` | Write | `POST /api/nodes/{name}/reconcile` | | `axe node reconcile` | `node.manage` | Security |
+| `node.rm` | Destructive | `DELETE /api/nodes/{name}` | | `axe node rm` | `node.manage` | Security |
+| `node.current` | Read | `GET /api/node` | | | `stats.read` | |
+| `node.identity` | Read | `GET /api/node/identity` | | | `stats.read` | |
+| `node.metrics` | Read | `GET /api/node/metrics` | | | `stats.read` | |
+| `node.tunnels` | Read | `GET /api/node/tunnels` | | | `tunnel.rw` | |
+| `runtimes.list` | Read | `GET /api/runtimes` | | `axe runtimes list` | `stats.read` | |
+| `runtimes.add` | Write | `POST /api/runtimes` | | `axe runtimes add` | `runtime.manage` | Security |
+| `runtimes.login` | Write | `POST /api/runtimes/{name}/login` | | `axe runtimes login` | `runtime.manage` | Security |
+| `runtimes.check` | Write | `POST /api/runtimes/{name}/check` | | | `runtime.manage` | Security |
+| `runtimes.retry` | Write | `POST /api/runtimes/{name}/retry` | | `axe runtimes retry` | `runtime.manage` | Security |
+| `runtimes.install` | Write | `POST /api/runtimes/{name}/install` | | `axe runtimes install` | `runtime.manage` | Security |
+| `runtimes.upgrade` | Write | `POST /api/runtimes/upgrade` | | `axe runtimes upgrade` | `runtime.manage` | Security |
+| `runtimes.rm` | Destructive | `DELETE /api/runtimes/{name}` | | `axe runtimes rm` | `runtime.manage` | Security |
+| `subscription.list` | Read | `GET /api/subscriptions` | | | `bot.read` | |
+| `subscription.add` | Write | `POST /api/subscriptions` | | | `bot.self` | Work |
+| `subscription.rm` | Destructive | `DELETE /api/subscriptions` | `POST /api/subscriptions/remove` | | `bot.self` | Work |
+| `notification.list` | Read | `GET /api/notifications` | | | `bot.read` | |
+| `notification.show` | Read | `GET /api/notifications/{id}` | | | `bot.read` | |
+| `notification.read` | Write | `POST /api/notifications/read` | | | `bot.self` | Work |
+| `notification.read_one` | Write | `POST /api/notifications/{id}/read` | | | `bot.self` | Work |
+| `notification.sinks` | Read | `GET /api/notification-sinks` | | | `bot.read` | |
+| `notification.sink_set` | Write | `POST /api/notification-sinks` | | | `bot.self` | Work |
+| `setup.show` | Read | `GET /api/setup` | | | `stats.read` | |
+| `setup.dismiss` | Write | `POST /api/setup/dismissals` | | | `setup.rw` | Security |
+| `setup.undismiss` | Destructive | `DELETE /api/setup/dismissals/{id}` | | | `setup.rw` | Security |
+| `owner.identities` | Read | `GET /api/owner/identities` | | | `owner.identity` | |
+| `owner.identity_rm` | Destructive | `DELETE /api/owner/identities/{kind}` | | | `owner.identity` | Security |
+| `label.rename` | Write | `POST /api/labels/{name}/rename` | | `axe label rename` | `label.rename` | Collaboration |
+| `run.list` | Read | `GET /api/runs` | | | `task.rw` | |
+| `run.log` | Read | `GET /api/runs/{id}/log` | | | `task.rw` | |
+| `run.meta` | Read | `GET /api/runs/{id}/meta` | | | `task.rw` | |
+| `session.list` | Read | `GET /api/sessions` | | | `task.rw` | |
+| `session.show` | Read | `GET /api/sessions/{id}` | | | `task.rw` | |
+| `stats.history` | Read | `GET /api/stats/history` | | | `stats.read` | |
+| `stats.cost` | Read | `GET /api/stats/cost` | | | `stats.read` | |
+| `stats.attention` | Read | `GET /api/stats/attention` | | | `stats.read` | |
+| `stats.flow` | Read | `GET /api/stats/flow` | | | `stats.read` | |
+| `usage.catalog` | Read | `GET /api/usage/catalog` | | | `stats.read` | |
+| `usage.ingest` | Write | `POST /api/usage/ingest` | | | `usage.rw` | Collaboration |
+| `meta.overview` | Read | `GET /api/overview` | | | `stats.read` | |
+| `meta.view` | Read | `GET /api/views/{view}` | | | `stats.read` | |
+| `meta.refs` | Read | `GET /api/refs` | | | `chat.member` | |
+| `meta.config` | Read | `GET /api/config` | | | `stats.read` | |
+| `meta.version` | Read | `GET /api/version` | | | `meta.read` | |
+| `meta.routing` | Read | `GET /api/routing` | | | `stats.read` | |
+| `store.stats` | Read | `GET /api/store/stats` | | | `doc.rw` | |
 
 `rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
 `?before=<event id>` (100 per page, newest first); `rule.explain` takes
@@ -679,6 +736,22 @@ HTTP, while `blob.list`, `blob.resolve` and `blob.link` (201) run through the
 service layer. Every `service.*` op also keeps its legacy
 `/api/bots/{bot}/services...` alias; `tunnel.*` ops answer 404 when tunnels
 are off on the server.
+
+The node, runtime, subscription, notification, setup, owner-identity, label,
+run, session, stats, usage and metadata operations also live in `axe-service`
+(`crates/axe-service/src/{node,runtime,notify,setup,owner,label,run,meta}_ops.rs`).
+`subscription.rm` is `DELETE /api/subscriptions` alongside the legacy
+`POST /api/subscriptions/remove` alias; writes to subscriptions, notifications
+and notification sinks are `Class::Work` (`Work::Principal`), so a bot or task
+run may change only its own unless granted `bot.control`. Only explicit
+transport adapters stay outside `axe-service`: probes (`/healthz`, `/metrics`),
+browser session cookies (`/api/session`, `/api/session-end`), SSE/WebSocket
+streams (`/api/stream`, `/api/chat/ws`, `/api/rc/clients/{client}/watch`),
+unauthenticated credential exchanges (`POST /api/tokens/pairing/redeem`,
+`POST /api/nodes/join`), binary transfers (`/api/blobs`,
+`/api/bots/{name}/tg/send-file`, `/api/bots/{name}/tg/file/{id}`,
+`/api/bots/{name}/wakes/{id}/voice`, `/api/backup`) and the internal
+node/dispatcher protocol (`/api/dispatcher*`, `POST /api/claim`).
 
 ## Remote control
 

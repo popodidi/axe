@@ -404,6 +404,139 @@ impl Host for Db {
             "telegram is not configured on this server",
         ))
     }
+    fn owner_identity_cleared(&self) {}
+    fn setup_view(&self) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn setup_dismiss(&self, _: &str, _: bool) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn label_rename_warnings(&self, _: &str, _: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn run_log(
+        &self,
+        _: Value,
+        _: Option<String>,
+        _: &[(String, String)],
+    ) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn run_meta_files(&self, _: i64, _: Option<String>) -> Value {
+        json!({"unavailable": "not in this test"})
+    }
+    fn owner_view(&self, _: &str, _: &str, _: &str) -> Result<String, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn resolve_refs(&self, who: &str, ids: &[String]) -> Result<Value, ServiceError> {
+        let conn = self.conn.lock().unwrap();
+        let src = axe_core::refs::Sources {
+            conn: &conn,
+            docs: Some(&self.docs),
+            blobs: Some(&self.blobs),
+            links: axe_core::hosts::Links::default(),
+            who,
+            now: axe_core::remote::epoch(),
+        };
+        let resolved = axe_core::refs::resolve(&src, ids)?;
+        Ok(serde_json::to_value(resolved).unwrap_or_default())
+    }
+    fn server_config(&self) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn server_version(&self) -> Value {
+        serde_json::to_value(axe_core::version::server_version(
+            axe_core::version::MIN_PROTOCOL,
+            self.blobs.max_bytes,
+        ))
+        .unwrap_or_default()
+    }
+    fn server_routing(&self) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn store_stats(&self) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn runtimes_view(&self) -> Value {
+        json!({"runtimes": [], "clis": []})
+    }
+    fn runtime_add(
+        &self,
+        _: &axe_core::db::Actor,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn runtime_login(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&str>,
+        _: Option<&str>,
+    ) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn runtime_job(&self, _: Value) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn runtime_retry(&self, _: &str) -> Result<(String, Vec<i64>), ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn runtime_install(&self, _: &str) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn runtime_remove(&self, _: &str, _: bool) -> Result<String, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn node_view(&self, node: axe_core::node_bind::Node) -> Value {
+        let mut v = serde_json::to_value(&node).unwrap_or_default();
+        v["connected"] = json!(false);
+        v["principal"] = json!(axe_core::node_bind::of_dispatcher(&node.name));
+        v["build"] = node.last_build.unwrap_or_default();
+        v["protocol"] = json!(node.last_protocol);
+        v["stt"] = json!({
+            "configured": node.stt_model,
+            "active": axe_core::transcribe::DEFAULT_MODEL,
+            "default": axe_core::transcribe::DEFAULT_MODEL,
+            "reported": false,
+            "models": [],
+        });
+        v
+    }
+    fn node_current(&self) -> Option<Value> {
+        None
+    }
+    fn node_metrics(&self, range: &str) -> Result<Value, ServiceError> {
+        let series = axe_core::node_metrics::query(
+            &self.conn.lock().unwrap(),
+            "",
+            range,
+            axe_core::remote::epoch(),
+            &Default::default(),
+        )
+        .map_err(|e| ServiceError::bad_request(format!("{e:#}")))?;
+        Ok(serde_json::to_value(series).unwrap_or_default())
+    }
+    fn node_tunnels(&self, _: &str) -> Result<Value, ServiceError> {
+        Err(ServiceError::not_found(
+            "tunnels are not enabled on this server (set [server] domain and [tunnels] enabled = true)",
+        ))
+    }
+    fn node_logs(&self, name: &str, _: usize) -> Result<Value, ServiceError> {
+        Err(ServiceError::new(
+            503,
+            format!("node {name} is not connected"),
+        ))
+    }
+    fn node_warn_drain(&self, _: &str, _: bool, _: i64) {}
+    fn node_migrate_plan(&self, _: &str, _: &str, _: bool) -> Result<Vec<Value>, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
+    fn node_removed(&self, _: &str, _: i64) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The caller the server builds for `principal`'s API key
@@ -1205,4 +1338,492 @@ fn s4_security_and_access_control_parity() {
         json!({"notes": "hi", "why": "spoof", "actor": "owner"}),
     );
     assert_eq!(spoof_s, 400, "{spoof_v}");
+}
+
+/// S4b parity: node lifecycle (`node.*`) over HTTP and direct
+/// `Service::dispatch`, including owner allowed, bot/task-run denied
+/// (`node.manage`, `Class::Security`), and actor spoofing.
+#[test]
+fn s4b_nodes_lifecycle_and_security_parity() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = common::Server::start(dir.path());
+    let host = Db::open(&srv);
+    let bot_name = common::OWNER.strip_prefix("bot:").unwrap();
+    let bot_key = common::key_for(&srv.db, common::OWNER);
+    let bot_caller = caller(common::OWNER, |_| common::OWNER.into());
+    let owner = Caller::unchecked();
+
+    // Owner enrolls a node over HTTP, then reads it identically via HTTP & dispatch.
+    let (s, added) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/nodes",
+        json!({"name": "box-a"}),
+    );
+    assert_eq!(s, 201, "{added}");
+    assert_eq!(added["node"]["name"], "box-a");
+    assert_eq!(
+        http(&srv, common::TOKEN, "GET", "/api/nodes/box-a", json!({})),
+        dispatch(&host, &owner, "GET", "/api/nodes/box-a", json!({}))
+    );
+    assert_eq!(
+        http(&srv, common::TOKEN, "GET", "/api/nodes", json!({})),
+        dispatch(&host, &owner, "GET", "/api/nodes", json!({}))
+    );
+    assert_eq!(
+        http(&srv, common::TOKEN, "GET", "/api/node", json!({})),
+        dispatch(&host, &owner, "GET", "/api/node", json!({}))
+    );
+    assert_eq!(
+        http(&srv, common::TOKEN, "GET", "/api/node/tunnels", json!({})).0,
+        404
+    );
+    assert_eq!(
+        dispatch(&host, &owner, "GET", "/api/node/tunnels", json!({})).0,
+        404
+    );
+
+    // Owner mutates node labels, drain/undrain, join-code, rotate-key, reconcile, rm.
+    let (s, v) = http(
+        &srv,
+        common::TOKEN,
+        "PATCH",
+        "/api/nodes/box-a",
+        json!({"label": ["gpu=1"]}),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["labels"], json!(["gpu=1"]));
+
+    let (s, v) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/nodes/box-a/drain",
+        json!({}),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["state"], "draining");
+
+    let (s, v) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/nodes/box-a/undrain",
+        json!({}),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["state"], "active");
+
+    let (s, v) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/nodes/join-codes",
+        json!({"name": "box-b"}),
+    );
+    assert_eq!(s, 201, "{v}");
+    assert!(v["code"].as_str().is_some_and(|c| !c.is_empty()));
+
+    let (s, v) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/nodes/box-a/rotate-key",
+        json!({"grace_seconds": 60}),
+    );
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(v["grace_seconds"], 60);
+
+    let (s, v) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/nodes/box-a/reconcile",
+        json!({"note": "offline check"}),
+    );
+    assert_eq!(s, 200, "{v}");
+
+    // Bot is allowed to read nodes (`stats.read`) but refused every `node.manage` write.
+    assert_eq!(http(&srv, &bot_key, "GET", "/api/nodes", json!({})).0, 200);
+    assert_eq!(
+        dispatch(&host, &bot_caller, "GET", "/api/nodes", json!({})).0,
+        200
+    );
+    for (m, p, b) in [
+        ("POST", "/api/nodes", json!({"name": "evil"})),
+        ("POST", "/api/nodes/join-codes", json!({})),
+        ("PATCH", "/api/nodes/box-a", json!({"label": ["x"]})),
+        ("POST", "/api/nodes/box-a/drain", json!({})),
+        ("POST", "/api/nodes/box-a/undrain", json!({})),
+        ("POST", "/api/nodes/box-a/rotate-key", json!({})),
+        ("POST", "/api/nodes/box-a/reconcile", json!({"note": "no"})),
+        ("DELETE", "/api/nodes/box-a", json!({})),
+    ] {
+        let h = http(&srv, &bot_key, m, p, b.clone());
+        let d = dispatch(&host, &bot_caller, m, p, b);
+        assert_eq!(h.0, 403, "{m} {p}: {h:?}");
+        assert_eq!(h, d, "{m} {p}");
+        assert_eq!(h.1["missing_perm"], "node.manage");
+    }
+
+    // Actor spoofing on node write refused with 400.
+    let (s, v) = http(
+        &srv,
+        &bot_key,
+        "PATCH",
+        "/api/nodes/box-a",
+        json!({"label": ["x"], "actor": format!("bot:{bot_name}2")}),
+    );
+    assert_eq!(s, 400, "{v}");
+
+    // Owner removes the disposable node.
+    let (s, v) = http(&srv, common::TOKEN, "DELETE", "/api/nodes/box-a", json!({}));
+    assert_eq!(s, 200, "{v}");
+}
+
+/// S4b parity: subscriptions, notifications and notification-sinks with
+/// `Work::Principal` enforcement across HTTP and direct `Service::dispatch`,
+/// plus canonical `DELETE /api/subscriptions` vs legacy `POST /api/subscriptions/remove`.
+#[test]
+fn s4b_notify_work_principal_and_alias_parity() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = common::Server::start(dir.path());
+    let host = Db::open(&srv);
+    let bot_name = common::OWNER.strip_prefix("bot:").unwrap();
+    for name in [bot_name, "other"] {
+        let (s, v) = http(
+            &srv,
+            common::TOKEN,
+            "POST",
+            "/api/bots",
+            json!({"bot": {"name": name}}),
+        );
+        assert_eq!(s, 201, "{v}");
+    }
+    let bot_key = common::key_for(&srv.db, common::OWNER);
+    let bot_caller = caller(common::OWNER, |_| common::OWNER.into());
+    let owner = Caller::unchecked();
+
+    // Bot manages its own subscriptions and notification sinks (allowed).
+    let sub_body = json!({"label": "ops", "wake": ["escalated"], "why": "track ops"});
+    let (s, v) = http(&srv, &bot_key, "POST", "/api/subscriptions", sub_body);
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        http(&srv, &bot_key, "GET", "/api/subscriptions", json!({})),
+        dispatch(&host, &bot_caller, "GET", "/api/subscriptions", json!({}))
+    );
+    // Canonical DELETE /api/subscriptions removes it.
+    let (s, v) = http(
+        &srv,
+        &bot_key,
+        "DELETE",
+        "/api/subscriptions",
+        json!({"label": "ops", "why": "done tracking"}),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["removed"], true);
+    // Re-add and remove via legacy POST /api/subscriptions/remove (alias parity).
+    let (s, _) = http(
+        &srv,
+        &bot_key,
+        "POST",
+        "/api/subscriptions",
+        json!({"label": "ops", "wake": ["escalated"], "why": "re-add"}),
+    );
+    assert_eq!(s, 200);
+    let (s, v) = http(
+        &srv,
+        &bot_key,
+        "POST",
+        "/api/subscriptions/remove",
+        json!({"label": "ops", "why": "legacy rm"}),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["removed"], true);
+
+    // Notification reads and sink writes for self.
+    assert_eq!(
+        http(&srv, &bot_key, "GET", "/api/notifications", json!({})),
+        dispatch(&host, &bot_caller, "GET", "/api/notifications", json!({}))
+    );
+    assert_eq!(
+        http(&srv, &bot_key, "GET", "/api/notification-sinks", json!({})),
+        dispatch(
+            &host,
+            &bot_caller,
+            "GET",
+            "/api/notification-sinks",
+            json!({})
+        )
+    );
+
+    // Work::Principal: bot trying to mutate another bot's or owner's subscriptions
+    // or notifications is refused identically over HTTP & dispatch (403, missing_perm: bot.control).
+    for (m, p, b) in [
+        (
+            "POST",
+            "/api/subscriptions",
+            json!({"principal": "bot:other", "label": "x", "wake": ["done"], "why": "hijack"}),
+        ),
+        (
+            "DELETE",
+            "/api/subscriptions",
+            json!({"principal": "bot:other", "label": "x", "why": "hijack"}),
+        ),
+        (
+            "POST",
+            "/api/subscriptions/remove",
+            json!({"principal": "owner", "label": "x", "why": "hijack"}),
+        ),
+        (
+            "POST",
+            "/api/notifications/read",
+            json!({"principal": "bot:other", "all": true}),
+        ),
+        (
+            "POST",
+            "/api/notifications/1/read",
+            json!({"principal": "owner"}),
+        ),
+        (
+            "POST",
+            "/api/notification-sinks",
+            json!({"principal": "bot:other", "kind": "desktop", "enabled": true}),
+        ),
+    ] {
+        let h = http(&srv, &bot_key, m, p, b.clone());
+        let d = dispatch(&host, &bot_caller, m, p, b);
+        assert_eq!(h.0, 403, "{m} {p}: {h:?}");
+        assert_eq!(h, d, "{m} {p}");
+        assert_eq!(h.1["missing_perm"], "bot.control");
+    }
+
+    // Owner can manage any principal's subscriptions directly.
+    let (s, v) = dispatch(
+        &host,
+        &owner,
+        "POST",
+        "/api/subscriptions",
+        json!({"principal": "bot:other", "label": "ops", "wake": ["escalated"], "why": "owner set"}),
+    );
+    assert_eq!(s, 200, "{v}");
+}
+
+/// S4b parity: runtimes, setup, owner identities, labels, runs/sessions and
+/// stats/usage/meta/store-stats across HTTP and direct `Service::dispatch`,
+/// including `Class::Security` denials for bot callers.
+#[test]
+fn s4b_runtimes_setup_owner_label_runs_meta_parity() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = common::Server::start(dir.path());
+    let host = Db::open(&srv);
+    let bot_name = common::OWNER.strip_prefix("bot:").unwrap();
+    let (s, v) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/bots",
+        json!({"bot": {"name": bot_name}}),
+    );
+    assert_eq!(s, 201, "{v}");
+    let bot_key = common::key_for(&srv.db, common::OWNER);
+    let bot_caller = caller(common::OWNER, |_| common::OWNER.into());
+    let owner = Caller::unchecked();
+
+    // Read parity across runs, sessions, stats, usage, version, owner identities.
+    for path in [
+        "/api/runs",
+        "/api/sessions",
+        "/api/sessions/no-such-session",
+        "/api/stats/history",
+        "/api/usage/catalog",
+        "/api/version",
+        "/api/owner/identities",
+    ] {
+        let h = http(&srv, common::TOKEN, "GET", path, json!({}));
+        let d = dispatch(&host, &owner, "GET", path, json!({}));
+        assert_eq!(h, d, "GET {path}");
+    }
+    // Overview shares the same DB payload (admission comes from the host's in-memory view).
+    let (ho_s, mut ho_v) = http(&srv, common::TOKEN, "GET", "/api/overview", json!({}));
+    let (do_s, mut do_v) = dispatch(&host, &owner, "GET", "/api/overview", json!({}));
+    assert_eq!((ho_s, do_s), (200, 200));
+    ho_v["admission"] = Value::Null;
+    do_v["admission"] = Value::Null;
+    assert_eq!(ho_v, do_v);
+
+    // Read endpoints backed by server runtime state return 200 over HTTP.
+    for path in [
+        "/api/runtimes",
+        "/api/setup",
+        "/api/routing",
+        "/api/config",
+        "/api/store/stats",
+        &format!("/api/views/status?bot={bot_name}"),
+        "/api/stats/cost",
+        "/api/stats/attention",
+        "/api/stats/flow?label=demo",
+    ] {
+        let (s, v) = http(&srv, common::TOKEN, "GET", path, json!({}));
+        assert_eq!(s, 200, "GET {path}: {v}");
+    }
+
+    // Setup dismissal write + delete round-trip as owner.
+    let (s, v) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        "/api/setup/dismissals",
+        json!({"id": "start_panel"}),
+    );
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = http(
+        &srv,
+        common::TOKEN,
+        "DELETE",
+        "/api/setup/dismissals/start_panel",
+        json!({}),
+    );
+    assert_eq!(s, 200, "{v}");
+
+    // Label rename dry-run parity as owner.
+    let rename_body = json!({"to": "new-lbl", "why": "reorg", "dry_run": true});
+    assert_eq!(
+        http(
+            &srv,
+            common::TOKEN,
+            "POST",
+            "/api/labels/old-lbl/rename",
+            rename_body.clone()
+        ),
+        dispatch(
+            &host,
+            &owner,
+            "POST",
+            "/api/labels/old-lbl/rename",
+            rename_body
+        )
+    );
+
+    // Usage ingest parity as owner (empty batch).
+    assert_eq!(
+        http(
+            &srv,
+            common::TOKEN,
+            "POST",
+            "/api/usage/ingest",
+            json!({"items": []})
+        ),
+        dispatch(
+            &host,
+            &owner,
+            "POST",
+            "/api/usage/ingest",
+            json!({"items": []})
+        )
+    );
+
+    // Owner identity delete parity (none paired -> removed: false).
+    assert_eq!(
+        http(
+            &srv,
+            common::TOKEN,
+            "DELETE",
+            "/api/owner/identities/telegram",
+            json!({})
+        ),
+        dispatch(
+            &host,
+            &owner,
+            "DELETE",
+            "/api/owner/identities/telegram",
+            json!({})
+        )
+    );
+
+    // Class::Security denials for bot caller match identically over HTTP & dispatch.
+    for (m, p, b, perm) in [
+        (
+            "POST",
+            "/api/runtimes",
+            json!({"harness": "claude-code"}),
+            "runtime.manage",
+        ),
+        (
+            "POST",
+            "/api/runtimes/r1/check",
+            json!({}),
+            "runtime.manage",
+        ),
+        (
+            "POST",
+            "/api/runtimes/r1/retry",
+            json!({}),
+            "runtime.manage",
+        ),
+        (
+            "POST",
+            "/api/runtimes/r1/install",
+            json!({}),
+            "runtime.manage",
+        ),
+        ("POST", "/api/runtimes/upgrade", json!({}), "runtime.manage"),
+        ("DELETE", "/api/runtimes/r1", json!({}), "runtime.manage"),
+        (
+            "POST",
+            "/api/setup/dismissals",
+            json!({"id": "telegram"}),
+            "setup.rw",
+        ),
+        (
+            "DELETE",
+            "/api/setup/dismissals/telegram",
+            json!({}),
+            "setup.rw",
+        ),
+        ("GET", "/api/owner/identities", json!({}), "owner.identity"),
+        (
+            "DELETE",
+            "/api/owner/identities/telegram",
+            json!({}),
+            "owner.identity",
+        ),
+    ] {
+        let h = http(&srv, &bot_key, m, p, b.clone());
+        let d = dispatch(&host, &bot_caller, m, p, b);
+        assert_eq!(h.0, 403, "{m} {p}: {h:?}");
+        assert_eq!(h, d, "{m} {p}");
+        assert_eq!(h.1["missing_perm"], perm, "{m} {p}");
+    }
+
+    // Bots hold `label.rename` and `usage.rw` (`Class::Collaboration`), while
+    // `label.rename` still requires `--owner-ref` for non-human actors.
+    assert_eq!(
+        http(
+            &srv,
+            &bot_key,
+            "POST",
+            "/api/usage/ingest",
+            json!({"items": []})
+        ),
+        dispatch(
+            &host,
+            &bot_caller,
+            "POST",
+            "/api/usage/ingest",
+            json!({"items": []})
+        )
+    );
+    let no_ref = json!({"to": "new", "why": "no ref", "dry_run": true});
+    let h_lbl = http(
+        &srv,
+        &bot_key,
+        "POST",
+        "/api/labels/old/rename",
+        no_ref.clone(),
+    );
+    let d_lbl = dispatch(&host, &bot_caller, "POST", "/api/labels/old/rename", no_ref);
+    assert_eq!(h_lbl.0, 403, "{h_lbl:?}");
+    assert_eq!(h_lbl, d_lbl);
 }

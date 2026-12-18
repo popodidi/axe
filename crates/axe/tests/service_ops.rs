@@ -29,6 +29,7 @@ const LEGACY_ALIASES: &[&str] = &[
     "bot.schedule_rm POST /api/bots/{name}/schedules/{sched}/remove",
     "bot.unsubscribe POST /api/bots/{name}/subscriptions/remove",
     "bot.board_drop POST /api/bots/{name}/board/items/{id}/drop",
+    "subscription.rm POST /api/subscriptions/remove",
 ];
 
 fn workspace() -> &'static Path {
@@ -236,7 +237,7 @@ fn server_arms() -> BTreeSet<String> {
             }
         }
     }
-    assert!(arms.len() > 40, "found only {} route arms", arms.len());
+    assert!(arms.len() >= 15, "found only {} route arms", arms.len());
     arms
 }
 
@@ -406,48 +407,20 @@ fn the_api_reference_lists_every_op() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-/// The server's route arms that no operation serves yet. Only shrinks.
+/// The server's remaining route arms outside `axe_service`: explicit
+/// transport, binary, unauthenticated-pairing/join and internal node-protocol
+/// adapters only. Ordinary JSON operations must never appear here.
 const UNMIGRATED: &[&str] = &[
-    "DELETE /api/nodes/x",
-    "DELETE /api/owner/identities/x",
-    "DELETE /api/runtimes/x",
-    "DELETE /api/setup/dismissals/x",
-    "GET /api/blobs/x",
-    "GET /api/config",
-    "GET /api/dispatcher",
-    "GET /api/node",
-    "GET /api/node/identity",
-    "GET /api/node/metrics",
-    "GET /api/node/tunnels",
-    "GET /api/nodes",
-    "GET /api/nodes/x",
-    "GET /api/nodes/x/logs",
-    "GET /api/notification-sinks",
-    "GET /api/notifications",
-    "GET /api/notifications/x",
-    "GET /api/overview",
-    "GET /api/owner/identities",
-    "GET /api/refs",
-    "GET /api/routing",
-    "GET /api/runs",
-    "GET /api/runs/x/log",
-    "GET /api/runs/x/meta",
-    "GET /api/runtimes",
-    "GET /api/sessions",
-    "GET /api/sessions/x",
-    "GET /api/setup",
-    "GET /api/stats/attention",
-    "GET /api/stats/cost",
-    "GET /api/stats/flow",
-    "GET /api/stats/history",
-    "GET /api/subscriptions",
-    "GET /api/usage/catalog",
-    "GET /api/version",
-    "GET /api/views/x",
+    // Liveness probe (unauthenticated).
     "GET /healthz",
-    "PATCH /api/nodes/x",
+    // Binary blob upload/download and multipart Telegram upload.
+    "GET /api/blobs/x",
     "POST /api/blobs",
     "POST /api/bots/x/tg/send-file",
+    // Unauthenticated node join code exchange (code is its own credential).
+    "POST /api/nodes/join",
+    // Internal node / dispatcher protocol adapters.
+    "GET /api/dispatcher",
     "POST /api/claim",
     "POST /api/dispatcher/admission",
     "POST /api/dispatcher/adopt-logs",
@@ -461,25 +434,4 @@ const UNMIGRATED: &[&str] = &[
     "POST /api/dispatcher/service-token",
     "POST /api/dispatcher/services",
     "POST /api/dispatcher/upgrade",
-    "POST /api/labels/x/rename",
-    "POST /api/nodes",
-    "POST /api/nodes/join",
-    "POST /api/nodes/join-codes",
-    "POST /api/nodes/x/drain",
-    "POST /api/nodes/x/migrate",
-    "POST /api/nodes/x/reconcile",
-    "POST /api/nodes/x/rotate-key",
-    "POST /api/notification-sinks",
-    "POST /api/notifications/read",
-    "POST /api/notifications/x/read",
-    "POST /api/runtimes",
-    "POST /api/runtimes/upgrade",
-    "POST /api/runtimes/x/check",
-    "POST /api/runtimes/x/install",
-    "POST /api/runtimes/x/login",
-    "POST /api/runtimes/x/retry",
-    "POST /api/setup/dismissals",
-    "POST /api/subscriptions",
-    "POST /api/subscriptions/remove",
-    "POST /api/usage/ingest",
 ];

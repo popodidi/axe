@@ -12,12 +12,11 @@
 //! before the operation's handler touches axe-core. The CLI builds its
 //! requests from the same [`Op`]s.
 //!
-//! Nouns move here one at a time (`rule`, `repo`, `stt`, `task`, `goal`,
-//! `routine`, `doc`, `blob`, `service`, `tunnel`, `chat`'s empty-thread
-//! upkeep, and the `rc` relay so far); the server's own route table
-//! (`crates/axe-server/src/server.rs`, `access.rs`) still serves the rest.
-//! `crates/axe/tests/service_ops.rs` keeps the registry, the server, the CLI
-//! and `docs/user/reference/api.md` in step.
+//! Every ordinary JSON operation lives here (`OPS`); the server's own route
+//! table (`crates/axe-server/src/server.rs`, `access.rs`) keeps only explicit
+//! transport, binary, streaming, unauthenticated-pairing, UI-session and
+//! internal node-protocol adapters. `crates/axe/tests/service_ops.rs` keeps
+//! the registry, the server, the CLI and `docs/user/reference/api.md` in step.
 mod admission_ops;
 mod ask_ops;
 mod blob_ops;
@@ -30,12 +29,20 @@ mod form_ops;
 mod goal_ops;
 mod host;
 mod iam_ops;
+mod label_ops;
+mod meta_ops;
+mod node_ops;
+mod notify_ops;
 mod op;
+mod owner_ops;
 mod rc_ops;
 mod repo_ops;
 mod routine_ops;
 mod rule_ops;
+mod run_ops;
+mod runtime_ops;
 mod service_ops;
+mod setup_ops;
 mod stt_ops;
 mod task_ops;
 mod tunnel_ops;
@@ -242,6 +249,63 @@ pub static OPS: &[&Op] = &[
     &bot_ops::TG_REACT,
     &bot_ops::TG_DELETE,
     &bot_ops::TG_TYPING,
+    &node_ops::LIST,
+    &node_ops::SHOW,
+    &node_ops::ADD,
+    &node_ops::CODE,
+    &node_ops::LOGS,
+    &node_ops::DRAIN,
+    &node_ops::UNDRAIN,
+    &node_ops::SET,
+    &node_ops::MIGRATE,
+    &node_ops::ROTATE_KEY,
+    &node_ops::RECONCILE,
+    &node_ops::RM,
+    &node_ops::CURRENT,
+    &node_ops::IDENTITY,
+    &node_ops::METRICS,
+    &node_ops::TUNNELS,
+    &runtime_ops::LIST,
+    &runtime_ops::ADD,
+    &runtime_ops::LOGIN,
+    &runtime_ops::CHECK,
+    &runtime_ops::RETRY,
+    &runtime_ops::INSTALL,
+    &runtime_ops::UPGRADE,
+    &runtime_ops::RM,
+    &notify_ops::SUBSCRIPTION_LIST,
+    &notify_ops::SUBSCRIPTION_ADD,
+    &notify_ops::SUBSCRIPTION_RM,
+    &notify_ops::NOTIFICATION_LIST,
+    &notify_ops::NOTIFICATION_SHOW,
+    &notify_ops::NOTIFICATION_READ,
+    &notify_ops::NOTIFICATION_READ_ONE,
+    &notify_ops::NOTIFICATION_SINKS,
+    &notify_ops::NOTIFICATION_SINK_SET,
+    &setup_ops::SHOW,
+    &setup_ops::DISMISS,
+    &setup_ops::UNDISMISS,
+    &owner_ops::IDENTITIES,
+    &owner_ops::IDENTITY_RM,
+    &label_ops::RENAME,
+    &run_ops::RUN_LIST,
+    &run_ops::RUN_LOG,
+    &run_ops::RUN_META,
+    &run_ops::SESSION_LIST,
+    &run_ops::SESSION_SHOW,
+    &meta_ops::STATS_HISTORY,
+    &meta_ops::STATS_COST,
+    &meta_ops::STATS_ATTENTION,
+    &meta_ops::STATS_FLOW,
+    &meta_ops::USAGE_CATALOG,
+    &meta_ops::USAGE_INGEST,
+    &meta_ops::OVERVIEW,
+    &meta_ops::VIEW,
+    &meta_ops::REFS,
+    &meta_ops::CONFIG,
+    &meta_ops::VERSION,
+    &meta_ops::ROUTING,
+    &meta_ops::STORE_STATS,
 ];
 
 /// The operations by noun, for the CLI: `ops::rule::ADD.url(&[])`, with
@@ -332,6 +396,60 @@ pub mod ops {
             TG_DELETE, TG_EDIT, TG_HISTORY, TG_PIN, TG_REACT, TG_RETRO, TG_SEND, TG_SEND_SEALED,
             TG_TYPING, TG_UNPIN, UNARCHIVE, UNSUBSCRIBE, WAKE, WAKES, WAKE_RM, WAKE_SET,
         };
+    }
+    pub mod node {
+        pub use crate::node_ops::{
+            Add, Drain, JoinCode, Migrate, Reconcile, Rm, RotateKey, Set, ADD, CODE, CURRENT,
+            DRAIN, IDENTITY, LIST, LOGS, METRICS, MIGRATE, RECONCILE, RM, ROTATE_KEY, SET, SHOW,
+            TUNNELS, UNDRAIN,
+        };
+    }
+    pub mod runtimes {
+        pub use crate::runtime_ops::{
+            Add, Login, Upgrade, ADD, CHECK, INSTALL, LIST, LOGIN, RETRY, RM, UPGRADE,
+        };
+    }
+    pub mod subscription {
+        pub use crate::notify_ops::{
+            Unsubscribe, SUBSCRIPTION_ADD as ADD, SUBSCRIPTION_LIST as LIST, SUBSCRIPTION_RM as RM,
+        };
+    }
+    pub mod notification {
+        pub use crate::notify_ops::{
+            NOTIFICATION_LIST as LIST, NOTIFICATION_READ as READ,
+            NOTIFICATION_READ_ONE as READ_ONE, NOTIFICATION_SHOW as SHOW,
+            NOTIFICATION_SINKS as SINKS, NOTIFICATION_SINK_SET as SINK_SET,
+        };
+    }
+    pub mod setup {
+        pub use crate::setup_ops::{Dismiss, DISMISS, SHOW, UNDISMISS};
+    }
+    pub mod owner {
+        pub use crate::owner_ops::{IDENTITIES, IDENTITY_RM};
+    }
+    pub mod label {
+        pub use crate::label_ops::{Rename, RENAME};
+    }
+    pub mod run {
+        pub use crate::run_ops::{RUN_LIST as LIST, RUN_LOG as LOG, RUN_META as META};
+    }
+    pub mod session {
+        pub use crate::run_ops::{SESSION_LIST as LIST, SESSION_SHOW as SHOW};
+    }
+    pub mod stats {
+        pub use crate::meta_ops::{
+            STATS_ATTENTION as ATTENTION, STATS_COST as COST, STATS_FLOW as FLOW,
+            STATS_HISTORY as HISTORY,
+        };
+    }
+    pub mod usage {
+        pub use crate::meta_ops::{UsageIngest, USAGE_CATALOG as CATALOG, USAGE_INGEST as INGEST};
+    }
+    pub mod meta {
+        pub use crate::meta_ops::{CONFIG, OVERVIEW, REFS, ROUTING, VERSION, VIEW};
+    }
+    pub mod store {
+        pub use crate::meta_ops::STORE_STATS as STATS;
     }
 }
 

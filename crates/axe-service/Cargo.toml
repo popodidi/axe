@@ -11,6 +11,7 @@ readme = "../../README.md"
 [dependencies]
 axe-core.workspace = true
 anyhow.workspace = true
+chrono-tz.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 time.workspace = true

@@ -47,7 +47,6 @@ mod chat_hub;
 mod ingress;
 mod node_link;
 mod nodes_api;
-mod notify_api;
 mod rc_hub;
 mod tunnel_proxy;
 
@@ -59,8 +58,6 @@ const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_UPLOAD_BYTES: usize = channel::UPLOAD_LIMIT as usize + 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const KEEPALIVE: Duration = Duration::from_secs(15);
-const DEFAULT_RUNS_LIMIT: i64 = 50;
-const MAX_RUNS_LIMIT: i64 = 1000;
 
 pub struct Options {
     pub listen: String,
@@ -1407,6 +1404,284 @@ impl axe_service::Host for State {
     ) -> Result<serde_json::Value, axe_service::ServiceError> {
         tg_json_action(self, name, action, body).map_err(service_error)
     }
+
+    fn owner_identity_cleared(&self) {
+        if let Some(gw) = &self.telegram {
+            gw.set_owner(None);
+        }
+    }
+
+    fn setup_view(&self) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let view = setup_view(self).map_err(service_error)?;
+        serde_json::to_value(view).map_err(|e| service_error(e.into()))
+    }
+
+    fn setup_dismiss(
+        &self,
+        id: &str,
+        dismissed: bool,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        self.setup
+            .set(id, dismissed)
+            .map_err(|e| axe_service::ServiceError::bad_request(format!("{e:#}")))?;
+        self.setup_view()
+    }
+
+    fn label_rename_warnings(&self, from: &str, to: &str) -> Vec<String> {
+        let mut warnings = Vec::new();
+        if self.cfg.metrics.labels.iter().any(|p| p == from) {
+            warnings.push(format!(
+                "server config [metrics] labels names {from}: change it to {to} and restart the server"
+            ));
+        }
+        if self
+            .cfg
+            .rules
+            .iter()
+            .any(|r| r.matcher.label.as_deref() == Some(from))
+        {
+            warnings.push(format!(
+                "a server config [[rule]] matches label {from}: change it to {to} (and on each node's config)"
+            ));
+        }
+        warnings
+    }
+
+    fn run_log(
+        &self,
+        run: serde_json::Value,
+        owner: Option<String>,
+        query: &[(String, String)],
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let q = |k: &str| {
+            query
+                .iter()
+                .find(|(key, _)| key == k)
+                .map(|(_, v)| v.as_str())
+        };
+        let after = q("after").and_then(|v| v.parse::<u64>().ok());
+        let before = q("before").and_then(|v| v.parse::<u64>().ok());
+        let run_id = run["id"].as_i64().unwrap_or_default();
+        let mut relay_q = json!({"kind": "log", "run": run_id});
+        relay_q["after"] = json!(after);
+        relay_q["before"] = json!(before);
+        relay_q["generation"] = json!(q("generation"));
+        let mut response = relay(self, owner, relay_q);
+        response["run"] = run;
+        Ok(response)
+    }
+
+    fn run_meta_files(&self, run_id: i64, owner: Option<String>) -> serde_json::Value {
+        relay(self, owner, json!({"kind": "log_meta", "run": run_id}))
+    }
+
+    fn owner_view(
+        &self,
+        view: &str,
+        bot: &str,
+        arg: &str,
+    ) -> Result<String, axe_service::ServiceError> {
+        crate::core::Axe::view(self, view, bot, arg, self.links().portal().as_deref())
+            .map_err(service_error)
+    }
+
+    fn resolve_refs(
+        &self,
+        who: &str,
+        ids: &[String],
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let conn = self.conn();
+        let src = crate::refs::Sources {
+            conn: &conn,
+            docs: Some(&self.docs),
+            blobs: Some(&self.blobs),
+            links: self.links(),
+            who,
+            now: crate::remote::epoch(),
+        };
+        let resolved = crate::refs::resolve(&src, ids).map_err(service_error)?;
+        serde_json::to_value(resolved).map_err(|e| service_error(e.into()))
+    }
+
+    fn server_config(&self) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let config = serde_json::to_value(&self.cfg).map_err(|e| service_error(e.into()))?;
+        Ok(json!({
+            "config_path": self.config_path.display().to_string(),
+            "db_path": self.db_path.display().to_string(),
+            "auth": !self.no_auth,
+            "config": config,
+        }))
+    }
+
+    fn server_version(&self) -> serde_json::Value {
+        serde_json::to_value(version::server_version(
+            self.min_protocol,
+            self.blobs.max_bytes,
+        ))
+        .unwrap_or_default()
+    }
+
+    fn server_routing(&self) -> Result<serde_json::Value, axe_service::ServiceError> {
+        use crate::core::Axe as _;
+        let r = self.routing().map_err(service_error)?;
+        serde_json::to_value(r).map_err(|e| service_error(e.into()))
+    }
+
+    fn store_stats(&self) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let refs = self
+            .refs
+            .index(Some(&self.docs), || self.conn())
+            .map_err(service_error)?;
+        let since = time::OffsetDateTime::now_utc() - time::Duration::days(STORE_RECENT_DAYS);
+        let blobs = self.blobs.list().map_err(service_error)?;
+        let stats = blob::stats(&blobs, since, STORE_TOP_TYPES, |sha| refs.contains_key(sha))
+            .map_err(service_error)?;
+        let mut v = serde_json::to_value(&stats).map_err(|e| service_error(e.into()))?;
+        v["recent_days"] = STORE_RECENT_DAYS.into();
+        let mut t = blob::Tally::default();
+        for d in self.docs.list(None).map_err(service_error)? {
+            t.add(d.size);
+        }
+        v["docs"] = serde_json::to_value(t).map_err(|e| service_error(e.into()))?;
+        Ok(v)
+    }
+
+    fn runtimes_view(&self) -> serde_json::Value {
+        runtimes_view(self)
+    }
+
+    fn runtime_add(
+        &self,
+        actor: &Actor,
+        harness: &str,
+        bot: Option<&str>,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        runtime_add(self, actor, harness, bot).map_err(service_error)
+    }
+
+    fn runtime_login(
+        &self,
+        name: &str,
+        method: &str,
+        provider: Option<&str>,
+        via: Option<&str>,
+        bot: Option<&str>,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let via = match (via, bot) {
+            (Some("web"), _) => LoginVia::Web,
+            (None | Some("telegram"), Some(bot)) => LoginVia::Telegram {
+                bot,
+                tell_owner: true,
+            },
+            (None | Some("telegram"), None) => {
+                return Err(axe_service::ServiceError::bad_request(
+                    "name the bot that sends the owner the login (bot), or use \"via\": \"web\"",
+                ))
+            }
+            (Some(v), _) => {
+                return Err(axe_service::ServiceError::bad_request(format!(
+                    "unknown via {v:?} (expected web or telegram)"
+                )))
+            }
+        };
+        let l = runtime_login(self, via, name, method, provider).map_err(service_error)?;
+        let page = &self.form_page;
+        let mut out = json!({"runtime": name, "text": l.text});
+        if let LoginVia::Web = via {
+            out["via"] = json!("web");
+            out["form"] = l.form.map_or(json!(null), |f| f.view(page));
+            out["device"] = l.device.unwrap_or(json!(null));
+        }
+        Ok(out)
+    }
+
+    fn runtime_job(
+        &self,
+        job: serde_json::Value,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        runtime_job(self, job).map_err(service_error)
+    }
+
+    fn runtime_retry(&self, name: &str) -> Result<(String, Vec<i64>), axe_service::ServiceError> {
+        runtime_retry(self, name).map_err(service_error)
+    }
+
+    fn runtime_install(
+        &self,
+        target: &str,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        runtime_install(self, target).map_err(service_error)
+    }
+
+    fn runtime_remove(
+        &self,
+        name: &str,
+        pending: bool,
+    ) -> Result<String, axe_service::ServiceError> {
+        runtime_remove(self, name, pending).map_err(service_error)
+    }
+
+    fn node_view(&self, node: node_bind::Node) -> serde_json::Value {
+        nodes_api::view(self, node)
+    }
+
+    fn node_current(&self) -> Option<serde_json::Value> {
+        let id = self.report_node();
+        let nodes = self.node.lock().unwrap_or_else(|e| e.into_inner());
+        id.and_then(|i| nodes.get(&i).cloned())
+    }
+
+    fn node_metrics(&self, range: &str) -> Result<serde_json::Value, axe_service::ServiceError> {
+        let node = self.report_node().unwrap_or_default();
+        let series = node_metrics::query(
+            &self.conn(),
+            &node,
+            range,
+            remote::epoch(),
+            &self.cfg.node_metrics,
+        )
+        .map_err(|e| axe_service::ServiceError::bad_request(format!("{e:#}")))?;
+        serde_json::to_value(series).map_err(|e| service_error(e.into()))
+    }
+
+    fn node_tunnels(&self, range: &str) -> Result<serde_json::Value, axe_service::ServiceError> {
+        if self.hosts.is_none() || !self.tunnels_on {
+            return Err(axe_service::ServiceError::not_found(TUNNELS_OFF));
+        }
+        let now = remote::epoch();
+        let grid = node_metrics::grid(range, now, &self.cfg.node_metrics)
+            .map_err(|e| axe_service::ServiceError::bad_request(format!("{e:#}")))?;
+        tunnel_proxy::settle(self);
+        let node = node_link::named();
+        let stats =
+            tunnel::stats(&self.conn(), &grid, now, node.as_deref()).map_err(service_error)?;
+        serde_json::to_value(stats).map_err(|e| service_error(e.into()))
+    }
+
+    fn node_logs(
+        &self,
+        name: &str,
+        lines: usize,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        nodes_api::node_logs(self, name, lines).map_err(service_error)
+    }
+
+    fn node_warn_drain(&self, name: &str, stop_services: bool, now: i64) {
+        nodes_api::warn_bots(self, name, stop_services, now);
+    }
+
+    fn node_migrate_plan(
+        &self,
+        from: &str,
+        to: &str,
+        stop: bool,
+    ) -> Result<Vec<serde_json::Value>, axe_service::ServiceError> {
+        nodes_api::migrate_plan(self, from, to, stop).map_err(service_error)
+    }
+
+    fn node_removed(&self, name: &str, now: i64) -> Vec<String> {
+        nodes_api::node_removed(self, name, now)
+    }
 }
 
 /// A server error as the service layer carries it: its status as
@@ -1786,10 +2061,6 @@ impl Request {
             .filter(|v| !v.is_empty())
     }
 
-    fn flag(&self, key: &str) -> bool {
-        matches!(self.query(key), Some("1" | "true" | "yes"))
-    }
-
     fn json<T: DeserializeOwned>(&self) -> Result<T> {
         let body: &[u8] = if self.body.is_empty() {
             b"{}"
@@ -2031,13 +2302,13 @@ fn store_read(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
     if let Some((op, _)) = axe_service::route(&req.method, &p) {
         return match op.id {
-            "blob.list" | "blob.resolve" | "service.log" => true,
+            "blob.list" | "blob.resolve" | "service.log" | "store.stats" => true,
             "blob.link" => p.get(2).is_some_and(|sha| blob::check_sha(sha).is_ok()),
             id if id.starts_with("doc.") => op.kind == axe_service::OpKind::Read,
             _ => false,
         };
     }
-    req.method == "GET" && matches!(p.as_slice(), ["api", "blobs" | "store", ..])
+    req.method == "GET" && matches!(p.as_slice(), ["api", "blobs", ..])
 }
 
 /// The control-plane owner writes a portal session may make, only from this
@@ -2277,17 +2548,6 @@ fn bearer_owner(st: &State, req: &Request) -> Option<Option<String>> {
         access::Cred::Open => Some(None),
         access::Cred::Token { t, .. } if t.principal == iam::OWNER => Some(t.role_override.clone()),
         _ => None,
-    }
-}
-
-/// The IAM audit's "who" for this request: its bearer, else its session.
-fn request_by(st: &State, req: &Request) -> iam::By {
-    match &req.auth(st).cred {
-        access::Cred::None => iam::By {
-            token_id: session_token(st, req).map(|t| t.id),
-            actor: iam::OWNER.into(),
-        },
-        _ => req.auth(st).by(),
     }
 }
 
@@ -2557,16 +2817,6 @@ fn gate(st: &State, req: &Request) -> access::Gate {
         return access::Gate::Ok;
     }
     access::permits(st, &ctx, &req.method, &req.path)
-}
-
-/// Who a portal write ([`portal_write`]) is from: the body's actor with the
-/// token; the owner from a read session, which cannot name anyone else.
-fn writer(st: &State, req: &Request, who: Who) -> Actor {
-    if matches!(req.auth(st).cred, access::Cred::None) {
-        Actor::new("owner")
-    } else {
-        who.actor()
-    }
 }
 
 /// `/healthz`, and `/metrics` while `[metrics] enabled`: what probes and
@@ -3746,24 +3996,6 @@ const STORE_RECENT_DAYS: i64 = 7;
 /// Content types `GET /api/store/stats` names; the rest are summed.
 const STORE_TOP_TYPES: usize = 4;
 
-/// `GET /api/store/stats`: blob totals, recent and by content type, blobs no
-/// task links, and the doc count (`docs` is null when the doc store is off).
-fn store_stats(st: &State) -> Result<Response> {
-    let refs = st.refs.index(Some(&st.docs), || st.conn())?;
-    let since = time::OffsetDateTime::now_utc() - time::Duration::days(STORE_RECENT_DAYS);
-    let stats = blob::stats(&st.blobs.list()?, since, STORE_TOP_TYPES, |sha| {
-        refs.contains_key(sha)
-    })?;
-    let mut v = serde_json::to_value(&stats)?;
-    v["recent_days"] = STORE_RECENT_DAYS.into();
-    let mut t = blob::Tally::default();
-    for d in st.docs.list(None)? {
-        t.add(d.size);
-    }
-    v["docs"] = serde_json::to_value(t)?;
-    ok(200, &v)
-}
-
 /// A doc reply with its share link (`url`, the full page,
 /// [`Links::doc`]) when the control plane is on (`[server] domain`).
 fn doc_url(st: &State, mut v: serde_json::Value, path: &str) -> serde_json::Value {
@@ -3789,31 +4021,6 @@ impl Who {
             session: self.session.filter(|s| !s.is_empty()),
         }
     }
-}
-
-#[derive(Deserialize)]
-struct RuntimeAddBody {
-    harness: String,
-    /// A bot with no runtime yet gets this one as its primary.
-    bot: Option<String>,
-    #[serde(flatten)]
-    who: Who,
-}
-
-#[derive(Deserialize)]
-struct RuntimeLoginBody {
-    method: String,
-    /// A provider-table row (`provider.rs`): the login is its API key.
-    #[serde(default)]
-    provider: Option<String>,
-    /// The bot that sends the owner the sealed form or the device code
-    /// (`via` telegram, the default).
-    #[serde(default)]
-    bot: Option<String>,
-    /// `web`: the response carries the form link and the device link and
-    /// code, and nothing goes to Telegram (the portal, task 2993).
-    #[serde(default)]
-    via: Option<String>,
 }
 
 /// A stretch of time task admission has been paused or held, as the server
@@ -3969,245 +4176,28 @@ fn route(st: &State, req: &Request) -> Result<Response> {
 
 fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
     let path = path.to_vec();
-    if matches!(
-        path.as_slice(),
-        ["api", "nodes", ..] | ["api", "node", "identity"]
-    ) {
+    // Every ordinary JSON operation lives in the service layer (`axe_service::OPS`).
+    if let Some((op, params)) = axe_service::route(&req.method, &path) {
+        return service_call(st, req, op, params);
+    }
+    // Explicit unauthenticated node join (`POST /api/nodes/join`).
+    if path.as_slice() == ["api", "nodes", "join"] {
         if let Some(r) = nodes_api::route(st, req, &path)? {
             return Ok(r);
         }
     }
-    // The nouns the service layer serves (`axe_service::OPS`).
-    if let Some((op, params)) = axe_service::route(&req.method, &path) {
-        return service_call(st, req, op, params);
-    }
     if let Some(r) = service_route(st, req, &path)? {
         return Ok(r);
     }
-    if let Some(r) = channel_api::route(st, req, &path)? {
-        return Ok(r);
-    }
-    if let Some(r) = notify_api::route(st, req, &path)? {
-        return Ok(r);
-    }
+    // Explicit unauthenticated Desktop pairing redeem (`POST /api/tokens/pairing/redeem`).
     if path.get(1) == Some(&"tokens") && path[0] == "api" {
         if let Some(r) = access::tokens_route(st, req, &path)? {
             return Ok(r);
         }
     }
-    if req.method == "GET" && path == ["api", "store", "stats"] {
-        return store_stats(st);
-    }
     match (req.method.as_str(), path.as_slice()) {
         ("POST", ["api", "bots", name, "tg", "send-file"]) => tg_send_file(st, req, name),
-        ("GET", ["api", "refs"]) => refs_route(st, req),
         ("GET", ["healthz"]) => ok(200, &json!({ "ok": true })),
-        ("GET", ["api", "version"]) => ok(
-            200,
-            &version::server_version(st.min_protocol, st.blobs.max_bytes),
-        ),
-        // The node a request names (`?node=`), else the only or primary one.
-        ("GET", ["api", "node"]) => {
-            let id = st.report_node();
-            let nodes = st.node.lock().unwrap_or_else(|e| e.into_inner());
-            ok(200, &id.and_then(|i| nodes.get(&i).cloned()))
-        }
-        ("GET", ["api", "stats", "history"]) => ok(200, &db::stats_history(&st.conn())?),
-        ("GET", ["api", "stats", "cost"]) => {
-            let now = crate::routine::now();
-            let bound = |name, default: &str| {
-                let s = req.query(name).unwrap_or(default);
-                crate::flow::parse_bound(s, now).map_err(|e| HttpError(400, format!("{e:#}")))
-            };
-            let (since, until) = (bound("since", "30d")?, bound("until", "0s")?);
-            let step_days = match req.query("step_days") {
-                None => None,
-                Some(s) => {
-                    let days = s
-                        .parse::<i64>()
-                        .ok()
-                        .filter(|d| {
-                            *d > 0
-                                && (until - since).max(0) / (d * 86_400)
-                                    < crate::usage::MAX_SERIES_BUCKETS
-                        })
-                        .ok_or_else(|| HttpError(400, format!("invalid step_days: {s}")))?;
-                    Some(days)
-                }
-            };
-            // Calendar days of the series and the day/week keys; UTC by default.
-            let tz = match req.query("tz") {
-                None => None,
-                Some(s) => Some(
-                    s.parse::<chrono_tz::Tz>()
-                        .map_err(|_| HttpError(400, format!("invalid tz: {s}")))?,
-                ),
-            };
-            let breakdown = req.query("breakdown");
-            if let Some(b) = breakdown.filter(|b| !crate::usage::BREAKDOWNS.contains(b)) {
-                return Err(HttpError(400, format!("invalid breakdown: {b}")).into());
-            }
-            let query = crate::usage::CostQuery {
-                // `project` is the deprecated name of `label`.
-                label: req.query("label").or_else(|| req.query("project")),
-                owner: req.query("owner"),
-                source: req.query("source"),
-                bot: req.query("bot"),
-                routine: req.query("routine"),
-                agent: req.query("agent"),
-                workload: req.query("workload"),
-                goal: req.query("goal"),
-                model: req.query("model"),
-                breakdown,
-                options: req.flag("options"),
-                tz,
-            };
-            ok(
-                200,
-                &crate::usage::cost_stats(&st.conn(), since, until, step_days, &query)?,
-            )
-        }
-        ("GET", ["api", "stats", "attention"]) => {
-            let now = crate::routine::now();
-            let bound = |name, default: &str| {
-                let s = req.query(name).unwrap_or(default);
-                crate::flow::parse_bound(s, now).map_err(|e| HttpError(400, format!("{e:#}")))
-            };
-            let (since, until) = (bound("since", "30d")?, bound("until", "0s")?);
-            if since >= until {
-                return Err(HttpError(400, "since must be before until".into()).into());
-            }
-            let step_days = match req.query("step_days") {
-                None => None,
-                Some(s) => Some(
-                    s.parse::<i64>()
-                        .ok()
-                        .filter(|d| {
-                            *d > 0
-                                && (until - since) / (d * 86_400) < crate::usage::MAX_SERIES_BUCKETS
-                        })
-                        .ok_or_else(|| HttpError(400, format!("invalid step_days: {s}")))?,
-                ),
-            };
-            let tz = match req.query("tz") {
-                None => None,
-                Some(s) => Some(
-                    s.parse::<chrono_tz::Tz>()
-                        .map_err(|_| HttpError(400, format!("invalid tz: {s}")))?,
-                ),
-            };
-            let query = crate::attention::Query {
-                since,
-                until,
-                step_days,
-                tz,
-                owner: crate::channels::telegram_owner(&st.conn())?,
-                bot: req.query("bot").filter(|b| !b.is_empty()),
-                now,
-                heatmap_days: match req.query("heatmap_days") {
-                    None => None,
-                    Some(s) => Some(
-                        s.parse::<i64>()
-                            .ok()
-                            .filter(|d| (1..=crate::attention::MAX_HEATMAP_DAYS).contains(d))
-                            .ok_or_else(|| HttpError(400, format!("invalid heatmap_days: {s}")))?,
-                    ),
-                },
-            };
-            ok(200, &crate::attention::stats(&st.conn(), &query)?)
-        }
-        ("GET", ["api", "usage", "catalog"]) => ok(200, &crate::usage::catalog(&st.conn())?),
-        ("POST", ["api", "usage", "ingest"]) => {
-            #[derive(serde::Deserialize)]
-            struct Batch {
-                items: Vec<crate::usage::IngestItem>,
-            }
-            let batch: Batch = req.json()?;
-            let changed = crate::usage::ingest(&mut st.conn(), &batch.items)
-                .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            ok(200, &serde_json::json!({ "changed": changed }))
-        }
-        ("GET", ["api", "stats", "flow"]) => {
-            let now = crate::routine::now();
-            let label = req
-                .query("label")
-                .or_else(|| req.query("project"))
-                .ok_or_else(|| HttpError(400, "label is required".into()))?;
-            let bound = |name, default: &str| {
-                let s = req.query(name).unwrap_or(default);
-                crate::flow::parse_bound(s, now).map_err(|e| HttpError(400, format!("{e:#}")))
-            };
-            let q = crate::flow::Query {
-                label,
-                since: bound("since", "14d")?,
-                until: bound("until", "0s")?,
-                workload: req.query("workload"),
-                origin: req.query("origin"),
-            };
-            if let Some(o) = q.origin.filter(|o| !crate::flow::ORIGINS.contains(o)) {
-                return Err(HttpError(400, format!("invalid origin: {o}")).into());
-            }
-            ok(200, &crate::flow::stats(&st.conn(), &q)?)
-        }
-        ("GET", ["api", "runs"]) => {
-            let task = req.query("task").map(task_id).transpose()?;
-            let limit = match req.query("limit") {
-                Some(l) => l
-                    .parse::<i64>()
-                    .map_err(|_| HttpError(400, format!("invalid limit {l:?}")))?,
-                None => DEFAULT_RUNS_LIMIT,
-            };
-            let f = RunFilter {
-                task,
-                live: req.flag("live"),
-                limit: limit.clamp(1, MAX_RUNS_LIMIT),
-            };
-            ok(200, &db::list_runs(&st.conn(), &f)?)
-        }
-        ("GET", ["api", "runs", id, "log"]) => {
-            log_cursor(req)?;
-            let (run, reused) = {
-                let conn = st.conn();
-                let run = db::get_run(&conn, task_id(id)?)?;
-                let reused = db::run_log_reused(&conn, &run)?;
-                (run, reused)
-            };
-            if reused {
-                return ok(
-                    200,
-                    &json!({"run": run, "unavailable": "Historical log path was reused by another attempt"}),
-                );
-            }
-            let owner = db::run_owner(&st.conn(), run.id)?;
-            relay_log(
-                st,
-                req,
-                owner,
-                json!({"kind":"log","run":run.id}),
-                serde_json::to_value(run)?,
-            )
-        }
-
-        ("GET", ["api", "runs", id, "meta"]) => {
-            let (mut meta, owner, reused) = {
-                let conn = st.conn();
-                let id = task_id(id)?;
-                let run = db::get_run(&conn, id)?;
-                let reused = db::run_log_reused(&conn, &run)?;
-                let owner = db::run_owner(&conn, id)?;
-                (crate::run_meta::task_run(&conn, id)?, owner, reused)
-            };
-            meta["files"] = if reused {
-                json!({"unavailable":"Historical log path was reused by another attempt"})
-            } else {
-                relay(
-                    st,
-                    owner,
-                    json!({"kind":"log_meta","run":meta["run"]["id"]}),
-                )
-            };
-            ok(200, &meta)
-        }
 
         ("POST", ["api", "dispatcher", "recovery"]) => {
             let b: serde_json::Value = req.json()?;
@@ -4468,228 +4458,10 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             }
             ok(200, &result)
         }
-        ("GET", ["api", "overview"]) => {
-            let mut v = serde_json::to_value(db::overview(&st.conn())?)?;
-            v["admission"] = st.admission();
-            v["bots"] = json!(bot::list(&st.conn())?
-                .iter()
-                .map(bot::summary)
-                .collect::<Vec<_>>());
-            ok(200, &v)
-        }
-        // The owner views Telegram's /status, /tasks, ... show (HTML).
-        ("GET", ["api", "views", view]) => {
-            let text = crate::core::Axe::view(
-                st,
-                view,
-                req.query("bot").unwrap_or(""),
-                req.query("arg").unwrap_or(""),
-                st.links().portal().as_deref(),
-            )?;
-            ok(200, &json!({"view": view, "text": text}))
-        }
-        // One node's series: `?node=`, else the primary node.
-        ("GET", ["api", "node", "metrics"]) => {
-            let node = st.report_node().unwrap_or_default();
-            ok(
-                200,
-                &node_metrics::query(
-                    &st.conn(),
-                    &node,
-                    req.query("range").unwrap_or("1h"),
-                    remote::epoch(),
-                    &st.cfg.node_metrics,
-                )
-                .map_err(|e| HttpError(400, format!("{e:#}")))?,
-            )
-        }
-        // The Node view's tunnel charts, on its time grid; 404 like every
-        // tunnel route when tunnels are off.
-        ("GET", ["api", "node", "tunnels"]) => {
-            if st.hosts.is_none() || !st.tunnels_on {
-                return Err(HttpError(404, TUNNELS_OFF.into()).into());
-            }
-            let now = remote::epoch();
-            let grid = node_metrics::grid(
-                req.query("range").unwrap_or("1h"),
-                now,
-                &st.cfg.node_metrics,
-            )
-            .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            tunnel_proxy::settle(st);
-            // One node's tunnels with `?node=`; all of them without.
-            let node = node_link::named();
-            ok(
-                200,
-                &tunnel::stats(&st.conn(), &grid, now, node.as_deref())?,
-            )
-        }
-        ("GET", ["api", "runtimes"]) => ok(200, &runtimes_view(st)),
-        ("GET", ["api", "setup"]) => ok(200, &setup_view(st)?),
-        ("POST", ["api", "setup", "dismissals"]) => {
-            let b: serde_json::Value = req.json()?;
-            let id = b["id"]
-                .as_str()
-                .ok_or_else(|| HttpError(400, "id is required".into()))?;
-            st.setup
-                .set(id, true)
-                .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            ok(200, &setup_view(st)?)
-        }
-        ("DELETE", ["api", "setup", "dismissals", id]) => {
-            st.setup
-                .set(id, false)
-                .map_err(|e| HttpError(400, format!("{e:#}")))?;
-            ok(200, &setup_view(st)?)
-        }
-        // What runs where (`routing::Routing`), the data of Telegram's
-        // read-only Routing view.
-        ("GET", ["api", "routing"]) => {
-            use crate::core::Axe as _;
-            ok(200, &st.routing()?)
-        }
-        ("POST", ["api", "runtimes"]) => {
-            let b: RuntimeAddBody = req.json()?;
-            let actor = writer(st, req, b.who);
-            ok(201, &runtime_add(st, &actor, &b.harness, b.bot.as_deref())?)
-        }
-        ("POST", ["api", "runtimes", name, "login"]) => {
-            let b: RuntimeLoginBody = req.json()?;
-            let via = match (b.via.as_deref(), b.bot.as_deref()) {
-                (Some("web"), _) => LoginVia::Web,
-                // From the CLI: the owner gets the sign-in link from the bot.
-                (None | Some("telegram"), Some(bot)) => LoginVia::Telegram {
-                    bot,
-                    tell_owner: true,
-                },
-                (None | Some("telegram"), None) => return Err(HttpError(
-                    400,
-                    "name the bot that sends the owner the login (bot), or use \"via\": \"web\""
-                        .into(),
-                )
-                .into()),
-                (Some(v), _) => {
-                    return Err(HttpError(
-                        400,
-                        format!("unknown via {v:?} (expected web or telegram)"),
-                    )
-                    .into())
-                }
-            };
-            let l = runtime_login(st, via, name, &b.method, b.provider.as_deref())?;
-            let page = &st.form_page;
-            let mut out = json!({"runtime": name, "text": l.text});
-            if let LoginVia::Web = via {
-                out["via"] = json!("web");
-                // The form page link (the spec signed by the node, in its
-                // fragment) and the id the sealed reply goes back to.
-                out["form"] = l.form.map_or(json!(null), |f| f.view(page));
-                out["device"] = l.device.unwrap_or(json!(null));
-            }
-            ok(200, &out)
-        }
-        // Checks a runtime's login now (Check on an out-of-credit card).
-        ("POST", ["api", "runtimes", name, "check"]) => {
-            runtime_job(st, json!({"kind": "runtime_check", "runtime": name}))?;
-            ok(200, &json!({"runtime": name, "checking": true}))
-        }
-        // Clears a limited or degraded runtime now and wakes the tasks held
-        // for a healthy runtime (`axe runtimes retry`, /runtimes Retry).
-        ("POST", ["api", "runtimes", name, "retry"]) => {
-            let (note, woken) = runtime_retry(st, name)?;
-            ok(200, &json!({"runtime": name, "note": note, "woken": woken}))
-        }
-        // The node installs a runtime's (or a harness's) pinned CLI, or
-        // upgrades CLIs within their line, in the background (task 2735);
-        // `GET /api/runtimes` `clis` shows the outcome.
-        ("POST", ["api", "runtimes", target, "install"]) => ok(200, &runtime_install(st, target)?),
-        ("POST", ["api", "runtimes", "upgrade"]) => {
-            let b: serde_json::Value = req.json()?;
-            ok(
-                200,
-                &runtime_job(
-                    st,
-                    json!({"kind": "runtime_upgrade", "runtime": b["runtime"].as_str()}),
-                )?,
-            )
-        }
-        // `?pending=1`: the portal's Cancel of an add; refused once the
-        // runtime's first login passed, so a finished login is kept.
-        ("DELETE", ["api", "runtimes", name]) => {
-            let note = runtime_remove(st, name, req.query("pending").is_some())?;
-            ok(200, &json!({"runtime": name, "note": note}))
-        }
         // A runtime turned needs_login or limited: one card to the owner.
         ("POST", ["api", "dispatcher", "runtime-alert"]) => {
             let b: serde_json::Value = req.json()?;
             ok(200, &runtime_alert(st, &b)?)
-        }
-        ("GET", ["api", "sessions"]) => {
-            let (resumable, known) = db::retention_sessions(&st.conn())?;
-            ok(200, &json!({"resumable": resumable, "known": known}))
-        }
-        ("GET", ["api", "sessions", sid]) => match db::find_session(&st.conn(), sid)? {
-            Some(s) => ok(200, &s),
-            None => Err(HttpError(404, format!("session {sid} not found")).into()),
-        },
-        ("GET", ["api", "config"]) => {
-            let config = serde_json::to_value(&st.cfg)?;
-            ok(
-                200,
-                &json!({
-                    "config_path": st.config_path.display().to_string(),
-                    "db_path": st.db_path.display().to_string(),
-                    "auth": !st.no_auth,
-                    "config": config,
-                }),
-            )
-        }
-        ("POST", ["api", "labels", name, "rename"]) => {
-            #[derive(Deserialize)]
-            struct Body {
-                to: String,
-                why: String,
-                owner_ref: Option<String>,
-                #[serde(default)]
-                dry_run: bool,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Body = req.json()?;
-            let actor = b.who.actor();
-            let renamed = crate::label::rename(
-                &mut st.conn(),
-                &actor,
-                &crate::label::Request {
-                    from: name,
-                    to: &b.to,
-                    why: &b.why,
-                    owner_ref: b.owner_ref.as_deref(),
-                    dry_run: b.dry_run,
-                },
-                Some(&st.docs),
-            )?;
-            // The server config is not the database's: name what still
-            // carries the old name for the owner to edit.
-            let mut warnings = Vec::new();
-            if st.cfg.metrics.labels.iter().any(|p| p == name) {
-                warnings.push(format!(
-                    "server config [metrics] labels names {name}: change it to {} and restart the server",
-                    renamed.to
-                ));
-            }
-            if st
-                .cfg
-                .rules
-                .iter()
-                .any(|r| r.matcher.label.as_deref() == Some(name))
-            {
-                warnings.push(format!(
-                    "a server config [[rule]] matches label {name}: change it to {} (and on each node's config)",
-                    renamed.to
-                ));
-            }
-            ok(200, &json!({"renamed": renamed, "warnings": warnings}))
         }
         ("POST", ["api", "claim"]) => {
             let b: ClaimBody = req.json()?;
@@ -4715,48 +4487,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
 }
 
 /// Log cursor parameters of a run log request: (after, before).
-fn log_cursor(req: &Request) -> Result<(Option<u64>, Option<u64>)> {
-    if req
-        .query
-        .keys()
-        .any(|k| !["after", "before", "generation"].contains(&k.as_str()))
-    {
-        return Err(HttpError(400, "unsupported log parameter".into()).into());
-    }
-    let offset = |key| -> Result<Option<u64>> {
-        req.query(key)
-            .map(|v| {
-                v.parse()
-                    .map_err(|_| HttpError(400, "invalid log cursor".into()).into())
-            })
-            .transpose()
-    };
-    let after = offset("after")?;
-    let before = offset("before")?;
-    if after.is_some() && before.is_some() {
-        return Err(HttpError(400, "choose after or before".into()).into());
-    }
-    Ok((after, before))
-}
-
-/// Asks the owning dispatcher for a page of a run log; `query` names the log
-/// (`{"kind":"log"|"bot_log","run":id}`), `run` is echoed in the response.
-fn relay_log(
-    st: &State,
-    req: &Request,
-    owner: Option<String>,
-    mut query: serde_json::Value,
-    run: serde_json::Value,
-) -> Result<Response> {
-    let (after, before) = log_cursor(req)?;
-    query["after"] = json!(after);
-    query["before"] = json!(before);
-    query["generation"] = json!(req.query("generation"));
-    let mut response = relay(st, owner, query);
-    response["run"] = run;
-    ok(200, &response)
-}
-
 /// Asks dispatcher `owner` over its control socket; an unavailable or busy
 /// dispatcher answers `{"unavailable", "retryable": true}`.
 fn relay(st: &State, owner: Option<String>, query: serde_json::Value) -> serde_json::Value {
@@ -5202,42 +4932,6 @@ fn runtime_alert(st: &State, b: &serde_json::Value) -> Result<serde_json::Value>
 }
 
 /// `GET /api/refs?ids=task:3089,doc:PATH,...`: typed refs resolved in one
-/// batch for preview cards (`refs::resolve`; store doc
-/// harvis/docs/decisions/axe-chat-channel.md §8). `ids` is comma-separated;
-/// a chat resolves only for a caller that may see it.
-fn refs_route(st: &State, req: &Request) -> Result<Response> {
-    let ids: Vec<String> = req
-        .query("ids")
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
-    if ids.is_empty() {
-        return Err(HttpError(400, "ids: one or more KIND:ID, comma-separated".into()).into());
-    }
-    if ids.len() > crate::refs::RESOLVE_CAP {
-        return Err(HttpError(
-            400,
-            format!("ids: at most {} refs per request", crate::refs::RESOLVE_CAP),
-        )
-        .into());
-    }
-    // A caller with no chat principal (a task run of no bot) sees no chat.
-    let who = chat_api::principal(st, req, None).unwrap_or_default();
-    let conn = st.conn();
-    let src = crate::refs::Sources {
-        conn: &conn,
-        docs: Some(&st.docs),
-        blobs: Some(&st.blobs),
-        links: st.links(),
-        who: &who,
-        now: crate::remote::epoch(),
-    };
-    ok(200, &json!({"refs": crate::refs::resolve(&src, &ids)?}))
-}
-
 /// `POST /api/bots/<name>/tg/send-file`: raw binary Telegram upload (explicit
 /// transport adapter; JSON Telegram actions live in `axe_service`).
 fn tg_send_file(st: &State, req: &Request, name: &str) -> Result<Response> {
