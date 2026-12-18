@@ -81,7 +81,7 @@ export type AxeApi = {
   getForm(form: string): Promise<Result<FormState>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>>;
   /** `replyTo`: a message of the same chat this one quotes (`reply_to`). */
-  sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }): Promise<Result<ChatMessage>>;
+  sendMessage(m: { chatId: number; text: string; refs?: string[]; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }): Promise<Result<ChatMessage>>;
   editMessage(chatId: number, msgId: number, body: MessageEditBody): Promise<Result<ChatMessage>>;
   openThread(chatId: number, msgId: number): Promise<Result<Chat>>;
   pressButton(chatId: number, msgId: number, data: string, idempotencyKey: string): Promise<Result<ChatMessage>>;
@@ -410,7 +410,12 @@ export const validate = {
     const attachments = atts.map(attachment);
     if (!body.trim() && attachments.length === 0) throw new InvalidPayload("text must not be empty");
     const replyTo = optId(r.replyTo, "replyTo");
-    return [{ chatId: id(r.chatId, "chatId"), text: body, attachments, idempotencyKey: key(r.idempotencyKey), ...(replyTo ? { replyTo } : {}) }] as const;
+    let refs: string[] | undefined;
+    if (r.refs !== undefined) {
+      if (!Array.isArray(r.refs) || r.refs.length > 32) throw new InvalidPayload("refs: at most 32");
+      refs = r.refs.map((x) => text(x, "ref", 512));
+    }
+    return [{ chatId: id(r.chatId, "chatId"), text: body, ...(refs ? { refs } : {}), attachments, idempotencyKey: key(r.idempotencyKey), ...(replyTo ? { replyTo } : {}) }] as const;
   },
   editMessage(chatId: unknown, msgId: unknown, body: unknown) {
     const b = record(body, "edit");
@@ -624,6 +629,23 @@ export const validate = {
         const chatKind = optChatKind(r.chatKind);
         return [{ kind: "chats.search", q, ...(chatKind ? { chatKind } : {}), limit }] as const;
       }
+      case "search.resources": {
+        const q = text(r.q, "q", 200);
+        let kinds: ("bot" | "task" | "doc" | "blob")[] | undefined;
+        if (r.kinds !== undefined) {
+          if (!Array.isArray(r.kinds) || r.kinds.length > 4) throw new InvalidPayload("kinds: array of up to 4 kinds");
+          kinds = r.kinds.map((k) => {
+            if (k !== "bot" && k !== "task" && k !== "doc" && k !== "blob") {
+              throw new InvalidPayload("kinds: expected bot, task, doc, or blob");
+            }
+            return k;
+          });
+        }
+        const scope = r.scope === undefined ? undefined : text(r.scope, "scope", 64);
+        const limit = optId(r.limit, "limit");
+        if (limit !== undefined && limit > 25) throw new InvalidPayload("limit: at most 25");
+        return [{ kind: "search.resources", q, ...(kinds ? { kinds } : {}), ...(scope ? { scope } : {}), ...(limit !== undefined ? { limit } : {}) }] as const;
+      }
       case "chat.messages": {
         const chatId = id(r.chatId, "chatId");
         const limit = id(r.limit, "limit");
@@ -670,6 +692,12 @@ export const validate = {
         if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
         const chatKind = optChatKind(r.chatKind);
         parsedScope = { kind: "chats.search", q: text(r.q, "q", 200), ...(chatKind ? { chatKind } : {}), ...(limit !== undefined ? { limit } : {}) };
+      } else if (r.kind === "search.resources") {
+        const q = r.q === undefined ? "" : text(r.q, "q", 200);
+        const scope = r.scope === undefined ? undefined : text(r.scope, "scope", 64);
+        const limit = optId(r.limit, "limit");
+        if (limit !== undefined && limit > 25) throw new InvalidPayload("limit: at most 25");
+        parsedScope = { kind: "search.resources", q, ...(scope ? { scope } : {}), ...(limit !== undefined ? { limit } : {}) };
       } else if (r.kind === "form.detail") {
         const [formId] = validate.form(r.formId);
         parsedScope = { kind: "form.detail", formId };

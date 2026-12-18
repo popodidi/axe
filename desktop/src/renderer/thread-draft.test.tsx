@@ -15,7 +15,7 @@ import { createHud } from "./hud-store";
 const messages = () => [...screen.getByRole("log", { name: "Messages" }).querySelectorAll<HTMLElement>("article")];
 const hello = () => messages().find((a) => a.textContent?.includes("Hello, I am"));
 const pane = () => screen.queryByRole("region", { name: "Thread" });
-const threadBox = () => document.querySelector<HTMLTextAreaElement>('textarea[data-composer="thread"]');
+const threadBox = () => document.querySelector<HTMLElement>('[data-composer="thread"]');
 const pill = (a: HTMLElement) => [...a.querySelectorAll("button")].find((b) => b.textContent?.startsWith("↳"));
 const methods = (api: MockApi) => api.calls.map((c) => c.method).filter((m) => m === "openThread" || m === "sendMessage");
 
@@ -145,7 +145,7 @@ describe("thread composer focus (owner msg #487)", () => {
     // Esc while writing in the thread: back to the chat's own input.
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await eventually(() => expect(pane()).toBeNull());
-    const main = document.querySelector<HTMLTextAreaElement>('textarea[data-composer="primary"]');
+    const main = document.querySelector<HTMLElement>('[data-composer="primary"]');
     await eventually(() => expect(document.activeElement).toBe(main));
     // The thread exists now: its pill opens it, input focused.
     await app.user.click(pill(hello()!)!);

@@ -27,6 +27,7 @@ import {
   type NodeSttSnapshot,
   type RefsBatchSnapshot,
   type RuntimesListSnapshot,
+  type SearchResourcesSnapshot,
   type TouchScope,
   type ViewPatch,
   type ViewSnapshot,
@@ -34,7 +35,7 @@ import {
   type ViewSpec,
 } from "@axe-os/data-hub";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { BotSummary, Chat, ChatMessage, ChatSearchKind, FormState, NodeSummary, ResolvedRef, RuntimesView, SttView } from "../shared/api-types";
+import type { BotSummary, Chat, ChatMessage, ChatSearchKind, FormState, NodeSummary, ResolvedRef, RuntimesView, SearchFacet, SearchItem, SearchKind, SttView } from "../shared/api-types";
 import type { AxeApi } from "../shared/ipc";
 import { CAP } from "../shared/protocol";
 import { unwrap, useAxe } from "./api";
@@ -58,6 +59,8 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
       return { kind: "chats.summary", status: "loading", chats: [], error: null };
     case "chats.search":
       return { kind: "chats.search", q: spec.q.trim(), chatKind: spec.chatKind ?? null, status: "loading", chats: [], next: null, loadingMore: false, error: null };
+    case "search.resources":
+      return { kind: "search.resources", q: spec.q.trim(), status: "loading", items: [], facets: {}, nextCursor: null, unsupported: false, error: null };
     case "chat.messages":
       return { kind: "chat.messages", chatId: spec.chatId, status: "loading", messages: [], hasMore: true, loadingOlder: false, error: null };
     case "refs.batch":
@@ -423,6 +426,70 @@ export function useHubChatSearch(query: string, debounceMs = 200, limit = DEFAUL
     loadingMore: shown.loadingMore,
     error: shown.error,
     more,
+  };
+}
+
+/**
+ * Subscribes to `search.resources` in the Main-hosted hub for inline `@` mentions:
+ * 0 ms debounce for bare `@` (contextual recents), 120 ms debounce for typed queries,
+ * keeping the last settled snapshot visible while typing to avoid flicker.
+ */
+export function useHubResourceSearch(opts: {
+  enabled: boolean;
+  q: string;
+  kinds?: SearchKind[];
+  scope?: string;
+  limit?: number;
+  debounceMs?: number;
+}) {
+  const { enabled, q, kinds, scope, limit, debounceMs = 120 } = opts;
+  const trimmed = q.trim();
+  const kindsKey = kinds && kinds.length > 0 ? [...new Set(kinds)].sort().join(",") : "";
+  const [debounced, setDebounced] = useState<{ q: string; kindsKey: string }>({ q: trimmed, kindsKey });
+
+  useEffect(() => {
+    if (!enabled || trimmed === "") return;
+    const t = setTimeout(() => setDebounced({ q: trimmed, kindsKey }), debounceMs);
+    return () => clearTimeout(t);
+  }, [enabled, trimmed, kindsKey, debounceMs]);
+
+  const activeQ = trimmed === "" ? "" : debounced.q;
+  const activeKinds = useMemo<SearchKind[] | undefined>(() => {
+    const k = trimmed === "" ? kindsKey : debounced.kindsKey;
+    return k ? (k.split(",") as SearchKind[]) : undefined;
+  }, [trimmed, kindsKey, debounced.kindsKey]);
+
+  const spec = useMemo<ViewSpec | null>(() => {
+    if (!enabled) return null;
+    return {
+      kind: "search.resources",
+      q: activeQ,
+      ...(activeKinds ? { kinds: activeKinds } : {}),
+      ...(scope ? { scope } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    };
+  }, [enabled, activeQ, activeKinds, scope, limit]);
+
+  const snap = useHubView(spec) as SearchResourcesSnapshot | null;
+  const [settled, setSettled] = useState<SearchResourcesSnapshot | null>(null);
+
+  if (!enabled && settled !== null) {
+    setSettled(null);
+  }
+  const currentReady = snap !== null && (snap.status === "ready" || snap.status === "error");
+  if (enabled && currentReady && settled !== snap) {
+    setSettled(snap);
+  }
+  const shown = enabled ? (currentReady ? snap : (settled ?? snap)) : null;
+
+  return {
+    q: shown?.q ?? activeQ,
+    items: (shown?.items ?? []) as SearchItem[],
+    facets: (shown?.facets ?? {}) as Record<string, SearchFacet>,
+    unsupported: shown?.unsupported ?? false,
+    loaded: shown ? shown.status === "ready" || shown.status === "error" : false,
+    loading: enabled && (!currentReady || trimmed !== activeQ || kindsKey !== debounced.kindsKey),
+    error: shown?.error ?? null,
   };
 }
 

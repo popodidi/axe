@@ -56,7 +56,7 @@ function seed(api: MockApi) {
 }
 
 const hud = () => screen.getByTestId("hud");
-const primaryComposer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]');
+const primaryComposer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]');
 const rootMessage = () => [...document.querySelectorAll("article")].find((a) => a.textContent?.includes("Hello, I am"));
 
 async function check(m: Model, r: Real) {

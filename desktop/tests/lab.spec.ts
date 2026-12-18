@@ -153,7 +153,7 @@ test("State (d): the Bot Picker sits in the HUD card and opens a chat with the c
   await page.keyboard.press("Escape");
   await picker.getByRole("button", { name: "Open chat with axe-os" }).click();
   await expect(page.getByRole("button", { name: /^Switch chat \(current: axe-os\)/ })).toBeVisible();
-  await expect(page.locator('[data-pane="primary"] textarea[data-composer="primary"]')).toBeFocused();
+  await expect(page.locator('[data-pane="primary"] [data-composer="primary"]')).toBeFocused();
   await page.keyboard.press(`${mod}+k`);
   await expect(page.getByRole("option").filter({ hasText: "Start a chat" })).toHaveCount(2);
 });
@@ -271,7 +271,7 @@ for (const scheme of ["dark", "light"] as const) {
     await shot("9-two-runtimes");
     await ob.getByRole("button", { name: "Create & Start Chatting" }).click();
     await expect(ob).toHaveCount(0);
-    const composer = card.locator('[data-pane="primary"] textarea[data-composer="primary"]');
+    const composer = card.locator('[data-pane="primary"] [data-composer="primary"]');
     await expect(composer).toBeFocused();
     await expect(page.getByRole("button", { name: /^Switch chat/ })).toContainText("cos");
     const created = await page.evaluate(() => (window as unknown as { lab: { api: { created: unknown[] } } }).lab.api.created);
@@ -517,7 +517,7 @@ for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/");
     if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-    await expect(page.locator('[data-pane="primary"] textarea[data-composer="primary"]')).toBeVisible();
+    await expect(page.locator('[data-pane="primary"] [data-composer="primary"]')).toBeVisible();
     const shot = (name: string) => page.screenshot({ path: info.outputPath(`${scheme}-polish-${name}.png`) });
     await page.evaluate(() => {
       const { api } = (window as unknown as ChatLab).lab;
@@ -565,7 +565,7 @@ for (const scheme of ["dark", "light"] as const) {
     await expect(page.getByRole("menuitem", { name: "Edit" })).toHaveCount(0);
 
     // An image attachment: thumbnail chip with room above the input.
-    const input = page.locator('[data-pane="primary"] textarea[data-composer="primary"]');
+    const input = page.locator('[data-pane="primary"] [data-composer="primary"]');
     await input.focus();
     await page.evaluate(async () => {
       const c = document.createElement("canvas");
@@ -601,7 +601,7 @@ for (const scheme of ["dark", "light"] as const) {
           padBottom: parseFloat(parentCs.paddingBottom),
         };
       });
-    const rowShape = await shape('[data-pane="primary"] textarea[data-composer="primary"] >> xpath=..');
+    const rowShape = await shape('[data-pane="primary"] [data-composer="primary"] >> xpath=..');
     const panelShape = await page.getByTestId("companion").evaluate((el) => {
       const cs = getComputedStyle(el);
       return { radius: parseFloat(cs.borderBottomLeftRadius), bg: cs.backgroundColor, border: cs.borderTopWidth };
@@ -876,7 +876,7 @@ for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/");
     if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-    await expect(page.locator('[data-pane="primary"] textarea[data-composer="primary"]')).toBeVisible();
+    await expect(page.locator('[data-pane="primary"] [data-composer="primary"]')).toBeVisible();
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
     const shot = (name: string) => page.screenshot({ path: info.outputPath(`${scheme}-refs-${name}.png`) });
     const say = (text: string, refs: string[]) =>
@@ -1017,7 +1017,7 @@ for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/");
     if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-    await expect(page.locator('[data-pane="primary"] textarea[data-composer="primary"]')).toBeVisible();
+    await expect(page.locator('[data-pane="primary"] [data-composer="primary"]')).toBeVisible();
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
     const msg = page.locator('[data-pane="primary"] article').filter({ hasText: "Hello, I am" });
     await msg.hover();

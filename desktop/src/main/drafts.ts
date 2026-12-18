@@ -6,16 +6,22 @@
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import {
+  sanitizeCanonicalDraft,
+  storedEntryToWire,
+  wireToStoredEntry,
+  type StoredDraftEntry,
+} from "../shared/draft";
 
 export const DEBOUNCE_MS = 250;
-const VERSION = 1;
+const VERSION = 2;
 
 export const draftKey = (profile: string, principal: string, chat: number) => `${profile}\u0000${principal}\u0000${chat}`;
 
 type Timers = { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void };
 
 export class DraftStore {
-  private drafts = new Map<string, string>();
+  private drafts = new Map<string, StoredDraftEntry>();
   private timer: unknown = null;
 
   constructor(
@@ -27,20 +33,37 @@ export class DraftStore {
   ) {
     try {
       const v = JSON.parse(readFileSync(file, "utf8")) as { version?: number; drafts?: Record<string, unknown> };
-      if (v.version === VERSION && v.drafts && typeof v.drafts === "object")
-        for (const [k, t] of Object.entries(v.drafts)) if (typeof t === "string" && t) this.drafts.set(k, t);
+      if ((v.version === 1 || v.version === VERSION) && v.drafts && typeof v.drafts === "object") {
+        for (const [k, raw] of Object.entries(v.drafts)) {
+          if (typeof raw === "string" && raw) {
+            this.drafts.set(k, raw);
+          } else if (v.version === VERSION && raw && typeof raw === "object") {
+            const clean = sanitizeCanonicalDraft(raw);
+            if (clean && clean.text) {
+              this.drafts.set(k, clean.mentions.length > 0 ? clean : clean.text);
+            }
+          }
+        }
+      }
     } catch {
       // No file yet, or an unreadable one: start empty.
     }
   }
 
   get(key: string): string {
-    return this.drafts.get(key) ?? "";
+    const entry = this.drafts.get(key);
+    return entry ? storedEntryToWire(entry) : "";
   }
 
   set(key: string, text: string) {
-    if (text) this.drafts.set(key, text);
-    else this.drafts.delete(key);
+    if (text) {
+      const entry = wireToStoredEntry(text);
+      const isEmpty = typeof entry === "string" ? !entry : !entry.text;
+      if (isEmpty) this.drafts.delete(key);
+      else this.drafts.set(key, entry);
+    } else {
+      this.drafts.delete(key);
+    }
     if (this.timer !== null) this.timers.clearTimeout(this.timer);
     this.timer = this.timers.setTimeout(() => {
       this.timer = null;

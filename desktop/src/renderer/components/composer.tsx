@@ -28,7 +28,9 @@
  * field reads "Replying to <name>" with the original's first line; × or
  * Esc cancels it, and a send clears it (a failed send keeps it).
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { MentionEditor, type MentionEditorHandle } from "./mention-editor";
+import type { SerializedComposer } from "./mention-schema";
 import type { Attachment } from "../../shared/api-types";
 import { TEXT_CAP } from "../../shared/ipc";
 import { newKey, unwrap, useAxe } from "../api";
@@ -42,8 +44,6 @@ import {
   MAX_ATTACHMENTS,
   encodeUtf8,
   filenameOfPastedText,
-  insertAtSelection,
-  isLongPlainTextPaste,
   titleOfPastedText,
 } from "./long-paste";
 import { ReplyChip } from "./reply-quote";
@@ -204,6 +204,7 @@ export function Composer({
   const focusWanted = useHud((s) => chatId === null || s.composerFocus === chatId);
   const reply = useHud((s) => (chatId !== null && s.reply?.chat === chatId ? s.reply.message : null));
   const [text, setText] = useState("");
+  const refsRef = useRef<string[]>([]);
   const [files, setFiles] = useState<Pending[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -225,39 +226,27 @@ export function Composer({
   /** Back to the field (caret at the end) once it shows again. */
   const refocus = useRef(false);
   useEffect(() => {
-    const el = area.current;
-    if (voice || !refocus.current || !el) return;
+    const ed = editor.current;
+    if (voice || !refocus.current || !ed) return;
     refocus.current = false;
-    el.focus();
-    el.setSelectionRange(el.value.length, el.value.length);
+    ed.focusEnd();
   }, [voice]);
   // Before paint, so the first key typed after the pick lands here.
   useLayoutEffect(() => {
-    const el = area.current;
-    if (!focusWanted || voice || !el) return;
+    const ed = editor.current;
+    if (!focusWanted || voice || !ed) return;
     if (chatId !== null) hud.getState().focusComposer(null);
     // No scroll: a thread pane may still be sliding in.
-    el.focus({ preventScroll: true });
+    ed.focus();
   }, [focusWanted, voice, hud, chatId]);
   const touched = useRef(false);
   const key = useRef<{ key: string; text: string; reply?: number; atts: string } | null>(null);
-  const area = useRef<HTMLTextAreaElement>(null);
+  const editor = useRef<MentionEditorHandle>(null);
   const picker = useRef<HTMLInputElement>(null);
   /** Bumped on chat switch/unmount so late upload completions cannot race. */
   const chatGen = useRef(0);
   /** Per-attachment latest upload attempt token; deleted on remove/restore. */
   const attempts = useRef(new Map<string, number>());
-  /** Target caret position after restoring a long pasted text card into the field. */
-  const pendingCaret = useRef<number | null>(null);
-  const [caretTick, setCaretTick] = useState(0);
-  useLayoutEffect(() => {
-    const pos = pendingCaret.current;
-    const el = area.current;
-    if (pos === null || !el) return;
-    pendingCaret.current = null;
-    el.focus();
-    el.setSelectionRange(pos, pos);
-  }, [text, caretTick]);
   // The previews alive now, released when the composer leaves.
   const live = useRef<Pending[]>([]);
   live.current = files;
@@ -286,9 +275,10 @@ export function Composer({
     let live = true;
     chatGen.current++;
     attempts.current.clear();
-    pendingCaret.current = null;
     touched.current = false;
+    refsRef.current = [];
     setText("");
+    editor.current?.clear();
     setFiles((p) => {
       const current = hud.getState().lightbox;
       if (current && p.some((f) => (f.preview ? f.preview === current.src : f.image && !current.src && f.name === current.name))) {
@@ -301,7 +291,14 @@ export function Composer({
     key.current = null;
     if (chatId !== null)
       void api.getDraft(chatId).then((d) => {
-        if (live && !touched.current) setText(d);
+        if (live && !touched.current && d) {
+          editor.current?.setDraft(d);
+          const ser = editor.current?.getSerialized();
+          if (ser) {
+            setText(ser.text);
+            refsRef.current = ser.refs;
+          }
+        }
       });
     return () => {
       live = false;
@@ -330,11 +327,12 @@ export function Composer({
     // Only on a new cancel count (the api never changes).
   }, [cancelled, api]);
 
-  const change = (t: string) => {
+  const handleEditorChange = (ser: SerializedComposer, draftWire: string) => {
     touched.current = true;
     setNote("");
-    setText(t);
-    if (chatId !== null && t.length <= TEXT_CAP) api.setDraft(chatId, t);
+    setText(ser.text);
+    refsRef.current = ser.refs;
+    if (chatId !== null && draftWire.length <= TEXT_CAP) api.setDraft(chatId, draftWire);
   };
 
   const startTextUpload = async (id: string, name: string, raw: string) => {
@@ -381,17 +379,10 @@ export function Composer({
 
   const restorePastedText = (f: Pending) => {
     if (!f.pastedText) return;
-    const el = area.current;
-    const cur = el?.value ?? text;
-    const start = el?.selectionStart ?? cur.length;
-    const end = el?.selectionEnd ?? start;
-    const { text: nextText, caret } = insertAtSelection(cur, f.pastedText.raw, start, end);
     attempts.current.delete(f.id);
     setFiles((p) => p.filter((x) => x.id !== f.id));
     setError("");
-    pendingCaret.current = caret;
-    setCaretTick((n) => n + 1);
-    change(nextText);
+    editor.current?.insertPlainText(f.pastedText.raw);
   };
 
   const upload = async (list: File[]) => {
@@ -426,23 +417,38 @@ export function Composer({
     if (files.some((f) => f.status === "failed")) return setError("Remove or retry failed attachments before sending");
     const ready = files.filter((f) => f.status === "ready").map((f) => f.att!);
     const attachments = ready;
-    if (!text.trim() && !attachments.length) return;
+    const ser = editor.current?.getSerialized() ?? { text, refs: refsRef.current, mentions: [], mentionCount: 0 };
+    const sendText = ser.text;
+    const sendRefs = ser.refs;
+    if (!sendText.trim() && !attachments.length) return;
     // The same text, reply and attachments retried keep their key: the server returns the first post.
     const replyTo = reply?.id;
     const atts = attachments.map((a) => a.sha256).join(",");
-    if (!key.current || key.current.text !== text || key.current.reply !== replyTo || key.current.atts !== atts) {
-      key.current = { key: newKey(), text, reply: replyTo, atts };
+    if (!key.current || key.current.text !== sendText || key.current.reply !== replyTo || key.current.atts !== atts) {
+      key.current = { key: newKey(), text: sendText, reply: replyTo, atts };
     }
     setSending(true);
     setError("");
     try {
       const to = chatId ?? (await create!());
-      await unwrap(api.hubAction({ type: "sendMessage", chatId: to, text, attachments, idempotencyKey: key.current.key, ...(replyTo ? { replyTo } : {}) }));
+      await unwrap(
+        api.hubAction({
+          type: "sendMessage",
+          chatId: to,
+          text: sendText,
+          ...(sendRefs.length ? { refs: sendRefs } : {}),
+          attachments,
+          idempotencyKey: key.current.key,
+          ...(replyTo ? { replyTo } : {}),
+        }),
+      );
       key.current = null;
       attempts.current.clear();
       if (replyTo) hud.getState().replyTo(to, null);
       touched.current = true;
+      refsRef.current = [];
       setText("");
+      editor.current?.clear();
       setFiles((p) => (releaseFiles(p), []));
       if (chatId !== null) api.setDraft(chatId, "");
       else onCreated?.(to);
@@ -533,8 +539,10 @@ export function Composer({
       setVoice(null);
       if (!heard.text) setNote(NO_SPEECH);
       else {
-        const cur = area.current?.value ?? text;
-        change(cur && !/\s$/.test(cur) ? `${cur} ${heard.text}` : cur + heard.text);
+        const cur = editor.current?.getSerialized().text ?? text;
+        const prefix = cur && !/\s$/.test(cur) ? " " : "";
+        editor.current?.focusEnd();
+        editor.current?.insertPlainText(prefix + heard.text);
       }
     } catch (e) {
       if (run !== voiceRun.current) return;
@@ -569,44 +577,12 @@ export function Composer({
     return () => window.removeEventListener("keyup", up);
   });
 
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.code === "Space" && e.altKey) {
-      e.preventDefault();
-      if (!e.repeat) void startVoice(true);
-      return;
-    }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      void send();
-    }
-  };
-  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const list = [...e.clipboardData.files];
-    if (list.length) {
-      e.preventDefault();
-      void upload(list);
-      return;
-    }
-    const raw = e.clipboardData.getData("text/plain");
-    if (isLongPlainTextPaste(raw)) {
-      e.preventDefault();
-      attachLongPaste(raw);
-    }
-  };
   const onDrop = (e: DragEvent) => {
     const list = [...e.dataTransfer.files];
     if (!list.length) return;
     e.preventDefault();
     void upload(list);
   };
-
-  // Grow with the text up to the cap.
-  useEffect(() => {
-    const el = area.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [text]);
 
   return (
     <div
@@ -621,7 +597,7 @@ export function Composer({
           me={me}
           onCancel={() => {
             if (chatId !== null) hud.getState().replyTo(chatId, null);
-            area.current?.focus();
+            editor.current?.focus();
           }}
         />
       )}
@@ -673,18 +649,18 @@ export function Composer({
             />
           </>
         )}
-        <textarea
-          ref={area}
+        <MentionEditor
+          ref={editor}
+          variant={variant}
+          chatId={chatId}
           hidden={!!voice}
-          className={styles.input}
-          rows={1}
-          value={text}
           placeholder={placeholder}
-          aria-label={variant === "thread" ? "Reply in thread" : "Message"}
-          data-composer={variant}
-          onChange={(e) => change(e.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
+          ariaLabel={variant === "thread" ? "Reply in thread" : "Message"}
+          onChange={handleEditorChange}
+          onSubmit={() => void send()}
+          onPasteFiles={(list) => void upload(list)}
+          onLongPaste={attachLongPaste}
+          onVoiceShortcut={() => void startVoice(true)}
         />
         {!voice && (
           <>

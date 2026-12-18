@@ -22,6 +22,7 @@ export type {
   RefsBatchDiff,
   RefsBatchSnapshot,
   RuntimesListSnapshot,
+  SearchResourcesSnapshot,
   TouchScope,
   ViewDiff,
   ViewPatch,

@@ -190,7 +190,7 @@ test("threads follow the same rules", async ({ page }) => {
   await lastArticle.getByRole("button", { name: "Reply in thread" }).click();
   const pane = page.locator('[data-pane="thread"] [role="log"]');
   await expect(pane).toBeVisible();
-  const box = page.locator('[data-pane="thread"] textarea[data-composer="thread"]');
+  const box = page.locator('[data-pane="thread"] [data-composer="thread"]');
   await box.fill("Starting thread");
   await box.press("Enter");
   await expect(pane).toContainText("Starting thread");

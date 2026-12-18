@@ -171,6 +171,7 @@ export class MockApi implements AxeApi {
         pageChats: (q) => this.pageChats(q),
         listMessages: (chatId, q) => this.listMessages(chatId, q),
         resolveRefs: (refs) => this.resolveRefs(refs),
+        searchResources: (q, signal) => this.searchResources(q, signal),
         sendMessage: (m) => this.sendMessage(m),
         editMessage: (chatId, msgId, body) => this.editMessage(chatId, msgId, body),
         pressButton: (chatId, msgId, data, idempotencyKey) => this.pressButton(chatId, msgId, data, idempotencyKey),
@@ -402,6 +403,45 @@ export class MockApi implements AxeApi {
    * `updated_at` then id, newest first, whose title, bot member or parent
    * title contains `q`; `next` is `<id>@<updated_at>` of the page's last
    * (`@ro` after it in the read-only rank). */
+  /** Synthetic searchable resources for `@` mention unit & browser lab tests. */
+  searchCatalog: import("../shared/api-types").SearchItem[] = [
+    { ref: "bot:cos", kind: "bot", id: "cos", title: "cos", subtitle: "active", path_or_id: "cos", owner: "bot:cos", archived: false, updated_at: "2026-12-18T00:00:00Z" },
+    { ref: "bot:ops", kind: "bot", id: "ops", title: "ops", subtitle: "active", path_or_id: "ops", owner: "bot:ops", archived: false, updated_at: "2026-12-18T00:00:00Z" },
+    { ref: "task:412", kind: "task", id: "412", title: "Automated deployment pipeline", subtitle: "#412 · in_progress", path_or_id: "412", owner: "bot:cos", archived: false, updated_at: "2026-12-18T00:05:00Z" },
+    { ref: "task:419", kind: "task", id: "419", title: "系統設計文件 v2", subtitle: "#419 · pending", path_or_id: "419", owner: "bot:cos", archived: false, updated_at: "2026-12-18T00:04:00Z" },
+    { ref: "doc:guides/deployment.md", kind: "doc", id: "guides/deployment.md", title: "Deployment Guide", subtitle: "guides/deployment.md", path_or_id: "guides/deployment.md", owner: "", archived: false, updated_at: "2026-12-18T00:03:00Z" },
+    { ref: "doc:specs/cjk-design.md", kind: "doc", id: "specs/cjk-design.md", title: "系統設計文件總覽", subtitle: "specs/cjk-design.md", path_or_id: "specs/cjk-design.md", owner: "", archived: false, updated_at: "2026-12-18T00:02:00Z" },
+    { ref: "blob:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", kind: "blob", id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", title: "quarterly-設計文件.pdf", subtitle: "application/pdf · 24 KB", path_or_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", owner: "", archived: false, updated_at: "2026-12-18T00:01:00Z" },
+  ];
+  searchUnsupported = false;
+
+  searchResources(q: import("../shared/api-types").SearchQuery, _signal?: AbortSignal) {
+    return this.reply("searchResources", [q], (): Result<import("../shared/api-types").SearchResponse> => {
+      if (this.searchUnsupported) return { ok: false, status: 404, error: "Not Found" };
+      const needle = (q.q ?? "").normalize("NFKC").toLowerCase().trim();
+      const kinds = q.kinds && q.kinds.length > 0 ? q.kinds : (["bot", "task", "doc", "blob"] as const);
+      const limit = q.limit ?? (kinds.length === 1 ? 15 : 5);
+      const items: import("../shared/api-types").SearchItem[] = [];
+      const facets: Record<string, import("../shared/api-types").SearchFacet> = {};
+      for (const k of kinds) {
+        const matches = this.searchCatalog.filter((it) => {
+          if (it.kind !== k) return false;
+          if (!needle) return true;
+          const hay = `${it.title} ${it.path_or_id} ${it.subtitle}`.normalize("NFKC").toLowerCase();
+          return needle.length === 1 ? it.title.normalize("NFKC").toLowerCase().startsWith(needle) || it.id.startsWith(needle) : hay.includes(needle);
+        });
+        const page = matches.slice(0, limit);
+        items.push(...page);
+        facets[k] = {
+          status: "ok",
+          has_more: matches.length > limit,
+          ...(needle.length === 1 && page.length === 0 ? { hint: "Keep typing for substring matches" } : {}),
+        };
+      }
+      return { ok: true, value: { q: q.q ?? "", items, facets } };
+    });
+  }
+
   pageChats(q: ChatQuery) {
     return this.reply("pageChats", [q], (): Result<ChatPage> => {
       const term = (q.q ?? "").trim().toLowerCase();

@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
 
-const composer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]')!;
+const composer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
 const shown = (text: string) => [...document.querySelectorAll("[data-pane=\"primary\"] [data-message-id]")].filter((a) => a.textContent?.includes(text));
 
 describe("sending with a dead chat socket", () => {

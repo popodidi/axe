@@ -42,10 +42,10 @@ async function pasteFiles(page: Page, selector: string, specs: Spec[]) {
 
 test("composer image pills preview in lightbox across multiple sizes, keyboard, remove, and broken images", async ({ page }, info) => {
   await page.goto("/");
-  const input = page.locator('[data-pane="primary"] textarea[data-composer="primary"]');
+  const input = page.locator('[data-pane="primary"] [data-composer="primary"]');
   await input.fill("Checking attached screenshots before sending");
 
-  await pasteFiles(page, '[data-pane="primary"] textarea[data-composer="primary"]', [
+  await pasteFiles(page, '[data-pane="primary"] [data-composer="primary"]', [
     { name: "landscape-wide.png", type: "image/png", width: 1800, height: 1100, color: "#2b5c8f", accent: "#e8eef5" },
     { name: "portrait-tall.png", type: "image/png", width: 520, height: 1800, color: "#4b6b50", accent: "#e5efe7" },
     { name: "small-icon.png", type: "image/png", width: 72, height: 72, color: "#7a5338", accent: "#f4e6d8" },
@@ -156,11 +156,11 @@ test("thread composer image pill previews in lightbox and Escape keeps the threa
   const hello = page.locator('[data-pane="primary"] article').filter({ hasText: "Hello, I am" });
   await hello.hover();
   await hello.getByRole("button", { name: "Reply in thread" }).click();
-  const threadInput = page.locator('[data-pane="thread"] textarea[data-composer="thread"]');
+  const threadInput = page.locator('[data-pane="thread"] [data-composer="thread"]');
   await expect(threadInput).toBeVisible();
   await threadInput.fill("Thread draft text");
 
-  await pasteFiles(page, '[data-pane="thread"] textarea[data-composer="thread"]', [
+  await pasteFiles(page, '[data-pane="thread"] [data-composer="thread"]', [
     { name: "thread-shot.png", type: "image/png", width: 800, height: 600, color: "#4d5d8c", accent: "#e9ecf5" },
   ]);
   const previewBtn = page.locator('[data-pane="thread"]').getByRole("button", { name: "Preview thread-shot.png" });

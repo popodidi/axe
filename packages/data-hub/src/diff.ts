@@ -26,6 +26,10 @@ export function viewKey(spec: ViewSpec): string {
       return "chats.summary";
     case "chats.search":
       return `chats.search:${spec.limit}:${spec.chatKind ?? ""}:${spec.q.trim()}`;
+    case "search.resources": {
+      const kinds = spec.kinds && spec.kinds.length > 0 ? [...new Set(spec.kinds)].sort().join(",") : "all";
+      return `search.resources:${kinds}:${spec.scope ?? ""}:${spec.limit ?? ""}:${spec.q.trim()}`;
+    }
     case "chat.messages":
       return `chat.messages:${spec.chatId}:${spec.limit}`;
     case "refs.batch": {
@@ -250,6 +254,7 @@ export function computePatch(
         },
       };
     }
+    case "search.resources":
     case "runtimes.list":
     case "form.detail":
     case "node.stt":

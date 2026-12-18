@@ -335,8 +335,22 @@ export class ClientBridge {
     return h;
   }
 
-  private async raw(method: string, path: string, body?: BodyInit, contentType?: string): Promise<Response> {
+  private async raw(
+    method: string,
+    path: string,
+    body?: BodyInit,
+    contentType?: string,
+    externalSignal?: AbortSignal,
+  ): Promise<Response> {
     const ac = new AbortController();
+    const onExternalAbort = () => ac.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        ac.abort();
+      } else {
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
     const t = this.deps.timers.setTimeout(() => ac.abort(), this.deps.timeoutMs);
     try {
       const headers = this.headers(false);
@@ -344,16 +358,24 @@ export class ClientBridge {
       return await this.deps.fetch(this.serverUrl + path, { method, headers, body, signal: ac.signal });
     } finally {
       this.deps.timers.clearTimeout(t);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
     }
   }
 
   /** One JSON request as a result envelope; 401 and 426 also move the state. */
-  async request<T>(method: string, path: string, body?: unknown): Promise<Result<T>> {
+  async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Result<T>> {
     const epoch = this.epoch;
     let res: Response;
     try {
-      res = await this.raw(method, path, body === undefined ? undefined : JSON.stringify(body), body === undefined ? undefined : "application/json");
+      res = await this.raw(
+        method,
+        path,
+        body === undefined ? undefined : JSON.stringify(body),
+        body === undefined ? undefined : "application/json",
+        signal,
+      );
     } catch (e) {
+      if (signal?.aborted) return fail(0, "request cancelled");
       return fail(0, e instanceof Error && e.name === "AbortError" ? "the server did not answer in time" : "the server is unreachable");
     }
     let parsed: unknown = null;
@@ -648,19 +670,19 @@ export class ClientBridge {
 
   // ---- the chat API ------------------------------------------------------
 
-  async listChats(): Promise<Result<Chat[]>> {
-    const r = await this.request<{ chats: Chat[] }>("GET", "/api/chats");
+  async listChats(signal?: AbortSignal): Promise<Result<Chat[]>> {
+    const r = await this.request<{ chats: Chat[] }>("GET", "/api/chats", undefined, signal);
     return r.ok ? { ok: true, value: Array.isArray(r.value?.chats) ? r.value.chats : [] } : r;
   }
 
   /** `GET /api/chats` with `q`/`kind`/`cursor`/`limit`: one page by last activity. */
-  async pageChats(q: ChatQuery): Promise<Result<ChatPage>> {
+  async pageChats(q: ChatQuery, signal?: AbortSignal): Promise<Result<ChatPage>> {
     const p = new URLSearchParams();
     if (q.q?.trim()) p.set("q", q.q.trim());
     if (q.kind) p.set("kind", q.kind);
     if (q.cursor) p.set("cursor", q.cursor);
     p.set("limit", String(q.limit ?? 50));
-    const r = await this.request<{ chats?: unknown; next?: unknown }>("GET", `/api/chats?${p}`);
+    const r = await this.request<{ chats?: unknown; next?: unknown }>("GET", `/api/chats?${p}`, undefined, signal);
     if (!r.ok) return r;
     const chats = Array.isArray(r.value?.chats) ? (r.value.chats as Chat[]) : [];
     return { ok: true, value: { chats, next: typeof r.value?.next === "string" ? r.value.next : null } };
@@ -670,8 +692,8 @@ export class ClientBridge {
     return this.request<Chat>("POST", "/api/chats/pair", { with: bot });
   }
 
-  async listBots(): Promise<Result<BotSummary[]>> {
-    const r = await this.request<unknown>("GET", "/api/bots");
+  async listBots(signal?: AbortSignal): Promise<Result<BotSummary[]>> {
+    const r = await this.request<unknown>("GET", "/api/bots", undefined, signal);
     return r.ok ? { ok: true, value: botsFrom(r.value) } : r;
   }
 
@@ -686,16 +708,16 @@ export class ClientBridge {
 
   // ---- onboarding: nodes, runtimes, their logins -------------------------
 
-  async listNodes(): Promise<Result<NodeSummary[]>> {
-    const r = await this.request<unknown>("GET", "/api/nodes");
+  async listNodes(signal?: AbortSignal): Promise<Result<NodeSummary[]>> {
+    const r = await this.request<unknown>("GET", "/api/nodes", undefined, signal);
     return r.ok ? { ok: true, value: nodesFrom(r.value) } : r;
   }
 
   // ---- a node's speech-to-text model (the server's `/api/nodes/<n>/stt*`) --
 
   /** Node `name`'s models (only what it supports) and the one it uses. */
-  async nodeStt(name: string): Promise<Result<SttView>> {
-    const r = await this.request<{ stt?: unknown }>("GET", `/api/nodes/${encodeURIComponent(name)}`);
+  async nodeStt(name: string, signal?: AbortSignal): Promise<Result<SttView>> {
+    const r = await this.request<{ stt?: unknown }>("GET", `/api/nodes/${encodeURIComponent(name)}`, undefined, signal);
     if (!r.ok) return r;
     const v = sttFrom(r.value?.stt);
     return v ? { ok: true, value: v } : fail(502, "the server sent no speech models for that node (an older server)");
@@ -721,8 +743,8 @@ export class ClientBridge {
     return r.ok ? { ok: true, value: null } : r;
   }
 
-  async getRuntimes(): Promise<Result<RuntimesView>> {
-    const r = await this.request<unknown>("GET", "/api/runtimes");
+  async getRuntimes(signal?: AbortSignal): Promise<Result<RuntimesView>> {
+    const r = await this.request<unknown>("GET", "/api/runtimes", undefined, signal);
     return r.ok ? { ok: true, value: runtimesFrom(r.value) } : r;
   }
 
@@ -756,30 +778,43 @@ export class ClientBridge {
   }
 
   /** A form's state; `null` once the server no longer holds it (finished over an hour ago). */
-  async getForm(form: string): Promise<Result<FormState>> {
-    const r = await this.request<{ state?: unknown; error?: unknown }>("GET", `/api/forms/${form}`);
+  async getForm(form: string, signal?: AbortSignal): Promise<Result<FormState>> {
+    const r = await this.request<{ state?: unknown; error?: unknown }>("GET", `/api/forms/${form}`, undefined, signal);
     if (!r.ok) return r.status === 404 ? { ok: true, value: null } : r;
     return { ok: true, value: { state: typeof r.value?.state === "string" ? r.value.state : "", error: typeof r.value?.error === "string" ? r.value.error : null } };
   }
 
-  async listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>> {
+  async listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }, signal?: AbortSignal): Promise<Result<ChatMessage[]>> {
     const p = new URLSearchParams();
     if (q.after !== undefined) p.set("after", String(q.after));
     if (q.before !== undefined) p.set("before", String(q.before));
     p.set("limit", String(q.limit ?? 100));
-    const r = await this.request<{ messages: ChatMessage[] }>("GET", `/api/chats/${chatId}/messages?${p}`);
+    const r = await this.request<{ messages: ChatMessage[] }>("GET", `/api/chats/${chatId}/messages?${p}`, undefined, signal);
     return r.ok ? { ok: true, value: Array.isArray(r.value?.messages) ? r.value.messages : [] } : r;
   }
 
-  sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }) {
+  sendMessage(m: { chatId: number; text: string; refs?: string[]; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }) {
     return this.retried<ChatMessage>("POST", `/api/chats/${m.chatId}/messages`, {
       text: m.text,
+      ...(m.refs?.length ? { refs: m.refs } : {}),
       attachments: m.attachments,
       idempotency_key: m.idempotencyKey,
       ...(m.replyTo ? { reply_to: m.replyTo } : {}),
       client: CLIENT,
       ...(this.deps.clientVersion ? { client_version: this.deps.clientVersion } : {}),
     });
+  }
+
+  /** Shared metadata-only substring search (`GET /api/search`). */
+  searchResources(q: import("@axe-os/api-types").SearchQuery, signal?: AbortSignal) {
+    const params = new URLSearchParams();
+    if (q.q !== undefined) params.set("q", q.q);
+    if (q.kinds && q.kinds.length > 0) params.set("kinds", q.kinds.join(","));
+    if (q.scope) params.set("scope", q.scope);
+    if (q.limit !== undefined) params.set("limit", String(q.limit));
+    if (q.cursor) params.set("cursor", q.cursor);
+    const qs = params.toString();
+    return this.request<import("@axe-os/api-types").SearchResponse>("GET", `/api/search${qs ? `?${qs}` : ""}`, undefined, signal);
   }
 
   editMessage(chatId: number, msgId: number, body: MessageEditBody) {
@@ -829,9 +864,9 @@ export class ClientBridge {
 
   /** Typed refs resolved in one batch (`GET /api/refs?ids=`), their links
    * dropped: what chips and cards show. */
-  async resolveRefs(refs: string[]): Promise<Result<ResolvedRef[]>> {
+  async resolveRefs(refs: string[], signal?: AbortSignal): Promise<Result<ResolvedRef[]>> {
     const ids = refs.map(encodeURIComponent).join(",");
-    const r = await this.request<unknown>("GET", `/api/refs?ids=${ids}`);
+    const r = await this.request<unknown>("GET", `/api/refs?ids=${ids}`, undefined, signal);
     return r.ok ? { ok: true, value: resolvedFrom(r.value) } : r;
   }
 

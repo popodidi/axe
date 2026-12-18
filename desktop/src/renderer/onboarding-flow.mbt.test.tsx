@@ -119,7 +119,7 @@ function pair(m: Model, name: string, focus: boolean) {
 
 const card = () => screen.getByTestId("onboarding");
 const title = () => card().querySelector("h2")?.textContent ?? "";
-const composer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]');
+const composer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]');
 const createButton = () => within(card()).getByRole("button", { name: /^(Create & Start Chatting|Retry)$/ }) as HTMLButtonElement;
 
 /** The poll timers, advanced by one 3 s period. */

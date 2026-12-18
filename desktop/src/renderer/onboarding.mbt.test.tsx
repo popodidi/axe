@@ -52,7 +52,7 @@ const active = (m: Model) => m.bots.filter((b) => !b.archived);
 const unchatted = (m: Model) => active(m).filter((b) => !m.chatted.includes(b.name));
 const stateOf = (m: Model) => (m.cmdk ? "cmdk" : m.current ? "chat" : active(m).length ? "picker" : "no_bots");
 
-const composer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]');
+const composer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]');
 
 async function check(m: Model, r: Real) {
   await eventually(() => expect(r.api.calls.filter((c) => c.method === "pairChat").length).toBe(m.pairs));

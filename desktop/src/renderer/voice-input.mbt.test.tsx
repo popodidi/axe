@@ -39,7 +39,7 @@ const cov = new Coverage("voice-input", {
 });
 
 let clock = Date.parse("2026-12-16T09:00:00Z");
-const field = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]')!;
+const field = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
 const count = (api: MockApi, method: string) => api.calls.filter((c) => c.method === method).length;
 
 async function check(m: Model, r: Real) {

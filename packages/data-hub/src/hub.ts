@@ -26,6 +26,9 @@ import {
   type ResolvedRef,
   type Result,
   type RuntimesView,
+  type SearchFacet,
+  type SearchItem,
+  type SearchKind,
   type SttView,
 } from "@axe-os/api-types";
 import type {
@@ -44,6 +47,7 @@ import type {
   NodeSttSnapshot,
   RefsBatchSnapshot,
   RuntimesListSnapshot,
+  SearchResourcesSnapshot,
   TouchScope,
   ViewSnapshot,
   ViewSnapshotFor,
@@ -56,6 +60,7 @@ export const DEFAULT_FRESH_MS = {
   messages: Infinity,
   refs: 60_000,
   search: 0,
+  resourceSearch: 15_000,
   bots: 30_000,
   nodes: 15_000,
   runtimes: 15_000,
@@ -86,6 +91,25 @@ type RefRecord = {
   rev: number;
   status: ViewStatus;
   error: string | null;
+  refCount: number;
+  lastUnobservedAt: number | null;
+};
+
+type ResourceSearchSlice = {
+  key: string;
+  q: string;
+  kinds?: SearchKind[];
+  scope?: string;
+  limit?: number;
+  items: SearchItem[];
+  facets: Record<string, SearchFacet>;
+  nextCursor: string | null;
+  unsupported: boolean;
+  status: ViewStatus;
+  error: string | null;
+  updatedAt: number;
+  rev: number;
+  inFlight: InFlight | null;
   refCount: number;
   lastUnobservedAt: number | null;
 };
@@ -204,6 +228,7 @@ export class AxeDataHub {
     messages: number;
     refs: number;
     search: number;
+    resourceSearch: number;
     bots: number;
     nodes: number;
     runtimes: number;
@@ -276,6 +301,7 @@ export class AxeDataHub {
   };
   private messagesByChat = new Map<number, MessagesSlice>();
   private chatSearches = new Map<string, SearchSlice>();
+  private resourceSearches = new Map<string, ResourceSearchSlice>();
 
   // Active subscriptions
   private subs = new Map<number, SubscriptionRecord>();
@@ -566,6 +592,31 @@ export class AxeDataHub {
     }
     this.chatSearches = nextSearches;
 
+    const nextResourceSearches = new Map<string, ResourceSearchSlice>();
+    for (const [k, slice] of this.resourceSearches) {
+      if (slice.refCount > 0) {
+        nextResourceSearches.set(k, {
+          key: k,
+          q: slice.q,
+          kinds: slice.kinds,
+          scope: slice.scope,
+          limit: slice.limit,
+          items: [],
+          facets: {},
+          nextCursor: null,
+          unsupported: false,
+          status: "idle",
+          error: null,
+          updatedAt: 0,
+          rev: 0,
+          inFlight: null,
+          refCount: slice.refCount,
+          lastUnobservedAt: null,
+        });
+      }
+    }
+    this.resourceSearches = nextResourceSearches;
+
     // Re-seed refCounts for subscribed refs.batch views
     for (const sub of this.subs.values()) {
       if (sub.spec.kind === "refs.batch") {
@@ -719,6 +770,18 @@ export class AxeDataHub {
       void this.fetchSearch(scope.q, scope.limit ?? DEFAULT_SEARCH_LIMIT, force, scope.chatKind ?? null);
       return;
     }
+    if (scope.kind === "search.resources") {
+      void this.fetchResourceSearch(
+        {
+          q: scope.q ?? "",
+          ...(scope.kinds ? { kinds: scope.kinds } : {}),
+          ...(scope.scope ? { scope: scope.scope } : {}),
+          ...(scope.limit !== undefined ? { limit: scope.limit } : {}),
+        },
+        force,
+      );
+      return;
+    }
     if (scope.kind === "form.detail") {
       void this.fetchForm(scope.formId, force);
       return;
@@ -760,6 +823,19 @@ export class AxeDataHub {
     for (const slice of this.chatSearches.values()) {
       if (slice.refCount > 0) {
         void this.fetchSearch(slice.q, slice.limit, force, slice.chatKind);
+      }
+    }
+    for (const slice of this.resourceSearches.values()) {
+      if (slice.refCount > 0) {
+        void this.fetchResourceSearch(
+          {
+            q: slice.q,
+            ...(slice.kinds ? { kinds: slice.kinds } : {}),
+            ...(slice.scope ? { scope: slice.scope } : {}),
+            ...(slice.limit !== undefined ? { limit: slice.limit } : {}),
+          },
+          force,
+        );
       }
     }
     const staleRefs: string[] = [];
@@ -809,10 +885,16 @@ export class AxeDataHub {
             if (rec.refCount > 0) this.touch({ kind: "form.detail", formId: rec.formId }, { force: true });
           }
         }
+        if (wildcard || e.topics.some((t) => t === "bots" || t === "tasks" || t === "docs" || t === "blobs")) {
+          this.invalidateResourceSearches();
+        }
         return;
       }
       case "message": {
         this.applyIncomingMessage(e.message, e.parent_chat_id, e.root_message_id, false);
+        if (Array.isArray(e.message.attachments) && e.message.attachments.length > 0) {
+          this.invalidateResourceSearches();
+        }
         return;
       }
       case "message_updated":
@@ -948,6 +1030,7 @@ export class AxeDataHub {
         const res = await this.transport.sendMessage({
           chatId: a.chatId,
           text: a.text,
+          ...(a.refs?.length ? { refs: a.refs } : {}),
           attachments: a.attachments,
           idempotencyKey: a.idempotencyKey,
           ...(a.replyTo !== undefined ? { replyTo: a.replyTo } : {}),
@@ -2057,6 +2140,12 @@ export class AxeDataHub {
         s.lastUnobservedAt = null;
         return;
       }
+      case "search.resources": {
+        const s = this.ensureResourceSearchSlice(spec);
+        s.refCount++;
+        s.lastUnobservedAt = null;
+        return;
+      }
       case "chat.messages": {
         const s = this.ensureMessagesSlice(spec.chatId, spec.limit);
         s.refCount++;
@@ -2103,6 +2192,17 @@ export class AxeDataHub {
         return;
       case "chats.search": {
         const s = this.chatSearches.get(searchKey(spec.q, spec.limit, spec.chatKind ?? null));
+        if (s) {
+          s.refCount = Math.max(0, s.refCount - 1);
+          if (s.refCount === 0) {
+            s.lastUnobservedAt = now;
+            this.schedulePrune();
+          }
+        }
+        return;
+      }
+      case "search.resources": {
+        const s = this.resourceSearches.get(resourceSearchKey(spec));
         if (s) {
           s.refCount = Math.max(0, s.refCount - 1);
           if (s.refCount === 0) {
@@ -2177,6 +2277,9 @@ export class AxeDataHub {
         return;
       case "chats.search":
         void this.fetchSearch(spec.q, spec.limit, force, spec.chatKind ?? null);
+        return;
+      case "search.resources":
+        void this.fetchResourceSearch(spec, force);
         return;
       case "chat.messages":
         void this.fetchMessages(spec.chatId, spec.limit, force);
@@ -2270,6 +2373,29 @@ export class AxeDataHub {
       }
       if (unobservedSearches.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedSearches.length > 0) {
+      hasUnobservedRemaining = true;
+    }
+
+    // 2b. Resource search slices
+    const unobservedResSearches: ResourceSearchSlice[] = [];
+    for (const s of this.resourceSearches.values()) {
+      if (s.refCount > 0) continue;
+      if (s.lastUnobservedAt !== null && now - s.lastUnobservedAt >= this.lingerMs) {
+        s.inFlight?.controller.abort();
+        this.resourceSearches.delete(s.key);
+      } else {
+        unobservedResSearches.push(s);
+      }
+    }
+    if (unobservedResSearches.length > this.maxUnobservedSearches) {
+      unobservedResSearches.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
+      const excess = unobservedResSearches.length - this.maxUnobservedSearches;
+      for (let i = 0; i < excess; i++) {
+        unobservedResSearches[i].inFlight?.controller.abort();
+        this.resourceSearches.delete(unobservedResSearches[i].key);
+      }
+      if (unobservedResSearches.length > excess) hasUnobservedRemaining = true;
+    } else if (unobservedResSearches.length > 0) {
       hasUnobservedRemaining = true;
     }
 
@@ -2377,6 +2503,20 @@ export class AxeDataHub {
           chats,
           next: slice?.next ?? null,
           loadingMore: slice?.loadingMore ?? false,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "search.resources": {
+        const slice = this.resourceSearches.get(resourceSearchKey(spec));
+        const snap: SearchResourcesSnapshot = {
+          kind: "search.resources",
+          q: spec.q.trim(),
+          status: slice?.status ?? "idle",
+          items: slice?.items ?? [],
+          facets: slice?.facets ?? {},
+          nextCursor: slice?.nextCursor ?? null,
+          unsupported: slice?.unsupported ?? false,
           error: slice?.error ?? null,
         };
         return snap;
@@ -2522,6 +2662,134 @@ export class AxeDataHub {
     }
   }
 
+  private ensureResourceSearchSlice(spec: { q: string; kinds?: SearchKind[]; scope?: string; limit?: number }): ResourceSearchSlice {
+    const key = resourceSearchKey(spec);
+    let slice = this.resourceSearches.get(key);
+    if (!slice) {
+      slice = {
+        key,
+        q: spec.q.trim(),
+        kinds: spec.kinds ? [...new Set(spec.kinds)] : undefined,
+        scope: spec.scope,
+        limit: spec.limit,
+        items: [],
+        facets: {},
+        nextCursor: null,
+        unsupported: false,
+        status: "idle",
+        error: null,
+        updatedAt: 0,
+        rev: 0,
+        inFlight: null,
+        refCount: 0,
+        lastUnobservedAt: null,
+      };
+      this.resourceSearches.set(key, slice);
+    }
+    return slice;
+  }
+
+  private invalidateResourceSearches(): void {
+    for (const slice of this.resourceSearches.values()) {
+      slice.updatedAt = 0;
+      if (slice.refCount > 0 && this.connected) {
+        void this.fetchResourceSearch(
+          {
+            q: slice.q,
+            ...(slice.kinds ? { kinds: slice.kinds } : {}),
+            ...(slice.scope ? { scope: slice.scope } : {}),
+            ...(slice.limit !== undefined ? { limit: slice.limit } : {}),
+          },
+          true,
+        );
+      }
+    }
+  }
+
+  private async fetchResourceSearch(
+    spec: { q: string; kinds?: SearchKind[]; scope?: string; limit?: number },
+    force: boolean,
+  ): Promise<void> {
+    if (!this.connected || this.disposed) return;
+    const slice = this.ensureResourceSearchSlice(spec);
+    if (!this.transport.searchResources) {
+      slice.status = "ready";
+      slice.unsupported = true;
+      slice.items = [];
+      slice.facets = {};
+      slice.error = null;
+      slice.updatedAt = this.clock.now();
+      slice.rev++;
+      this.notifyResourceSearch(slice.key);
+      return;
+    }
+    const now = this.clock.now();
+    if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.resourceSearch) {
+      return;
+    }
+    if (slice.inFlight && !force) return;
+    if (slice.inFlight) {
+      slice.inFlight.controller.abort();
+      slice.inFlight = null;
+    }
+    const controller = new AbortController();
+    const epoch = this.epoch;
+    const startSeq = this.liveSeq;
+    const promise = (async () => {
+      const res = await this.transport.searchResources!(
+        {
+          q: slice.q,
+          ...(slice.kinds ? { kinds: slice.kinds } : {}),
+          ...(slice.scope ? { scope: slice.scope } : {}),
+          ...(slice.limit !== undefined ? { limit: slice.limit } : {}),
+        },
+        controller.signal,
+      );
+      if (this.disposed || epoch !== this.epoch || slice.inFlight?.controller !== controller) return;
+      slice.inFlight = null;
+
+      if (res.ok) {
+        slice.items = res.value.items ?? [];
+        slice.facets = (res.value.facets as Record<string, SearchFacet>) ?? {};
+        slice.nextCursor = res.value.next_cursor ?? null;
+        slice.unsupported = false;
+        slice.status = "ready";
+        slice.error = null;
+        slice.updatedAt = this.clock.now();
+        slice.rev++;
+      } else if (res.status === 404) {
+        // Graceful older-server fallback when GET /api/search does not exist.
+        slice.items = [];
+        slice.facets = {};
+        slice.nextCursor = null;
+        slice.unsupported = true;
+        slice.status = "ready";
+        slice.error = null;
+        slice.updatedAt = this.clock.now();
+        slice.rev++;
+      } else {
+        slice.status = "error";
+        slice.error = res.error;
+        slice.rev++;
+      }
+      this.notifyResourceSearch(slice.key);
+    })();
+    slice.inFlight = { controller, epoch, startSeq, promise };
+    if (slice.status === "idle") {
+      slice.status = "loading";
+      this.notifyResourceSearch(slice.key);
+    }
+    await promise;
+  }
+
+  private notifyResourceSearch(key: string): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "search.resources" && resourceSearchKey(sub.spec) === key) {
+        this.emitSub(sub);
+      }
+    }
+  }
+
   private notifyMessages(chatId: number): void {
     for (const sub of this.subs.values()) {
       if (sub.spec.kind === "chat.messages" && sub.spec.chatId === chatId) {
@@ -2611,6 +2879,12 @@ export class AxeDataHub {
         s.inFlight = null;
       }
     }
+    for (const s of this.resourceSearches.values()) {
+      if (s.inFlight) {
+        s.inFlight.controller.abort();
+        s.inFlight = null;
+      }
+    }
     for (const c of this.refControllers) c.abort();
     this.refControllers.clear();
     this.refInFlight.clear();
@@ -2653,5 +2927,11 @@ function touchKey(scope: TouchScope): string {
   if (scope.kind === "chat.messages") return `chat.messages:${scope.chatId}`;
   if (scope.kind === "form.detail") return `form.detail:${scope.formId}`;
   if (scope.kind === "node.stt") return `node.stt:${scope.node}`;
+  if (scope.kind === "search.resources") return resourceSearchKey(scope);
   return `chats.search:${scope.limit ?? DEFAULT_SEARCH_LIMIT}:${scope.chatKind ?? ""}:${scope.q.trim()}`;
+}
+
+function resourceSearchKey(spec: { q?: string; kinds?: SearchKind[]; scope?: string; limit?: number }): string {
+  const kinds = spec.kinds && spec.kinds.length > 0 ? [...new Set(spec.kinds)].sort().join(",") : "all";
+  return `search.resources:${kinds}:${spec.scope ?? ""}:${spec.limit ?? ""}:${(spec.q ?? "").trim()}`;
 }

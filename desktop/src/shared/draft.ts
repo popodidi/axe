@@ -1,0 +1,127 @@
+/**
+ * Canonical-only draft serialization (DraftStore v2) and untrusted clipboard
+ * token validation for inline primitive mentions.
+ *
+ * Security invariant: resolved titles, filenames, and snippets are NEVER
+ * persisted in drafts or trusted from clipboard payloads. Only canonical
+ * `(kind, id)` identities and text offsets are stored; display labels are
+ * always revalidated live via `GET /api/refs` under current permissions.
+ */
+import type { SearchKind } from "./api-types";
+
+export const MENTION_CAP = 32;
+export const DRAFT_V2_PREFIX = "\u0000AXE_DRAFT_V2:";
+export const CLIPBOARD_MIME = "application/x-axe-composer+json";
+
+export type DraftMention = {
+  offset: number;
+  length: number;
+  kind: SearchKind;
+  id: string;
+};
+
+export type CanonicalDraft = {
+  text: string;
+  mentions: DraftMention[];
+};
+
+export type StoredDraftEntry = string | CanonicalDraft;
+
+const VALID_KINDS = new Set<string>(["bot", "task", "doc", "blob"]);
+
+/** Checks whether a `(kind, id)` pair has valid canonical reference syntax. */
+export function isValidMentionRef(kind: unknown, id: unknown): kind is SearchKind {
+  if (typeof kind !== "string" || !VALID_KINDS.has(kind)) return false;
+  if (typeof id !== "string" || id.length === 0 || id.length > 512) return false;
+  // Reject control chars and whitespace in canonical ids.
+  for (let i = 0; i < id.length; i++) {
+    const code = id.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return false;
+  }
+  if (kind === "task") return /^[0-9]+$/.test(id);
+  if (kind === "bot") return /^[a-z0-9][a-z0-9-]{0,39}$/.test(id);
+  if (kind === "blob") return /^[a-f0-9]{64}$/i.test(id);
+  if (kind === "doc") return !id.startsWith("/") && !id.includes("..");
+  return false;
+}
+
+/**
+ * Validates and sanitizes an untrusted `{ text, mentions }` payload (from disk
+ * or rich clipboard). Strips all non-canonical properties, drops overlapping,
+ * out-of-bounds, or malformed mentions, and enforces `MENTION_CAP`.
+ */
+export function sanitizeCanonicalDraft(raw: unknown): CanonicalDraft | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.text !== "string") return null;
+  const text = rec.text;
+  const out: DraftMention[] = [];
+  if (Array.isArray(rec.mentions)) {
+    const candidates: DraftMention[] = [];
+    for (const m of rec.mentions) {
+      if (!m || typeof m !== "object") continue;
+      const mr = m as Record<string, unknown>;
+      if (!isValidMentionRef(mr.kind, mr.id)) continue;
+      const offset = mr.offset;
+      const length = mr.length;
+      if (
+        typeof offset !== "number" ||
+        typeof length !== "number" ||
+        !Number.isSafeInteger(offset) ||
+        !Number.isSafeInteger(length) ||
+        offset < 0 ||
+        length <= 0 ||
+        offset + length > text.length
+      ) {
+        continue;
+      }
+      const id = mr.kind === "blob" ? (mr.id as string).toLowerCase() : (mr.id as string);
+      const token = `${mr.kind}:${id}`;
+      // Verify the underlying text slice matches the canonical token so
+      // untrusted payloads cannot spoof text/mention boundaries.
+      if (text.slice(offset, offset + length) !== token) continue;
+      candidates.push({ offset, length, kind: mr.kind, id });
+    }
+    candidates.sort((a, b) => a.offset - b.offset);
+    let cursor = 0;
+    for (const c of candidates) {
+      if (out.length >= MENTION_CAP) break;
+      if (c.offset < cursor) continue;
+      out.push(c);
+      cursor = c.offset + c.length;
+    }
+  }
+  return { text, mentions: out };
+}
+
+/** Encodes a canonical draft into the wire string passed over `getDraft`/`setDraft` IPC. */
+export function encodeDraftWire(draft: CanonicalDraft): string {
+  if (draft.mentions.length === 0) return draft.text;
+  return DRAFT_V2_PREFIX + JSON.stringify({ text: draft.text, mentions: draft.mentions });
+}
+
+/** Decodes a wire string (plain v1 string or v2 canonical envelope) into a `CanonicalDraft`. */
+export function decodeDraftWire(raw: string): CanonicalDraft {
+  if (raw.startsWith(DRAFT_V2_PREFIX)) {
+    try {
+      const parsed = JSON.parse(raw.slice(DRAFT_V2_PREFIX.length));
+      const clean = sanitizeCanonicalDraft(parsed);
+      if (clean) return clean;
+    } catch {
+      // Fall back to empty/plain on corrupt envelope.
+    }
+  }
+  return { text: raw, mentions: [] };
+}
+
+/** Converts a wire string into the canonical-only `DraftStore` v2 disk entry. */
+export function wireToStoredEntry(raw: string): StoredDraftEntry {
+  const decoded = decodeDraftWire(raw);
+  return decoded.mentions.length > 0 ? decoded : decoded.text;
+}
+
+/** Converts a `DraftStore` v2 (or v1) disk entry back to the IPC wire string. */
+export function storedEntryToWire(entry: StoredDraftEntry): string {
+  if (typeof entry === "string") return entry;
+  return encodeDraftWire(entry);
+}

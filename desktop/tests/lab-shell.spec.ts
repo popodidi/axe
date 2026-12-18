@@ -343,7 +343,7 @@ test("full-area left chat list: selection, unread, per-chat drafts, toggle, keyb
     lab.api.say(2, "bot:ops", "All pods healthy.");
     lab.api.say(2, "bot:ops", "Cluster check complete.");
   });
-  const primaryInput = page.locator('[data-pane="primary"] textarea[data-composer="primary"]');
+  const primaryInput = page.locator('[data-pane="primary"] [data-composer="primary"]');
   await primaryInput.fill("Draft for cos kept across chat switches");
 
   // Wide floating mode stays focused on chat (no left chat list).

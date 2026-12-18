@@ -153,8 +153,8 @@ export function Hud({
     const s = store.getState();
     const pane = s.threadId !== null || s.threadDraft !== null ? "thread" : "primary";
     (
-      card.current?.querySelector<HTMLTextAreaElement>(`[data-pane="${pane}"] textarea`) ??
-      card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea')
+      card.current?.querySelector<HTMLElement>(`[data-pane="${pane}"] [data-composer-input]`) ??
+      card.current?.querySelector<HTMLElement>('[data-pane="primary"] [data-composer-input]')
     )?.focus();
   };
   /** When toggling form crosses the wide/narrow thread breakpoint, the button
@@ -171,13 +171,13 @@ export function Hud({
     });
   };
   /** Focus left the thread's composer: writing goes on in the chat's. */
-  const typingInThread = () => !!document.activeElement?.matches('[data-pane="thread"] textarea');
+  const typingInThread = () => !!document.activeElement?.matches('[data-pane="thread"] [data-composer-input]');
   /** After a thread closes: the chat's composer when one was writing in
    * the thread (task 3826: the thread's composer had taken focus on open),
    * else what opened the thread. */
   const returnFocus = useCallback((typing: boolean) => {
     const o = opener.current;
-    const main = () => card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea')?.focus();
+    const main = () => card.current?.querySelector<HTMLElement>('[data-pane="primary"] [data-composer-input]')?.focus();
     requestAnimationFrame(() => {
       const s = store.getState();
       if (s.threadId !== null || s.threadDraft !== null) return;

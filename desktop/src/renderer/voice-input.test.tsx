@@ -17,7 +17,7 @@ import { elapsedText } from "./components/voice";
 import { reloadVoicePrefs, VOICE_PREFS_KEY } from "./voice-prefs";
 import { AUTO_STOP_MS, MAX_VOICE_MS } from "../shared/voice";
 
-const composer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]')!;
+const composer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
 const strip = () => screen.queryByTestId("voice-strip");
 const sends = (api: MockApi) => api.calls.filter((c) => c.method === "sendMessage");
 const transcribes = (api: MockApi) => api.calls.filter((c) => c.method === "transcribe");

@@ -18,7 +18,7 @@ import { openSettings } from "../test/settings";
 import { MODEL_READY } from "./components/composer";
 import { reloadVoicePrefs } from "./voice-prefs";
 
-const composer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]')!;
+const composer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
 const calls = (api: MockApi, method: string) => api.calls.filter((c) => c.method === method).map((c) => c.args);
 
 async function ready(api = new MockApi()) {

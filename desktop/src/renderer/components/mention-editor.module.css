@@ -1,0 +1,97 @@
+.host {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: var(--composer-max-height);
+  overflow-y: auto;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  color: var(--text-primary);
+}
+
+.host :global(.ProseMirror) {
+  outline: none;
+  min-height: var(--lh-body);
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: var(--space-4px);
+}
+
+.host :global(.ProseMirror p) {
+  margin: 0;
+}
+
+.placeholder {
+  position: absolute;
+  top: var(--space-4px);
+  left: var(--space-4px);
+  right: var(--space-4px);
+  pointer-events: none;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4px);
+  vertical-align: baseline;
+  max-width: min(calc(var(--space-8) * 3 + var(--space-6)), 85%);
+  padding: 0 var(--space-6px);
+  margin: 0 var(--space-2px);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: var(--border-subtle);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-primary);
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pill[data-unavailable="true"] {
+  border-style: dashed;
+  color: var(--text-tertiary);
+}
+
+.pill[data-resolved="false"] .pillText {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.pillIcon {
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--text-secondary);
+}
+
+.pillText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capNotice {
+  font-size: var(--text-caption);
+  color: var(--text-tertiary);
+  padding: var(--space-2px) 0 0;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

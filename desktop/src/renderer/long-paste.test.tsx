@@ -23,7 +23,7 @@ import {
   titleOfPastedText,
 } from "./components/long-paste";
 
-const composer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]')!;
+const composer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
 const chips = () => [...document.querySelectorAll<HTMLLIElement>('[data-pane="primary"] [aria-label="Attachments"] li')];
 
 function makePayload(header: string, minLen = LONG_PASTE_THRESHOLD): string {
@@ -314,8 +314,8 @@ describe("composer long plain-text paste", () => {
     // Draft + attachment send in thread composer.
     const hello = [...document.querySelectorAll("article")].find((a) => a.textContent?.includes("Hello, I am"))!;
     await app.user.click(within(hello).getByRole("button", { name: "Reply in thread" }));
-    await eventually(() => expect(document.querySelector('[data-pane="thread"] textarea[data-composer="thread"]')).toBeTruthy());
-    const threadBox = document.querySelector<HTMLTextAreaElement>('[data-pane="thread"] textarea[data-composer="thread"]')!;
+    await eventually(() => expect(document.querySelector('[data-pane="thread"] [data-composer="thread"]')).toBeTruthy());
+    const threadBox = document.querySelector<HTMLElement>('[data-pane="thread"] [data-composer="thread"]')!;
     const threadChips = () => [...document.querySelectorAll<HTMLLIElement>('[data-pane="thread"] [aria-label="Attachments"] li')];
 
     fireEvent.change(threadBox, { target: { value: "See attached handoff" } });

@@ -19,6 +19,11 @@ import type {
   ResolvedRef,
   Result,
   RuntimesView,
+  SearchFacet,
+  SearchItem,
+  SearchKind,
+  SearchQuery,
+  SearchResponse,
   SttView,
   WebLogin,
 } from "@axe-os/api-types";
@@ -35,7 +40,8 @@ export type AxeTransport = {
   pageChats(q: ChatQuery, signal?: AbortSignal): Promise<Result<ChatPage>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }, signal?: AbortSignal): Promise<Result<ChatMessage[]>>;
   resolveRefs(refs: string[], signal?: AbortSignal): Promise<Result<ResolvedRef[]>>;
-  sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }): Promise<Result<ChatMessage>>;
+  searchResources?(q: SearchQuery, signal?: AbortSignal): Promise<Result<SearchResponse>>;
+  sendMessage(m: { chatId: number; text: string; refs?: string[]; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }): Promise<Result<ChatMessage>>;
   editMessage(chatId: number, msgId: number, body: MessageEditBody): Promise<Result<ChatMessage>>;
   pressButton(chatId: number, msgId: number, data: string, idempotencyKey: string): Promise<Result<ChatMessage>>;
   openThread(chatId: number, msgId: number): Promise<Result<Chat>>;
@@ -74,6 +80,7 @@ export type HubEvent =
 export type ViewSpec =
   | { kind: "chats.summary" }
   | { kind: "chats.search"; q: string; chatKind?: ChatSearchKind; limit: number }
+  | { kind: "search.resources"; q: string; kinds?: SearchKind[]; scope?: string; limit?: number }
   | { kind: "chat.messages"; chatId: number; limit: number }
   | { kind: "refs.batch"; refs: string[] }
   | { kind: "bots.list" }
@@ -158,9 +165,21 @@ export type NodeSttSnapshot = {
   error: string | null;
 };
 
+export type SearchResourcesSnapshot = {
+  kind: "search.resources";
+  status: ViewStatus;
+  q: string;
+  items: SearchItem[];
+  facets: Record<string, SearchFacet>;
+  nextCursor: string | null;
+  unsupported: boolean;
+  error: string | null;
+};
+
 export type ViewSnapshot =
   | ChatsSummarySnapshot
   | ChatsSearchSnapshot
+  | SearchResourcesSnapshot
   | ChatMessagesSnapshot
   | RefsBatchSnapshot
   | BotsListSnapshot
@@ -174,21 +193,23 @@ export type ViewSnapshotFor<S extends ViewSpec> =
     ? ChatsSummarySnapshot
     : S extends { kind: "chats.search" }
       ? ChatsSearchSnapshot
-      : S extends { kind: "chat.messages" }
-        ? ChatMessagesSnapshot
-        : S extends { kind: "refs.batch" }
-          ? RefsBatchSnapshot
-          : S extends { kind: "bots.list" }
-            ? BotsListSnapshot
-            : S extends { kind: "nodes.list" }
-              ? NodesListSnapshot
-              : S extends { kind: "runtimes.list" }
-                ? RuntimesListSnapshot
-                : S extends { kind: "form.detail" }
-                  ? FormDetailSnapshot
-                  : S extends { kind: "node.stt" }
-                    ? NodeSttSnapshot
-                    : never;
+      : S extends { kind: "search.resources" }
+        ? SearchResourcesSnapshot
+        : S extends { kind: "chat.messages" }
+          ? ChatMessagesSnapshot
+          : S extends { kind: "refs.batch" }
+            ? RefsBatchSnapshot
+            : S extends { kind: "bots.list" }
+              ? BotsListSnapshot
+              : S extends { kind: "nodes.list" }
+                ? NodesListSnapshot
+                : S extends { kind: "runtimes.list" }
+                  ? RuntimesListSnapshot
+                  : S extends { kind: "form.detail" }
+                    ? FormDetailSnapshot
+                    : S extends { kind: "node.stt" }
+                      ? NodeSttSnapshot
+                      : never;
 
 export type ChatsSummaryDiff = {
   kind: "chats.summary";
@@ -270,11 +291,12 @@ export type TouchScope =
   | "runtimes"
   | { kind: "chat.messages"; chatId: number }
   | { kind: "chats.search"; q: string; chatKind?: ChatSearchKind; limit?: number }
+  | { kind: "search.resources"; q?: string; kinds?: SearchKind[]; scope?: string; limit?: number }
   | { kind: "form.detail"; formId: string }
   | { kind: "node.stt"; node: string };
 
 export type HubAction =
-  | { type: "sendMessage"; chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }
+  | { type: "sendMessage"; chatId: number; text: string; refs?: string[]; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }
   | { type: "editMessage"; chatId: number; msgId: number; body: MessageEditBody }
   | { type: "pressButton"; chatId: number; msgId: number; data: string; idempotencyKey: string }
   | { type: "openThread"; chatId: number; msgId: number }

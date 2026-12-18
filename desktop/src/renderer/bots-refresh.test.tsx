@@ -12,7 +12,7 @@ import { botOf, MockApi } from "../test/mock-api";
 import { eventually, mountApp, settle } from "../test/render";
 import { BOTS_FRESH_MS, BOTS_REFRESH_DEBOUNCE_MS } from "./hub-client";
 
-const composer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]');
+const composer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]');
 const toggleCmdk = () => fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
 const startable = () =>
   screen

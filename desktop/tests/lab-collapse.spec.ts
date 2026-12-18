@@ -230,7 +230,7 @@ test("threads collapse both root and replies independently; incidental updates k
   await expect(rootInThread.getByTestId("message-expand-toggle")).toHaveText("Show more");
 
   // Send a first reply to materialize the thread, then add a long bot reply.
-  const box = page.locator('[data-pane="thread"] textarea[data-composer="thread"]');
+  const box = page.locator('[data-pane="thread"] [data-composer="thread"]');
   await box.fill("Opening thread discussion");
   await box.press("Enter");
   await expect(threadLane(page)).toContainText("Opening thread discussion");

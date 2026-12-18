@@ -34,7 +34,7 @@ test("long plain-text paste card -> keyboard restore -> editable content -> send
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
 
-  const input = page.locator('[data-pane="primary"] textarea[data-composer="primary"]');
+  const input = page.locator('[data-pane="primary"] [data-composer="primary"]');
   await expect(input).toBeVisible();
   await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
   await input.fill("Before [target] After");
@@ -46,7 +46,7 @@ test("long plain-text paste card -> keyboard restore -> editable content -> send
   });
 
   const handoff = syntheticHandoff("# Handoff — Release Checklist");
-  await pastePlainText(page, '[data-pane="primary"] textarea[data-composer="primary"]', handoff);
+  await pastePlainText(page, '[data-pane="primary"] [data-composer="primary"]', handoff);
 
   const cards = page.locator('[data-pane="primary"] [aria-label="Attachments"] li[data-kind="text"]');
   await expect(cards).toHaveCount(1);
@@ -102,7 +102,7 @@ test("long plain-text paste card -> keyboard restore -> editable content -> send
   // Clear draft, paste a fresh long handoff, and send attachment-only.
   await input.fill("");
   const sendHandoff = syntheticHandoff("# Synthetic Build Notes");
-  await pastePlainText(page, '[data-pane="primary"] textarea[data-composer="primary"]', sendHandoff);
+  await pastePlainText(page, '[data-pane="primary"] [data-composer="primary"]', sendHandoff);
   await expect(cards).toHaveCount(1);
   await expect(cards.nth(0)).toHaveAttribute("data-status", "ready");
   await input.focus();
@@ -118,7 +118,7 @@ test("long plain-text paste card -> keyboard restore -> editable content -> send
   // Light theme verification with card visible.
   await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
   await input.fill("Please review this handoff:");
-  await pastePlainText(page, '[data-pane="primary"] textarea[data-composer="primary"]', syntheticHandoff("# Light Theme Handoff — Very Long Title That Truncates Safely In Narrow Containers"));
+  await pastePlainText(page, '[data-pane="primary"] [data-composer="primary"]', syntheticHandoff("# Light Theme Handoff — Very Long Title That Truncates Safely In Narrow Containers"));
   await expect(cards).toHaveCount(1);
   await expect(cards.nth(0)).toHaveAttribute("data-status", "ready");
   await page.mouse.move(5, 5);
@@ -148,12 +148,12 @@ test("thread composer converts long plain-text paste, restores to field, and sen
   await hello.hover();
   await hello.getByRole("button", { name: "Reply in thread" }).click();
 
-  const threadInput = page.locator('[data-pane="thread"] textarea[data-composer="thread"]');
+  const threadInput = page.locator('[data-pane="thread"] [data-composer="thread"]');
   await expect(threadInput).toBeVisible();
   await threadInput.fill("Thread context: ");
 
   const threadHandoff = syntheticHandoff("# Thread Handoff — Trace");
-  await pastePlainText(page, '[data-pane="thread"] textarea[data-composer="thread"]', threadHandoff);
+  await pastePlainText(page, '[data-pane="thread"] [data-composer="thread"]', threadHandoff);
 
   const threadCards = page.locator('[data-pane="thread"] [aria-label="Attachments"] li[data-kind="text"]');
   await expect(threadCards).toHaveCount(1);
