@@ -18,14 +18,15 @@ const say = (page: Page, sender: string, text: string, refs: string[] = []) =>
   page.evaluate(({ sender, text, refs }) => (window as unknown as Lab).lab.api.say(1, sender, text, { refs }), { sender, text, refs });
 const message = (page: Page, text: string) => page.locator('[data-pane="primary"] article').filter({ hasText: text });
 const expand = async (page: Page) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByLabel("Message", { exact: true }).focus();
-  await page.keyboard.press(`${mod}+Shift+F`);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
   await expect.poll(async () => (await rect(page.getByTestId("chat-surface"))).width).toBeGreaterThanOrEqual(820);
   await page.waitForTimeout(300);
 };
 
 test("bubbles: a small gap on the empty side when narrow, a reading width when wide; the same in the thread", async ({ page }, info) => {
+  await page.setViewportSize({ width: 720, height: 820 });
   await page.goto("/");
   await say(page, "bot:cos", LONG);
   await say(page, "owner", `Mine: ${LONG.replace(/Status: the gallery/g, "the list")}`);
@@ -62,6 +63,7 @@ test("bubbles: a small gap on the empty side when narrow, a reading width when w
 });
 
 test("a long ref chip stays on one line inside its bubble, cut with an ellipsis, the file name in view", async ({ page }, info) => {
+  await page.setViewportSize({ width: 720, height: 820 });
   await page.goto("/");
   // A found doc whose title is long, beside the raw (unresolved) path.
   await page.evaluate(
@@ -210,6 +212,7 @@ test("wide: the thread pane slides in and out; the chat shrinks and grows with i
 });
 
 test("narrow: the thread pane slides over the chat from the right and back; the chat keeps its width", async ({ page }) => {
+  await page.setViewportSize({ width: 840, height: 820 });
   await page.goto("/");
   await say(page, "bot:cos", LONG);
   const surface = await rect(page.getByTestId("chat-surface"));
@@ -250,6 +253,7 @@ test.describe("reduced motion", () => {
 });
 
 test("Show in chat: the main chat loads older history to the thread's root, scrolls to it and marks it", async ({ page }, info) => {
+  await page.setViewportSize({ width: 720, height: 820 });
   await page.goto("/?state=history");
   await page.getByLabel("Message", { exact: true }).focus();
   await page.keyboard.press(`${mod}+K`);

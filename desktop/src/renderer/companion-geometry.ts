@@ -17,11 +17,10 @@ export const FRAME = 8;
 /** What a floating form keeps clear of the workspace's sides (`--hud-edge`). */
 const EDGE = 24;
 const PILL = { w: 430, h: 48, bottom: 26 };
-const CARD = { w: 688, h: 0.68, drop: 8 };
 const FOCUS = { w: 1120, wf: 0.94, hf: 0.89, edge: 16 };
 
 /** Each form's corner radius (`--companion-radius-*`). */
-export const RADIUS: Record<Form, number> = { pill: 24, card: 24, focus: 22, side: 16 };
+export const RADIUS: Record<Form, number> = { pill: 24, focus: 22, full: 0, side: 16 };
 
 /** The workspace's left and right insets from the window's edges. */
 export function workspaceInsets(form: Form, side: CompanionSide, width: number) {
@@ -37,16 +36,12 @@ export function workspaceRect(win: { w: number; h: number }, form: Form, side: C
 /** The companion's rect in `form`. */
 export function companionRect(win: { w: number; h: number }, form: Form, side: CompanionSide, width: number): Rect {
   if (form === "side") return { x: side === "left" ? FRAME : win.w - FRAME - width, y: CHROME, w: width, h: Math.max(0, win.h - CHROME - FRAME) };
+  if (form === "full") return { x: 0, y: CHROME, w: Math.max(0, win.w), h: Math.max(0, win.h - CHROME) };
   const ws = workspaceRect(win, form, side, width);
   const fit = (w: number) => Math.max(0, Math.min(w, ws.w - 2 * EDGE));
   if (form === "pill") {
     const w = fit(PILL.w);
     return { x: ws.x + (ws.w - w) / 2, y: ws.y + ws.h - PILL.bottom - PILL.h, w, h: PILL.h };
-  }
-  if (form === "card") {
-    const w = fit(CARD.w);
-    const h = Math.round(ws.h * CARD.h);
-    return { x: ws.x + (ws.w - w) / 2, y: ws.y + (ws.h - h) / 2 + CARD.drop, w, h };
   }
   const w = fit(Math.min(Math.round(ws.w * FOCUS.wf), FOCUS.w));
   const h = Math.max(0, Math.min(Math.round(ws.h * FOCUS.hf), ws.h - 2 * FOCUS.edge));

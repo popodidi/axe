@@ -90,7 +90,7 @@ that server alone (a profile kept in memory, never saved), with a key from
 four forms, `pill`, `card` (default), `focus` and `side` (docked on the
 profile's companion side, `width` 320-560 px), with `lastFloat` (where ⌘B
 floats back to) and the layers over it (⌘K, lightbox, recording, thread).
-Keys live in `components/hud.tsx`: ⌘K search, ⌘⇧F Card/Focus, ⌘B
+Keys live in `components/hud.tsx`: ⌘K search, ⌘⇧F Focus (wide)/Full area, ⌘B
 dock/float, ⌘. `takeOver` (the seam remote control will use; nothing to take
 over yet), Esc closes the topmost layer (docked: only the thread).
 

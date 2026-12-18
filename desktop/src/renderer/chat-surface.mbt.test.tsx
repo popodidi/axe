@@ -20,10 +20,10 @@ import type { ConnStatus } from "../shared/ipc";
 import { MockApi } from "../test/mock-api";
 import { COMMAND, SEED, eventually, mountApp, settle } from "../test/render";
 
-type Form = "pill" | "card" | "focus" | "side";
+type Form = "pill" | "focus" | "full" | "side";
 type Model = {
   form: Form;
-  lastFloat: "card" | "focus";
+  lastFloat: "focus" | "full";
   chat: 1 | 2 | 3;
   thread: boolean;
   cmdk: boolean;
@@ -36,7 +36,7 @@ type Real = { api: MockApi; app: ReturnType<typeof mountApp> };
 
 const config = mbtConfig({ cases: 100, seed: SEED });
 const cov = new Coverage("chat-surface", {
-  states: ["pill", "card", "focus", "side", "thread", "cmdk", "lightbox", "recording", "blocked"],
+  states: ["pill", "focus", "full", "side", "thread", "cmdk", "lightbox", "recording", "blocked"],
   transitions: ["esc", "pill", "expand", "dock", "thread", "cmdk", "pick", "type", "send", "restart", "press", "lightbox", "record", "stop_voice", "conn", "html"],
   guards: ["press:single_submit", "composer:writable"],
   invariants: ["form", "layers", "drafts_on_disk", "readonly_no_composer", "thread_no_reply_action", "no_raw_html", "composer_shows_draft"],
@@ -121,7 +121,7 @@ class Esc extends Cmd {
     else if (m.form === "pill") return;
     else if (m.thread) m.thread = false;
     else if (m.form === "side") return;
-    else if (m.form === "focus") Object.assign(m, { form: "card", lastFloat: "card" });
+    else if (m.form === "full") Object.assign(m, { form: "focus", lastFloat: "focus" });
     else m.form = "pill";
   }
 }
@@ -131,7 +131,7 @@ class Pill extends Cmd {
   check = (m: Readonly<Model>) => m.form === "pill" && !m.cmdk;
   async apply(m: Model, r: Real) {
     await r.app.user.click(screen.getByTestId("hud-pill"));
-    m.form = "card";
+    Object.assign(m, { form: "focus", lastFloat: "focus" });
   }
 }
 
@@ -141,7 +141,7 @@ class Expand extends Cmd {
   async apply(m: Model) {
     fireEvent.keyDown(document.body, { key: "f", ctrlKey: true, shiftKey: true });
     if (m.form === "side") return;
-    m.form = m.lastFloat = m.form === "focus" ? "card" : "focus";
+    m.form = m.lastFloat = m.form === "full" ? "focus" : "full";
   }
 }
 
@@ -151,7 +151,7 @@ class Dock extends Cmd {
   async apply(m: Model) {
     fireEvent.keyDown(document.body, { key: "b", ctrlKey: true });
     if (m.form === "side") m.form = m.lastFloat;
-    else Object.assign(m, { form: "side", lastFloat: m.form === "focus" ? "focus" : "card" });
+    else Object.assign(m, { form: "side", lastFloat: m.form === "full" ? "full" : "focus" });
   }
 }
 
@@ -187,7 +187,7 @@ class Pick extends Cmd {
     const opt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === label)!;
     await r.app.user.click(opt);
     m.cmdk = false;
-    if (m.form === "pill") m.form = "card";
+    if (m.form === "pill") Object.assign(m, { form: "focus", lastFloat: "focus" });
     if (m.chat !== this.chat) Object.assign(m, { thread: false, recording: false });
     m.chat = this.chat;
   }
@@ -230,7 +230,7 @@ class Restart extends Cmd {
   async apply(m: Model, r: Real) {
     r.app.unmount();
     r.app = mountApp(r.api);
-    Object.assign(m, { form: "card", lastFloat: "card", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false });
+    Object.assign(m, { form: "focus", lastFloat: "focus", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false });
   }
 }
 
@@ -369,7 +369,7 @@ describe("ChatSurface in the companion (MBT)", () => {
           const api = new MockApi();
           seed(api);
           const real: Real = { api, app: mountApp(api) };
-          const model: Model = { form: "card", lastFloat: "card", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false, conn: "connected", drafts: new Map() };
+          const model: Model = { form: "focus", lastFloat: "focus", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false, conn: "connected", drafts: new Map() };
           await settle();
           await check(model, real);
           await fc.asyncModelRun(() => ({ model, real }), cmds);

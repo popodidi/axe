@@ -29,7 +29,7 @@
  * above the chat, with "Connect runtime ↗" to the Portal's Runtimes.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useCompanionLayout } from "../companion-motion";
+import { useCompanionLayout, useWindowSize } from "../companion-motion";
 import { clampWidth } from "../hud-store";
 import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
@@ -42,6 +42,7 @@ import { useHud, useHudStore } from "../hud-store";
 import { useConnection } from "../use-connection";
 import { BotPicker } from "./bot-picker";
 import { botState, STATE_LABEL, StateDot, WorkingGlyph } from "./bot-status";
+import { ChatListGlyph, ChatRail } from "./chat-rail";
 import { chatTitle, ChatSurface } from "./chat-surface";
 import { Cmdk } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
@@ -79,6 +80,8 @@ function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
 
 /** Arrow keys move the docked width this much. */
 const WIDTH_STEP = 16;
+/** Minimum window width to dock the full-area left chat list beside the conversation. */
+const FULL_RAIL_MIN_WIDTH = 760;
 
 export function Hud({
   onSettings,
@@ -120,7 +123,16 @@ export function Hud({
   const frame = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [refs] = useState(() => ({ frame, content, pill, chat: card }));
+  const win = useWindowSize();
   useCompanionLayout(refs, form, side, width);
+  const [chatListCollapsed, setChatListCollapsed] = useState(false);
+  const [narrowChatListOpen, setNarrowChatListOpen] = useState(false);
+  const isFull = form === "full";
+  const isNarrowFull = win.w < FULL_RAIL_MIN_WIDTH;
+  if (narrowChatListOpen && (!isFull || !isNarrowFull)) setNarrowChatListOpen(false);
+  const railDocked = isFull && !isNarrowFull && !chatListCollapsed;
+  const railOverlay = isFull && isNarrowFull && narrowChatListOpen;
+  const railVisible = railDocked || railOverlay;
   const unread = list.filter((c) => !isReadOnly(c, me)).reduce((n, c) => n + c.unread, 0);
   /** State (d): chats loaded, none to show. */
   const noChat = !!chats.data && pickDefault(list, me) === null;
@@ -284,17 +296,22 @@ export function Hud({
         e.preventDefault();
         store.getState().takeOver();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
+        if (railOverlay) {
+          e.preventDefault();
+          setNarrowChatListOpen(false);
+          return;
+        }
         const typing = typingInThread();
         const before = store.getState();
         const closed = before.escape();
         if (closed) e.preventDefault();
         if (closed === "thread") returnFocus(typing);
-        if (closed === "card") requestAnimationFrame(() => pill.current?.focus());
+        if (closed === "focus") requestAnimationFrame(() => pill.current?.focus());
       }
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [store, returnFocus]);
+  }, [store, returnFocus, railOverlay]);
 
   const openFromPill = () => {
     store.getState().open();
@@ -320,12 +337,29 @@ export function Hud({
 
   const docked = form === "side";
   const hasThread = threadId !== null || threadDraft !== null;
+  const chatListToggle = isFull ? (
+    <button
+      type="button"
+      className={styles.icon}
+      aria-label={railVisible ? "Hide chat list" : "Show chat list"}
+      title={railVisible ? "Hide chat list" : "Show chat list"}
+      aria-pressed={railVisible}
+      onClick={() => {
+        if (isNarrowFull) setNarrowChatListOpen((v) => !v);
+        else setChatListCollapsed((v) => !v);
+      }}
+      data-testid="chat-list-toggle"
+    >
+      <ChatListGlyph />
+    </button>
+  ) : undefined;
   const actions = (
     <>
       <button
         type="button"
         className={styles.icon}
         aria-label={docked ? "Float (⌘B)" : `Dock ${side} (⌘B)`}
+        title={docked ? "Float (⌘B)" : `Dock ${side} (⌘B)`}
         onClick={(e) => {
           store.getState().toggleDock();
           handoffFocus("dock", e.currentTarget);
@@ -339,21 +373,23 @@ export function Hud({
         <button
           type="button"
           className={styles.icon}
-          aria-label={form === "focus" ? "Card (⌘⇧F)" : "Focus (⌘⇧F)"}
-          aria-pressed={form === "focus"}
+          aria-label={isFull ? "Restore wide view (⌘⇧F)" : "Full area (⌘⇧F)"}
+          title={isFull ? "Restore wide view (⌘⇧F)" : "Full area (⌘⇧F)"}
+          aria-pressed={isFull}
           onClick={(e) => {
             store.getState().toggleFocus();
             handoffFocus("focus", e.currentTarget);
           }}
           data-companion-action="focus"
         >
-          {form === "focus" ? "⤡" : "⤢"}
+          {isFull ? "⤡" : "⤢"}
         </button>
       )}
       <button
         type="button"
         className={styles.icon}
-        aria-label={docked || hasThread ? "Collapse" : "Collapse (Esc)"}
+        aria-label={docked || isFull || hasThread ? "Collapse" : "Collapse (Esc)"}
+        title={docked || isFull || hasThread ? "Collapse" : "Collapse (Esc)"}
         onClick={() => {
           store.getState().collapse();
           requestAnimationFrame(() => pill.current?.focus());
@@ -455,6 +491,7 @@ export function Hud({
         }}
         onCloseThread={closeThread}
         onChat={(id) => store.getState().setChat(id)}
+        leading={chatListToggle}
         actions={actions}
       />
     );
@@ -504,7 +541,29 @@ export function Hud({
           aria-label="Chat"
         >
           {noRuntime && showsChat && <RuntimeBanner nodeRunning={nodeRunning} />}
-          {body}
+          <div className={styles.body}>
+            {showsChat && railVisible && (
+              <ChatRail
+                chats={list}
+                fresh={fresh}
+                me={me}
+                activeChatId={chatId}
+                overlay={railOverlay}
+                onSelectChat={(id, readOnly) => {
+                  const s = store.getState();
+                  s.setChat(id);
+                  if (!readOnly) s.focusComposer(id);
+                  if (railOverlay) setNarrowChatListOpen(false);
+                }}
+                onSelectBot={(botName) => {
+                  if (railOverlay) setNarrowChatListOpen(false);
+                  void openBot(botName);
+                }}
+                onClose={() => setNarrowChatListOpen(false)}
+              />
+            )}
+            <div className={styles.main}>{body}</div>
+          </div>
         </div>
         {docked && (
           <div

@@ -111,7 +111,11 @@ describe("RcHost", () => {
     const host = new RcHost({ ui: w.ui, info });
     expect(await host.handle(req("set", { "companion.form": "sideways" }))).toMatchObject({
       ok: false,
-      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, card, focus, side") },
+      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, focus, full, side") },
+    });
+    expect(await host.handle(req("set", { "companion.form": "card" }))).toMatchObject({
+      ok: false,
+      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, focus, full, side") },
     });
     expect(await host.handle(req("set", { "companion.width": 900 }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(await host.handle(req("set", { "companion.width": 400.5 }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });

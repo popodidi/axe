@@ -7,10 +7,14 @@
   inset: 0;
   z-index: var(--z-sticky);
   pointer-events: none;
-  --composer-radius: calc(var(--companion-radius-card) - var(--composer-inset));
+  --composer-radius: calc(var(--companion-radius-focus) - var(--composer-inset));
 }
 .stage[data-form="focus"] {
   --composer-radius: calc(var(--companion-radius-focus) - var(--composer-inset));
+}
+.stage[data-form="full"] {
+  --composer-inset: var(--composer-inset-side);
+  --composer-radius: var(--message-radius);
 }
 .stage[data-form="side"] {
   --composer-inset: var(--composer-inset-side);
@@ -43,6 +47,12 @@
 }
 .stage[data-form="focus"] .frame {
   border-radius: var(--companion-radius-focus);
+}
+.stage[data-form="full"] .frame {
+  border: 0;
+  border-top: var(--border-subtle);
+  border-radius: var(--companion-radius-full);
+  box-shadow: none;
 }
 .stage[data-form="side"] .frame {
   border-radius: var(--companion-radius-side);
@@ -148,8 +158,28 @@
 .stage[data-form="focus"] .card {
   border-radius: var(--companion-radius-focus);
 }
+.stage[data-form="full"] .card {
+  border: 0;
+  border-top: var(--border-subtle);
+  border-color: transparent;
+  border-radius: var(--companion-radius-full);
+}
 .stage[data-form="side"] .card {
   border-radius: var(--companion-radius-side);
+}
+.body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
 /* Docked: the inner edge drags the width. */

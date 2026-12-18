@@ -70,7 +70,7 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
   });
   const page = await app.firstWindow();
   const shell = page.locator("[data-form]").first();
-  await expect(shell).toHaveAttribute("data-form", "card", { timeout: 30_000 });
+  await expect(shell).toHaveAttribute("data-form", "focus", { timeout: 30_000 });
 
   // Listed once its socket registered.
   await expect.poll(() => rc("list").out, { timeout: 30_000 }).toContain(hostname());
@@ -81,8 +81,8 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
   const shown = rc("show");
   expect(shown.ok, shown.err).toBe(true);
   test.info().annotations.push({ type: "axe rc show", description: shown.out.trim() });
-  expect(shown.out).toContain('path companion.form = "card"');
-  expect(shown.out).toContain("pill|card|focus|side");
+  expect(shown.out).toContain('path companion.form = "focus"');
+  expect(shown.out).toContain("pill|focus|full|side");
   expect(shown.out).toContain("action search.open");
 
   // Moves the companion: docked, on the left, 420 px wide.
@@ -108,15 +108,15 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
   expect(rc("do", "search.open").out).toContain("search.open: done");
   await expect(page.getByTestId("cmdk-panel")).toBeVisible();
   await page.keyboard.press("Escape");
-  expect(rc("set", "companion.form=card").ok).toBe(true);
-  await expect(shell).toHaveAttribute("data-form", "card");
+  expect(rc("set", "companion.form=focus").ok).toBe(true);
+  await expect(shell).toHaveAttribute("data-form", "focus");
 
   // Watch streams: two isolated streams (one filtered to companion.form, one to companion.width via AXE_RC_CLIENT).
   const wForm = spawnWatch(["companion.form", "--client", hostname()]);
   const wWidth = spawnWatch(["companion.width"], { AXE_RC_CLIENT: hostname() });
   await expect.poll(() => wForm.events.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
   await expect.poll(() => wWidth.events.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
-  expect(wForm.events[0]).toMatchObject({ type: "snapshot", state: { "companion.form": "card" } });
+  expect(wForm.events[0]).toMatchObject({ type: "snapshot", state: { "companion.form": "focus" } });
   expect(wForm.events[0].state).not.toHaveProperty("companion.width");
   expect(wWidth.events[0]).toMatchObject({ type: "snapshot", state: { "companion.width": 420 } });
   expect(wWidth.events[0].state).not.toHaveProperty("companion.form");
@@ -131,12 +131,12 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
 
   // Local UI change (⌘B / Ctrl+B dock toggle): watched stream receives patch with higher rev.
   await page.keyboard.press(process.platform === "darwin" ? "Meta+b" : "Control+b");
-  await expect(shell).toHaveAttribute("data-form", "card", { timeout: 10_000 });
+  await expect(shell).toHaveAttribute("data-form", "focus", { timeout: 10_000 });
   await expect.poll(() => wForm.events.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
   const localPatch = wForm.events[wForm.events.length - 1];
   expect(localPatch.type).toBe("patch");
   expect(localPatch.rev as number).toBeGreaterThan(revAfterSet);
-  expect((localPatch.patch as Record<string, unknown>)["companion.form"]).toBe("card");
+  expect((localPatch.patch as Record<string, unknown>)["companion.form"]).toBe("focus");
 
   // Cancelling wWidth cleans up cleanly; subsequent width changes do not disturb wForm.
   wWidth.child.kill("SIGTERM");
@@ -296,7 +296,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     });
     const page = await app.firstWindow();
     const shell = page.locator("[data-form]").first();
-    await expect(shell).toHaveAttribute("data-form", "card", { timeout: 30_000 });
+    await expect(shell).toHaveAttribute("data-form", "focus", { timeout: 30_000 });
     await expect.poll(() => cliWith(ownerToken, null, "rc", "list").out, { timeout: 30_000 }).toContain(hostname());
 
     const run1 = await mintBotRun("rc-e2e-1");
@@ -375,9 +375,9 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     expect(afterTakeOver.ok).toBe(false);
     expect(afterTakeOver.err).toContain("rc_ended");
 
-    // Undo all reverts companion.form back to card!
+    // Undo all reverts companion.form back to focus!
     await page.getByTestId("rc-undo-all").click();
-    await expect(shell).toHaveAttribute("data-form", "card");
+    await expect(shell).toHaveAttribute("data-form", "focus");
 
     // Finish run1 on the server so cos's context can claim a fresh run2.
     const fin = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
@@ -434,11 +434,11 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     // Run4: Always allow continues pending write AND persists; reduced motion check!
     const run4 = await mintBotRun("rc-e2e-4");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    const pendingAlways = spawnCliWith(run4.token, "bot:cos", "rc", "set", "companion.form=focus");
+    const pendingAlways = spawnCliWith(run4.token, "bot:cos", "rc", "set", "companion.form=full");
     await expect(page.getByTestId("rc-consent-dialog")).toBeVisible({ timeout: 10_000 });
     await page.getByTestId("rc-consent-always").click();
     expect((await pendingAlways.done).ok).toBe(true);
-    await expect(shell).toHaveAttribute("data-form", "focus");
+    await expect(shell).toHaveAttribute("data-form", "full");
     await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
     if (galleryDir) await page.screenshot({ path: join(galleryDir, "07-reduced-motion-driving.png") });
     await page.emulateMedia({ reducedMotion: "no-preference" });

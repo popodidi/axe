@@ -165,17 +165,19 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 
 | Form | What it is | Get there |
 |---|---|---|
-| **Pill** | a bar at the bottom of the workspace: the bot, its status and unread count | **Esc** from the Card |
-| **Card** | the chat, centered on the workspace (the default) | click or type on the Pill; **Esc** from Focus |
-| **Focus** | the chat, large, centered on the workspace | **⌘⇧F** from the Card or the Pill (again: back to the Card) |
-| **Side** | the chat docked full height on the companion side; the workspace makes room | **⌘B** or **Dock** from any other form; **⌘B** again floats it back to the Card (or Focus, if it was in Focus) |
+| **Pill** | a bar at the bottom of the workspace: the bot, its status and unread count | **Esc** from Focus (wide) or **Collapse** |
+| **Focus** | the wide floating chat, centered on the workspace (the default) | click or type on the Pill; **Esc** or **Restore wide view** from Full area |
+| **Full** | the chat occupying the full app content area below the title bar, with a collapsible left chat list | **⌘⇧F** or **Full area** from Focus or the Pill (again: back to Focus) |
+| **Side** | the chat docked full height on the companion side; the workspace makes room | **⌘B** or **Dock** from any other form; **⌘B** again floats it back to Focus (or Full, if it was in Full) |
 
-- Floating forms center on the workspace, not the window. Docked, drag the
-  side's inner edge (or focus it and use the arrow keys) to set its width
-  from 320 to 560 px; the width is saved with the profile.
+- Floating forms center on the workspace, not the window. In **Full** mode,
+  the left chat list sits beside the conversation where space permits
+  (collapsing automatically into a toggleable drawer on narrow windows).
+  Docked, drag the side's inner edge (or focus it and use the arrow keys) to
+  set its width from 320 to 560 px; the width is saved with the profile.
 - **Esc** closes only the topmost thing: an image, ⌘K, a voice recording,
-  the thread, then Focus (to the Card) and the Card (to the Pill). Docked,
-  Esc closes only the thread.
+  a narrow chat-list drawer, a reply quote, the thread, then Full (to Focus)
+  and Focus (to the Pill). Docked, Esc closes only the reply and the thread.
 - **⌘K** opens search, always centered across the full window (whether the
   companion is floating, docked left/right, or resized) over a scrim; the
   companion stays as it is underneath, and blocking app dialogs stay above it.
@@ -457,7 +459,7 @@ queued: with Desktop closed or disconnected, a call fails at once with
 axe rc list                                  # connected clients: name, id, version
 axe rc show                                  # what it supports, with the current state
 axe rc set companion.form=side companion.width=420
-axe rc set companion.form=card --if-rev 3    # optimistic revision check
+axe rc set companion.form=full --if-rev 3    # optimistic revision check
 axe rc do search.open
 axe rc end                                   # end the active remote-control lease
 axe rc watch                                 # stream snapshot, coalesced patches and lease events
@@ -466,7 +468,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 
 | Path or action | Values | What it does |
 |---|---|---|
-| `companion.form` | `pill`, `card`, `focus`, `side` | the companion's form, as the keys get there (`view`) |
+| `companion.form` | `pill`, `focus`, `full`, `side` | the companion's form, as the keys get there (`view`) |
 | `companion.side` | `left`, `right` | the docking side, saved with the profile (`settings`) |
 | `companion.width` | 320 to 560 | the docked width in px, saved with the profile (`view`) |
 | `companion.messages` | read-only, owner-only | visible chat/thread ids (`private`) |

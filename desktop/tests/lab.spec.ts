@@ -27,6 +27,7 @@ async function firstReply(page: Page, text: string) {
 }
 
 test("narrow: the thread replaces the primary chat in place", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 820 });
   await openThread(page);
   const surface = await box(page, '[data-testid="chat-surface"]');
   expect(surface.width).toBeLessThan(820);
@@ -40,17 +41,14 @@ test("narrow: the thread replaces the primary chat in place", async ({ page }) =
 test("wide: primary left and thread right, side by side; the switch keeps thread and draft", async ({ page }) => {
   await openThread(page);
   await page.getByRole("textbox", { name: "Reply in thread" }).fill("half-written reply");
-  await page.keyboard.press(`${mod}+Shift+F`);
   await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "focus");
   await expect(page.locator('[data-pane="primary"]')).toBeVisible();
   await expect
     .poll(async () => (await box(page, '[data-testid="chat-surface"]')).width)
     .toBeGreaterThanOrEqual(820);
-  // Measured once the 250 ms glide to Expanded has settled.
   await expect
     .poll(async () => Math.abs((await box(page, '[data-pane="primary"]')).y - (await box(page, '[data-pane="thread"]')).y))
     .toBeLessThan(2);
-  // Once the HUD's glide has settled, the thread is at its width.
   await expect.poll(async () => Math.round((await box(page, '[data-pane="thread"]')).width)).toBe(400);
   const primary = await box(page, '[data-pane="primary"]');
   const thread = await box(page, '[data-pane="thread"]');
@@ -60,7 +58,14 @@ test("wide: primary left and thread right, side by side; the switch keeps thread
   await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveValue("half-written reply");
   // No sideways scroll at either size.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // Expanding to full area keeps primary + thread side by side and preserves draft.
   await page.keyboard.press(`${mod}+Shift+F`);
+  await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "full");
+  await expect(page.locator('[data-pane="primary"]')).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveValue("half-written reply");
+  // Docking to narrow side switches thread to overlay mode while keeping draft.
+  await page.keyboard.press(`${mod}+B`);
+  await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "side");
   await expect(page.locator('[data-pane="primary"]')).toBeHidden();
   await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveValue("half-written reply");
 });
@@ -68,7 +73,6 @@ test("wide: primary left and thread right, side by side; the switch keeps thread
 test("closing the thread returns focus to what opened it", async ({ page }) => {
   await openThread(page);
   await firstReply(page, "first");
-  await page.keyboard.press(`${mod}+Shift+F`);
   const msg = page.locator("article").filter({ hasText: "Hello, I am" });
   await page.getByRole("button", { name: "Close thread" }).click();
   await expect(page.locator('[data-pane="thread"]')).toHaveCount(0);
@@ -133,7 +137,7 @@ test("with motion, the companion glides for 275 ms, its faces fade in 160 ms, an
   const frame = await style('[data-testid="companion"]');
   expect(new Set(frame.d.split(",").map((x) => parseFloat(x)))).toEqual(new Set([0.275]));
   expect(frame.ease).toContain("cubic-bezier(0.2, 0.8, 0.2, 1)");
-  expect(frame.radius).toBe("24px");
+  expect(frame.radius).toBe("22px");
   expect((await style('[data-testid="hud-card"]')).d.split(",").map((x) => parseFloat(x))).toContain(0.16);
   await expect(page.getByTestId("dot-canvas")).toHaveAttribute("data-motion", "animated");
 });
@@ -352,14 +356,14 @@ const companion = async (page: Page, keys: string[], form: string) => {
   await settled(page);
 };
 const SCREENS: [string, (page: Page) => Promise<void>][] = [
-  ["chat, card", (page) => companion(page, [], "card")],
+  ["chat, focus (wide)", (page) => companion(page, [], "focus")],
   ["chat, pill", (page) => companion(page, ["Escape"], "pill")],
-  ["chat, focus", (page) => companion(page, [`${mod}+Shift+F`], "focus")],
+  ["chat, full area", (page) => companion(page, [`${mod}+Shift+F`], "full")],
   ["chat, docked", (page) => companion(page, [`${mod}+B`], "side")],
   [
     "⌘K open",
     async (page) => {
-      await companion(page, [`${mod}+k`], "card");
+      await companion(page, [`${mod}+k`], "focus");
       await page.getByTestId("cmdk-panel").waitFor();
       await settled(page);
     },
@@ -519,7 +523,6 @@ for (const scheme of ["dark", "light"] as const) {
       const { api } = (window as unknown as ChatLab).lab;
       for (const t of ["Can you check the deploy?", "Looking now. The rollout finished; all pods are ready and the smoke check passed."]) api.say(1, t.startsWith("Can") ? "owner" : "bot:cos", t);
     });
-    await page.keyboard.press(`${mod}+Shift+F`);
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
     await page.waitForTimeout(400);
 
@@ -874,7 +877,6 @@ for (const scheme of ["dark", "light"] as const) {
     await page.goto("/");
     if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
     await expect(page.locator('[data-pane="primary"] textarea[data-composer="primary"]')).toBeVisible();
-    await page.keyboard.press(`${mod}+Shift+F`);
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
     const shot = (name: string) => page.screenshot({ path: info.outputPath(`${scheme}-refs-${name}.png`) });
     const say = (text: string, refs: string[]) =>
@@ -1016,7 +1018,6 @@ for (const scheme of ["dark", "light"] as const) {
     await page.goto("/");
     if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
     await expect(page.locator('[data-pane="primary"] textarea[data-composer="primary"]')).toBeVisible();
-    await page.keyboard.press(`${mod}+Shift+F`);
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
     const msg = page.locator('[data-pane="primary"] article').filter({ hasText: "Hello, I am" });
     await msg.hover();

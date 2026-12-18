@@ -64,7 +64,7 @@ export type CompanionRefs = {
 export function useCompanionLayout(refs: CompanionRefs, form: Form, side: CompanionSide, width: number) {
   const win = useWindowSize();
   // The form the chat face was last shown in: its size while the Pill shows.
-  const [chatForm, setChatForm] = useState<Exclude<Form, "pill">>(form === "pill" ? "card" : form);
+  const [chatForm, setChatForm] = useState<Exclude<Form, "pill">>(form === "pill" ? "focus" : form);
   if (form !== "pill" && form !== chatForm) setChatForm(form);
   const shown = form === "pill" ? chatForm : form;
   const anim = useRef<Animation | null>(null);
@@ -84,7 +84,8 @@ export function useCompanionLayout(refs: CompanionRefs, form: Form, side: Compan
     if (!moved || !frame || !content || typeof content.animate !== "function" || reducedMotion()) return;
     // Where the frame is now: its old rect, or mid-glide.
     const b = frame.getBoundingClientRect();
-    const radius = parseFloat(getComputedStyle(frame).borderTopLeftRadius) || RADIUS[form];
+    const parsedRadius = parseFloat(getComputedStyle(frame).borderTopLeftRadius);
+    const radius = Number.isFinite(parsedRadius) ? parsedRadius : RADIUS[form];
     const start = flipFrom({ x: b.left, y: b.top, w: b.width, h: b.height }, target, radius);
     anim.current?.cancel();
     anim.current = content.animate(

@@ -17,7 +17,7 @@ type Lab = { lab: { api: { holding: Set<string>; release(): void } } };
 const expand = async (page: Page) => {
   await page.getByLabel("Message", { exact: true }).focus();
   await page.keyboard.press(`${mod}+Shift+F`);
-  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   await page.waitForTimeout(300);
 };
 const shoot = async (page: Page, path: string) => {

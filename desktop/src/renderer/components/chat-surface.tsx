@@ -657,6 +657,8 @@ export type ChatSurfaceProps = {
   thread: Chat | null;
   me: string;
   capabilities: string[];
+  /** Optional leading control in the primary header (e.g. full-area chat list toggle). */
+  leading?: ReactNode;
   /** Header controls of the host (the HUD's expand and collapse). */
   actions?: ReactNode;
   status?: ReactNode;
@@ -679,6 +681,7 @@ export function ChatSurface({
   draft = null,
   me,
   capabilities,
+  leading,
   actions,
   status,
   onSwitcher,
@@ -765,6 +768,7 @@ export function ChatSurface({
       <div className={styles.primary} data-pane="primary">
         <header className={styles.header}>
           <div className={styles.headerLeft}>
+            {leading}
             <button type="button" className={styles.switcher} onClick={onSwitcher} aria-label={`Switch chat (current: ${title})`}>
               {title} <span aria-hidden="true">▾</span>
             </button>

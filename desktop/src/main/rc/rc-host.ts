@@ -203,8 +203,8 @@ function summarizePatch(patch: Record<string, unknown>): { summary: string; targ
     if (k === "companion.form") {
       if (v === "side") return { summary: "docked the companion", target: "companion" };
       if (v === "pill") return { summary: "collapsed the companion", target: "companion" };
-      if (v === "focus") return { summary: "expanded the companion to Focus", target: "companion" };
-      if (v === "card") return { summary: "opened the companion Card", target: "companion" };
+      if (v === "focus") return { summary: "opened the wide companion", target: "companion" };
+      if (v === "full") return { summary: "expanded the companion to full area", target: "companion" };
     }
     if (k === "companion.side") return { summary: `moved the companion to the ${String(v)}`, target: "companion" };
     if (k === "companion.width") return { summary: `resized the companion to ${String(v)} px`, target: "companion" };

@@ -31,14 +31,14 @@ describe("applyRc", () => {
   });
 
   it("moves the companion as the keys do: docking remembers the floating form", async () => {
-    const { store, api, saved } = setup({ form: "focus" });
+    const { store, api, saved } = setup({ form: "full" });
     expect(await applyRc({ op: "apply", patch: { "companion.form": "side" } }, store, api, "p1")).toEqual({ ok: true, value: { "companion.form": "side" } });
-    expect(store.getState()).toMatchObject({ form: "side", lastFloat: "focus" });
-    // ⌘B now floats it back to Focus, as after a keyboard dock.
+    expect(store.getState()).toMatchObject({ form: "side", lastFloat: "full" });
+    // ⌘B now floats it back to Full, as after a keyboard dock.
     store.getState().toggleDock();
-    expect(store.getState().form).toBe("focus");
-    await applyRc({ op: "apply", patch: { "companion.form": "card" } }, store, api, "p1");
-    expect(store.getState()).toMatchObject({ form: "card", lastFloat: "card" });
+    expect(store.getState().form).toBe("full");
+    await applyRc({ op: "apply", patch: { "companion.form": "focus" } }, store, api, "p1");
+    expect(store.getState()).toMatchObject({ form: "focus", lastFloat: "focus" });
     store.getState().setCmdk(true);
     await applyRc({ op: "apply", patch: { "companion.form": "pill" } }, store, api, "p1");
     expect(store.getState()).toMatchObject({ form: "pill", cmdk: false });

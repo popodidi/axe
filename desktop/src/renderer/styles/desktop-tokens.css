@@ -22,7 +22,11 @@
   --companion-radius-pill: 24px;
   --companion-radius-card: 24px;
   --companion-radius-focus: 22px;
+  --companion-radius-full: 0px;
   --companion-radius-side: 16px;
+  /* Full-area mode's left chat navigation column. */
+  --chat-rail-width: 248px;
+  --chat-rail-row-height: 36px;
   /* The docked side's width and drag range (SIDE_WIDTH in shared/profiles.ts). */
   --side-width: 380px;
   --side-min: 320px;

@@ -60,19 +60,21 @@ async function expectNoOverlap(locators: Locator[]) {
   }
 }
 
-test("compact thread header exposes Dock, Focus and Collapse; preserves thread, draft, attachment and scroll across wider, collapse/reopen and back", async ({
+test("compact thread header exposes Dock, Full area and Collapse; preserves thread, draft, attachment and scroll across full-area, collapse/reopen and back", async ({
   page,
 }, info) => {
+  // Narrow viewport (< 820 px) puts the wide floating view into compact thread mode.
+  await page.setViewportSize({ width: 720, height: 820 });
   const thread = await openSeededThread(page);
   const hud = page.getByTestId("hud");
-  await expect(hud).toHaveAttribute("data-form", "card");
+  await expect(hud).toHaveAttribute("data-form", "focus");
   await expect(page.locator('[data-pane="primary"]')).toBeHidden();
 
   // Header controls are visible in compact thread view, with Close hidden.
   const back = thread.getByRole("button", { name: /^Back to cos/ });
   const heading = thread.getByRole("heading", { name: "Thread" });
   const dock = thread.getByRole("button", { name: "Dock right (⌘B)" });
-  const expand = thread.getByRole("button", { name: "Focus (⌘⇧F)" });
+  const expand = thread.getByRole("button", { name: "Full area (⌘⇧F)" });
   const collapse = thread.getByRole("button", { name: "Collapse" });
   await expect(back).toBeVisible();
   await expect(heading).toBeVisible();
@@ -104,42 +106,45 @@ test("compact thread header exposes Dock, Focus and Collapse; preserves thread, 
     return el.scrollTop;
   });
   expect(scrolledTop).toBe(0);
-  await page.screenshot({ path: info.outputPath("1-compact-card-thread.png") });
+  await page.screenshot({ path: info.outputPath("1-compact-focus-thread.png") });
 
-  // 1. Compact thread -> wider (Focus) via keyboard activation on Focus button.
-  await expand.focus();
-  await expect(expand).toBeFocused();
+  // 1. Expand to full-area at wide viewport -> side-by-side primary + thread; controls stay accessible.
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.waitForTimeout(100);
+  const primary = page.locator('[data-pane="primary"]');
+  await expect(primary).toBeVisible();
+  const primaryExpand = primary.getByRole("button", { name: "Full area (⌘⇧F)" });
+  await primaryExpand.focus();
   await page.keyboard.press("Enter");
-  await expect(hud).toHaveAttribute("data-form", "focus");
-  await expect(page.locator('[data-pane="primary"]')).toBeVisible();
+  await expect(hud).toHaveAttribute("data-form", "full");
+  await expect(page.getByTestId("chat-rail")).toBeVisible();
   await expect.poll(async () => (await box(page.getByTestId("chat-surface"))).width).toBeGreaterThanOrEqual(820);
   await page.waitForTimeout(350);
-  await page.screenshot({ path: info.outputPath("2-wide-focus-thread.png") });
+  await page.screenshot({ path: info.outputPath("2-full-area-thread.png") });
 
-  // Wide mode: primary owns the companion controls; thread shows only Close.
-  const primary = page.locator('[data-pane="primary"]');
-  const primaryCardBtn = primary.getByRole("button", { name: "Card (⌘⇧F)" });
-  await expect(primaryCardBtn).toBeVisible();
-  await expect(primaryCardBtn).toBeFocused();
+  // Full-area wide mode: primary owns the companion controls (Restore wide view); thread shows only Close.
+  const primaryRestoreBtn = primary.getByRole("button", { name: "Restore wide view (⌘⇧F)" });
+  await expect(primaryRestoreBtn).toBeVisible();
+  await expect(primaryRestoreBtn).toBeFocused();
   await expect(thread.getByRole("button", { name: "Close thread" })).toBeVisible();
-  await expect(thread.getByRole("button", { name: "Card (⌘⇧F)" })).toBeHidden();
+  await expect(thread.getByRole("button", { name: "Restore wide view (⌘⇧F)" })).toBeHidden();
   await expect(thread.getByRole("button", { name: "Collapse" })).toBeHidden();
 
-  // Thread, draft, attachment and reading position all survived widening.
+  // Thread, draft, attachment and reading position all survived expanding to full-area.
   await expect(threadInput).toHaveValue("Unsent thread draft kept across view switches");
   await expect(thread.getByRole("button", { name: "Preview thread-note.png" })).toBeVisible();
   expect(await stream.evaluate((el) => el.scrollTop)).toBeLessThan(20);
 
-  // 2. Wider -> compact Card via keyboard activation; focus hands back to thread Focus button.
+  // 2. Full-area -> wide Focus via keyboard activation on Restore wide view.
   await page.keyboard.press("Enter");
-  await expect(hud).toHaveAttribute("data-form", "card");
-  await expect(primary).toBeHidden();
-  await expect(expand).toBeVisible();
-  await expect(expand).toBeFocused();
+  await expect(hud).toHaveAttribute("data-form", "focus");
+  await expect(page.getByTestId("chat-rail")).toHaveCount(0);
   await expect(threadInput).toHaveValue("Unsent thread draft kept across view switches");
   await expect(thread.getByRole("button", { name: "Preview thread-note.png" })).toBeVisible();
 
-  // 3. Compact thread -> collapsed (Pill) -> reopen to same thread.
+  // 3. Narrow again -> compact thread -> collapsed (Pill) -> reopen directly to wide Focus with same thread.
+  await page.setViewportSize({ width: 720, height: 820 });
+  await expect(primary).toBeHidden();
   await collapse.focus();
   await page.keyboard.press("Enter");
   await expect(hud).toHaveAttribute("data-form", "pill");
@@ -149,14 +154,14 @@ test("compact thread header exposes Dock, Focus and Collapse; preserves thread, 
   await page.screenshot({ path: info.outputPath("3-collapsed-pill.png") });
 
   await pill.click();
-  await expect(hud).toHaveAttribute("data-form", "card");
+  await expect(hud).toHaveAttribute("data-form", "focus");
   await expect(thread).toBeVisible();
   await expect(threadInput).toBeFocused();
   await expect(threadInput).toHaveValue("Unsent thread draft kept across view switches");
   await expect(thread.getByRole("button", { name: "Preview thread-note.png" })).toBeVisible();
   expect(await stream.evaluate((el) => el.scrollTop)).toBeLessThan(20);
   await page.waitForTimeout(350);
-  await page.screenshot({ path: info.outputPath("4-reopened-card-thread.png") });
+  await page.screenshot({ path: info.outputPath("4-reopened-focus-thread.png") });
 
   // 4. Back-to-parent still works, and reopening the thread returns to it.
   await back.click();
@@ -176,9 +181,9 @@ for (const scheme of ["dark", "light"] as const) {
     const thread = await openSeededThread(page);
     if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
     const hud = page.getByTestId("hud");
-    await page.screenshot({ path: info.outputPath(`5-compact-card-thread-${scheme}.png`) });
+    await page.screenshot({ path: info.outputPath(`5-wide-focus-thread-${scheme}.png`) });
 
-    await thread.getByRole("button", { name: "Dock right (⌘B)" }).click();
+    await page.locator('[data-pane="primary"]').getByRole("button", { name: "Dock right (⌘B)" }).click();
     await expect(hud).toHaveAttribute("data-form", "side");
 
     // Shrink docked companion to minimum width (320 px) via keyboard on its resizer.
@@ -195,8 +200,8 @@ for (const scheme of ["dark", "light"] as const) {
     await expect(heading).toBeVisible();
     await expect(floatBtn).toBeVisible();
     await expect(collapse).toBeVisible();
-    // Focus button is intentionally absent while docked.
-    await expect(thread.getByRole("button", { name: /Focus|Card/ })).toHaveCount(0);
+    // Full-area button is intentionally absent while docked.
+    await expect(thread.getByRole("button", { name: /Full area|Restore wide/ })).toHaveCount(0);
     await expectNoOverlap([back, heading, floatBtn, collapse]);
 
     // Every button stays inside the header box.
@@ -209,9 +214,9 @@ for (const scheme of ["dark", "light"] as const) {
     await page.waitForTimeout(350);
     await page.screenshot({ path: info.outputPath(`6-docked-320-thread-${scheme}.png`) });
 
-    // Float returns to Card with the thread still open.
+    // Float returns to wide Focus with the thread still open.
     await floatBtn.click();
-    await expect(hud).toHaveAttribute("data-form", "card");
+    await expect(hud).toHaveAttribute("data-form", "focus");
     await expect(thread).toBeVisible();
   });
 }

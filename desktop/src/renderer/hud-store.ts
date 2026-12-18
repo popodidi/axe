@@ -1,15 +1,16 @@
 /**
  * The companion store (Zustand; server data lives in TanStack Query): one
- * companion surface in one of four forms, `pill`, `card`, `focus` (the
- * large floating card) and `side` (docked beside the workspace on
- * `side`, `width` px wide), and the layers over it.
+ * companion surface in one of four forms, `pill`, `focus` (the default wide
+ * floating chat), `full` (full available app content area with left chat list)
+ * and `side` (docked beside the workspace on `side`, `width` px wide), and the
+ * layers over it. Legacy saved `"card"` state maps safely to `"focus"`.
  *
  * Keys (hud.tsx): ⌘B docks a floating form and floats the side back to
- * `lastFloat` (Card, or Focus if it was Focus); ⌘⇧F toggles Card and
- * Focus (from the Pill: Focus; docked: nothing); ⌘. takes control back
+ * `lastFloat` (Focus, or Full if it was Full); ⌘⇧F toggles Focus and
+ * Full (from the Pill: Full; docked: nothing); ⌘. takes control back
  * from an agent (`takeOver`). Esc closes only the topmost layer, in this
  * order: lightbox, ⌘K, a voice recording, a reply being written (its
- * quote chip), the thread, Focus (back to Card), Card (back to the Pill).
+ * quote chip), the thread, Full (back to Focus), Focus (back to the Pill).
  * Docked, Esc closes only the reply and the thread. Each
  * open layer also marks itself in the DOM with `data-axe-layer`.
  *
@@ -35,10 +36,23 @@ import type { ChatMessage } from "../shared/api-types";
 import { createStore, useStore, type StoreApi } from "zustand";
 import { SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
 
-export type Form = "pill" | "card" | "focus" | "side";
-export type FloatForm = "card" | "focus";
-export type Layer = "lightbox" | "cmdk" | "recording" | "reply" | "thread" | "focus" | "card";
+export type Form = "pill" | "focus" | "full" | "side";
+export type FloatForm = "focus" | "full";
+/** Legacy persisted or caller-supplied form names accepted for safe migration. */
+export type LegacyForm = Form | "card";
+export type Layer = "lightbox" | "cmdk" | "recording" | "reply" | "thread" | "full" | "focus";
 export type LightboxItem = { src: string; name: string; download?: boolean };
+
+/** Maps any form (including legacy small-modal `"card"`) safely to a current `Form`. */
+export function normalizeForm(v: unknown): Form {
+  if (v === "pill" || v === "focus" || v === "full" || v === "side") return v;
+  return "focus";
+}
+
+/** Maps any floating form (including legacy `"card"`) safely to a current `FloatForm`. */
+export function normalizeFloatForm(v: unknown): FloatForm {
+  return v === "full" ? "full" : "focus";
+}
 
 export const clampWidth = (w: number) => Math.round(Math.min(SIDE_WIDTH.max, Math.max(SIDE_WIDTH.min, w)));
 
@@ -62,18 +76,18 @@ export type HudState = {
   reply: { chat: number; message: ChatMessage } | null;
   /** Bumped when Esc cancels a recording. */
   cancelRecording: number;
-  /** From the Pill: the Card. Other forms stay. */
+  /** From the Pill: the wide Focus view. Other forms stay. */
   open(): void;
   /** Back to the Pill. */
   collapse(): void;
-  /** ⌘⇧F: Card and Focus (the Pill opens in Focus; docked: nothing). */
+  /** ⌘⇧F: Focus (wide) and Full area (the Pill opens in Full; docked: nothing). */
   toggleFocus(): void;
   /** ⌘B: dock a floating form, or float the side back to `lastFloat`. */
   toggleDock(): void;
   /** Straight to `form` (remote control's `companion.form`): as the keys
    * would get there, `lastFloat` following a floating form and the Pill
-   * collapsing as Esc does. */
-  setForm(form: Form): void;
+   * collapsing as Esc does. Legacy `"card"` maps safely to `"focus"`. */
+  setForm(form: LegacyForm): void;
   setSide(side: CompanionSide): void;
   setWidth(width: number): void;
   setResizing(on: boolean): void;
@@ -96,15 +110,23 @@ export type HudState = {
   escape(): Layer | null;
 };
 
-export function createHud(init: Partial<Pick<HudState, "form" | "lastFloat" | "side" | "width" | "chatId" | "threadId">> = {}) {
+export type HudInit = Partial<Omit<Pick<HudState, "side" | "width" | "chatId" | "threadId">, never>> & {
+  form?: LegacyForm;
+  lastFloat?: FloatForm | "card";
+};
+
+export function createHud(init: HudInit = {}) {
+  const form = init.form !== undefined ? normalizeForm(init.form) : "focus";
+  const lastFloat =
+    init.lastFloat !== undefined ? normalizeFloatForm(init.lastFloat) : form === "full" ? "full" : "focus";
   return createStore<HudState>()((set, get) => ({
-    form: "card",
-    lastFloat: "card",
-    side: "right",
-    width: SIDE_WIDTH.default,
+    form,
+    lastFloat,
+    side: init.side ?? "right",
+    width: init.width !== undefined ? clampWidth(init.width) : SIDE_WIDTH.default,
     resizing: false,
-    chatId: null,
-    threadId: null,
+    chatId: init.chatId ?? null,
+    threadId: init.threadId ?? null,
     threadDraft: null,
     cmdk: false,
     composerFocus: null,
@@ -112,23 +134,23 @@ export function createHud(init: Partial<Pick<HudState, "form" | "lastFloat" | "s
     recording: false,
     reply: null,
     cancelRecording: 0,
-    ...init,
-    open: () => set((s) => (s.form === "pill" ? { form: "card" } : {})),
+    open: () => set((s) => (s.form === "pill" ? { form: "focus", lastFloat: "focus" } : {})),
     collapse: () => set({ form: "pill", cmdk: false, lightbox: null }),
     toggleFocus: () =>
       set((s) => {
         if (s.form === "side") return {};
-        const form = s.form === "focus" ? "card" : "focus";
-        return { form, lastFloat: form };
+        const next: FloatForm = s.form === "full" ? "focus" : "full";
+        return { form: next, lastFloat: next };
       }),
     toggleDock: () =>
-      set((s) => (s.form === "side" ? { form: s.lastFloat } : { form: "side", lastFloat: s.form === "focus" ? "focus" : "card" })),
-    setForm: (form) => {
+      set((s) => (s.form === "side" ? { form: s.lastFloat } : { form: "side", lastFloat: s.form === "full" ? "full" : "focus" })),
+    setForm: (raw) => {
+      const next = normalizeForm(raw);
       const s = get();
-      if (s.form === form) return;
-      if (form === "pill") return s.collapse();
-      if (form === "side") return set({ form, lastFloat: s.form === "focus" ? "focus" : s.form === "card" ? "card" : s.lastFloat });
-      set({ form, lastFloat: form });
+      if (s.form === next) return;
+      if (next === "pill") return s.collapse();
+      if (next === "side") return set({ form: next, lastFloat: s.form === "full" ? "full" : s.form === "focus" ? "focus" : s.lastFloat });
+      set({ form: next, lastFloat: next });
     },
     setSide: (side) => set({ side }),
     setWidth: (width) => set({ width: clampWidth(width) }),
@@ -155,8 +177,8 @@ export function createHud(init: Partial<Pick<HudState, "form" | "lastFloat" | "s
       if (s.reply) return set({ reply: null }), "reply";
       if (s.threadId !== null || s.threadDraft !== null) return s.closeThread(), "thread";
       if (s.form === "side") return null;
-      if (s.form === "focus") return set({ form: "card", lastFloat: "card" }), "focus";
-      return set({ form: "pill" }), "card";
+      if (s.form === "full") return set({ form: "focus", lastFloat: "focus" }), "full";
+      return set({ form: "pill" }), "focus";
     },
   }));
 }
