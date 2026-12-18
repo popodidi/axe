@@ -1,8 +1,8 @@
 /* Canvas split-tree inside [data-testid="workspace"]:
-   - Inset by --canvas-inset (6px) so panes never sit flush against .workspace's rim.
-   - Concentric --canvas-pane-radius (8px) corners and --canvas-gutter (6px) gutters.
-   - Seamless pane headers: continuous --surface-overlay surface with zero
-     horizontal header/body divider or contrasting header fill (#1090). */
+   - Recessed gutter (--canvas-bg) with even --canvas-inset / --canvas-gutter spacing.
+   - Concentric --canvas-pane-radius corners, subtle upper inner light + faint inset
+     edge + short soft contact falloff (zero clipped exterior focus spread).
+   - Seamless pane headers: continuous surface with zero horizontal divider (#1090). */
 .canvas {
   position: relative;
   display: flex;
@@ -13,46 +13,35 @@
   box-sizing: border-box;
   min-width: 0;
   min-height: 0;
-  background: var(--surface-overlay);
+  background: var(--canvas-bg);
 }
 
 .tree {
   position: relative;
-  display: flex;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
 }
 
-.split {
-  display: grid;
-  flex: 1 1 auto;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-}
-
-.split[data-direction="horizontal"] {
-  grid-template-columns: minmax(0, var(--split-first, 50%)) var(--canvas-gutter) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.split[data-direction="vertical"] {
-  grid-template-rows: minmax(0, var(--split-first, 50%)) var(--canvas-gutter) minmax(0, 1fr);
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.slot {
+.paneSlot {
+  position: absolute;
+  top: 0;
+  left: 0;
   display: flex;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  z-index: 1;
+}
+
+.paneSlot[data-hidden] {
+  display: none;
 }
 
 .gutter {
-  position: relative;
-  z-index: 2;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
   display: grid;
   place-items: center;
   background: transparent;
@@ -60,21 +49,48 @@
   touch-action: none;
 }
 
-.split[data-direction="horizontal"] > .gutter {
+.gutter[data-direction="horizontal"] {
   cursor: col-resize;
 }
 
-.split[data-direction="vertical"] > .gutter {
+.gutter[data-direction="vertical"] {
   cursor: row-resize;
 }
 
-.gutter::before {
+/* Generous pointer hit target extending slightly past the visual gutter. */
+.gutter::after {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: var(--radius-sm);
+}
+
+.gutter[data-direction="horizontal"]::after {
+  inset: 0 calc((var(--canvas-gutter) - var(--canvas-gutter-hit)) / 2);
+}
+
+.gutter[data-direction="vertical"]::after {
+  inset: calc((var(--canvas-gutter) - var(--canvas-gutter-hit)) / 2) 0;
+}
+
+/* Subtle resize handle feedback, hidden at rest so resting panes separate by tone and space. */
+.gutter::before {
+  content: "";
+  position: absolute;
+  border-radius: var(--radius-pill);
   background: transparent;
   transition: background-color var(--transition-hover);
+}
+
+.gutter[data-direction="horizontal"]::before {
+  top: var(--canvas-gutter-pill-inset);
+  bottom: var(--canvas-gutter-pill-inset);
+  width: var(--canvas-gutter-pill-thickness);
+}
+
+.gutter[data-direction="vertical"]::before {
+  left: var(--canvas-gutter-pill-inset);
+  right: var(--canvas-gutter-pill-inset);
+  height: var(--canvas-gutter-pill-thickness);
 }
 
 .gutter:hover::before,
@@ -86,7 +102,7 @@
   position: absolute;
   z-index: 4;
   padding: var(--space-quarter) var(--space-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--surface-3);
   color: var(--text-primary);
   font-size: var(--text-caption);
@@ -102,23 +118,27 @@
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   border-radius: var(--canvas-pane-radius);
-  background: var(--surface-overlay);
-  border: var(--canvas-pane-border);
+  background: var(--canvas-pane-bg);
+  box-shadow: var(--canvas-pane-edge);
+  border: 0;
   overflow: hidden;
-  container-type: inline-size;
-  container-name: canvas-pane;
+  transition:
+    background-color var(--transition-hover),
+    box-shadow var(--transition-hover);
 }
 
 .pane[data-focused] {
-  box-shadow: var(--canvas-pane-focus-ring);
+  background: var(--canvas-pane-bg-focused);
+  box-shadow: var(--canvas-pane-edge-focused);
 }
 
 .pane[data-drop-target] {
-  outline: var(--drive-dot-border);
-  outline-color: var(--status-info);
+  box-shadow: var(--canvas-pane-drop-edge), var(--canvas-pane-edge-focused);
 }
 
 /* Seamless header (#1090): same continuous surface, zero divider, hierarchy via spacing/type. */
@@ -128,7 +148,7 @@
   justify-content: space-between;
   gap: var(--space-1);
   min-height: var(--canvas-header-height);
-  padding: 0 var(--space-snug);
+  padding: 0 var(--space-1) 0 var(--space-snug);
   background: transparent;
   border-bottom: none;
   flex: 0 0 auto;
@@ -171,7 +191,7 @@
 .badge {
   flex: 0 0 auto;
   padding: 0 var(--space-half);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
   background: var(--surface-2);
@@ -195,12 +215,16 @@
   align-items: center;
   gap: var(--space-quarter);
   flex: 0 0 auto;
-  opacity: 0.72;
+  opacity: 0.45;
   transition: opacity var(--transition-hover);
 }
 
+.pane[data-focused] .actions {
+  opacity: 0.78;
+}
+
 .pane:hover .actions,
-.pane[data-focused] .actions,
+.actions:hover,
 .actions:focus-within {
   opacity: 1;
 }
@@ -208,19 +232,18 @@
 .actionBtn {
   display: inline-grid;
   place-items: center;
-  min-width: var(--action-button);
-  height: var(--action-button);
-  padding: 0 var(--space-half);
+  width: var(--canvas-action-size);
+  height: var(--canvas-action-size);
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
-  line-height: 1;
+  color: var(--text-tertiary);
   cursor: pointer;
   transition:
     background-color var(--transition-hover),
-    color var(--transition-hover);
+    color var(--transition-hover),
+    transform var(--transition-hover);
 }
 
 .actionBtn:hover {
@@ -228,9 +251,28 @@
   color: var(--text-primary);
 }
 
+.actionBtn:active {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  transform: scale(var(--press-scale));
+}
+
+.actionBtn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  box-shadow: var(--canvas-action-focus-edge);
+}
+
 .actionBtn[aria-pressed="true"] {
   background: var(--surface-selected);
   color: var(--text-primary);
+}
+
+.actionIcon {
+  width: var(--canvas-action-icon);
+  height: var(--canvas-action-icon);
+  display: block;
+  flex: none;
 }
 
 .body {
@@ -241,6 +283,23 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
+}
+
+.paneSlot[data-animating] .body {
+  overflow: hidden;
+}
+
+/* During a split/close frame glide, freeze inner body width at target so
+   container queries and text wrap evaluate ONCE (no repeated wrapping or stretching). */
+.bodyInner {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: var(--pane-freeze-w, 100%);
+  min-width: var(--pane-freeze-w, 0);
+  min-height: 0;
+  container-type: inline-size;
+  container-name: canvas-pane;
 }
 
 /* Narrow overflow mode: top switcher pills + single comfortable focused reading pane. */
@@ -276,6 +335,12 @@
 .pill:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+
+.pill:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  box-shadow: var(--canvas-action-focus-edge);
 }
 
 .pill[aria-selected="true"] {

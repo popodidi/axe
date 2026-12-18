@@ -1,27 +1,53 @@
 /**
- * In-canvas recursive split-tree renderer inside `[data-testid="workspace"]`.
+ * In-canvas split-tree renderer inside `[data-testid="workspace"]`.
  *
  * - Empty canvas renders `<DotCanvas />`.
- * - Populated canvas renders the inset binary split-tree with 0ms drag resize
- *   (plus double-click 50/50 reset and ratio pill), header drag-to-swap,
- *   non-destructive canvas-only pane zoom (`⌘⇧Z`), narrow focused-pane
- *   overflow with top switcher pills, and keyboard navigation.
+ * - Populated canvas renders a flat positioned pane layer keyed by stable
+ *   `paneId` (never unmounting surviving panes on split, close, swap, or zoom),
+ *   with single-boundary frame/clip motion on split and close, 0ms direct
+ *   pointer resize (plus double-click 50/50 reset and ratio pill), header
+ *   drag-to-swap, non-destructive canvas-only pane zoom (`⌘⇧Z`), narrow
+ *   focused-pane overflow with top switcher pills, and keyboard navigation.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent,
+} from "react";
 import { StateBadge, type Tone } from "@axe-os/ui";
 import type { PaneInstance } from "../../shared/canvas/contract";
 import {
   collectPaneIds,
   computeMinCanvasSize,
   DEFAULT_SPLIT_RATIO,
-  type LayoutNode,
-  type SplitNode,
 } from "../../shared/canvas/split-tree";
-import { DotCanvas } from "../components/dot-canvas";
 import { useAxe } from "../api";
+import { DotCanvas, reducedMotion as systemReducedMotion } from "../components/dot-canvas";
 import { useWorkspace, useWorkspaceStore } from "../workspace-store";
 import { useCanvasBoxHost } from "./box-host";
+import {
+  computeEnteringStartRect,
+  computeGutterStartRect,
+  computePixelLayout,
+  lerpRect,
+  parseEasing,
+  rectsEqual,
+  type GutterLayout,
+  type Rect,
+} from "./canvas-layout";
 import { LinkDispatchProvider, useLinkDispatch } from "./link-context";
+import {
+  CloseIcon,
+  SplitDownIcon,
+  SplitRightIcon,
+  ZoomExpandIcon,
+  ZoomRestoreIcon,
+} from "./pane-icons";
 import { PaneContent } from "./pane-renderer";
 import styles from "./canvas-workspace.module.css";
 
@@ -37,6 +63,7 @@ function badgeToTone(tone?: "neutral" | "info" | "warning" | "danger"): Tone {
       return "neutral";
   }
 }
+
 const KIND_LABEL: Record<string, string> = {
   "axe.doc": "Doc",
   "axe.blob": "Blob",
@@ -50,7 +77,10 @@ function defaultTitle(pane: PaneInstance): string {
     case "axe.doc":
       return String(pane.bindings.path ?? "Document");
     case "axe.blob":
-      return String(pane.bindings.name ?? (typeof pane.bindings.sha256 === "string" ? pane.bindings.sha256.slice(0, 12) : "Blob"));
+      return String(
+        pane.bindings.name ??
+          (typeof pane.bindings.sha256 === "string" ? pane.bindings.sha256.slice(0, 12) : "Blob"),
+      );
     case "axe.task":
       return `Task #${String(pane.bindings.taskId ?? "")}`;
     case "axe.chat":
@@ -61,6 +91,61 @@ function defaultTitle(pane: PaneInstance): string {
         : String(pane.bindings.url ?? "Browser");
     default:
       return pane.componentId;
+  }
+}
+
+function readTokenPx(name: string, fallback: number): number {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return fallback;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const n = parseFloat(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function readTokenMs(name: string, fallback: number): number {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return fallback;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const n = parseFloat(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return raw.endsWith("ms") ? n : raw.endsWith("s") ? n * 1000 : n;
+}
+
+function readTokenEase(name: string): (t: number) => number {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") {
+    return parseEasing("");
+  }
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return parseEasing(raw);
+}
+
+function roundPx(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function applySlotRect(el: HTMLElement | null, rect: Rect, freezeWidth?: number | null) {
+  if (!el) return;
+  const w = Math.max(0, rect.w);
+  const h = Math.max(0, rect.h);
+  el.style.transform = `translate3d(${roundPx(rect.x)}px, ${roundPx(rect.y)}px, 0)`;
+  el.style.width = `${roundPx(w)}px`;
+  el.style.height = `${roundPx(h)}px`;
+  el.style.opacity = w <= 0.5 || h <= 0.5 ? "0" : "";
+  if (freezeWidth !== undefined && freezeWidth !== null && freezeWidth > 0) {
+    el.style.setProperty("--pane-freeze-w", `${roundPx(freezeWidth)}px`);
+  } else {
+    el.style.removeProperty("--pane-freeze-w");
+  }
+}
+
+function applyGutterRect(el: HTMLElement | null, rect: Rect) {
+  if (!el) return;
+  el.style.transform = `translate3d(${roundPx(rect.x)}px, ${roundPx(rect.y)}px, 0)`;
+  el.style.width = `${roundPx(Math.max(0, rect.w))}px`;
+  el.style.height = `${roundPx(Math.max(0, rect.h))}px`;
+}
+
+function notifyCanvasBounds() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("axe:canvas-bounds"));
   }
 }
 
@@ -168,7 +253,7 @@ function PaneBox({
                 })
               }
             >
-              ◫
+              <SplitRightIcon className={styles.actionIcon} />
             </button>
             <button
               type="button"
@@ -185,7 +270,7 @@ function PaneBox({
                 })
               }
             >
-              ⬓
+              <SplitDownIcon className={styles.actionIcon} />
             </button>
             <button
               type="button"
@@ -195,7 +280,11 @@ function PaneBox({
               title={zoomed ? "Restore split layout (⌘⇧Z)" : "Zoom pane in canvas (⌘⇧Z)"}
               onClick={() => store.getState().toggleZoom(pane.paneId)}
             >
-              {zoomed ? "⤡" : "⤢"}
+              {zoomed ? (
+                <ZoomRestoreIcon className={styles.actionIcon} />
+              ) : (
+                <ZoomExpandIcon className={styles.actionIcon} />
+              )}
             </button>
             <button
               type="button"
@@ -204,142 +293,17 @@ function PaneBox({
               title="Close pane (⌘W)"
               onClick={() => store.getState().closePane(pane.paneId)}
             >
-              ×
+              <CloseIcon className={styles.actionIcon} />
             </button>
           </div>
         </header>
         <div className={styles.body} data-pane-body="">
-          <PaneContent key={`${pane.paneId}:${pane.version}`} pane={pane} host={host} />
+          <div className={styles.bodyInner}>
+            <PaneContent key={`${pane.paneId}:${pane.version}`} pane={pane} host={host} />
+          </div>
         </div>
       </section>
     </LinkDispatchProvider>
-  );
-}
-
-function SplitView({
-  node,
-  panes,
-  focusedPaneId,
-  theme,
-  reducedMotion,
-  onDragStartPane,
-  onDropOnPane,
-  draggedPaneId,
-}: {
-  node: LayoutNode;
-  panes: Record<string, PaneInstance>;
-  focusedPaneId: string | null;
-  theme: "dark" | "light";
-  reducedMotion: boolean;
-  onDragStartPane: (paneId: string) => void;
-  onDropOnPane: (targetPaneId: string) => void;
-  draggedPaneId: string | null;
-}) {
-  const store = useWorkspaceStore();
-  const splitRef = useRef<HTMLDivElement>(null);
-  const [dragging, setDragging] = useState(false);
-
-  const isSplit = node.type === "split";
-  const splitRatio = isSplit ? node.ratio : DEFAULT_SPLIT_RATIO;
-
-  useLayoutEffect(() => {
-    if (!isSplit || !splitRef.current) return;
-    splitRef.current.style.setProperty("--split-first", `${(splitRatio * 100).toFixed(2)}%`);
-  }, [isSplit, splitRatio]);
-
-  const startResize = useCallback(
-    (split: SplitNode, e: PointerEvent<HTMLDivElement>) => {
-      const container = splitRef.current;
-      if (!container) return;
-      e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
-      setDragging(true);
-      const rect = container.getBoundingClientRect();
-
-      const onMove = (ev: globalThis.PointerEvent) => {
-        const nextRatio =
-          split.direction === "horizontal"
-            ? (ev.clientX - rect.left) / Math.max(1, rect.width)
-            : (ev.clientY - rect.top) / Math.max(1, rect.height);
-        store.getState().resizeSplit(split.id, nextRatio);
-      };
-      const onUp = () => {
-        setDragging(false);
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onUp);
-      };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onUp);
-    },
-    [store],
-  );
-
-  if (node.type === "leaf") {
-    const pane = panes[node.paneId];
-    if (!pane) return null;
-    return (
-      <PaneBox
-        pane={pane}
-        theme={theme}
-        reducedMotion={reducedMotion}
-        focused={focusedPaneId === pane.paneId}
-        visible
-        zoomed={false}
-        onDragStartPane={onDragStartPane}
-        onDropOnPane={onDropOnPane}
-        draggedPaneId={draggedPaneId}
-      />
-    );
-  }
-
-  return (
-    <div
-      ref={splitRef}
-      className={styles.split}
-      data-testid={`canvas-split-${node.id}`}
-      data-direction={node.direction}
-    >
-      <div className={styles.slot}>
-        <SplitView
-          node={node.first}
-          panes={panes}
-          focusedPaneId={focusedPaneId}
-          theme={theme}
-          reducedMotion={reducedMotion}
-          onDragStartPane={onDragStartPane}
-          onDropOnPane={onDropOnPane}
-          draggedPaneId={draggedPaneId}
-        />
-      </div>
-      <div
-        role="separator"
-        aria-orientation={node.direction === "horizontal" ? "vertical" : "horizontal"}
-        aria-valuenow={Math.round(node.ratio * 100)}
-        aria-valuemin={15}
-        aria-valuemax={85}
-        aria-label="Resize split"
-        className={styles.gutter}
-        data-dragging={dragging ? "" : undefined}
-        onPointerDown={(e) => startResize(node, e)}
-        onDoubleClick={() => store.getState().resizeSplit(node.id, DEFAULT_SPLIT_RATIO)}
-      >
-        {dragging && <span className={styles.ratioPill}>{Math.round(node.ratio * 100)}%</span>}
-      </div>
-      <div className={styles.slot}>
-        <SplitView
-          node={node.second}
-          panes={panes}
-          focusedPaneId={focusedPaneId}
-          theme={theme}
-          reducedMotion={reducedMotion}
-          onDragStartPane={onDragStartPane}
-          onDropOnPane={onDropOnPane}
-          draggedPaneId={draggedPaneId}
-        />
-      </div>
-    </div>
   );
 }
 
@@ -361,8 +325,24 @@ export function CanvasWorkspace({
   const registry = useWorkspace((s) => s.registry);
 
   const canvasRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState<{ width: number; height: number }>({ width: 1200, height: 800 });
+  const treeRef = useRef<HTMLDivElement>(null);
+  const slotRefs = useRef(new Map<string, HTMLDivElement>());
+  const gutterRefs = useRef(new Map<string, HTMLDivElement>());
+
+  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>({ width: 1200, height: 800 });
+  const [treeSize, setTreeSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [draggedPaneId, setDraggedPaneId] = useState<string | null>(null);
+  const [draggingSplitId, setDraggingSplitId] = useState<string | null>(null);
+
+  // Motion state refs: kept outside React state so frame ticks never re-render panes.
+  const presentedPanesRef = useRef(new Map<string, Rect>());
+  const presentedGuttersRef = useRef(new Map<string, Rect>());
+  const prevTreeSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const draggingSplitRef = useRef<string | null>(null);
+  const instantNextRef = useRef(false);
+  const animRafRef = useRef(0);
+
+  const gutterPx = readTokenPx("--canvas-gutter", 7);
 
   useEffect(() => {
     const el = canvasRef.current;
@@ -370,7 +350,7 @@ export function CanvasWorkspace({
     const update = () => {
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
-        setSize({ width: Math.round(r.width), height: Math.round(r.height) });
+        setCanvasSize({ width: Math.round(r.width), height: Math.round(r.height) });
       }
     };
     update();
@@ -379,9 +359,81 @@ export function CanvasWorkspace({
     return () => ro.disconnect();
   }, [root]);
 
+  useEffect(() => {
+    const el = treeRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        setTreeSize((prev) =>
+          prev.width === Math.round(r.width) && prev.height === Math.round(r.height)
+            ? prev
+            : { width: Math.round(r.width), height: Math.round(r.height) },
+        );
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [root]);
+
+  // Cancel any in-flight animation on unmount.
+  useEffect(() => {
+    return () => {
+      if (animRafRef.current) {
+        cancelAnimationFrame(animRafRef.current);
+        animRafRef.current = 0;
+      }
+    };
+  }, []);
+
+  // Clear cached rects when canvas empties.
+  useEffect(() => {
+    if (!root) {
+      if (animRafRef.current) {
+        cancelAnimationFrame(animRafRef.current);
+        animRafRef.current = 0;
+      }
+      presentedPanesRef.current.clear();
+      presentedGuttersRef.current.clear();
+    }
+  }, [root]);
+
   const paneIds = useMemo(() => collectPaneIds(root), [root]);
-  const minSize = useMemo(() => computeMinCanvasSize(root, panes, registry), [root, panes, registry]);
-  const narrowOverflow = paneIds.length > 1 && !zoomedPaneId && (size.width < minSize.minWidth || size.height < minSize.minHeight);
+  const minSize = useMemo(() => computeMinCanvasSize(root, panes, registry, gutterPx), [root, panes, registry, gutterPx]);
+  const narrowOverflow =
+    paneIds.length > 1 &&
+    !zoomedPaneId &&
+    (canvasSize.width < minSize.minWidth || canvasSize.height < minSize.minHeight);
+
+  const activePaneId =
+    (zoomedPaneId && panes[zoomedPaneId] ? zoomedPaneId : null) ??
+    (focusedPaneId && panes[focusedPaneId] ? focusedPaneId : paneIds[0]);
+
+  const layoutMode: "zoomed" | "narrow" | "split" = zoomedPaneId && panes[zoomedPaneId]
+    ? "zoomed"
+    : narrowOverflow
+      ? "narrow"
+      : "split";
+
+  // Effective tree dimensions: prefer live measured treeSize, fall back to canvasSize inset estimate on first paint.
+  const effectiveTreeW = treeSize.width > 0 ? treeSize.width : Math.max(0, canvasSize.width - gutterPx * 2);
+  const effectiveTreeH = treeSize.height > 0 ? treeSize.height : Math.max(0, canvasSize.height - gutterPx * 2);
+
+  const targetLayout = useMemo(() => {
+    if (!root || paneIds.length === 0 || effectiveTreeW <= 0 || effectiveTreeH <= 0) {
+      return { panes: new Map<string, Rect>(), gutters: [] as GutterLayout[] };
+    }
+    if (layoutMode === "zoomed" || layoutMode === "narrow") {
+      const m = new Map<string, Rect>();
+      if (activePaneId) {
+        m.set(activePaneId, { x: 0, y: 0, w: effectiveTreeW, h: effectiveTreeH });
+      }
+      return { panes: m, gutters: [] as GutterLayout[] };
+    }
+    return computePixelLayout(root, effectiveTreeW, effectiveTreeH, gutterPx);
+  }, [root, paneIds.length, effectiveTreeW, effectiveTreeH, layoutMode, activePaneId, gutterPx]);
 
   // Coordinate Main-managed browser view events (focus sync & safe new-window routing).
   useEffect(() => {
@@ -405,7 +457,8 @@ export function CanvasWorkspace({
 
       // Avoid hijacking text inputs unless it's a canvas-specific chord with Alt/Shift.
       const target = e.target as HTMLElement | null;
-      const inEditable = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+      const inEditable =
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
       const inWorkspace = target && canvasRef.current?.contains(target);
 
       const key = e.key.toLowerCase();
@@ -448,16 +501,26 @@ export function CanvasWorkspace({
       }
 
       // ⌘⌥Arrow: directional focus
-      if (e.altKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      if (
+        e.altKey &&
+        !e.shiftKey &&
+        (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")
+      ) {
         e.preventDefault();
         const map = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" } as const;
         s.focusDirection(map[e.key]);
         return;
       }
 
-      // ⌘⌃Arrow: keyboard resize in 5% steps
-      if (e.metaKey && e.ctrlKey && !e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      // ⌘⌃Arrow: keyboard resize in 5% steps (0ms direct step)
+      if (
+        e.metaKey &&
+        e.ctrlKey &&
+        !e.altKey &&
+        (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")
+      ) {
         e.preventDefault();
+        instantNextRef.current = true;
         const map = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" } as const;
         s.resizeFocusedStep(map[e.key]);
       }
@@ -465,6 +528,183 @@ export function CanvasWorkspace({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [store]);
+
+  const startResize = useCallback(
+    (gutter: GutterLayout, e: PointerEvent<HTMLDivElement>) => {
+      const treeEl = treeRef.current;
+      if (!treeEl) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      draggingSplitRef.current = gutter.id;
+      setDraggingSplitId(gutter.id);
+      const treeRect = treeEl.getBoundingClientRect();
+      const splitOriginX = treeRect.left + gutter.splitRect.x;
+      const splitOriginY = treeRect.top + gutter.splitRect.y;
+      const splitW = Math.max(1, gutter.splitRect.w);
+      const splitH = Math.max(1, gutter.splitRect.h);
+
+      const onMove = (ev: globalThis.PointerEvent) => {
+        const nextRatio =
+          gutter.direction === "horizontal"
+            ? (ev.clientX - splitOriginX) / splitW
+            : (ev.clientY - splitOriginY) / splitH;
+        store.getState().resizeSplit(gutter.id, nextRatio);
+      };
+      const onUp = () => {
+        draggingSplitRef.current = null;
+        setDraggingSplitId(null);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [store],
+  );
+
+  // Single-boundary frame & clip motion driver.
+  useLayoutEffect(() => {
+    if (!root || paneIds.length === 0 || effectiveTreeW <= 0 || effectiveTreeH <= 0) return;
+
+    if (animRafRef.current) {
+      cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = 0;
+    }
+
+    const prevSize = prevTreeSizeRef.current;
+    const sizeChanged =
+      prevSize.width !== effectiveTreeW || prevSize.height !== effectiveTreeH;
+    prevTreeSizeRef.current = { width: effectiveTreeW, height: effectiveTreeH };
+
+    const isReduced = reducedMotion || systemReducedMotion();
+    const durationMs = isReduced ? 0 : readTokenMs("--canvas-motion-duration", 275);
+    const hasPrior = presentedPanesRef.current.size > 0;
+    const shouldSnap =
+      !hasPrior ||
+      sizeChanged ||
+      draggingSplitRef.current !== null ||
+      instantNextRef.current ||
+      durationMs <= 0 ||
+      layoutMode === "narrow" ||
+      typeof requestAnimationFrame !== "function";
+    instantNextRef.current = false;
+
+    const snapAll = () => {
+      const nextPresentedPanes = new Map<string, Rect>();
+      for (const [id, rect] of targetLayout.panes) {
+        const el = slotRefs.current.get(id) ?? null;
+        if (el) {
+          delete el.dataset.animating;
+          applySlotRect(el, rect, null);
+        }
+        nextPresentedPanes.set(id, rect);
+      }
+      presentedPanesRef.current = nextPresentedPanes;
+
+      const nextPresentedGutters = new Map<string, Rect>();
+      for (const g of targetLayout.gutters) {
+        const el = gutterRefs.current.get(g.id) ?? null;
+        applyGutterRect(el, g.rect);
+        nextPresentedGutters.set(g.id, g.rect);
+      }
+      presentedGuttersRef.current = nextPresentedGutters;
+      notifyCanvasBounds();
+    };
+
+    if (shouldSnap) {
+      snapAll();
+      return;
+    }
+
+    // Build start -> target pairs from current presented rects (retargets cleanly mid-flight).
+    const prevPresented = presentedPanesRef.current;
+    const fromPanes = new Map<string, Rect>();
+    const freezeWidths = new Map<string, number | null>();
+    let anyMoved = false;
+
+    for (const [id, target] of targetLayout.panes) {
+      let from = prevPresented.get(id);
+      if (!from) {
+        from =
+          computeEnteringStartRect(id, root, prevPresented, targetLayout.panes, gutterPx) ??
+          target;
+      }
+      fromPanes.set(id, from);
+      if (!rectsEqual(from, target)) {
+        anyMoved = true;
+        // Freeze inner body width at target so container queries and text wrap evaluate ONCE.
+        freezeWidths.set(id, Math.abs(from.w - target.w) > 1 ? target.w : null);
+      } else {
+        freezeWidths.set(id, null);
+      }
+    }
+
+    if (!anyMoved) {
+      snapAll();
+      return;
+    }
+
+    const fromGutters = new Map<string, Rect>();
+    for (const g of targetLayout.gutters) {
+      const prevG = presentedGuttersRef.current.get(g.id);
+      fromGutters.set(
+        g.id,
+        prevG ?? computeGutterStartRect(g, root, fromPanes, gutterPx),
+      );
+    }
+
+    const ease = readTokenEase("--canvas-motion-ease");
+    const startTs = performance.now();
+
+    // Paint frame 0 synchronously inside useLayoutEffect so there is zero flash of the end state.
+    const paintAt = (p: number, done: boolean) => {
+      const curPanes = new Map<string, Rect>();
+      for (const [id, target] of targetLayout.panes) {
+        const from = fromPanes.get(id) ?? target;
+        const rect = done || rectsEqual(from, target) ? target : lerpRect(from, target, p);
+        curPanes.set(id, rect);
+        const el = slotRefs.current.get(id) ?? null;
+        if (el) {
+          if (done || rectsEqual(from, target)) {
+            delete el.dataset.animating;
+            applySlotRect(el, rect, null);
+          } else {
+            el.dataset.animating = "";
+            applySlotRect(el, rect, freezeWidths.get(id) ?? null);
+          }
+        }
+      }
+      presentedPanesRef.current = curPanes;
+
+      const curGutters = new Map<string, Rect>();
+      for (const g of targetLayout.gutters) {
+        const from = fromGutters.get(g.id) ?? g.rect;
+        const rect = done || rectsEqual(from, g.rect) ? g.rect : lerpRect(from, g.rect, p);
+        curGutters.set(g.id, rect);
+        applyGutterRect(gutterRefs.current.get(g.id) ?? null, rect);
+      }
+      presentedGuttersRef.current = curGutters;
+      notifyCanvasBounds();
+    };
+
+    paintAt(0, false);
+
+    const step = (now: number) => {
+      const raw = Math.min(1, Math.max(0, (now - startTs) / durationMs));
+      const eased = ease(raw);
+      const done = raw >= 1;
+      paintAt(eased, done);
+      if (!done) {
+        animRafRef.current = requestAnimationFrame(step);
+      } else {
+        animRafRef.current = 0;
+      }
+    };
+
+    animRafRef.current = requestAnimationFrame(step);
+  }, [root, paneIds, targetLayout, effectiveTreeW, effectiveTreeH, gutterPx, reducedMotion, layoutMode]);
 
   const handleDropOnPane = useCallback(
     (targetPaneId: string) => {
@@ -480,19 +720,22 @@ export function CanvasWorkspace({
     return <DotCanvas />;
   }
 
-  const activePaneId = (zoomedPaneId && panes[zoomedPaneId] ? zoomedPaneId : null) ?? (focusedPaneId && panes[focusedPaneId] ? focusedPaneId : paneIds[0]);
-
   return (
     <div
       ref={canvasRef}
       className={styles.canvas}
       data-testid="canvas-workspace"
-      data-layout-mode={zoomedPaneId ? "zoomed" : narrowOverflow ? "narrow" : "split"}
+      data-layout-mode={layoutMode}
       data-pane-count={paneIds.length}
       onDragEnd={() => setDraggedPaneId(null)}
     >
-      {narrowOverflow && (
-        <div className={styles.switcher} role="tablist" aria-label="Open canvas panes" data-testid="canvas-narrow-switcher">
+      {layoutMode === "narrow" && (
+        <div
+          className={styles.switcher}
+          role="tablist"
+          aria-label="Open canvas panes"
+          data-testid="canvas-narrow-switcher"
+        >
           {paneIds.map((id) => {
             const p = panes[id];
             if (!p) return null;
@@ -515,43 +758,64 @@ export function CanvasWorkspace({
           })}
         </div>
       )}
-      <div className={styles.tree}>
-        {zoomedPaneId && panes[zoomedPaneId] ? (
-          <PaneBox
-            pane={panes[zoomedPaneId]}
-            theme={theme}
-            reducedMotion={reducedMotion}
-            focused
-            visible
-            zoomed
-            onDragStartPane={setDraggedPaneId}
-            onDropOnPane={handleDropOnPane}
-            draggedPaneId={draggedPaneId}
-          />
-        ) : narrowOverflow && panes[activePaneId] ? (
-          <PaneBox
-            pane={panes[activePaneId]}
-            theme={theme}
-            reducedMotion={reducedMotion}
-            focused
-            visible
-            zoomed={false}
-            onDragStartPane={setDraggedPaneId}
-            onDropOnPane={handleDropOnPane}
-            draggedPaneId={draggedPaneId}
-          />
-        ) : (
-          <SplitView
-            node={root}
-            panes={panes}
-            focusedPaneId={focusedPaneId}
-            theme={theme}
-            reducedMotion={reducedMotion}
-            onDragStartPane={setDraggedPaneId}
-            onDropOnPane={handleDropOnPane}
-            draggedPaneId={draggedPaneId}
-          />
-        )}
+      <div ref={treeRef} className={styles.tree}>
+        {paneIds.map((id) => {
+          const pane = panes[id];
+          if (!pane) return null;
+          const visible = layoutMode === "split" || id === activePaneId;
+          const zoomed = layoutMode === "zoomed" && id === activePaneId;
+          const focused = layoutMode === "split" ? focusedPaneId === id : id === activePaneId;
+          return (
+            <div
+              key={id}
+              ref={(el) => {
+                if (el) slotRefs.current.set(id, el);
+                else slotRefs.current.delete(id);
+              }}
+              className={styles.paneSlot}
+              data-hidden={visible ? undefined : ""}
+            >
+              <PaneBox
+                pane={pane}
+                theme={theme}
+                reducedMotion={reducedMotion}
+                focused={focused}
+                visible={visible}
+                zoomed={zoomed}
+                onDragStartPane={setDraggedPaneId}
+                onDropOnPane={handleDropOnPane}
+                draggedPaneId={draggedPaneId}
+              />
+            </div>
+          );
+        })}
+        {layoutMode === "split" &&
+          targetLayout.gutters.map((g) => {
+            const dragging = draggingSplitId === g.id;
+            return (
+              <div
+                key={g.id}
+                ref={(el) => {
+                  if (el) gutterRefs.current.set(g.id, el);
+                  else gutterRefs.current.delete(g.id);
+                }}
+                role="separator"
+                aria-orientation={g.direction === "horizontal" ? "vertical" : "horizontal"}
+                aria-valuenow={Math.round(g.ratio * 100)}
+                aria-valuemin={15}
+                aria-valuemax={85}
+                aria-label="Resize split"
+                className={styles.gutter}
+                data-testid={`canvas-split-${g.id}`}
+                data-direction={g.direction}
+                data-dragging={dragging ? "" : undefined}
+                onPointerDown={(e) => startResize(g, e)}
+                onDoubleClick={() => store.getState().resizeSplit(g.id, DEFAULT_SPLIT_RATIO)}
+              >
+                {dragging && <span className={styles.ratioPill}>{Math.round(g.ratio * 100)}%</span>}
+              </div>
+            );
+          })}
       </div>
     </div>
   );

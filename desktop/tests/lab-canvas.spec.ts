@@ -217,3 +217,230 @@ test("axe.browser preset opens ordinary web URLs and tunnel POCs in alternating 
   const occludedAfterCmdk = await page.evaluate(() => (window as unknown as { lab: { api: { browserOccluded: boolean } } }).lab.api.browserOccluded);
   expect(occludedAfterCmdk).toBe(false);
 });
+
+test("pane control SVG family and recessed seams render cleanly in dark and light themes", async ({ page }) => {
+  await openCanvasLab(page);
+  await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
+  await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click();
+  await page.getByTestId("hud").getByRole("link", { name: "Architecture" }).click();
+  await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
+  await page.waitForTimeout(350);
+
+  for (const theme of ["dark", "light"] as const) {
+    await page.evaluate((t) => (window as unknown as { lab: LabHandle }).lab.api.setAppSettings({ theme: t }), theme);
+    if (theme === "light") {
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    } else {
+      await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
+    }
+
+    const visualCheck = await page.evaluate(() => {
+      const canvas = document.querySelector('[data-testid="canvas-workspace"]') as HTMLElement;
+      const panes = Array.from(document.querySelectorAll('[data-testid^="canvas-pane-"]')) as HTMLElement[];
+      const unfocused = panes.find((p) => !p.hasAttribute("data-focused"))!;
+      const focused = panes.find((p) => p.hasAttribute("data-focused"))!;
+      const buttons = Array.from(focused.querySelectorAll("header button")) as HTMLButtonElement[];
+      return {
+        canvasBg: getComputedStyle(canvas).backgroundColor,
+        unfocusedBg: getComputedStyle(unfocused).backgroundColor,
+        focusedBg: getComputedStyle(focused).backgroundColor,
+        focusedBorderWidth: getComputedStyle(focused).borderTopWidth,
+        unfocusedBorderWidth: getComputedStyle(unfocused).borderTopWidth,
+        buttonCount: buttons.length,
+        allHaveSvg: buttons.every((b) => b.querySelector('svg[viewBox="0 0 16 16"]') !== null),
+        textContentEmpty: buttons.every((b) => (b.textContent ?? "").trim() === ""),
+        allHaveAriaLabel: buttons.every((b) => (b.getAttribute("aria-label") ?? "").length > 0),
+        allHaveTitle: buttons.every((b) => (b.getAttribute("title") ?? "").length > 0),
+      };
+    });
+
+    expect(visualCheck.canvasBg).not.toBe(visualCheck.unfocusedBg);
+    expect(visualCheck.focusedBg).not.toBe(visualCheck.unfocusedBg);
+    expect(visualCheck.focusedBorderWidth).toBe("0px");
+    expect(visualCheck.unfocusedBorderWidth).toBe("0px");
+    expect(visualCheck.buttonCount).toBe(4);
+    expect(visualCheck.allHaveSvg).toBe(true);
+    expect(visualCheck.textContentEmpty).toBe(true);
+    expect(visualCheck.allHaveAriaLabel).toBe(true);
+    expect(visualCheck.allHaveTitle).toBe(true);
+  }
+});
+
+test("single-boundary split/close motion preserves pane identity, keeps unrelated branches still, handles nested mixed ratios and closing first/second/last", async ({ page }) => {
+  await openCanvasLab(page);
+  await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
+  await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click();
+  await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
+  await page.waitForTimeout(350);
+
+  // Mark pane_1 DOM node and toggle its Contents rail state to verify live identity & state continuity.
+  const firstId = await page.evaluate(() => {
+    const id = (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!;
+    const pane = document.querySelector(`[data-testid="canvas-pane-${id}"]`) as HTMLElement & { __sentinel?: string };
+    pane.__sentinel = "alive";
+    return id;
+  });
+  const firstToc = page.getByTestId(`canvas-pane-${firstId}`).locator("[data-toc-rail]");
+  await firstToc.getByRole("button", { name: "Collapse contents" }).click();
+  await expect(firstToc).not.toHaveAttribute("data-pinned", "");
+
+  // Helper: sample RAF rects during a transition.
+  const sampleMotion = async (trigger: () => Promise<void>, sampleMs = 500) => {
+    const p = page.evaluate((ms) => {
+      return new Promise<Array<{ t: number; panes: Record<string, { x: number; y: number; w: number; h: number }> }>>((resolve) => {
+        const frames: Array<{ t: number; panes: Record<string, { x: number; y: number; w: number; h: number }> }> = [];
+        const t0 = performance.now();
+        const tick = () => {
+          const t = performance.now() - t0;
+          const panes: Record<string, { x: number; y: number; w: number; h: number }> = {};
+          for (const el of document.querySelectorAll('[data-testid^="canvas-pane-"]')) {
+            const id = el.getAttribute("data-pane-id")!;
+            const r = el.getBoundingClientRect();
+            panes[id] = { x: r.left, y: r.top, w: r.width, h: r.height };
+          }
+          frames.push({ t, panes });
+          if (t < ms) requestAnimationFrame(tick);
+          else resolve(frames);
+        };
+        requestAnimationFrame(tick);
+      });
+    }, sampleMs);
+    await trigger();
+    return p;
+  };
+
+  // 1. Manual split right: assert intermediate & final bounds + exact 7px shared gutter.
+  const rightFrames = await sampleMotion(() => page.getByRole("button", { name: /Split .* right/i }).first().click());
+  const secondId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
+  const fullW = rightFrames[0]!.panes[firstId]!.w;
+  const finalRight = rightFrames[rightFrames.length - 1]!;
+  expect(finalRight.panes[firstId]!.w).toBeCloseTo((fullW - 7) / 2, 0);
+  expect(finalRight.panes[secondId]!.w).toBeCloseTo((fullW - 7) / 2, 0);
+  const midRight = rightFrames.find(
+    (f) => f.panes[secondId] && f.panes[secondId]!.w > 20 && f.panes[secondId]!.w < finalRight.panes[secondId]!.w - 20,
+  );
+  expect(midRight).toBeTruthy();
+  expect(midRight!.panes[firstId]!.x).toBeCloseTo(finalRight.panes[firstId]!.x, 0);
+  expect(midRight!.panes[secondId]!.x - (midRight!.panes[firstId]!.x + midRight!.panes[firstId]!.w)).toBeCloseTo(7, 0);
+
+  // 2. Resize outer split to 30/70 (nested mixed ratio), then manual split down on second pane.
+  await page.evaluate(() => {
+    const ws = (window as unknown as { lab: { workspace: { getState: () => { root: { id?: string }; resizeSplit: (id: string, r: number) => void } } } }).lab.workspace.getState();
+    if (ws.root && "id" in ws.root && ws.root.id) ws.resizeSplit(ws.root.id, 0.3);
+  });
+  await page.waitForTimeout(350);
+
+  const downFrames = await sampleMotion(() => page.getByRole("button", { name: /Split .* down/i }).last().click());
+  const thirdId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
+  const finalDown = downFrames[downFrames.length - 1]!;
+  // Unrelated left branch (firstId) must stay completely still across every frame.
+  const leftStartW = downFrames[0]!.panes[firstId]!.w;
+  for (const f of downFrames) {
+    expect(f.panes[firstId]!.w).toBeCloseTo(leftStartW, 0);
+  }
+  const midDown = downFrames.find(
+    (f) => f.panes[thirdId] && f.panes[thirdId]!.h > 20 && f.panes[thirdId]!.h < finalDown.panes[thirdId]!.h - 20,
+  );
+  expect(midDown).toBeTruthy();
+  expect(midDown!.panes[thirdId]!.y - (midDown!.panes[secondId]!.y + midDown!.panes[secondId]!.h)).toBeCloseTo(7, 0);
+
+  // 3. Verify pane_1 DOM sentinel & component state survived both splits without remount!
+  const preserved = await page.evaluate((id) => {
+    const pane = document.querySelector(`[data-testid="canvas-pane-${id}"]`) as HTMLElement & { __sentinel?: string };
+    return { sentinel: pane.__sentinel };
+  }, firstId);
+  expect(preserved.sentinel).toBe("alive");
+
+  // 4. Close second (bottom-right) -> secondId reclaims full height continuously while firstId stays still.
+  const closeSecondFrames = await sampleMotion(() =>
+    page.getByTestId(`canvas-pane-${thirdId}`).getByRole("button", { name: /^Close /i }).click(),
+  );
+  const midCloseSecond = closeSecondFrames.find(
+    (f) => f.panes[secondId] && f.panes[secondId]!.h > finalDown.panes[secondId]!.h + 20 && f.panes[secondId]!.h < finalRight.panes[secondId]!.h - 20,
+  );
+  expect(midCloseSecond).toBeTruthy();
+  expect(closeSecondFrames[closeSecondFrames.length - 1]!.panes[secondId]!.h).toBeCloseTo(finalRight.panes[secondId]!.h, 0);
+
+  // 5. Close first (left) -> secondId reclaims full width continuously (closing first side).
+  const closeFirstFrames = await sampleMotion(() =>
+    page.getByTestId(`canvas-pane-${firstId}`).getByRole("button", { name: /^Close /i }).click(),
+  );
+  expect(closeFirstFrames[closeFirstFrames.length - 1]!.panes[secondId]!.w).toBeCloseTo(fullW, 0);
+  const midCloseFirst = closeFirstFrames.find(
+    (f) => f.panes[secondId] && f.panes[secondId]!.w > finalDown.panes[secondId]!.w + 20 && f.panes[secondId]!.w < fullW - 20,
+  );
+  expect(midCloseFirst).toBeTruthy();
+
+  // 6. Close last pane -> returns to empty DotCanvas.
+  await page.getByTestId(`canvas-pane-${secondId}`).getByRole("button", { name: /^Close /i }).click();
+  await expect(page.getByTestId("canvas-workspace")).toHaveCount(0);
+  await expect(page.getByTestId("dot-canvas")).toBeVisible();
+});
+
+test("rapid reversal retargets from current presentation, reduced motion snaps at 0ms, and pointer resize is immediate", async ({ page }) => {
+  await openCanvasLab(page);
+  await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
+  await page.getByTestId("hud").getByRole("link", { name: "External Docs" }).click();
+  await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
+  await page.waitForTimeout(350);
+
+  const firstId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
+  const fullBox = await page.getByTestId(`canvas-pane-${firstId}`).boundingBox();
+  expect(fullBox).toBeTruthy();
+
+  // Rapid reversal: split right, then reverse (close new pane) after ~50ms mid-flight.
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--canvas-motion-duration", "450ms");
+  });
+  await page.getByRole("button", { name: /Split .* right/i }).first().click();
+  await page.waitForTimeout(70);
+  const midWidthBeforeReverse = (await page.getByTestId(`canvas-pane-${firstId}`).boundingBox())!.width;
+  expect(midWidthBeforeReverse).toBeLessThan(fullBox!.width - 10);
+  expect(midWidthBeforeReverse).toBeGreaterThan(fullBox!.width * 0.5 + 10);
+
+  const secondId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
+  const reverseCheck = await page.evaluate(({ fId, sId }) => {
+    const el = document.querySelector(`[data-testid="canvas-pane-${fId}"]`) as HTMLElement;
+    const before = el.getBoundingClientRect().width;
+    (window as unknown as { lab: { workspace: { getState: () => { closePane: (p: string) => void } } } }).lab.workspace.getState().closePane(sId);
+    return new Promise<{ before: number; after: number }>((resolve) => {
+      requestAnimationFrame(() => resolve({ before, after: el.getBoundingClientRect().width }));
+    });
+  }, { fId: firstId, sId: secondId });
+  // Immediately after reversal, width retargets from current mid-flight width (no jump to 50% or 100%).
+  expect(reverseCheck.after).toBeGreaterThanOrEqual(reverseCheck.before - 5);
+  expect(reverseCheck.after).toBeLessThan(fullBox!.width - 10);
+  await page.waitForTimeout(520);
+  const settledBox = await page.getByTestId(`canvas-pane-${firstId}`).boundingBox();
+  expect(settledBox!.width).toBeCloseTo(fullBox!.width, 0);
+  // Zero lingering animating markers.
+  await expect(page.locator("[data-animating]")).toHaveCount(0);
+
+  // Restore default motion duration and test immediate 0ms pointer resize.
+  await page.evaluate(() => {
+    document.documentElement.style.removeProperty("--canvas-motion-duration");
+  });
+  await page.getByRole("button", { name: /Split .* right/i }).first().click();
+  await page.waitForTimeout(350);
+
+  const gutter = page.locator('[role="separator"][aria-label="Resize split"]').first();
+  const gBox = (await gutter.boundingBox())!;
+  await page.mouse.move(gBox.x + gBox.width / 2, gBox.y + gBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(gBox.x + gBox.width / 2 - 140, gBox.y + gBox.height / 2, { steps: 3 });
+  // Immediate bounds update while dragging (zero animation lag) + ratio pill visible.
+  const resizedBox = (await page.getByTestId(`canvas-pane-${firstId}`).boundingBox())!;
+  expect(resizedBox.width).toBeLessThan(fullBox!.width * 0.5 - 100);
+  await expect(gutter.locator("span")).toBeVisible();
+  await page.mouse.up();
+
+  // Reduced motion: split snaps immediately with zero data-animating.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const beforeCount = await page.locator('[data-testid^="canvas-pane-"]').count();
+  await page.getByRole("button", { name: /Split .* down/i }).last().click();
+  await expect(page.locator('[data-testid^="canvas-pane-"]')).toHaveCount(beforeCount + 1);
+  await expect(page.locator("[data-animating]")).toHaveCount(0);
+  const newestId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
+  const newestBox = (await page.getByTestId(`canvas-pane-${newestId}`).boundingBox())!;
+  expect(newestBox.height).toBeGreaterThan(200);
+});
