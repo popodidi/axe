@@ -29,7 +29,7 @@ describe("First-Run picker", () => {
     const api = new MockApi().noProfiles();
     api.localRunning = true;
     const { user } = mountApp(api);
-    await eventually(() => expect(screen.getByRole("heading", { name: "Welcome to Axe Desktop" })).toBeTruthy());
+    await eventually(() => expect(screen.getByRole("heading", { name: "Welcome to Axe" })).toBeTruthy());
     expect(screen.queryByTestId("hud")).toBeNull();
     await eventually(() => expect(screen.getByText("Existing local server detected — attach without restarting")).toBeTruthy());
     expect((screen.getByRole("radio", { name: /This Mac \(Local\)/ }) as HTMLInputElement).checked).toBe(true);

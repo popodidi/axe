@@ -30,7 +30,7 @@ export class RcUiChannel {
       if (!this.send(id, call)) {
         this.timers.clearTimeout(timer);
         this.pending.delete(id);
-        resolve({ ok: false, error: rcError(409, "rc_unavailable", "Axe Desktop has no window open", "open the window, then retry") });
+        resolve({ ok: false, error: rcError(409, "rc_unavailable", "Axe has no window open", "open the window, then retry") });
       }
     });
   }

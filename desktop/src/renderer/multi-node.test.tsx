@@ -105,16 +105,16 @@ describe("426: the local node below its server's protocol", () => {
     const banner = await screen.findByTestId("update-banner");
     expect(banner.getAttribute("role")).toBe("alert");
     expect(banner.textContent).toBe(
-      "Update Axe Desktop required (426)changhao.axe-os.app needs protocol v6; this Mac's local node (axe 0.19.4, v2) is paused until Axe Desktop updates." +
-        "The node never upgrades itself inside the app; Axe Desktop updates it.Update Axe Desktop",
+      "Update Axe required (426)changhao.axe-os.app needs protocol v6; this Mac's local node (axe 0.19.4, v2) is paused until Axe updates." +
+        "The node never upgrades itself inside the app; Axe updates it.Update Axe",
     );
     // Nothing newer yet: it says so.
-    await user.click(within(banner).getByRole("button", { name: "Update Axe Desktop" }));
-    await eventually(() => expect(banner.textContent).toContain("No newer Axe Desktop on the beta channel yet"));
+    await user.click(within(banner).getByRole("button", { name: "Update Axe" }));
+    await eventually(() => expect(banner.textContent).toContain("No newer Axe on the beta channel yet"));
     expect(api.calls.map((c) => c.method)).not.toContain("downloadUpdate");
     // A release appears: the same button downloads it.
     api.nextRelease = { version: "0.20.0", channel: "beta", page: "https://github.com/popodidi/axe/releases/tag/v0.20.0", schema: 53 };
-    await user.click(within(screen.getByTestId("update-banner")).getByRole("button", { name: "Update Axe Desktop" }));
+    await user.click(within(screen.getByTestId("update-banner")).getByRole("button", { name: "Update Axe" }));
     await eventually(() => expect(api.calls.map((c) => c.method)).toContain("downloadUpdate"));
   });
 
@@ -123,7 +123,7 @@ describe("426: the local node below its server's protocol", () => {
     api.setUpdates({ mode: "signed", phase: "ready", release: { version: "0.20.0", channel: "beta", page: "https://x", schema: 53 }, nodeSkew: { host: "h", need: 3, have: 2, version: "0.19.4" } });
     const { user } = mountApp(api);
     const banner = await screen.findByTestId("update-banner");
-    await user.click(within(banner).getByRole("button", { name: "Update Axe Desktop" }));
+    await user.click(within(banner).getByRole("button", { name: "Update Axe" }));
     await eventually(() => expect(api.calls.map((c) => c.method)).toContain("installUpdate"));
     expect(api.calls.map((c) => c.method)).not.toContain("checkUpdates");
   });

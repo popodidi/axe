@@ -61,7 +61,7 @@ const bump = (run: { current: number }) => ++run.current;
 
 function micError(e: unknown) {
   if (e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "SecurityError"))
-    return "Microphone access is off: allow Axe Desktop in System Settings > Privacy & Security > Microphone";
+    return "Microphone access is off: allow Axe in System Settings > Privacy & Security > Microphone";
   return e instanceof Error ? e.message : "No microphone";
 }
 

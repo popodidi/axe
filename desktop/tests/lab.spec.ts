@@ -530,7 +530,7 @@ for (const scheme of ["dark", "light"] as const) {
 
     // 2. The node's 426: the update is required.
     await page.evaluate(() => (window as unknown as Lab).lab.api.setUpdates({ nodeSkew: { host: "changhao.axe-os.app", need: 6, have: 2, version: "axe 0.19.4" } }));
-    await expect(page.getByTestId("update-banner")).toContainText("Update Axe Desktop required (426)");
+    await expect(page.getByTestId("update-banner")).toContainText("Update Axe required (426)");
     await shot("2-skew-banner");
     await page.evaluate(() => (window as unknown as Lab).lab.api.setUpdates({ nodeSkew: null }));
 

@@ -62,6 +62,9 @@ type GhRelease = { tag_name?: unknown; draft?: unknown; html_url?: unknown; asse
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
+const EDGE_DMG_RE = /^Axe(?:-Desktop)?-(\d+\.\d+\.\d+-edge\..+)-arm64\.dmg$/;
+const dmgNames = (version: string) => [`Axe-${version}-arm64.dmg`, `Axe-Desktop-${version}-arm64.dmg`];
+
 /** The Desktop release a GitHub release is, if any. */
 export function classify(r: GhRelease): FeedRelease | null {
   if (r.draft === true) return null;
@@ -75,12 +78,13 @@ export function classify(r: GhRelease): FeedRelease | null {
     version = tag.slice(1);
   } else if (tag === "edge") {
     channel = "edge";
-    const dmgs = assets.map((a) => /^Axe-Desktop-(\d+\.\d+\.\d+-edge\..+)-arm64\.dmg$/.exec(str(a.name))?.[1]).filter((v): v is string => !!v);
+    const dmgs = [...new Set(assets.map((a) => EDGE_DMG_RE.exec(str(a.name))?.[1]).filter((v): v is string => !!v))];
     if (dmgs.length !== 1) return null;
     version = dmgs[0];
   } else return null;
   if (!parseSemver(version)) return null;
-  const dmg = url((n) => n === `Axe-Desktop-${version}-arm64.dmg`);
+  const names = dmgNames(version);
+  const dmg = names.map((want) => url((n) => n === want)).find(Boolean) ?? "";
   const yml = url((n) => n === `${channel}-mac.yml`);
   if (!dmg || !yml) return null;
   return { version, channel, tag, page: str(r.html_url), dmg, yml };

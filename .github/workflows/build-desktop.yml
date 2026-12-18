@@ -95,7 +95,7 @@ jobs:
           fi
           echo "SCHEMA=$schema" >> "$GITHUB_ENV"
           echo "SIGNED=$signed" >> "$GITHUB_ENV"
-          echo "Axe Desktop $VERSION ($CHANNEL, schema $schema, signed $signed) for release $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Axe $VERSION ($CHANNEL, schema $schema, signed $signed) for release $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package
         env:
           MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -155,7 +155,10 @@ jobs:
           mnt=$(mktemp -d)
           hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
           trap 'hdiutil detach "$mnt" >/dev/null || true' EXIT
-          app="$mnt/Axe Desktop.app"
+          app="$mnt/Axe.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" = "Axe"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Contents/Info.plist")" = "Axe"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = "Axe"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$VERSION"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = io.axe-os.desktop
           test "$("$app/Contents/Resources/bin/axe" --version)" = "$(target/release/axe --version)"
@@ -183,7 +186,7 @@ jobs:
             codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^Signature=adhoc$'
             codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^Sealed Resources version=2 '
           fi
-          unzip -l "$zip" | grep -q 'Axe Desktop.app/Contents/Resources/bin/axe'
+          unzip -l "$zip" | grep -q 'Axe.app/Contents/Resources/bin/axe'
           out="$RUNNER_TEMP/desktop-$CHANNEL"
           mkdir -p "$out"
           cp "$dmg" "$zip" "$zip.blockmap" "$yml" "$out/"

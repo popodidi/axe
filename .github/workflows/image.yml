@@ -283,9 +283,9 @@ jobs:
             cat "$dist"/*.sha256
             echo '```'
             echo
-            echo "## Axe Desktop"
+            echo "## Axe"
             echo
-            echo "Axe Desktop for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$EDGE_VERSION-arm64.dmg\` and drag Axe Desktop into Applications. Axe Desktop on the Edge channel (Settings → Updates) finds newer builds by itself."
+            echo "Axe for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$EDGE_VERSION-arm64.dmg\` and drag Axe into Applications. If upgrading from \`Axe Desktop.app\`, remove the old \`/Applications/Axe Desktop.app\` after dragging \`Axe.app\` into Applications (profiles and settings stay in \`~/Library/Application Support/Axe Desktop\`). Axe on the Edge channel (Settings → Updates) finds newer builds by itself."
             echo
             echo '```'
             (cd "$dist" && sha256sum "${desktop[@]}")
@@ -306,4 +306,4 @@ jobs:
           gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/edge" --silent 2>/dev/null || true
           gh release create edge "${assets[@]}" --target "$GITHUB_SHA" --title "Axe edge" \
             --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
-          echo "edge -> $GITHUB_SHA ($image, Axe Desktop $EDGE_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "edge -> $GITHUB_SHA ($image, Axe $EDGE_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"

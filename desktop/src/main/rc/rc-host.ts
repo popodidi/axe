@@ -1522,7 +1522,7 @@ export class RcHost {
 
   private async ui(call: RcUiCall): Promise<RcUiReply> {
     const pending = this.deps.ui(call);
-    if (!pending) return { ok: false, error: rcError(409, "rc_unavailable", "Axe Desktop has no window open", "open the window, then retry") };
+    if (!pending) return { ok: false, error: rcError(409, "rc_unavailable", "Axe has no window open", "open the window, then retry") };
     return pending;
   }
 

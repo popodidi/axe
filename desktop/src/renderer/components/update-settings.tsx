@@ -45,7 +45,7 @@ export function updateDetail(s: UpdateState): string | null {
     case "up_to_date":
       return `v${s.current}`;
     case "available":
-      return `v${r?.version}${s.mode === "unsigned" ? " — download the DMG and drag Axe Desktop into Applications" : ""}`;
+      return `v${r?.version}${s.mode === "unsigned" ? " — download the DMG and drag Axe into Applications" : ""}`;
     case "downloading":
       return `v${r?.version}`;
     case "ready":

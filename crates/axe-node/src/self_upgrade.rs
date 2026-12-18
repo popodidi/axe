@@ -189,7 +189,7 @@ impl Handoff {
 
 /// What a node or `axe upgrade` says for a binary inside an app bundle.
 pub const DESKTOP_MANAGED: &str =
-    "axe is managed by Axe Desktop; update via Axe Desktop \u{2192} Check for Updates";
+    "axe is managed by Axe; update via Axe \u{2192} Check for Updates";
 
 /// Whether `exe` (canonical) is a binary an app bundle ships, under
 /// `<name>.app/Contents/Resources/` (Axe Desktop's `Contents/Resources/bin/axe`):
@@ -1028,7 +1028,7 @@ mod tests {
         let staged = dir.path().join("new");
         std::fs::write(&staged, "new").unwrap();
         let e = swap(&exe, &staged).unwrap_err();
-        assert!(format!("{e:#}").contains("managed by Axe Desktop"), "{e:#}");
+        assert!(format!("{e:#}").contains("managed by Axe"), "{e:#}");
         #[cfg(unix)]
         {
             let link = dir.path().join("axe");

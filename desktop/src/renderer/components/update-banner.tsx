@@ -97,28 +97,27 @@ function SkewBanner({ state }: { state: UpdateState }) {
         const r = await api.downloadUpdate();
         if (!r.ok) setNote(r.error);
       } else if (s.phase === "downloading") setNote("Downloading the update…");
-      else setNote(s.error ?? `No newer Axe Desktop on the ${s.channel} channel yet`);
+      else setNote(s.error ?? `No newer Axe on the ${s.channel} channel yet`);
     } finally {
       setBusy(false);
     }
   };
   return (
     <div className={styles.notice} role="alert" data-testid="update-banner" data-phase="node_skew">
-      <strong className={styles.title}>Update Axe Desktop required (426)</strong>
+      <strong className={styles.title}>Update Axe required (426)</strong>
       <span className={styles.detail}>
         {note ?? (
           <>
-            <code>{skew.host}</code> needs protocol v{skew.need}; this Mac&apos;s local node (<code>{skew.version}</code>, v{skew.have}) is paused until Axe
-            Desktop updates.
+            <code>{skew.host}</code> needs protocol v{skew.need}; this Mac&apos;s local node (<code>{skew.version}</code>, v{skew.have}) is paused until Axe updates.
           </>
         )}
       </span>
       <div className={styles.foot}>
         <span>
-          The node never upgrades itself inside the app; Axe Desktop updates it.
+          The node never upgrades itself inside the app; Axe updates it.
         </span>
         <button type="button" className={styles.primary} onClick={() => void act()} disabled={busy}>
-          Update Axe Desktop
+          Update Axe
         </button>
       </div>
     </div>

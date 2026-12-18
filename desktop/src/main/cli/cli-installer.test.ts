@@ -30,7 +30,7 @@ function rig(path: ("sys" | "user" | "brew")[] = ["sys", "user", "brew"]) {
   roots.push(root);
   const dirs = { sys: join(root, "usr/local/bin"), user: join(root, "home/.local/bin"), brew: join(root, "opt/homebrew/bin") };
   for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true });
-  const bundled = join(root, "Applications/Axe Desktop.app/Contents/Resources/bin/axe");
+  const bundled = join(root, "Applications/Axe.app/Contents/Resources/bin/axe");
   mkdirSync(dirname(bundled), { recursive: true });
   writeFileSync(bundled, "#!/bin/sh\necho bundled\n", { mode: 0o755 });
   const installer = new CliInstaller({

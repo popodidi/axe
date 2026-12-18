@@ -93,7 +93,7 @@ async function noLeak(page: Page) {
 
 test("first run over HTTPS, one active profile, switch and restart, no key leaks", async () => {
   let { app, page } = await launch();
-  await expect(page.getByRole("heading", { name: "Welcome to Axe Desktop" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Welcome to Axe" })).toBeVisible({ timeout: 30_000 });
 
   await page.getByText("Remote Server", { exact: true }).click();
   await page.getByLabel("Server URL").fill(proxy.url);
@@ -153,7 +153,7 @@ test("first run over HTTPS, one active profile, switch and restart, no key leaks
   await expect.poll(() => proxy.upgrades.size).toBe(0);
   ({ app, page } = await launch());
   await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: "Welcome to Axe Desktop" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Welcome to Axe" })).toHaveCount(0);
   if (wantLight) await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   else await expect(page.locator("html")).not.toHaveAttribute("data-theme", /./);
   const savedSettings = JSON.parse(readFileSync(join(userData, "settings.json"), "utf8")) as { theme: string };

@@ -210,7 +210,7 @@ jobs:
           sha256sum -c SHA256SUMS
           {
             cat "$RUNNER_TEMP/whats-new.md"
-            echo "Axe $VERSION, commit $GITHUB_SHA: Axe Core and Axe Desktop."
+            echo "Axe $VERSION, commit $GITHUB_SHA: Axe Core and Axe (macOS)."
             echo
             echo "## Axe Core"
             echo
@@ -226,9 +226,9 @@ jobs:
             echo "$IMAGE:$TAG@$IMAGE_DIGEST"
             echo '```'
             echo
-            echo "## Axe Desktop"
+            echo "## Axe"
             echo
-            echo "macOS on Apple Silicon: open \`Axe-Desktop-$VERSION-arm64.dmg\` and drag Axe Desktop into Applications. It checks this repository's releases for updates (the beta channel; Settings → Updates)."
+            echo "macOS on Apple Silicon: open \`Axe-Desktop-$VERSION-arm64.dmg\` and drag Axe into Applications. If upgrading from \`Axe Desktop.app\`, remove the old \`/Applications/Axe Desktop.app\` after dragging \`Axe.app\` into Applications (profiles and settings stay in \`~/Library/Application Support/Axe Desktop\`). It checks this repository's releases for updates (the beta channel; Settings → Updates)."
             echo
             echo "## Assets (sha256)"
             echo

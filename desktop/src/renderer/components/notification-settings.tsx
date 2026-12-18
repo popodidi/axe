@@ -142,7 +142,7 @@ export function NotificationRules({ active }: { active: boolean }) {
       <Panel aria-label="Delivery">
         <PanelHead label="Delivery" meta="Where notifications go" />
         <SwitchRow
-          label="Axe Desktop"
+          label="Axe"
           hint="Banners, the Dock and the menu bar on every Mac with this profile"
           checked={desktop?.enabled ?? true}
           onChange={(on) => sink({ sink: "desktop", enabled: on })}

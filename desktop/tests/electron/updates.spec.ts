@@ -122,7 +122,7 @@ test("an unsigned build finds a newer release, prompts, and opens its DMG", asyn
   // Settings → Updates: Edge sees the newer edge build.
   const dialog = await settings(page);
   await expect(dialog.getByTestId("update-status")).toHaveText("Update available");
-  await expect(dialog.getByTestId("update-detail")).toContainText("v0.13.0 — download the DMG and drag Axe Desktop into Applications");
+  await expect(dialog.getByTestId("update-detail")).toContainText("v0.13.0 — download the DMG and drag Axe into Applications");
   if (shots) await page.screenshot({ path: join(shots, "settings-updates.png") });
   const channel = (name: string) => dialog.getByRole("radiogroup", { name: "Update channel" }).getByText(name, { exact: true }).click();
   await channel("Edge");

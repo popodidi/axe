@@ -1,9 +1,9 @@
 ---
-title: "Axe Desktop (macOS)"
-description: "Install, verify, operate, update and cleanly remove Axe Desktop on Apple Silicon Macs."
+title: "Axe (macOS)"
+description: "Install, verify, operate, update and cleanly remove Axe on Apple Silicon Macs."
 ---
 
-Axe Desktop is a macOS (Apple Silicon, macOS 13.0+) Electron app that wraps the
+Axe (the macOS desktop app, Apple Silicon, macOS 13.0+) is an Electron app that wraps the
 chat companion, manages saved server profiles, bundles `axe` inside the app bundle,
 and runs a profile's local `axe server` and `axe node` as per-user `launchd`
 agents (`desktop/`). The web Portal stays the control plane in your browser.
@@ -23,26 +23,27 @@ in the same releases as Axe Core (the `axe` binary), in two channels (`desktop/e
 
 1. Download the `.dmg` for your chosen channel (Beta for tested releases; Edge
    for the latest `main` build).
-2. Open the `.dmg` and drag **Axe Desktop** into `/Applications`.
+2. Open the `.dmg` and drag **Axe** into `/Applications`.
 3. Eject the mounted disk image.
+4. If upgrading from an older `/Applications/Axe Desktop.app`, quit it and remove `/Applications/Axe Desktop.app` (profiles and settings stay in `~/Library/Application Support/Axe Desktop`).
 
-**What you should see:** `/Applications/Axe Desktop.app` exists and contains the
-bundled binary at `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+**What you should see:** `/Applications/Axe.app` exists and contains the
+bundled binary at `/Applications/Axe.app/Contents/Resources/bin/axe`.
 
 ## 2. First open (unsigned builds)
 
 Until builds are signed with a Developer ID and notarized, macOS Gatekeeper
 blocks a double-click on first launch:
 
-1. In Finder, right-click (or Control-click) `/Applications/Axe Desktop.app`
+1. In Finder, right-click (or Control-click) `/Applications/Axe.app`
    and choose **Open**, then confirm **Open** in the dialog.
 2. If macOS still blocks it without an **Open** button, open **System Settings**
    → **Privacy & Security**, scroll to the Security section, and click
-   **Open Anyway** next to the Axe Desktop notice, then authenticate.
+   **Open Anyway** next to the Axe notice, then authenticate.
 
-**What you should see:** Axe Desktop opens its main window over the canvas, a
+**What you should see:** Axe opens its main window over the canvas, a
 template icon appears in the macOS menu bar, and the first-run picker shows
-**Welcome to Axe Desktop** (`desktop/src/renderer/components/profile-setup.tsx`).
+**Welcome to Axe** (`desktop/src/renderer/components/profile-setup.tsx`).
 
 ## 3. First-run profile picker
 
@@ -76,7 +77,7 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   outside Desktop, which never stops it)** if attached to an external server),
   and **Local Node** → **Status**: **Running**.
 - A **Remote Server** on your local network (for example `http://axe.lan` or
-  `http://192.168.1.20`): macOS 15 and later asks once whether **Axe Desktop**
+  `http://192.168.1.20`): macOS 15 and later asks once whether **Axe**
   may find and connect to devices on your local network. Click **Allow**; it
   is listed under **System Settings** → **Privacy & Security** → **Local
   Network**. If Connect still fails, the message names the reason after the
@@ -267,7 +268,7 @@ rail has two groups:
 | Group | Sections | Saves |
 |---|---|---|
 | **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Speech-to-Text & Notification Rules at once |
-| **Axe Desktop** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
+| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
 for the profile shown. Picking another profile in the rail only shows its
@@ -314,10 +315,10 @@ axe upgrade
   the symlink path, and the menu bar shows `CLI: /usr/local/bin/axe` (or
   `CLI: ~/.local/bin/axe`).
 - `readlink "$(which axe)"` points to
-  `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+  `/Applications/Axe.app/Contents/Resources/bin/axe`.
 - `axe --version` prints the bundled binary's version and commit.
 - `axe upgrade` leaves the binary untouched and exits 1 with
-  "Error: axe is managed by Axe Desktop; update via Axe Desktop → Check for
+  "Error: axe is managed by Axe; update via Axe → Check for
   Updates" (`crates/axe/src/upgrade.rs`).
 
 ## 5. Menu bar tray and launchd daemons
@@ -333,7 +334,7 @@ Click the Axe icon in the macOS menu bar.
 - `Server: Local 127.0.0.1:8790 · v…` (or `External …` / `Remote …`).
 - `Local Node: Running` (or `Running · N active runs`, `Stopped`, `Off`).
 - `CLI: /usr/local/bin/axe` (or `~/.local/bin/axe`, `Manual …`, `Not in PATH`).
-- Navigation: **Open Axe Desktop**, **Open Portal in Browser ↗**,
+- Navigation: **Open Axe**, **Open Portal in Browser ↗**,
   **Switch Profile…** (switching stops the previous profile's daemons before
   starting the next; only one profile is active at a time).
 - Daemon controls (when Desktop manages a local server or node):
@@ -341,7 +342,7 @@ Click the Axe icon in the macOS menu bar.
   - **Stop Local Daemons**
   - **View Logs** → **Server Log** / **Local Node Log**
 - Quit actions:
-  - **Quit Desktop** (`⌘Q`): quits the Electron app while leaving the `launchd`
+  - **Quit Axe** (`⌘Q`): quits the Electron app while leaving the `launchd`
     daemons running.
   - **Quit Desktop & Stop Local Daemons**: stops and unloads the `launchd`
     agents before quitting.
@@ -395,7 +396,7 @@ move them first). Deleting the profile offers the same choice. Only one
 profile is active at a time: switching to another profile stops this node.
 
 **Connect from a link:** `axe token pair` on the server's owner CLI (or
-**Nodes** > **Connect Axe Desktop** in the portal) prints a one-time
+**Nodes** > **Connect Axe** in the portal) prints a one-time
 `axe-desktop://connect?server=<url>&pair=<pairing code>` link: open it on
 the Mac. It opens **Connect to `<host>`?** in Desktop; **Connect profile**
 trades the pairing code for this Mac's own API key (`POST
@@ -405,7 +406,7 @@ with **Also run a local node on this Mac** checked, enrolls this Mac with
 that key. No key is typed. The code works once and only for 10 minutes;
 when it is used, expired or the server is older, the dialog says so and
 asks for an API key instead (`axe token create`). The key appears in
-`axe token list` as `Axe Desktop (<host name>)`; revoke it there to unpair.
+`axe token list` as `Axe (<host name>)`; revoke it there to unpair.
 An older link with `code=<join code>` (Axe Cloud's Console) enrolls the
 node with that code and asks for the API key when the server needs one.
 
@@ -417,8 +418,8 @@ the node is listed by `axe node list` on the server.
 **When the server is newer than this Desktop:** the bundled `axe` never
 replaces itself inside the app (`crates/axe-node/src/self_upgrade.rs`). When
 the server needs a newer protocol than the local node speaks (HTTP 426), the
-node pauses and a banner says **Update Axe Desktop required (426)**; its
-**Update Axe Desktop** button checks, downloads or installs the Desktop
+node pauses and a banner says **Update Axe required (426)**; its
+**Update Axe** button checks, downloads or installs the Desktop
 update, and the menu bar shows `Local node paused: <host> needs protocol N`.
 
 ## 5c. Voice input
@@ -429,7 +430,7 @@ the text and send it like typed text
 (`desktop/src/renderer/components/composer.tsx`, `voice.tsx`).
 
 1. Click the microphone. The first time, macOS asks to allow the
-   microphone for Axe Desktop. With no speech model on this Mac yet,
+   microphone for Axe. With no speech model on this Mac yet,
    **Choose a speech model** opens instead: pick one and click
    **Download & use** (progress and **Cancel**); nothing downloads before
    that.
@@ -511,9 +512,9 @@ Two Settings sections change them
   Off), **Bot-to-bot chats**, a Default, All, @ or Mute per bot, the work
   switches (**Escalations and decisions**, **New and done tasks**, **Service
   failures**, **Routine failures**), other rules listed as they are, and
-  **Delivery**: **Axe Desktop** and the **Telegram fallback** (the bot that
+  **Delivery**: **Axe** and the **Telegram fallback** (the bot that
   sends and how long a notification waits unread first).
-- **Axe Desktop → Notifications**, this Mac only: **Open System Settings ↗**
+- **Axe → Notifications**, this Mac only: **Open System Settings ↗**
   (allow, banner style, Focus), **Sound** (Silent or Subtle), **Quiet when
   viewing the chat**, **Show message preview**, **Dock and menu bar unread
   count**, and **Mute this Mac**.
@@ -618,7 +619,7 @@ overrides the channel for a single launch.
    (`desktop/src/renderer/components/update-settings.tsx`).
 2. Under **Channel**, choose **Beta** (`v*` releases) or **Edge** (releases
    plus every `main` build).
-3. Click **Check Now**, choose **Axe Desktop** → **Check for Updates…** in the
+3. Click **Check Now**, choose **Axe** → **Check for Updates…** in the
    macOS application menu (directly below **About**), or click **Check for
    Updates (Beta)…** / **Check for Updates (Edge)…** in the menu bar. Both menu
    items use the same update check, bring the window forward if hidden, and open
@@ -628,7 +629,7 @@ overrides the channel for a single launch.
 - **Settings** → **Updates** → **Status** transitions through **Checking…** to
   one of:
   - **Up to date (v…)** when you are on the newest build for that channel.
-  - **v… is available: download the DMG and drag Axe Desktop into Applications**
+  - **v… is available: download the DMG and drag Axe into Applications**
     on an unsigned build, with a **Download DMG ↗** button in Settings, an
     **Update available (v…)** — **Download DMG ↗** banner at the top of the workspace, a `•`
     badge beside the menu bar icon, and **Update Available (v…) — Download DMG ↗**
@@ -647,10 +648,10 @@ overrides the channel for a single launch.
 
 ## 7. Uninstall and cleanup
 
-To remove Axe Desktop and all local state from a Mac:
+To remove Axe and all local state from a Mac:
 
 1. **Stop local daemons and quit:** click the menu bar icon →
-   **Quit Desktop & Stop Local Daemons**.
+   **Quit Axe & Stop Local Daemons**.
 2. **Verify no `launchd` agents remain** (and boot out if any were left behind):
 
    ```sh
@@ -660,12 +661,12 @@ To remove Axe Desktop and all local state from a Mac:
          ~/Library/LaunchAgents/io.axe-os.node.plist
    ```
 
-3. **Remove the `axe` PATH symlink** (only if it points into `Axe Desktop.app`;
+3. **Remove the `axe` PATH symlink** (only if it points into `Axe.app` or an older `Axe Desktop.app`;
    restore `axe.bak` if you previously switched from your own `axe`):
 
    ```sh
    for p in /usr/local/bin/axe ~/.local/bin/axe; do
-     if [ -L "$p" ] && readlink "$p" | grep -q "Axe Desktop.app"; then
+     if [ -L "$p" ] && readlink "$p" | grep -Eq "(Axe|Axe Desktop)\.app"; then
        rm -f "$p"
        [ -e "${p}.bak" ] && mv "${p}.bak" "$p"
      fi
@@ -675,7 +676,7 @@ To remove Axe Desktop and all local state from a Mac:
 4. **Remove the app bundle:**
 
    ```sh
-   rm -rf "/Applications/Axe Desktop.app"
+   rm -rf "/Applications/Axe.app" "/Applications/Axe Desktop.app"
    ```
 
 5. **Remove app data** (optional — delete only if you do not want to keep local
@@ -692,5 +693,5 @@ To remove Axe Desktop and all local state from a Mac:
   not found, and `~/Library/LaunchAgents/io.axe-os.*.plist` does not exist.
 - `which axe` either returns nothing or resolves to your own manually installed
   `axe` (restored from `axe.bak` if applicable).
-- `/Applications/Axe Desktop.app` and (if step 5 was run)
+- `/Applications/Axe.app` (and any older `/Applications/Axe Desktop.app`) and (if step 5 was run)
   `~/Library/Application Support/Axe Desktop` no longer exist.

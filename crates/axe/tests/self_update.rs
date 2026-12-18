@@ -569,9 +569,7 @@ fn upgrade_refuses_a_binary_inside_an_app_bundle() {
         let o = h.run(run, args, &[api]);
         assert!(!o.status.success(), "{o:?}");
         assert!(
-            stderr(&o).contains(
-                "axe is managed by Axe Desktop; update via Axe Desktop \u{2192} Check for Updates"
-            ),
+            stderr(&o).contains("axe is managed by Axe; update via Axe \u{2192} Check for Updates"),
             "{o:?}"
         );
     }

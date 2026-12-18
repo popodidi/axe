@@ -75,7 +75,7 @@ export function updateDialogSpec(s: UpdateState): UpdateDialogSpec {
     case "up_to_date":
       return {
         type: "info",
-        message: "Axe Desktop is up to date",
+        message: "Axe is up to date",
         detail: `You are running v${s.current}.`,
         buttons: ["OK"],
         defaultId: 0,
@@ -85,7 +85,7 @@ export function updateDialogSpec(s: UpdateState): UpdateDialogSpec {
       return {
         type: "info",
         message: s.release ? `Update available (v${s.release.version})` : "Update available",
-        detail: "Download the DMG and drag Axe Desktop into Applications.",
+        detail: "Download the DMG and drag Axe into Applications.",
         buttons: ["Download DMG", "Later"],
         defaultId: 0,
         cancelId: 1,
@@ -95,7 +95,7 @@ export function updateDialogSpec(s: UpdateState): UpdateDialogSpec {
       return {
         type: "info",
         message: s.release ? `Update ready (v${s.release.version})` : "Update ready",
-        detail: "Restart Axe Desktop to install the update.",
+        detail: "Restart Axe to install the update.",
         buttons: ["Restart to Install", "Later"],
         defaultId: 0,
         cancelId: 1,

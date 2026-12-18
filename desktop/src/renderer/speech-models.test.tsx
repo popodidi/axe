@@ -135,7 +135,7 @@ describe("the voice menu and the first use", () => {
     await user.click(screen.getByRole("button", { name: "Voice input options" }));
     await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Manage models…" }));
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
-    expect(within(dialog).getByTestId("settings-scope").textContent).toBe("Axe Desktop · This Mac");
+    expect(within(dialog).getByTestId("settings-scope").textContent).toBe("Axe · This Mac");
     expect(within(dialog).getByRole("heading", { name: "Voice" })).toBeTruthy();
   });
 
