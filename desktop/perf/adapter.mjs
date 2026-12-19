@@ -1470,20 +1470,18 @@ async function runFullProfile(opts) {
       }
       writeCheckpoint(outDir, runId, "report", "ok", { gate_mode: true });
       if (opts.baseline) {
-        const res = spawnSync(
-          "python3",
-          [
-            gateScript,
-            "compare",
-            "--manifest",
-            manifestPath,
-            "--baseline",
-            resolve(opts.baseline),
-            "--out",
-            join(outDir, "verdict.json"),
-          ],
-          { stdio: "inherit" },
-        );
+        const cmpArgs = [
+          gateScript,
+          "compare",
+          "--manifest",
+          manifestPath,
+          "--baseline",
+          resolve(opts.baseline),
+          "--out",
+          join(outDir, "verdict.json"),
+          ...(opts.requireHostedCalibration ? ["--require-hosted-calibration"] : []),
+        ];
+        const res = spawnSync("python3", cmpArgs, { stdio: "inherit" });
         if (res.status !== 0) process.exitCode = res.status ?? 3;
       }
     } else {
@@ -1534,6 +1532,7 @@ function parseCli(argv) {
     seededDefect: false,
     gateMode: false,
     baseline: "",
+    requireHostedCalibration: false,
   };
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
@@ -1546,6 +1545,7 @@ function parseCli(argv) {
     else if (a === "--seeded-defect") opts.seededDefect = true;
     else if (a === "--gate-mode") opts.gateMode = true;
     else if (a === "--baseline") opts.baseline = argv[++i];
+    else if (a === "--require-hosted-calibration") opts.requireHostedCalibration = true;
   }
   return { cmd, opts };
 }
