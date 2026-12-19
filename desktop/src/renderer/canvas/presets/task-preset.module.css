@@ -37,13 +37,82 @@
 }
 
 .spec {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-body);
   line-height: var(--lh-body);
   color: var(--text-primary);
 }
 
-.spec p {
-  margin: 0 0 var(--space-1);
+.spec > * + * {
+  margin-top: var(--space-1);
+}
+
+.spec h1,
+.spec h2,
+.spec h3 {
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  letter-spacing: normal;
+}
+
+.spec h1 {
+  font-size: var(--text-h2);
+  line-height: var(--lh-h2);
+}
+
+.spec h2 {
+  font-size: var(--text-h3);
+  line-height: var(--lh-h3);
+}
+
+.spec h3,
+.spec h4,
+.spec h5,
+.spec h6 {
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
+.spec * + h1,
+.spec * + h2 {
+  margin-top: var(--space-2);
+}
+
+.spec ul {
+  padding-left: var(--space-3);
+  list-style-position: outside;
+}
+
+.spec ol {
+  padding-left: calc(var(--space-3) + var(--space-half));
+  list-style-position: outside;
+}
+
+.spec li {
+  min-width: 0;
+}
+
+.spec li + li,
+.spec li > ul,
+.spec li > ol,
+.spec li > p + p,
+.spec li > p + ul,
+.spec li > p + ol {
+  margin-top: var(--space-half);
+}
+
+.spec :global(.contains-task-list) {
+  list-style: none;
+  padding-left: 0;
+}
+
+.spec input[type="checkbox"] {
+  margin-right: var(--space-1);
+  accent-color: var(--text-primary);
+  vertical-align: middle;
 }
 
 .spec a {
@@ -51,14 +120,50 @@
   text-underline-offset: 0.16em;
 }
 
+.spec :not(pre) > code {
+  padding: 0 var(--space-half);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+}
+
 .spec pre {
-  margin: 0 0 var(--space-1);
+  margin: 0;
+  max-width: 100%;
   padding: var(--space-snug);
   border-radius: var(--radius-sm);
   background: var(--surface-1);
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: var(--text-caption);
+}
+
+.spec blockquote {
+  padding-left: var(--space-snug);
+  border-left: var(--space-quarter) solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.spec table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.spec th,
+.spec td {
+  padding: var(--space-half) var(--space-1);
+  border-bottom: var(--border-subtle);
+  text-align: left;
+}
+
+.spec hr {
+  border: 0;
+  border-top: var(--border-subtle);
 }
 
 .list {

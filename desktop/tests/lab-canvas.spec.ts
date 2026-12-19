@@ -19,6 +19,7 @@ const mod = process.platform === "darwin" ? "Meta" : "Control";
 
 type LabHandle = {
   api: {
+    tasks: Map<number, { detail: string }>;
     resourceReads: Map<string, number>;
     hubBridge: { activeSubscriptionCount: number };
     setAppSettings: (p: { theme: "dark" | "light" }) => Promise<unknown>;
@@ -458,4 +459,166 @@ test("rapid reversal retargets from current presentation, reduced motion snaps a
   const newestId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
   const newestBox = (await page.getByTestId(`canvas-pane-${newestId}`).boundingBox())!;
   expect(newestBox.height).toBeGreaterThan(200);
+});
+
+test("task specification Markdown lists keep markers inside content bounds with aligned wrapping across wide and narrow splits", async ({ page }) => {
+  const syntheticSpec = [
+    "## Outcome",
+    "Verify that ordered list markers, multi-digit numbers, bullets, and nested lists stay inside the specification surface with aligned wrapped lines.",
+    "",
+    "## Plan",
+    "1. First ordered step with enough prose to wrap cleanly across multiple lines inside a narrow split pane so hanging indentation can be verified.",
+    "2. Second ordered step with nested lists:",
+    "   - Nested bullet item that wraps onto a second line in narrow panes to verify nested hanging alignment.",
+    "   - Nested bullet containing a deeper ordered list:",
+    "     1. Deep ordered item one with `inline_code`.",
+    "     2. Deep ordered item two.",
+    "3. Step three.",
+    "4. Step four.",
+    "5. Step five.",
+    "6. Step six.",
+    "7. Step seven.",
+    "8. Step eight.",
+    "9. Step nine.",
+    "10. Multi-digit step ten verifying two-digit marker clearance inside the specification left edge.",
+    "11. Multi-digit step eleven verifying continuation-line alignment under wrapped prose in narrow canvas splits.",
+    "12. Multi-digit step twelve.",
+    "",
+    "## Context",
+    "- Unordered item one with enough descriptive text to wrap cleanly across multiple lines inside a narrow pane.",
+    "  - Nested unordered item under Context.",
+    "- Unordered item two.",
+    "",
+    "## Verify",
+    "```sh",
+    "npm run lint -w desktop && npm run typecheck -w desktop && npm test -w desktop && npm -w desktop run build",
+    "```",
+    "",
+    "| Column A | Column B | Column C |",
+    "| --- | --- | --- |",
+    "| Narrow | Light | Pass |",
+    "| Wide | Dark | Pass |",
+  ].join("\n");
+
+  const assertTaskSpecGeometry = async (theme: "dark" | "light", narrow: boolean) => {
+    await page.setViewportSize(narrow ? { width: 1120, height: 900 } : { width: 1440, height: 900 });
+    await page.goto("/?state=canvas");
+    await page.evaluate(
+      ({ spec, nextTheme }) => {
+        localStorage.clear();
+        const lab = (window as unknown as { lab: LabHandle }).lab;
+        const task = lab.api.tasks.get(4101);
+        if (task) task.detail = spec;
+        void lab.api.setAppSettings({ theme: nextTheme });
+      },
+      { spec: syntheticSpec, nextTheme: theme },
+    );
+    if (theme === "light") {
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    } else {
+      await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
+    }
+
+    if (narrow) {
+      await page.getByRole("link", { name: "Release Checklist" }).click();
+      await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
+      await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click();
+      await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
+    } else {
+      await page.getByRole("link", { name: "Task 4101" }).click();
+      await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
+    }
+
+    const taskPane = page.locator('[data-component-id="axe.task"]').first();
+    await expect(taskPane.getByRole("heading", { name: "Plan" })).toBeVisible();
+    await expect(page.locator("[data-animating]")).toHaveCount(0);
+
+    const geometry = await taskPane.evaluate((paneEl) => {
+      const paneRect = paneEl.getBoundingClientRect();
+      const bodyEl = paneEl.querySelector<HTMLElement>("[data-pane-body]")!;
+      const specEl = paneEl.querySelector<HTMLElement>('[data-testid^="task-preset-"] section > div')!;
+      const specRect = specEl.getBoundingClientRect();
+
+      const topOl = specEl.querySelector<HTMLOListElement>(":scope > ol")!;
+      const topUl = specEl.querySelector<HTMLUListElement>(":scope > ul")!;
+      const topOlItems = Array.from(topOl.querySelectorAll<HTMLLIElement>(":scope > li"));
+      const firstOlLi = topOlItems[0]!;
+      const twelfthOlLi = topOlItems[11]!;
+      const nestedUl = topOl.querySelector<HTMLUListElement>("ul")!;
+      const nestedUlLi = nestedUl.querySelector<HTMLLIElement>(":scope > li")!;
+      const nestedOl = nestedUl.querySelector<HTMLOListElement>("ol")!;
+      const nestedOlLi = nestedOl.querySelector<HTMLLIElement>(":scope > li")!;
+      const firstUlLi = topUl.querySelector<HTMLLIElement>(":scope > li")!;
+
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d")!;
+      const liStyle = getComputedStyle(twelfthOlLi);
+      ctx.font = `${liStyle.fontWeight} ${liStyle.fontSize} ${liStyle.fontFamily}`;
+      const multiDigitMarkerWidth = ctx.measureText("12.").width;
+
+      // Check wrapped continuation-line alignment on the first ordered item.
+      const textNode = firstOlLi.firstChild;
+      let lineLeftSpread = 0;
+      let lineCount = 0;
+      if (textNode && textNode.nodeType === Node.TEXT_NODE) {
+        const range = document.createRange();
+        range.selectNodeContents(textNode);
+        const rects = Array.from(range.getClientRects()).filter((r) => r.width > 1 && r.height > 1);
+        lineCount = rects.length;
+        if (rects.length > 0) {
+          const lefts = rects.map((r) => r.left);
+          lineLeftSpread = Math.max(...lefts) - Math.min(...lefts);
+        }
+      }
+
+      return {
+        paneLeft: paneRect.left,
+        paneRight: paneRect.right,
+        specLeft: specRect.left,
+        specRight: specRect.right,
+        bodyOverflowX: bodyEl.scrollWidth - bodyEl.clientWidth,
+        olPaddingLeft: parseFloat(getComputedStyle(topOl).paddingLeft),
+        ulPaddingLeft: parseFloat(getComputedStyle(topUl).paddingLeft),
+        olListPosition: getComputedStyle(topOl).listStylePosition,
+        ulListPosition: getComputedStyle(topUl).listStylePosition,
+        multiDigitMarkerWidth,
+        firstOlInset: firstOlLi.getBoundingClientRect().left - specRect.left,
+        twelfthOlInset: twelfthOlLi.getBoundingClientRect().left - specRect.left,
+        firstUlInset: firstUlLi.getBoundingClientRect().left - specRect.left,
+        nestedUlShift: nestedUlLi.getBoundingClientRect().left - firstOlLi.getBoundingClientRect().left,
+        nestedOlShift: nestedOlLi.getBoundingClientRect().left - nestedUlLi.getBoundingClientRect().left,
+        firstOlRightOverflow: firstOlLi.getBoundingClientRect().right - specRect.right,
+        lineCount,
+        lineLeftSpread,
+      };
+    });
+
+    // Spec content sits comfortably inside pane padding with zero horizontal overflow.
+    expect(geometry.specLeft - geometry.paneLeft).toBeGreaterThanOrEqual(12);
+    expect(geometry.bodyOverflowX).toBeLessThanOrEqual(1);
+    expect(geometry.firstOlRightOverflow).toBeLessThanOrEqual(1);
+
+    // Ordered and unordered list markers remain inside the specification content bounds,
+    // including multi-digit markers ("12.") plus a visible marker gap.
+    expect(geometry.olListPosition).toBe("outside");
+    expect(geometry.ulListPosition).toBe("outside");
+    expect(geometry.firstOlInset).toBeGreaterThanOrEqual(geometry.multiDigitMarkerWidth + 4);
+    expect(geometry.twelfthOlInset).toBeGreaterThanOrEqual(geometry.multiDigitMarkerWidth + 4);
+    expect(geometry.firstUlInset).toBeGreaterThanOrEqual(16);
+
+    // Nested lists indent progressively beyond their parent list item text edge.
+    expect(geometry.nestedUlShift).toBeGreaterThanOrEqual(16);
+    expect(geometry.nestedOlShift).toBeGreaterThanOrEqual(16);
+
+    // Wrapped continuation lines stay aligned with the item's hanging-indent text edge.
+    if (narrow) {
+      expect(geometry.lineCount).toBeGreaterThanOrEqual(2);
+    }
+    expect(geometry.lineLeftSpread).toBeLessThanOrEqual(1);
+  };
+
+  await assertTaskSpecGeometry("light", true);
+  await assertTaskSpecGeometry("dark", true);
+  await assertTaskSpecGeometry("light", false);
+  await assertTaskSpecGeometry("dark", false);
 });
