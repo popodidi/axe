@@ -40,6 +40,7 @@ import {
 import { useWindowSize } from "./companion-motion";
 import shell from "./components/shell.module.css";
 import { workspaceInsets } from "./companion-geometry";
+import { emitWorkspaceWidthDelta, isResizeDragging, onResizeDragEnd } from "./resize-drag";
 import { NotifyOffer } from "./components/notify-offer";
 import { UpdateBanner, UpdateRequired, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
@@ -94,6 +95,7 @@ function Frame({
   start,
   middle,
   end,
+  banner,
   theme = "dark",
   showCanvas = false,
   profileId = null,
@@ -104,6 +106,7 @@ function Frame({
   start?: React.ReactNode;
   middle?: React.ReactNode;
   end?: React.ReactNode;
+  banner?: React.ReactNode;
   theme?: "dark" | "light";
   showCanvas?: boolean;
   profileId?: string | null;
@@ -111,17 +114,48 @@ function Frame({
   canvasLoading?: boolean;
   children: React.ReactNode;
 }) {
+  const store = useHudStore();
   const form = useHud((s) => s.form);
   const side = useHud((s) => s.side);
-  const width = useHud((s) => s.width);
   const resizing = useHud((s) => s.resizing);
   const windowState = useWindowState();
-  const i = workspaceInsets(form, side, width);
-  const vars = { "--ws-left": `${i.left}px`, "--ws-right": `${i.right}px` } as React.CSSProperties;
+  const workspaceRef = useRef<HTMLElement>(null);
+  const bannerStackRef = useRef<HTMLDivElement>(null);
+  const lastInsetsRef = useRef<{ left: number; right: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const apply = (width: number, notifyDelta: boolean) => {
+      const i = workspaceInsets(form, side, width);
+      const prev = lastInsetsRef.current;
+      lastInsetsRef.current = i;
+      const ws = workspaceRef.current;
+      if (ws) {
+        ws.style.left = `${i.left}px`;
+        ws.style.right = `${i.right}px`;
+      }
+      const stack = bannerStackRef.current;
+      if (stack) {
+        stack.style.left = `calc(${i.left}px + var(--space-2))`;
+        stack.style.right = `calc(${i.right}px + var(--space-2))`;
+      }
+      if (notifyDelta && prev && form === "side") {
+        const deltaW = prev.left + prev.right - (i.left + i.right);
+        if (deltaW !== 0) emitWorkspaceWidthDelta(deltaW);
+      }
+    };
+    apply(store.getState().width, false);
+    let lastWidth = store.getState().width;
+    return store.subscribe((state) => {
+      if (state.width !== lastWidth) {
+        lastWidth = state.width;
+        apply(state.width, true);
+      }
+    });
+  }, [store, form, side]);
+
   return (
     <div
       className={shell.root}
-      style={vars}
       data-form={form}
       data-side={side}
       data-resizing={resizing || undefined}
@@ -134,9 +168,14 @@ function Frame({
         fullscreen={windowState.fullscreen}
         trafficLightsInset={windowState.trafficLightsInset}
       />
-      <main className={shell.workspace} data-testid="workspace" aria-label="Workspace">
+      <main ref={workspaceRef} className={shell.workspace} data-testid="workspace" aria-label="Workspace">
         {showCanvas ? <CanvasWorkspace theme={theme} profileId={profileId} flashedPaneIds={flashedPaneIds} loading={canvasLoading} /> : <DotCanvas />}
       </main>
+      {banner && (
+        <div ref={bannerStackRef} className={banners.stack}>
+          {banner}
+        </div>
+      )}
       {children}
     </div>
   );
@@ -220,6 +259,7 @@ function Shell() {
       hydrated = true;
       setHydratedProfileId(activeId);
     });
+    let dirtyWorkspace = false;
     const unsub = workspace.subscribe((cur, prev) => {
       if (!hydrated) return;
       if (
@@ -230,12 +270,23 @@ function Shell() {
         cur.zoomedPaneId !== prev.zoomedPaneId ||
         cur.autoSplitCount !== prev.autoSplitCount
       ) {
-        api.setWorkspace?.(cur.serialize());
+        if (isResizeDragging()) {
+          dirtyWorkspace = true;
+        } else {
+          dirtyWorkspace = false;
+          api.setWorkspace?.(cur.serialize());
+        }
       }
+    });
+    const unsubDragEnd = onResizeDragEnd(() => {
+      if (!hydrated || !dirtyWorkspace) return;
+      dirtyWorkspace = false;
+      api.setWorkspace?.(workspace.getState().serialize());
     });
     return () => {
       live = false;
       unsub();
+      unsubDragEnd();
     };
   }, [activeId, api, workspace, store]);
   const workspaceLoading = !!activeId && hydratedProfileId !== activeId;
@@ -390,11 +441,13 @@ function Shell() {
           )}
         </>
       }
+      banner={
+        <>
+          <UpdateRequired state={updates} />
+          <NotifyOffer profile={activeId ?? null} />
+        </>
+      }
     >
-      <div className={banners.stack}>
-        <UpdateRequired state={updates} />
-        <NotifyOffer profile={activeId ?? null} />
-      </div>
       {activeId && (
         <Hud
           key={activeId}

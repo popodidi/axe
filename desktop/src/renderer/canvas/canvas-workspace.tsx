@@ -31,6 +31,7 @@ import {
 import { useAxe } from "../api";
 import { DotCanvas, reducedMotion as systemReducedMotion } from "../components/dot-canvas";
 import { HudContext, type Form, type HudStore } from "../hud-store";
+import { beginResizeDrag, endResizeDrag, isResizeDragging, onResizeDragEnd, onWorkspaceWidthDelta } from "../resize-drag";
 import { useWorkspace, useWorkspaceStore } from "../workspace-store";
 import { useCanvasBoxHost } from "./box-host";
 import {
@@ -361,45 +362,83 @@ export function CanvasWorkspace({
   const presentedPanesRef = useRef(new Map<string, Rect>());
   const presentedGuttersRef = useRef(new Map<string, Rect>());
   const prevTreeSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const canvasSizeRef = useRef<{ width: number; height: number }>({ width: 1200, height: 800 });
   const draggingSplitRef = useRef<string | null>(null);
   const instantNextRef = useRef(false);
   const animRafRef = useRef(0);
 
   const gutterPx = readTokenPx("--canvas-gutter", 7);
+  const hasRoot = Boolean(root);
+
+  const layoutStateRef = useRef({
+    root,
+    paneIds: [] as string[],
+    minSize: { minWidth: 0, minHeight: 0 },
+    layoutMode: "split" as "zoomed" | "narrow" | "split",
+    activePaneId: undefined as string | undefined,
+    zoomedPaneId,
+  });
 
   useEffect(() => {
     const el = canvasRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const update = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
-        setCanvasSize({ width: Math.round(r.width), height: Math.round(r.height) });
+    if (!hasRoot || !el || typeof ResizeObserver === "undefined") return;
+    const applySize = (width: number, height: number) => {
+      const w = Math.round(width);
+      const h = Math.round(height);
+      if (w <= 0 || h <= 0) return;
+      canvasSizeRef.current = { width: w, height: h };
+      if (isResizeDragging()) {
+        const st = layoutStateRef.current;
+        const currentlyNarrow = st.layoutMode === "narrow";
+        const wouldBeNarrow =
+          st.paneIds.length > 1 &&
+          !st.zoomedPaneId &&
+          (w < st.minSize.minWidth || h < st.minSize.minHeight);
+        if (currentlyNarrow === wouldBeNarrow) return;
       }
+      setCanvasSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
     };
-    update();
-    const ro = new ResizeObserver(update);
+    const r = el.getBoundingClientRect();
+    applySize(r.width, r.height);
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const box = entry.borderBoxSize?.[0];
+      if (box) applySize(box.inlineSize, box.blockSize);
+      else applySize(entry.contentRect.width, entry.contentRect.height);
+    });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [root]);
+  }, [hasRoot]);
 
   useEffect(() => {
     const el = treeRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const update = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
-        setTreeSize((prev) =>
-          prev.width === Math.round(r.width) && prev.height === Math.round(r.height)
-            ? prev
-            : { width: Math.round(r.width), height: Math.round(r.height) },
-        );
+    if (!hasRoot || !el || typeof ResizeObserver === "undefined") return;
+    const applySize = (width: number, height: number) => {
+      const w = Math.round(width);
+      const h = Math.round(height);
+      if (w <= 0 || h <= 0) return;
+      if (
+        isResizeDragging() &&
+        prevTreeSizeRef.current.width === w &&
+        prevTreeSizeRef.current.height === h
+      ) {
+        return;
       }
+      setTreeSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
     };
-    update();
-    const ro = new ResizeObserver(update);
+    const r = el.getBoundingClientRect();
+    applySize(r.width, r.height);
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const box = entry.borderBoxSize?.[0];
+      if (box) applySize(box.inlineSize, box.blockSize);
+      else applySize(entry.contentRect.width, entry.contentRect.height);
+    });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [root]);
+  }, [hasRoot]);
 
   // Cancel any in-flight animation on unmount.
   useEffect(() => {
@@ -439,6 +478,86 @@ export function CanvasWorkspace({
     : narrowOverflow
       ? "narrow"
       : "split";
+
+  useLayoutEffect(() => {
+    layoutStateRef.current = {
+      root,
+      paneIds,
+      minSize,
+      layoutMode,
+      activePaneId,
+      zoomedPaneId,
+    };
+  }, [root, paneIds, minSize, layoutMode, activePaneId, zoomedPaneId]);
+
+  // Single-pass workspace resize: apply pane/gutter rects synchronously before
+  // Layout #1 when the docked side-chat changes workspace width, and reconcile
+  // React size state once the drag settles.
+  useEffect(() => {
+    const unsubDelta = onWorkspaceWidthDelta((deltaW) => {
+      const st = layoutStateRef.current;
+      const curRoot = st.root;
+      const curMode = st.layoutMode;
+      const curTree = prevTreeSizeRef.current;
+      const curCanvas = canvasSizeRef.current;
+      if (!curRoot || st.paneIds.length === 0 || curTree.width <= 0 || curTree.height <= 0) return;
+      const nextCanvasW = Math.round(curCanvas.width + deltaW);
+      const nextTreeW = Math.round(curTree.width + deltaW);
+      if (nextCanvasW <= 0 || nextTreeW <= 0) return;
+      const wouldBeNarrow =
+        st.paneIds.length > 1 &&
+        !st.zoomedPaneId &&
+        (nextCanvasW < st.minSize.minWidth || curCanvas.height < st.minSize.minHeight);
+      if (curMode === "narrow" || wouldBeNarrow) return;
+      if (animRafRef.current) {
+        cancelAnimationFrame(animRafRef.current);
+        animRafRef.current = 0;
+      }
+      const nextLayout =
+        curMode === "zoomed"
+          ? {
+              panes: st.activePaneId
+                ? new Map<string, Rect>([[st.activePaneId, { x: 0, y: 0, w: nextTreeW, h: curTree.height }]])
+                : new Map<string, Rect>(),
+              gutters: [] as GutterLayout[],
+            }
+          : computePixelLayout(curRoot, nextTreeW, curTree.height, gutterPx);
+      const nextPresentedPanes = new Map<string, Rect>();
+      for (const [id, rect] of nextLayout.panes) {
+        const el = slotRefs.current.get(id) ?? null;
+        if (el) {
+          delete el.dataset.animating;
+          applySlotRect(el, rect, null);
+        }
+        nextPresentedPanes.set(id, rect);
+      }
+      presentedPanesRef.current = nextPresentedPanes;
+      const nextPresentedGutters = new Map<string, Rect>();
+      for (const g of nextLayout.gutters) {
+        const el = gutterRefs.current.get(g.id) ?? null;
+        applyGutterRect(el, g.rect);
+        nextPresentedGutters.set(g.id, g.rect);
+      }
+      presentedGuttersRef.current = nextPresentedGutters;
+      prevTreeSizeRef.current = { width: nextTreeW, height: curTree.height };
+      canvasSizeRef.current = { width: nextCanvasW, height: curCanvas.height };
+      notifyCanvasBounds();
+    });
+    const unsubEnd = onResizeDragEnd(() => {
+      const c = canvasSizeRef.current;
+      if (c.width > 0 && c.height > 0) {
+        setCanvasSize((prev) => (prev.width === c.width && prev.height === c.height ? prev : c));
+      }
+      const t = prevTreeSizeRef.current;
+      if (t.width > 0 && t.height > 0) {
+        setTreeSize((prev) => (prev.width === t.width && prev.height === t.height ? prev : t));
+      }
+    });
+    return () => {
+      unsubDelta();
+      unsubEnd();
+    };
+  }, [gutterPx]);
 
   // Effective tree dimensions: prefer live measured treeSize, fall back to canvasSize inset estimate on first paint.
   const effectiveTreeW = treeSize.width > 0 ? treeSize.width : Math.max(0, canvasSize.width - gutterPx * 2);
@@ -577,28 +696,62 @@ export function CanvasWorkspace({
       const treeEl = treeRef.current;
       if (!treeEl) return;
       e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      const target = e.currentTarget;
+      target.setPointerCapture(e.pointerId);
       draggingSplitRef.current = gutter.id;
       setDraggingSplitId(gutter.id);
+      beginResizeDrag();
       const treeRect = treeEl.getBoundingClientRect();
       const splitOriginX = treeRect.left + gutter.splitRect.x;
       const splitOriginY = treeRect.top + gutter.splitRect.y;
       const splitW = Math.max(1, gutter.splitRect.w);
       const splitH = Math.max(1, gutter.splitRect.h);
 
-      const onMove = (ev: globalThis.PointerEvent) => {
+      let rafId = 0;
+      let pendingPos: { x: number; y: number } | null = null;
+      const apply = (pos: { x: number; y: number }) => {
         const nextRatio =
           gutter.direction === "horizontal"
-            ? (ev.clientX - splitOriginX) / splitW
-            : (ev.clientY - splitOriginY) / splitH;
+            ? (pos.x - splitOriginX) / splitW
+            : (pos.y - splitOriginY) / splitH;
         store.getState().resizeSplit(gutter.id, nextRatio);
       };
-      const onUp = () => {
-        draggingSplitRef.current = null;
-        setDraggingSplitId(null);
+      const flush = () => {
+        rafId = 0;
+        if (!pendingPos) return;
+        const pos = pendingPos;
+        pendingPos = null;
+        apply(pos);
+      };
+      const onMove = (ev: globalThis.PointerEvent) => {
+        pendingPos = { x: ev.clientX, y: ev.clientY };
+        if (typeof requestAnimationFrame !== "function") {
+          flush();
+        } else if (!rafId) {
+          rafId = requestAnimationFrame(flush);
+        }
+      };
+      const onUp = (ev: globalThis.PointerEvent) => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        if (pendingPos) {
+          const pos = pendingPos;
+          pendingPos = null;
+          apply(pos);
+        }
+        try {
+          target.releasePointerCapture?.(ev.pointerId);
+        } catch {
+          // Already released by the browser on pointerup/pointercancel.
+        }
+        draggingSplitRef.current = null;
+        setDraggingSplitId(null);
+        endResizeDrag();
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);

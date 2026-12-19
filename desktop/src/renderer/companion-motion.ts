@@ -15,7 +15,7 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { companionRect, flipFrom, RADIUS, type Rect } from "./companion-geometry";
 import { reducedMotion } from "./components/dot-canvas";
-import type { Form } from "./hud-store";
+import type { Form, HudStore } from "./hud-store";
 import type { CompanionSide } from "../shared/profiles";
 
 const subscribe = (cb: () => void) => {
@@ -35,15 +35,15 @@ export function useWindowSize() {
 
 const place = (el: HTMLElement | null, r: Rect) => {
   if (!el) return;
-  el.style.setProperty("--x", `${r.x}px`);
-  el.style.setProperty("--y", `${r.y}px`);
-  el.style.setProperty("--w", `${r.w}px`);
-  el.style.setProperty("--h", `${r.h}px`);
+  el.style.left = `${r.x}px`;
+  el.style.top = `${r.y}px`;
+  el.style.width = `${r.w}px`;
+  el.style.height = `${r.h}px`;
 };
 const size = (el: HTMLElement | null, r: Rect) => {
   if (!el) return;
-  el.style.setProperty("--face-w", `${r.w}px`);
-  el.style.setProperty("--face-h", `${r.h}px`);
+  el.style.width = `${r.w}px`;
+  el.style.height = `${r.h}px`;
 };
 
 /** A duration token in ms (`275ms`, `0.2s`). */
@@ -59,9 +59,10 @@ export type CompanionRefs = {
   content: RefObject<HTMLDivElement | null>;
   pill: RefObject<HTMLElement | null>;
   chat: RefObject<HTMLElement | null>;
+  resizer?: RefObject<HTMLDivElement | null>;
 };
 
-export function useCompanionLayout(refs: CompanionRefs, form: Form, side: CompanionSide, width: number) {
+export function useCompanionLayout(refs: CompanionRefs, form: Form, side: CompanionSide, store: HudStore) {
   const win = useWindowSize();
   // The form the chat face was last shown in: its size while the Pill shows.
   const [chatForm, setChatForm] = useState<Exclude<Form, "pill">>(form === "pill" ? "side" : form);
@@ -71,30 +72,42 @@ export function useCompanionLayout(refs: CompanionRefs, form: Form, side: Compan
   const last = useRef<string | null>(null);
 
   useLayoutEffect(() => {
-    const target = companionRect(win, form, side, width);
-    const frame = refs.frame.current;
-    const content = refs.content.current;
-    size(refs.pill.current, companionRect(win, "pill", side, width));
-    size(refs.chat.current, companionRect(win, shown, side, width));
-    const key = `${form} ${side}`;
-    const moved = last.current !== null && last.current !== key;
-    last.current = key;
-    place(frame, target);
-    place(content, target);
-    if (!moved || !frame || !content || typeof content.animate !== "function" || reducedMotion()) return;
-    // Where the frame is now: its old rect, or mid-glide.
-    const b = frame.getBoundingClientRect();
-    const parsedRadius = parseFloat(getComputedStyle(frame).borderTopLeftRadius);
-    const radius = Number.isFinite(parsedRadius) ? parsedRadius : RADIUS[form];
-    const start = flipFrom({ x: b.left, y: b.top, w: b.width, h: b.height }, target, radius);
-    anim.current?.cancel();
-    anim.current = content.animate(
-      [start, { transform: "translate(0px, 0px)", clipPath: `inset(0px 0px 0px 0px round ${RADIUS[form]}px)` }],
-      { duration: ms("--companion-duration", 275), easing: getComputedStyle(document.documentElement).getPropertyValue("--companion-ease").trim() || "ease" },
-    );
-    const a = anim.current;
-    a.onfinish = () => {
-      if (anim.current === a) anim.current = null;
+    const applyWidth = (w: number, allowFlip: boolean) => {
+      const target = companionRect(win, form, side, w);
+      const frame = refs.frame.current;
+      const content = refs.content.current;
+      size(refs.pill.current, companionRect(win, "pill", side, w));
+      size(refs.chat.current, companionRect(win, shown, side, w));
+      refs.resizer?.current?.setAttribute("aria-valuenow", String(w));
+      const key = `${form} ${side}`;
+      const moved = allowFlip && last.current !== null && last.current !== key;
+      last.current = key;
+      place(frame, target);
+      place(content, target);
+      if (!moved || !frame || !content || typeof content.animate !== "function" || reducedMotion()) return;
+      // Where the frame is now: its old rect, or mid-glide.
+      const b = frame.getBoundingClientRect();
+      const parsedRadius = parseFloat(getComputedStyle(frame).borderTopLeftRadius);
+      const radius = Number.isFinite(parsedRadius) ? parsedRadius : RADIUS[form];
+      const start = flipFrom({ x: b.left, y: b.top, w: b.width, h: b.height }, target, radius);
+      anim.current?.cancel();
+      anim.current = content.animate(
+        [start, { transform: "translate(0px, 0px)", clipPath: `inset(0px 0px 0px 0px round ${RADIUS[form]}px)` }],
+        { duration: ms("--companion-duration", 275), easing: getComputedStyle(document.documentElement).getPropertyValue("--companion-ease").trim() || "ease" },
+      );
+      const a = anim.current;
+      a.onfinish = () => {
+        if (anim.current === a) anim.current = null;
+      };
     };
-  }, [refs, win, form, side, width, shown]);
+
+    let lastWidth = store.getState().width;
+    applyWidth(lastWidth, true);
+    return store.subscribe((state) => {
+      if (state.width !== lastWidth) {
+        lastWidth = state.width;
+        applyWidth(state.width, false);
+      }
+    });
+  }, [refs, win, form, side, store, shown]);
 }

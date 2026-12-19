@@ -50,6 +50,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { botsOf, flagsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
+import { beginResizeDrag, endResizeDrag } from "../resize-drag";
 import { hasReplies, useHubMessages as useMessages } from "../hub-client";
 import { hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
 import { StatusLine } from "./bot-status";
@@ -593,25 +594,54 @@ function keepWidth(w: number) {
   }
 }
 
-/** The wide layout's separator: drag (follows the pointer, no easing), arrows, Home/End, double-click resets. */
+/** The wide layout's separator: drag (frame-coalesced, follows the pointer), arrows, Home/End, double-click resets. */
 function ThreadResizer({ width, onWidth }: { width: number; onWidth: (w: number, keep: boolean) => void }) {
-  const drag = useRef<{ x: number; w: number } | null>(null);
+  const drag = useRef<{ x: number; w: number; lastW: number; rafId: number; pendingX: number | null } | null>(null);
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    drag.current = { x: e.clientX, w: width };
+    beginResizeDrag();
+    drag.current = { x: e.clientX, w: width, lastW: width, rafId: 0, pendingX: null };
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
-    // Leftwards widens the thread (it sits on the right).
-    if (d) onWidth(clampWidth(d.w + d.x - e.clientX), false);
+    if (!d) return;
+    const target = e.currentTarget;
+    d.pendingX = e.clientX;
+    const flush = () => {
+      d.rafId = 0;
+      if (d.pendingX === null) return;
+      const x = d.pendingX;
+      d.pendingX = null;
+      // Leftwards widens the thread (it sits on the right).
+      const next = clampWidth(d.w + d.x - x);
+      d.lastW = next;
+      target.setAttribute("aria-valuenow", String(next));
+      onWidth(next, false);
+    };
+    if (typeof requestAnimationFrame !== "function") {
+      flush();
+    } else if (!d.rafId) {
+      d.rafId = requestAnimationFrame(flush);
+    }
   };
   const end = (e: PointerEvent<HTMLDivElement>) => {
-    if (!drag.current) return;
+    const d = drag.current;
+    if (!d) return;
     drag.current = null;
-    e.currentTarget.releasePointerCapture?.(e.pointerId);
-    onWidth(width, true);
+    if (d.rafId) cancelAnimationFrame(d.rafId);
+    let finalW = d.lastW;
+    if (d.pendingX !== null) {
+      finalW = clampWidth(d.w + d.x - d.pendingX);
+    }
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // Already released by the browser on pointerup/pointercancel.
+    }
+    endResizeDrag();
+    onWidth(finalW, true);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const next =
@@ -869,8 +899,16 @@ export function ChatSurface({
     surface.current?.style.setProperty("--thread-chosen", `${threadWidth}px`);
   }, [threadWidth]);
   const resize = (w: number, keep: boolean) => {
+    const threadEl = surface.current?.querySelector<HTMLElement>('[data-pane="thread"]');
+    if (!keep) {
+      // Transient drag: update only the thread element so the primary chat lane
+      // never suffers inherited custom-property style invalidation or React re-renders.
+      threadEl?.style.setProperty("--thread-chosen", `${w}px`);
+      return;
+    }
+    threadEl?.style.removeProperty("--thread-chosen");
     setThreadWidth(w);
-    if (keep) keepWidth(w);
+    keepWidth(w);
   };
 
   const openThread = async (m: ChatMessage, opener: HTMLElement) => {

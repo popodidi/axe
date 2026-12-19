@@ -1,7 +1,8 @@
 /* The Shell frame: the chrome (the window's own surface, its strip on top
    and a thin frame), and the workspace inset in it as a card. A docked
-   companion takes room beside the workspace: the shell sets --ws-left and
-   --ws-right, and the workspace's edges glide on the companion's clock. */
+   companion takes room beside the workspace: Frame applies left/right
+   directly on .workspace (avoiding inherited custom properties on .root),
+   and the workspace's edges glide on the companion's clock. */
 .root {
   position: fixed;
   inset: 0;
@@ -10,9 +11,9 @@
 .workspace {
   position: fixed;
   top: var(--titlebar-height);
-  right: var(--ws-right, var(--frame));
+  right: var(--frame);
   bottom: var(--frame);
-  left: var(--ws-left, var(--frame));
+  left: var(--frame);
   border-radius: var(--workspace-radius);
   background: var(--surface-overlay);
   box-shadow: var(--workspace-edge), var(--shadow-docked);

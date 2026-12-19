@@ -32,6 +32,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@axe-os/ui";
 import { useCompanionLayout, useWindowSize } from "../companion-motion";
+import { beginResizeDrag, endResizeDrag } from "../resize-drag";
 import { clampRailWidth, clampWidth } from "../hud-store";
 import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
@@ -119,7 +120,6 @@ export function Hud({
   const store = useHudStore();
   const form = useHud((s) => s.form);
   const side = useHud((s) => s.side);
-  const width = useHud((s) => s.width);
   const resizing = useHud((s) => s.resizing);
   const railWidth = useHud((s) => s.railWidth);
   const railResizing = useHud((s) => s.railResizing);
@@ -148,11 +148,11 @@ export function Hud({
   const frame = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const railContainerRef = useRef<HTMLDivElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
+  const resizerRef = useRef<HTMLDivElement>(null);
   const titleTriggerRef = useRef<HTMLButtonElement>(null);
-  const [refs] = useState(() => ({ frame, content, pill, chat: card }));
+  const [refs] = useState(() => ({ frame, content, pill, chat: card, resizer: resizerRef }));
   const win = useWindowSize();
-  useCompanionLayout(refs, form, side, width);
+  useCompanionLayout(refs, form, side, store);
   const isFull = form === "full";
   const isNarrowFull = win.w < FULL_RAIL_MIN_WIDTH;
   useEffect(() => {
@@ -168,8 +168,8 @@ export function Hud({
     ? clampRailWidth(railWidth, Math.max(RAIL_WIDTH.min, win.w - NARROW_OVERLAY_MARGIN))
     : clampRailWidth(railWidth, effectiveRailMax);
   useLayoutEffect(() => {
-    bodyRef.current?.style.setProperty("--chat-rail-width", `${effectiveRailWidth}px`);
-  }, [effectiveRailWidth]);
+    railContainerRef.current?.style.setProperty("--chat-rail-width", `${effectiveRailWidth}px`);
+  }, [effectiveRailWidth, isFull, chats.data]);
 
   // Focus handoff: closing the sidebar while focus is inside it returns focus
   // to the outer Sidebar toggle button before inert hides the subtree.
@@ -395,7 +395,7 @@ export function Hud({
     [store, me, railOverlay],
   );
 
-  /** The docked side's inner edge: drag (pointer-exact) or arrow keys. */
+  /** The docked side's inner edge: drag (frame-coalesced, pointer-exact) or arrow keys. */
   const resize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -403,16 +403,49 @@ export function Hud({
     el.setPointerCapture?.(e.pointerId);
     const s = store.getState();
     s.setResizing(true);
-    const move = (ev: PointerEvent) => {
+    beginResizeDrag();
+    let rafId = 0;
+    let pendingX: number | null = null;
+    const apply = (clientX: number) => {
       const st = store.getState();
-      st.setWidth(st.side === "right" ? innerWidth - FRAME_PX - ev.clientX : ev.clientX - FRAME_PX);
+      st.setWidth(st.side === "right" ? innerWidth - FRAME_PX - clientX : clientX - FRAME_PX);
     };
-    const up = () => {
+    const flush = () => {
+      rafId = 0;
+      if (pendingX === null) return;
+      const x = pendingX;
+      pendingX = null;
+      apply(x);
+    };
+    const move = (ev: PointerEvent) => {
+      pendingX = ev.clientX;
+      if (typeof requestAnimationFrame !== "function") {
+        flush();
+      } else if (!rafId) {
+        rafId = requestAnimationFrame(flush);
+      }
+    };
+    const up = (ev: PointerEvent) => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (pendingX !== null) {
+        const x = pendingX;
+        pendingX = null;
+        apply(x);
+      }
+      try {
+        el.releasePointerCapture?.(ev.pointerId);
+      } catch {
+        // Already released by the browser on pointerup/pointercancel.
+      }
       const st = store.getState();
       st.setResizing(false);
+      endResizeDrag();
       onWidth?.(st.width);
     };
     el.addEventListener("pointermove", move);
@@ -424,12 +457,12 @@ export function Hud({
     const shrink = side === "right" ? "ArrowRight" : "ArrowLeft";
     if (e.key !== grow && e.key !== shrink) return;
     e.preventDefault();
-    const w = clampWidth(width + (e.key === grow ? WIDTH_STEP : -WIDTH_STEP));
+    const w = clampWidth(store.getState().width + (e.key === grow ? WIDTH_STEP : -WIDTH_STEP));
     store.getState().setWidth(w);
     onWidth?.(w);
   };
 
-  /** Full-area left sidebar resizer: drag (pointer-exact), arrow/Home/End keys, double-click reset. */
+  /** Full-area left sidebar resizer: drag (frame-coalesced, pointer-exact), arrow/Home/End keys, double-click reset. */
   const resizeRail = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -439,16 +472,49 @@ export function Hud({
     const startW = effectiveRailWidth;
     const maxW = effectiveRailMax;
     store.getState().setRailResizing(true);
-    const move = (ev: PointerEvent) => {
-      const next = clampRailWidth(startW + (ev.clientX - startX), maxW);
+    beginResizeDrag();
+    let rafId = 0;
+    let pendingX: number | null = null;
+    const apply = (clientX: number) => {
+      const next = clampRailWidth(startW + (clientX - startX), maxW);
       store.getState().setRailWidth(next);
     };
-    const up = () => {
+    const flush = () => {
+      rafId = 0;
+      if (pendingX === null) return;
+      const x = pendingX;
+      pendingX = null;
+      apply(x);
+    };
+    const move = (ev: PointerEvent) => {
+      pendingX = ev.clientX;
+      if (typeof requestAnimationFrame !== "function") {
+        flush();
+      } else if (!rafId) {
+        rafId = requestAnimationFrame(flush);
+      }
+    };
+    const up = (ev: PointerEvent) => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (pendingX !== null) {
+        const x = pendingX;
+        pendingX = null;
+        apply(x);
+      }
+      try {
+        el.releasePointerCapture?.(ev.pointerId);
+      } catch {
+        // Already released by the browser on pointerup/pointercancel.
+      }
       const st = store.getState();
       st.setRailResizing(false);
+      endResizeDrag();
       onRailWidth?.(clampRailWidth(st.railWidth, maxW));
     };
     el.addEventListener("pointermove", move);
@@ -638,7 +704,7 @@ export function Hud({
           aria-label="Chat"
         >
           {noRuntime && showsChat && <RuntimeBanner nodeRunning={nodeRunning} />}
-          <div ref={bodyRef} className={styles.body}>
+          <div className={styles.body}>
             {showsChat && isFull && (
               <>
                 <div
@@ -696,13 +762,14 @@ export function Hud({
         </div>
         {docked && (
           <div
+            ref={resizerRef}
             className={styles.resizer}
             role="separator"
             aria-orientation="vertical"
             aria-label="Companion width"
             aria-valuemin={SIDE_WIDTH.min}
             aria-valuemax={SIDE_WIDTH.max}
-            aria-valuenow={width}
+            aria-valuenow={store.getState().width}
             tabIndex={0}
             onPointerDown={resize}
             onKeyDown={resizeKey}

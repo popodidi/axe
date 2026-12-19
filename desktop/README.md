@@ -98,8 +98,9 @@ docked: only the reply and the thread).
 
 - Geometry (`src/renderer/companion-geometry.ts`): the collapsed Pill centers
   at the bottom of the workspace rect; Full fills the inset shell frame below
-  the title bar; Side sits beside the workspace and the shell's
-  `--ws-left`/`--ws-right` make the workspace yield. ⌘K
+  the title bar; Side sits beside the workspace and `Frame` sets direct
+  `left`/`right` insets on `.workspace` so it yields without invalidating
+  descendant styles. ⌘K
   (`components/cmdk.module.css`) centers horizontally on the full window,
   overlaying both workspace and companion (blocking app dialogs stay above it).
 - Motion (`src/renderer/companion-motion.ts`, FLIP): the frame (surface,

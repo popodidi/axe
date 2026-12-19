@@ -1,7 +1,7 @@
 /* The companion layer: over the whole window, letting the pointer through
-   except on the companion itself. companion-motion.ts sets --x, --y, --w and
-   --h (the form's rect) on the frame and the content, and --face-w and
-   --face-h on each face. */
+   except on the companion itself. companion-motion.ts sets non-inherited
+   left/top/width/height directly on .frame and .content and width/height on
+   each face, avoiding descendant style invalidation during drag. */
 .stage {
   position: fixed;
   inset: 0;
@@ -23,10 +23,6 @@
    the layout clock; docked it rounds less and its shadow lightens. */
 .frame {
   position: fixed;
-  top: var(--y);
-  left: var(--x);
-  width: var(--w);
-  height: var(--h);
   border: var(--border-subtle);
   border-radius: var(--companion-radius-side);
   background: var(--surface-overlay);
@@ -64,17 +60,11 @@
    the bottom center, and cross-fades, the entering one a beat late. */
 .content {
   position: fixed;
-  top: var(--y);
-  left: var(--x);
-  width: var(--w);
-  height: var(--h);
 }
 .face {
   position: absolute;
   bottom: 0;
   left: 50%;
-  width: var(--face-w);
-  height: var(--face-h);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;

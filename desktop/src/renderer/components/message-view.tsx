@@ -53,6 +53,7 @@ import { parseRef, refWords } from "../../shared/refs";
 import { newKey, unwrap, useAxe } from "../api";
 import { useHubRefs as useRefs } from "../hub-client";
 import { useHud } from "../hud-store";
+import { isResizeDragging, onResizeDragEnd } from "../resize-drag";
 import { Markdown as MarkdownText } from "./markdown";
 import { ReplyQuote, who } from "./reply-quote";
 import { SealedFormCard } from "./sealed-form-card";
@@ -444,14 +445,28 @@ function CollapsibleContent({
     const el = contentRef.current;
     const inner = innerRef.current;
     if (!el) return;
+    let dirty = false;
+    const onResize = () => {
+      if (isResizeDragging()) {
+        dirty = true;
+        return;
+      }
+      measure();
+    };
     // Observe the unclipped inner wrapper so async image loads and layout
     // reflows re-evaluate overflow even while the outer clip is capped.
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => measure()) : null;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
     ro?.observe(inner ?? el);
-    const unsub = subscribeResize(measure);
+    const unsub = subscribeResize(onResize);
+    const unsubDragEnd = onResizeDragEnd(() => {
+      if (!dirty) return;
+      dirty = false;
+      measure();
+    });
     return () => {
       ro?.disconnect();
       unsub();
+      unsubDragEnd();
     };
   }, [contentKey, measure]);
 
@@ -469,17 +484,31 @@ function CollapsibleContent({
     }
     guardedRef.current = true;
     syncClippedFocus(el, true);
+    let dirty = false;
     const resync = () => syncClippedFocus(el, true);
+    const onResize = () => {
+      if (isResizeDragging()) {
+        dirty = true;
+        return;
+      }
+      resync();
+    };
     const mo = typeof MutationObserver === "function" ? new MutationObserver(resync) : null;
     mo?.observe(el, { childList: true, subtree: true });
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(resync) : null;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
     ro?.observe(el);
     if (inner) ro?.observe(inner);
-    const unsub = subscribeResize(resync);
+    const unsub = subscribeResize(onResize);
+    const unsubDragEnd = onResizeDragEnd(() => {
+      if (!dirty) return;
+      dirty = false;
+      resync();
+    });
     return () => {
       mo?.disconnect();
       ro?.disconnect();
       unsub();
+      unsubDragEnd();
     };
   }, [collapsed, contentKey]);
 

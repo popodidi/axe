@@ -9,8 +9,8 @@
 .stack {
   position: fixed;
   top: calc(var(--titlebar-height) + var(--space-12px));
-  right: calc(var(--ws-right, var(--frame)) + var(--space-2));
-  left: calc(var(--ws-left, var(--frame)) + var(--space-2));
+  right: calc(var(--frame) + var(--space-2));
+  left: calc(var(--frame) + var(--space-2));
   z-index: var(--z-sticky);
   display: flex;
   flex-direction: column;
