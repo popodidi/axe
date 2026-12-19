@@ -52,6 +52,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
   const version = typeof pane.bindings.version === "string" ? pane.bindings.version : undefined;
   const railTab: DocRailTab = pane.config.railTab === "comments" ? "comments" : "info";
   const tocOpen = pane.config.tocOpen !== false;
+  const readingMode = pane.config.readingMode === true;
 
   const [docSnap, setDocSnap] = useState<DocDetailSnapshot | null>(null);
   const [logSnap, setLogSnap] = useState<DocLogSnapshot | null>(null);
@@ -127,7 +128,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
   const setTocOpen = (nextOpen: boolean) => {
     workspace.getState().configurePane(pane.paneId, {
       mode: "patch",
-      config: { tocOpen: nextOpen },
+      config: readingMode && nextOpen ? { tocOpen: true, readingMode: false } : { tocOpen: nextOpen },
     });
   };
 
@@ -137,6 +138,74 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       bindings: nextVersion ? { path, version: nextVersion } : { path },
     });
   };
+
+  const bodyText = split ? split.body : doc?.content ?? "";
+
+  const renderedProse = useMemo(() => {
+    if (!doc) return null;
+    const headingSeen = new Map<string, number>();
+    const nextHeadingId = (children: ReactNode) => {
+      const base = slugify(nodeText(children));
+      const count = headingSeen.get(base) ?? 0;
+      headingSeen.set(base, count + 1);
+      return count ? `${base}-${count}` : base;
+    };
+
+    const mdComponents: Components = {
+      h1: ({ children }) => <h1 id={nextHeadingId(children)}>{children}</h1>,
+      h2: ({ children }) => <h2 id={nextHeadingId(children)}>{children}</h2>,
+      h3: ({ children }) => <h3 id={nextHeadingId(children)}>{children}</h3>,
+      a: ({ href, download, children }) => (
+        <a
+          href={href}
+          onClick={(e) => {
+            e.preventDefault();
+            if (!href) return;
+            if (href.startsWith("#")) {
+              jumpToHeading(href.slice(1));
+              return;
+            }
+            if (links) {
+              void links.openLink(href, {
+                originPaneId: pane.paneId,
+                download: Boolean(download),
+                onAnchor: jumpToHeading,
+              });
+            } else {
+              void api.openExternal(href);
+            }
+          }}
+        >
+          {children}
+        </a>
+      ),
+      img: ({ src, alt }) => {
+        const s = typeof src === "string" ? src : "";
+        const blobMatch = /\/(?:api\/blobs|b)\/([0-9a-f]{64})/i.exec(s);
+        const resolvedSrc = blobMatch ? api.blobUrl(blobMatch[1].toLowerCase()) : s;
+        return <img src={resolvedSrc} alt={alt ?? ""} />;
+      },
+    };
+
+    return (
+      <div className={styles.prose}>
+        {doc.kind === "folder" && Array.isArray(doc.files) ? (
+          doc.files.map((f) => (
+            <section key={f.path}>
+              <h2 className={styles.fileName}>{f.path}</h2>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+                {f.content}
+              </ReactMarkdown>
+            </section>
+          ))
+        ) : (
+          <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+            {bodyText}
+          </ReactMarkdown>
+        )}
+      </div>
+    );
+  }, [api, bodyText, doc, jumpToHeading, links, pane.paneId]);
 
   if (!docSnap || docSnap.status === "loading" || docSnap.status === "idle") {
     return (
@@ -160,56 +229,11 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       ? versions.find((v) => v.version === doc.version) ?? { version: doc.version }
       : null;
 
-  const headingSeen = new Map<string, number>();
-  const nextHeadingId = (children: ReactNode) => {
-    const base = slugify(nodeText(children));
-    const count = headingSeen.get(base) ?? 0;
-    headingSeen.set(base, count + 1);
-    return count ? `${base}-${count}` : base;
-  };
-
-  const mdComponents: Components = {
-    h1: ({ children }) => <h1 id={nextHeadingId(children)}>{children}</h1>,
-    h2: ({ children }) => <h2 id={nextHeadingId(children)}>{children}</h2>,
-    h3: ({ children }) => <h3 id={nextHeadingId(children)}>{children}</h3>,
-    a: ({ href, download, children }) => (
-      <a
-        href={href}
-        onClick={(e) => {
-          e.preventDefault();
-          if (!href) return;
-          if (href.startsWith("#")) {
-            jumpToHeading(href.slice(1));
-            return;
-          }
-          if (links) {
-            void links.openLink(href, {
-              originPaneId: pane.paneId,
-              download: Boolean(download),
-              onAnchor: jumpToHeading,
-            });
-          } else {
-            void api.openExternal(href);
-          }
-        }}
-      >
-        {children}
-      </a>
-    ),
-    img: ({ src, alt }) => {
-      const s = typeof src === "string" ? src : "";
-      const blobMatch = /\/(?:api\/blobs|b)\/([0-9a-f]{64})/i.exec(s);
-      const resolvedSrc = blobMatch ? api.blobUrl(blobMatch[1].toLowerCase()) : s;
-      return <img src={resolvedSrc} alt={alt ?? ""} />;
-    },
-  };
-
-  const bodyText = split ? split.body : doc.content ?? "";
-
   return (
     <div ref={rootRef} className={styles.root} data-testid={`doc-preset-${pane.paneId}`}>
       <DocPageLayout
         containerMode="pane"
+        readingMode={readingMode}
         scrollBox={scrollBoxRef}
         markdown
         bodyKey={`${doc.path}:${doc.version}`}
@@ -288,22 +312,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
         {oldVersion && (
           <DocOldVersionNotice version={oldVersion} onCurrent={() => selectVersion(undefined)} />
         )}
-        <div className={styles.prose}>
-          {doc.kind === "folder" && Array.isArray(doc.files) ? (
-            doc.files.map((f) => (
-              <section key={f.path}>
-                <h2 className={styles.fileName}>{f.path}</h2>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
-                  {f.content}
-                </ReactMarkdown>
-              </section>
-            ))
-          ) : (
-            <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
-              {bodyText}
-            </ReactMarkdown>
-          )}
-        </div>
+        {renderedProse}
       </DocPageLayout>
     </div>
   );

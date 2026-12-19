@@ -259,7 +259,7 @@ test("pane control SVG family and recessed seams render cleanly in dark and ligh
     expect(visualCheck.focusedBg).not.toBe(visualCheck.unfocusedBg);
     expect(visualCheck.focusedBorderWidth).toBe("0px");
     expect(visualCheck.unfocusedBorderWidth).toBe("0px");
-    expect(visualCheck.buttonCount).toBe(4);
+    expect(visualCheck.buttonCount).toBe(5);
     expect(visualCheck.allHaveSvg).toBe(true);
     expect(visualCheck.textContentEmpty).toBe(true);
     expect(visualCheck.allHaveAriaLabel).toBe(true);

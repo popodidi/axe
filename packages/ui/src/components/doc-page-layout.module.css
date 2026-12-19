@@ -27,15 +27,48 @@
   --doc-meta-width: calc(var(--space-8) * 2 - var(--space-2));
   --doc-meta-min: calc(var(--space-8) * 2 - var(--space-4));
   --doc-toc-width: calc(var(--space-8) * 2 - var(--space-3));
+  --doc-toc-collapsed: var(--space-4);
   --doc-body-min: calc(var(--space-8) * 3);
+  --doc-reading-max: calc(var(--space-8) * 10);
   --doc-rail-top: var(--space-1);
+
+  width: 100%;
+  max-width: var(--doc-reading-max);
 }
 
 .meta {
   display: grid;
+  align-content: start;
+  min-width: 0;
+}
+
+.metaInner {
+  display: grid;
   gap: var(--space-3);
   align-content: start;
   min-width: 0;
+  min-height: 0;
+}
+
+/* Narrow pane reading mode: smoothly collapse stacked metadata above the body. */
+.layout[data-container="pane"] .meta {
+  align-self: start;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--transition-layout),
+    opacity var(--transition-layout),
+    margin-bottom var(--transition-layout);
+}
+
+.layout[data-container="pane"][data-reading-mode] .meta {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  margin-bottom: calc(var(--space-2) * -1);
+}
+
+.layout[data-container="pane"][data-reading-mode] .metaInner {
+  overflow: hidden;
 }
 
 .info {
@@ -308,12 +341,27 @@
   .layout[data-container="pane"] {
     grid-template-columns:
       var(--doc-toc-width)
-      minmax(0, var(--doc-body-max))
+      minmax(0, 1fr)
       clamp(var(--doc-meta-min), var(--doc-meta-width), var(--doc-meta-max));
     justify-content: center;
     align-items: start;
     column-gap: var(--space-3);
     max-width: none;
+    transition: grid-template-columns var(--transition-layout);
+  }
+
+  .layout[data-container="pane"][data-reading-mode] {
+    grid-template-columns:
+      var(--doc-toc-collapsed)
+      minmax(0, 1fr)
+      0px;
+  }
+
+  .layout[data-container="pane"][data-reading-mode]:not(.withToc) {
+    grid-template-columns:
+      0px
+      minmax(0, 1fr)
+      0px;
   }
 
   .layout[data-container="pane"] .meta,
@@ -322,6 +370,7 @@
     top: var(--doc-rail-top);
     max-height: calc(100cqh - var(--doc-rail-top) * 2);
     overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
@@ -338,14 +387,41 @@
   .layout[data-container="pane"] .body {
     grid-column: 2;
     grid-row: 1;
+    width: 100%;
+    max-width: var(--doc-body-max);
+    justify-self: center;
     min-width: var(--doc-body-min);
+    transition: max-width var(--transition-layout);
+  }
+
+  .layout[data-container="pane"][data-reading-mode] .body {
+    max-width: var(--doc-reading-max);
+    min-width: 0;
   }
 
   .layout[data-container="pane"] .meta {
     grid-column: 3;
     grid-row: 1;
+    grid-template-rows: none;
+    margin-bottom: 0;
     min-width: var(--doc-meta-min);
     max-width: var(--doc-meta-max);
+    transition:
+      opacity var(--transition-layout),
+      transform var(--transition-layout);
+  }
+
+  .layout[data-container="pane"] .metaInner {
+    min-width: var(--doc-meta-min);
+  }
+
+  .layout[data-container="pane"][data-reading-mode] .meta {
+    min-width: 0;
+    overflow: hidden;
+    opacity: 0;
+    transform: translateX(var(--space-3));
+    pointer-events: none;
+    margin-bottom: 0;
   }
 
   .layout[data-container="pane"] .railSlot {
@@ -360,5 +436,11 @@
 
   .layout[data-container="pane"] .tocFold {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .layout[data-container="pane"][data-reading-mode] .meta {
+    transform: none;
   }
 }

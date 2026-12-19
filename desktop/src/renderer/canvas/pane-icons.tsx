@@ -67,6 +67,16 @@ export function ZoomRestoreIcon({ className }: { className?: string }) {
   );
 }
 
+export function ReadingModeIcon({ className }: { className?: string }) {
+  return (
+    <PaneIcon className={className}>
+      <rect x="2" y="3.5" width="12" height="9" rx="2" />
+      <path d="M5 6.5h6" />
+      <path d="M5 9.5h4.5" />
+    </PaneIcon>
+  );
+}
+
 export function CloseIcon({ className }: { className?: string }) {
   return (
     <PaneIcon className={className}>

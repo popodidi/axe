@@ -206,7 +206,11 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   Main-hosted data hub (`@axe-os/data-hub`):
   - **Read-only viewers, browser/POC panes & preserved chat:** `axe.doc` (with
     the left `Contents` rail on wide panes and a collapsible `Contents`
-    disclosure on narrow panes, plus `Info | Comments` and version history),
+    disclosure on narrow panes, plus `Info | Comments`, version history, and a
+    per-pane **Enter / Exit reading mode** toggle in the pane header that
+    slides away the metadata/history rail, collapses `Contents`, and expands
+    the document body across the freed pane width while preserving scroll
+    position, text selection, and prior rail state on exit),
     `axe.blob` (image fit/actual and text previews over `axe-blob://`), and
     `axe.task` (`Spec | Events | Artifacts | Runs`) are read-only; `axe.chat`
     wraps the existing chat surface with sending preserved. `axe.browser` hosts

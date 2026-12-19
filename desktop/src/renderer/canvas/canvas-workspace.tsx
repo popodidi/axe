@@ -47,6 +47,7 @@ import { LinkDispatchProvider, useLinkDispatch } from "./link-context";
 import { closeActiveCanvasPane, hasBlockingModal } from "./close-active-pane";
 import {
   CloseIcon,
+  ReadingModeIcon,
   SplitDownIcon,
   SplitRightIcon,
   ZoomExpandIcon,
@@ -203,6 +204,8 @@ function PaneBox({
   const label = titleInfo?.title ?? defaultTitle(pane);
   const badge = titleInfo?.badge;
   const kindText = KIND_LABEL[pane.componentId] ?? pane.componentId;
+  const isDocPane = pane.componentId === "axe.doc";
+  const readingMode = isDocPane && pane.config.readingMode === true;
 
   const onDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (!draggedPaneId || draggedPaneId === pane.paneId) return;
@@ -228,6 +231,7 @@ function PaneBox({
         data-component-id={pane.componentId}
         data-focused={focused ? "" : undefined}
         data-zoomed={zoomed ? "" : undefined}
+        data-reading-mode={readingMode ? "" : undefined}
         data-rc-touched={rcTouched ? "" : undefined}
         data-readiness={readiness?.state ?? "ready"}
         data-drop-target={dropOver ? "" : undefined}
@@ -257,6 +261,25 @@ function PaneBox({
             {badge && <StateBadge tone={badgeToTone(badge.tone)}>{badge.text}</StateBadge>}
           </div>
           <div className={styles.actions}>
+            {isDocPane && (
+              <button
+                type="button"
+                className={styles.actionBtn}
+                data-reading-mode-toggle=""
+                aria-label={readingMode ? "Exit reading mode" : "Enter reading mode"}
+                aria-pressed={readingMode}
+                title={readingMode ? "Exit reading mode" : "Enter reading mode"}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  store.getState().configurePane(pane.paneId, {
+                    mode: "patch",
+                    config: { readingMode: !readingMode },
+                  })
+                }
+              >
+                <ReadingModeIcon className={styles.actionIcon} />
+              </button>
+            )}
             <button
               type="button"
               className={styles.actionBtn}

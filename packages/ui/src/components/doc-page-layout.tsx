@@ -166,6 +166,7 @@ export function DocPageLayout({
   htmlToc,
   bodyKey,
   containerMode = "viewport",
+  readingMode = false,
   scrollBox,
   tocMin,
   tocPinned,
@@ -181,6 +182,7 @@ export function DocPageLayout({
   htmlToc?: { entries: TocEntry[]; active: string; jump: (id: string) => void } | null;
   bodyKey: string;
   containerMode?: "viewport" | "pane";
+  readingMode?: boolean;
   scrollBox?: RefObject<HTMLElement | null>;
   tocMin?: number;
   tocPinned?: boolean;
@@ -209,19 +211,28 @@ export function DocPageLayout({
     <div
       className={cx(styles.layout, shown && styles.withToc)}
       data-container={containerMode}
+      data-reading-mode={readingMode ? "" : undefined}
     >
       <TocRail
         {...toc}
         fixed
-        pinned={tocPinned}
+        pinned={readingMode ? false : tocPinned}
         onPinnedChange={onTocPinnedChange}
         className={styles.tocRail}
       />
       <TocFold {...toc} className={styles.tocFold} />
       {resizer}
-      <aside className={styles.meta} aria-label="Doc metadata" data-rail-tab={railTab}>
-        {railTop && <div className={styles.railSlot}>{railTop}</div>}
-        <div className={styles.info}>{meta}</div>
+      <aside
+        className={styles.meta}
+        aria-label="Doc metadata"
+        aria-hidden={readingMode || undefined}
+        data-rail-tab={railTab}
+        inert={readingMode}
+      >
+        <div className={styles.metaInner}>
+          {railTop && <div className={styles.railSlot}>{railTop}</div>}
+          <div className={styles.info}>{meta}</div>
+        </div>
       </aside>
       <article ref={body} className={styles.body} data-pane-flex="">
         {children}

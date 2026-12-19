@@ -104,6 +104,30 @@ describe("canvas.component.v1 unified contract", () => {
     expect(remounted.ok).toBe(true);
     if (remounted.ok) expect(remounted.value.applied).toBe("remount");
   });
+
+  it("defaults axe.doc readingMode to false, patches live without remount, and rejects non-boolean values", () => {
+    const registry = createDefaultRegistry();
+    const docPane = registry.createInstance("doc_1", "axe.doc", { path: "guides/a.md" });
+    expect(docPane.ok).toBe(true);
+    if (!docPane.ok) return;
+    expect(docPane.value.config).toEqual({ railTab: "info", tocOpen: true, readingMode: false });
+
+    const entered = registry.configureInstance(docPane.value, {
+      mode: "patch",
+      config: { readingMode: true },
+    });
+    expect(entered.ok).toBe(true);
+    if (!entered.ok) return;
+    expect(entered.value.applied).toBe("live");
+    expect(entered.value.instance.config).toEqual({ railTab: "info", tocOpen: true, readingMode: true });
+
+    const invalid = registry.configureInstance(entered.value.instance, {
+      mode: "patch",
+      config: { readingMode: "yes" },
+    });
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.error.code).toBe("rc_invalid");
+  });
 });
 
 describe("central link dispatch & alternating split-tree UX", () => {

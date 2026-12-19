@@ -223,8 +223,9 @@
   transition: opacity var(--transition-hover);
 }
 
-.pane[data-focused] .actions {
-  opacity: 0.78;
+.pane[data-focused] .actions,
+.pane[data-reading-mode] .actions {
+  opacity: 0.85;
 }
 
 .pane:hover .actions,
