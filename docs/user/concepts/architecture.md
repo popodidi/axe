@@ -133,11 +133,18 @@ a node that just started
 waits one CPU window, reported as `node restarting`, which is not a pressure
 pause and wakes no bot.
 
+The optional `[resources]` gate checks free disk space, available memory
+and CPU usage on Linux and macOS. Linux uses `MemAvailable` from
+`/proc/meminfo`. On macOS, axe estimates available memory from free pages
+(including speculative pages), inactive pages and purgeable pages. It
+excludes wired and compressed memory. Both platforms measure CPU usage
+over `cpu_window_seconds` using changes in the host's cumulative CPU ticks.
+
 **Node observability.** The node samples CPU (cores in use of its capacity:
 a cgroup CPU limit, as in a pod, else the host's cores), memory (used of a
 cgroup memory limit when set, else of the host total), load, the run
 volume's free disk, network bytes per second received and sent on the
-host's default-route interfaces (`/proc/net/route`, `/proc/net/dev`: the
+host's default-route interfaces on Linux (`/proc/net/route`, `/proc/net/dev`: the
 whole host's traffic, not only axe's), and its running runs by kind (task runs per task owner, bot
 runs per bot, services and scheduled service runs per bot) and sends them
 with its admission report; the server keeps raw samples and 5-minute rollups

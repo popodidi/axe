@@ -69,9 +69,9 @@ fn proc_stat_busy_excludes_idle_and_iowait_and_counts_guest_once() {
 }
 
 #[test]
-fn linux_probe_reads_this_guest() {
-    use axe::admission::{LinuxProbe, Probe};
-    let mut p = LinuxProbe;
+fn host_probe_reads_this_guest() {
+    use axe::admission::{HostProbe, Probe};
+    let mut p = HostProbe;
     let m = p.memory().unwrap();
     assert!(m.available_kib <= m.total_kib && m.total_kib > 0);
     let disk = p.disk_available(std::path::Path::new("/")).unwrap();

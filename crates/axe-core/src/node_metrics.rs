@@ -4,11 +4,11 @@
 //! Node side: every `sample_seconds` the node builds a [`Sample`] ([`Sampler`])
 //! and sends it in its admission report (`POST /api/dispatcher/admission`,
 //! field `sample`), so no new channel is needed. An older server ignores the
-//! field. Signals (Linux, see proc(5) and statvfs(3)):
-//! - CPU: busy share of the aggregate `/proc/stat` `cpu` line since the
+//! field. Signals on Linux and macOS:
+//! - CPU: busy share of the admission probe's aggregate ticks since the
 //!   previous sample ([`crate::admission::cpu_busy_percent`]); the first sample
 //!   has none;
-//! - memory: used is `MemTotal - MemAvailable`;
+//! - memory: used is total less available, as measured by the admission probe;
 //! - capacity ([`Cgroup`]): cores are the host's online CPUs, or the
 //!   tightest cgroup v2 `cpu.max` quota on the node's own cgroup path (a pod
 //!   with a CPU limit). Under a CPU limit, cores used are that cgroup's
@@ -16,10 +16,10 @@
 //!   limit; otherwise cores used are the busy share times the host cores.
 //!   Under the tightest `memory.max`, memory total is that limit and used is
 //!   its `memory.current` less `inactive_file` (the working set);
-//! - load: the 1, 5 and 15 minute averages of `/proc/loadavg`;
+//! - load: the 1, 5 and 15 minute averages from `/proc/loadavg` or macOS `getloadavg`;
 //! - disk: free (`f_bavail`) and total of the filesystem holding the run
 //!   workspaces (`Config::run_root`, or its nearest existing parent);
-//! - network: bytes per second received and sent since the previous sample
+//! - network (Linux): bytes per second received and sent since the previous sample
 //!   on the interfaces of the default route (`/proc/net/route`, counters
 //!   from `/proc/net/dev`): the host's traffic to and from its network, all
 //!   processes, not only axe; the first sample has none. In a container
@@ -53,7 +53,7 @@ use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::admission::{self, CpuTimes, Memory};
+use crate::admission::{self, CpuTimes, HostProbe, Memory, Probe};
 use crate::config::NodeMetrics as Cfg;
 
 /// Schema v24: additive tables only; v38 adds the network columns
@@ -446,13 +446,26 @@ pub fn cli_version() -> Option<String> {
     })
 }
 
-/// Reads `/proc` and `statvfs`; a failed read is `None`.
+#[cfg(target_os = "macos")]
+fn host_load() -> Option<[f64; 3]> {
+    let mut load = [0.0; 3];
+    // SAFETY: load has space for all three averages.
+    let n = unsafe { libc::getloadavg(load.as_mut_ptr(), 3) };
+    (n == 3).then_some(load)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn host_load() -> Option<[f64; 3]> {
+    parse_loadavg(&std::fs::read_to_string("/proc/loadavg").ok()?).ok()
+}
+
+/// Reads host counters independently. A failed read is `None`.
 pub fn read_host(disk_path: &Path) -> Readings {
     let read = |p: &str| std::fs::read_to_string(p).ok();
     Readings {
-        cpu: read("/proc/stat").and_then(|t| admission::parse_proc_stat(&t).ok()),
-        memory: read("/proc/meminfo").and_then(|t| admission::parse_meminfo(&t).ok()),
-        load: read("/proc/loadavg").and_then(|t| parse_loadavg(&t).ok()),
+        cpu: HostProbe.cpu().ok(),
+        memory: HostProbe.memory().ok(),
+        load: host_load(),
         disk: disk_stats(disk_path).ok(),
         host_cores: host_cores(),
         cgroup: read_cgroup(),

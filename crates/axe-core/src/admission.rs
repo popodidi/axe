@@ -1,12 +1,15 @@
 //! Resource admission: the node starts no new agent session while guest
 //! disk, memory or CPU is tight. Running sessions are never touched.
 //!
-//! Signals (Linux guest, see proc(5) and statvfs(3)):
+//! Signals on Linux and macOS:
 //! - disk: `f_bavail * f_frsize` of the watched filesystem (bytes available to
 //!   unprivileged users, as `df` reports "Avail");
-//! - memory: `MemAvailable / MemTotal` from `/proc/meminfo`, in percent;
-//! - cpu: busy share of the aggregate `cpu` line of `/proc/stat` between two
-//!   samples at least `cpu_window_seconds` apart on a monotonic clock. Busy is
+//! - memory: percent available from Linux `/proc/meminfo` (`MemAvailable`
+//!   over `MemTotal`) or macOS Mach VM statistics (free including speculative,
+//!   inactive and purgeable pages divided by physical memory);
+//! - cpu: busy share of aggregate ticks (Linux `/proc/stat` or macOS
+//!   `HOST_CPU_LOAD_INFO`) between samples at least `cpu_window_seconds`
+//!   apart on a monotonic clock. Busy is
 //!   every field except `idle` and `iowait`; `guest`/`guest_nice` are already in
 //!   `user`/`nice` and are not added again. Fields that move backwards (iowait
 //!   can) count as zero.
@@ -39,27 +42,28 @@ use serde_json::{json, Value};
 
 use crate::config::Resources;
 
+#[cfg(any(target_os = "macos", test))]
+mod macos;
+
+#[cfg(target_os = "macos")]
+pub use macos::MacProbe as HostProbe;
+#[cfg(not(target_os = "macos"))]
+pub use LinuxProbe as HostProbe;
+
 const GIB: f64 = (1u64 << 30) as f64;
 
-/// Cumulative aggregate CPU time from `/proc/stat` (clock ticks).
+/// Cumulative aggregate CPU time in clock ticks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CpuTimes {
     /// user, nice, system, idle, iowait, irq, softirq, steal.
     pub fields: [u64; 8],
 }
 
-/// `MemAvailable` and `MemTotal` in KiB.
+/// Available and total physical memory in KiB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Memory {
     pub available_kib: u64,
     pub total_kib: u64,
-}
-
-/// Reads raw guest counters. Tests substitute controlled samples.
-pub trait Probe: Send {
-    fn disk_available(&mut self, path: &Path) -> Result<u64>;
-    fn memory(&mut self) -> Result<Memory>;
-    fn cpu(&mut self) -> Result<CpuTimes>;
 }
 
 /// Monotonic time since an arbitrary origin. Tests substitute a fake clock.
@@ -81,10 +85,11 @@ impl Clock for MonotonicClock {
     }
 }
 
-/// Reads `/proc` and `statvfs` on the running Linux guest.
-pub struct LinuxProbe;
+/// Reads raw host counters. Tests substitute controlled samples.
+pub trait Probe: Send {
+    fn memory(&mut self) -> Result<Memory>;
+    fn cpu(&mut self) -> Result<CpuTimes>;
 
-impl Probe for LinuxProbe {
     fn disk_available(&mut self, path: &Path) -> Result<u64> {
         use std::os::unix::ffi::OsStrExt;
         let c = std::ffi::CString::new(path.as_os_str().as_bytes())
@@ -97,7 +102,12 @@ impl Probe for LinuxProbe {
         }
         Ok((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
     }
+}
 
+/// Reads `/proc` and `statvfs` on the running Linux guest.
+pub struct LinuxProbe;
+
+impl Probe for LinuxProbe {
     fn memory(&mut self) -> Result<Memory> {
         parse_meminfo(&std::fs::read_to_string("/proc/meminfo")?)
     }
@@ -373,7 +383,7 @@ impl Gate {
         Gate::with(
             cfg,
             path,
-            Box::new(LinuxProbe),
+            Box::new(HostProbe),
             Box::new(MonotonicClock::default()),
         )
     }
