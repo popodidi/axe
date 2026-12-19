@@ -260,7 +260,7 @@ describe("Title-bar theme toggle", () => {
       const btn = screen.getByTestId("chrome-theme") as HTMLButtonElement;
       expect(btn.getAttribute("aria-label")).toBe("Switch to light theme");
       expect(btn.getAttribute("title")).toBe("Switch to light theme");
-      expect(document.documentElement.dataset.theme).toBeUndefined();
+      await eventually(() => expect(document.documentElement.dataset.theme).toBeUndefined());
 
       // Click toggles System (resolved dark) -> explicit light, never opens Settings.
       await user.click(btn);
