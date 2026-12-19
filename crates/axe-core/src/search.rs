@@ -1161,7 +1161,7 @@ fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<()> {
 /// watermark. Performs an incremental diff when `docs_head` is an ancestor of
 /// the current `HEAD`, or a full docs resync otherwise.
 pub fn sync_docs(db: &Db, docs: &crate::doc::Store, batch_size: usize) -> Result<DocsSyncOutcome> {
-    sync_docs_inner(db, docs, batch_size, false, || {})
+    sync_docs_inner(db, docs, batch_size, false, |_| {}, || {})
 }
 
 fn sync_docs_inner(
@@ -1169,6 +1169,7 @@ fn sync_docs_inner(
     docs: &crate::doc::Store,
     batch_size: usize,
     force_full: bool,
+    mut before_batch: impl FnMut(usize),
     before_prune: impl FnOnce(),
 ) -> Result<DocsSyncOutcome> {
     let head = docs.head_commit()?;
@@ -1266,9 +1267,16 @@ fn sync_docs_inner(
     let headers = docs.read_prefixes_at(&head, &paths, DOC_HEADER_BYTES)?;
     let live_set: HashSet<&str> = paths.iter().map(String::as_str).collect();
 
-    for chunk in entries.chunks(batch_size) {
+    for (batch_idx, chunk) in entries.chunks(batch_size).enumerate() {
+        before_batch(batch_idx);
         let (mut conn, _) = db.write();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Abort early if a concurrent sync already moved `docs_head` so a
+        // stale full-sync batch never resurrects a concurrently deleted doc
+        // or overwrites a newer update.
+        if get_meta(&tx, META_DOCS_HEAD)? != prev_head {
+            return Ok(DocsSyncOutcome::UpToDate);
+        }
         for e in chunk {
             let title = doc_title_for(&e.path, headers.get(&e.path).map(String::as_str));
             upsert_row(
@@ -1499,7 +1507,8 @@ fn rebuild_index_with_hook(
 
     // 3. Docs (full reconciliation without wiping docs_head for concurrent readers)
     if let Some(d) = docs {
-        if let DocsSyncOutcome::Full { indexed } = sync_docs_inner(db, d, batch_size, true, || {})?
+        if let DocsSyncOutcome::Full { indexed } =
+            sync_docs_inner(db, d, batch_size, true, |_| {}, || {})?
         {
             stats.docs = indexed;
         }
@@ -2279,10 +2288,17 @@ mod tests {
         let enter_bg = Arc::clone(&enter_prune);
         let release_bg = Arc::clone(&release_prune);
         let handle = std::thread::spawn(move || {
-            sync_docs_inner(&db_bg, &docs_bg, 1, true, move || {
-                enter_bg.wait();
-                release_bg.wait();
-            })
+            sync_docs_inner(
+                &db_bg,
+                &docs_bg,
+                1,
+                true,
+                |_| {},
+                move || {
+                    enter_bg.wait();
+                    release_bg.wait();
+                },
+            )
             .unwrap()
         });
 
@@ -2367,5 +2383,135 @@ mod tests {
         )
         .unwrap();
         assert!(ghost.items.is_empty(), "stale doc row must be pruned");
+    }
+
+    #[test]
+    fn sync_docs_full_batch_does_not_resurrect_concurrent_delete_or_overwrite_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("axe.db");
+        let conn = crate::db::open(&db_path).unwrap();
+        let db = Arc::new(Db::with_writer(conn, &db_path, 2, -2000).unwrap());
+        let docs =
+            Arc::new(crate::doc::Store::open(&crate::config::Docs::default(), &db_path).unwrap());
+
+        // Seed 3 docs at H1 and perform initial sync so docs_head = Some(H1).
+        docs.put(
+            "notes/a-keep.md",
+            &crate::doc::Body::Doc("# Keep Doc\n".into()),
+            None,
+            "owner",
+            "add a",
+        )
+        .unwrap();
+        docs.put(
+            "notes/b-delete.md",
+            &crate::doc::Body::Doc("# Delete Me Doc\n".into()),
+            None,
+            "owner",
+            "add b",
+        )
+        .unwrap();
+        docs.put(
+            "notes/c-update.md",
+            &crate::doc::Body::Doc("# Update V1 Title\n".into()),
+            None,
+            "owner",
+            "add c",
+        )
+        .unwrap();
+        sync_docs(&db, &docs, DEFAULT_BATCH_SIZE).unwrap();
+
+        let enter_batch = Arc::new(std::sync::Barrier::new(2));
+        let release_batch = Arc::new(std::sync::Barrier::new(2));
+        let db_bg = Arc::clone(&db);
+        let docs_bg = Arc::clone(&docs);
+        let enter_bg = Arc::clone(&enter_batch);
+        let release_bg = Arc::clone(&release_batch);
+
+        // Start a forced full sync with batch_size=1; pause right before batch 1
+        // (between batch 0 and batch 1, before b-delete.md and c-update.md are written).
+        let handle = std::thread::spawn(move || {
+            sync_docs_inner(
+                &db_bg,
+                &docs_bg,
+                1,
+                true,
+                move |batch_idx| {
+                    if batch_idx == 1 {
+                        enter_bg.wait();
+                        release_bg.wait();
+                    }
+                },
+                || {},
+            )
+            .unwrap()
+        });
+
+        enter_batch.wait();
+
+        // Concurrently delete b-delete.md, update c-update.md, and run sync_docs
+        // (as GET /api/search?kinds=doc does) advancing docs_head to H2.
+        docs.remove("notes/b-delete.md", false, "owner").unwrap();
+        docs.put(
+            "notes/c-update.md",
+            &crate::doc::Body::Doc("# Update V2 Fresh Title\n".into()),
+            None,
+            "owner",
+            "update c",
+        )
+        .unwrap();
+        let latest_head = docs.head_commit().unwrap().unwrap();
+        sync_docs(&db, &docs, DEFAULT_BATCH_SIZE).unwrap();
+
+        // Release the slower full sync's remaining batch upserts.
+        release_batch.wait();
+        handle.join().unwrap();
+
+        // Subsequent sync_docs must be UpToDate at latest_head.
+        assert_eq!(
+            sync_docs(&db, &docs, DEFAULT_BATCH_SIZE).unwrap(),
+            DocsSyncOutcome::UpToDate
+        );
+
+        let (conn, _) = db.read();
+        assert_eq!(
+            get_meta(&conn, META_DOCS_HEAD).unwrap().as_deref(),
+            Some(latest_head.as_str()),
+            "docs_head must remain at latest_head"
+        );
+
+        // Deleted doc MUST NOT be resurrected by stale full-sync batch!
+        let deleted = query(
+            &conn,
+            None,
+            &SearchRequest {
+                q: "Delete Me",
+                kinds: vec![SearchKind::Doc],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            deleted.items.is_empty(),
+            "concurrently deleted doc was resurrected by stale full-sync batch: {deleted:?}"
+        );
+
+        // Updated doc MUST keep its V2 title (not overwritten by V1 snapshot)!
+        let updated = query(
+            &conn,
+            None,
+            &SearchRequest {
+                q: "Update V2 Fresh",
+                kinds: vec![SearchKind::Doc],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            updated.items.len(),
+            1,
+            "concurrently updated doc title was overwritten by stale full-sync batch: {updated:?}"
+        );
+        assert_eq!(updated.items[0].id, "notes/c-update.md");
     }
 }
