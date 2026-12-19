@@ -146,6 +146,7 @@ async function seedCrowdedWorkspace(page: Page) {
       },
     ]);
     api.emit({ type: "resync" });
+    (window as unknown as { lab: { hud: { getState(): { setForm(f: string): void } } } }).lab.hud.getState().setForm("full");
   });
 }
 
@@ -237,7 +238,7 @@ test("crowded sidebar, bounded K=4 threads, old thread beyond page 1, title popo
 
   // Close thread, switch to Side mode -> local chat & thread switcher with Global search… ⌘K footer
   await page.locator('[data-pane="thread"]').getByRole("button", { name: "Close thread" }).click();
-  await page.getByTestId("chrome-dock").click();
+  await page.getByTestId("chrome-chat-layout").click();
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
   await page.getByTestId("chat-title-trigger").click();
   await expect(page.getByTestId("local-chat-switcher")).toBeVisible();

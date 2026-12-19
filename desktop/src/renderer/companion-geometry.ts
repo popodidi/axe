@@ -1,9 +1,9 @@
 /**
  * Shell geometry: the workspace rect and the companion's rect in each form,
- * in window pixels. The companion knows one rect, the workspace: floating
- * forms center on it, the docked form sits beside it and the workspace
- * yields. Values mirror desktop-tokens.css (`--titlebar-height`, `--frame`,
- * `--pill-*`, `--hud-*`).
+ * in window pixels. The docked side form sits beside the workspace and the
+ * workspace yields; hidden leaves full workspace width with zero gutter; full
+ * fills the padded inset area with rounded corners. Values mirror
+ * desktop-tokens.css (`--titlebar-height`, `--frame`, `--companion-radius-*`).
  */
 import type { CompanionSide } from "../shared/profiles";
 import type { Form } from "./hud-store";
@@ -14,12 +14,11 @@ export type Rect = { x: number; y: number; w: number; h: number };
 export const CHROME = 40;
 /** The frame around the workspace, and the gap beside a docked companion (`--frame`). */
 export const FRAME = 8;
-/** What the HUD pill keeps clear of the workspace's sides (`--hud-edge`). */
+/** Minimum margin kept by the centered search palette from window edges. */
 const EDGE = 24;
-const PILL = { w: 430, h: 48, bottom: 26 };
 
 /** Each form's corner radius (`--companion-radius-*`). */
-export const RADIUS: Record<Form, number> = { pill: 24, full: 16, side: 16 };
+export const RADIUS: Record<Form, number> = { hidden: 16, full: 16, side: 16 };
 
 /** The workspace's left and right insets from the window's edges. */
 export function workspaceInsets(form: Form, side: CompanionSide, width: number) {
@@ -32,13 +31,12 @@ export function workspaceRect(win: { w: number; h: number }, form: Form, side: C
   return { x: i.left, y: CHROME, w: Math.max(0, win.w - i.left - i.right), h: Math.max(0, win.h - CHROME - FRAME) };
 }
 
-/** The companion's rect in `form`. */
+/** The companion's rect in `form` (off-edge beside `side` when `hidden` for smooth slide hide/open). */
 export function companionRect(win: { w: number; h: number }, form: Form, side: CompanionSide, width: number): Rect {
-  if (form === "side") return { x: side === "left" ? FRAME : win.w - FRAME - width, y: CHROME, w: width, h: Math.max(0, win.h - CHROME - FRAME) };
-  if (form === "full") return { x: FRAME, y: CHROME, w: Math.max(0, win.w - 2 * FRAME), h: Math.max(0, win.h - CHROME - FRAME) };
-  const ws = workspaceRect(win, form, side, width);
-  const w = Math.max(0, Math.min(PILL.w, ws.w - 2 * EDGE));
-  return { x: ws.x + (ws.w - w) / 2, y: ws.y + ws.h - PILL.bottom - PILL.h, w, h: PILL.h };
+  const h = Math.max(0, win.h - CHROME - FRAME);
+  if (form === "side") return { x: side === "left" ? FRAME : win.w - FRAME - width, y: CHROME, w: width, h };
+  if (form === "full") return { x: FRAME, y: CHROME, w: Math.max(0, win.w - 2 * FRAME), h };
+  return { x: side === "left" ? -width - FRAME : win.w + FRAME, y: CHROME, w: width, h };
 }
 
 /** The global search palette: centered horizontally on the full window,

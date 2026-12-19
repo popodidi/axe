@@ -32,19 +32,23 @@ describe("applyRc", () => {
     });
   });
 
-  it("moves the companion as the keys do: switching between full, side and pill updates lastExpanded", async () => {
+  it("moves the companion as the keys do: switching between full, side and hidden updates lastExpanded", async () => {
     const { store, api, saved } = setup({ form: "full" });
     expect(await applyRc({ op: "apply", patch: { "companion.form": "side" } }, store, api, "p1")).toEqual({ ok: true, value: { "companion.form": "side" } });
     expect(store.getState()).toMatchObject({ form: "side", lastExpanded: "side" });
-    // ⌘B now toggles to Full, as after a keyboard dock.
-    store.getState().toggleDock();
+    // Cmd+Shift+\ toggles to Full.
+    store.getState().toggleFull();
     expect(store.getState()).toMatchObject({ form: "full", lastExpanded: "full" });
     store.getState().setCmdk(true);
+    await applyRc({ op: "apply", patch: { "companion.form": "hidden" } }, store, api, "p1");
+    expect(store.getState()).toMatchObject({ form: "hidden", lastExpanded: "full", cmdk: false });
+    // Legacy pill input maps safely to hidden.
+    store.getState().setForm("side");
     await applyRc({ op: "apply", patch: { "companion.form": "pill" } }, store, api, "p1");
-    expect(store.getState()).toMatchObject({ form: "pill", lastExpanded: "full", cmdk: false });
-    // Opening from pill returns to the last retained expanded mode (full).
+    expect(store.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", cmdk: false });
+    // Opening from hidden returns to the last retained expanded mode (side).
     store.getState().open();
-    expect(store.getState()).toMatchObject({ form: "full", lastExpanded: "full" });
+    expect(store.getState()).toMatchObject({ form: "side", lastExpanded: "side" });
     expect(saved).toEqual([]);
   });
 

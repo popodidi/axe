@@ -343,7 +343,7 @@ describe("⌘K global search for tasks, docs, and blobs", () => {
 });
 
 describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
-  it("shows only the quiet ⌘K hint when empty (never in full chat), opens ⌘K, fills first pane, and returns after closing last pane", async () => {
+  it("shows chat shortcut hints and search hint when empty (never in full chat), opens ⌘K, fills first pane, and returns after closing last pane", async () => {
     const api = new MockApi();
     seedAbsentResources(api);
     const app = mountAppWorkspace(api, "full");
@@ -351,11 +351,24 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
     // Never shown over full chat.
     await eventually(() => expect(screen.getByTestId("canvas-empty")).toBeTruthy());
     expect(screen.queryByTestId("canvas-empty-hint")).toBeNull();
+    expect(screen.queryByTestId("canvas-empty-hint-toggle-chat")).toBeNull();
+    expect(screen.queryByTestId("canvas-empty-hint-toggle-layout")).toBeNull();
 
-    // Switch to side chat -> hint appears with exact accessible name and no extra caption/Open… text.
+    // Switch to side chat -> prominent chat shortcuts + discoverable search hint appear.
     act(() => app.hud.getState().setForm("side"));
-    const hint = await screen.findByRole("button", { name: "Open global search" });
-    expect(hint.textContent?.trim()).toBe("⌘K");
+    const toggleChatHint = await screen.findByTestId("canvas-empty-hint-toggle-chat");
+    const toggleLayoutHint = await screen.findByTestId("canvas-empty-hint-toggle-layout");
+    const hint = await screen.findByTestId("canvas-empty-hint");
+    expect(toggleChatHint.textContent).toContain("Show / hide chat");
+    expect(toggleLayoutHint.textContent).toContain("Side / full chat");
+    expect(hint.textContent).toContain("Search");
+
+    // Interactive chat shortcut hint hides chat, and hints remain visible when chat is hidden and canvas empty.
+    await app.user.click(toggleChatHint);
+    expect(app.hud.getState().form).toBe("hidden");
+    expect(screen.getByTestId("canvas-empty-hint-toggle-chat")).toBeTruthy();
+    expect(screen.getByTestId("canvas-empty-hint-toggle-layout")).toBeTruthy();
+    expect(screen.getByTestId("canvas-empty-hint")).toBeTruthy();
 
     // Click opens global ⌘K with input focused; pick seeded task -> fills first pane.
     await app.user.click(hint);
@@ -367,13 +380,15 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
 
     await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
     expect(screen.queryByTestId("canvas-empty-hint")).toBeNull();
+    expect(screen.queryByTestId("canvas-empty-hint-toggle-chat")).toBeNull();
 
-    // Close last pane -> hint reappears.
+    // Close last pane -> hints reappear.
     const paneId = app.workspace.getState().focusedPaneId!;
     act(() => {
       app.workspace.getState().closePane(paneId);
     });
-    expect(await screen.findByRole("button", { name: "Open global search" })).toBeTruthy();
+    expect(await screen.findByTestId("canvas-empty-hint")).toBeTruthy();
+    expect(screen.getByTestId("canvas-empty-hint-toggle-chat")).toBeTruthy();
   });
 
   it("supports split buttons and ⌘D/⌘⇧D on a nontrivial tree, unfocused anchor, consistent right-hand default opens, cancel, stale anchor, permission denial, and commands", async () => {
@@ -388,7 +403,7 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
     await app.user.type(comp, "Keep this draft intact");
 
     // 1. Fill first pane via empty hint -> task:501.
-    await app.user.click(await screen.findByRole("button", { name: "Open global search" }));
+    await app.user.click(await screen.findByTestId("canvas-empty-hint"));
     await app.user.type(await screen.findByRole("combobox"), "quantum");
     await app.user.click(await screen.findByRole("option", { name: /Quantum telemetry rollout/ }));
     await eventually(() => expect(Object.keys(app.workspace.getState().panes)).toHaveLength(1));

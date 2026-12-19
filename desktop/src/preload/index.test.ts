@@ -22,7 +22,7 @@ describe("preload", () => {
        "getProfiles", "onProfiles", "createProfile", "updateProfile", "deleteProfile", "switchProfile", "restartDaemons", "getPairing", "onPairing", "dismissPairing", "connectPairing", "testConnection", "detectLocalServer", "setAppSettings", "revealDir",
        "getCli", "installCli", "repairCli", "copyShellEnv", "copyPathLine",
        "getUpdates", "onUpdates", "checkUpdates", "downloadUpdate", "installUpdate",
-       "setViewing", "onOpenChat", "onOpenSettings", "onCloseActivePane", "onNewTab", "notificationOffer", "enableNotifications",
+       "setViewing", "onOpenChat", "onOpenSettings", "onCloseActivePane", "onNewTab", "onChatShortcut", "focusHost", "notificationOffer", "enableNotifications",
        "onRcCall", "rcReply", "rcState", "getRcDrive", "onRcDrive", "rcRespondConsent", "rcTakeOver", "rcResume", "rcUndo", "rcHumanInput",
        "getNotificationRules", "setNotificationRule", "removeNotificationRule", "setNotificationSink", "openNotificationSettings"].sort(),
     );

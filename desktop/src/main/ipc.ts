@@ -91,6 +91,8 @@ export type IpcDeps = {
   openExternal: (url: string) => Promise<void>;
   /** The system clipboard (Electron's `clipboard.writeText`); absent: `copyText` answers 404. */
   copy?: (text: string) => void;
+  /** Moves native keyboard focus back to the host window (e.g. opening chat from a child WebContentsView). */
+  focusHost?: () => void;
   /** The owner's notifications on this Mac; absent: the calls answer 404. */
   notify?: NotifyIpc;
   /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
@@ -457,6 +459,10 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       return r.ok ? ok(null) : refused(409, "could not undo change");
     }),
   );
+  ipc.on(CH.focusHost, (e) => {
+    if (!validSender(e.senderFrame, d.app)) return;
+    d.focusHost?.();
+  });
   ipc.on(CH.setViewing, (e, ids) => {
     if (!validSender(e.senderFrame, d.app)) return;
     try {

@@ -103,6 +103,7 @@ for (const by of ["enter", "click"] as const) {
 
   test(`⌘K by ${by}: plain thread pick opens thread in main chat; ${mod}+${by} opens thread in a new canvas tab`, async ({ page }) => {
     await page.goto("/?state=history");
+    await page.getByTestId("chrome-chat-layout").click();
     await openCmdk(page, "message");
     await pick(page, /^Hello, I am cos/, by, "Hello");
     await expect(page.locator('[data-testid="hud"] [data-pane="thread"]')).toBeVisible();

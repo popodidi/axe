@@ -33,8 +33,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useToast } from "@axe-os/ui";
 import { useCompanionLayout, useWindowSize } from "../companion-motion";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
-import { clampRailWidth, clampWidth } from "../hud-store";
-import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
+import { clampRailWidth, clampWidth, executeChatCommand, focusActiveChatComposer } from "../hud-store";
+import { isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
+import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import type { AppLinkOptions } from "../link-router";
@@ -46,7 +47,6 @@ import { FRAME as FRAME_PX } from "../companion-geometry";
 import { useHud, useHudStore } from "../hud-store";
 import { useConnection } from "../use-connection";
 import { BotPicker } from "./bot-picker";
-import { botState, STATE_LABEL, StateDot, WorkingGlyph } from "./bot-status";
 import { ChatRail } from "./chat-rail";
 import { chatTitle, ChatSurface } from "./chat-surface";
 import { Cmdk } from "./cmdk";
@@ -151,14 +151,13 @@ export function Hud({
   }
   const thread = threadFromList ?? (pickedThread?.id === threadId ? pickedThread : null);
   const opener = useRef<HTMLElement | null>(null);
-  const pill = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const railContainerRef = useRef<HTMLDivElement>(null);
   const resizerRef = useRef<HTMLDivElement>(null);
   const titleTriggerRef = useRef<HTMLButtonElement>(null);
-  const [refs] = useState(() => ({ frame, content, pill, chat: card, resizer: resizerRef }));
+  const [refs] = useState(() => ({ frame, content, chat: card, resizer: resizerRef }));
   const win = useWindowSize();
   useCompanionLayout(refs, form, side, store);
   const isFull = form === "full";
@@ -190,7 +189,6 @@ export function Hud({
     }
     prevRailVisible.current = railVisible;
   }, [railVisible]);
-  const unread = list.filter((c) => !c.archived_at && !isReadOnly(c, me)).reduce((n, c) => n + c.unread, 0);
   /** State (d): chats loaded, none to show. */
   const noChat = !!chats.data && pickDefault(list, me) === null;
   const bots = useHubBots(conn.status === "connected", noChat);
@@ -206,14 +204,19 @@ export function Hud({
   const runtimes = useHubRuntimes(local && conn.status === "connected" && !!chat, RUNTIME_BANNER_POLL_MS);
   const noRuntime = local && !!chat && !!runtimes.data && !runtimes.data.runtimes.some(runtimeReady);
 
-  const focusComposer = () => {
-    const s = store.getState();
-    const pane = s.threadId !== null || s.threadDraft !== null ? "thread" : "primary";
-    (
-      card.current?.querySelector<HTMLElement>(`[data-pane="${pane}"] [data-composer-input]`) ??
-      card.current?.querySelector<HTMLElement>('[data-pane="primary"] [data-composer-input]')
-    )?.focus();
-  };
+  const focusComposer = useCallback(() => {
+    if (card.current) {
+      const s = store.getState();
+      if (s.form === "hidden") return;
+      const pane = s.threadId !== null || s.threadDraft !== null ? "thread" : "primary";
+      (
+        card.current.querySelector<HTMLElement>(`[data-pane="${pane}"] [data-composer-input]`) ??
+        card.current.querySelector<HTMLElement>('[data-pane="primary"] [data-composer-input]')
+      )?.focus();
+      return;
+    }
+    focusActiveChatComposer(store);
+  }, [store]);
   /** Focus left the thread's composer: writing goes on in the chat's. */
   const typingInThread = () => !!document.activeElement?.matches('[data-pane="thread"] [data-composer-input]');
   /** After a thread closes: the chat's composer when one was writing in
@@ -240,7 +243,7 @@ export function Hud({
         const s = store.getState();
         if (!opts?.preserveForm) s.open();
         s.setChat(c.id);
-        if (!opts?.preserveForm || s.form !== "pill") s.focusComposer(c.id);
+        if (!opts?.preserveForm || store.getState().form !== "hidden") s.focusComposer(c.id);
       } catch (e) {
         setPairError(`Could not open a chat with ${name}: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
@@ -280,10 +283,10 @@ export function Hud({
     if (chatId === null && list.length) store.getState().setChat(pickDefault(list, me));
   }, [chatId, list, me, store]);
 
-  // Main keeps notification banners quiet for what the window shows; the
-  // collapsed pill shows no chat.
+  // Main keeps notification banners quiet for what the window shows; hidden
+  // chat shows no chat.
   useEffect(() => {
-    api.setViewing(form === "pill" ? [] : [chatId, threadId].filter((v): v is number => v !== null));
+    api.setViewing(form === "hidden" ? [] : [chatId, threadId].filter((v): v is number => v !== null));
   }, [api, form, chatId, threadId]);
   // A notification clicked: its chat (a thread over its parent).
   useEffect(
@@ -321,21 +324,49 @@ export function Hud({
     return () => removeEventListener("focus", onFocus);
   }, [conn.status, touch]);
 
+  const runChatShortcut = useCallback(
+    (command: "toggle_chat_visibility" | "toggle_chat_layout") => {
+      if (document.querySelector("[data-axe-layer]:not([data-hud-layer])")) return;
+      executeChatCommand(command, store, {
+        focusComposer,
+        focusHost: () => api.focusHost?.(),
+      });
+    },
+    [api, focusComposer, store],
+  );
+
+  // Main-dispatched app-scoped chat shortcuts (host window & focused child WebContentsViews).
+  useEffect(() => {
+    return api.onChatShortcut?.((ev) => {
+      runChatShortcut(ev.command);
+    });
+  }, [api, runChatShortcut]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // A dialog or menu outside the HUD (Settings, the profile menu) owns the keys.
+      // A dialog outside the HUD (Settings, Pairing, RC consent) owns the keys.
       if (document.querySelector("[data-axe-layer]:not([data-hud-layer])")) return;
+      const chatCmd = matchChatShortcut(
+        {
+          key: e.key,
+          code: e.code,
+          meta: e.metaKey,
+          control: e.ctrlKey,
+          shift: e.shiftKey,
+          alt: e.altKey,
+        },
+        { allowEitherPrimaryMod: true },
+      );
+      if (chatCmd) {
+        e.preventDefault();
+        if (!e.repeat) runChatShortcut(chatCmd);
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         const s = store.getState();
         s.setCmdk(!s.cmdk);
-      } else if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        store.getState().toggleFull();
-      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "b") {
-        e.preventDefault();
-        store.getState().toggleDock();
       } else if (mod && e.key === ".") {
         e.preventDefault();
         store.getState().takeOver();
@@ -352,17 +383,11 @@ export function Hud({
         if (closed) e.preventDefault();
         if (closed === "title_popover") requestAnimationFrame(() => titleTriggerRef.current?.focus());
         if (closed === "thread") returnFocus(typing);
-        if (closed === "full") requestAnimationFrame(() => pill.current?.focus());
       }
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [store, returnFocus, railOverlay]);
-
-  const openFromPill = () => {
-    store.getState().open();
-    requestAnimationFrame(focusComposer);
-  };
+  }, [store, returnFocus, railOverlay, runChatShortcut]);
 
   const closeThread = () => {
     const typing = typingInThread();
@@ -370,16 +395,13 @@ export function Hud({
     returnFocus(typing);
   };
 
-  const bot = chat ? chatTitle(chat, me) : (botsOf(list[0] ?? { members: [] })[0] ?? "axe");
-  // What the bot is doing shows above the composer (and on the pill); the
-  // header keeps only the connection.
+  // What the bot is doing shows above the composer; the header keeps only the connection.
   const status =
     conn.status === "reconnecting" ? (
       <span className={styles.meta} data-tone="warning" role="status">
         Reconnecting…
       </span>
     ) : null;
-  const state = botState(chat?.status);
 
   const docked = form === "side";
   const closeTitlePopover = useCallback(
@@ -661,7 +683,7 @@ export function Hud({
     );
   }
 
-  const isPill = form === "pill";
+  const isHidden = form === "hidden";
   return (
     <div
       className={styles.stage}
@@ -673,41 +695,13 @@ export function Hud({
     >
       <div ref={frame} className={styles.frame} data-testid="companion" data-rc-flash={flashCompanion ? "companion" : undefined} aria-hidden />
       <div ref={content} className={styles.content}>
-        <button
-          ref={pill}
-          type="button"
-          className={styles.pill}
-          data-on={isPill || undefined}
-          aria-hidden={!isPill}
-          tabIndex={isPill ? 0 : -1}
-          onClick={openFromPill}
-          onKeyDown={(e) => {
-            if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) openFromPill();
-          }}
-          data-testid="hud-pill"
-        >
-          <StateDot state={state} />
-          <span className={styles.pillBot}>{bot}</span>
-          <span className={styles.pillPlaceholder}>Message {bot}…</span>
-          {chat && (
-            <span className={styles.pillStatus} data-state={state} data-testid="pill-status">
-              {STATE_LABEL[state]}
-              {state === "working" && <WorkingGlyph />}
-            </span>
-          )}
-          {unread > 0 && (
-            <span className={styles.unread} aria-label={`${unread} unread`}>
-              {unread}
-            </span>
-          )}
-        </button>
         <div
           ref={card}
           className={styles.card}
-          data-on={!isPill || undefined}
+          data-on={!isHidden || undefined}
           data-testid="hud-card"
-          aria-hidden={isPill}
-          inert={isPill}
+          aria-hidden={isHidden}
+          inert={isHidden}
           role="region"
           aria-label="Chat"
         >
@@ -806,16 +800,18 @@ export function Hud({
             //    tab containing the resource (including `axe.chat` for chat/thread/bot), preserving
             //    prior tabs and main-chat selection (revealing canvas via side mode only if needed).
             // 3. Plain Cmd-K chat/thread/bot selection navigates the existing main chat surface
-            //    in its current companion form (HUD pill / side / full-area) without creating a
-            //    canvas pane/tab and while preserving drafts.
+            //    and reveals visible chat if currently hidden (never stays hidden), without
+            //    creating a canvas pane/tab and while preserving drafts.
             if (isChatDestination && !intent && !openInNewTab) {
               if (i.bot !== null) {
-                void openBot(i.bot, { preserveForm: true });
+                void openBot(i.bot);
                 return;
               }
+              if (s.form === "hidden") s.open();
               s.setChat(i.chat);
               if (i.thread !== null) s.openThread(i.thread);
-              if (!i.readonly && s.form !== "pill") s.focusComposer(i.thread ?? i.chat);
+              else if (s.threadId !== null || s.threadDraft !== null) s.closeThread();
+              if (!i.readonly) s.focusComposer(i.thread ?? i.chat);
               return;
             }
 
@@ -858,9 +854,10 @@ export function Hud({
               void api.openPortal(i.resource.ref);
               return;
             }
+            if (s.form === "hidden") s.open();
             s.setChat(i.chat);
             if (i.thread !== null) s.openThread(i.thread);
-            if (!i.readonly && s.form !== "pill") s.focusComposer(i.thread ?? i.chat);
+            if (!i.readonly) s.focusComposer(i.thread ?? i.chat);
           }}
         />
       )}

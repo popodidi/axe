@@ -42,6 +42,7 @@ import {
 } from "../shared/component-sandbox";
 import type { Result } from "../shared/ipc";
 import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
+import { matchChatShortcut, type ChatShortcutCommand } from "../shared/shortcuts";
 import { WEB_PREFERENCES } from "./security";
 
 export interface MessagePortLike {
@@ -88,6 +89,7 @@ export interface ComponentViewManagerDeps {
   onCloseActivePane?: (paneId: string) => void;
   /** Dispatched when the user presses Cmd/Ctrl-T while a generated component view is focused. */
   onNewTab?: () => void;
+  onChatShortcut?: (command: ChatShortcutCommand) => void;
   /** Called after destroying a focused child view so Main can restore host window focus. */
   onFocusedViewDestroyed?: () => void;
   createView?: (partition: string, preloadPath: string) => ComponentViewLike;
@@ -878,6 +880,16 @@ export class ComponentViewManager {
         (e as { preventDefault(): void }).preventDefault();
         if (!inp.isAutoRepeat) {
           this.deps.onNewTab?.();
+        }
+        return;
+      }
+      if (inp.type === "keyDown") {
+        const chatCmd = matchChatShortcut(inp);
+        if (chatCmd) {
+          (e as { preventDefault(): void }).preventDefault();
+          if (!inp.isAutoRepeat) {
+            this.deps.onChatShortcut?.(chatCmd);
+          }
         }
       }
     });

@@ -25,7 +25,7 @@ const offer = (page: Page, phase: "available" | "ready" = "available") =>
 const inBand = async (page: Page, pill: Locator) => {
   const b = await rect(pill);
   const strip = await rect(page.getByTestId("title-bar"));
-  const search = await rect(page.getByRole("button", { name: "Search (⌘K)" }));
+  const search = await rect(page.getByTestId("chrome-search"));
   const profile = await rect(page.getByRole("button", { name: /^Profile:/ }));
   const card = await rect(page.getByTestId("hud-card"));
   expect(b.y).toBeGreaterThanOrEqual(strip.y);

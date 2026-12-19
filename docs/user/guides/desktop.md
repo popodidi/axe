@@ -220,8 +220,10 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   while in native macOS fullscreen, where the traffic lights reveal from the
   top edge); on the right, the profile menu,
   **Open Portal**, the **Theme** toggle (switches light/dark appearance
-  directly), and the unified layout group (**Side chat / Full-area chat (⌘B)**,
-  **Full-area chat / Side chat (⌘⇧F)**, and **Collapse to HUD pill (—)**).
+  directly), and the simplified chat layout controls: one **Side / Full-area
+  chat** toggle (**⌘⇧\\** / **Ctrl+Shift+\\**) in both visible modes, **Hide
+  chat** (**⌘\\** / **Ctrl+\\**) only while in Side mode, and **Show chat**
+  (**⌘\\** / **Ctrl+\\**) while chat is hidden.
   Inner conversation headers hold only conversation and thread actions.
 - **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
   When empty it shows the dot canvas; when populated it renders a recursive
@@ -294,19 +296,23 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     (**File → Close Window**) or the window close button to hide/close the
     window, and **⌘Q** to quit. When the active tab canvas
     is empty (including after closing the last pane, and outside Full-area chat),
-    a quiet centered **⌘K** button opens global search so the first selected
-    resource fills the canvas. Narrow windows switch to a focused reading pane
+    quiet centered shortcut hints teach **⌘\\** (**Ctrl+\\**) — *Show / hide
+    chat* and **⌘⇧\\** (**Ctrl+Shift+\\**) — *Side / full chat*, alongside
+    **⌘K** (**Ctrl+K**) — *Search* so the first selected resource fills the
+    canvas. Hints stay visible when chat is hidden on an empty canvas and never
+    overlay populated panes. Narrow windows switch to a focused reading pane
     with top switcher pills. Tabs, rail placement/collapse, layouts, component
     configs, and bounded pane UI state
     persist per profile.
-- **Companion:** the chat, one surface in three forms that glide into each other
-  (`desktop/src/renderer/hud-store.ts`, `companion-motion.ts`):
+- **Companion:** the chat, one surface in three presentation states that glide
+  smoothly (`desktop/src/renderer/hud-store.ts`, `companion-motion.ts`,
+  `shared/shortcuts.ts`):
 
 | Form | What it is | Get there |
 |---|---|---|
-| **Full** | the padded full-area chat inset below the title bar with rounded surfaces and an animated left chat sidebar (the default) | **⌘⇧F** or **Full-area chat** from Side or the Pill; **⌘B** from Side; legacy saved `focus`/`card` state migrates here |
-| **Side** | the chat docked full height on the companion side; the workspace makes room | **⌘B** or **Side chat** from Full or the Pill; **⌘⇧F** from Full; clicking a link or ref from Full |
-| **Pill** | the collapsed HUD bar at the bottom of the workspace: the bot, its status and unread count | **Esc** from Full or **Collapse to HUD pill**; clicking or typing on the Pill expands to the last retained expanded mode (default **Side**) |
+| **Side** | the chat docked full height on the companion side; the workspace makes room (first-run default) | **⌘\\** (**Ctrl+\\**) from Hidden (focuses composer) or Full; **⌘⇧\\** (**Ctrl+Shift+\\**) or **Side chat** from Full; **Show chat** from Hidden; clicking a link or ref from Full |
+| **Full** | the padded rounded full-area chat inset below the title bar with an animated left chat sidebar | **⌘⇧\\** (**Ctrl+Shift+\\**) or **Full-area chat** from Side or Hidden |
+| **Hidden** | chat truly hidden with no floating HUD bar, canvas gutter, or hit region; preserves active chat, thread, unsent draft, attachments, scroll position, and side width | **⌘\\** (**Ctrl+\\**) or **Hide chat** from Side; legacy persisted `pill`/`focus`/`card` state migrates safely here |
 
 - In **Full** mode,
   the left chat sidebar displays two-line chat rows with two-letter monogram
@@ -339,11 +345,17 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   profile.
 - **Esc** closes only the topmost thing: an image, ⌘K, a voice recording,
   a pushed sidebar thread page, a narrow chat-list drawer, a local title
-  popover, a reply quote, the thread, and then **Full** (collapsing directly to
-  the Pill). Docked (**Side**), Esc closes only the reply and the thread.
+  popover, a reply quote, the thread, and then **Full** (returning to **Side**
+  chat rather than hiding chat). Docked (**Side**) or **Hidden**, Esc never
+  hides chat.
+- **⌘\\** (**Ctrl+\\**) and **⌘⇧\\** (**Ctrl+Shift+\\**) are app-scoped
+  (never system-global) and work consistently from focused composers, popovers,
+  and embedded browser panes (`WebContentsView`) while preserving browser text
+  input and other browser shortcuts.
 - **⌘K** opens global search, always centered across the full window (whether the
-  companion is full-area, docked left/right, collapsed to the pill, or resized) over a scrim; the
-  companion stays as it is underneath, and blocking app dialogs stay above it.
+  companion is full-area, docked left/right, hidden, or resized) over a scrim;
+  selecting a normal chat, thread, or bot reveals chat when hidden (while canvas
+  `axe.chat` panes stay independent), and blocking app dialogs stay above it.
   - Type any text to search bots, threads, chats, tasks, docs, and blobs
     together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
     metadata-only search, including `#<id>` task lookups), or pick a filter from
@@ -670,7 +682,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 
 | Path or action | Values | What it does |
 |---|---|---|
-| `companion.form` | `pill`, `full`, `side` | the companion's form, as the keys get there (`view`); obsolete values (`focus`, `card`) are rejected with `rc_invalid` |
+| `companion.form` | `hidden`, `full`, `side` | the companion's form, as the keys get there (`view`); legacy `pill` input maps safely to `hidden` without resurrecting a visual HUD; obsolete values (`focus`, `card`) are rejected with `rc_invalid` |
 | `companion.side` | `left`, `right` | the docking side, saved with the profile (`settings`) |
 | `companion.width` | 320 to 560 | the docked width in px, saved with the profile (`view`) |
 | `companion.messages` | read-only, owner-only | visible chat/thread ids (`private`) |

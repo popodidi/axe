@@ -390,18 +390,17 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     expect(workspace.getState().tabs).toHaveLength(1);
     expect(collectPaneIds(workspace.getState().root)).toEqual([pane1Id]);
 
-    // 2. Plain chat pick in pill mode -> preserves pill form, no canvas tab/pane created.
-    act(() => hud.getState().setForm("pill"));
+    // 2. Plain chat pick when hidden -> reveals visible side chat (never stays hidden), no canvas tab/pane created.
+    act(() => hud.getState().setForm("hidden"));
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
     const cosOpt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "cos")!;
     await user.click(cosOpt);
     await eventually(() => expect(hud.getState().chatId).toBe(1));
-    expect(hud.getState().form).toBe("pill");
+    expect(hud.getState().form).toBe("side");
     expect(workspace.getState().tabs).toHaveLength(1);
 
-    // Return to side mode and verify chat 1 draft is intact.
-    act(() => hud.getState().setForm("side"));
+    // Verify chat 1 draft is intact after revealing from hidden.
     await eventually(() => expect(composerValue(document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!)).toBe("Side chat draft"));
 
     // 3. Cmd-Enter on a doc resource -> creates and activates a NEW canvas workspace tab with that doc, preserving tab 1.

@@ -27,6 +27,8 @@
   border-radius: var(--companion-radius-side);
   background: var(--surface-overlay);
   box-shadow: var(--shadow-companion);
+  opacity: 1;
+  visibility: visible;
   transition:
     top var(--companion-duration) var(--companion-ease),
     left var(--companion-duration) var(--companion-ease),
@@ -35,11 +37,22 @@
     border-radius var(--companion-duration) var(--companion-ease),
     border-color var(--companion-duration) var(--companion-ease),
     background-color var(--companion-duration) var(--companion-ease),
-    box-shadow var(--companion-duration) var(--companion-ease);
+    box-shadow var(--companion-duration) var(--companion-ease),
+    opacity var(--companion-fade) var(--ease-standard),
+    visibility 0s linear 0s;
 }
-.stage[data-form="pill"] .frame {
-  border-radius: var(--companion-radius-pill);
-  box-shadow: var(--shadow-pill);
+.stage[data-form="hidden"] .frame {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  box-shadow: none;
+  transition:
+    top var(--companion-duration) var(--companion-ease),
+    left var(--companion-duration) var(--companion-ease),
+    width var(--companion-duration) var(--companion-ease),
+    height var(--companion-duration) var(--companion-ease),
+    opacity var(--companion-fade) var(--ease-standard),
+    visibility 0s linear var(--companion-duration);
 }
 .stage[data-form="full"] .frame {
   border: 0;
@@ -84,61 +97,7 @@
     visibility 0s linear 0s;
 }
 
-/* 1. The Pill. */
-.pill {
-  composes: face;
-  display: flex;
-  align-items: center;
-  gap: var(--space-10px);
-  padding: 0 var(--space-1) 0 var(--space-2);
-  border: 0;
-  border-radius: var(--companion-radius-pill);
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  cursor: text;
-}
-.pillBot {
-  font-size: var(--text-control);
-  font-weight: var(--weight-semibold);
-}
-.pillPlaceholder {
-  flex: 1;
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: var(--text-control);
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pillStatus {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: var(--space-6px);
-  color: var(--text-tertiary);
-  font-size: var(--text-label);
-  white-space: nowrap;
-}
-.pillStatus[data-state="working"] {
-  color: var(--text-secondary);
-}
-.unread {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--unread-size);
-  height: var(--unread-size);
-  padding: 0 var(--space-4px);
-  border-radius: var(--radius-lg);
-  background: var(--action-bg);
-  color: var(--action-fg);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-semibold);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 2-3. The chat face: Full and Side. */
+/* The chat face: Full and Side (hidden via .face when data-on is absent). */
 /* A transparent border the frame's edge shows through. */
 .card {
   composes: face;

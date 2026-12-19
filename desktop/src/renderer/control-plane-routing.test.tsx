@@ -23,7 +23,9 @@ describe("Control Plane launcher and embedded canvas browser routing", () => {
     const { user, workspace, hud } = mountControlPlaneApp(api);
 
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    // Default companion mode is full-area chat.
+    // Default companion mode is side chat; switch to full-area to verify full -> side on Control Plane open.
+    expect(hud.getState().form).toBe("side");
+    hud.getState().setForm("full");
     expect(hud.getState().form).toBe("full");
 
     const portalBtn = screen.getByRole("button", { name: "Open Portal" });

@@ -36,14 +36,14 @@ describe("notifications", () => {
     expect(screen.queryByTestId("notify-offer")).toBeNull();
   });
 
-  it("reports the chat it shows, none collapsed; a click in Main opens the chat", async () => {
+  it("reports the chat it shows, none hidden; a click in Main opens the chat", async () => {
     const api = new MockApi();
     const { hud } = mountApp(api);
     await eventually(() => expect(api.viewing).toEqual([1]));
-    act(() => hud.getState().collapse());
+    act(() => hud.getState().hide());
     await eventually(() => expect(api.viewing).toEqual([]));
     act(() => api.emitOpenChat({ chatId: 1, threadId: null }));
-    await eventually(() => expect(hud.getState().form).toBe("full"));
+    await eventually(() => expect(hud.getState().form).toBe("side"));
     expect(api.viewing).toEqual([1]);
   });
 

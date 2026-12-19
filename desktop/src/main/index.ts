@@ -31,7 +31,8 @@ import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
-import { BLOB_SCHEME, CH, type CloseActivePaneCommand, type NewTabCommand, type SettingsSection } from "../shared/ipc";
+import { BLOB_SCHEME, CH, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SettingsSection } from "../shared/ipc";
+import { matchChatShortcut, type ChatShortcutCommand } from "../shared/shortcuts";
 import { APP_DISPLAY_NAME, resolveUserDataPath } from "./app-identity";
 import { AppMenu, updateDialogSpec } from "./app-menu";
 import { isClosePaneShortcut, isNewTabShortcut } from "./close-pane-shortcut";
@@ -125,6 +126,7 @@ let tray: AppTray | null = null;
 let localStt: LocalStt | undefined;
 let onCloseActivePaneShortcut: (() => void) | null = null;
 let onNewTabShortcut: (() => void) | null = null;
+let onChatShortcut: ((command: ChatShortcutCommand) => void) | null = null;
 /** Set once Desktop is really quitting: closing the window then closes it. */
 let quitting = false;
 
@@ -224,6 +226,14 @@ function createWindow() {
       e.preventDefault();
       if (!input.isAutoRepeat) onNewTabShortcut?.();
       return;
+    }
+    if (input.type === "keyDown") {
+      const chatCmd = matchChatShortcut(input);
+      if (chatCmd) {
+        e.preventDefault();
+        if (!input.isAutoRepeat) onChatShortcut?.(chatCmd);
+        return;
+      }
     }
     const zoomAction = matchBrowserZoomShortcut(input, process.platform === "darwin");
     if (zoomAction) {
@@ -455,6 +465,11 @@ app.whenReady().then(async () => {
     } satisfies NewTabCommand);
   };
   onNewTabShortcut = () => dispatchNewTab("shortcut");
+  const dispatchChatShortcut = (command: ChatShortcutCommand, source: ChatShortcutEvent["source"]) => {
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    send(CH.chatShortcut, { command, source } satisfies ChatShortcutEvent);
+  };
+  onChatShortcut = (command) => dispatchChatShortcut(command, "shortcut");
   const focusMainIfActive = () => {
     if (win && !win.isDestroyed() && win.isFocused()) {
       win.webContents.focus();
@@ -661,6 +676,7 @@ app.whenReady().then(async () => {
     emit: (event) => send(CH.browserEvent, event),
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
     onNewTab: () => dispatchNewTab("child-view"),
+    onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
     onFocusedViewDestroyed: focusMainIfActive,
   });
   componentViews = new ComponentViewManager({
@@ -683,6 +699,7 @@ app.whenReady().then(async () => {
     emit: (event) => send(CH.componentEvent, event),
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
     onNewTab: () => dispatchNewTab("child-view"),
+    onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
     onFocusedViewDestroyed: focusMainIfActive,
   });
   if (hooks) {
@@ -695,6 +712,7 @@ app.whenReady().then(async () => {
     hub: hubBridge,
     browserViews,
     componentViews,
+    focusHost: focusMainIfActive,
     rc: {
       reply: (id, r) => rcUi.reply(id, r),
       state: (p) => rcHost.notify(p),

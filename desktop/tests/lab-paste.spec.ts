@@ -77,9 +77,9 @@ test("long plain-text paste card -> keyboard restore -> editable content -> send
 
   await page.evaluate(() => {
     const w = window as unknown as { lab: { hud: { getState: () => { setForm: (f: string) => void } } } };
-    w.lab.hud.getState().setForm("pill");
+    w.lab.hud.getState().setForm("hidden");
   });
-  await page.getByTestId("hud-pill").click();
+  await page.getByTestId("chrome-chat-show").click();
   await expect(cards).toHaveCount(1);
   await expect(input).toHaveText("Before [target] After");
 

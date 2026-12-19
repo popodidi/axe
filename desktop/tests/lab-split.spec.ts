@@ -125,15 +125,18 @@ test("empty canvas ⌘K hint opens search (Click, Enter, Space), fills first pan
   await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("full"));
   await expect(page.getByTestId("canvas-empty-hint")).toHaveCount(0);
 
-  // Visible and centered in side chat when empty.
+  // Visible and centered in side chat when empty (chat shortcuts + search).
   await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
-  const hint = page.getByRole("button", { name: "Open global search" });
-  await expect(hint).toBeVisible();
-  await expect(hint).toHaveText("⌘K");
-  const [wsBox, hintBox] = await Promise.all([page.getByTestId("canvas-empty").boundingBox(), hint.boundingBox()]);
-  expect(wsBox && hintBox).toBeTruthy();
-  expect(Math.abs(hintBox!.x + hintBox!.width / 2 - (wsBox!.x + wsBox!.width / 2))).toBeLessThan(3);
-  expect(Math.abs(hintBox!.y + hintBox!.height / 2 - (wsBox!.y + wsBox!.height / 2))).toBeLessThan(3);
+  const hintsGroup = page.getByTestId("canvas-empty-hints");
+  const hint = page.getByTestId("canvas-empty-hint");
+  await expect(hintsGroup).toBeVisible();
+  await expect(page.getByTestId("canvas-empty-hint-toggle-chat")).toContainText("Show / hide chat");
+  await expect(page.getByTestId("canvas-empty-hint-toggle-layout")).toContainText("Side / full chat");
+  await expect(hint).toContainText("Search");
+  const [wsBox, groupBox] = await Promise.all([page.getByTestId("canvas-empty").boundingBox(), hintsGroup.boundingBox()]);
+  expect(wsBox && groupBox).toBeTruthy();
+  expect(Math.abs(groupBox!.x + groupBox!.width / 2 - (wsBox!.x + wsBox!.width / 2))).toBeLessThan(3);
+  expect(Math.abs(groupBox!.y + groupBox!.height / 2 - (wsBox!.y + wsBox!.height / 2))).toBeLessThan(3);
 
   // Keyboard Enter opens ⌘K with combobox focused; Escape closes and returns focus.
   await hint.focus();
@@ -158,7 +161,7 @@ test("empty canvas ⌘K hint opens search (Click, Enter, Space), fills first pan
 
   // Close last pane -> hint reappears.
   await page.getByTestId("canvas-workspace").getByRole("button", { name: /^Close /i }).click();
-  await expect(page.getByRole("button", { name: "Open global search" })).toBeVisible();
+  await expect(page.getByTestId("canvas-empty-hint")).toBeVisible();
 });
 
 test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact unfocused anchor, default opens split right, explicit down works, narrow, and draft", async ({ page }) => {
@@ -171,7 +174,7 @@ test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact 
   await composer.fill("Draft stays safe during splits");
 
   // 1. Fill first pane via empty hint -> seeded task:8801.
-  await page.getByRole("button", { name: "Open global search" }).click();
+  await page.getByTestId("canvas-empty-hint").click();
   await page.getByRole("combobox").fill("nebula");
   await page.getByRole("option", { name: /Nebula canary deployment/ }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");

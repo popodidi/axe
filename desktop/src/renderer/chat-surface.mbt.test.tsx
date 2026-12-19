@@ -20,7 +20,7 @@ import type { ConnStatus } from "../shared/ipc";
 import { MockApi } from "../test/mock-api";
 import { COMMAND, SEED, composerValue, eventually, mountApp, setComposerValue, settle } from "../test/render";
 
-type Form = "pill" | "full" | "side";
+type Form = "hidden" | "full" | "side";
 type Model = {
   form: Form;
   lastExpanded: "full" | "side";
@@ -36,15 +36,15 @@ type Real = { api: MockApi; app: ReturnType<typeof mountApp> };
 
 const config = mbtConfig({ cases: 100, seed: SEED });
 const cov = new Coverage("chat-surface", {
-  states: ["pill", "full", "side", "thread", "cmdk", "recording", "blocked"],
-  transitions: ["esc", "pill", "expand", "dock", "thread", "cmdk", "pick", "type", "send", "restart", "press", "lightbox", "record", "stop_voice", "conn", "html"],
+  states: ["hidden", "full", "side", "thread", "cmdk", "recording", "blocked"],
+  transitions: ["esc", "toggle_visibility", "toggle_layout", "thread", "cmdk", "pick", "type", "send", "restart", "press", "lightbox", "record", "stop_voice", "conn", "html"],
   guards: ["press:single_submit"],
   invariants: ["form", "layers", "drafts_on_disk", "readonly_no_composer", "thread_no_reply_action", "no_raw_html", "composer_shows_draft"],
   faults: ["offline", "unauthorized", "client_too_old", "server_too_old", "reconnecting"],
 });
 
 const blocked = (m: Model) => ["offline", "unauthorized", "client_too_old", "server_too_old"].includes(m.conn);
-const open = (m: Model) => m.form !== "pill";
+const open = (m: Model) => m.form !== "hidden";
 const surface = (m: Model) => open(m) && !blocked(m);
 const stateOf = (m: Model) =>
   blocked(m) ? "blocked" : m.lightbox ? "lightbox" : m.cmdk ? "cmdk" : m.recording ? "recording" : m.thread ? "thread" : m.form;
@@ -118,37 +118,32 @@ class Esc extends Cmd {
     if (m.lightbox) m.lightbox = false;
     else if (m.cmdk) m.cmdk = false;
     else if (m.recording) m.recording = false;
-    else if (m.form === "pill") return;
+    else if (m.form === "hidden") return;
     else if (m.thread) m.thread = false;
     else if (m.form === "side") return;
-    else m.form = "pill";
+    else m.form = m.lastExpanded = "side";
   }
 }
 
-class Pill extends Cmd {
-  name = "pill";
-  check = (m: Readonly<Model>) => m.form === "pill" && !m.cmdk;
-  async apply(m: Model, r: Real) {
-    await r.app.user.click(screen.getByTestId("hud-pill"));
-    m.form = m.lastExpanded;
-  }
-}
-
-class Expand extends Cmd {
-  name = "expand";
+class ToggleVisibility extends Cmd {
+  name = "toggle_visibility";
   check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox;
   async apply(m: Model) {
-    fireEvent.keyDown(document.body, { key: "f", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(document.body, { key: "\\", code: "Backslash", ctrlKey: true });
+    if (m.form === "side") {
+      m.form = "hidden";
+    } else {
+      m.form = m.lastExpanded = "side";
+    }
+  }
+}
+
+class ToggleLayout extends Cmd {
+  name = "toggle_layout";
+  check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox;
+  async apply(m: Model) {
+    fireEvent.keyDown(document.body, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true });
     m.form = m.lastExpanded = m.form === "full" ? "side" : "full";
-  }
-}
-
-class Dock extends Cmd {
-  name = "dock";
-  check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox;
-  async apply(m: Model) {
-    fireEvent.keyDown(document.body, { key: "b", ctrlKey: true });
-    m.form = m.lastExpanded = m.form === "side" ? "full" : "side";
   }
 }
 
@@ -184,8 +179,8 @@ class Pick extends Cmd {
     const opt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === label)!;
     await r.app.user.click(opt);
     m.cmdk = false;
-    // Owner routing amendment (chat3 #1443): plain ⌘K chat selection navigates the
-    // existing main chat surface while preserving the current companion form.
+    // Plain ⌘K chat selection navigates main chat and reveals chat if hidden.
+    if (m.form === "hidden") m.form = m.lastExpanded;
     m.chat = this.chat;
     m.thread = false;
   }
@@ -227,7 +222,7 @@ class Restart extends Cmd {
   async apply(m: Model, r: Real) {
     r.app.unmount();
     r.app = mountApp(r.api);
-    Object.assign(m, { form: "full", lastExpanded: "full", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false });
+    Object.assign(m, { form: "side", lastExpanded: "side", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false });
   }
 }
 
@@ -336,9 +331,8 @@ class RawHtml extends Cmd {
 
 const commands = [
   fc.constant(new Esc()),
-  fc.constant(new Pill()),
-  fc.constant(new Expand()),
-  fc.constant(new Dock()),
+  fc.constant(new ToggleVisibility()),
+  fc.constant(new ToggleLayout()),
   fc.constant(new OpenThread()),
   fc.constant(new Cmdk()),
   fc.constantFrom(1 as const, 2 as const, 3 as const).map((c) => new Pick(c)),
@@ -368,7 +362,7 @@ describe("ChatSurface in the companion (MBT)", () => {
           const api = new MockApi();
           seed(api);
           const real: Real = { api, app: mountApp(api) };
-          const model: Model = { form: "full", lastExpanded: "full", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false, conn: "connected", drafts: new Map() };
+          const model: Model = { form: "side", lastExpanded: "side", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false, conn: "connected", drafts: new Map() };
           await settle();
           await check(model, real);
           await fc.asyncModelRun(() => ({ model, real }), cmds);

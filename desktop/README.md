@@ -87,20 +87,24 @@ that server alone (a profile kept in memory, never saved), with a key from
 ## The companion
 
 `src/renderer/hud-store.ts` is the companion store: one surface in one of
-three forms, `pill` (collapsed HUD), `full` (padded full-area chat, default)
-and `side` (docked on the profile's companion side, `width` 320-560 px), with
-`lastExpanded` (the expanded mode the Pill returns to, default `side`) and the
-layers over it (⌘K, lightbox, recording, thread). Legacy saved `focus`/`card`
-state migrates safely to `full`. Keys live in `components/hud.tsx`: ⌘K search,
-⌘⇧F Full-area/Side (from Pill: Full), ⌘B Side/Full (from Pill: Side), ⌘.
-`takeOver`, Esc closes the topmost layer (Full collapses directly to the Pill;
-docked: only the reply and the thread).
+three forms, `hidden` (truly hidden with no floating HUD or canvas gutter),
+`side` (docked on the profile's companion side, `width` 320-560 px, first-run
+default) and `full` (padded rounded full-area chat), with `lastExpanded`
+(default `side`) and the layers over it (⌘K, lightbox, recording, thread).
+Legacy persisted `pill`/`focus`/`card` state migrates safely to `hidden`.
+App-scoped shortcuts live in `src/shared/shortcuts.ts` (shared across Main
+`before-input-event` on the host window and child `WebContentsView`s,
+`components/hud.tsx`, top-bar tooltips, and empty-canvas hints): ⌘K / Ctrl+K
+search, ⌘\\ / Ctrl+\\ show/hide side chat (from Full: returns to Side; from
+Hidden: opens Side and focuses composer), ⌘⇧\\ / Ctrl+Shift+\\ Side/Full (from
+Hidden: opens Full), ⌘. `takeOver`, Esc closes the topmost layer (Full returns
+to Side; docked/hidden never hide chat).
 
-- Geometry (`src/renderer/companion-geometry.ts`): the collapsed Pill centers
-  at the bottom of the workspace rect; Full fills the inset shell frame below
-  the title bar; Side sits beside the workspace and `Frame` sets direct
-  `left`/`right` insets on `.workspace` so it yields without invalidating
-  descendant styles. ⌘K
+- Geometry (`src/renderer/companion-geometry.ts`): Hidden sits off-edge beside
+  `side` with zero workspace gutter and no hit region; Full fills the inset
+  shell frame below the title bar with rounded corners; Side sits beside the
+  workspace and `Frame` sets direct `left`/`right` insets on `.workspace` so it
+  yields without invalidating descendant styles. ⌘K
   (`components/cmdk.module.css`) centers horizontally on the full window,
   overlaying both workspace and companion (blocking app dialogs stay above it).
 - Motion (`src/renderer/companion-motion.ts`, FLIP): the frame (surface,

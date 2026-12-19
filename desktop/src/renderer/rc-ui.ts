@@ -484,7 +484,10 @@ async function measureScreenshotTarget(
     }
     el = document.querySelector('[data-testid="workspace"]');
   } else if (target === "companion") {
-    el = document.querySelector('[data-testid="companion"], [data-testid="hud-card"], [data-testid="hud-pill"], [data-testid="chat-surface"]');
+    if (hud.form === "hidden") {
+      return { ok: false, error: rcError(409, "rc_occluded", "companion is currently hidden") };
+    }
+    el = document.querySelector('[data-testid="companion"], [data-testid="hud-card"], [data-testid="chat-surface"]');
   } else if (target.startsWith("pane:")) {
     paneId = target.slice("pane:".length);
     const wsState = workspace?.getState();

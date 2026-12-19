@@ -249,7 +249,9 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       actor: "bot:cos",
     });
 
-    // Verify companion starts in Full-Area Chat and type a draft to verify full-chat -> side preservation.
+    // Companion starts in visible side chat; switch to full-area chat to verify full -> side on link click.
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
+    await page.getByTestId("chrome-chat-layout").click();
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
     const composer = page.getByLabel("Message", { exact: true });
     await composer.fill("keep my draft intact");
@@ -318,6 +320,78 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     expect(String(childCheck.partition)).toMatch(/^persist:axe-browser-/);
     expect(childCheck.isolatedFromDefault).toBe(true);
     expect(childCheck.matchesPartitionSession).toBe(true);
+
+    // Real Electron native browser WebContentsView focus + shortcut verification (task 4095):
+    // 1. Focus a text input inside the native child WebContentsView and type plain "\" -> stays in browser input, chat stays side.
+    const typedValue = await app.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      const child = (win.contentView.children as unknown as {
+        webContents?: {
+          id: number;
+          focus(): void;
+          sendInputEvent(ev: Record<string, unknown>): void;
+          executeJavaScript(code: string): Promise<unknown>;
+        };
+      }[]).find((c) => c.webContents && c.webContents.id !== win.webContents.id)!;
+      const wc = child.webContents!;
+      wc.focus();
+      await wc.executeJavaScript(`(() => {
+        const inp = document.createElement('input');
+        inp.id = 'shortcut-probe';
+        document.body.appendChild(inp);
+        inp.focus();
+      })()`);
+      wc.sendInputEvent({ type: "keyDown", keyCode: "\\" });
+      wc.sendInputEvent({ type: "char", keyCode: "\\" });
+      wc.sendInputEvent({ type: "keyUp", keyCode: "\\" });
+      await new Promise((r) => setTimeout(r, 80));
+      return wc.executeJavaScript(`document.getElementById('shortcut-probe')?.value ?? ''`);
+    });
+    expect(typedValue).toBe("\\");
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
+
+    // 2. Send native Cmd+\ (macOS) / Ctrl+\ (Linux/Win) to the focused child WebContentsView -> hides side chat (side -> hidden).
+    await app.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      const child = (win.contentView.children as unknown as {
+        webContents?: { id: number; focus(): void; sendInputEvent(ev: Record<string, unknown>): void };
+      }[]).find((c) => c.webContents && c.webContents.id !== win.webContents.id)!;
+      const mod = process.platform === "darwin" ? "meta" : "control";
+      child.webContents!.focus();
+      child.webContents!.sendInputEvent({ type: "keyDown", keyCode: "\\", modifiers: [mod] });
+      child.webContents!.sendInputEvent({ type: "keyUp", keyCode: "\\", modifiers: [mod] });
+    });
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "hidden");
+
+    // 3. Send native Cmd+\ / Ctrl+\ again while child WebContentsView is focused -> reopens side chat with composer focused.
+    await app.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      const child = (win.contentView.children as unknown as {
+        webContents?: { id: number; focus(): void; sendInputEvent(ev: Record<string, unknown>): void };
+      }[]).find((c) => c.webContents && c.webContents.id !== win.webContents.id)!;
+      const mod = process.platform === "darwin" ? "meta" : "control";
+      child.webContents!.focus();
+      child.webContents!.sendInputEvent({ type: "keyDown", keyCode: "\\", modifiers: [mod] });
+      child.webContents!.sendInputEvent({ type: "keyUp", keyCode: "\\", modifiers: [mod] });
+    });
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveText("keep my draft intact");
+
+    // 4. Send native Cmd+Shift+\ / Ctrl+Shift+\ while child WebContentsView is focused -> expands to full, then back to side.
+    await app.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      const child = (win.contentView.children as unknown as {
+        webContents?: { id: number; focus(): void; sendInputEvent(ev: Record<string, unknown>): void };
+      }[]).find((c) => c.webContents && c.webContents.id !== win.webContents.id)!;
+      const mod = process.platform === "darwin" ? "meta" : "control";
+      child.webContents!.focus();
+      child.webContents!.sendInputEvent({ type: "keyDown", keyCode: "\\", modifiers: [mod, "shift"] });
+      child.webContents!.sendInputEvent({ type: "keyUp", keyCode: "\\", modifiers: [mod, "shift"] });
+    });
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+Backslash" : "Control+Backslash");
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
     expect(childCheck.dom).toMatchObject({
       heading: "Frame Denied OK",
       axe: "undefined",

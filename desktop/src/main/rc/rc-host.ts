@@ -261,6 +261,14 @@ function parseActor(actor: RcActor | undefined): { kind: "owner" } | { kind: "bo
   return null;
 }
 
+/** Compatibility normalization: legacy `companion.form="pill"` maps to `"hidden"`, never resurrecting HUD. */
+function normalizeRcPatch(raw: Record<string, unknown>): Record<string, unknown> {
+  if (raw["companion.form"] === "pill") {
+    return { ...raw, "companion.form": "hidden" };
+  }
+  return raw;
+}
+
 function summarizePatch(patch: Record<string, unknown>): { summary: string; target: "companion" | "window" } {
   const keys = Object.keys(patch);
   if (keys.length === 1) {
@@ -268,7 +276,7 @@ function summarizePatch(patch: Record<string, unknown>): { summary: string; targ
     const v = patch[k];
     if (k === "companion.form") {
       if (v === "side") return { summary: "docked the companion", target: "companion" };
-      if (v === "pill") return { summary: "collapsed the companion", target: "companion" };
+      if (v === "hidden") return { summary: "hid the companion", target: "companion" };
       if (v === "full") return { summary: "expanded the companion to full area", target: "companion" };
     }
     if (k === "companion.side") return { summary: `moved the companion to the ${String(v)}`, target: "companion" };
@@ -1121,7 +1129,8 @@ export class RcHost {
         if (typeof body !== "object" || body === null || Array.isArray(body) || !Object.keys(body).length) {
           return err(400, "rc_invalid", "set takes an object of path -> value");
         }
-        for (const [name, value] of Object.entries(body as Record<string, unknown>)) {
+        const patch = normalizeRcPatch(body as Record<string, unknown>);
+        for (const [name, value] of Object.entries(patch)) {
           const e = this.entries.get(name);
           if (!e || e.action) return this.unknown(name, false);
           if (e.kind === "read") return err(403, "rc_denied", `${name} is read-only`);
@@ -1690,7 +1699,7 @@ export class RcHost {
     if (typeof body !== "object" || body === null || Array.isArray(body) || !Object.keys(body).length) {
       return err(400, "rc_invalid", "set takes an object of path -> value");
     }
-    const patch = body as Record<string, unknown>;
+    const patch = normalizeRcPatch(body as Record<string, unknown>);
     for (const [name, value] of Object.entries(patch)) {
       const e = this.entries.get(name);
       if (!e || e.action) return this.unknown(name, false);

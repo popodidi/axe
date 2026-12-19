@@ -306,7 +306,7 @@ describe("draft attachment preservation (task 3998)", () => {
     act(() => app.hud.getState().setForm("side"));
     await settle();
     expect(primaryChips()).toHaveLength(1);
-    act(() => app.hud.getState().collapse());
+    act(() => app.hud.getState().hide());
     await settle();
     act(() => app.hud.getState().open());
     await settle();

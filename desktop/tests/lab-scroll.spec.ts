@@ -44,6 +44,7 @@ const main = (page: Page) => page.locator('[data-pane="primary"] [role="log"]');
 
 test("⌘K: a thread in another chat opens that chat at its end at once, not by gliding through it", async ({ page }) => {
   await page.goto("/?state=history");
+  await page.getByTestId("chrome-chat-layout").click();
   await expect(main(page)).toBeVisible();
   // ops: a long chat with a thread; the owner writes there too.
   await page.evaluate(async () => {
@@ -79,6 +80,7 @@ test("⌘K: a thread in another chat opens that chat at its end at once, not by 
 
 test("⌘K: switching threads in the open chat leaves the main chat where it was and the thread pane does not glide", async ({ page }) => {
   await page.goto("/?state=history");
+  await page.getByTestId("chrome-chat-layout").click();
   await expect(main(page)).toBeVisible();
   // A second thread of cos, newer than the first, where the owner wrote.
   await page.evaluate(async () => {

@@ -32,6 +32,10 @@
   --canvas-action-focus-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
   --canvas-empty-hint-min-width: 44px;
   --canvas-empty-hint-height: 30px;
+  --canvas-empty-hint-group-min-width: 210px;
+  --canvas-empty-hint-row-height: 34px;
+  --canvas-empty-hint-key-min-width: 52px;
+  --canvas-empty-hint-key-height: 24px;
   /* Canvas workspace tab rail (four-edge placement + collapsible vertical rails). */
   --canvas-tab-rail-height: 36px;
   --canvas-tab-rail-width: 196px;

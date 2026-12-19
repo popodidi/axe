@@ -32,6 +32,7 @@ import {
   ExpandGlyph,
   MoonGlyph,
   PortalGlyph,
+  RestoreGlyph,
   SearchGlyph,
   SidebarGlyph,
   SunGlyph,
@@ -44,7 +45,8 @@ import { emitWorkspaceWidthDelta, isResizeDragging, onResizeDragEnd } from "./re
 import { NotifyOffer } from "./components/notify-offer";
 import { UpdateBanner, UpdateRequired, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
-import { clampRailWidth, clampWidth, createHud, HudContext, useHud, useHudStore, type HudStore } from "./hud-store";
+import { clampRailWidth, clampWidth, createHud, executeChatCommand, HudContext, useHud, useHudStore, type HudStore } from "./hud-store";
+import { shortcutKeycap } from "../shared/shortcuts";
 import { createDraftStore, DraftContext, ProfileIdContext, useDraftStore, type DraftStoreApi } from "./draft-store";
 import { useAxe } from "./api";
 import { RAIL_WIDTH, SIDE_WIDTH, type ProfileView } from "../shared/profiles";
@@ -360,7 +362,10 @@ function Shell() {
     );
   const docked = form === "side";
   const isFull = form === "full";
-  const isPill = form === "pill";
+  const isHidden = form === "hidden";
+  const searchKey = shortcutKeycap("search");
+  const visibilityKey = shortcutKeycap("toggleChatVisibility");
+  const layoutKey = shortcutKeycap("toggleChatLayout");
   return (
     <ProfileIdContext.Provider value={activeProfileKey}>
       <Frame
@@ -390,7 +395,7 @@ function Shell() {
                 <SidebarGlyph />
               </ChromeButton>
             )}
-            <ChromeButton label="Search (⌘K)" pressed={cmdk} onClick={() => store.getState().setCmdk(!cmdk)} testId="chrome-search">
+            <ChromeButton label={`Search (${searchKey})`} pressed={cmdk} onClick={() => store.getState().setCmdk(!cmdk)} testId="chrome-search">
               <SearchGlyph />
             </ChromeButton>
           </>
@@ -420,35 +425,33 @@ function Shell() {
           {activeId && (
             <>
               <ChromeDivider />
-              {!docked && (
+              {isHidden ? (
                 <ChromeButton
-                  label={`Side chat ${side} (⌘B)`}
-                  onClick={() => store.getState().setForm("side")}
-                  testId="chrome-dock"
+                  label={`Show chat (${visibilityKey})`}
+                  onClick={() => executeChatCommand("toggle_chat_visibility", store, { focusHost: () => api.focusHost?.() })}
+                  testId="chrome-chat-show"
                 >
                   <DockGlyph side={side} />
                 </ChromeButton>
-              )}
-              {!isFull && (
-                <ChromeButton
-                  label="Full-area chat (⌘⇧F)"
-                  onClick={() => store.getState().setForm("full")}
-                  testId="chrome-full"
-                >
-                  <ExpandGlyph />
-                </ChromeButton>
-              )}
-              {!isPill && (
-                <ChromeButton
-                  label="Collapse to HUD pill"
-                  onClick={() => {
-                    store.getState().collapse();
-                    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="hud-pill"]')?.focus());
-                  }}
-                  testId="chrome-collapse"
-                >
-                  <CollapseGlyph />
-                </ChromeButton>
+              ) : (
+                <>
+                  <ChromeButton
+                    label={isFull ? `Side chat (${layoutKey})` : `Full-area chat (${layoutKey})`}
+                    onClick={() => executeChatCommand("toggle_chat_layout", store, { focusHost: () => api.focusHost?.() })}
+                    testId="chrome-chat-layout"
+                  >
+                    {isFull ? <RestoreGlyph /> : <ExpandGlyph />}
+                  </ChromeButton>
+                  {docked && (
+                    <ChromeButton
+                      label={`Hide chat (${visibilityKey})`}
+                      onClick={() => executeChatCommand("toggle_chat_visibility", store, { focusHost: () => api.focusHost?.() })}
+                      testId="chrome-chat-hide"
+                    >
+                      <CollapseGlyph />
+                    </ChromeButton>
+                  )}
+                </>
               )}
             </>
           )}

@@ -25,6 +25,7 @@ describe("thread root: Show in chat", () => {
   it("loads older history for a root past the latest page, then scrolls the main chat to it and marks it", async () => {
     const api = new MockApi();
     const app = mountApp(api);
+    act(() => app.hud.getState().setForm("full"));
     await eventually(() => expect(document.querySelector("article")).toBeTruthy());
     const hello = [...document.querySelectorAll("article")].find((a) => a.textContent?.includes("Hello, I am"))!;
     const rootId = Number(hello.dataset.messageId);

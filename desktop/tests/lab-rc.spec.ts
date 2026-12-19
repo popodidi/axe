@@ -15,7 +15,7 @@ type LabWindow = {
       calls: { method: string; args: unknown[] }[];
     };
     hud: {
-      setState: (s: Partial<{ form: "pill" | "full" | "side"; side: "left" | "right"; width: number }>) => void;
+      setState: (s: Partial<{ form: "hidden" | "full" | "side"; side: "left" | "right"; width: number }>) => void;
     };
   };
 };
@@ -44,7 +44,7 @@ async function setDrive(page: Page, drive: RcDriveView) {
   await settled(page);
 }
 
-async function setCompanion(page: Page, next: { form: "pill" | "full" | "side"; side?: "left" | "right"; width?: number }) {
+async function setCompanion(page: Page, next: { form: "hidden" | "full" | "side"; side?: "left" | "right"; width?: number }) {
   await page.evaluate((s) => (window as unknown as LabWindow).lab.hud.setState(s), next);
   await settled(page);
 }
@@ -116,7 +116,7 @@ for (const scheme of ["dark", "light"] as const) {
     const pill = page.getByTestId("rc-drive-pill");
     const attr = page.getByTestId("rc-attribution");
 
-    for (const form of ["full", "side", "pill"] as const) {
+    for (const form of ["full", "side", "hidden"] as const) {
       await setCompanion(page, { form, side: "right", width: 420 });
       const pillBox = await assertPillInTitleBar(page, pill);
       const attrBox = await rect(attr);

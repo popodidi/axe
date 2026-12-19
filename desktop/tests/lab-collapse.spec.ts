@@ -274,6 +274,7 @@ test("threads collapse both root and replies independently; incidental updates k
   await rootInMain.getByTestId("message-expand-toggle").click();
   await expect(rootInMain.getByTestId("message-expand-toggle")).toHaveText("Show less");
 
+  await page.getByTestId("chrome-chat-layout").click();
   const rail = page.getByTestId("chat-rail");
   await rail.locator('button[title="ops"]').click();
   await expect(page.getByRole("button", { name: /Switch chat \(current: ops\)/ })).toBeVisible();

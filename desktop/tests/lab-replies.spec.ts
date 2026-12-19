@@ -23,6 +23,9 @@ for (const scheme of ["dark", "light"] as const)
   test(`reply previews are subdued bubbles above messages, Reply quotes in the composer, click and keyboard jump (${scheme})`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/?state=replies");
+    await page.getByTestId("chrome-chat-layout").click();
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+    await page.waitForTimeout(350);
     const answer = message(page, "Same race: the probe");
     const quote = answer.getByTestId("reply-quote");
     const bubble = answer.getByTestId("message-bubble");
@@ -121,6 +124,9 @@ for (const scheme of ["dark", "light"] as const)
     await page.emulateMedia({ colorScheme: scheme });
     await page.setViewportSize({ width: 420, height: 800 });
     await page.goto("/?state=replies");
+    await page.getByTestId("chrome-chat-layout").click();
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+    await page.waitForTimeout(350);
     const log = page.locator('[data-pane="primary"] [role="log"]');
     const answer = message(page, "Same race: the probe");
     const quote = answer.getByTestId("reply-quote");

@@ -365,6 +365,42 @@ describe("BrowserViewManager", () => {
     expect(createdViews[1].webContents.getZoomFactor()).toBe(0.5);
   });
 
+  it("forwards app-scoped chat visibility/layout shortcuts from focused WebContentsView while preserving browser text input", async () => {
+    const createdViews: FakeView[] = [];
+    const received: string[] = [];
+    const mgr = new BrowserViewManager({
+      getActiveProfileId: () => "prof_1",
+      getServerUrl: () => "http://127.0.0.1:8790",
+      requestTunnelAuthHandoff: async () => ({ ok: false, status: 404, error: "nope" }),
+      emit: () => {},
+      onChatShortcut: (cmd) => received.push(cmd),
+      createView: (partition) => {
+        const v = new FakeView(partition);
+        createdViews.push(v);
+        return v;
+      },
+      configurePartition: () => {},
+    });
+    await mgr.mount("pane_a", { url: "https://example.com", visible: true, bounds: { x: 0, y: 0, width: 400, height: 300 } });
+    const mod = process.platform === "darwin" ? { meta: true, control: false } : { meta: false, control: true };
+
+    const p1 = vi.fn();
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: p1 }, { type: "keyDown", key: "\\", code: "Backslash", ...mod, shift: false, alt: false });
+    expect(p1).toHaveBeenCalledTimes(1);
+
+    const p2 = vi.fn();
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: p2 }, { type: "keyDown", key: "|", code: "Backslash", ...mod, shift: true, alt: false });
+    expect(p2).toHaveBeenCalledTimes(1);
+
+    // Ordinary backslash and pipe typing without primary modifier pass through untouched to browser page.
+    const plain = vi.fn();
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "\\", code: "Backslash", meta: false, control: false, shift: false, alt: false });
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "|", code: "Backslash", meta: false, control: false, shift: true, alt: false });
+    expect(plain).not.toHaveBeenCalled();
+
+    expect(received).toEqual(["toggle_chat_visibility", "toggle_chat_layout"]);
+  });
+
   it("validates Control Plane Set-Cookie parsing and origin/subframe cookie non-disclosure", () => {
     expect(canonicalOrigin("http://axe.test:8790/tasks/1")).toBe("http://axe.test:8790");
     expect(canonicalOrigin("http://user:pass@axe.test/")).toBeNull();

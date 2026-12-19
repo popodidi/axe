@@ -1,19 +1,22 @@
 /**
  * The companion store (Zustand; server data lives in TanStack Query): one
- * companion surface in one of three forms, `pill` (collapsed HUD), `full`
- * (padded full-area chat with left chat list, default) and `side` (docked
- * beside the workspace on `side`, `width` px wide), and the layers over it.
- * Legacy saved `"focus"` and `"card"` states migrate safely to `"full"`.
+ * companion surface in one of three forms, `hidden` (truly hidden with no
+ * floating HUD or canvas gutter), `side` (docked beside the workspace on
+ * `side`, `width` px wide, first-run default) and `full` (padded rounded
+ * full-area chat with left chat list), and the layers over it.
+ * Legacy persisted `"pill"`, `"focus"` and `"card"` states migrate safely to
+ * `"hidden"`.
  *
- * Keys (hud.tsx): ⌘B toggles Side chat and Full-area chat (from the Pill:
- * Side chat); ⌘⇧F toggles Full-area chat and Side chat (from the Pill: Full);
- * clicking or typing on the Pill expands to `lastExpanded` (default `"side"`
- * when initialized collapsed); ⌘. takes control back from an agent
- * (`takeOver`). Esc closes only the topmost layer, in this order: lightbox,
- * ⌘K, a voice recording, a title popover, a reply being written (its quote
- * chip), the thread, Full (collapses to the Pill). Docked, Esc closes only
- * the reply and the thread. Each open layer also marks itself in the DOM
- * with `data-axe-layer`.
+ * Keys (hud.tsx & Main `before-input-event`):
+ * - `Cmd+\` / `Ctrl+\`: `side -> hidden`, `hidden -> side` (with composer
+ *   focus), `full -> side` (never leaves a hidden full-mode trap).
+ * - `Cmd+Shift+\` / `Ctrl+Shift+\`: `side -> full`, `full -> side`,
+ *   `hidden -> full`.
+ * - `Cmd+.` / `Ctrl+.`: takes control back from an agent (`takeOver`).
+ * - `Esc`: closes only the topmost layer, in this order: lightbox, ⌘K, a voice
+ *   recording, a title popover, a reply being written (its quote chip), the
+ *   thread, Full (returns to Side chat). Docked or hidden, Esc never hides chat.
+ * Each open layer also marks itself in the DOM with `data-axe-layer`.
  *
  * `composerFocus` is a chat (or thread) whose composer takes focus the
  * next time it renders for that chat: set when a chat is picked (⌘K, the
@@ -34,13 +37,14 @@
  */
 import { createContext, useContext } from "react";
 import type { ChatMessage } from "../shared/api-types";
+import type { ChatShortcutCommand } from "../shared/shortcuts";
 import { createStore, useStore, type StoreApi } from "zustand";
 import { RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
 
-export type Form = "pill" | "full" | "side";
+export type Form = "hidden" | "full" | "side";
 export type ExpandedForm = "full" | "side";
 /** Legacy persisted or caller-supplied form names accepted for safe migration. */
-export type LegacyForm = Form | "focus" | "card";
+export type LegacyForm = Form | "pill" | "focus" | "card";
 export type Layer = "lightbox" | "cmdk" | "recording" | "title_popover" | "reply" | "thread" | "full";
 export type LightboxItem = { src: string; name: string; download?: boolean };
 /** One-shot placement intent when ⌘K is opened from a canvas split trigger (`⌘D` / `⌘⇧D` / pane header). */
@@ -50,16 +54,15 @@ export type CmdkPlacementIntent = {
   token: number;
 };
 
-/** Maps any form (including legacy floating `"focus"` and `"card"`) safely to a current `Form`. */
+/** Maps any form (including legacy `"pill"`, `"focus"` and `"card"`) safely to a current `Form`. */
 export function normalizeForm(v: unknown): Form {
-  if (v === "pill" || v === "full" || v === "side") return v;
-  return "full";
+  if (v === "hidden" || v === "full" || v === "side") return v;
+  return "hidden";
 }
 
-/** Maps any expanded form (including legacy `"focus"`/`"card"`) safely to an `ExpandedForm`. */
+/** Maps any expanded form safely to an `ExpandedForm` (`"side"` default). */
 export function normalizeExpandedForm(v: unknown): ExpandedForm {
-  if (v === "side") return "side";
-  if (v === "full" || v === "focus" || v === "card") return "full";
+  if (v === "full") return "full";
   return "side";
 }
 
@@ -101,17 +104,17 @@ export type HudState = {
   reply: { chat: number; message: ChatMessage } | null;
   /** Bumped when Esc cancels a recording. */
   cancelRecording: number;
-  /** From the Pill: expand to `lastExpanded`. Other forms stay. */
+  /** From `hidden`: reveal chat in `lastExpanded` (default `"side"`). Visible forms stay. */
   open(): void;
-  /** Back to the Pill (preserving `lastExpanded`). */
-  collapse(): void;
-  /** ⌘⇧F: toggles Full-area chat and Side chat (from the Pill: Full). */
+  /** Hide the companion surface completely while preserving chat/thread/draft/scroll state. */
+  hide(): void;
+  /** `Cmd+\` / `Ctrl+\`: `side -> hidden`, `hidden -> side`, `full -> side`. Returns the resulting form. */
+  toggleChatVisibility(): Form;
+  /** `Cmd+Shift+\` / `Ctrl+Shift+\`: `side -> full`, `full -> side`, `hidden -> full`. */
   toggleFull(): void;
-  /** ⌘B: toggles Side chat and Full-area chat (from the Pill: Side). */
-  toggleDock(): void;
-  /** Straight to `form` (remote control's `companion.form`): as the keys
-   * would get there, `lastExpanded` following expanded forms and the Pill
-   * collapsing as Esc does. Legacy `"focus"`/`"card"` migrate safely to `"full"`. */
+  /** Straight to `form` (remote control's `companion.form`): `lastExpanded`
+   * follows visible forms; `"hidden"` hides as `hide()` does. Legacy `"pill"`,
+   * `"focus"`, and `"card"` migrate safely to `"hidden"`. */
   setForm(form: LegacyForm): void;
   setSide(side: CompanionSide): void;
   setWidth(width: number): void;
@@ -153,10 +156,10 @@ export type HudInit = Partial<Omit<Pick<HudState, "side" | "width" | "railWidth"
 };
 
 export function createHud(init: HudInit = {}) {
-  const form = init.form !== undefined ? normalizeForm(init.form) : "full";
+  const form = init.form !== undefined ? normalizeForm(init.form) : "side";
   const rawLast = init.lastExpanded ?? init.lastFloat;
   const lastExpanded: ExpandedForm =
-    rawLast !== undefined ? normalizeExpandedForm(rawLast) : form === "pill" ? "side" : form;
+    rawLast !== undefined ? normalizeExpandedForm(rawLast) : form === "hidden" ? "side" : form;
   let intentToken = 0;
   return createStore<HudState>()((set, get) => ({
     form,
@@ -179,23 +182,38 @@ export function createHud(init: HudInit = {}) {
     recording: false,
     reply: null,
     cancelRecording: 0,
-    open: () => set((s) => (s.form === "pill" ? { form: s.lastExpanded } : {})),
-    collapse: () => set({ form: "pill", cmdk: false, cmdkIntent: null, lightbox: null, titlePopoverOpen: false, narrowRailOpen: false }),
+    open: () =>
+      set((s) =>
+        s.form === "hidden" ? { form: s.lastExpanded, titlePopoverOpen: false, narrowRailOpen: false } : {},
+      ),
+    hide: () =>
+      set({
+        form: "hidden",
+        cmdk: false,
+        cmdkIntent: null,
+        lightbox: null,
+        titlePopoverOpen: false,
+        narrowRailOpen: false,
+      }),
+    toggleChatVisibility: () => {
+      const s = get();
+      if (s.form === "side") {
+        s.hide();
+        return "hidden";
+      }
+      set({ form: "side", lastExpanded: "side", titlePopoverOpen: false, narrowRailOpen: false });
+      return "side";
+    },
     toggleFull: () =>
       set((s) => {
         const next: ExpandedForm = s.form === "full" ? "side" : "full";
-        return { form: next, lastExpanded: next, titlePopoverOpen: false, narrowRailOpen: false };
-      }),
-    toggleDock: () =>
-      set((s) => {
-        const next: ExpandedForm = s.form === "side" ? "full" : "side";
         return { form: next, lastExpanded: next, titlePopoverOpen: false, narrowRailOpen: false };
       }),
     setForm: (raw) => {
       const next = normalizeForm(raw);
       const s = get();
       if (s.form === next) return;
-      if (next === "pill") return s.collapse();
+      if (next === "hidden") return s.hide();
       set({ form: next, lastExpanded: next, titlePopoverOpen: false, narrowRailOpen: false });
     },
     setSide: (side) => set({ side }),
@@ -235,11 +253,11 @@ export function createHud(init: HudInit = {}) {
       if (s.cmdk) return set({ cmdk: false, cmdkIntent: null }), "cmdk";
       if (s.recording) return set({ recording: false, cancelRecording: s.cancelRecording + 1 }), "recording";
       if (s.titlePopoverOpen) return set({ titlePopoverOpen: false }), "title_popover";
-      if (s.form === "pill") return null;
+      if (s.form === "hidden") return null;
       if (s.reply) return set({ reply: null }), "reply";
       if (s.threadId !== null || s.threadDraft !== null) return s.closeThread(), "thread";
       if (s.form === "side") return null;
-      return set({ form: "pill", titlePopoverOpen: false, narrowRailOpen: false }), "full";
+      return set({ form: "side", lastExpanded: "side", titlePopoverOpen: false, narrowRailOpen: false }), "full";
     },
   }));
 }
@@ -257,4 +275,48 @@ export function useHudStore(): HudStore {
   const store = useContext(HudContext);
   if (!store) throw new Error("no HudContext");
   return store;
+}
+
+/** Focuses the active chat/thread composer in the companion card when visible. */
+export function focusActiveChatComposer(store: HudStore, root: ParentNode = document) {
+  const s = store.getState();
+  if (s.form === "hidden") return;
+  const pane = s.threadId !== null || s.threadDraft !== null ? "thread" : "primary";
+  (
+    root.querySelector<HTMLElement>(`[data-testid="hud-card"] [data-pane="${pane}"] [data-composer-input]`) ??
+    root.querySelector<HTMLElement>('[data-testid="hud-card"] [data-pane="primary"] [data-composer-input]')
+  )?.focus();
+}
+
+/**
+ * Canonical execution for app-scoped chat visibility/layout commands shared by
+ * keyboard shortcuts, Electron Main IPC, top-bar buttons, and empty-canvas hints.
+ */
+export function executeChatCommand(
+  command: ChatShortcutCommand,
+  store: HudStore,
+  opts?: { focusComposer?: () => void; focusHost?: () => void },
+): Form {
+  const s = store.getState();
+  const prev = s.form;
+  if (command === "toggle_chat_visibility") {
+    const next = s.toggleChatVisibility();
+    if (prev === "hidden" && next === "side") {
+      opts?.focusHost?.();
+      const target = s.threadId ?? s.chatId;
+      if (target !== null) s.focusComposer(target);
+      requestAnimationFrame(() => {
+        if (store.getState().form === "hidden") return;
+        if (opts?.focusComposer) opts.focusComposer();
+        else focusActiveChatComposer(store);
+      });
+    }
+    return next;
+  }
+  s.toggleFull();
+  const next = store.getState().form;
+  if (prev === "hidden" || next === "full") {
+    opts?.focusHost?.();
+  }
+  return next;
 }

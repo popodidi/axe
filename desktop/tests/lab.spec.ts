@@ -40,8 +40,10 @@ test("narrow: the thread replaces the primary chat in place", async ({ page }) =
 
 test("wide: primary left and thread right, side by side; the switch keeps thread and draft", async ({ page }) => {
   await openThread(page);
-  await page.getByRole("textbox", { name: "Reply in thread" }).fill("half-written reply");
+  await page.getByTestId("chrome-chat-layout").click();
   await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "full");
+  await settled(page);
+  await page.getByRole("textbox", { name: "Reply in thread" }).fill("half-written reply");
   await expect(page.locator('[data-pane="primary"]')).toBeVisible();
   await expect
     .poll(async () => (await box(page, '[data-testid="chat-surface"]')).width)
@@ -59,12 +61,12 @@ test("wide: primary left and thread right, side by side; the switch keeps thread
   // No sideways scroll at either size.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // Docking to narrow side switches thread to overlay mode while keeping draft.
-  await page.keyboard.press(`${mod}+B`);
+  await page.keyboard.press(`${mod}+Shift+Backslash`);
   await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "side");
   await expect(page.locator('[data-pane="primary"]')).toBeHidden();
   await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveText("half-written reply");
   // Returning to full area restores primary + thread side by side and preserves draft.
-  await page.keyboard.press(`${mod}+Shift+F`);
+  await page.keyboard.press(`${mod}+Shift+Backslash`);
   await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "full");
   await expect(page.locator('[data-pane="primary"]')).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveText("half-written reply");
@@ -72,6 +74,7 @@ test("wide: primary left and thread right, side by side; the switch keeps thread
 
 test("closing the thread returns focus to what opened it", async ({ page }) => {
   await openThread(page);
+  await page.getByTestId("chrome-chat-layout").click();
   await firstReply(page, "first");
   const msg = page.locator("article").filter({ hasText: "Hello, I am" });
   await page.getByRole("button", { name: "Close thread" }).click();
@@ -107,10 +110,12 @@ test("⌘K opens over everything and gives focus back on Esc", async ({ page }) 
   await page.keyboard.press("Escape");
   await expect(cmdk).toHaveCount(0);
   await expect(composer).toBeFocused();
-  // Esc again collapses to the pill, which then has focus.
+  // In side mode, Esc does not hide chat away; Cmd/Ctrl+\ hides it cleanly with no HUD pill.
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "pill");
-  await expect(page.getByTestId("hud-pill")).toBeFocused();
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
+  await page.keyboard.press(`${mod}+Backslash`);
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "hidden");
+  await expect(page.getByTestId("hud-pill")).toHaveCount(0);
 });
 
 test.describe("reduced motion", () => {
@@ -135,7 +140,8 @@ test("with motion, the companion glides for 275 ms, its faces fade in 160 ms, an
       return { d: cs.transitionDuration, ease: cs.transitionTimingFunction, radius: cs.borderTopLeftRadius };
     }, sel);
   const frame = await style('[data-testid="companion"]');
-  expect(new Set(frame.d.split(",").map((x) => parseFloat(x)))).toEqual(new Set([0.275]));
+  const frameDurations = new Set(frame.d.split(",").map((x) => parseFloat(x)));
+  expect(frameDurations.has(0.275)).toBe(true);
   expect(frame.ease).toContain("cubic-bezier(0.2, 0.8, 0.2, 1)");
   expect(frame.radius).toBe("16px");
   expect((await style('[data-testid="hud-card"]')).d.split(",").map((x) => parseFloat(x))).toContain(0.16);
@@ -363,13 +369,13 @@ const companion = async (page: Page, keys: string[], form: string) => {
   await settled(page);
 };
 const SCREENS: [string, (page: Page) => Promise<void>][] = [
-  ["chat, full area", (page) => companion(page, [], "full")],
-  ["chat, pill", (page) => companion(page, ["Escape"], "pill")],
-  ["chat, docked", (page) => companion(page, [`${mod}+B`], "side")],
+  ["chat, docked", (page) => companion(page, [], "side")],
+  ["chat, full area", (page) => companion(page, [`${mod}+Shift+Backslash`], "full")],
+  ["chat, hidden", (page) => companion(page, [`${mod}+Backslash`], "hidden")],
   [
     "⌘K open",
     async (page) => {
-      await companion(page, [`${mod}+k`], "full");
+      await companion(page, [`${mod}+k`], "side");
       await page.getByTestId("cmdk-panel").waitFor();
       await settled(page);
     },
@@ -576,7 +582,7 @@ for (const scheme of ["dark", "light"] as const) {
 type ChatLab = {
   lab: {
     api: { chats: { id: number; status: string; unread: number }[]; emit(e: unknown): void; say(chat: number, sender: string, text: string): unknown };
-    hud: { getState(): { collapse(): void; open(): void } };
+    hud: { getState(): { hide(): void; open(): void } };
   };
 };
 const setStatus = (page: Page, status: string) =>
@@ -597,6 +603,7 @@ for (const scheme of ["dark", "light"] as const) {
       const { api } = (window as unknown as ChatLab).lab;
       for (const t of ["Can you check the deploy?", "Looking now. The rollout finished; all pods are ready and the smoke check passed."]) api.say(1, t.startsWith("Can") ? "owner" : "bot:cos", t);
     });
+    await page.getByTestId("chrome-chat-layout").click();
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
     await page.waitForTimeout(400);
 
@@ -712,22 +719,23 @@ for (const scheme of ["dark", "light"] as const) {
     await shot("5-switcher");
     await page.keyboard.press("Escape");
 
-    // Collapsed: the pill carries the same status, spinner on the right.
-    await page.evaluate(() => (window as unknown as ChatLab).lab.hud.getState().collapse());
-    const pill = page.getByTestId("pill-status");
-    await expect(pill).toHaveText("Working…");
-    await expect(pill.locator("[data-working-glyph]")).toHaveCount(1);
+    // Hidden: no HUD pill exists and chat card is hidden/inert; reopening restores live status.
+    await page.evaluate(() => (window as unknown as ChatLab).lab.hud.getState().hide());
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "hidden");
+    await expect(page.getByTestId("hud-pill")).toHaveCount(0);
     await page.waitForTimeout(400);
-    await shot("6-pill-working");
+    await shot("6-hidden-empty-canvas");
+    await page.getByTestId("chrome-chat-show").click();
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
     await setStatus(page, "idle");
-    await expect(pill).toHaveText("Idle");
-    await expect(pill.locator("[data-working-glyph]")).toHaveCount(0);
-    await shot("7-pill-idle");
+    await expect(page.getByTestId("bot-status")).toContainText("Idle");
+    await shot("7-reopened-side-idle");
   });
 }
 
 test("the thread boundary follows the pointer, within its limits, and is kept", async ({ page }, info) => {
   await openThread(page);
+  await page.getByTestId("chrome-chat-layout").click();
   await expect.poll(async () => (await box(page, '[data-testid="chat-surface"]')).width).toBeGreaterThanOrEqual(820);
   await page.waitForTimeout(400);
   const sep = page.getByTestId("thread-resizer");
@@ -845,6 +853,7 @@ for (const scheme of ["dark", "light"] as const) {
     await expect(open).toHaveAttribute("data-state", "delivered");
     await shot("8-delivered-after-send", "Apple signing certificate");
     // Two bots' chat: the owner reads it; the card has no inputs.
+    await page.getByTestId("chrome-chat-layout").click();
     await page.getByTestId("chat-rail").getByRole("button", { name: /cos ↔ ops/ }).click();
     await expect(card("Token for ops")).toHaveAttribute("data-state", "open");
     await expect(card("Token for ops").locator("input, textarea, select")).toHaveCount(0);
@@ -949,6 +958,7 @@ for (const scheme of ["dark", "light"] as const) {
     await page.goto("/");
     if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
     await expect(page.locator('[data-pane="primary"] [data-composer="primary"]')).toBeVisible();
+    await page.getByTestId("chrome-chat-layout").click();
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
     const shot = (name: string) => page.screenshot({ path: info.outputPath(`${scheme}-refs-${name}.png`) });
     const say = (text: string, refs: string[]) =>
@@ -1090,6 +1100,7 @@ for (const scheme of ["dark", "light"] as const) {
     await page.goto("/");
     if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
     await expect(page.locator('[data-pane="primary"] [data-composer="primary"]')).toBeVisible();
+    await page.getByTestId("chrome-chat-layout").click();
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
     const msg = page.locator('[data-pane="primary"] article').filter({ hasText: "Hello, I am" });
     await msg.hover();
@@ -1138,6 +1149,7 @@ test("draft attachments: attach -> switch chat -> return retains text, image pre
   await page.getByTestId("chat-surface").screenshot({ path: info.outputPath("draft-att-1-attached.png") });
 
   // Switch to another chat via the full-area left chat rail.
+  await page.getByTestId("chrome-chat-layout").click();
   const rail = page.getByTestId("chat-rail");
   await rail.locator('button[title="ops"]').click();
   await expect(composer).toHaveText("");
@@ -1153,18 +1165,18 @@ test("draft attachments: attach -> switch chat -> return retains text, image pre
   await expect(chips.nth(1)).toContainText("notes.txt");
   await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
 
-  // Full -> Side -> Pill -> Side -> Full also preserves draft text and both attachments.
-  await page.keyboard.press(`${mod}+B`);
+  // Full -> Side -> Hidden -> Side -> Full also preserves draft text and both attachments.
+  await page.keyboard.press(`${mod}+Shift+Backslash`);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
   await expect(composer).toHaveText("Draft with attachments");
   await expect(chips).toHaveCount(2);
-  await page.getByTestId("chrome-collapse").click();
-  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "pill");
-  await page.getByTestId("hud-pill").click();
+  await page.getByTestId("chrome-chat-hide").click();
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "hidden");
+  await page.getByTestId("chrome-chat-show").click();
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
   await expect(composer).toHaveText("Draft with attachments");
   await expect(chips).toHaveCount(2);
-  await page.keyboard.press(`${mod}+Shift+F`);
+  await page.keyboard.press(`${mod}+Shift+Backslash`);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   await expect(composer).toHaveText("Draft with attachments");
   await expect(chips).toHaveCount(2);

@@ -19,6 +19,7 @@ const say = (page: Page, sender: string, text: string, refs: string[] = []) =>
 const message = (page: Page, text: string) => page.locator('[data-pane="primary"] article').filter({ hasText: text });
 const expand = async (page: Page) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByTestId("chrome-chat-layout").click();
   await page.getByLabel("Message", { exact: true }).focus();
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   await expect.poll(async () => (await rect(page.getByTestId("chat-surface"))).width).toBeGreaterThanOrEqual(820);
@@ -383,7 +384,7 @@ test("composer geometry: balanced side/bottom insets and concentric corner radiu
   // Side (docked narrow): 16px panel, 8px inset -> 8px concentric radius in primary and thread.
   await page.getByRole("button", { name: "Close thread" }).click();
   await settled();
-  await page.keyboard.press(`${mod}+B`);
+  await page.keyboard.press(`${mod}+Shift+Backslash`);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
   await settled();
   const side = await measure("primary");

@@ -189,14 +189,13 @@ describe("bot status", () => {
     expect(botState(undefined)).toBe("idle");
   });
 
-  it("the status line and the pill read the same state; the pill spins only while working", async () => {
+  it("the status line reads the live bot state and spins only while working (no HUD pill)", async () => {
     const api = new MockApi();
     mountApp(api);
     const line = () => screen.getByTestId("bot-status");
-    const pill = () => screen.getByTestId("pill-status");
     await eventually(() => expect(line().dataset.state).toBe("idle"));
-    expect(pill().textContent).toBe("Idle");
-    expect(pill().querySelector("[data-working-glyph]")).toBeNull();
+    expect(screen.queryByTestId("hud-pill")).toBeNull();
+    expect(screen.queryByTestId("pill-status")).toBeNull();
     // The header no longer carries the working state.
     expect(document.querySelector("header [data-working-glyph]")).toBeNull();
     api.chats[0] = { ...api.chats[0], status: "working" };
@@ -204,11 +203,9 @@ describe("bot status", () => {
     await eventually(() => expect(line().dataset.state).toBe("working"));
     expect(line().textContent).toContain("Working…");
     expect(line().querySelector("[data-working-glyph]")).toBeTruthy();
-    expect(pill().dataset.state).toBe("working");
-    expect(pill().querySelector("[data-working-glyph]")).toBeTruthy();
     api.chats[0] = { ...api.chats[0], status: "queued" };
     act(() => api.hubTouch("chats", { force: true }));
-    await eventually(() => expect(pill().textContent).toBe("Waiting to start"));
+    await eventually(() => expect(line().textContent).toContain("Waiting to start"));
     expect(line().dataset.state).toBe("waiting");
   });
 

@@ -14,6 +14,7 @@ const message = (page: Page, text: string) => page.locator('[data-pane="primary"
 const css = (l: Locator, prop: string) => l.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
 type Lab = { lab: { api: { holding: Set<string>; release(): void } } };
 const expand = async (page: Page) => {
+  await page.getByTestId("chrome-chat-layout").click();
   await page.getByLabel("Message", { exact: true }).focus();
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   await page.waitForTimeout(300);

@@ -17,6 +17,7 @@ import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction
 import type { ComponentManifest } from "./canvas/contract";
 import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneState } from "./component-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
+import type { ChatShortcutCommand } from "./shortcuts";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
 export type { MessageEditBody, Result };
@@ -220,6 +221,10 @@ export type AxeApi = {
   onCloseActivePane?(cb: (cmd: CloseActivePaneCommand) => void): () => void;
   /** Canonical new-tab command from Main (native File -> New Tab, Cmd/Ctrl-T, or focused child view). */
   onNewTab?(cb: (cmd: NewTabCommand) => void): () => void;
+  /** Canonical app-scoped chat visibility/layout shortcut from Main (host window or focused child view). */
+  onChatShortcut?(cb: (cmd: ChatShortcutEvent) => void): () => void;
+  /** Moves native Electron keyboard focus back to the host window (e.g. when opening chat from a focused browser WebContentsView). */
+  focusHost?(): void;
 
   // Remote control: Main's RcHost asks the window to read or apply a
   // validated request (main/rc/rc-host.ts), pushes drive/consent state,
@@ -266,6 +271,12 @@ export type NewTabCommand = {
   source: "menu" | "shortcut" | "child-view";
   /** Active profile at dispatch time (prevents cross-profile creation during switch). */
   profileId: string | null;
+};
+
+/** Canonical app-scoped chat visibility/layout shortcut dispatched from Main to the renderer. */
+export type ChatShortcutEvent = {
+  command: ChatShortcutCommand;
+  source: "shortcut" | "child-view";
 };
 
 /** A delivery subscriber change: Desktop on or off; Telegram's bot and delay. */
@@ -370,6 +381,8 @@ export const CH = {
   openSettings: "axe:open-settings",
   closeActivePane: "axe:close-active-pane",
   newTab: "axe:new-tab",
+  chatShortcut: "axe:chat-shortcut",
+  focusHost: "axe:focus-host",
   rcCall: "axe:rc-call",
   rcReply: "axe:rc-reply",
   rcState: "axe:rc-state",

@@ -30,7 +30,8 @@ import {
 } from "../../shared/canvas/split-tree";
 import { useAxe } from "../api";
 import { DotCanvas, reducedMotion as systemReducedMotion } from "../components/dot-canvas";
-import { HudContext, type Form, type HudStore } from "../hud-store";
+import { HudContext, executeChatCommand, type Form, type HudStore } from "../hud-store";
+import { SHORTCUTS, shortcutKeycap } from "../../shared/shortcuts";
 import { beginResizeDrag, endResizeDrag, isResizeDragging, onResizeDragEnd, onWorkspaceWidthDelta } from "../resize-drag";
 import { useWorkspace, useWorkspaceStore, type WorkspaceTab } from "../workspace-store";
 import { useCanvasBoxHost } from "./box-host";
@@ -981,6 +982,9 @@ function CanvasTabSurface({
 
   if (!root || paneIds.length === 0) {
     const showEmptyHint = active && !loading && hudForm !== "full" && hudStore !== null;
+    const visibilityKey = shortcutKeycap("toggleChatVisibility");
+    const layoutKey = shortcutKeycap("toggleChatLayout");
+    const searchKey = shortcutKeycap("search");
     return (
       <div
         role="tabpanel"
@@ -996,18 +1000,47 @@ function CanvasTabSurface({
         <div className={styles.emptyCanvas} data-testid={active ? "canvas-empty" : undefined}>
           {active && <DotCanvas />}
           {showEmptyHint && (
-            <div className={styles.emptyHintLayer}>
-              <button
-                type="button"
-                className={styles.emptyHint}
-                aria-label="Open global search"
-                data-testid="canvas-empty-hint"
-                onClick={() => hudStore.getState().setCmdk(true)}
-              >
-                <kbd className={styles.emptyHintKey} aria-hidden="true">
-                  ⌘K
-                </kbd>
-              </button>
+            <div className={styles.emptyHintLayer} data-testid="canvas-empty-hints">
+              <div className={styles.emptyHintGroup} role="group" aria-label="Keyboard shortcuts">
+                <div className={styles.emptyHintPrimary}>
+                  <button
+                    type="button"
+                    className={styles.emptyHintRow}
+                    aria-label={`${SHORTCUTS.toggleChatVisibility.ariaAction} (${visibilityKey})`}
+                    data-testid="canvas-empty-hint-toggle-chat"
+                    onClick={() => executeChatCommand("toggle_chat_visibility", hudStore)}
+                  >
+                    <kbd className={styles.emptyHintKey} aria-hidden="true">
+                      {visibilityKey}
+                    </kbd>
+                    <span className={styles.emptyHintLabel}>{SHORTCUTS.toggleChatVisibility.hint}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.emptyHintRow}
+                    aria-label={`${SHORTCUTS.toggleChatLayout.ariaAction} (${layoutKey})`}
+                    data-testid="canvas-empty-hint-toggle-layout"
+                    onClick={() => executeChatCommand("toggle_chat_layout", hudStore)}
+                  >
+                    <kbd className={styles.emptyHintKey} aria-hidden="true">
+                      {layoutKey}
+                    </kbd>
+                    <span className={styles.emptyHintLabel}>{SHORTCUTS.toggleChatLayout.hint}</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className={styles.emptyHint}
+                  aria-label={`${SHORTCUTS.search.ariaAction} (${searchKey})`}
+                  data-testid="canvas-empty-hint"
+                  onClick={() => hudStore.getState().setCmdk(true)}
+                >
+                  <kbd className={styles.emptyHintKey} aria-hidden="true">
+                    {searchKey}
+                  </kbd>
+                  <span className={styles.emptyHintSecondaryLabel}>{SHORTCUTS.search.hint}</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

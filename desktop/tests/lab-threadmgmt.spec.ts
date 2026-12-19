@@ -13,7 +13,8 @@ test.describe("Thread management & shortened chat/thread headers", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/?state=history");
 
-    // Full-area mode is active by default; open the seeded thread from sidebar.
+    // Switch to full-area mode and open the seeded thread from sidebar.
+    await page.getByTestId("chrome-chat-layout").click();
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
     const rail = page.getByTestId("chat-rail");
     await expect(rail).toBeVisible();

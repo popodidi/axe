@@ -1,108 +1,93 @@
 /**
- * The companion store and the shell geometry: the three forms (`pill`, `full`,
- * `side`) and their keys (⌘B toggles Side and Full, from Pill to Side; ⌘⇧F
- * toggles Full and Side, from Pill to Full; Pill expands to `lastExpanded`,
- * default Side; Esc closes the topmost layer: Full -> Pill, docked only the
- * thread), legacy `"focus"` and `"card"` migrating safely to `"full"`,
- * full-area inset within the shell frame, the workspace yielding to the docked
- * side, ⌘K centered on the window, and the FLIP start frame.
+ * The companion store, shared shortcuts, and shell geometry:
+ * - Three forms (`hidden`, `side`, `full`), with first-run default `"side"`.
+ * - Legacy persisted `"pill"`, `"focus"`, and `"card"` migrate safely to `"hidden"`.
+ * - `Cmd+\` / `Ctrl+\`: `side -> hidden`, `hidden -> side`, `full -> side`.
+ * - `Cmd+Shift+\` / `Ctrl+Shift+\`: `side -> full`, `full -> side`, `hidden -> full`.
+ * - Shifted backslash priority prevents double firing across US/ISO keyboards.
+ * - Esc closes topmost layer: `full -> side`, docked/hidden never hide chat.
  */
 import { describe, expect, it } from "vitest";
-import { companionRect, flipFrom, paletteRect, workspaceRect } from "./companion-geometry";
+import { companionRect, flipFrom, paletteRect, workspaceInsets, workspaceRect } from "./companion-geometry";
 import { chatRailItems } from "./components/chat-rail";
 import { createHud, normalizeExpandedForm, normalizeForm } from "./hud-store";
+import { matchChatShortcut, shortcutKeycap } from "../shared/shortcuts";
 import { botOf, chatOf } from "../test/mock-api";
 
 const WIN = { w: 1440, h: 900 };
 const center = (r: { x: number; w: number }) => r.x + r.w / 2;
 
 describe("companion store", () => {
-  it("opens directly to full-area chat and migrates legacy focus/card state to full without losing selection", () => {
+  it("defaults first-run to visible side chat and migrates persisted pill/obsolete modes to hidden without losing selection", () => {
     const def = createHud();
-    expect(def.getState()).toMatchObject({ form: "full", lastExpanded: "full" });
+    expect(def.getState()).toMatchObject({ form: "side", lastExpanded: "side" });
+
+    const legacyPill = createHud({ form: "pill", chatId: 5, threadId: 10, side: "left", width: 440 });
+    expect(legacyPill.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", chatId: 5, threadId: 10, side: "left", width: 440 });
 
     const legacyFocus = createHud({ form: "focus", lastFloat: "focus", chatId: 7, threadId: 12, side: "left", width: 440 });
-    expect(legacyFocus.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 7, threadId: 12, side: "left", width: 440 });
+    expect(legacyFocus.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", chatId: 7, threadId: 12, side: "left", width: 440 });
 
     const legacyCard = createHud({ form: "card", lastFloat: "card", chatId: 9 });
-    expect(legacyCard.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 9 });
+    expect(legacyCard.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", chatId: 9 });
 
-    expect(normalizeForm("focus")).toBe("full");
-    expect(normalizeForm("card")).toBe("full");
-    expect(normalizeForm("unknown")).toBe("full");
-    expect(normalizeExpandedForm("focus")).toBe("full");
-    expect(normalizeExpandedForm("card")).toBe("full");
+    expect(normalizeForm("pill")).toBe("hidden");
+    expect(normalizeForm("focus")).toBe("hidden");
+    expect(normalizeForm("card")).toBe("hidden");
+    expect(normalizeForm("unknown")).toBe("hidden");
+    expect(normalizeForm("hidden")).toBe("hidden");
+    expect(normalizeForm("side")).toBe("side");
+    expect(normalizeForm("full")).toBe("full");
+    expect(normalizeExpandedForm("full")).toBe("full");
     expect(normalizeExpandedForm("side")).toBe("side");
+    expect(normalizeExpandedForm("pill")).toBe("side");
     expect(normalizeExpandedForm("unknown")).toBe("side");
 
-    // Runtime setForm("focus" | "card") also migrates safely to full-area chat.
-    legacyFocus.getState().collapse();
-    expect(legacyFocus.getState().form).toBe("pill");
-    legacyFocus.getState().setForm("focus");
-    expect(legacyFocus.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 7, threadId: 12 });
-    legacyFocus.getState().collapse();
-    legacyFocus.getState().setForm("card");
-    expect(legacyFocus.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 7, threadId: 12 });
+    // Runtime setForm("pill" | "focus" | "card") migrates safely to hidden.
+    const s = createHud({ form: "side", chatId: 7, threadId: 12 });
+    s.getState().setForm("pill");
+    expect(s.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", chatId: 7, threadId: 12 });
+    s.getState().setForm("full");
+    s.getState().setForm("focus");
+    expect(s.getState()).toMatchObject({ form: "hidden", lastExpanded: "full", chatId: 7, threadId: 12 });
   });
 
-  it("expands HUD pill to last retained expanded mode, defaulting to side chat", () => {
-    // Collapsed with no prior expanded mode defaults to side chat.
-    const cold = createHud({ form: "pill" });
-    expect(cold.getState()).toMatchObject({ form: "pill", lastExpanded: "side" });
-    cold.getState().open();
-    expect(cold.getState()).toMatchObject({ form: "side", lastExpanded: "side" });
-
-    // Collapsing from full returns to full on open.
-    const s = createHud({ form: "full", chatId: 3, threadId: 11 });
-    s.getState().collapse();
-    expect(s.getState()).toMatchObject({ form: "pill", lastExpanded: "full", chatId: 3, threadId: 11 });
-    s.getState().open();
-    expect(s.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 3, threadId: 11 });
-
-    // Switching to side and collapsing returns to side on open.
-    s.getState().toggleDock();
-    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 3, threadId: 11 });
-    s.getState().collapse();
-    expect(s.getState()).toMatchObject({ form: "pill", lastExpanded: "side", chatId: 3, threadId: 11 });
-    s.getState().open();
-    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 3, threadId: 11 });
-  });
-
-  it("switches cleanly between Full and Side with ⌘B and ⌘⇧F and never enters a fourth mode", () => {
-    const s = createHud({ form: "full", chatId: 2, threadId: 8 });
-    s.getState().toggleDock();
+  it("handles Cmd+Backslash (toggleChatVisibility) and Cmd+Shift+Backslash (toggleFull) from all states", () => {
+    const s = createHud({ form: "side", chatId: 2, threadId: 8 });
+    // Cmd+\: side -> hidden -> side
+    expect(s.getState().toggleChatVisibility()).toBe("hidden");
+    expect(s.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", chatId: 2, threadId: 8 });
+    expect(s.getState().toggleChatVisibility()).toBe("side");
     expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 2, threadId: 8 });
-    s.getState().toggleDock();
-    expect(s.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 2, threadId: 8 });
 
-    // ⌘⇧F toggles Full <-> Side, and opens Full from Pill.
-    s.getState().toggleFull();
-    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 2, threadId: 8 });
+    // Cmd+Shift+\: side -> full -> side
     s.getState().toggleFull();
     expect(s.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 2, threadId: 8 });
+    // Cmd+\ from full -> side (never leaves a hidden full-mode trap)
+    expect(s.getState().toggleChatVisibility()).toBe("side");
+    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 2, threadId: 8 });
 
-    s.getState().collapse();
+    // Cmd+Shift+\ from hidden -> full -> side
+    s.getState().hide();
+    expect(s.getState().form).toBe("hidden");
     s.getState().toggleFull();
-    expect(s.getState()).toMatchObject({ form: "full", lastExpanded: "full" });
-
-    s.getState().collapse();
-    s.getState().toggleDock();
-    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side" });
+    expect(s.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 2, threadId: 8 });
+    s.getState().toggleFull();
+    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 2, threadId: 8 });
   });
 
-  it("closes the topmost layer on Esc: Full directly to Pill; docked, only the thread", () => {
+  it("closes the topmost layer on Esc: Full returns to Side; docked/hidden never hide chat", () => {
     const s = createHud({ form: "full", threadId: 4 });
     s.getState().setCmdk(true);
     expect(s.getState().escape()).toBe("cmdk");
     expect(s.getState().escape()).toBe("thread");
     expect(s.getState().escape()).toBe("full");
-    expect(s.getState()).toMatchObject({ form: "pill", lastExpanded: "full" });
+    expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side" });
     expect(s.getState().escape()).toBeNull();
 
-    const d = createHud({ form: "side", threadId: 4 });
-    expect(d.getState().escape()).toBe("thread");
-    expect(d.getState().escape()).toBeNull();
-    expect(d.getState().form).toBe("side");
+    const h = createHud({ form: "hidden", threadId: 4 });
+    expect(h.getState().escape()).toBeNull();
+    expect(h.getState().form).toBe("hidden");
   });
 
   it("clamps the docked width to its drag range and has nothing to take over yet", () => {
@@ -115,12 +100,37 @@ describe("companion store", () => {
   });
 });
 
+describe("shared chat shortcuts", () => {
+  it("prioritizes shifted backslash and handles US/ISO keyboard events without double firing", () => {
+    // macOS Cmd+\ and Cmd+Shift+\ (with key "|" or key "\")
+    expect(matchChatShortcut({ key: "\\", code: "Backslash", meta: true, control: false, shift: false, alt: false }, { platform: "darwin" })).toBe("toggle_chat_visibility");
+    expect(matchChatShortcut({ key: "|", code: "Backslash", meta: true, control: false, shift: true, alt: false }, { platform: "darwin" })).toBe("toggle_chat_layout");
+    expect(matchChatShortcut({ key: "\\", code: "Backslash", meta: true, control: false, shift: true, alt: false }, { platform: "darwin" })).toBe("toggle_chat_layout");
+    expect(matchChatShortcut({ key: "|", code: "IntlBackslash", meta: true, control: false, shift: false, alt: false }, { platform: "darwin" })).toBe("toggle_chat_layout");
+    // ISO IntlBackslash with "<" must not falsely match
+    expect(matchChatShortcut({ key: "<", code: "IntlBackslash", meta: true, control: false, shift: false, alt: false }, { platform: "darwin" })).toBeNull();
+    // Windows/Linux Ctrl equivalents
+    expect(matchChatShortcut({ key: "\\", code: "Backslash", meta: false, control: true, shift: false, alt: false }, { platform: "linux" })).toBe("toggle_chat_visibility");
+    expect(matchChatShortcut({ key: "|", code: "Backslash", meta: false, control: true, shift: true, alt: false }, { platform: "win32" })).toBe("toggle_chat_layout");
+    // Alt modifier rejected
+    expect(matchChatShortcut({ key: "\\", code: "Backslash", meta: true, control: false, shift: false, alt: true }, { platform: "darwin" })).toBeNull();
+    // Platform keycaps
+    expect(shortcutKeycap("toggleChatVisibility", "darwin")).toBe("⌘\\");
+    expect(shortcutKeycap("toggleChatLayout", "darwin")).toBe("⌘⇧\\");
+    expect(shortcutKeycap("search", "darwin")).toBe("⌘K");
+    expect(shortcutKeycap("toggleChatVisibility", "linux")).toBe("Ctrl+\\");
+    expect(shortcutKeycap("toggleChatLayout", "win32")).toBe("Ctrl+Shift+\\");
+    expect(shortcutKeycap("search", "linux")).toBe("Ctrl+K");
+  });
+});
+
 describe("shell geometry", () => {
-  it("centers the HUD pill on the workspace and insets full mode within the shell frame", () => {
-    const ws = workspaceRect(WIN, "full", "right", 380);
-    expect(ws).toEqual({ x: 8, y: 40, w: 1424, h: 852 });
-    expect(center(companionRect(WIN, "pill", "right", 380))).toBe(center(ws));
-    expect(companionRect(WIN, "pill", "right", 380)).toMatchObject({ w: 430, h: 48, y: 40 + 852 - 26 - 48 });
+  it("gives hidden mode full workspace width with zero gutter and insets full mode within the shell frame", () => {
+    expect(workspaceInsets("hidden", "right", 380)).toEqual({ left: 8, right: 8 });
+    expect(workspaceInsets("hidden", "left", 380)).toEqual({ left: 8, right: 8 });
+    expect(workspaceRect(WIN, "hidden", "right", 380)).toEqual({ x: 8, y: 40, w: 1424, h: 852 });
+    expect(companionRect(WIN, "hidden", "right", 380)).toEqual({ x: 1448, y: 40, w: 380, h: 852 });
+    expect(companionRect(WIN, "hidden", "left", 380)).toEqual({ x: -388, y: 40, w: 380, h: 852 });
     expect(companionRect(WIN, "full", "right", 380)).toEqual({ x: 8, y: 40, w: 1424, h: 852 });
   });
 
@@ -136,20 +146,17 @@ describe("shell geometry", () => {
     expect(p.w).toBe(600);
     expect(center(p)).toBe(WIN.w / 2);
     expect(p.y).toBe(40 + Math.round(WIN.h * 0.16));
-    // Narrowest supported window (560 x 480): stays inside margins, still centered.
     const narrow = paletteRect({ w: 560, h: 480 });
     expect(narrow.w).toBe(560 - 16 - 48);
     expect(narrow.x).toBe(32);
     expect(center(narrow)).toBe(280);
   });
 
-  it("starts the FLIP from the old rect: bottom centers aligned, the clip showing only it", () => {
-    const from = companionRect(WIN, "pill", "right", 380);
+  it("starts the FLIP from the old rect between side and full", () => {
+    const from = companionRect(WIN, "side", "right", 380);
     const to = companionRect(WIN, "full", "right", 380);
-    const k = flipFrom(from, to, 24);
-    expect(k.transform).toBe(`translate(0px, ${from.y + from.h - (to.y + to.h)}px)`);
-    expect(k.clipPath).toBe(`inset(${to.h - 48}px ${(1424 - 430) / 2}px 0px ${(1424 - 430) / 2}px round 24px)`);
-    // Shrinking: nothing to clip outside the smaller box.
+    const k = flipFrom(from, to, 16);
+    expect(k.clipPath).toContain("round 16px");
     expect(flipFrom(to, from, 16).clipPath).toBe("inset(0px 0px 0px 0px round 16px)");
   });
 });

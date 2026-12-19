@@ -130,15 +130,15 @@ describe("RcHost", () => {
     const host = new RcHost({ ui: w.ui, info });
     expect(await host.handle(req("set", { "companion.form": "sideways" }))).toMatchObject({
       ok: false,
-      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, full, side") },
+      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("hidden, full, side") },
     });
     expect(await host.handle(req("set", { "companion.form": "focus" }))).toMatchObject({
       ok: false,
-      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, full, side") },
+      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("hidden, full, side") },
     });
     expect(await host.handle(req("set", { "companion.form": "card" }))).toMatchObject({
       ok: false,
-      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, full, side") },
+      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("hidden, full, side") },
     });
     expect(await host.handle(req("set", { "companion.width": 900 }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(await host.handle(req("set", { "companion.width": 400.5 }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
@@ -599,7 +599,8 @@ describe("RcHost", () => {
     expect(prompt2?.run).toBe(402);
     expect(host.respondConsent(prompt2!.id, "always_allow")).toBe(true);
     expect((await pendingRun2).ok).toBe(true);
-    expect(w.state["companion.form"]).toBe("pill");
+    // Legacy "pill" input maps safely to "hidden" and never resurrects a visual HUD.
+    expect(w.state["companion.form"]).toBe("hidden");
 
     // Run 3 gets immediate lease covering view + settings without prompting.
     host.onRunEnded(402);

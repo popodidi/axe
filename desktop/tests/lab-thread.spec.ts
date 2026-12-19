@@ -63,30 +63,31 @@ async function expectNoOverlap(locators: Locator[]) {
 test("outer TitleBar owns Side, Full area and Collapse while thread header stays conversation-only; preserves thread, draft, attachment and scroll", async ({
   page,
 }, info) => {
-  // Narrow viewport (< 820 px) puts full-area chat into compact thread mode.
+  // Switch to full-area chat, where narrow viewport (< 820 px) puts full-area chat into compact thread mode.
   await page.setViewportSize({ width: 720, height: 820 });
   const thread = await openSeededThread(page);
+  await page.getByTestId("chrome-chat-layout").click();
   const hud = page.getByTestId("hud");
   await expect(hud).toHaveAttribute("data-form", "full");
   await expect(page.locator('[data-pane="primary"]')).toBeHidden();
 
-  // Outer TitleBar owns Side and Collapse in Full mode; inner thread header has only Back + thread title (no duplicate layout chrome).
+  // Outer TitleBar owns Side/Full toggle in Full mode (no Hide button in Full mode); inner thread header has only Back + thread title.
   const titleBar = page.getByTestId("title-bar");
   const back = thread.getByRole("button", { name: /^Back to cos/ });
   const heading = thread.getByRole("heading");
-  const dock = titleBar.getByTestId("chrome-dock");
-  const expand = titleBar.getByTestId("chrome-full");
-  const collapse = titleBar.getByTestId("chrome-collapse");
+  const layoutToggle = titleBar.getByTestId("chrome-chat-layout");
+  const hideBtn = titleBar.getByTestId("chrome-chat-hide");
+  const showBtn = titleBar.getByTestId("chrome-chat-show");
   await expect(back).toBeVisible();
   await expect(heading).toBeVisible();
-  await expect(dock).toBeVisible();
-  await expect(expand).toHaveCount(0);
-  await expect(collapse).toBeVisible();
-  await expect(thread.getByRole("button", { name: /Side chat|Full-area|Collapse/ })).toHaveCount(0);
+  await expect(layoutToggle).toBeVisible();
+  await expect(hideBtn).toHaveCount(0);
+  await expect(showBtn).toHaveCount(0);
+  await expect(thread.getByRole("button", { name: /Side chat|Full-area|Hide chat/ })).toHaveCount(0);
   await expectNoOverlap([back, heading]);
 
   // Every outer TitleBar layout control stays out of window drag regions.
-  for (const control of [dock, collapse]) {
+  for (const control of [layoutToggle]) {
     const region = await control.evaluate((el) => {
       const s = getComputedStyle(el) as CSSStyleDeclaration & { webkitAppRegion?: string; appRegion?: string };
       return s.webkitAppRegion || s.appRegion || "";
@@ -120,10 +121,10 @@ test("outer TitleBar owns Side, Full area and Collapse while thread header stays
   await page.waitForTimeout(350);
   await page.screenshot({ path: info.outputPath("2-full-area-thread.png") });
 
-  // Full-area wide mode: outer TitleBar shows Side chat (⌘B); thread shows only Close thread.
-  await expect(dock).toHaveAttribute("aria-label", "Side chat right (⌘B)");
+  // Full-area wide mode: outer TitleBar shows Side chat toggle; thread shows only Close thread.
+  await expect(layoutToggle).toHaveAttribute("aria-label", /^Side chat \(/);
   await expect(thread.getByRole("button", { name: "Close thread" })).toBeVisible();
-  await expect(primary.getByRole("button", { name: /Side chat|Full-area|Collapse/ })).toHaveCount(0);
+  await expect(primary.getByRole("button", { name: /Side chat|Full-area|Hide chat/ })).toHaveCount(0);
 
   // Thread, draft, attachment and reading position all survived resize.
   await expect(threadInput).toHaveText("Unsent thread draft kept across view switches");
@@ -131,24 +132,25 @@ test("outer TitleBar owns Side, Full area and Collapse while thread header stays
   expect(await stream.evaluate((el) => el.scrollTop)).toBeLessThan(20);
 
   // 2. Full-area -> Side chat via keyboard activation on outer TitleBar control.
-  await dock.focus();
+  await layoutToggle.focus();
   await page.keyboard.press("Enter");
   await expect(hud).toHaveAttribute("data-form", "side");
-  await expect(expand).toBeVisible();
+  await expect(layoutToggle).toHaveAttribute("aria-label", /^Full-area chat \(/);
+  await expect(hideBtn).toBeVisible();
   await expect(page.getByTestId("chat-rail")).toHaveCount(0);
   await expect(threadInput).toHaveText("Unsent thread draft kept across view switches");
   await expect(thread.getByRole("button", { name: "Preview thread-note.png" })).toBeVisible();
 
-  // 3. Side chat -> collapsed (Pill) -> reopen directly to Side chat with same thread, draft and attachment.
-  await collapse.focus();
+  // 3. Side chat -> hidden -> reopen directly to Side chat with same thread, draft and attachment.
+  await hideBtn.focus();
   await page.keyboard.press("Enter");
-  await expect(hud).toHaveAttribute("data-form", "pill");
-  const pill = page.getByTestId("hud-pill");
-  await expect(pill).toBeFocused();
+  await expect(hud).toHaveAttribute("data-form", "hidden");
+  await expect(page.getByTestId("hud-pill")).toHaveCount(0);
+  await expect(showBtn).toBeVisible();
   await page.waitForTimeout(350);
-  await page.screenshot({ path: info.outputPath("3-collapsed-pill.png") });
+  await page.screenshot({ path: info.outputPath("3-hidden-chat.png") });
 
-  await pill.click();
+  await showBtn.click();
   await expect(hud).toHaveAttribute("data-form", "side");
   await expect(thread).toBeVisible();
   await expect(threadInput).toBeFocused();
@@ -166,8 +168,8 @@ test("outer TitleBar owns Side, Full area and Collapse while thread header stays
   await root.getByRole("button", { name: /^↳ 10 replies/ }).click();
   await expect(thread).toBeVisible();
   await expect(back).toBeVisible();
-  await expect(expand).toBeVisible();
-  await expect(collapse).toBeVisible();
+  await expect(layoutToggle).toBeVisible();
+  await expect(hideBtn).toBeVisible();
 });
 
 for (const scheme of ["dark", "light"] as const) {
@@ -176,9 +178,11 @@ for (const scheme of ["dark", "light"] as const) {
     const thread = await openSeededThread(page);
     if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
     const hud = page.getByTestId("hud");
+    await page.getByTestId("chrome-chat-layout").click();
+    await expect(hud).toHaveAttribute("data-form", "full");
     await page.screenshot({ path: info.outputPath(`5-wide-full-thread-${scheme}.png`) });
 
-    await page.getByTestId("chrome-dock").click();
+    await page.getByTestId("chrome-chat-layout").click();
     await expect(hud).toHaveAttribute("data-form", "side");
 
     // Shrink docked companion to minimum width (320 px) via keyboard on its resizer.
@@ -191,11 +195,10 @@ for (const scheme of ["dark", "light"] as const) {
     const heading = thread.getByRole("heading");
     await expect(back).toBeVisible();
     await expect(heading).toBeVisible();
-    // Outer TitleBar holds Full-area and Collapse in Side mode; thread header stays clean without layout duplicates.
-    await expect(page.getByTestId("chrome-dock")).toHaveCount(0);
-    await expect(page.getByTestId("chrome-full")).toHaveAttribute("aria-label", "Full-area chat (⌘⇧F)");
-    await expect(page.getByTestId("chrome-collapse")).toBeVisible();
-    await expect(thread.getByRole("button", { name: /Side chat|Full-area|Collapse/ })).toHaveCount(0);
+    // Outer TitleBar holds Side/Full toggle and Hide in Side mode; thread header stays clean without layout duplicates.
+    await expect(page.getByTestId("chrome-chat-layout")).toHaveAttribute("aria-label", /^Full-area chat \(/);
+    await expect(page.getByTestId("chrome-chat-hide")).toBeVisible();
+    await expect(thread.getByRole("button", { name: /Side chat|Full-area|Hide chat/ })).toHaveCount(0);
     await expectNoOverlap([back, heading]);
 
     // Every button stays inside the header box.
@@ -206,8 +209,8 @@ for (const scheme of ["dark", "light"] as const) {
     await page.waitForTimeout(350);
     await page.screenshot({ path: info.outputPath(`6-docked-320-thread-${scheme}.png`) });
 
-    // Clicking chrome-full returns to Full-area chat with the thread still open.
-    await page.getByTestId("chrome-full").click();
+    // Clicking chrome-chat-layout returns to Full-area chat with the thread still open.
+    await page.getByTestId("chrome-chat-layout").click();
     await expect(hud).toHaveAttribute("data-form", "full");
     await expect(thread).toBeVisible();
   });

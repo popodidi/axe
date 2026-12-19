@@ -57,17 +57,17 @@ function ms(name: string, fallback: number) {
 export type CompanionRefs = {
   frame: RefObject<HTMLDivElement | null>;
   content: RefObject<HTMLDivElement | null>;
-  pill: RefObject<HTMLElement | null>;
   chat: RefObject<HTMLElement | null>;
   resizer?: RefObject<HTMLDivElement | null>;
 };
 
 export function useCompanionLayout(refs: CompanionRefs, form: Form, side: CompanionSide, store: HudStore) {
   const win = useWindowSize();
-  // The form the chat face was last shown in: its size while the Pill shows.
-  const [chatForm, setChatForm] = useState<Exclude<Form, "pill">>(form === "pill" ? "side" : form);
-  if (form !== "pill" && form !== chatForm) setChatForm(form);
-  const shown = form === "pill" ? chatForm : form;
+  // The form the chat face was last shown in: keeps its size while hidden so
+  // hide/open glides smoothly without reflowing the conversation.
+  const [chatForm, setChatForm] = useState<Exclude<Form, "hidden">>(form === "hidden" ? "side" : form);
+  if (form !== "hidden" && form !== chatForm) setChatForm(form);
+  const shown = form === "hidden" ? chatForm : form;
   const anim = useRef<Animation | null>(null);
   const last = useRef<string | null>(null);
 
@@ -76,19 +76,24 @@ export function useCompanionLayout(refs: CompanionRefs, form: Form, side: Compan
       const target = companionRect(win, form, side, w);
       const frame = refs.frame.current;
       const content = refs.content.current;
-      size(refs.pill.current, companionRect(win, "pill", side, w));
       size(refs.chat.current, companionRect(win, shown, side, w));
       refs.resizer?.current?.setAttribute("aria-valuenow", String(w));
       const key = `${form} ${side}`;
       const moved = allowFlip && last.current !== null && last.current !== key;
       last.current = key;
-      place(frame, target);
-      place(content, target);
-      if (!moved || !frame || !content || typeof content.animate !== "function" || reducedMotion()) return;
-      // Where the frame is now: its old rect, or mid-glide.
+      if (!moved || !frame || !content || typeof content.animate !== "function" || reducedMotion()) {
+        anim.current?.cancel();
+        anim.current = null;
+        place(frame, target);
+        place(content, target);
+        return;
+      }
+      // Where the frame is now: its old rect, or mid-glide when interrupted.
       const b = frame.getBoundingClientRect();
       const parsedRadius = parseFloat(getComputedStyle(frame).borderTopLeftRadius);
       const radius = Number.isFinite(parsedRadius) ? parsedRadius : RADIUS[form];
+      place(frame, target);
+      place(content, target);
       const start = flipFrom({ x: b.left, y: b.top, w: b.width, h: b.height }, target, radius);
       anim.current?.cancel();
       anim.current = content.animate(

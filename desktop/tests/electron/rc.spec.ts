@@ -70,7 +70,7 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
   });
   const page = await app.firstWindow();
   const shell = page.locator("[data-form]").first();
-  await expect(shell).toHaveAttribute("data-form", "full", { timeout: 30_000 });
+  await expect(shell).toHaveAttribute("data-form", "side", { timeout: 30_000 });
 
   // Listed once its socket registered.
   await expect.poll(() => rc("list").out, { timeout: 30_000 }).toContain(hostname());
@@ -81,9 +81,14 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
   const shown = rc("show");
   expect(shown.ok, shown.err).toBe(true);
   test.info().annotations.push({ type: "axe rc show", description: shown.out.trim() });
-  expect(shown.out).toContain('path companion.form = "full"');
-  expect(shown.out).toContain("pill|full|side");
+  expect(shown.out).toContain('path companion.form = "side"');
+  expect(shown.out).toContain("hidden|full|side");
   expect(shown.out).toContain("action search.open");
+
+  // Legacy pill input maps safely to hidden (never resurrects visual HUD).
+  expect(rc("set", "companion.form=pill").ok).toBe(true);
+  await expect(shell).toHaveAttribute("data-form", "hidden");
+  await expect(page.getByTestId("hud-pill")).toHaveCount(0);
 
   // Obsolete focus form is explicitly rejected by RC validation.
   const badFocus = rc("set", "companion.form=focus");
@@ -134,8 +139,8 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
   expect(revAfterSet).toBeGreaterThan(wForm.events[0].rev as number);
   expect(wWidth.events).toHaveLength(1);
 
-  // Local UI change (⌘B / Ctrl+B dock toggle): watched stream receives patch with higher rev.
-  await page.keyboard.press(process.platform === "darwin" ? "Meta+b" : "Control+b");
+  // Local UI change (⌘⇧\ / Ctrl+Shift+\ layout toggle): watched stream receives patch with higher rev.
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+Backslash" : "Control+Shift+Backslash");
   await expect(shell).toHaveAttribute("data-form", "full", { timeout: 10_000 });
   await expect.poll(() => wForm.events.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
   const localPatch = wForm.events[wForm.events.length - 1];
@@ -301,8 +306,10 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     });
     const page = await app.firstWindow();
     const shell = page.locator("[data-form]").first();
-    await expect(shell).toHaveAttribute("data-form", "full", { timeout: 30_000 });
+    await expect(shell).toHaveAttribute("data-form", "side", { timeout: 30_000 });
     await expect.poll(() => cliWith(ownerToken, null, "rc", "list").out, { timeout: 30_000 }).toContain(hostname());
+    expect(cliWith(ownerToken, null, "rc", "set", "companion.form=full").ok).toBe(true);
+    await expect(shell).toHaveAttribute("data-form", "full", { timeout: 10_000 });
 
     const run1 = await mintBotRun("rc-e2e-1");
     // Eligible connected Desktop was injected into bot_claim!

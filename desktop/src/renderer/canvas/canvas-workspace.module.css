@@ -515,7 +515,70 @@
   inset: 0;
   display: grid;
   place-items: center;
+  padding: var(--space-3);
   pointer-events: none;
+}
+
+.emptyHintGroup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-12px);
+  max-width: 100%;
+}
+
+.emptyHintPrimary {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-6px);
+  min-width: var(--canvas-empty-hint-group-min-width);
+  max-width: 100%;
+}
+
+.emptyHintRow {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-10px);
+  min-height: var(--canvas-empty-hint-row-height);
+  padding: var(--space-4px) var(--space-10px) var(--space-4px) var(--space-6px);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover),
+    transform var(--transition-hover);
+}
+
+.emptyHintRow:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.emptyHintRow:active {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  transform: scale(var(--press-scale));
+}
+
+.emptyHintRow:focus-visible {
+  outline: none;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  box-shadow: var(--canvas-action-focus-edge);
+}
+
+.emptyHintLabel {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
 }
 
 .emptyHint {
@@ -523,49 +586,70 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-6px);
   min-width: var(--canvas-empty-hint-min-width);
   height: var(--canvas-empty-hint-height);
-  padding: 0 var(--space-10px);
-  border: var(--border-subtle);
+  padding: 0 var(--space-10px) 0 var(--space-6px);
+  border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-tertiary);
+  font: inherit;
   cursor: pointer;
-  opacity: 0.72;
   transition:
-    opacity var(--transition-hover),
     background-color var(--transition-hover),
-    border-color var(--transition-hover),
     color var(--transition-hover),
     transform var(--transition-hover);
 }
 
 .emptyHint:hover {
-  opacity: 1;
   background: var(--surface-hover);
   color: var(--text-primary);
 }
 
 .emptyHint:active {
-  opacity: 1;
   background: var(--surface-selected);
   color: var(--text-primary);
   transform: scale(var(--press-scale));
 }
 
 .emptyHint:focus-visible {
-  opacity: 1;
+  outline: none;
   background: var(--surface-hover);
   color: var(--text-primary);
   box-shadow: var(--canvas-action-focus-edge);
 }
 
 .emptyHintKey {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--canvas-empty-hint-key-min-width);
+  height: var(--canvas-empty-hint-key-height);
+  padding: 0 var(--space-6px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--text-label);
   line-height: var(--lh-label);
   font-weight: var(--weight-medium);
   letter-spacing: var(--tracking-label);
+  white-space: nowrap;
+}
+
+.emptyHint .emptyHintKey {
+  min-width: var(--canvas-empty-hint-min-width);
+  background: transparent;
+  color: inherit;
+}
+
+.emptyHintSecondaryLabel {
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
 }
 
 .unsupported {

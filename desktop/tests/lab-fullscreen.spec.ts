@@ -19,7 +19,7 @@ type Lab = {
       profiles: { app: Record<string, unknown> };
     };
     hud: {
-      getState(): { setForm(f: "pill" | "side" | "full"): void };
+      getState(): { setForm(f: "hidden" | "side" | "full"): void };
     };
   };
 };
@@ -35,7 +35,7 @@ const settled = (page: Page) => page.evaluate(() => Promise.all(document.getAnim
 const setNativeFullscreen = (page: Page, fullscreen: boolean) =>
   page.evaluate((value) => (window as unknown as Lab).lab.api.setWindowState({ fullscreen: value }), fullscreen);
 
-const setForm = (page: Page, form: "pill" | "side" | "full") =>
+const setForm = (page: Page, form: "hidden" | "side" | "full") =>
   page.evaluate((f) => (window as unknown as Lab).lab.hud.getState().setForm(f), form);
 
 async function open(page: Page) {
@@ -114,7 +114,7 @@ test("native fullscreen aligns search control cleanly across Side and HUD modes 
   await setNativeFullscreen(page, true);
   await settled(page);
 
-  for (const mode of ["side", "pill"] as const) {
+  for (const mode of ["side", "hidden"] as const) {
     await setForm(page, mode);
     await settled(page);
     expect(Math.round((await rect(page, '[data-testid="chrome-search"]')).x)).toBe(12);

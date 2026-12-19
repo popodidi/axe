@@ -99,6 +99,7 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     await page.setViewportSize({ width: 520, height: 640 });
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/?theme=light");
+    await page.getByTestId("chrome-chat-layout").click();
 
     const primary = page.locator('[data-testid="hud"] [data-pane="primary"] [data-composer="primary"]');
     await expect(primary).toBeVisible();
@@ -146,6 +147,7 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     await page.setViewportSize({ width: 920, height: 700 });
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/?theme=light");
+    await page.getByTestId("chrome-chat-layout").click();
 
     await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { refs: Map<string, unknown> } } }).lab.api;
@@ -266,6 +268,7 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     await page.setViewportSize({ width: 1180, height: 760 });
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await page.goto("/?theme=dark");
+    await page.getByTestId("chrome-chat-layout").click();
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
 
     // Seed synthetic task, doc, blob, bot, and unavailable refs + resource details in the mock API.
@@ -446,6 +449,7 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     await page.setViewportSize({ width: 540, height: 680 });
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/?theme=light");
+    await page.getByTestId("chrome-chat-layout").click();
     await page.evaluate(() => {
       const api = (
         window as unknown as {
