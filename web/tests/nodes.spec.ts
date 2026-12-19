@@ -284,6 +284,8 @@ for (const theme of ["dark", "light"])
     await group("hlab-vm").locator('[data-runtime="codex-1"]:visible').getByRole("button", { name: "Log in" }).click();
     await expect(dialog(page)).toHaveAccessibleName("Sign in to Codex 1 on hlab-vm");
     await expect.poll(() => writes.map((w) => w.path)).toContain("/api/runtimes/codex-1/login?node=hlab-vm");
+    // Wait for the login response to clear Dialog's `busy` lock before pressing Escape.
+    await expect(dialog(page).getByRole("button", { name: "Done" })).toBeEnabled();
     await page.keyboard.press("Escape");
     await expect(dialog(page)).toHaveCount(0);
     // Upgrade and Remove too.

@@ -2563,15 +2563,29 @@ impl Rng {
 /// work bound to that node (its owner bot's node, or default), a task never
 /// while it drains (its bots' wakes still run); every bot write went through only on its own work. At the
 /// end, every task event by a bot is on that bot's task. `AXE_MBT_CASES`
-/// sets the number of sequences (default 6).
+/// sets the number of sequences (default 6); `AXE_MBT_SEED` overrides the
+/// base seed (decimal or `0x`-prefixed hex) for reproducible fresh-seed runs.
 #[test]
 fn model_based_nodes_run_only_their_work_and_bots_change_only_theirs() {
+    const DEFAULT_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
     let cases: u64 = std::env::var("AXE_MBT_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(6);
+    let base_seed: u64 = std::env::var("AXE_MBT_SEED")
+        .ok()
+        .and_then(|v| {
+            let s = v.trim();
+            if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                u64::from_str_radix(hex, 16).ok()
+            } else {
+                s.parse::<u64>().ok()
+            }
+        })
+        .unwrap_or(DEFAULT_SEED);
     for case in 0..cases {
-        model_case(0x9e37_79b9_7f4a_7c15 ^ (case + 1).wrapping_mul(0x2545_f491_4f6c_dd1d));
+        let seed = base_seed ^ (case + 1).wrapping_mul(0x2545_f491_4f6c_dd1d);
+        model_case(if seed == 0 { DEFAULT_SEED } else { seed });
     }
 }
 

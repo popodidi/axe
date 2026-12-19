@@ -12,6 +12,8 @@
     "cdp_heap_profiler": true,
     "electron_app_metrics": true,
     "electron_content_tracing": true,
+    "electron_main_loop_drift": true,
+    "electron_local_ipc_batch": true,
     "react_profiling_build": false,
     "perfetto_trace_processor": false
   },

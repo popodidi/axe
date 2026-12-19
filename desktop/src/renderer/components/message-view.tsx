@@ -46,7 +46,6 @@ import {
   isVoice,
   refsOf,
   type Attachment,
-  type Chat,
   type ChatMessage,
 } from "../../shared/api-types";
 import { parseRef, refWords } from "../../shared/refs";
@@ -61,9 +60,11 @@ import styles from "./message-view.module.css";
 
 export const QUICK_REACTIONS = ["👍", "👀", "✅", "❤️"];
 
+const TIME_FMT = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+
 const time = (at: string) => {
   const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return Number.isNaN(d.getTime()) ? "" : TIME_FMT.format(d);
 };
 
 export { who };
@@ -144,7 +145,7 @@ export type Decision = { data: string };
  * and the others turn disabled ("decided"); a press the server already
  * recorded (`decided`) shows the same after a reload.
  */
-function Buttons({ chat, m, readOnly, decided }: { chat: Chat; m: ChatMessage; readOnly: boolean; decided?: Decision }) {
+function Buttons({ chatId, m, readOnly, decided }: { chatId: number; m: ChatMessage; readOnly: boolean; decided?: Decision }) {
   const api = useAxe();
   const buttons = flagsOf(m).buttons ?? [];
   const [state, setState] = useState<{ data: string; status: "pending" | "done" } | null>(null);
@@ -158,7 +159,7 @@ function Buttons({ chat, m, readOnly, decided }: { chat: Chat; m: ChatMessage; r
     setState({ data, status: "pending" });
     setError("");
     try {
-      await unwrap(api.hubAction({ type: "pressButton", chatId: chat.id, msgId: m.id, data, idempotencyKey: newKey() }));
+      await unwrap(api.hubAction({ type: "pressButton", chatId, msgId: m.id, data, idempotencyKey: newKey() }));
       setState({ data, status: "done" });
     } catch (e) {
       setState(null);
@@ -195,7 +196,7 @@ function Buttons({ chat, m, readOnly, decided }: { chat: Chat; m: ChatMessage; r
   );
 }
 
-function Reactions({ chat, m, me, readOnly }: { chat: Chat; m: ChatMessage; me: string; readOnly: boolean }) {
+function Reactions({ chatId, m, me, readOnly }: { chatId: number; m: ChatMessage; me: string; readOnly: boolean }) {
   const api = useAxe();
   const reactions = flagsOf(m).reactions ?? {};
   const counts = new Map<string, number>();
@@ -211,7 +212,7 @@ function Reactions({ chat, m, me, readOnly }: { chat: Chat; m: ChatMessage; me: 
           className={styles.reaction}
           aria-pressed={mine === emoji}
           disabled={readOnly}
-          onClick={() => void api.hubAction({ type: "editMessage", chatId: chat.id, msgId: m.id, body: { react: mine === emoji ? "" : emoji } })}
+          onClick={() => void api.hubAction({ type: "editMessage", chatId, msgId: m.id, body: { react: mine === emoji ? "" : emoji } })}
         >
           {emoji} <span className={styles.count}>{n}</span>
         </button>
@@ -554,7 +555,7 @@ function CollapsibleContent({
 }
 
 export type MessageViewProps = {
-  chat: Chat;
+  chatId: number;
   m: ChatMessage;
   me: string;
   inThread: boolean;
@@ -583,7 +584,7 @@ export type MessageViewProps = {
 };
 
 export const MessageView = memo(function MessageView({
-  chat,
+  chatId,
   m,
   me,
   inThread,
@@ -627,7 +628,7 @@ export const MessageView = memo(function MessageView({
   };
   const saveEdit = () => {
     if (editing === null || !editing.trim()) return;
-    void act(unwrap(api.hubAction({ type: "editMessage", chatId: chat.id, msgId: m.id, body: { text: editing } }))).then(() => setEditing(null));
+    void act(unwrap(api.hubAction({ type: "editMessage", chatId, msgId: m.id, body: { text: editing } }))).then(() => setEditing(null));
   };
   const onEditKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Escape") {
@@ -738,8 +739,8 @@ export const MessageView = memo(function MessageView({
         </header>
         <div className={styles.body}>{body}</div>
         {!f.deleted && refs.hasDock && refs.dock}
-        {!f.deleted && <Buttons chat={chat} m={m} readOnly={readOnly} decided={decided} />}
-        {!f.deleted && <Reactions chat={chat} m={m} me={me} readOnly={readOnly} />}
+        {!f.deleted && <Buttons chatId={chatId} m={m} readOnly={readOnly} decided={decided} />}
+        {!f.deleted && <Reactions chatId={chatId} m={m} me={me} readOnly={readOnly} />}
         {!inThread && m.thread && m.thread.reply_count > 0 && (
           <button type="button" className={styles.threadPill} onClick={(e) => onOpenThread(m, e.currentTarget)}>
             ↳ {m.thread.reply_count} {m.thread.reply_count === 1 ? "reply" : "replies"}
@@ -762,7 +763,7 @@ export const MessageView = memo(function MessageView({
                     aria-label={`React ${e}`}
                     onClick={() => {
                       setPicker(false);
-                      void act(unwrap(api.hubAction({ type: "editMessage", chatId: chat.id, msgId: m.id, body: { react: e } })));
+                      void act(unwrap(api.hubAction({ type: "editMessage", chatId, msgId: m.id, body: { react: e } })));
                     }}
                   >
                     {e}
@@ -785,7 +786,7 @@ export const MessageView = memo(function MessageView({
                   </BarButton>
                 )}
                 {showReplyAction && (
-                  <BarButton label="Reply" onClick={() => replyTo(chat.id, m)}>
+                  <BarButton label="Reply" onClick={() => replyTo(chatId, m)}>
                     <Icon name="reply" />
                   </BarButton>
                 )}
@@ -826,7 +827,7 @@ export const MessageView = memo(function MessageView({
         title="Delete this message?"
         description="It is replaced by “Message deleted” for everyone in the chat."
         confirmLabel="Delete"
-        onConfirm={() => unwrap(api.hubAction({ type: "editMessage", chatId: chat.id, msgId: m.id, body: { delete: true } }))}
+        onConfirm={() => unwrap(api.hubAction({ type: "editMessage", chatId, msgId: m.id, body: { delete: true } }))}
       />
     </article>
   );

@@ -170,6 +170,7 @@ dependencies = [
  "dirs",
  "fs2",
  "libc",
+ "proptest",
  "serde",
  "serde_json",
  "tar",

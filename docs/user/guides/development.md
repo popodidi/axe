@@ -72,3 +72,37 @@ A build's `artifact` is `$AXE_ARTIFACT` when set at build time (a release
 build sets `v<tag>`: `.github/workflows/release.yml` and the `Dockerfile`'s
 `AXE_ARTIFACT` argument), else `sha-<commit>`, else `v<version>` when no commit
 is known (`crates/axe-core/build.rs`).
+
+## Tagged release gate
+
+Tagged `v*` releases (`.github/workflows/release.yml`) run the reusable
+Stage 1 candidate gate (`.github/workflows/release-gate.yml`) before building
+or publishing any release assets (rolling `edge` / `sha-*` builds in
+`.github/workflows/image.yml` remain unchanged):
+
+- **Candidate identity & safe reuse** (`scripts/release_gate_evidence.py`):
+  explicitly checks out and verifies the requested 40-hex candidate SHA, binds
+  evidence to code, lockfiles, workflow, and profiling config hashes, and
+  reuses a verified pre-tag run only when invoked via `workflow_call` with
+  `allow_evidence_reuse: true` and every binding and job conclusion matches
+  within 24 hours (failing closed to a full inline gate otherwise). Because
+  unchanged `ci.yml` checks out `GITHUB_SHA`, `workflow_dispatch` on `main`
+  intentionally fails closed if newer commits land on `main` before dispatch
+  (`GITHUB_SHA != candidate_sha`); never silently validate newer `main` —
+  either dispatch against a clean candidate ref or re-anchor on the new SHA.
+- **Behavioral checks**: unchanged `.github/workflows/ci.yml` (`full: true`),
+  Rust and TypeScript model-based tests with a reproducible fresh candidate
+  seed (`PROPTEST_RNG_SEED` and `AXE_MBT_SEED`), covering `axe-core`
+  (`iam_mbt`, `bot_contexts_mbt`, `chat_mbt`, `task_lifecycle_mbt`,
+  `services_routines_mbt`, `tunnel_mbt`), `axe-node` (`self_upgrade_mbt`),
+  `axe` (`crates/axe/tests/node_isolation.rs`), `@axe-os/ui`, `@axe-os/data-hub`,
+  `web`, and `desktop`; real Electron end-to-end checks (`desktop`
+  `test:electron` under `xvfb`), a native `macos-15` arm64 Rust and
+  `test:macos` capability probe, and self-contained synthetic real-clock
+  profiling (`web/perf/adapter.mjs`, `desktop/perf/adapter.mjs`,
+  `scripts/perf_gate.py`).
+- **Explicitly deferred coverage**: rendered Electron full-layer MBT,
+  doc store/comments Rust MBT, and sealed forms Rust MBT remain explicitly
+  listed under `deferred_not_yet_implemented` in `release-gate-evidence.json`.
+  Hardware GPU presentation and native macOS `powermetrics` metrics remain
+  reported as `unavailable` on hosted VMs.

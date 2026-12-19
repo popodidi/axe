@@ -1,0 +1,69 @@
+{
+  "schema_version": "0.2.0",
+  "baseline_id": "axe-web-linux-headless-provisional-v1",
+  "adapter_id": "axe-control-plane-chromium",
+  "host_profile": {
+    "os": "linux-x64",
+    "gpu_backend_class": "software",
+    "window_visibility": "headless"
+  },
+  "provenance": {
+    "target_repo": "popodidi/axe",
+    "target_commit": "c0d7030ac20f406bebd1a438cd59b7e10043fdf0",
+    "calibrated_at": "2026-12-19T08:41:38Z",
+    "sample_runs": 1,
+    "min_required_calibration_runs": 3,
+    "calibration_status": "provisional_uncalibrated_hosted",
+    "calibration_environment": "local-linux-dev",
+    "calibration_note": "PROVISIONAL single-run local Linux headless measurement. Fails closed under --require-hosted-calibration until >=3 GitHub-hosted ubuntu-latest calibration probe runs establish measured hosted variance."
+  },
+  "policy": {
+    "max_discovery_overhead_pct": 15.0,
+    "min_repeatability_ratio": 0.6,
+    "min_repeatability_attempts": 3,
+    "allow_synthetic_candidate": false
+  },
+  "metrics": {
+    "renderer_loaf_ms": {
+      "status": "blocking",
+      "unit": "ms",
+      "baseline_median": 0.0,
+      "abs_delta_threshold": 50.0,
+      "rel_delta_pct": 25.0,
+      "noise_floor": 50.0,
+      "min_sample_n": 1
+    },
+    "input_delay_ms": {
+      "status": "blocking",
+      "unit": "ms",
+      "baseline_median": 0.3,
+      "abs_delta_threshold": 20.0,
+      "rel_delta_pct": 25.0,
+      "noise_floor": 25.0,
+      "min_sample_n": 1
+    },
+    "idle_cpu_pct": {
+      "status": "blocking",
+      "unit": "pct_of_1_core",
+      "baseline_median": 1.6,
+      "abs_delta_threshold": 2.0,
+      "rel_delta_pct": 50.0,
+      "noise_floor": 4.0,
+      "min_sample_n": 1
+    },
+    "post_gc_heap_slope_kb": {
+      "status": "blocking",
+      "unit": "kb_per_cycle",
+      "baseline_median": 55.0,
+      "abs_delta_threshold": 150.0,
+      "rel_delta_pct": 50.0,
+      "noise_floor": 200.0,
+      "min_sample_n": 8
+    },
+    "hardware_gpu_presentation": {
+      "status": "unavailable",
+      "unit": "ms",
+      "reason": "Headless software renderer cannot measure hardware display presentation"
+    }
+  }
+}

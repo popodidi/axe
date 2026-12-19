@@ -105,6 +105,8 @@ jobs:
       # version bump without release notes fails here, not at the tag.
       - name: Release notes
         run: python3 scripts/release_notes.py
+      - name: Release gate and profiling helper tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
   form-page:
     runs-on: ubuntu-latest

@@ -15,9 +15,14 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # - axe-skills-<tag>.tar.gz: skills/axe
 # - install.sh, the one-line installer (releases/latest/download/install.sh)
 # - a .sha256 file per asset and SHA256SUMS
-# The `gate` job first runs ci.yml in full on GitHub-hosted runners (Rust
-# checks with the dashboard embedded, web); nothing is built or published unless it passes,
-# and nothing is published unless the tagged commit is on main. Each binary
+# The `gate` job runs the reusable Stage 1 candidate release gate
+# (release-gate.yml) on GitHub-hosted runners: unchanged ci.yml (full: true),
+# fresh-seed MBT, real Electron E2E, native macos-15 probe, and synthetic
+# real-clock profiling (reusing verified pre-tag evidence when exact candidate
+# SHA, lockfiles, workflow, perf config and crate version match within 24h;
+# failing closed to a full inline gate otherwise). Nothing is built or
+# published unless it passes, and nothing is published unless the tagged commit
+# is on main. Each binary
 # embeds skills/axe (`axe skill install`); `axe upgrade` downloads the binary
 # tarball for its platform and checks it against `<asset>.sha256`.
 # The release notes open with the tag's "What's new" section from
@@ -28,8 +33,11 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # is retried with a new tag.
 #
 # Pushing a `release-dry-run/<name>` branch is a dry run of the same path at
-# that commit: the gate, the image build and its smoke test, and the assets,
-# with nothing pushed or published. Delete the branch afterwards.
+# that commit: the gate, the image build (`--load`), its smoke test, asset
+# packaging, and identity verification, with nothing pushed or published.
+# On a `v*` tag, the exact smoke-tested image is promoted to GHCR without
+# rebuilding, strictly after smoke-testing and asset verification succeed.
+# Delete a dry-run branch afterwards.
 #
 # Every main commit also gets its own image, sha-<commit>, from image.yml.
 on:
@@ -39,6 +47,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -50,9 +59,10 @@ env:
 jobs:
   gate:
     if: github.repository == 'popodidi/axe'
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/release-gate.yml
     with:
-      full: true
+      candidate_sha: ${{ github.sha }}
+      allow_evidence_reuse: true
 
   # The macOS arm64 binary (build-macos.yml), packaged and published by the
   # release job with the other assets.
@@ -132,44 +142,29 @@ jobs:
       # workspace dry run verifies against the others' packages.
       - name: cargo publish --dry-run
         run: cargo publish --dry-run --locked --workspace
-      - name: Log in with this workflow's package token
-        if: env.PUBLISH == 'true'
-        env:
-          REGISTRY_TOKEN: ${{ github.token }}
-          REGISTRY_USER: ${{ github.actor }}
-        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
-      # A docker-container builder: its metadata file records the pushed
-      # manifest digest, and a dry run still loads into the local daemon.
+      # A docker-container builder loads the single-platform image locally
+      # (`--load`, never `--push`) so it is smoke-tested before any registry
+      # login or push, then promoted without rebuilding.
       - uses: docker/setup-buildx-action@v3
-      - name: Build and push the image
+      - name: Build and smoke-test the image
         # Single-platform manifest (no attestation index) so the recorded digest
         # is the one kubelet reports as the pod imageID.
         run: |
           set -euo pipefail
-          # A dry run loads the image into the local daemon instead of pushing.
-          output=--push; [ "$PUBLISH" = true ] || output=--load
           # The release a node fetches this build as (build.rs): the tag; a
           # dry run keeps the sha-<commit> default.
           artifact=; [ "$PUBLISH" = true ] && artifact=$TAG
-          docker buildx build . \
-            --platform linux/amd64 --provenance=false --sbom=false \
-            --build-arg "GIT_COMMIT=$GITHUB_SHA" \
-            --build-arg "AXE_ARTIFACT=$artifact" \
-            --build-arg "CARGO_BUILD_JOBS=$(nproc)" \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.version=$VERSION" \
-            --tag "$IMAGE:$TAG" "$output" --metadata-file "$RUNNER_TEMP/build.json"
-          digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("containerimage.digest", ""))' "$RUNNER_TEMP/build.json")
-          echo "IMAGE_DIGEST=$digest" >> "$GITHUB_ENV"
-          # A loaded image has no registry digest to address it by.
-          if [ "$PUBLISH" = true ]; then ref="$IMAGE@$digest"; else ref="$IMAGE:$TAG"; fi
-          echo "IMAGE_REF=$ref" >> "$GITHUB_ENV"
-      - name: Smoke-test the image
-        run: |
-          set -euo pipefail
-          [ "$PUBLISH" != true ] || docker pull "$IMAGE_REF"
-          scripts/smoke_image.sh "$IMAGE_REF" "$GITHUB_SHA" "$VERSION"
+          python3 scripts/release_image.py build-and-smoke \
+            --image "$IMAGE" \
+            --tag "$TAG" \
+            --commit "$GITHUB_SHA" \
+            --version "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --artifact "$artifact" \
+            --platform linux/amd64 \
+            --smoke-script scripts/smoke_image.sh \
+            --state-file "$RUNNER_TEMP/image-state.json" \
+            --jobs "$(nproc)"
       - uses: actions/download-artifact@v4
         with:
           name: axe-macos-aarch64
@@ -178,12 +173,13 @@ jobs:
         with:
           name: axe-desktop-beta
           path: ${{ runner.temp }}/desktop
-      - name: Package assets
+      - name: Package and verify release assets
         run: |
           set -euo pipefail
+          python3 scripts/release_image.py verify --state-file "$RUNNER_TEMP/image-state.json"
           dist="$RUNNER_TEMP/dist" stage="$RUNNER_TEMP/stage"
           rm -rf "$dist" "$stage" && mkdir -p "$dist" "$stage/bin" "$stage/macos"
-          cid=$(docker create "$IMAGE_REF")
+          cid=$(docker create "$IMAGE:$TAG")
           docker cp "$cid:/usr/local/bin/axe" "$stage/bin/axe"
           docker rm "$cid" >/dev/null
           test "$("$stage/bin/axe" --version)" = "axe $VERSION (${GITHUB_SHA:0:12})"
@@ -208,6 +204,23 @@ jobs:
           for f in "$bin" "$mac" "$skills" install.sh; do sha256sum "$f" > "$f.sha256"; done
           sha256sum "$bin" "$mac" "$skills" install.sh "${desktop[@]}" > SHA256SUMS
           sha256sum -c SHA256SUMS
+          echo "DIST=$dist" >> "$GITHUB_ENV"
+      - name: Promote the smoke-tested image
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          dry_run=(); [ "$PUBLISH" = true ] || dry_run=(--dry-run)
+          python3 scripts/release_image.py promote \
+            --state-file "$RUNNER_TEMP/image-state.json" \
+            --registry ghcr.io \
+            --github-env "$GITHUB_ENV" \
+            "${dry_run[@]}"
+      - name: Write release notes
+        run: |
+          set -euo pipefail
+          cd "$DIST"
           {
             cat "$RUNNER_TEMP/whats-new.md"
             echo "Axe $VERSION, commit $GITHUB_SHA: Axe Core and Axe (macOS)."
@@ -223,7 +236,7 @@ jobs:
             echo "Image:"
             echo
             echo '```'
-            echo "$IMAGE:$TAG@$IMAGE_DIGEST"
+            echo "$IMAGE:$TAG${IMAGE_DIGEST:+@$IMAGE_DIGEST}"
             echo '```'
             echo
             echo "## Axe"
@@ -240,20 +253,17 @@ jobs:
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
           echo "Release title: Axe $TAG; assets: $(ls | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "DIST=$dist" >> "$GITHUB_ENV"
       - name: Publish the GitHub release
         if: env.PUBLISH == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          case "$IMAGE_DIGEST" in sha256:*) ;; *) echo "::error::missing promoted IMAGE_DIGEST"; exit 1 ;; esac
           pre=(); case "$TAG" in *-*) pre=(--prerelease) ;; esac
           python3 scripts/github_release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --title "Axe $TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" "${pre[@]}" "$DIST"/*
           echo "image: $IMAGE:$TAG@$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
-      - name: Log out
-        if: always() && env.PUBLISH == 'true'
-        run: docker logout ghcr.io
-      - name: Remove the dry-run image
-        if: always() && env.PUBLISH != 'true'
+      - name: Remove the local image
+        if: always()
         run: docker image rm "$IMAGE:${TAG:-none}" || true

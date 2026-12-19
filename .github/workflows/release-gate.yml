@@ -1,0 +1,472 @@
+name: release-gate
+run-name: release-gate ${{ inputs.candidate_sha != '' && inputs.candidate_sha || github.sha }}${{ inputs.dispatch_token != '' && format(' [{0}]', inputs.dispatch_token) || '' }}
+
+# Reusable Stage 1 candidate release gate for tagged v* releases of popodidi/axe.
+#
+# Runs on existing GitHub-hosted runners (ubuntu-latest, macos-15) with zero
+# external credentials:
+#   - Explicit immutable candidate SHA checkout & verification (GITHUB_SHA alone
+#     on workflow_dispatch is never treated as proof of tested SHA).
+#   - Safe evidence reuse when invoked from release.yml on a v* tag whose exact
+#     candidate SHA, lockfiles, workflow, perf config, and crate version already
+#     passed a full release-gate.yml run within 24 hours (fails closed to a full
+#     inline run on any mismatch, staleness, skipped/cancelled job, or API error).
+#   - Unchanged ci.yml (full: true).
+#   - Existing MBT suites with a reproducible fresh candidate seed.
+#   - Real Electron E2E (desktop test:electron under xvfb).
+#   - Native macOS arm64 probe (macos-15 Rust tests + desktop test:macos probe
+#     with honest capability reporting; never claims Linux-as-Mac).
+#   - Self-contained synthetic real-clock profiling (web/perf + desktop/perf
+#     --gate-mode + scripts/perf_gate.py) with raw traces deleted before exit.
+#
+# Stage 1 vs Stage 2 (P4) coverage boundary is emitted explicitly in the
+# sanitized release-gate-evidence.json artifact. Rolling edge (image.yml) is
+# unaffected by this workflow.
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        description: Exact 40-hex candidate commit SHA to verify (defaults to github.sha)
+        type: string
+        required: false
+        default: ""
+      mbt_seed:
+        description: Optional positive 31-bit integer MBT seed override
+        type: string
+        required: false
+        default: ""
+      allow_evidence_reuse:
+        description: Allow safe reuse of verified recent release-gate evidence for the exact candidate identity
+        type: boolean
+        required: false
+        default: true
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact 40-hex candidate commit SHA on main to validate
+        type: string
+        required: true
+      mbt_seed:
+        description: Optional positive 31-bit integer MBT seed override
+        type: string
+        required: false
+        default: ""
+      dispatch_token:
+        description: Optional unique caller correlation token
+        type: string
+        required: false
+        default: ""
+      calibration_probe_only:
+        description: Non-publishing hosted variance calibration probe (never clears release publication)
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+# Never cancel active candidate validation when newer commits land on main.
+concurrency:
+  group: release-gate-${{ inputs.candidate_sha != '' && inputs.candidate_sha || github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  candidate-meta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      candidate_sha: ${{ steps.ident.outputs.candidate_sha }}
+      mbt_seed: ${{ steps.ident.outputs.mbt_seed }}
+      crate_version: ${{ steps.ident.outputs.crate_version }}
+      reuse_valid: ${{ steps.reuse.outputs.reuse_valid }}
+      reused_run_id: ${{ steps.reuse.outputs.reused_run_id }}
+      reused_run_attempt: ${{ steps.reuse.outputs.reused_run_attempt }}
+    steps:
+      - name: Determine requested candidate SHA
+        id: req
+        run: |
+          set -euo pipefail
+          sha="${{ inputs.candidate_sha }}"
+          if [ -z "$sha" ]; then
+            sha="$GITHUB_SHA"
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.req.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify candidate SHA, main ancestry, and compute identity
+        id: ident
+        run: |
+          set -euo pipefail
+          target="${{ steps.req.outputs.sha }}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            git merge-base --is-ancestor "$target" origin/main \
+              || { echo "::error::$target is not on origin/main"; exit 1; }
+          fi
+          python3 scripts/release_gate_evidence.py compute-identity \
+            --repo-root . \
+            --candidate-sha "$target" \
+            --expected-github-sha "$GITHUB_SHA" \
+            --mbt-seed "${{ inputs.mbt_seed }}" \
+            --out "$RUNNER_TEMP/candidate-identity.json" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Check trustworthy equivalent gate evidence for safe reuse
+        id: reuse
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] && [ "${{ inputs.allow_evidence_reuse }}" = "true" ] && [ "${{ inputs.calibration_probe_only }}" != "true" ]; then
+            python3 scripts/release_gate_evidence.py check-reuse \
+              --repo "$GITHUB_REPOSITORY" \
+              --workflow-file release-gate.yml \
+              --identity "$RUNNER_TEMP/candidate-identity.json" \
+              --current-run-id "$GITHUB_RUN_ID" \
+              --out-evidence "$RUNNER_TEMP/reused-evidence.json" \
+              --github-output "$GITHUB_OUTPUT"
+          else
+            echo "reuse_valid=false" >> "$GITHUB_OUTPUT"
+            echo "reused_run_id=" >> "$GITHUB_OUTPUT"
+            echo "reused_run_attempt=" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-identity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate-identity.json
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: steps.reuse.outputs.reuse_valid == 'true'
+        with:
+          name: reused-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reused-evidence.json
+          retention-days: 1
+
+  ci:
+    needs: candidate-meta
+    if: needs.candidate-meta.outputs.reuse_valid != 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+
+  mbt-fresh-seed:
+    needs: candidate-meta
+    if: needs.candidate-meta.outputs.reuse_valid != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      AXE_MBT_SEED: ${{ needs.candidate-meta.outputs.mbt_seed }}
+      PROPTEST_RNG_SEED: ${{ needs.candidate-meta.outputs.mbt_seed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate-meta.outputs.candidate_sha }}
+          persist-credentials: false
+      - name: Verify checked-out SHA
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          test "$actual" = "${{ needs.candidate-meta.outputs.candidate_sha }}"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Rust MBT suites with fresh candidate seed
+        run: |
+          set -euo pipefail
+          echo "Running Rust MBT with seed=$AXE_MBT_SEED"
+          cargo test --locked -p axe-core --test iam_mbt --test bot_contexts_mbt --test chat_mbt --test task_lifecycle_mbt --test services_routines_mbt --test tunnel_mbt
+          cargo test --locked -p axe-node --test self_upgrade_mbt
+          cargo test --locked -p axe-os --test node_isolation model_based_nodes_run_only_their_work_and_bots_change_only_theirs
+      - name: TypeScript unit MBT suites with fresh candidate seed
+        run: |
+          set -euo pipefail
+          npm ci
+          npm test -w @axe-os/ui -w @axe-os/data-hub -w desktop
+      - name: Rendered browser MBT suites with fresh candidate seed
+        run: |
+          set -euo pipefail
+          cd web && npx playwright install chromium
+          npx playwright test tests/telegram.mbt.spec.ts tests/portal.mbt.spec.ts --workers=1
+          cd ../packages/ui && npx playwright test tests/overlays.mbt.spec.ts --workers=1
+
+  electron-e2e:
+    needs: candidate-meta
+    if: needs.candidate-meta.outputs.reuse_valid != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate-meta.outputs.candidate_sha }}
+          persist-credentials: false
+      - name: Verify checked-out SHA
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          test "$actual" = "${{ needs.candidate-meta.outputs.candidate_sha }}"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Verify xvfb availability
+        run: |
+          set -euo pipefail
+          command -v xvfb-run >/dev/null || { echo "::error::xvfb-run unavailable"; exit 1; }
+      - name: Build embedded dashboard and axe binary
+        run: |
+          set -euo pipefail
+          npm ci
+          npm -w web run build
+          cargo build --locked -p axe-os
+      - name: Run real Electron E2E suite under xvfb
+        run: |
+          set -euo pipefail
+          xvfb-run -a npm -w desktop run test:electron
+
+  macos-probe:
+    needs: candidate-meta
+    if: needs.candidate-meta.outputs.reuse_valid != 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate-meta.outputs.candidate_sha }}
+          persist-credentials: false
+      - name: Verify checked-out SHA
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          test "$actual" = "${{ needs.candidate-meta.outputs.candidate_sha }}"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Run native macOS Rust tests
+        run: |
+          set -euo pipefail
+          cargo test --locked -p axe-core -p axe-service
+      - name: Probe desktop test:macos capability on hosted macos-15
+        run: |
+          set -euo pipefail
+          os_name="$(sw_vers -productName) $(sw_vers -productVersion)"
+          arch="$(uname -m)"
+          cores="$(sysctl -n hw.ncpu)"
+          npm ci
+          cargo build --locked --release -p axe-os
+          set +e
+          AXE_BIN="$PWD/target/release/axe" npm -w desktop run test:macos >"$RUNNER_TEMP/test-macos.log" 2>&1
+          rc=$?
+          set -e
+          tail -n 60 "$RUNNER_TEMP/test-macos.log" || true
+          if [ "$rc" -eq 0 ]; then
+            tm_status="passed"
+            tm_note="desktop test:macos passed on hosted $os_name ($arch)"
+          elif grep -qiE "Could not find domain|launchctl|WindowServer|GUI session|Failed to launch" "$RUNNER_TEMP/test-macos.log"; then
+            tm_status="unavailable_on_hosted_vm"
+            tm_note="hosted macos-15 VM lacks interactive GUI/launchd domain required by desktop test:macos (exit $rc)"
+          else
+            tm_status="failed"
+            tm_note="desktop test:macos failed on hosted $os_name ($arch) with exit $rc"
+          fi
+          python3 - "$RUNNER_TEMP/macos-capability.json" "${{ needs.candidate-meta.outputs.candidate_sha }}" "$os_name" "$arch" "$cores" "$tm_status" "$tm_note" <<'PY'
+          import json, sys
+          out, sha, os_name, arch, cores, tm_status, tm_note = sys.argv[1:]
+          payload = {
+              "candidate_sha": sha,
+              "os": os_name,
+              "arch": arch,
+              "cpu_cores": int(cores),
+              "rust_tests_status": "success",
+              "test_macos_status": tm_status,
+              "test_macos_note": tm_note,
+              "hardware_metrics_status": "unavailable",
+              "hardware_metrics_note": "GitHub-hosted macos-15 VM cannot measure physical Metal 120Hz or powermetrics wakeups",
+          }
+          with open(out, "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, indent=2)
+              fh.write("\n")
+          print(json.dumps(payload, indent=2))
+          PY
+          if [ "$tm_status" = "failed" ]; then
+            echo "::error::$tm_note"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-capability-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-capability.json
+          retention-days: 1
+
+  perf-gate:
+    needs: candidate-meta
+    if: needs.candidate-meta.outputs.reuse_valid != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate-meta.outputs.candidate_sha }}
+          persist-credentials: false
+      - name: Verify checked-out SHA
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          test "$actual" = "${{ needs.candidate-meta.outputs.candidate_sha }}"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Build synthetic profiling targets (PROFILE_BUILD=1)
+        run: |
+          set -euo pipefail
+          command -v xvfb-run >/dev/null || { echo "::error::xvfb-run unavailable"; exit 1; }
+          npm ci
+          PROFILE_BUILD=1 npm -w web run build
+          cd web && npx playwright install chromium && cd ..
+          cargo build --locked -p axe-os
+          PROFILE_BUILD=1 npm -w desktop run build
+      - name: Run web real-clock synthetic perf gate
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/perf-verdicts"
+          cal_flag=()
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.calibration_probe_only }}" != "true" ]; then
+            cal_flag=(--require-hosted-calibration)
+          fi
+          node web/perf/adapter.mjs run \
+            --gate-mode \
+            --out "$RUNNER_TEMP/perf-web" \
+            --seed "${{ needs.candidate-meta.outputs.mbt_seed }}" \
+            --baseline web/perf/baseline.ubuntu-xvfb.json \
+            "${cal_flag[@]}"
+          cp "$RUNNER_TEMP/perf-web/verdict.json" "$RUNNER_TEMP/perf-verdicts/web-verdict.json"
+      - name: Run desktop real-clock synthetic perf gate under xvfb
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/perf-verdicts"
+          cal_flag=()
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.calibration_probe_only }}" != "true" ]; then
+            cal_flag=(--require-hosted-calibration)
+          fi
+          xvfb-run -a node desktop/perf/adapter.mjs run \
+            --gate-mode \
+            --out "$RUNNER_TEMP/perf-desktop" \
+            --seed "${{ needs.candidate-meta.outputs.mbt_seed }}" \
+            --baseline desktop/perf/baseline.ubuntu-xvfb.json \
+            "${cal_flag[@]}"
+          cp "$RUNNER_TEMP/perf-desktop/verdict.json" "$RUNNER_TEMP/perf-verdicts/desktop-verdict.json"
+      - name: Delete raw profiling directories before exit
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/perf-web" "$RUNNER_TEMP/perf-desktop"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-verdicts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/perf-verdicts
+          retention-days: 7
+          if-no-files-found: ignore
+
+  gate-verdict:
+    needs: [candidate-meta, ci, mbt-fresh-seed, electron-e2e, macos-probe, perf-gate]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate-meta.outputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: candidate-identity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-inputs
+      - uses: actions/download-artifact@v4
+        if: needs.candidate-meta.outputs.reuse_valid == 'true'
+        continue-on-error: true
+        with:
+          name: reused-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-inputs
+      - uses: actions/download-artifact@v4
+        if: needs.candidate-meta.outputs.reuse_valid != 'true'
+        continue-on-error: true
+        with:
+          name: perf-verdicts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-inputs/perf-verdicts
+      - uses: actions/download-artifact@v4
+        if: needs.candidate-meta.outputs.reuse_valid != 'true'
+        continue-on-error: true
+        with:
+          name: macos-capability-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-inputs
+      - name: Build and enforce candidate release gate evidence
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.candidate-meta.result }}" != "success" ]; then
+            echo "::error::candidate-meta failed (${{ needs.candidate-meta.result }})"
+            exit 1
+          fi
+          extra=()
+          if [ "${{ needs.candidate-meta.outputs.reuse_valid }}" = "true" ]; then
+            extra=(--reused-evidence "$RUNNER_TEMP/gate-inputs/reused-evidence.json")
+          else
+            extra=(
+              --web-verdict "$RUNNER_TEMP/gate-inputs/perf-verdicts/web-verdict.json"
+              --desktop-verdict "$RUNNER_TEMP/gate-inputs/perf-verdicts/desktop-verdict.json"
+              --macos-capability "$RUNNER_TEMP/gate-inputs/macos-capability.json"
+            )
+          fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.calibration_probe_only }}" = "true" ]; then
+            extra+=(--calibration-probe-only)
+          fi
+          python3 scripts/release_gate_evidence.py build-evidence \
+            --identity "$RUNNER_TEMP/gate-inputs/candidate-identity.json" \
+            --github-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --event-name "$GITHUB_EVENT_NAME" \
+            --workflow-ref "$GITHUB_WORKFLOW_REF" \
+            --dispatch-token "${{ inputs.dispatch_token }}" \
+            --ci-result "${{ needs.ci.result }}" \
+            --mbt-result "${{ needs.mbt-fresh-seed.result }}" \
+            --electron-result "${{ needs.electron-e2e.result }}" \
+            --macos-result "${{ needs.macos-probe.result }}" \
+            --perf-result "${{ needs.perf-gate.result }}" \
+            "${extra[@]}" \
+            --out "$RUNNER_TEMP/release-gate-evidence.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-gate-evidence
+          path: ${{ runner.temp }}/release-gate-evidence.json
+          retention-days: 14
+          if-no-files-found: ignore
