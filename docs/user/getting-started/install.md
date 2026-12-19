@@ -129,7 +129,7 @@ axe upgrade --channel edge --check
 axe upgrade --channel edge
 ```
 
-Edge builds name their commit (`axe --version`: `axe 0.14.0
+Edge builds name their commit (`axe --version`: `axe 0.15.0
 (9f7d44577c6b)`), and `axe upgrade --check` says the build is of `main`. To go
 back, remove the setting (or set `channel = "stable"`) and run:
 

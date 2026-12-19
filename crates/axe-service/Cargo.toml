@@ -1,6 +1,6 @@
 [package]
 name = "axe-service"
-version = "0.14.0"
+version = "0.15.0"
 edition.workspace = true
 rust-version.workspace = true
 description = "axe's service layer: the operation registry the HTTP API and the CLI are derived from, and the one place their access checks run"

@@ -4,6 +4,26 @@ User-facing changes per release, newest first. Each `## vX.Y.Z` section is
 written in the release's version-bump pull request and opens that release's
 GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
+## v0.15.0
+
+Upgrading from v0.14.0: the server moves the database from schema v57 to v58 in place on first open (v58 adds the shared metadata-only substring search index); back up first (`axe backup`). (#611)
+
+### Highlights
+
+- **Shared metadata-only substring search (`GET /api/search`) and per-kind refs IAM.** Search bots, tasks, docs, and blobs across a normalized substring index (FTS5 trigram for 3+ characters, short-query support for 1–2 characters including CJK, and contextual recents for empty queries) with per-kind IAM enforced on both `GET /api/search` and `GET /api/refs`. Schema v58 (additive). See [API reference](https://github.com/popodidi/axe/blob/main/docs/user/reference/api.md). (#611)
+- **Canvas split workspace, browser panes, and generated components in Axe.** Open tasks, docs (with focused reading mode and a read-only source code viewer), blobs, authenticated Control Plane views, and live web pages (`axe.browser`, plus **Open in browser** from `⌘K`) in resizable split panes beside chat. Includes bundled presets, generated canvas components, detailed task run traces, RC workspace controls with scoped screenshots, `⌘W` to close the active pane (`⇧⌘W` for the window), and shared `@axe-os/ui` primitives. (#621, #623, #624, #625, #626, #629, #631, #637, #639, #642, #644, #645, #652, #653, #654, #655)
+- **Inline `@` mentions, slash-command picker, and editable/archivable chat threads.** Mention bots, tasks, docs, and blobs inline with a caret-anchored `@` picker, start threads atomically with `/thread` from the new slash-command picker, rename or archive owner chats and threads (also available to bots for their own owner chats and threads), and manage threads in a dedicated unread-first sidebar with smooth row reordering and stable unread visibility. (#615, #622, #628, #635, #643, #647, #649, #656)
+- **Bots can manage their own backup runtime and own-area selection rules.** Bots may now set or clear their own `backup` runtime (validated against enabled runtimes reported by their node) and manage their own-area routing rules without exposing primary runtime, repos, labels, or node placement changes. (#651)
+- **Axe app rename, streamlined chat modes, and granular RC consent scopes.** The macOS app display name is now **Axe** (preserving in-place upgrades and Keychain `safeStorage` continuity), chat surfaces focus on Full chat, Side chat, and HUD pill modes with lag-free resizing, `⌘K` adds discoverable atomic filter pills and primitive search, and Desktop remote-control consent supports action, run, and bot scopes. (#620, #630, #634, #636, #646, #648)
+- **Native axe chat included in owner attention statistics.** Owner attention metrics now count native axe chat activity alongside Telegram. (#616)
+
+### Changes and fixes
+
+- **Desktop polish and fixes.**
+  - Preserved draft attachments across chat, thread, view, and profile switches, and flattened Settings navigation. (#627, #633)
+  - Fixed Backspace/Delete removing composer line breaks, macOS fullscreen toolbar alignment and title-bar dragging over scrolled lists, task specification Markdown list spacing, image-heavy bubble height limits, inline mention pill alignment, and centered RC status indicators. (#614, #617, #618, #619, #632, #640, #641)
+  - Synced user documentation with recent Desktop and Core changes. (#657)
+
 ## v0.14.0
 
 Upgrading from v0.13.0: the server moves the database from schema v55 to v57 in place on first open (v56 adds nullable `nodes.stt_model` for per-node speech-to-text models; v57 adds `client_version` on chat messages and wakes); back up first (`axe backup`). (#562, #571)
