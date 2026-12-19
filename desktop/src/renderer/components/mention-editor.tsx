@@ -10,6 +10,14 @@
  * - Live permission-safe label resolution via `useHubRefs` (never caches protected
  *   titles in doc attrs or `DraftStore`).
  */
+import {
+  baseKeymap,
+  chainCommands,
+  deleteSelection,
+  joinBackward,
+  joinForward,
+  splitBlock,
+} from "prosemirror-commands";
 import { closeHistory, history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import type { Node as PMNode } from "prosemirror-model";
@@ -359,13 +367,6 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         }
       };
 
-      const splitParagraph = (state: EditorState, dispatch?: (tr: EditorState["tr"]) => void) => {
-        if (dispatch) {
-          dispatch(state.tr.split(state.selection.from).scrollIntoView());
-        }
-        return true;
-      };
-
       const atomicBackspace = (state: EditorState, dispatch?: (tr: EditorState["tr"]) => void) => {
         const { selection } = state;
         if (!selection.empty) return false;
@@ -398,6 +399,9 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         return false;
       };
 
+      const backspaceCommand = chainCommands(atomicBackspace, deleteSelection, joinBackward);
+      const deleteCommand = chainCommands(atomicDelete, deleteSelection, joinForward);
+
       const state = EditorState.create({
         schema: mentionSchema,
         plugins: [
@@ -406,10 +410,17 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
             "Mod-z": undo,
             "Mod-Shift-z": redo,
             "Mod-y": redo,
-            "Shift-Enter": splitParagraph,
-            Backspace: atomicBackspace,
-            Delete: atomicDelete,
+            "Shift-Enter": splitBlock,
+            "Mod-Enter": splitBlock,
+            Backspace: backspaceCommand,
+            "Mod-Backspace": backspaceCommand,
+            "Shift-Backspace": backspaceCommand,
+            "Alt-Backspace": backspaceCommand,
+            Delete: deleteCommand,
+            "Mod-Delete": deleteCommand,
+            "Alt-Delete": deleteCommand,
           }),
+          keymap(baseKeymap),
         ],
       });
 
