@@ -332,22 +332,41 @@ fn axe_rc_watch_streams_snapshot_patches_unwatch_offline_and_denies_bots() {
     let client_thread = std::thread::spawn(move || {
         let mut active: Vec<u64> = Vec::new();
         let mut rev: u64 = 0;
+        let mut flood: Option<(u64, u64)> = None;
+        let flood_pad = "x".repeat(32 * 1024);
         loop {
             while let Ok(patch) = push_rx.try_recv() {
                 if patch["__flood"].as_bool() == Some(true) {
                     if let Some(&sid) = active.last() {
-                        for i in 0..80 {
-                            let ev = json!({"type": "rc_event", "sid": sid, "body": {"type": "patch", "rev": i + 100, "patch": {"companion.width": 320 + i}}});
-                            if ws.send(tungstenite::Message::text(ev.to_string())).is_err() {
-                                return;
-                            }
-                        }
+                        flood = Some((sid, 0));
+                        let _ = ws
+                            .get_ref()
+                            .set_read_timeout(Some(Duration::from_millis(1)));
                     }
                     continue;
                 }
                 rev += 1;
                 for &sid in &active {
                     let ev = json!({"type": "rc_event", "sid": sid, "body": {"type": "patch", "rev": rev, "patch": patch}});
+                    if ws.send(tungstenite::Message::text(ev.to_string())).is_err() {
+                        return;
+                    }
+                }
+            }
+            if let Some((sid, ref mut sent)) = flood {
+                // Keep sending sizable events in batches until the server saturates the
+                // unconsumed TCP socket buffer, fills WATCH_BUFFER, and sends rc_unwatch.
+                for _ in 0..16 {
+                    if *sent >= 2048 {
+                        flood = None;
+                        let _ = ws
+                            .get_ref()
+                            .set_read_timeout(Some(Duration::from_millis(50)));
+                        break;
+                    }
+                    let i = *sent;
+                    *sent += 1;
+                    let ev = json!({"type": "rc_event", "sid": sid, "body": {"type": "patch", "rev": i + 100, "patch": {"companion.width": 320 + i, "pad": flood_pad}}});
                     if ws.send(tungstenite::Message::text(ev.to_string())).is_err() {
                         return;
                     }
@@ -385,6 +404,12 @@ fn axe_rc_watch_streams_snapshot_patches_unwatch_offline_and_denies_bots() {
                         Some("rc_unwatch") => {
                             let sid = q["sid"].as_u64().unwrap();
                             active.retain(|&s| s != sid);
+                            if flood.is_some_and(|(fsid, _)| fsid == sid) {
+                                flood = None;
+                                let _ = ws
+                                    .get_ref()
+                                    .set_read_timeout(Some(Duration::from_millis(50)));
+                            }
                             unwatched_c.lock().unwrap().push(sid);
                         }
                         _ => {}
@@ -449,13 +474,14 @@ fn axe_rc_watch_streams_snapshot_patches_unwatch_offline_and_denies_bots() {
         std::thread::sleep(Duration::from_millis(25));
     }
 
-    // Slow consumer on a raw TCP SSE socket: stop reading after headers, flood > WATCH_BUFFER -> rc_unwatch!
+    // Slow consumer on a raw TCP SSE socket: never read while Desktop floods enough
+    // data to fill the loopback TCP socket buffers + WATCH_BUFFER -> rc_unwatch + rc_slow.
     let host = srv.url.trim_start_matches("http://");
     let mut slow = TcpStream::connect(host).unwrap();
     slow.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     write!(
         slow,
-        "GET /api/rc/clients/watch-mac/watch HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {TOKEN}\r\nAccept: text/event-stream\r\n\r\n"
+        "GET /api/rc/clients/watch-mac/watch HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {TOKEN}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n"
     )
     .unwrap();
     // Wait until server registers the slow watch.
@@ -474,7 +500,29 @@ fn axe_rc_watch_streams_snapshot_patches_unwatch_offline_and_denies_bots() {
         );
         std::thread::sleep(Duration::from_millis(25));
     }
-    drop(slow);
+    // Draining the evicted slow socket yields the terminal `rc_slow` error frame.
+    let mut slow_reader = BufReader::new(slow);
+    let mut saw_rc_slow = false;
+    loop {
+        line.clear();
+        let n = slow_reader.read_line(&mut line).unwrap();
+        if n == 0 {
+            break;
+        }
+        if let Some(payload) = line.strip_prefix("data: ") {
+            if let Ok(v) = serde_json::from_str::<Value>(payload.trim()) {
+                if v["type"] == "error" && v["code"] == "rc_slow" {
+                    saw_rc_slow = true;
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        saw_rc_slow,
+        "evicted slow consumer did not receive terminal rc_slow event"
+    );
+    drop(slow_reader);
 
     // Start a second CLI watch, then disconnect Desktop -> terminal `offline` event.
     let mut child2 = Command::new(env!("CARGO_BIN_EXE_axe"))
