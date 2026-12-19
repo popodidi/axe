@@ -45,6 +45,7 @@ import {
 import type { TaskEvent, TaskRun } from "@axe-os/api-types";
 import type { RunLogSnapshot, RunMetaSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost } from "../../../shared/canvas/contract";
+import { canvasMarkdownUrlTransform } from "../markdown-media";
 import styles from "./task-run-trace.module.css";
 
 type RunStateTone = "running" | "completed" | "unknown" | "failed";
@@ -178,7 +179,12 @@ const ConversationEntry = memo(
             <>
               <h3 className={styles.role}>{entry.label}</h3>
               <div className={styles.markdown}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  skipHtml
+                  urlTransform={canvasMarkdownUrlTransform}
+                  components={mdComponents}
+                >
                   {entry.body}
                 </ReactMarkdown>
               </div>
@@ -211,7 +217,12 @@ const ConversationEntry = memo(
             <details>
               <summary>Thinking · available text</summary>
               <div className={styles.markdown}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  skipHtml
+                  urlTransform={canvasMarkdownUrlTransform}
+                  components={mdComponents}
+                >
                   {entry.body}
                 </ReactMarkdown>
               </div>
@@ -334,7 +345,12 @@ function PromptBox({
         <pre className={styles.codeBlock}>{file.text}</pre>
       ) : (
         <div className={`${styles.promptRendered} ${styles.markdown}`}>
-          <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            skipHtml
+            urlTransform={canvasMarkdownUrlTransform}
+            components={mdComponents}
+          >
             {file.text}
           </ReactMarkdown>
         </div>

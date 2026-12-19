@@ -1,0 +1,36 @@
+.img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+
+.clickable {
+  cursor: pointer;
+}
+
+.unavailable {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-snug);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+}
+
+.unavailableAlt {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.unavailableNote {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}

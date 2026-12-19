@@ -240,7 +240,12 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     from selection, language cue, optional line wrap, bounded highlighting on
     large files, and exact source copy without line numbers or active
     execution, while unknown text files fall back to whitespace-preserving
-    plain text),
+    plain text; Markdown docs and task specifications resolve canonical
+    `blob:<sha256>` image references—alongside relative or active-server
+    `/api/blobs/<sha256>` and `/b/<sha256>` paths—through Main's authenticated
+    profile-scoped `axe-blob://` protocol without expiring links, route clicks
+    to `axe.blob`, reject browser object URLs and unsafe schemes, and show an
+    accessible alt-text fallback when a blob is unavailable),
     `axe.blob` (image fit/actual and text previews over `axe-blob://`), and
     `axe.task` (`Spec | Artifacts | Events | Runs`, where **Runs** lists actual
     runs with status, duration, and runtime/model and opens an in-pane Control

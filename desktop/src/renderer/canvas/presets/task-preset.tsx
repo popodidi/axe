@@ -16,6 +16,7 @@ import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contrac
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
+import { CanvasMarkdownImage, canvasMarkdownUrlTransform } from "../markdown-media";
 import { TaskRunsSection } from "./task-run-trace";
 import styles from "./task-preset.module.css";
 
@@ -138,8 +139,15 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           {children}
         </a>
       ),
+      img: ({ src, alt }) => (
+        <CanvasMarkdownImage
+          src={typeof src === "string" ? src : undefined}
+          alt={alt}
+          originPaneId={pane.paneId}
+        />
+      ),
     }),
-    [openHref],
+    [openHref, pane.paneId],
   );
 
   if (!taskSnap || taskSnap.status === "loading" || taskSnap.status === "idle") {
@@ -252,7 +260,12 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
         <PaneSection title="Specification">
           {task.detail ? (
             <div className={styles.spec}>
-              <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                skipHtml
+                urlTransform={canvasMarkdownUrlTransform}
+                components={mdComponents}
+              >
                 {task.detail}
               </ReactMarkdown>
             </div>

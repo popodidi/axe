@@ -35,6 +35,7 @@ import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contrac
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
+import { CanvasMarkdownImage, canvasMarkdownUrlTransform } from "../markdown-media";
 import { CodeViewer } from "./code-viewer";
 import styles from "./doc-preset.module.css";
 
@@ -206,12 +207,13 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
           {children}
         </a>
       ),
-      img: ({ src, alt }) => {
-        const s = typeof src === "string" ? src : "";
-        const blobMatch = /\/(?:api\/blobs|b)\/([0-9a-f]{64})/i.exec(s);
-        const resolvedSrc = blobMatch ? api.blobUrl(blobMatch[1].toLowerCase()) : s;
-        return <img src={resolvedSrc} alt={alt ?? ""} />;
-      },
+      img: ({ src, alt }) => (
+        <CanvasMarkdownImage
+          src={typeof src === "string" ? src : undefined}
+          alt={alt}
+          originPaneId={pane.paneId}
+        />
+      ),
     };
 
     const renderFileBody = (filePath: string, content: string, contentType?: string, markdownText?: string) => {
@@ -219,7 +221,12 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       if (kind === "markdown") {
         return (
           <div className={styles.prose} data-doc-kind="markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              skipHtml
+              urlTransform={canvasMarkdownUrlTransform}
+              components={mdComponents}
+            >
               {markdownText ?? content}
             </ReactMarkdown>
           </div>

@@ -11,9 +11,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { parseRef, refWords } from "../../shared/refs";
+import { refWords } from "../../shared/refs";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
+import { isSafeAxeRefUrl } from "../canvas/markdown-media";
 import styles from "./markdown.module.css";
 
 function textOf(node: ReactNode): string {
@@ -134,7 +135,7 @@ export function Markdown({ text, refs, renderRef }: { text: string; refs?: Reado
       <ReactMarkdown
         remarkPlugins={plugins}
         skipHtml
-        urlTransform={(url) => (parseRef(url) ? url : defaultUrlTransform(url))}
+        urlTransform={(url) => (isSafeAxeRefUrl(url) ? url.trim() : defaultUrlTransform(url))}
         components={components}
       >
         {text}
