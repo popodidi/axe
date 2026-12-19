@@ -100,12 +100,39 @@
   padding-left: var(--space-3);
 }
 
+.folderFiles {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.folderSection {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
 .fileName {
-  margin: 0 0 var(--space-1);
+  margin: 0;
   font-family: var(--font-mono);
   font-size: var(--text-label);
   line-height: var(--lh-label);
   font-weight: var(--weight-medium);
+}
+
+.image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.binaryNotice {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  color: var(--text-secondary);
 }
 
 .commentsPanel {

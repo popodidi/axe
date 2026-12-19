@@ -69,6 +69,20 @@ export { formatTaskStateLabel } from "./lib/task-status";
 export { StateBadge, Facts, Chips, PaneSection, type Tone, type Fact } from "./components/side-pane-primitives";
 export { StoreFacts } from "./components/store-facts";
 export {
+  codeLanguage,
+  codeLanguageLabel,
+  docKind,
+  highlightLines,
+  HIGHLIGHT_CHARS,
+  imageSrc,
+  imageType,
+  isBinary,
+  parseDelimited,
+  prettyJson,
+  type DocKind,
+  type Token,
+} from "./lib/doc-render";
+export {
   DocPageLayout,
   DocRailHeader,
   DocRailFacts,

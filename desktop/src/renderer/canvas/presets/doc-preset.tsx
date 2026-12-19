@@ -16,12 +16,14 @@ import {
   Alert,
   DocClipped,
   DocHistoryList,
+  docKind,
   DocOldVersionNotice,
   DocPageLayout,
   DocRailFacts,
   DocRailHeader,
   formatBytes,
   fullDate,
+  imageSrc,
   Skeleton,
   slugify,
   splitFrontmatter,
@@ -33,6 +35,7 @@ import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contrac
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
+import { CodeViewer } from "./code-viewer";
 import styles from "./doc-preset.module.css";
 
 function nodeText(node: ReactNode): string {
@@ -53,6 +56,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
   const railTab: DocRailTab = pane.config.railTab === "comments" ? "comments" : "info";
   const tocOpen = pane.config.tocOpen !== false;
   const readingMode = pane.config.readingMode === true;
+  const codeWrap = pane.config.codeWrap === true;
 
   const [docSnap, setDocSnap] = useState<DocDetailSnapshot | null>(null);
   const [logSnap, setLogSnap] = useState<DocLogSnapshot | null>(null);
@@ -101,10 +105,23 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
   const versions = logSnap?.versions ?? [];
   const comments = commentsSnap?.comments?.comments ?? [];
 
-  const split = useMemo(() => {
+  const singleKind = useMemo(() => {
     if (!doc || doc.kind === "folder") return null;
-    return splitFrontmatter(doc.content ?? "");
+    return docKind(doc.path, doc.content ?? "", doc.content_type);
   }, [doc]);
+
+  const isMarkdown = useMemo(() => {
+    if (!doc) return false;
+    if (doc.kind === "folder" && Array.isArray(doc.files)) {
+      return doc.files.some((f) => docKind(f.path || doc.path, f.content) === "markdown");
+    }
+    return singleKind === "markdown";
+  }, [doc, singleKind]);
+
+  const split = useMemo(() => {
+    if (!doc || doc.kind === "folder" || singleKind !== "markdown") return null;
+    return splitFrontmatter(doc.content ?? "");
+  }, [doc, singleKind]);
 
   const jumpToHeading = useCallback(
     (id: string) => {
@@ -131,6 +148,16 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       config: readingMode && nextOpen ? { tocOpen: true, readingMode: false } : { tocOpen: nextOpen },
     });
   };
+
+  const setCodeWrap = useCallback(
+    (nextWrap: boolean) => {
+      workspace.getState().configurePane(pane.paneId, {
+        mode: "patch",
+        config: { codeWrap: nextWrap },
+      });
+    },
+    [pane.paneId, workspace],
+  );
 
   const selectVersion = (nextVersion?: string) => {
     workspace.getState().configurePane(pane.paneId, {
@@ -187,25 +214,68 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       },
     };
 
-    return (
-      <div className={styles.prose}>
-        {doc.kind === "folder" && Array.isArray(doc.files) ? (
-          doc.files.map((f) => (
-            <section key={f.path}>
+    const renderFileBody = (filePath: string, content: string, contentType?: string, markdownText?: string) => {
+      const kind = docKind(filePath, content, contentType);
+      if (kind === "markdown") {
+        return (
+          <div className={styles.prose} data-doc-kind="markdown">
+            <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+              {markdownText ?? content}
+            </ReactMarkdown>
+          </div>
+        );
+      }
+      if (kind === "code" || kind === "html") {
+        return (
+          <CodeViewer
+            source={content}
+            path={filePath}
+            contentType={contentType}
+            mode="code"
+            wrap={codeWrap}
+            onWrapChange={setCodeWrap}
+          />
+        );
+      }
+      if (kind === "image") {
+        const src = imageSrc(filePath, content, contentType);
+        if (src) {
+          return <img className={styles.image} src={src} alt={filePath} data-doc-kind="image" />;
+        }
+      }
+      if (kind === "binary") {
+        return (
+          <p className={styles.binaryNotice} data-doc-kind="binary">
+            Binary content, no inline preview.
+          </p>
+        );
+      }
+      return (
+        <CodeViewer
+          source={content}
+          path={filePath}
+          contentType={contentType}
+          mode="text"
+          wrap={codeWrap}
+          onWrapChange={setCodeWrap}
+        />
+      );
+    };
+
+    if (doc.kind === "folder" && Array.isArray(doc.files)) {
+      return (
+        <div className={styles.folderFiles}>
+          {doc.files.map((f) => (
+            <section key={f.path} className={styles.folderSection}>
               <h2 className={styles.fileName}>{f.path}</h2>
-              <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
-                {f.content}
-              </ReactMarkdown>
+              {renderFileBody(f.path || doc.path, f.content)}
             </section>
-          ))
-        ) : (
-          <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
-            {bodyText}
-          </ReactMarkdown>
-        )}
-      </div>
-    );
-  }, [api, bodyText, doc, jumpToHeading, links, pane.paneId]);
+          ))}
+        </div>
+      );
+    }
+    return renderFileBody(doc.path, doc.content ?? "", doc.content_type, bodyText);
+  }, [api, bodyText, codeWrap, doc, jumpToHeading, links, pane.paneId, setCodeWrap]);
 
   if (!docSnap || docSnap.status === "loading" || docSnap.status === "idle") {
     return (
@@ -235,7 +305,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
         containerMode="pane"
         readingMode={readingMode}
         scrollBox={scrollBoxRef}
-        markdown
+        markdown={isMarkdown}
         bodyKey={`${doc.path}:${doc.version}`}
         tocMin={2}
         tocPinned={tocOpen}

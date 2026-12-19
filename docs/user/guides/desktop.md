@@ -208,11 +208,18 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   Main-hosted data hub (`@axe-os/data-hub`):
   - **Read-only viewers, browser/POC panes & preserved chat:** `axe.doc` (with
     the left `Contents` rail on wide panes and a collapsible `Contents`
-    disclosure on narrow panes, plus `Info | Comments`, version history, and a
-    per-pane **Enter / Exit reading mode** toggle in the pane header that
-    slides away the metadata/history rail, collapses `Contents`, and expands
-    the document body across the freed pane width while preserving scroll
-    position, text selection, and prior rail state on exit),
+    disclosure on narrow panes for Markdown docs, plus `Info | Comments`,
+    version history, and a per-pane **Enter / Exit reading mode** toggle in the
+    pane header that slides away the metadata/history rail, collapses
+    `Contents`, and expands the document body across the freed pane width while
+    preserving scroll position, text selection, and prior rail state on exit;
+    recognized source/config files such as Python, TypeScript/JavaScript, Rust,
+    Shell, JSON, YAML, TOML, and HTML render in a read-only monospaced code
+    viewer with light/dark syntax colors, a quiet line-number gutter excluded
+    from selection, language cue, optional line wrap, bounded highlighting on
+    large files, and exact source copy without line numbers or active
+    execution, while unknown text files fall back to whitespace-preserving
+    plain text),
     `axe.blob` (image fit/actual and text previews over `axe-blob://`), and
     `axe.task` (`Spec | Artifacts | Events | Runs`, where **Runs** lists actual
     runs with status, duration, and runtime/model and opens an in-pane Control

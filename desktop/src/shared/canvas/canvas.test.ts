@@ -110,7 +110,7 @@ describe("canvas.component.v1 unified contract", () => {
     const docPane = registry.createInstance("doc_1", "axe.doc", { path: "guides/a.md" });
     expect(docPane.ok).toBe(true);
     if (!docPane.ok) return;
-    expect(docPane.value.config).toEqual({ railTab: "info", tocOpen: true, readingMode: false });
+    expect(docPane.value.config).toEqual({ railTab: "info", tocOpen: true, readingMode: false, codeWrap: false });
 
     const entered = registry.configureInstance(docPane.value, {
       mode: "patch",
@@ -119,7 +119,7 @@ describe("canvas.component.v1 unified contract", () => {
     expect(entered.ok).toBe(true);
     if (!entered.ok) return;
     expect(entered.value.applied).toBe("live");
-    expect(entered.value.instance.config).toEqual({ railTab: "info", tocOpen: true, readingMode: true });
+    expect(entered.value.instance.config).toEqual({ railTab: "info", tocOpen: true, readingMode: true, codeWrap: false });
 
     const invalid = registry.configureInstance(entered.value.instance, {
       mode: "patch",

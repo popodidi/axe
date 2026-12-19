@@ -1,0 +1,225 @@
+/* Read-only source code and plain-text viewer inside axe.doc (task 4052).
+   All lengths and colors come from Quiet & Desktop tokens. */
+.frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  border-radius: var(--radius-md);
+  background: var(--code-bg);
+  box-shadow: var(--code-edge);
+  overflow: hidden;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-height: var(--code-bar-height);
+  padding: var(--space-half) var(--space-snug);
+  background: var(--code-bar-bg);
+  border-bottom: 1px solid var(--code-divider);
+}
+
+.meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half);
+  min-width: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+}
+
+.lang {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.sep {
+  color: var(--text-tertiary);
+}
+
+.count {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.largeCue {
+  padding: 0 var(--space-half);
+  border-radius: var(--radius-xs);
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+}
+
+.actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-half);
+  flex-shrink: 0;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--canvas-action-size);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+
+.btn:hover,
+.btn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.btn[data-active] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+.copyBtn {
+  min-width: var(--code-action-min-width);
+}
+
+.pre {
+  margin: 0;
+  min-width: 0;
+  padding: var(--space-snug) var(--space-2);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  font-family: var(--font-mono);
+  font-size: var(--code-font-size);
+  line-height: var(--code-line-height);
+  color: var(--text-primary);
+  tab-size: 4;
+}
+
+.pre[data-wrap="true"] {
+  overflow-x: hidden;
+}
+
+.code {
+  display: block;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: pre;
+}
+
+.pre[data-wrap="true"] .code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.numbered {
+  display: grid;
+  width: max-content;
+  min-width: 100%;
+  counter-reset: line;
+  --code-gutter-width: var(--code-gutter-2);
+}
+
+.pre[data-wrap="true"] .numbered {
+  width: 100%;
+}
+
+.numbered[data-digits="3"] {
+  --code-gutter-width: var(--code-gutter-3);
+}
+
+.numbered[data-digits="4"] {
+  --code-gutter-width: var(--code-gutter-4);
+}
+
+.numbered[data-digits="5"] {
+  --code-gutter-width: var(--code-gutter-5);
+}
+
+.line {
+  display: block;
+  position: relative;
+  min-height: calc(var(--code-font-size) * var(--code-line-height));
+  padding-left: calc(var(--code-gutter-width) + var(--code-gutter-gap));
+}
+
+.line::before {
+  counter-increment: line;
+  content: counter(line);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--code-gutter-width);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--code-gutter-fg);
+  user-select: none;
+  pointer-events: none;
+}
+
+.empty {
+  padding: var(--space-2);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+/* Syntax colors (highlight.js / lowlight classes), light & dark via tokens. */
+.pre :global(.hljs-keyword),
+.pre :global(.hljs-selector-tag),
+.pre :global(.hljs-operator) {
+  color: var(--code-syntax-keyword);
+}
+
+.pre :global(.hljs-built_in),
+.pre :global(.hljs-type),
+.pre :global(.hljs-class) {
+  color: var(--code-syntax-type);
+}
+
+.pre :global(.hljs-string),
+.pre :global(.hljs-regexp),
+.pre :global(.hljs-template-tag) {
+  color: var(--code-syntax-string);
+}
+
+.pre :global(.hljs-attr),
+.pre :global(.hljs-attribute),
+.pre :global(.hljs-property),
+.pre :global(.hljs-variable) {
+  color: var(--code-syntax-attr);
+}
+
+.pre :global(.hljs-number),
+.pre :global(.hljs-literal) {
+  color: var(--code-syntax-number);
+}
+
+.pre :global(.hljs-comment) {
+  color: var(--code-syntax-comment);
+  font-style: italic;
+}
+
+.pre :global(.hljs-meta),
+.pre :global(.hljs-doctag) {
+  color: var(--code-syntax-meta);
+}
+
+.pre :global(.hljs-title),
+.pre :global(.hljs-section) {
+  color: var(--code-syntax-function);
+}

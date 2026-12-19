@@ -35,9 +35,10 @@ export const AXE_DOC_MANIFEST: ComponentManifest = {
       railTab: { type: "string", enum: ["info", "comments"] },
       tocOpen: { type: "boolean" },
       readingMode: { type: "boolean" },
+      codeWrap: { type: "boolean" },
     },
   },
-  defaults: { railTab: "info", tocOpen: true, readingMode: false },
+  defaults: { railTab: "info", tocOpen: true, readingMode: false, codeWrap: false },
 };
 
 export const AXE_BLOB_MANIFEST: ComponentManifest = {

@@ -37,6 +37,31 @@
   --canvas-doc-toc-width: 204px;
   --canvas-doc-meta-width: 224px;
   --canvas-doc-body-max: 760px;
+  /* Read-only source code viewer inside axe.doc (task 4052).
+     Restrained, WCAG-AA syntax palette in dark & light themes on an inset
+     code surface with quiet tabular line numbers. */
+  --code-bg: #181818;
+  --code-bar-bg: #1c1c1c;
+  --code-divider: rgba(255, 255, 255, 0.07);
+  --code-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --code-bar-height: 34px;
+  --code-font-size: 12.5px;
+  --code-line-height: 1.58;
+  --code-gutter-fg: #6f7681;
+  --code-gutter-gap: 14px;
+  --code-gutter-2: 2.2ch;
+  --code-gutter-3: 3.1ch;
+  --code-gutter-4: 4ch;
+  --code-gutter-5: 5ch;
+  --code-action-min-width: 56px;
+  --code-syntax-keyword: #c9a0ff;
+  --code-syntax-string: #8fd19e;
+  --code-syntax-number: #f2b880;
+  --code-syntax-comment: #8b949e;
+  --code-syntax-function: #79c0ff;
+  --code-syntax-type: #e5c07b;
+  --code-syntax-attr: #9cdcfe;
+  --code-syntax-meta: #a5b4fc;
   /* The traffic lights' room at the chrome strip's start (macOS windowed). */
   --chrome-lights: 84px;
   --chrome-button: 28px;
@@ -277,6 +302,19 @@
   --settings-nav-selected-border: 1px solid transparent;
   --settings-nav-focus-border: 1px solid rgba(0, 0, 0, 0.16);
   --settings-nav-selected-focus-border: 1px solid rgba(0, 0, 0, 0.24);
+  --code-bg: #f6f6f7;
+  --code-bar-bg: #efefef;
+  --code-divider: rgba(0, 0, 0, 0.07);
+  --code-edge: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --code-gutter-fg: #767d87;
+  --code-syntax-keyword: #7c3aed;
+  --code-syntax-string: #1a7f37;
+  --code-syntax-number: #9a5000;
+  --code-syntax-comment: #656d76;
+  --code-syntax-function: #0550ae;
+  --code-syntax-type: #953800;
+  --code-syntax-attr: #0a3069;
+  --code-syntax-meta: #4f46e5;
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {

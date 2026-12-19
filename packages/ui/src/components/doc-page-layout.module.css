@@ -24,6 +24,7 @@
 }
 
 .layout[data-container="pane"] {
+  width: 100%;
   --doc-meta-width: calc(var(--space-8) * 2 - var(--space-2));
   --doc-meta-min: calc(var(--space-8) * 2 - var(--space-4));
   --doc-toc-width: calc(var(--space-8) * 2 - var(--space-3));
@@ -348,6 +349,13 @@
     column-gap: var(--space-3);
     max-width: none;
     transition: grid-template-columns var(--transition-layout);
+  }
+
+  .layout[data-container="pane"]:not(.withToc) {
+    grid-template-columns:
+      0px
+      minmax(0, 1fr)
+      clamp(var(--doc-meta-min), var(--doc-meta-width), var(--doc-meta-max));
   }
 
   .layout[data-container="pane"][data-reading-mode] {
