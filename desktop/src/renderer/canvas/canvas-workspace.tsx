@@ -1255,7 +1255,7 @@ export function CanvasWorkspace({
         return;
       }
 
-      // ⌘D / ⌘⇧D: open global ⌘K search anchored to the focused pane (does not advance autoSplitCount)
+      // ⌘D / ⌘⇧D: open global ⌘K search anchored to the focused pane with explicit split intent
       if (!e.altKey && key === "d" && !inEditable) {
         const anchorId =
           (s.focusedPaneId && s.panes[s.focusedPaneId] ? s.focusedPaneId : null) ??

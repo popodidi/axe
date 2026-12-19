@@ -120,7 +120,7 @@ export const WORKSPACE_PANE_OPEN = defineRc({
   action: true,
   kind: "write",
   scope: "view",
-  summary: "Open a bundled preset or store-hosted generated component on the canvas",
+  summary: "Open a bundled preset or store-hosted generated component on the canvas (fills empty tab or splits right by default)",
   schema: {
     type: "object",
     properties: {

@@ -180,14 +180,15 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     expect(s.tabRail).toEqual({ placement: "top", collapsed: false });
     expect(s.focusedPaneId).toBe("pane_2");
     expect(s.zoomedPaneId).toBe("pane_2");
-    expect(s.autoSplitCount).toBe(1);
+    expect(s.root).toEqual(legacyV1.root);
     expect(s.panes.pane_1.configRev).toBe(3);
     expect(s.panes.pane_1.uiState).toEqual({ scrollTop: 120 });
 
-    // Serializes as v2 for future restarts.
+    // Serializes as v2 for future restarts without legacy alternation state.
     const serialized = s.serialize();
     expect(serialized.version).toBe(2);
     expect(serialized.tabs).toHaveLength(1);
+    expect("autoSplitCount" in serialized.tabs[0]).toBe(false);
     expect(serialized.tabRail).toEqual({ placement: "top", collapsed: false });
   });
 

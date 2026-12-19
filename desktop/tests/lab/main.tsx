@@ -547,7 +547,7 @@ if (state === "canvas") {
     1,
     "bot:cos",
     [
-      "Open the synthetic resources to test alternating canvas splits:",
+      "Open the synthetic resources to test default right-hand canvas splits:",
       "- [Release Checklist](/d/guides/release-checklist.md)",
       "- [Architecture](/d/guides/architecture.md)",
       "- [Task 4101](/tasks/4101)",

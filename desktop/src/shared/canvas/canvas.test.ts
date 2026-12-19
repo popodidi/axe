@@ -130,8 +130,8 @@ describe("canvas.component.v1 unified contract", () => {
   });
 });
 
-describe("central link dispatch & alternating split-tree UX", () => {
-  it("fills empty canvas, then alternates right -> bottom -> right -> bottom across >=5 opens", async () => {
+describe("central link dispatch & default right-hand split-tree UX", () => {
+  it("fills empty canvas, then opens successive default splits to the right while preserving explicit directions and target anchors", async () => {
     const api = new MockApi();
     const hud = createHud({ form: "full", chatId: 1 });
     const workspace = createWorkspaceStore();
@@ -141,46 +141,69 @@ describe("central link dispatch & alternating split-tree UX", () => {
     const r1 = await dispatchAppLink("doc:guides/a.md", ctx);
     expect(r1).toMatchObject({ ok: true, action: "pane", position: "fill" });
     expect(hud.getState().form).toBe("side");
-    expect(workspace.getState().autoSplitCount).toBe(0);
+    if (!r1.ok || r1.action !== "pane") return;
 
     // 2. First split -> right
     const r2 = await dispatchAppLink("task:4101", ctx);
     expect(r2).toMatchObject({ ok: true, action: "pane", position: "right" });
-    expect(workspace.getState().autoSplitCount).toBe(1);
+    if (!r2.ok || r2.action !== "pane") return;
 
-    // 3. Second split -> bottom (anchored to focused pane from r2)
+    // 3. Second split -> right (anchored to focused pane from r2)
     const r3 = await dispatchAppLink("doc:guides/b.md", ctx);
-    expect(r3).toMatchObject({ ok: true, action: "pane", position: "bottom" });
-    expect(workspace.getState().autoSplitCount).toBe(2);
+    expect(r3).toMatchObject({ ok: true, action: "pane", position: "right" });
+    if (!r3.ok || r3.action !== "pane") return;
 
-    // 4. Failed open (unsafe protocol + invalid ref) does NOT advance sequence!
+    // 4. Failed open (unsafe protocol + invalid ref) leaves layout unchanged
+    const panesBefore = Object.keys(workspace.getState().panes).length;
     const badProto = await dispatchAppLink("javascript:alert(1)", ctx);
     expect(badProto).toEqual({ ok: false, reason: "unsafe_protocol" });
     const badRef = await dispatchAppLink("task:not-a-number", ctx);
     expect(badRef).toEqual({ ok: false, reason: "invalid_target" });
-    expect(workspace.getState().autoSplitCount).toBe(2);
+    expect(Object.keys(workspace.getState().panes)).toHaveLength(panesBefore);
 
-    // 5. Manual split does NOT advance sequence!
-    const manual = workspace.getState().splitPaneManual({
-      position: "right",
+    // 5. Explicit manual splits (bottom, left, top) retain their exact chosen direction
+    const manualBottom = workspace.getState().splitPaneManual({
+      targetPaneId: r2.paneId,
+      position: "bottom",
       componentId: "axe.task",
       bindings: { taskId: 999 },
     });
-    expect(manual.ok).toBe(true);
-    expect(workspace.getState().autoSplitCount).toBe(2);
+    expect(manualBottom.ok).toBe(true);
+    if (!manualBottom.ok) return;
+    expect(findDirectionalNeighbor(workspace.getState().root, r2.paneId, "down")).toBe(manualBottom.value.pane.paneId);
 
-    // 6. Next auto split is still right (autoSplitCount === 2), then bottom (3), then right (4)
+    const manualLeft = workspace.getState().splitPaneManual({
+      targetPaneId: r1.paneId,
+      position: "left",
+      componentId: "axe.task",
+      bindings: { taskId: 998 },
+    });
+    expect(manualLeft.ok).toBe(true);
+    if (!manualLeft.ok) return;
+    expect(findDirectionalNeighbor(workspace.getState().root, r1.paneId, "left")).toBe(manualLeft.value.pane.paneId);
+
+    const manualTop = workspace.getState().splitPaneManual({
+      targetPaneId: r3.paneId,
+      position: "top",
+      componentId: "axe.task",
+      bindings: { taskId: 997 },
+    });
+    expect(manualTop.ok).toBe(true);
+    if (!manualTop.ok) return;
+    expect(findDirectionalNeighbor(workspace.getState().root, r3.paneId, "up")).toBe(manualTop.value.pane.paneId);
+
+    // 6. Subsequent default opens continue splitting to the right
     const r4 = await dispatchAppLink(`blob:${"a".repeat(64)}`, ctx);
     expect(r4).toMatchObject({ ok: true, action: "pane", position: "right" });
-    expect(workspace.getState().autoSplitCount).toBe(3);
 
     const r5 = await dispatchAppLink("https://axe.example.com/tasks/4102", ctx);
-    expect(r5).toMatchObject({ ok: true, action: "pane", position: "bottom" });
-    expect(workspace.getState().autoSplitCount).toBe(4);
+    expect(r5).toMatchObject({ ok: true, action: "pane", position: "right" });
 
-    const r6 = await dispatchAppLink("https://axe.example.com/d/guides/c.md", ctx);
+    const r6 = await dispatchAppLink("https://axe.example.com/d/guides/c.md", ctx, { originPaneId: r1.paneId });
     expect(r6).toMatchObject({ ok: true, action: "pane", position: "right" });
-    expect(workspace.getState().autoSplitCount).toBe(5);
+    if (r6.ok && r6.action === "pane") {
+      expect(findDirectionalNeighbor(workspace.getState().root, r1.paneId, "right")).toBe(r6.paneId);
+    }
   });
 
   it("unzooms zoomed pane on link open, keeps #anchors internal, and supports Phase 2 browser hook", async () => {
@@ -208,17 +231,15 @@ describe("central link dispatch & alternating split-tree UX", () => {
     expect(p2).toMatchObject({ ok: true, action: "pane", position: "right" });
     expect(workspace.getState().zoomedPaneId).toBeNull();
 
-    // Default Phase 2 ordinary http(s) URL opens an `axe.browser` canvas sibling and advances autoSplitCount.
-    const countBefore = workspace.getState().autoSplitCount;
+    // Default Phase 2 ordinary http(s) URL opens an `axe.browser` canvas sibling to the right.
     const browserPane = await dispatchAppLink("https://example.com/docs", ctx);
-    expect(browserPane).toMatchObject({ ok: true, action: "pane", position: "bottom" });
-    expect(workspace.getState().autoSplitCount).toBe(countBefore + 1);
+    expect(browserPane).toMatchObject({ ok: true, action: "pane", position: "right" });
     if (browserPane.ok && browserPane.action === "pane") {
       expect(workspace.getState().panes[browserPane.paneId]?.componentId).toBe("axe.browser");
       expect(workspace.getState().panes[browserPane.paneId]?.bindings).toEqual({ url: "https://example.com/docs" });
     }
 
-    // tunnel:<id> ref opens `axe.browser` bound to tunnelId.
+    // tunnel:<id> ref opens `axe.browser` bound to tunnelId to the right.
     const tunnelPane = await dispatchAppLink("tunnel:7a2", ctx);
     expect(tunnelPane).toMatchObject({ ok: true, action: "pane", position: "right" });
     if (tunnelPane.ok && tunnelPane.action === "pane") {
@@ -226,12 +247,12 @@ describe("central link dispatch & alternating split-tree UX", () => {
       expect(workspace.getState().panes[tunnelPane.paneId]?.bindings).toEqual({ tunnelId: "7a2" });
     }
 
-    // Explicit external-open retains openExternal semantics without advancing autoSplitCount.
-    const countBeforeExt = workspace.getState().autoSplitCount;
+    // Explicit external-open retains openExternal semantics without adding a pane.
+    const countBeforeExt = Object.keys(workspace.getState().panes).length;
     const ext = await dispatchAppLink("https://example.com/external", ctx, { explicitExternal: true });
     expect(ext).toEqual({ ok: true, action: "external", url: "https://example.com/external" });
     expect(api.calls.some((c) => c.method === "openExternal" && c.args[0] === "https://example.com/external")).toBe(true);
-    expect(workspace.getState().autoSplitCount).toBe(countBeforeExt);
+    expect(Object.keys(workspace.getState().panes)).toHaveLength(countBeforeExt);
 
     // Custom browserResolver override still works when supplied.
     const browserResolver = vi.fn(() => true);
@@ -264,11 +285,56 @@ describe("central link dispatch & alternating split-tree UX", () => {
       const ws2 = createWorkspaceStore();
       ws2.getState().hydrate(reloadedDisk.get("profile-a"));
       expect(collectPaneIds(ws2.getState().root)).toEqual([p1.value.pane.paneId, p2.value.pane.paneId]);
-      expect(ws2.getState().autoSplitCount).toBe(1);
+      expect(ws2.getState().root).toEqual(ws.getState().root);
       expect(reloadedDisk.get("profile-b")).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("hydrates legacy persisted v2 workspaces containing autoSplitCount without resetting or rearranging existing vertical trees", () => {
+    const legacyV2 = {
+      version: 2,
+      activeTabId: "tab_legacy",
+      tabRail: { placement: "left", collapsed: false },
+      tabs: [
+        {
+          id: "tab_legacy",
+          title: "Saved Split",
+          root: {
+            type: "split",
+            id: "split_v",
+            direction: "vertical",
+            ratio: 0.4,
+            first: { type: "leaf", paneId: "pane_top" },
+            second: { type: "leaf", paneId: "pane_bottom" },
+          },
+          panes: {
+            pane_top: { paneId: "pane_top", componentId: "axe.doc", version: "1.0.0", configRev: 1, bindings: { path: "a.md" }, config: {} },
+            pane_bottom: { paneId: "pane_bottom", componentId: "axe.task", version: "1.0.0", configRev: 1, bindings: { taskId: 12 }, config: {} },
+          },
+          focusedPaneId: "pane_bottom",
+          lastActivePaneId: "pane_bottom",
+          zoomedPaneId: null,
+          autoSplitCount: 3,
+        },
+      ],
+    };
+
+    const ws = createWorkspaceStore();
+    ws.getState().hydrate(legacyV2);
+    // Existing vertical split tree is preserved verbatim (never rearranged or reset).
+    expect(ws.getState().root).toEqual(legacyV2.tabs[0].root);
+    expect(ws.getState().focusedPaneId).toBe("pane_bottom");
+    // Serialized output drops obsolete autoSplitCount cleanly.
+    expect("autoSplitCount" in ws.getState().serialize().tabs[0]).toBe(false);
+    // Subsequent default open splits right of focused pane_bottom (not bottom).
+    const next = ws.getState().openAutoSplitPane({ componentId: "axe.doc", bindings: { path: "b.md" } });
+    expect(next.ok).toBe(true);
+    if (!next.ok) return;
+    expect(next.value.position).toBe("right");
+    expect(findDirectionalNeighbor(ws.getState().root, "pane_bottom", "right")).toBe(next.value.pane.paneId);
+    expect(findDirectionalNeighbor(ws.getState().root, "pane_top", "down")).toBe("pane_bottom");
   });
 
   it("denies unsafe protocols in parseAppLink", () => {

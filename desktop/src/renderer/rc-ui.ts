@@ -216,6 +216,7 @@ async function runWorkspaceOp(
           bindings,
           config,
           originPaneId: rawTarget,
+          manifestRef,
         });
         if (!res.ok) {
           return { ok: false, error: rcError(res.error.status, res.error.code, res.error.message) };

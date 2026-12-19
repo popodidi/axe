@@ -177,10 +177,11 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   `http:`/`https:` link inside chat or another canvas pane — opens it directly
   in the Desktop canvas through the central link router
   (`desktop/src/renderer/link-router.ts`): the first open fills an empty
-  canvas, and subsequent successful automatic splits alternate **right → bottom
-  → right → bottom** anchored to the originating or focused pane. Manual splits
-  (**⌘D** right, **⌘⇧D** down) and failed/unsafe opens do not advance the
-  sequence. If chat is in **Full** area mode, opening a link switches it to
+  canvas, and subsequent default/automatic opens split to the **right** of the
+  originating or focused pane. Explicit split directions (**⌘D** right,
+  **⌘⇧D** down, pane split buttons, and explicit `left`/`right`/`top`/`bottom`
+  RC positions) retain their chosen direction, and existing saved layouts stay
+  unchanged. If chat is in **Full** area mode, opening a link switches it to
   **Side** chat automatically while preserving your conversation, draft, and
   scroll position. Other portal refs (`routine:`, `goal:`, `bot:`, `service:`),
   `mailto:` links, and explicit external-open/download actions retain their
@@ -375,7 +376,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     one-shot split placement intent for that pane and direction; choosing a
     resource splits that pane directly, while **Esc**, clicking away, failing,
     switching workspaces, or running a shell command (such as **Take over**)
-    clears the intent without altering the layout or automatic split counter.
+    clears the intent without altering the layout.
 - **⌘.** takes control back from a bot driving the window
   ([Remote control](#5e-remote-control)).
 - With **Reduce motion** on in macOS, forms change at once.
@@ -682,7 +683,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
 | `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
-| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset or store-hosted `canvas.component.v1` generated component in the active tab (`view`) |
+| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or splits right of the target/focused pane (`view`) |
 | `workspace.pane.split` (action) | `position`, `component`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |

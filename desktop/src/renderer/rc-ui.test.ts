@@ -358,4 +358,74 @@ describe("applyRc", () => {
     expect(closed).toMatchObject({ ok: true, value: { closedTabId: tab2Id, activeTabId: tab1Id } });
     expect(ws.getState().tabs).toHaveLength(1);
   });
+
+  it("workspace.pane.open and workspace.batch default/auto opens split right consistently while preserving explicit positions and focus", async () => {
+    const store = createHud({ form: "side" });
+    const ws = createWorkspaceStore();
+    const api = { updateProfile: vi.fn(async () => ({ ok: true as const, value: {} as never })) };
+
+    // 1. Batch with 3 default (auto) pane.open ops: first fills empty canvas, next two split right.
+    const batch = await applyRc(
+      {
+        op: "act",
+        name: "workspace.batch",
+        args: {
+          atomic: true,
+          ops: [
+            { op: "pane.open", component: "axe.doc", bindings: { path: "docs/a.md" } },
+            { op: "pane.open", component: "axe.task", bindings: { taskId: 10 }, targetPaneId: "$0" },
+            { op: "pane.open", component: "axe.browser", bindings: { url: "https://example.com/a" }, targetPaneId: "$1" },
+          ],
+        },
+      },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(batch.ok).toBe(true);
+    const [p0, p1, p2] = (batch as { ok: true; value: { paneIds: string[] } }).value.paneIds;
+    // Default focus=false when canvas already has panes: p0 remains focused after background opens.
+    expect(ws.getState().focusedPaneId).toBe(p0);
+    expect(ws.getState().root).toMatchObject({
+      type: "split",
+      direction: "horizontal",
+      first: { type: "leaf", paneId: p0 },
+      second: {
+        type: "split",
+        direction: "horizontal",
+        first: { type: "leaf", paneId: p1 },
+        second: { type: "leaf", paneId: p2 },
+      },
+    });
+
+    // 2. Explicit bottom/left/top positions via RC pane.open retain their exact direction.
+    const explicitBottom = await applyRc(
+      { op: "act", name: "workspace.pane.open", args: { component: "axe.task", bindings: { taskId: 11 }, targetPaneId: p1, position: "bottom" } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(explicitBottom.ok).toBe(true);
+    const pBottom = (explicitBottom as { ok: true; value: { paneId: string } }).value.paneId;
+    expect(ws.getState().root).toMatchObject({
+      type: "split",
+      direction: "horizontal",
+      first: { type: "leaf", paneId: p0 },
+      second: {
+        type: "split",
+        direction: "horizontal",
+        first: {
+          type: "split",
+          direction: "vertical",
+          first: { type: "leaf", paneId: p1 },
+          second: { type: "leaf", paneId: pBottom },
+        },
+        second: { type: "leaf", paneId: p2 },
+      },
+    });
+  });
 });

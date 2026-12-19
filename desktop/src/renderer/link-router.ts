@@ -4,18 +4,18 @@
  * Every resource ref (`doc:`, `task:`, `blob:`, `chat:`), markdown link, and
  * primitive-pane link flows through `dispatchAppLink`:
  * - Unsafe protocols (`javascript:`, `data:`, `file:`, `vbscript:`, etc.) are
- *   denied immediately and never advance the automatic split sequence.
+ *   denied immediately without mutating workspace state.
  * - In-document `#anchor` links stay internal to the document.
  * - Explicit downloads and explicit external-open actions retain their meaning.
  * - Axe resource refs and same-host portal URLs (`/d/<path>`, `/tasks/<id>`,
- *   `/b/<sha256>`) open in the canvas via alternating `right -> bottom` splits,
- *   anchoring to `originPaneId` (or focused/last-active pane), unzooming if
- *   zoomed, and switching Full-Area Chat (`form: "full"`) to Side Chat
- *   (`form: "side"`) without losing conversation, draft, or scroll.
+ *   `/b/<sha256>`) open in the canvas via right-hand splits (or fill an empty
+ *   canvas), anchoring to `originPaneId` (or focused/last-active pane),
+ *   unzooming if zoomed, and switching Full-Area Chat (`form: "full"`) to Side
+ *   Chat (`form: "side"`) without losing conversation, draft, or scroll.
  * - Ordinary `http:`/`https:` URLs and `tunnel:<id>` refs open in the bundled
- *   `axe.browser` preset (Phase 2) through the same alternating `right -> bottom`
- *   canvas split sequence (unless an explicit `browserResolver` override handles
- *   them). `mailto:` and explicit external/download actions still use `openExternal`.
+ *   `axe.browser` preset (Phase 2) through the same right-hand canvas split
+ *   policy (unless an explicit `browserResolver` override handles them).
+ *   `mailto:` and explicit external/download actions still use `openExternal`.
  */
 import type { AxeApi } from "../shared/ipc";
 import { canonicalOrigin, isControlPlaneLoginUrl, isControlPlaneUrl } from "../shared/browser";
@@ -70,8 +70,8 @@ export type SplitPlacementOverride = {
 export type AppLinkOptions = {
   originPaneId?: string | null;
   /** Optional one-shot manual split placement override (e.g. from `⌘D` / `⌘⇧D` -> `⌘K`).
-   *  Overrides placement only without advancing `autoSplitCount`, and fails honestly if
-   *  `anchorPaneId` is no longer present in the workspace tree. */
+   *  Overrides placement direction/anchor and fails honestly if `anchorPaneId` is
+   *  no longer present in the workspace tree. */
   splitPlacement?: SplitPlacementOverride;
   /** When true, creates and activates a new canvas workspace tab containing the opened resource
    *  (preserving prior tabs and main-chat selection). Ignored when `splitPlacement` is set. */
@@ -258,7 +258,7 @@ function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
   return null;
 }
 
-/** Opens a pane via strict manual split override, new workspace tab, or normal alternating auto-split. */
+/** Opens a pane via strict manual split override, new workspace tab, or default right-hand auto-split. */
 function openPaneWithPlacement(
   workspace: WorkspaceStoreApi,
   input: {
@@ -524,7 +524,7 @@ export async function dispatchAppLink(
     return { ok: true, action: "portal", ref: parsed.ref };
   }
 
-  // Ordinary http(s) URL: open in bundled `axe.browser` preset via alternating canvas splits (or new tab).
+  // Ordinary http(s) URL: open in bundled `axe.browser` preset via default right-hand canvas splits (or new tab).
   if (parsed.url.startsWith("http:") || parsed.url.startsWith("https:")) {
     if (ctx.browserResolver && !opts.splitPlacement && !opts.newTab) {
       const handled = await ctx.browserResolver(parsed.url, {
@@ -551,7 +551,7 @@ export async function dispatchAppLink(
     return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
   }
 
-  // Non-HTTP safe schemes (e.g. `mailto:`) open via OS handler without advancing split alternation.
+  // Non-HTTP safe schemes (e.g. `mailto:`) open via OS handler without mutating workspace layout.
   await ctx.api.openExternal(parsed.url);
   return { ok: true, action: "external", url: parsed.url };
 }

@@ -82,7 +82,6 @@ function checkInvariants(m: Model, r: Real) {
   expect(s.panes).toEqual(active!.panes);
   expect(s.focusedPaneId).toBe(active!.focusedPaneId);
   expect(s.zoomedPaneId).toBe(active!.zoomedPaneId);
-  expect(s.autoSplitCount).toBe(active!.autoSplitCount);
   cov.invariant("active_mirrors_match");
 
   const seenPanes = new Set<string>();

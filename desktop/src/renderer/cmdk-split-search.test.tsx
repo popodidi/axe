@@ -367,7 +367,6 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
 
     await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
     expect(screen.queryByTestId("canvas-empty-hint")).toBeNull();
-    expect(app.workspace.getState().autoSplitCount).toBe(0);
 
     // Close last pane -> hint reappears.
     const paneId = app.workspace.getState().focusedPaneId!;
@@ -377,7 +376,7 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
     expect(await screen.findByRole("button", { name: "Open global search" })).toBeTruthy();
   });
 
-  it("supports split buttons and ⌘D/⌘⇧D on a nontrivial tree, unfocused anchor, ordinary->manual->ordinary alternation, cancel, stale anchor, permission denial, and commands", async () => {
+  it("supports split buttons and ⌘D/⌘⇧D on a nontrivial tree, unfocused anchor, consistent right-hand default opens, cancel, stale anchor, permission denial, and commands", async () => {
     const api = new MockApi();
     api.bots.push(botOf("nova"));
     seedAbsentResources(api);
@@ -388,21 +387,19 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
     await app.user.click(comp);
     await app.user.type(comp, "Keep this draft intact");
 
-    // 1. Fill first pane via empty hint -> task:501 (autoSplitCount = 0).
+    // 1. Fill first pane via empty hint -> task:501.
     await app.user.click(await screen.findByRole("button", { name: "Open global search" }));
     await app.user.type(await screen.findByRole("combobox"), "quantum");
     await app.user.click(await screen.findByRole("option", { name: /Quantum telemetry rollout/ }));
     await eventually(() => expect(Object.keys(app.workspace.getState().panes)).toHaveLength(1));
     const pane1 = app.workspace.getState().focusedPaneId!;
-    expect(app.workspace.getState().autoSplitCount).toBe(0);
 
-    // 2. Ordinary ⌘K open -> splits RIGHT (autoSplitCount: 0 -> 1).
+    // 2. Ordinary ⌘K open -> splits RIGHT.
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await app.user.type(await screen.findByRole("combobox"), "quantum");
     await app.user.click(await screen.findByRole("option", { name: /Quantum Manual/ }));
     await eventually(() => expect(Object.keys(app.workspace.getState().panes)).toHaveLength(2));
     const pane2 = app.workspace.getState().focusedPaneId!;
-    expect(app.workspace.getState().autoSplitCount).toBe(1);
     expect(app.workspace.getState().root).toMatchObject({
       type: "split",
       direction: "horizontal",
@@ -410,7 +407,7 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
       second: { type: "leaf", paneId: pane2 },
     });
 
-    // 3. Manual split RIGHT on the UNFOCUSED anchor (pane1) via header button -> picks blob, leaves autoSplitCount at 1!
+    // 3. Manual split RIGHT on the UNFOCUSED anchor (pane1) via header button -> picks blob!
     expect(app.workspace.getState().focusedPaneId).toBe(pane2);
     const pane1El = screen.getByTestId(`canvas-pane-${pane1}`);
     const splitRightBtn = pane1El.querySelector<HTMLButtonElement>('button[aria-label*="right"]')!;
@@ -425,7 +422,6 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
     await eventually(() => expect(Object.keys(app.workspace.getState().panes)).toHaveLength(3));
     const pane3 = app.workspace.getState().focusedPaneId!;
     expect(app.workspace.getState().panes[pane3]?.componentId).toBe("axe.blob");
-    expect(app.workspace.getState().autoSplitCount).toBe(1);
     expect(app.hud.getState().cmdkIntent).toBeNull();
     // Exact target check: pane1 was split horizontally with pane3 on its right; pane2 stayed on the outer right!
     expect(app.workspace.getState().root).toMatchObject({
@@ -440,13 +436,12 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
       second: { type: "leaf", paneId: pane2 },
     });
 
-    // 4. Ordinary ⌘K open next (for a resource) -> autoSplitCount is 1 (odd), so it splits DOWN (ordinary right -> manual right -> ordinary down)!
+    // 4. Ordinary ⌘K open next (for a resource) -> also splits RIGHT of focused pane3!
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await app.user.type(await screen.findByRole("combobox"), "task:501");
     await app.user.click(await screen.findByRole("option", { name: /Quantum telemetry rollout/ }));
     await eventually(() => expect(Object.keys(app.workspace.getState().panes)).toHaveLength(4));
     const pane4 = app.workspace.getState().focusedPaneId!;
-    expect(app.workspace.getState().autoSplitCount).toBe(2);
     expect(app.workspace.getState().root).toMatchObject({
       type: "split",
       direction: "horizontal",
@@ -456,7 +451,7 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
         first: { type: "leaf", paneId: pane1 },
         second: {
           type: "split",
-          direction: "vertical",
+          direction: "horizontal",
           first: { type: "leaf", paneId: pane3 },
           second: { type: "leaf", paneId: pane4 },
         },
@@ -464,14 +459,13 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
       second: { type: "leaf", paneId: pane2 },
     });
 
-    // 5. Keyboard shortcut ⌘⇧D opens split-down for focused pane (pane4); Escape cancels cleanly with draft & counters intact.
+    // 5. Keyboard shortcut ⌘⇧D opens split-down for focused pane (pane4); Escape cancels cleanly with draft intact.
     fireEvent.keyDown(window, { key: "d", ctrlKey: true, shiftKey: true });
     expect(app.hud.getState().cmdkIntent).toMatchObject({ anchorPaneId: pane4, position: "bottom" });
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(app.hud.getState().cmdk).toBe(false);
     expect(app.hud.getState().cmdkIntent).toBeNull();
     expect(Object.keys(app.workspace.getState().panes)).toHaveLength(4);
-    expect(app.workspace.getState().autoSplitCount).toBe(2);
     expect(composerValue(comp)).toBe("Keep this draft intact");
 
     // 6. Click-away on scrim also clears intent without mutating layout.

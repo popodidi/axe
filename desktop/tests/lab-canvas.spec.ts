@@ -1,14 +1,15 @@
 /**
  * Real-Chromium browser acceptance suite for Canvas v1 (Phase 1):
  * - Dark & light mode peer-surface parity, inset rim, seamless pane headers
- * - Opening >= 5 links from chat and panes: empty fill, then alternating
- *   right -> bottom -> right -> bottom, anchoring to origin/focused pane
+ * - Opening >= 5 links from chat and panes: empty fill, then consistent
+ *   right-hand splits anchored to origin/focused pane, transitioning cleanly
+ *   to narrow overflow mode when horizontal min-width exceeds canvas width
  * - Full-area chat -> side chat transition preserving draft and conversation
  * - Canvas-only pane zoom/restore keeping companion side chat visible
  * - Document left Contents rail (wide) + collapsible Contents fold (narrow)
  *   + internal #anchor navigation without opening a new pane
  * - Narrow canvas overflow mode with top switcher pills
- * - Failed/unsafe link does not advance alternation
+ * - Failed/unsafe link does not mutate workspace layout
  * - Persisted layout/config restore across reload
  * - Duplicate resources share one hub subscription; closing cleans up subs
  * - Invalid config / conflict rollback leaves prior valid state intact
@@ -29,7 +30,7 @@ type LabHandle = {
   };
   workspace: {
     getState: () => {
-      autoSplitCount: number;
+      root: unknown;
       focusedPaneId: string | null;
       zoomedPaneId: string | null;
       panes: Record<string, { paneId: string; componentId: string; configRev: number; config: Record<string, unknown> }>;
@@ -47,7 +48,7 @@ async function openCanvasLab(page: Page) {
   await expect(page.getByText("Open the synthetic resources")).toBeVisible();
 }
 
-test("full-area chat transitions to side preserving draft, opens >=5 links alternating right/bottom, and zooms canvas-only", async ({ page }) => {
+test("full-area chat transitions to side preserving draft, opens >=5 links with right-hand default splits, and zooms canvas-only", async ({ page }) => {
   await openCanvasLab(page);
 
   // Verify we start in Full-Area mode and type an unsent draft.
@@ -83,7 +84,7 @@ test("full-area chat transitions to side preserving draft, opens >=5 links alter
   const split1Dir = await page.locator('[data-testid^="canvas-split-"]').first().getAttribute("data-direction");
   expect(split1Dir).toBe("horizontal");
 
-  // 3. Click third link (Task 4101) from chat -> splits BOTTOM!
+  // 3. Click third link (Task 4101) from chat -> also splits RIGHT!
   await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "3");
   const taskPaneId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
@@ -97,18 +98,33 @@ test("full-area chat transitions to side preserving draft, opens >=5 links alter
   await expect(taskPane.getByText(/^In progress$/)).toHaveCount(1);
   await expect(taskPane.getByText("in_progress")).toHaveCount(0);
   const dirsAfter3 = await page.locator('[data-testid^="canvas-split-"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-direction")));
-  expect(dirsAfter3).toContain("vertical");
+  expect(dirsAfter3).toEqual(["horizontal", "horizontal"]);
 
-  // 4. Click fourth link (Task 4102) from chat -> splits RIGHT!
+  // 4. Click fourth link (Task 4102) from chat -> splits RIGHT (triggers narrow overflow mode cleanly at 1440px when minWidth > canvas width)!
   await page.getByTestId("hud").getByRole("link", { name: "Task 4102" }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "4");
+  await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-layout-mode", "narrow");
+  await expect(page.getByTestId("canvas-narrow-switcher")).toBeVisible();
 
-  // 5. Click fifth link (Canary Blob) from chat -> splits BOTTOM!
+  // 5. Click fifth link (Canary Blob) from chat -> also splits RIGHT in the split tree!
   await page.getByTestId("hud").getByRole("link", { name: "Canary Blob" }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "5");
 
-  const splitCount = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().autoSplitCount);
-  expect(splitCount).toBe(4);
+  const splitDirections = await page.evaluate(() => {
+    const dirs: string[] = [];
+    const walk = (n: unknown) => {
+      if (!n || typeof n !== "object") return;
+      const node = n as { type?: string; direction?: string; first?: unknown; second?: unknown };
+      if (node.type === "split") {
+        dirs.push(node.direction ?? "");
+        walk(node.first);
+        walk(node.second);
+      }
+    };
+    walk((window as unknown as { lab: LabHandle }).lab.workspace.getState().root);
+    return dirs;
+  });
+  expect(splitDirections).toEqual(["horizontal", "horizontal", "horizontal", "horizontal"]);
 
   // Canvas-only pane zoom keeps companion Side Chat visible!
   const zoomedId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
@@ -230,7 +246,7 @@ test("axe.browser preset unifies header chrome, quiet URL, keyboard zoom, extern
   await expect(page.locator('[data-testid^="browser-tunnel-meta-"]').first()).toContainText("open");
   await expect(page.getByRole("button", { name: /extend/i })).toHaveCount(0);
 
-  // 3. Click expired POC tunnel link -> splits bottom and displays read-only Tunnel expired card.
+  // 3. Click expired POC tunnel link -> splits right and displays read-only Tunnel expired card.
   await page.getByTestId("hud").getByRole("link", { name: "Expired POC" }).click();
   await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(3);
   await expect(page.locator('[data-testid^="browser-expired-"]').first()).toContainText("Tunnel expired");

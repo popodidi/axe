@@ -3,15 +3,13 @@
  *
  * Owns workspace tabs (each tab owns its own recursive binary split-tree,
  * mounted `canvas.component.v1` pane instances validated through one
- * `ComponentRegistry`, focus/zoom state, and automatic link-split alternation
- * counter), four-edge tab rail placement/collapse state, and
- * serialization/hydration (with lossless v1 -> v2 migration) for Main's
- * `WorkspaceStore`.
+ * `ComponentRegistry`, and focus/zoom state), four-edge tab rail
+ * placement/collapse state, and serialization/hydration (with lossless v1 -> v2
+ * migration) for Main's `WorkspaceStore`.
  *
- * Top-level `root`, `panes`, `focusedPaneId`, `lastActivePaneId`,
- * `zoomedPaneId`, and `autoSplitCount` always mirror the active tab so all
- * existing single-canvas callers and RC pane operations target the active tab
- * seamlessly.
+ * Top-level `root`, `panes`, `focusedPaneId`, `lastActivePaneId`, and
+ * `zoomedPaneId` always mirror the active tab so all existing single-canvas
+ * callers and RC pane operations target the active tab seamlessly.
  *
  * Transient state (`readiness`, `titles`) is never persisted.
  */
@@ -66,8 +64,6 @@ export type WorkspaceTab = {
   focusedPaneId: string | null;
   lastActivePaneId: string | null;
   zoomedPaneId: string | null;
-  /** Counts ONLY successful automatic link splits within this tab (even -> right, odd -> bottom). */
-  autoSplitCount: number;
 };
 
 export type PersistedWorkspaceV1 = {
@@ -77,7 +73,8 @@ export type PersistedWorkspaceV1 = {
   focusedPaneId: string | null;
   lastActivePaneId: string | null;
   zoomedPaneId: string | null;
-  autoSplitCount: number;
+  /** Legacy alternation counter from earlier persisted workspaces; ignored on hydrate. */
+  autoSplitCount?: number;
   storeManifests?: ComponentManifest[];
 };
 
@@ -111,8 +108,6 @@ export type WorkspaceState = {
   focusedPaneId: string | null;
   lastActivePaneId: string | null;
   zoomedPaneId: string | null;
-  /** Counts ONLY successful automatic link splits in the active tab (even -> right, odd -> bottom). */
-  autoSplitCount: number;
 
   /** Transient per-pane readiness across all tabs (never persisted). */
   readiness: Record<string, PaneReadiness>;
@@ -143,15 +138,16 @@ export type WorkspaceState = {
     manifestRef?: string;
   }): ContractResult<{ tab: WorkspaceTab; pane: PaneInstance }>;
 
-  /** Opens a component via automatic link-split rules in the active tab (fill if empty, else right/bottom alternating). */
+  /** Opens a component via automatic placement in the active tab (fill if empty, else split to the right). */
   openAutoSplitPane(input: {
     componentId: string;
     bindings: Record<string, unknown>;
     config?: Record<string, unknown>;
     originPaneId?: string | null;
-  }): ContractResult<{ pane: PaneInstance; position: "fill" | "right" | "bottom"; anchorPaneId: string | null }>;
+    manifestRef?: string;
+  }): ContractResult<{ pane: PaneInstance; position: "fill" | "right"; anchorPaneId: string | null }>;
 
-  /** Manual split (`⌘D` / `⌘⇧D` / header button / RC) in the active tab: does NOT advance `autoSplitCount`. */
+  /** Manual split (`⌘D` / `⌘⇧D` / header button / RC) in the active tab with an explicit direction. */
   splitPaneManual(input: {
     targetPaneId?: string | null;
     position: SplitPosition | "replace";
@@ -223,7 +219,6 @@ function makeEmptyTab(id: string, title: string | null = null): WorkspaceTab {
     focusedPaneId: null,
     lastActivePaneId: null,
     zoomedPaneId: null,
-    autoSplitCount: 0,
   };
 }
 
@@ -234,7 +229,6 @@ function mirrorActiveTab(tab: WorkspaceTab) {
     focusedPaneId: tab.focusedPaneId,
     lastActivePaneId: tab.lastActivePaneId,
     zoomedPaneId: tab.zoomedPaneId,
-    autoSplitCount: tab.autoSplitCount,
   };
 }
 
@@ -324,10 +318,6 @@ function hydrateTabFields(
       : focusedPaneId;
   const zoomedPaneId =
     typeof raw.zoomedPaneId === "string" && treeIds.has(raw.zoomedPaneId) ? raw.zoomedPaneId : null;
-  const autoSplitCount =
-    typeof raw.autoSplitCount === "number" && Number.isSafeInteger(raw.autoSplitCount) && raw.autoSplitCount >= 0
-      ? raw.autoSplitCount
-      : 0;
 
   return {
     id: tabId,
@@ -337,7 +327,6 @@ function hydrateTabFields(
     focusedPaneId,
     lastActivePaneId,
     zoomedPaneId,
-    autoSplitCount,
   };
 }
 
@@ -473,7 +462,6 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         focusedPaneId: paneId,
         lastActivePaneId: paneId,
         zoomedPaneId: null,
-        autoSplitCount: 0,
       };
       set({
         tabs: [...s.tabs, tab],
@@ -483,11 +471,11 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
       return { ok: true, value: { tab, pane } };
     },
 
-    openAutoSplitPane({ componentId, bindings, config = {}, originPaneId }) {
+    openAutoSplitPane({ componentId, bindings, config = {}, originPaneId, manifestRef }) {
       const s = get();
       const active = getActiveTab(s.tabs, s.activeTabId);
       const paneId = nextId("pane", takenPaneIds(s.tabs));
-      const created = s.registry.createInstance(paneId, componentId, bindings, config);
+      const created = s.registry.createInstance(paneId, componentId, bindings, config, manifestRef);
       if (!created.ok) return created;
 
       const pane = created.value;
@@ -514,7 +502,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         (active.lastActivePaneId && hasPane(active.root, active.lastActivePaneId) ? active.lastActivePaneId : null) ??
         ids[0];
 
-      const position: "right" | "bottom" = active.autoSplitCount % 2 === 0 ? "right" : "bottom";
+      const position = "right" as const;
       const splitId = nextId("split");
       const nextRoot = splitLeaf(active.root, anchor, paneId, position, splitId, DEFAULT_SPLIT_RATIO);
 
@@ -526,7 +514,6 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         lastActivePaneId: paneId,
         // Opening a link while zoomed restores the split layout so the new pane is visible.
         zoomedPaneId: null,
-        autoSplitCount: active.autoSplitCount + 1,
       };
       set({
         tabs: replaceTab(s.tabs, updated),

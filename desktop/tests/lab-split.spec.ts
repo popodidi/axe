@@ -3,8 +3,8 @@
  * - Global ⌘K discovery of seeded task, doc, and blob absent from recent chats
  * - Quiet centered ⌘K hint on empty dot canvas (Click / Enter / Space, never in full chat, returns after last close)
  * - Header split buttons and ⌘D / ⌘⇧D opening ⌘K with one-shot placement intent on nontrivial trees
- * - Unfocused anchor split, ordinary right -> manual right -> ordinary down alternation
- * - Escape / click-away cancel preserving layout, focus, drafts, and counters; zoom restore; narrow mode
+ * - Unfocused anchor split, consistent right-hand default opens, and explicit split-down direction
+ * - Escape / click-away cancel preserving layout, focus, and drafts; zoom restore; narrow mode
  */
 import { expect, test, type Page } from "@playwright/test";
 
@@ -30,7 +30,7 @@ type LabHandle = {
   };
   workspace: {
     getState: () => {
-      autoSplitCount: number;
+      root: unknown;
       focusedPaneId: string | null;
       zoomedPaneId: string | null;
       panes: Record<string, { paneId: string; componentId: string; bindings: Record<string, unknown> }>;
@@ -161,35 +161,35 @@ test("empty canvas ⌘K hint opens search (Click, Enter, Space), fills first pan
   await expect(page.getByRole("button", { name: "Open global search" })).toBeVisible();
 });
 
-test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact unfocused anchor, preserve ordinary->manual->ordinary alternation, zoom, narrow, and draft", async ({ page }) => {
+test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact unfocused anchor, default opens split right, explicit down works, narrow, and draft", async ({ page }) => {
   await openSeededLab(page);
+  await page.setViewportSize({ width: 1640, height: 900 });
 
   // Keep an unsent draft in the companion composer.
   const composer = page.getByTestId("hud-card").locator('[data-pane="primary"] [data-composer="primary"]');
   await composer.click();
   await composer.fill("Draft stays safe during splits");
 
-  // 1. Fill first pane via empty hint -> seeded task:8801 (autoSplitCount = 0).
+  // 1. Fill first pane via empty hint -> seeded task:8801.
   await page.getByRole("button", { name: "Open global search" }).click();
   await page.getByRole("combobox").fill("nebula");
   await page.getByRole("option", { name: /Nebula canary deployment/ }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
   const pane1 = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
 
-  // 2. Ordinary ⌘K open -> seeded doc splits RIGHT (autoSplitCount: 0 -> 1).
+  // 2. Ordinary ⌘K open -> seeded doc splits RIGHT.
   await page.keyboard.press(`${mod}+K`);
   await page.getByRole("combobox").fill("nebula-playbook");
   await page.getByRole("option", { name: /Nebula Playbook/ }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
   await page.waitForTimeout(350);
   const pane2 = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
-  expect(await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().autoSplitCount)).toBe(1);
 
   const b1 = (await page.getByTestId(`canvas-pane-${pane1}`).boundingBox())!;
   const b2 = (await page.getByTestId(`canvas-pane-${pane2}`).boundingBox())!;
   expect(b2.x).toBeGreaterThan(b1.x + b1.width - 1);
 
-  // 3. Click Split Right on UNFOCUSED pane1 -> pick seeded blob -> splits pane1 horizontally on right, autoSplitCount STAYS 1!
+  // 3. Click Split Right on UNFOCUSED pane1 -> pick seeded blob -> splits pane1 horizontally on right!
   await page.getByTestId(`canvas-pane-${pane1}`).getByRole("button", { name: /Split .* right/i }).click();
   await expect(page.getByTestId("cmdk-panel")).toHaveAttribute("data-split-intent", "right");
   await page.getByRole("combobox").fill("nebula-snapshot");
@@ -199,7 +199,6 @@ test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact 
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "3");
   await page.waitForTimeout(350);
   const pane3 = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
-  expect(await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().autoSplitCount)).toBe(1);
 
   const [b1After, b3After, b2After] = await Promise.all([
     page.getByTestId(`canvas-pane-${pane1}`).boundingBox(),
@@ -210,21 +209,22 @@ test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact 
   expect(b3After!.x).toBeGreaterThan(b1After!.x + b1After!.width - 1);
   expect(b2After!.x).toBeGreaterThan(b3After!.x + b3After!.width - 1);
 
-  // 4. Ordinary ⌘K open -> autoSplitCount is 1 (odd), so next ordinary resource open splits DOWN below pane3!
+  // 4. Ordinary ⌘K open -> also splits RIGHT of focused pane3!
   await page.keyboard.press(`${mod}+K`);
   await page.getByRole("combobox").fill("nebula-playbook");
   await page.getByRole("option", { name: /Nebula Playbook/ }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "4");
   await page.waitForTimeout(350);
   const pane4 = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
-  expect(await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().autoSplitCount)).toBe(2);
-  const [b3Stacked, b4Stacked] = await Promise.all([
+  const [b3Wide, b4Wide, b2Wide] = await Promise.all([
     page.getByTestId(`canvas-pane-${pane3}`).boundingBox(),
     page.getByTestId(`canvas-pane-${pane4}`).boundingBox(),
+    page.getByTestId(`canvas-pane-${pane2}`).boundingBox(),
   ]);
-  expect(b4Stacked!.y).toBeGreaterThan(b3Stacked!.y + b3Stacked!.height - 1);
+  expect(b4Wide!.x).toBeGreaterThan(b3Wide!.x + b3Wide!.width - 1);
+  expect(b2Wide!.x).toBeGreaterThan(b4Wide!.x + b4Wide!.width - 1);
 
-  // 5. ⌘⇧D opens split-down for focused pane; Escape cancels cleanly with draft & counters intact.
+  // 5. ⌘⇧D opens split-down for focused pane; Escape cancels cleanly with draft intact.
   await page.getByTestId(`pane-header-${pane4}`).click();
   await page.keyboard.press(`${mod}+Shift+D`);
   await expect(page.getByTestId("cmdk-panel")).toHaveAttribute("data-split-intent", "bottom");

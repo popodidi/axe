@@ -271,8 +271,7 @@ function Shell() {
         cur.panes !== prev.panes ||
         cur.focusedPaneId !== prev.focusedPaneId ||
         cur.lastActivePaneId !== prev.lastActivePaneId ||
-        cur.zoomedPaneId !== prev.zoomedPaneId ||
-        cur.autoSplitCount !== prev.autoSplitCount
+        cur.zoomedPaneId !== prev.zoomedPaneId
       ) {
         if (isResizeDragging()) {
           dirtyWorkspace = true;

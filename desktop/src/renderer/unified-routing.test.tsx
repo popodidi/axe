@@ -18,7 +18,7 @@
  *     -> `axe.chat` canvas pane; shell command `Take over` -> `rcTakeOver()` without canvas pane)
  *
  * Invariants:
- *  - Alternating right -> bottom split placement and canvas-only pane zoom restoration
+ *  - Right-hand default split placement and canvas-only pane zoom restoration
  *  - Full-area chat -> Side chat transition (never introduces a floating `focus` transition)
  *  - Shared DataHub (`getTask`, `getDoc`, `getBlobMeta`, `pairChat`) and permissions
  *  - Unsent draft text, mention pills, and attachments preserved across opens
@@ -147,19 +147,19 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     vi.restoreAllMocks();
   });
 
-  it("link-router dispatches task/doc/blob/chat/bot/tunnel/https to canvas panes with alternating splits, full->side, zoom restore, and honest denials", async () => {
+  it("link-router dispatches task/doc/blob/chat/bot/tunnel/https to canvas panes with right-hand default splits, full->side, zoom restore, and honest denials", async () => {
     const api = new MockApi();
     seedPrimitives(api);
     const hud = createHud({ form: "full" });
     const workspace = createWorkspaceStore();
     const ctx = { api, workspace, hud, serverHost: "axe.hlab" };
 
-    // 1. Unsafe protocols and invalid targets are denied and never advance autoSplitCount.
+    // 1. Unsafe protocols and invalid targets are denied and never mutate the workspace.
     const unsafe = await dispatchAppLink("javascript:alert(1)", ctx);
     expect(unsafe).toEqual({ ok: false, reason: "unsafe_protocol" });
     const invalid = await dispatchAppLink("task:not-a-number", ctx);
     expect(invalid).toEqual({ ok: false, reason: "invalid_target" });
-    expect(workspace.getState().autoSplitCount).toBe(0);
+    expect(workspace.getState().root).toBeNull();
     expect(hud.getState().form).toBe("full");
 
     // 2. In-document anchor stays internal.
@@ -167,14 +167,14 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     const anchorRes = await dispatchAppLink("#section-2", ctx, { onAnchor: (h) => (anchorHash = h) });
     expect(anchorRes).toEqual({ ok: true, action: "anchor", hash: "section-2" });
     expect(anchorHash).toBe("section-2");
-    expect(workspace.getState().autoSplitCount).toBe(0);
+    expect(workspace.getState().root).toBeNull();
 
     // 3. task -> fill (1st pane), reveals canvas full -> side.
     const rTask = await dispatchAppLink("task:412", ctx);
     expect(rTask).toMatchObject({ ok: true, action: "pane", position: "fill" });
     expect(hud.getState().form).toBe("side");
 
-    // Zoom the first pane, then open doc -> unzooms and splits right (alternating).
+    // Zoom the first pane, then open doc -> unzooms and splits right.
     if (rTask.ok && rTask.action === "pane") workspace.getState().toggleZoom(rTask.paneId);
     expect(workspace.getState().zoomedPaneId).toBeTruthy();
 
@@ -182,9 +182,9 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     expect(rDoc).toMatchObject({ ok: true, action: "pane", position: "right" });
     expect(workspace.getState().zoomedPaneId).toBeNull();
 
-    // 4. blob -> bottom split.
+    // 4. blob -> right split.
     const rBlob = await dispatchAppLink(`blob:${BLOB_SHA}`, ctx, { name: "metrics.txt" });
-    expect(rBlob).toMatchObject({ ok: true, action: "pane", position: "bottom" });
+    expect(rBlob).toMatchObject({ ok: true, action: "pane", position: "right" });
 
     // 5. chat with threadId -> right split.
     const rChat = await dispatchAppLink("chat:2", ctx, { threadId: 99 });
@@ -193,9 +193,9 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
       expect(workspace.getState().panes[rChat.paneId]?.bindings).toEqual({ chatId: 2, threadId: 99 });
     }
 
-    // 6. bot -> pairs via DataHub and opens axe.chat -> bottom split.
+    // 6. bot -> pairs via DataHub and opens axe.chat -> right split.
     const rBot = await dispatchAppLink("bot:ops", ctx);
-    expect(rBot).toMatchObject({ ok: true, action: "pane", position: "bottom" });
+    expect(rBot).toMatchObject({ ok: true, action: "pane", position: "right" });
     expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "ops")).toBe(true);
 
     // 7. Denied / failing bot returns honest open_failed without opening a pane.
