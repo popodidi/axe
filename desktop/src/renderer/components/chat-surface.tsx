@@ -50,6 +50,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { botsOf, flagsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
+import { useLinkDispatch } from "../canvas/link-context";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
 import { hasReplies, useHubMessages as useMessages } from "../hub-client";
 import { hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
@@ -673,11 +674,20 @@ function ThreadResizer({ width, onWidth }: { width: number; onWidth: (w: number,
 
 function ReadOnlyFooter({ chat }: { chat: Chat }) {
   const api = useAxe();
+  const links = useLinkDispatch();
   const bot = botsOf(chat)[0];
   return (
     <p className={styles.readOnly}>
       Read-only view of bot-to-bot conversation ·{" "}
-      <button type="button" className={styles.textButton} onClick={() => void api.openPortal(bot ? `bot:${bot}` : undefined)}>
+      <button
+        type="button"
+        className={styles.textButton}
+        onClick={() => {
+          const ref = bot ? `bot:${bot}` : undefined;
+          if (links) void links.openControlPlane({ ref });
+          else void api.openPortal(ref);
+        }}
+      >
         Open in Portal ↗
       </button>
     </p>

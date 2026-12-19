@@ -36,6 +36,7 @@ import type { SettingsSection } from "../../shared/ipc";
 import { shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type Theme, type CompanionSide } from "../../shared/profiles";
 import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
+import { useLinkDispatch } from "../canvas/link-context";
 import { keyStoreText } from "../profiles";
 import { CliSettings, copiedText } from "./cli-path";
 import { probeMessage } from "./profile-setup";
@@ -126,6 +127,7 @@ export function SettingsDialog({
 }) {
   // Mounted afresh on every open (app.tsx keys it), on the active profile.
   const api = useAxe();
+  const links = useLinkDispatch();
   const [pid, setPid] = useState<string | null>(state.activation.activeId);
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const p = state.profiles.find((x) => x.id === pid) ?? state.profiles.find((x) => x.id === state.activation.activeId) ?? state.profiles[0];
@@ -411,7 +413,18 @@ export function SettingsDialog({
   );
 
   const portal = (
-    <Button variant="ghost" onClick={() => void api.openPortal()} disabled={!isActive}>
+    <Button
+      variant="ghost"
+      onClick={() => {
+        if (links) {
+          close(false);
+          void links.openControlPlane();
+        } else {
+          void api.openPortal();
+        }
+      }}
+      disabled={!isActive}
+    >
       Open Portal ↗
     </Button>
   );

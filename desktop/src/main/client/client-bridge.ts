@@ -46,6 +46,7 @@ import {
   type Subscription,
 } from "../../shared/api-types";
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
+import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
 import type { ConnState, MessageEditBody, Result } from "../../shared/ipc";
 import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
@@ -168,6 +169,7 @@ export class ClientBridge {
     return {
       status,
       host: hostOf(this.cfg.serverUrl),
+      serverUrl: canonicalOrigin(this.cfg.serverUrl) ?? undefined,
       principal: "owner",
       capabilities: [],
       serverVersion: "",
@@ -1050,6 +1052,75 @@ export class ClientBridge {
       return fail(res.status || 502, `tunnel handoff failed (${res.status})`);
     } catch (err) {
       return fail(502, err instanceof Error ? err.message : "tunnel handoff unreachable");
+    }
+  }
+
+  /**
+   * Establishes a server-minted HttpOnly Control Plane browser session cookie
+   * via `POST /api/session` using the active profile's bearer credential in Main.
+   * Preserves server permission checks (`role_override`, owner-only check) and
+   * never exposes bearer tokens or session cookies to the renderer or URLs.
+   */
+  async createBrowserSession(): Promise<Result<{ cookie: ControlPlaneSessionCookie; expiresAt: string | null }>> {
+    const origin = canonicalOrigin(this.serverUrl);
+    if (!origin) return fail(503, "not connected to a server");
+    const url = `${origin}/api/session`;
+    try {
+      const res = await this.deps.fetch(url, {
+        method: "POST",
+        headers: this.headers(false),
+        redirect: "manual",
+      });
+      if (res.status >= 300 && res.status < 400) {
+        return fail(502, "Control Plane session endpoint returned unexpected redirect");
+      }
+      if (res.status === 401) return fail(401, "Profile authentication was rejected by the server");
+      if (res.status === 403) return fail(403, "Active profile credential cannot start a Control Plane browser session");
+      if (!res.ok) return fail(res.status || 502, `Control Plane session failed (${res.status})`);
+
+      const headersWithSetCookie = res.headers as Headers & { getSetCookie?: () => string[] };
+      const setCookies =
+        typeof headersWithSetCookie.getSetCookie === "function"
+          ? headersWithSetCookie.getSetCookie()
+          : (() => {
+              const raw = res.headers.get("set-cookie");
+              return raw ? [raw] : [];
+            })();
+      const parsed = parseControlPlaneSetCookie(setCookies, origin);
+      if (!parsed.ok) return fail(502, parsed.reason);
+
+      let expiresAt: string | null = null;
+      try {
+        const body = (await res.json()) as { expires_at?: unknown };
+        if (typeof body?.expires_at === "string") expiresAt = body.expires_at;
+      } catch {
+        // Optional metadata.
+      }
+      return { ok: true, value: { cookie: parsed.cookie, expiresAt } };
+    } catch (err) {
+      return fail(502, err instanceof Error ? err.message : "Control Plane session unreachable");
+    }
+  }
+
+  /**
+   * Best-effort revocation of an embedded Control Plane browser session cookie
+   * via `POST /api/session-end` (used on profile removal / credential change).
+   */
+  async endBrowserSession(cookieHeader: string, targetServerUrl?: string): Promise<void> {
+    const origin = canonicalOrigin(targetServerUrl ?? this.serverUrl);
+    if (!origin || !cookieHeader) return;
+    try {
+      await this.deps.fetch(`${origin}/api/session-end`, {
+        method: "POST",
+        headers: {
+          Cookie: cookieHeader,
+          Origin: origin,
+          [PROTOCOL_HEADER]: String(DESKTOP_PROTOCOL),
+        },
+        redirect: "manual",
+      });
+    } catch {
+      // Best-effort revocation; local cookie removal still clears the partition.
     }
   }
 

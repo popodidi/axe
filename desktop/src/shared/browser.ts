@@ -10,7 +10,23 @@ export type BrowserBounds = {
   height: number;
 };
 
-export type BrowserNavAction = "back" | "forward" | "reload" | "stop";
+export type BrowserNavAction = "back" | "forward" | "reload" | "stop" | "authenticate";
+
+export type ControlPlaneAuthState = {
+  status: "authenticated" | "signed_out" | "error";
+  error?: string;
+};
+
+export type ControlPlaneSessionCookie = {
+  name: "axe_read" | "__Host-axe_read";
+  value: string;
+  origin: string;
+  path: "/";
+  httpOnly: true;
+  secure: boolean;
+  sameSite: "lax";
+  maxAge?: number;
+};
 
 export type BrowserErrorInfo = {
   code: number;
@@ -38,6 +54,7 @@ export type BrowserPaneState = {
   attached: boolean;
   error: BrowserErrorInfo | null;
   blocked: BrowserBlockedNotice | null;
+  controlPlaneAuth?: ControlPlaneAuthState | null;
 };
 
 export type BrowserZoomAction = "in" | "out" | "reset";
@@ -378,4 +395,178 @@ export function deriveTunnelUrl(tunnelId: string, serverUrl: string): string | n
   const sep = host.endsWith(".axe-os.app") ? "-" : ".";
   const port = server.port ? `:${server.port}` : "";
   return `${server.protocol}//t-${tunnelId}${sep}${host}${port}/`;
+}
+
+const CONTROL_PLANE_COOKIE_NAMES = new Set(["axe_read", "__Host-axe_read"]);
+
+/**
+ * Returns the canonical `scheme://host[:port]` origin for an `http:` or `https:`
+ * URL with no embedded credentials, or `null` otherwise.
+ */
+export function canonicalOrigin(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
+  return parsed.origin;
+}
+
+/**
+ * Returns `true` iff `rawUrl` matches the exact canonical origin (scheme + host + port)
+ * of the active profile's Control Plane `serverUrl`.
+ */
+export function isControlPlaneUrl(rawUrl: string | null | undefined, serverUrl: string | null | undefined): boolean {
+  const target = canonicalOrigin(rawUrl);
+  const server = canonicalOrigin(serverUrl);
+  return !!target && !!server && target === server;
+}
+
+/**
+ * Returns `true` iff `rawUrl` is the Control Plane's `/login` route on the exact
+ * canonical server origin.
+ */
+export function isControlPlaneLoginUrl(rawUrl: string | null | undefined, serverUrl: string | null | undefined): boolean {
+  if (!isControlPlaneUrl(rawUrl, serverUrl) || !rawUrl) return false;
+  try {
+    return new URL(rawUrl).pathname === "/login";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Extracts a safe relative `next` path from a Control Plane `/login?next=...` URL.
+ * Rejects cross-origin, protocol-relative, backslash, or control-character targets.
+ */
+export function extractSafeLoginNext(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const next = parsed.searchParams.get("next");
+    if (
+      next &&
+      next.startsWith("/") &&
+      !next.startsWith("//") &&
+      !next.startsWith("/\\") &&
+      next.length <= 2048 &&
+      !/[\x00-\x1f\x7f]/.test(next)
+    ) {
+      return next;
+    }
+  } catch {
+    // Fallback to root.
+  }
+  return "/";
+}
+
+/**
+ * Parses and validates the server's `Set-Cookie` header(s) from `POST /api/session`
+ * against the exact canonical `serverUrl` origin and scheme.
+ * Enforces `HttpOnly`, `SameSite=Lax`, host-only (no `Domain`), `Path=/`, and
+ * `Secure` / `__Host-axe_read` rules per scheme.
+ */
+export function parseControlPlaneSetCookie(
+  setCookieHeaders: readonly string[],
+  serverUrl: string,
+): { ok: true; cookie: ControlPlaneSessionCookie } | { ok: false; reason: string } {
+  const origin = canonicalOrigin(serverUrl);
+  if (!origin) return { ok: false, reason: "Invalid Control Plane server URL" };
+  const isHttps = origin.startsWith("https://");
+
+  for (const header of setCookieHeaders) {
+    const parts = header.split(";").map((p) => p.trim()).filter(Boolean);
+    if (parts.length === 0) continue;
+    const eq = parts[0].indexOf("=");
+    if (eq <= 0) continue;
+    const name = parts[0].slice(0, eq).trim();
+    const value = parts[0].slice(eq + 1).trim();
+    if (name !== "axe_read" && name !== "__Host-axe_read") continue;
+    if (!value) return { ok: false, reason: "Empty Control Plane session cookie" };
+
+    if (name === "__Host-axe_read" && !isHttps) {
+      return { ok: false, reason: "__Host-axe_read cookie requires HTTPS" };
+    }
+
+    let hasDomain = false;
+    let hasSecure = false;
+    let maxAge: number | undefined;
+    for (const attr of parts.slice(1)) {
+      const aEq = attr.indexOf("=");
+      const k = (aEq >= 0 ? attr.slice(0, aEq) : attr).trim().toLowerCase();
+      const v = aEq >= 0 ? attr.slice(aEq + 1).trim() : "";
+      if (k === "domain") hasDomain = true;
+      else if (k === "secure") hasSecure = true;
+      else if (k === "max-age") {
+        const n = Number.parseInt(v, 10);
+        if (Number.isFinite(n) && n > 0) maxAge = n;
+      }
+    }
+
+    if (hasDomain) {
+      return { ok: false, reason: "Control Plane session cookie must be host-only" };
+    }
+    if (name === "__Host-axe_read" && !hasSecure) {
+      return { ok: false, reason: "__Host-axe_read cookie must set Secure" };
+    }
+
+    return {
+      ok: true,
+      cookie: {
+        name,
+        value,
+        origin,
+        path: "/",
+        httpOnly: true,
+        secure: isHttps,
+        sameSite: "lax",
+        ...(maxAge !== undefined ? { maxAge } : {}),
+      },
+    };
+  }
+
+  return { ok: false, reason: "Server did not return a Control Plane session cookie" };
+}
+
+/**
+ * Decides whether a browser partition request may carry `axe_read` / `__Host-axe_read`.
+ * Enforces exact canonical origin (scheme + host + port) on every request and
+ * requires the top-level document origin to match for all non-main-frame requests
+ * (blocking cross-site subframes, subresources, wrong-port, and third-party leaks).
+ */
+export function shouldSendControlPlaneCookie(
+  requestUrl: string,
+  allowedOrigin: string | null | undefined,
+  resourceType: string,
+  topLevelUrl?: string | null,
+): boolean {
+  const allowed = canonicalOrigin(allowedOrigin);
+  if (!allowed) return false;
+  const reqOrigin = canonicalOrigin(requestUrl);
+  if (!reqOrigin || reqOrigin !== allowed) return false;
+  if (resourceType === "mainFrame") return true;
+  const topOrigin = canonicalOrigin(topLevelUrl);
+  return !!topOrigin && topOrigin === allowed;
+}
+
+/**
+ * Removes `axe_read` and `__Host-axe_read` from an outbound `Cookie` header while
+ * preserving any unrelated cookies. Returns `null` when no cookies remain.
+ */
+export function stripControlPlaneCookiesFromHeader(cookieHeader: string): string | null {
+  const kept = cookieHeader
+    .split(";")
+    .map((p) => p.trim())
+    .filter((pair) => {
+      if (!pair) return false;
+      const eq = pair.indexOf("=");
+      const name = (eq >= 0 ? pair.slice(0, eq) : pair).trim();
+      return !CONTROL_PLANE_COOKIE_NAMES.has(name);
+    });
+  return kept.length > 0 ? kept.join("; ") : null;
 }

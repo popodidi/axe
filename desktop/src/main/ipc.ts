@@ -528,9 +528,14 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
         return refused(400, "apiKey: enter the API key for the new server");
       const { removeNode, ...fields } = pt;
       const wasOn = P.store.get(pid)?.node.enabled === true;
+      const prevServerUrl = cur ? serverUrlOf(cur) : undefined;
       P.store.update(pid, fields);
       P.notify();
-      const reconnect = pt.url !== undefined || pt.apiKey !== undefined || pt.listen !== undefined || pt.nodeEnabled !== undefined || pt.nodeKey !== undefined;
+      const authChanged = pt.url !== undefined || pt.apiKey !== undefined || pt.listen !== undefined;
+      if (authChanged && d.browserViews) {
+        await d.browserViews.clearProfileSession(pid, { serverUrl: prevServerUrl, revoke: true }).catch(() => {});
+      }
+      const reconnect = authChanged || pt.nodeEnabled !== undefined || pt.nodeKey !== undefined;
       const active = P.activator.state.activeId === pid;
       // Turned off: drained and stopped (the user chose it), kept enrolled
       // unless they also asked to remove it on the server.
@@ -579,6 +584,11 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       } else {
         const p = P.store.get(pid);
         if (p) P.enroller?.forget(p);
+      }
+      const removed = P.store.get(pid);
+      const removedServerUrl = removed ? serverUrlOf(removed) : undefined;
+      if (d.browserViews) {
+        await d.browserViews.clearProfileSession(pid, { serverUrl: removedServerUrl, revoke: true }).catch(() => {});
       }
       P.store.remove(pid);
       P.notify();

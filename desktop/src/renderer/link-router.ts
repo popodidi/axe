@@ -18,8 +18,9 @@
  *   them). `mailto:` and explicit external/download actions still use `openExternal`.
  */
 import type { AxeApi } from "../shared/ipc";
-import { hasPane } from "../shared/canvas/split-tree";
-import { parseRef } from "../shared/refs";
+import { canonicalOrigin, isControlPlaneLoginUrl, isControlPlaneUrl } from "../shared/browser";
+import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
+import { parseRef, portalPath } from "../shared/refs";
 import type { HudStore } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
 
@@ -55,6 +56,8 @@ export type AppLinkContext = {
   hud: HudStore;
   /** Active server host (e.g. `127.0.0.1:8790` or `axe.hlab`) for recognizing portal URLs. */
   serverHost?: string;
+  /** Active server canonical origin (e.g. `http://127.0.0.1:8790` or `https://portal.example.com`). */
+  serverUrl?: string;
   /** Optional Phase 2 browser pane resolver. Default temporary handoff calls `api.openExternal`. */
   browserResolver?: BrowserLinkResolver;
 };
@@ -84,7 +87,7 @@ export type AppLinkOptions = {
 
 export type DispatchOutcome =
   | { ok: true; action: "anchor"; hash: string }
-  | { ok: true; action: "pane"; paneId: string; position: "fill" | "right" | "bottom" }
+  | { ok: true; action: "pane"; paneId: string; position: "fill" | "right" | "bottom" | "reuse" }
   | { ok: true; action: "external"; url: string }
   | { ok: true; action: "portal"; ref: string }
   | { ok: true; action: "browser_hook"; url: string }
@@ -293,6 +296,103 @@ function revealCanvasFromFullChat(hud: HudStore): void {
   }
 }
 
+/** Resolves the active profile's canonical Control Plane origin (`scheme://host[:port]`). */
+export function resolveControlPlaneOrigin(ctx: Pick<AppLinkContext, "serverUrl" | "serverHost">): string | null {
+  const fromUrl = canonicalOrigin(ctx.serverUrl);
+  if (fromUrl) return fromUrl;
+  const host = ctx.serverHost?.trim();
+  if (!host) return null;
+  if (/^https?:\/\//i.test(host)) return canonicalOrigin(host);
+  return canonicalOrigin(`http://${host}`);
+}
+
+/** Finds an existing non-tunnel `axe.browser` pane already pointed at `serverOrigin`. */
+export function findExistingControlPlanePane(workspace: WorkspaceStoreApi, serverOrigin: string): string | null {
+  const ws = workspace.getState();
+  if (!ws.root) return null;
+  const ids = collectPaneIds(ws.root);
+  const matches = (paneId: string) => {
+    const pane = ws.panes[paneId];
+    if (!pane || pane.componentId !== "axe.browser") return false;
+    const b = pane.bindings as { url?: unknown; tunnelId?: unknown };
+    if (typeof b.tunnelId === "string" && b.tunnelId.length > 0) return false;
+    return typeof b.url === "string" && isControlPlaneUrl(b.url, serverOrigin);
+  };
+  if (ws.focusedPaneId && ids.includes(ws.focusedPaneId) && matches(ws.focusedPaneId)) {
+    return ws.focusedPaneId;
+  }
+  return ids.find(matches) ?? null;
+}
+
+export type OpenControlPlaneOptions = {
+  /** Specific path on the Control Plane (e.g. `/runtimes`). Defaults to `/`. */
+  path?: string;
+  /** Optional portal ref (e.g. `page:runtimes`, `routine:9`) mapped via `portalPath`. */
+  ref?: string;
+  originPaneId?: string | null;
+  splitPlacement?: SplitPlacementOverride;
+  /** Reuse & focus an existing Control Plane browser pane instead of duplicating it. Defaults to `true`. */
+  reuseExisting?: boolean;
+};
+
+/**
+ * Opens the active profile's Control Plane in an embedded `axe.browser` canvas pane.
+ * Reuses and focuses an existing Control Plane pane on repeated activation instead
+ * of duplicating panes, and switches Full-Area Chat to Side Chat.
+ */
+export async function openControlPlane(
+  ctx: AppLinkContext,
+  opts: OpenControlPlaneOptions = {},
+): Promise<DispatchOutcome> {
+  const origin = resolveControlPlaneOrigin(ctx);
+  if (!origin) {
+    await ctx.api.openPortal(opts.ref);
+    return { ok: true, action: "portal", ref: opts.ref ?? "/" };
+  }
+
+  const rawPath = opts.path ?? (opts.ref ? portalPath(opts.ref) : undefined) ?? "/";
+  const safePath = rawPath.startsWith("/") && !rawPath.startsWith("//") && !rawPath.startsWith("/\\") ? rawPath : "/";
+  const targetUrl = `${origin}${safePath}`;
+  const explicitTarget = Boolean(opts.path || opts.ref);
+
+  if (!opts.splitPlacement && opts.reuseExisting !== false) {
+    const existingPaneId = findExistingControlPlanePane(ctx.workspace, origin);
+    if (existingPaneId) {
+      const ws = ctx.workspace.getState();
+      if (ws.zoomedPaneId && ws.zoomedPaneId !== existingPaneId) {
+        ws.setZoom(null);
+      }
+      ws.focusPane(existingPaneId);
+      revealCanvasFromFullChat(ctx.hud);
+
+      const pane = ws.panes[existingPaneId];
+      const currentUrl = typeof pane?.bindings?.url === "string" ? pane.bindings.url : "";
+      const currentTitle = ws.titles[existingPaneId]?.title ?? "";
+      if (explicitTarget && currentUrl !== targetUrl) {
+        ws.configurePane(existingPaneId, {
+          mode: "replace",
+          bindings: { url: targetUrl },
+        });
+      } else if (isControlPlaneLoginUrl(currentUrl, origin) || currentTitle === "axe: sign in") {
+        void ctx.api.browserAction?.(existingPaneId, "authenticate");
+      }
+      return { ok: true, action: "pane", paneId: existingPaneId, position: "reuse" };
+    }
+  }
+
+  const opened = openPaneWithPlacement(ctx.workspace, {
+    componentId: "axe.browser",
+    bindings: { url: targetUrl },
+    originPaneId: opts.originPaneId,
+    splitPlacement: opts.splitPlacement,
+  });
+  if (!opened.ok) {
+    return { ok: false, reason: "open_failed", message: opened.message };
+  }
+  revealCanvasFromFullChat(ctx.hud);
+  return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position };
+}
+
 /**
  * Central link dispatch entry point across chat markdown, ref chips,
  * primitive panes, and other app links.
@@ -399,6 +499,15 @@ export async function dispatchAppLink(
   }
 
   if (parsed.kind === "portal_ref") {
+    const path = portalPath(parsed.ref);
+    if (path && resolveControlPlaneOrigin(ctx)) {
+      return openControlPlane(ctx, {
+        ref: parsed.ref,
+        path,
+        originPaneId: opts.originPaneId,
+        splitPlacement: opts.splitPlacement,
+      });
+    }
     await ctx.api.openPortal(parsed.ref);
     return { ok: true, action: "portal", ref: parsed.ref };
   }

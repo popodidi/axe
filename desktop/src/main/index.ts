@@ -640,6 +640,8 @@ app.whenReady().then(async () => {
     getActiveProfileId: () => activator.state.activeId ?? store.activeId ?? null,
     getServerUrl: () => bridge.serverUrl,
     requestTunnelAuthHandoff: (tunnelId, next) => bridge.requestTunnelAuthHandoff(tunnelId, next),
+    requestControlPlaneSession: () => bridge.createBrowserSession(),
+    revokeControlPlaneSession: (cookieHeader, serverUrl) => bridge.endBrowserSession(cookieHeader, serverUrl),
     emit: (event) => send(CH.browserEvent, event),
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
     onFocusedViewDestroyed: focusMainIfActive,

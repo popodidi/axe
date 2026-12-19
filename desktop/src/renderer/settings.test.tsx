@@ -54,11 +54,14 @@ describe("Settings sheet", () => {
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user, "Local Node");
-    await user.click(within(dialog).getByRole("button", { name: "Open Portal ↗" }));
-    expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(1);
     await user.click(within(dialog).getByRole("button", { name: "Copy Shell Env" }));
     expect(api.calls.find((c) => c.method === "copyShellEnv")?.args).toEqual(["this-mac"]);
     await eventually(() => expect(within(dialog).getByRole("status").textContent).toBe("Copied AXE_SERVER, AXE_CONFIG: paste it in a terminal to point axe at this profile"));
+    await user.click(within(dialog).getByRole("button", { name: "Open Portal ↗" }));
+    // Opens the Control Plane inside an embedded canvas browser pane instead of shelling out externally.
+    await eventually(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+    await eventually(() => expect(api.calls.some((c) => c.method === "browserMount")).toBe(true));
+    expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(0);
   });
 
   it("inspects an idle profile without switching, and switches only when asked", async () => {

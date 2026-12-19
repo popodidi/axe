@@ -22,11 +22,17 @@
 import { WebContentsView, session, type BrowserWindow, type NativeImage } from "electron";
 import {
   browserPartitionForProfile,
+  canonicalOrigin,
   clampBrowserZoom,
   deriveTunnelUrl,
+  extractSafeLoginNext,
+  isControlPlaneLoginUrl,
+  isControlPlaneUrl,
   matchBrowserZoomShortcut,
   parseTunnelAuthRedirect,
+  shouldSendControlPlaneCookie,
   stepBrowserZoom,
+  stripControlPlaneCookiesFromHeader,
   validateBrowserUrl,
   validateTunnelHandoffLocation,
   type BrowserBounds,
@@ -36,6 +42,7 @@ import {
   type BrowserNavigateTarget,
   type BrowserPaneState,
   type BrowserZoomAction,
+  type ControlPlaneSessionCookie,
 } from "../shared/browser";
 import type { Result } from "../shared/ipc";
 import { isClosePaneShortcut, type BeforeInputLike } from "./close-pane-shortcut";
@@ -82,10 +89,31 @@ export interface ContentViewHostLike {
   removeChildView(view: BrowserViewLike): void;
 }
 
+export interface BrowserPartitionController {
+  /** Configures permission handlers, origin-scoped cookie non-disclosure guard, and sign-out tracking. */
+  configure(
+    partition: string,
+    opts: {
+      getAllowedOrigin: () => string | null;
+      onSessionEnded: (origin: string) => void;
+    },
+  ): void;
+  /** Sets a host-only HttpOnly Control Plane session cookie for the exact canonical origin. */
+  setCookie(partition: string, cookie: ControlPlaneSessionCookie): Promise<void>;
+  /** Returns active Control Plane session cookies (`axe_read` / `__Host-axe_read`) for `origin`. */
+  getSessionCookies(partition: string, origin: string): Promise<{ name: string; value: string }[]>;
+  /** Removes Control Plane session cookies from `partition` (for `origin`, or all origins when omitted). */
+  clearSessionCookies(partition: string, origin?: string): Promise<void>;
+}
+
 export interface BrowserViewManagerDeps {
   getActiveProfileId: () => string | null;
   getServerUrl: () => string;
   requestTunnelAuthHandoff: (tunnelId: string, next?: string) => Promise<Result<{ location: string }>>;
+  /** Main-side Control Plane browser session handoff (`POST /api/session`). */
+  requestControlPlaneSession?: () => Promise<Result<{ cookie: ControlPlaneSessionCookie; expiresAt: string | null }>>;
+  /** Best-effort server-side session revocation (`POST /api/session-end`). */
+  revokeControlPlaneSession?: (cookieHeader: string, serverUrl?: string) => Promise<void>;
   emit: (event: BrowserEvent) => void;
   /** Dispatched when the user presses Cmd/Ctrl-W while a browser child view is focused. */
   onCloseActivePane?: (paneId: string) => void;
@@ -95,6 +123,8 @@ export interface BrowserViewManagerDeps {
   createView?: (partition: string) => BrowserViewLike;
   /** Injectable session hardening hook; defaults to Electron `session.fromPartition`. */
   configurePartition?: (partition: string) => void;
+  /** Injectable cookie & webRequest partition controller; defaults to Electron `session.fromPartition`. */
+  partitionController?: BrowserPartitionController;
   now?: () => number;
 }
 
@@ -108,6 +138,7 @@ type ManagedView = {
   attached: boolean;
   state: BrowserPaneState;
   handoffInFlight: boolean;
+  authRecoveryAttempted: boolean;
 };
 
 export type BrowserViewDiagnostics = {
@@ -158,6 +189,97 @@ function defaultConfigurePartition(partition: string): void {
   }
 }
 
+const CONTROL_PLANE_COOKIE_SET = new Set(["axe_read", "__Host-axe_read"]);
+
+function createDefaultPartitionController(
+  customConfigure?: (partition: string) => void,
+): BrowserPartitionController {
+  return {
+    configure(partition, { getAllowedOrigin, onSessionEnded }) {
+      if (customConfigure) {
+        customConfigure(partition);
+        return;
+      }
+      defaultConfigurePartition(partition);
+      const ses = session.fromPartition(partition);
+      if (ses.webRequest) {
+        ses.webRequest.onBeforeSendHeaders((details, callback) => {
+          const headers = details.requestHeaders;
+          const cookieKey = Object.keys(headers).find((k) => k.toLowerCase() === "cookie");
+          if (cookieKey) {
+            const rawCookie = headers[cookieKey];
+            if (typeof rawCookie === "string" && (rawCookie.includes("axe_read=") || rawCookie.includes("__Host-axe_read="))) {
+              const wc = details.webContents;
+              const topLevelUrl = wc && !wc.isDestroyed() ? wc.getURL() : null;
+              const allowed = shouldSendControlPlaneCookie(
+                details.url,
+                getAllowedOrigin(),
+                details.resourceType,
+                topLevelUrl,
+              );
+              if (!allowed) {
+                const stripped = stripControlPlaneCookiesFromHeader(rawCookie);
+                if (stripped) headers[cookieKey] = stripped;
+                else delete headers[cookieKey];
+              }
+            }
+          }
+          callback({ requestHeaders: headers });
+        });
+        ses.webRequest.onCompleted((details) => {
+          if (details.method !== "POST" || details.statusCode < 200 || details.statusCode >= 300) return;
+          const allowedOrigin = canonicalOrigin(getAllowedOrigin());
+          if (!allowedOrigin) return;
+          try {
+            const u = new URL(details.url);
+            if (u.origin === allowedOrigin && u.pathname === "/api/session-end") {
+              onSessionEnded(allowedOrigin);
+            }
+          } catch {
+            // Ignore malformed URL.
+          }
+        });
+      }
+    },
+    async setCookie(partition, cookie) {
+      const ses = session.fromPartition(partition);
+      const expirationDate =
+        cookie.maxAge !== undefined ? Math.floor(Date.now() / 1000) + cookie.maxAge : undefined;
+      // Omit `domain` so Chromium stores a strictly host-only cookie bound to `cookie.origin`.
+      await ses.cookies.set({
+        url: `${cookie.origin}/`,
+        name: cookie.name,
+        value: cookie.value,
+        path: cookie.path,
+        httpOnly: true,
+        secure: cookie.secure,
+        sameSite: "lax",
+        ...(expirationDate !== undefined ? { expirationDate } : {}),
+      });
+    },
+    async getSessionCookies(partition, origin) {
+      const ses = session.fromPartition(partition);
+      const list = await ses.cookies.get({ url: `${origin}/` });
+      return list
+        .filter((c) => CONTROL_PLANE_COOKIE_SET.has(c.name) && !!c.value)
+        .map((c) => ({ name: c.name, value: c.value }));
+    },
+    async clearSessionCookies(partition, origin) {
+      const ses = session.fromPartition(partition);
+      const list = await ses.cookies.get(origin ? { url: `${origin}/` } : {});
+      for (const c of list) {
+        if (!CONTROL_PLANE_COOKIE_SET.has(c.name)) continue;
+        const host = c.domain?.replace(/^\./, "") ?? "";
+        const cookieUrl = origin
+          ? `${origin}${c.path || "/"}`
+          : `${c.secure ? "https" : "http"}://${host}${c.path || "/"}`;
+        if (!host && !origin) continue;
+        await ses.cookies.remove(cookieUrl, c.name).catch(() => {});
+      }
+    },
+  };
+}
+
 function defaultCreateView(partition: string): BrowserViewLike {
   // Explicitly NO preload script: external web has zero hub/privileged IPC.
   return new WebContentsView({
@@ -170,14 +292,18 @@ function defaultCreateView(partition: string): BrowserViewLike {
 
 export class BrowserViewManager {
   private readonly deps: BrowserViewManagerDeps;
+  private readonly partitionCtrl: BrowserPartitionController;
   private readonly views = new Map<string, ManagedView>();
   private readonly configuredPartitions = new Set<string>();
+  private readonly signedOutByUser = new Set<string>();
+  private readonly sessionInFlight = new Map<string, Promise<Result<ControlPlaneSessionCookie>>>();
   private host: ContentViewHostLike | null = null;
   private occluded = false;
   private activeProfileId: string | null = null;
 
   constructor(deps: BrowserViewManagerDeps) {
     this.deps = deps;
+    this.partitionCtrl = deps.partitionController ?? createDefaultPartitionController(deps.configurePartition);
     this.activeProfileId = deps.getActiveProfileId();
   }
 
@@ -249,8 +375,22 @@ export class BrowserViewManager {
 
     if (!managed) {
       if (!this.configuredPartitions.has(partition)) {
-        const configure = this.deps.configurePartition ?? defaultConfigurePartition;
-        configure(partition);
+        this.partitionCtrl.configure(partition, {
+          getAllowedOrigin: () => {
+            const curProfile = this.deps.getActiveProfileId() ?? this.activeProfileId ?? "default";
+            if (browserPartitionForProfile(curProfile) !== partition) return null;
+            return canonicalOrigin(this.deps.getServerUrl());
+          },
+          onSessionEnded: (origin) => {
+            this.signedOutByUser.add(`${partition}|${origin}`);
+            for (const m of this.views.values()) {
+              if (m.partition === partition && isControlPlaneUrl(m.state.url, origin)) {
+                m.state = { ...m.state, controlPlaneAuth: { status: "signed_out" } };
+                this.emitState(m);
+              }
+            }
+          },
+        });
         this.configuredPartitions.add(partition);
       }
       const create = this.deps.createView ?? defaultCreateView;
@@ -268,6 +408,7 @@ export class BrowserViewManager {
         visible,
         attached: false,
         handoffInFlight: false,
+        authRecoveryAttempted: false,
         state: {
           paneId,
           url: opts.url ?? "",
@@ -281,6 +422,7 @@ export class BrowserViewManager {
           attached: false,
           error: null,
           blocked: null,
+          controlPlaneAuth: null,
         },
       };
       this.views.set(paneId, managed);
@@ -349,6 +491,21 @@ export class BrowserViewManager {
         loadTarget = handoff.value;
       } else {
         loadTarget = checked.url;
+        const serverUrl = this.deps.getServerUrl();
+        if (isControlPlaneUrl(loadTarget, serverUrl)) {
+          managed.authRecoveryAttempted = false;
+          const handoff = await this.ensureControlPlaneSession(managed, loadTarget);
+          if (!handoff.ok) {
+            // Avoid auto-retry loop on subsequent 401 for the same failed handoff.
+            managed.authRecoveryAttempted = true;
+          } else if (handoff.applied && isControlPlaneLoginUrl(loadTarget, serverUrl)) {
+            const origin = canonicalOrigin(serverUrl);
+            if (origin) loadTarget = `${origin}${extractSafeLoginNext(loadTarget)}`;
+          }
+        } else {
+          managed.authRecoveryAttempted = false;
+          managed.state = { ...managed.state, controlPlaneAuth: null };
+        }
       }
     } else {
       return { ok: false, status: 400, error: "url or tunnelId required" };
@@ -391,10 +548,30 @@ export class BrowserViewManager {
       case "forward":
         if (canForward(wc)) goForward(wc);
         break;
-      case "reload":
+      case "reload": {
         managed.state = { ...managed.state, error: null, blocked: null };
+        const currentUrl = wc.getURL() || managed.state.url;
+        const serverUrl = this.deps.getServerUrl();
+        const needsReauth =
+          isControlPlaneUrl(currentUrl, serverUrl) &&
+          (managed.state.controlPlaneAuth?.status === "signed_out" ||
+            managed.state.controlPlaneAuth?.status === "error" ||
+            managed.state.title === "axe: sign in" ||
+            isControlPlaneLoginUrl(currentUrl, serverUrl));
+        if (needsReauth && this.deps.requestControlPlaneSession) {
+          return this.authenticateControlPlanePane(managed, currentUrl);
+        }
         wc.reload();
         break;
+      }
+      case "authenticate": {
+        const currentUrl = wc.getURL() || managed.state.url;
+        const serverUrl = this.deps.getServerUrl();
+        if (!isControlPlaneUrl(currentUrl, serverUrl)) {
+          return { ok: false, status: 400, error: "Pane is not on the active Control Plane origin" };
+        }
+        return this.authenticateControlPlanePane(managed, currentUrl);
+      }
       case "stop":
         wc.stop();
         managed.state = { ...managed.state, loading: false };
@@ -402,6 +579,40 @@ export class BrowserViewManager {
     }
     this.emitState(managed);
     return { ok: true, value: managed.state };
+  }
+
+  /**
+   * Clears (and optionally revokes on the server) Control Plane browser session
+   * cookies for a profile partition. Used on profile deletion, server/key changes,
+   * and explicit logout cleanup.
+   */
+  async clearProfileSession(
+    profileId: string,
+    opts?: { serverUrl?: string; revoke?: boolean },
+  ): Promise<void> {
+    const partition = browserPartitionForProfile(profileId);
+    for (const key of [...this.signedOutByUser]) {
+      if (key.startsWith(`${partition}|`)) this.signedOutByUser.delete(key);
+    }
+    const targetOrigin = canonicalOrigin(opts?.serverUrl ?? this.deps.getServerUrl());
+    if (opts?.revoke && targetOrigin && this.deps.revokeControlPlaneSession) {
+      try {
+        const cookies = await this.partitionCtrl.getSessionCookies(partition, targetOrigin);
+        if (cookies.length > 0) {
+          const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+          await this.deps.revokeControlPlaneSession(cookieHeader, targetOrigin);
+        }
+      } catch {
+        // Best-effort server revocation; always proceed to clear local cookies.
+      }
+    }
+    await this.partitionCtrl.clearSessionCookies(partition, targetOrigin ?? undefined);
+    for (const m of this.views.values()) {
+      if (m.partition === partition && (!targetOrigin || isControlPlaneUrl(m.state.url, targetOrigin))) {
+        m.state = { ...m.state, controlPlaneAuth: { status: "signed_out" } };
+        this.emitState(m);
+      }
+    }
   }
 
   setBounds(paneId: string, bounds: BrowserBounds, visible: boolean): void {
@@ -517,6 +728,102 @@ export class BrowserViewManager {
     };
   }
 
+  private async ensureControlPlaneSession(
+    managed: ManagedView,
+    targetUrl: string,
+    opts: { force?: boolean } = {},
+  ): Promise<{ ok: true; applied: boolean } | { ok: false; status: number; error: string }> {
+    const serverUrl = this.deps.getServerUrl();
+    const origin = canonicalOrigin(serverUrl);
+    if (!origin || !isControlPlaneUrl(targetUrl, origin)) {
+      return { ok: true, applied: false };
+    }
+    if (!this.deps.requestControlPlaneSession) {
+      return { ok: true, applied: false };
+    }
+    const key = `${managed.partition}|${origin}`;
+    if (opts.force) {
+      this.signedOutByUser.delete(key);
+    } else if (this.signedOutByUser.has(key)) {
+      managed.state = { ...managed.state, controlPlaneAuth: { status: "signed_out" } };
+      this.emitState(managed);
+      return { ok: true, applied: false };
+    } else {
+      try {
+        const existing = await this.partitionCtrl.getSessionCookies(managed.partition, origin);
+        if (existing.length > 0) {
+          return { ok: true, applied: false };
+        }
+      } catch {
+        // Proceed to establish a session if cookie inspection fails.
+      }
+    }
+
+    let pending = this.sessionInFlight.get(key);
+    if (!pending) {
+      const requestFn = this.deps.requestControlPlaneSession;
+      pending = (async () => {
+        if (opts.force) {
+          await this.partitionCtrl.clearSessionCookies(managed.partition, origin).catch(() => {});
+        }
+        const res = await requestFn();
+        if (!res.ok) return res;
+        if (res.value.cookie.origin !== origin) {
+          return { ok: false as const, status: 502, error: "Control Plane session cookie origin mismatch" };
+        }
+        await this.partitionCtrl.setCookie(managed.partition, res.value.cookie);
+        return { ok: true as const, value: res.value.cookie };
+      })().finally(() => {
+        this.sessionInFlight.delete(key);
+      });
+      this.sessionInFlight.set(key, pending);
+    }
+
+    const res = await pending;
+    if (!res.ok) {
+      managed.state = {
+        ...managed.state,
+        controlPlaneAuth: { status: "error", error: res.error },
+      };
+      this.emitState(managed);
+      return res;
+    }
+
+    this.signedOutByUser.delete(key);
+    managed.state = { ...managed.state, controlPlaneAuth: { status: "authenticated" } };
+    return { ok: true, applied: true };
+  }
+
+  private async authenticateControlPlanePane(
+    managed: ManagedView,
+    currentUrl: string,
+  ): Promise<Result<BrowserPaneState>> {
+    const serverUrl = this.deps.getServerUrl();
+    const origin = canonicalOrigin(serverUrl);
+    if (!origin || !isControlPlaneUrl(currentUrl, origin)) {
+      return { ok: false, status: 400, error: "Pane is not on the active Control Plane origin" };
+    }
+    managed.authRecoveryAttempted = true;
+    managed.state = { ...managed.state, error: null, blocked: null };
+    const handoff = await this.ensureControlPlaneSession(managed, currentUrl, { force: true });
+    if (!handoff.ok) {
+      return { ok: true, value: managed.state };
+    }
+    const wc = managed.view.webContents;
+    if (wc.isDestroyed()) return { ok: true, value: managed.state };
+    const destination = isControlPlaneLoginUrl(currentUrl, origin)
+      ? `${origin}${extractSafeLoginNext(currentUrl)}`
+      : currentUrl;
+    managed.state = { ...managed.state, url: destination, loading: true, error: null, blocked: null };
+    this.emitState(managed);
+    if (destination !== currentUrl) {
+      await wc.loadURL(destination).catch(() => {});
+    } else {
+      wc.reload();
+    }
+    return { ok: true, value: managed.state };
+  }
+
   private async resolveTunnelUrl(tunnelId: string, next: string): Promise<Result<string>> {
     const serverUrl = this.deps.getServerUrl();
     const handoff = await this.deps.requestTunnelAuthHandoff(tunnelId, next);
@@ -553,7 +860,8 @@ export class BrowserViewManager {
 
       // Intercept private tunnel auth redirects so Main performs `/tunnel/auth`
       // with the profile's bearer token and loads the one-time `/__axe_tunnel_auth` URL.
-      const authRedirect = parseTunnelAuthRedirect(checked.url, this.deps.getServerUrl());
+      const serverUrl = this.deps.getServerUrl();
+      const authRedirect = parseTunnelAuthRedirect(checked.url, serverUrl);
       if (authRedirect && !managed.handoffInFlight) {
         e.preventDefault();
         managed.handoffInFlight = true;
@@ -570,6 +878,39 @@ export class BrowserViewManager {
               return;
             }
             await wc.loadURL(res.value).catch(() => {});
+          })
+          .finally(() => {
+            managed.handoffInFlight = false;
+          });
+        return;
+      }
+
+      // When navigating across origins into the active Control Plane, ensure a session
+      // cookie exists in this profile's partition before loading.
+      const currentOrigin = canonicalOrigin(wc.getURL() || managed.state.url);
+      const targetOrigin = canonicalOrigin(checked.url);
+      if (
+        this.deps.requestControlPlaneSession &&
+        isControlPlaneUrl(checked.url, serverUrl) &&
+        targetOrigin &&
+        currentOrigin !== targetOrigin &&
+        !managed.handoffInFlight &&
+        !this.signedOutByUser.has(`${managed.partition}|${targetOrigin}`)
+      ) {
+        e.preventDefault();
+        managed.handoffInFlight = true;
+        managed.authRecoveryAttempted = false;
+        void this.ensureControlPlaneSession(managed, checked.url)
+          .then(async (res) => {
+            if (!this.views.has(paneId) || wc.isDestroyed()) return;
+            if (!res.ok) {
+              managed.authRecoveryAttempted = true;
+            }
+            const nextUrl =
+              res.ok && res.applied && isControlPlaneLoginUrl(checked.url, serverUrl)
+                ? `${targetOrigin}${extractSafeLoginNext(checked.url)}`
+                : checked.url;
+            await wc.loadURL(nextUrl).catch(() => {});
           })
           .finally(() => {
             managed.handoffInFlight = false;
@@ -624,12 +965,96 @@ export class BrowserViewManager {
       this.emitState(managed);
     });
 
-    wc.on("did-navigate", (_e: unknown, url: unknown) => {
+    wc.on("did-navigate", (_e: unknown, url: unknown, httpResponseCode?: unknown) => {
       const nextUrl = typeof url === "string" ? url : wc.getURL();
+      const serverUrl = this.deps.getServerUrl();
+      const onControlPlane = isControlPlaneUrl(nextUrl, serverUrl);
+      const status = typeof httpResponseCode === "number" ? httpResponseCode : null;
+      const origin = canonicalOrigin(serverUrl);
+      const isSignedOut = !!(origin && this.signedOutByUser.has(`${managed.partition}|${origin}`));
+      const isAuthChallenge = onControlPlane && (status === 401 || isControlPlaneLoginUrl(nextUrl, serverUrl));
+
+      if (!onControlPlane) {
+        managed.authRecoveryAttempted = false;
+        managed.state = {
+          ...managed.state,
+          url: nextUrl,
+          error: null,
+          controlPlaneAuth: null,
+          canGoBack: canBack(wc),
+          canGoForward: canForward(wc),
+        };
+        this.emitState(managed);
+        return;
+      }
+
+      if (isAuthChallenge) {
+        if (isSignedOut) {
+          managed.state = {
+            ...managed.state,
+            url: nextUrl,
+            error: null,
+            controlPlaneAuth: { status: "signed_out" },
+            canGoBack: canBack(wc),
+            canGoForward: canForward(wc),
+          };
+          this.emitState(managed);
+          return;
+        }
+        if (this.deps.requestControlPlaneSession && !managed.authRecoveryAttempted && !managed.handoffInFlight) {
+          // Expired or revoked session cookie: perform a single bounded Main-side re-auth.
+          managed.authRecoveryAttempted = true;
+          managed.handoffInFlight = true;
+          managed.state = {
+            ...managed.state,
+            url: nextUrl,
+            error: null,
+            canGoBack: canBack(wc),
+            canGoForward: canForward(wc),
+          };
+          this.emitState(managed);
+          void this.ensureControlPlaneSession(managed, nextUrl, { force: true })
+            .then(async (res) => {
+              if (!this.views.has(paneId) || wc.isDestroyed()) return;
+              if (!res.ok) return;
+              const dest =
+                origin && isControlPlaneLoginUrl(nextUrl, origin)
+                  ? `${origin}${extractSafeLoginNext(nextUrl)}`
+                  : nextUrl;
+              if (dest !== nextUrl) {
+                await wc.loadURL(dest).catch(() => {});
+              } else {
+                wc.reload();
+              }
+            })
+            .finally(() => {
+              managed.handoffInFlight = false;
+            });
+          return;
+        }
+        managed.state = {
+          ...managed.state,
+          url: nextUrl,
+          error: null,
+          controlPlaneAuth:
+            managed.state.controlPlaneAuth?.status === "error"
+              ? managed.state.controlPlaneAuth
+              : { status: "signed_out" },
+          canGoBack: canBack(wc),
+          canGoForward: canForward(wc),
+        };
+        this.emitState(managed);
+        return;
+      }
+
+      if (status === null || (status >= 200 && status < 400)) {
+        managed.authRecoveryAttempted = false;
+      }
       managed.state = {
         ...managed.state,
         url: nextUrl,
         error: null,
+        controlPlaneAuth: { status: "authenticated" },
         canGoBack: canBack(wc),
         canGoForward: canForward(wc),
       };
@@ -650,7 +1075,12 @@ export class BrowserViewManager {
 
     wc.on("page-title-updated", (_e: unknown, title: unknown) => {
       if (typeof title === "string") {
-        managed.state = { ...managed.state, title };
+        const onControlPlane = isControlPlaneUrl(managed.state.url, this.deps.getServerUrl());
+        const controlPlaneAuth =
+          onControlPlane && title === "axe: sign in" && managed.state.controlPlaneAuth?.status !== "error"
+            ? ({ status: "signed_out" } as const)
+            : managed.state.controlPlaneAuth;
+        managed.state = { ...managed.state, title, controlPlaneAuth };
         this.emitState(managed);
       }
     });

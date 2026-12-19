@@ -184,8 +184,22 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   comes back for 45 s, at once on wake, unlock or window focus, then fetches
   what it missed (`desktop/src/main/client/client-bridge.ts`). A message you
   send shows as soon as the server accepts it, even before the reconnect.
-- Clicking **Open Portal in Browser ↗** from the menu bar (or **Open Portal ↗**
-  at the top of **Settings** → **Connection**) opens the portal in your
+- Clicking **Open Portal** in the top-right chrome strip (or in **Settings** →
+  **Connection**, onboarding, or portal links inside chat) opens the active
+  profile's Control Plane directly in an embedded `axe.browser` canvas pane,
+  automatically signed in from the active Desktop profile without manual token
+  entry (and reuses/focuses the existing Control Plane pane on repeated clicks
+  instead of duplicating panes). Main establishes the server-minted `HttpOnly`
+  session cookie (`axe_read` over HTTP, `__Host-axe_read` over HTTPS) via
+  `POST /api/session` inside the profile's isolated browser partition
+  (`persist:axe-browser-<profile>`), strictly scoped to the active server's
+  exact canonical origin (`scheme://host[:port]`) and never exposed to URLs,
+  browser history, renderer JS, third-party pages, cross-origin subframes, or
+  other ports on the same host. Existing sign-in panes recover automatically
+  on reload or via the pane's **Sign in with profile** action, and session
+  cookies are cleared/revoked on profile removal or credential change.
+  Clicking **Open Portal in Browser ↗** from the menu bar (or **Open in
+  Browser ↗** in a browser pane toolbar) still opens the portal in your system
   browser, the other route to [What to set up next](progressive-setup.md).
 
 ### The window: chrome, workspace and companion
@@ -227,20 +241,21 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     history pagination, raw-event inspection, and a run details rail) are
     read-only; `axe.chat`
     wraps the existing chat surface with sending preserved. `axe.browser` hosts
-    ordinary websites and `tunnel:` POCs in Main-managed isolated
-    `WebContentsView`s (`persist:axe-browser-<profile>`, zero hub/privileged
-    IPC in external web pages) with a unified single-row pane header combining
-    back/forward/reload (stop while loading), a quiet unfocused address display
-    (HTTPS/HTTP indicator, clear domain, dimmer clipped path) that reveals the
-    full editable URL on focus (**Enter** to navigate, **Esc** to restore),
-    keyboard per-pane zoom (**⌘+** / **⌘=**, **⌘-**, **⌘0**; **Ctrl** on
-    Linux/Windows, `50%–200%` without zooming the rest of the app), read-only
-    tunnel metadata/expiry states, host-controlled scheme/popup policy (routing
-    safe new-window targets into sibling canvas panes), an **Open in Browser ↗**
-    escape button alongside the shared pane controls (collapsing secondary
-    split/zoom actions into an overflow menu at narrow widths), and automatic
-    modal/overlay occlusion hiding so dialogs, ⌘K, and RC consent are never
-    obscured.
+    the authenticated Control Plane, ordinary websites, and `tunnel:` POCs in
+    Main-managed isolated `WebContentsView`s (`persist:axe-browser-<profile>`,
+    zero hub/privileged IPC in external web pages) with a unified single-row
+    pane header combining back/forward/reload (stop while loading), a quiet
+    unfocused address display (HTTPS/HTTP indicator, clear domain, dimmer
+    clipped path) that reveals the full editable URL on focus (**Enter** to
+    navigate, **Esc** to restore), keyboard per-pane zoom (**⌘+** / **⌘=**,
+    **⌘-**, **⌘0**; **Ctrl** on Linux/Windows, `50%–200%` without zooming the
+    rest of the app), origin-scoped Control Plane session handoff with sign-in
+    recovery, read-only tunnel metadata/expiry states, host-controlled
+    scheme/popup policy (routing safe new-window targets into sibling canvas
+    panes), an **Open in Browser ↗** escape button alongside the shared pane
+    controls (collapsing secondary split/zoom actions into an overflow menu at
+    narrow widths), and automatic modal/overlay occlusion hiding so dialogs,
+    ⌘K, and RC consent are never obscured.
   - **Pane interactions & persistence:** drag split gutters to resize (double-click
     for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** (or the pane header
     split buttons) to open global **⌘K** search and place the chosen resource to

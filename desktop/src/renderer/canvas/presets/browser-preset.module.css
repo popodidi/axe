@@ -246,6 +246,49 @@
   flex-shrink: 0;
 }
 
+.authBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  margin: 0 var(--space-10px) var(--space-6px);
+  padding: var(--space-4px) var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.authBar[data-tone="error"] {
+  color: var(--status-warn);
+}
+
+.authText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.authBtn {
+  appearance: none;
+  border: 1px solid var(--border-control-color);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  border-radius: var(--radius-xs);
+  padding: var(--space-2px) var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.authBtn:hover {
+  background: var(--surface-hover);
+}
+
 .dismissBtn {
   appearance: none;
   border: none;

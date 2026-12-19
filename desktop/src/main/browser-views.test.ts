@@ -1,18 +1,32 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   browserPartitionForProfile,
+  canonicalOrigin,
   deriveTunnelUrl,
+  extractSafeLoginNext,
   extractTunnelIdFromUrl,
   formatQuietBrowserUrl,
+  isControlPlaneLoginUrl,
+  isControlPlaneUrl,
   matchBrowserZoomShortcut,
+  parseControlPlaneSetCookie,
   parseTunnelAuthRedirect,
+  shouldSendControlPlaneCookie,
   stepBrowserZoom,
+  stripControlPlaneCookiesFromHeader,
   validateBrowserUrl,
   validateTunnelHandoffLocation,
   type BrowserBounds,
   type BrowserEvent,
+  type ControlPlaneSessionCookie,
 } from "../shared/browser";
-import { BrowserViewManager, type BrowserViewLike, type BrowserWebContentsLike, type ContentViewHostLike } from "./browser-views";
+import {
+  BrowserViewManager,
+  type BrowserPartitionController,
+  type BrowserViewLike,
+  type BrowserWebContentsLike,
+  type ContentViewHostLike,
+} from "./browser-views";
 
 class FakeWebContents implements BrowserWebContentsLike {
   url = "";
@@ -349,6 +363,193 @@ describe("BrowserViewManager", () => {
     mgr.setZoom("pane_b", 0.5);
     mgr.stepZoom("pane_b", "out");
     expect(createdViews[1].webContents.getZoomFactor()).toBe(0.5);
+  });
+
+  it("validates Control Plane Set-Cookie parsing and origin/subframe cookie non-disclosure", () => {
+    expect(canonicalOrigin("http://axe.test:8790/tasks/1")).toBe("http://axe.test:8790");
+    expect(canonicalOrigin("http://user:pass@axe.test/")).toBeNull();
+    expect(isControlPlaneUrl("http://axe.test:8790/runtimes", "http://axe.test:8790")).toBe(true);
+    expect(isControlPlaneUrl("http://axe.test:9999/", "http://axe.test:8790")).toBe(false);
+    expect(isControlPlaneLoginUrl("http://axe.test:8790/login?next=/tasks/1", "http://axe.test:8790")).toBe(true);
+    expect(extractSafeLoginNext("http://axe.test/login?next=/tasks/42?tab=spec")).toBe("/tasks/42?tab=spec");
+    expect(extractSafeLoginNext("http://axe.test/login?next=//evil.example")).toBe("/");
+    expect(extractSafeLoginNext("http://axe.test/login?next=https://evil.example")).toBe("/");
+
+    // HTTP axe_read
+    const httpCookie = parseControlPlaneSetCookie(
+      ["axe_read=axe_s_secret123; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax"],
+      "http://127.0.0.1:8790",
+    );
+    expect(httpCookie).toEqual({
+      ok: true,
+      cookie: {
+        name: "axe_read",
+        value: "axe_s_secret123",
+        origin: "http://127.0.0.1:8790",
+        path: "/",
+        httpOnly: true,
+        secure: false,
+        sameSite: "lax",
+        maxAge: 3600,
+      },
+    });
+
+    // HTTPS __Host-axe_read
+    const httpsCookie = parseControlPlaneSetCookie(
+      ["__Host-axe_read=axe_s_tls456; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax; Secure"],
+      "https://portal.example.test",
+    );
+    expect(httpsCookie.ok).toBe(true);
+    if (httpsCookie.ok) {
+      expect(httpsCookie.cookie.name).toBe("__Host-axe_read");
+      expect(httpsCookie.cookie.secure).toBe(true);
+    }
+
+    // Rejects __Host- over HTTP, Domain attribute, or missing Secure on __Host-
+    expect(parseControlPlaneSetCookie(["__Host-axe_read=abc; Path=/; Secure"], "http://axe.test").ok).toBe(false);
+    expect(parseControlPlaneSetCookie(["axe_read=abc; Domain=axe.test; Path=/"], "http://axe.test").ok).toBe(false);
+    expect(parseControlPlaneSetCookie(["__Host-axe_read=abc; Path=/; HttpOnly"], "https://axe.test").ok).toBe(false);
+
+    // Exact origin + top-level subframe/subresource cookie guard
+    const origin = "http://127.0.0.1:8790";
+    expect(shouldSendControlPlaneCookie("http://127.0.0.1:8790/", origin, "mainFrame", "http://evil.example/")).toBe(true);
+    expect(shouldSendControlPlaneCookie("http://127.0.0.1:8790/api/tasks", origin, "xhr", "http://127.0.0.1:8790/")).toBe(true);
+    // Wrong port on same host -> denied
+    expect(shouldSendControlPlaneCookie("http://127.0.0.1:9999/", origin, "mainFrame", "http://127.0.0.1:8790/")).toBe(false);
+    // Third-party host -> denied
+    expect(shouldSendControlPlaneCookie("http://evil.example/", origin, "mainFrame", "http://127.0.0.1:8790/")).toBe(false);
+    // Cross-site subframe / subresource -> denied
+    expect(shouldSendControlPlaneCookie("http://127.0.0.1:8790/", origin, "subFrame", "http://evil.example/")).toBe(false);
+    expect(shouldSendControlPlaneCookie("http://127.0.0.1:8790/api/tasks", origin, "xhr", "http://127.0.0.1:9999/")).toBe(false);
+    // Strip only Control Plane cookies while preserving unrelated cookies
+    expect(stripControlPlaneCookiesFromHeader("theme=dark; axe_read=secret; other=1")).toBe("theme=dark; other=1");
+    expect(stripControlPlaneCookiesFromHeader("__Host-axe_read=secret")).toBeNull();
+  });
+
+  it("authenticates Control Plane panes, recovers from 401/sign-in, respects logout, handles failure, and clears on profile removal", async () => {
+    const events: BrowserEvent[] = [];
+    const createdViews: FakeView[] = [];
+    const cookieJar = new Map<string, ControlPlaneSessionCookie[]>();
+    const onEndedCallbacks = new Map<string, (origin: string) => void>();
+
+    const partitionController: BrowserPartitionController = {
+      configure(partition, opts) {
+        onEndedCallbacks.set(partition, opts.onSessionEnded);
+      },
+      async setCookie(partition, cookie) {
+        const list = cookieJar.get(partition) ?? [];
+        cookieJar.set(partition, [...list.filter((c) => !(c.origin === cookie.origin && c.name === cookie.name)), cookie]);
+      },
+      async getSessionCookies(partition, origin) {
+        return (cookieJar.get(partition) ?? [])
+          .filter((c) => c.origin === origin)
+          .map((c) => ({ name: c.name, value: c.value }));
+      },
+      async clearSessionCookies(partition, origin) {
+        if (!origin) {
+          cookieJar.delete(partition);
+        } else {
+          cookieJar.set(
+            partition,
+            (cookieJar.get(partition) ?? []).filter((c) => c.origin !== origin),
+          );
+        }
+      },
+    };
+
+    let sessionSeq = 0;
+    let nextFailure: { status: number; error: string } | null = null;
+    const requestControlPlaneSession = vi.fn(async () => {
+      if (nextFailure) return { ok: false as const, ...nextFailure };
+      sessionSeq += 1;
+      return {
+        ok: true as const,
+        value: {
+          cookie: {
+            name: "axe_read" as const,
+            value: `axe_s_tok_${sessionSeq}`,
+            origin: "http://127.0.0.1:8790",
+            path: "/" as const,
+            httpOnly: true as const,
+            secure: false,
+            sameSite: "lax" as const,
+            maxAge: 3600,
+          },
+          expiresAt: "2027-01-01T00:00:00Z",
+        },
+      };
+    });
+    const revokeControlPlaneSession = vi.fn(async () => {});
+
+    let activeProfile = "prof-a";
+    const mgr = new BrowserViewManager({
+      getActiveProfileId: () => activeProfile,
+      getServerUrl: () => "http://127.0.0.1:8790",
+      requestTunnelAuthHandoff: async () => ({ ok: false, status: 404, error: "unused" }),
+      requestControlPlaneSession,
+      revokeControlPlaneSession,
+      partitionController,
+      emit: (e) => events.push(e),
+      createView: (partition) => {
+        const v = new FakeView(partition);
+        createdViews.push(v);
+        return v;
+      },
+    });
+
+    // 1. Navigating to third-party or wrong port NEVER requests a Control Plane session.
+    await mgr.mount("pane_ext", { url: "http://127.0.0.1:9999/", visible: true, bounds: { x: 0, y: 0, width: 400, height: 300 } });
+    expect(requestControlPlaneSession).not.toHaveBeenCalled();
+
+    // 2. Navigating to exact Control Plane origin establishes HttpOnly cookie before loading.
+    const cpRes = await mgr.mount("pane_cp", { url: "http://127.0.0.1:8790/", visible: true, bounds: { x: 0, y: 0, width: 400, height: 300 } });
+    expect(cpRes.ok).toBe(true);
+    expect(requestControlPlaneSession).toHaveBeenCalledTimes(1);
+    expect(cookieJar.get("persist:axe-browser-prof-a")?.[0]?.value).toBe("axe_s_tok_1");
+    expect(createdViews[1].webContents.loadedUrls).toEqual(["http://127.0.0.1:8790/"]);
+    // Cookie value never leaks into state or URL.
+    expect(JSON.stringify(cpRes)).not.toContain("axe_s_tok_1");
+
+    // 3. Expired/revoked session (401 on did-navigate) triggers a single bounded re-auth.
+    const reloadSpy = vi.spyOn(createdViews[1].webContents, "reload");
+    createdViews[1].webContents.emit("did-navigate", {}, "http://127.0.0.1:8790/", 401);
+    await vi.waitFor(() => expect(requestControlPlaneSession).toHaveBeenCalledTimes(2));
+    expect(cookieJar.get("persist:axe-browser-prof-a")?.[0]?.value).toBe("axe_s_tok_2");
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+    // 4. Explicit user sign-out (`POST /api/session-end`) marks signed_out and stops auto-re-auth on 401.
+    onEndedCallbacks.get("persist:axe-browser-prof-a")?.("http://127.0.0.1:8790");
+    createdViews[1].webContents.emit("did-navigate", {}, "http://127.0.0.1:8790/", 401);
+    await Promise.resolve();
+    expect(requestControlPlaneSession).toHaveBeenCalledTimes(2);
+
+    // 5. Explicit `authenticate` action recovers an existing sign-in pane (including `/login?next=...`).
+    createdViews[1].webContents.url = "http://127.0.0.1:8790/login?next=/runtimes";
+    await mgr.action("pane_cp", "authenticate");
+    expect(requestControlPlaneSession).toHaveBeenCalledTimes(3);
+    expect(createdViews[1].webContents.loadedUrls.at(-1)).toBe("http://127.0.0.1:8790/runtimes");
+
+    // 6. clearProfileSession revokes on server and clears partition cookies.
+    await mgr.clearProfileSession("prof-a", { serverUrl: "http://127.0.0.1:8790", revoke: true });
+    expect(revokeControlPlaneSession).toHaveBeenCalledWith("axe_read=axe_s_tok_3", "http://127.0.0.1:8790");
+    expect(cookieJar.get("persist:axe-browser-prof-a")).toEqual([]);
+
+    // 7. Failed handoff surfaces safe error state without leaking tokens or looping.
+    nextFailure = { status: 403, error: "Active profile credential cannot start a Control Plane browser session" };
+    const failedAction = await mgr.action("pane_cp", "authenticate");
+    expect(failedAction.ok).toBe(true);
+    if (failedAction.ok) {
+      expect(failedAction.value.controlPlaneAuth).toEqual({
+        status: "error",
+        error: "Active profile credential cannot start a Control Plane browser session",
+      });
+    }
+    nextFailure = null;
+
+    // 8. Profile switch destroys prior profile views.
+    activeProfile = "prof-b";
+    mgr.setActiveProfile("prof-b");
+    expect(createdViews[1].webContents.destroyed).toBe(true);
   });
 });
 

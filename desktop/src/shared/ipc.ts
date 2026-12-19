@@ -35,6 +35,8 @@ export type ConnState = {
   status: ConnStatus;
   /** The server's host as shown to the user (no credentials). */
   host: string;
+  /** The server's canonical origin (`scheme://host[:port]`, no credentials). */
+  serverUrl?: string;
   principal: string;
   capabilities: string[];
   serverVersion: string;
@@ -901,8 +903,8 @@ export const validate = {
   },
   browserAction(paneId: unknown, action: unknown): readonly [string, BrowserNavAction] {
     const [pid] = validate.browserPaneId(paneId);
-    if (action !== "back" && action !== "forward" && action !== "reload" && action !== "stop") {
-      throw new InvalidPayload("action: back, forward, reload, or stop");
+    if (action !== "back" && action !== "forward" && action !== "reload" && action !== "stop" && action !== "authenticate") {
+      throw new InvalidPayload("action: back, forward, reload, stop, or authenticate");
     }
     return [pid, action] as const;
   },

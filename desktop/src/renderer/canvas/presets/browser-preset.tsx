@@ -14,6 +14,7 @@ import {
   clampBrowserZoom,
   extractTunnelIdFromUrl,
   formatQuietBrowserUrl,
+  isControlPlaneUrl,
   matchBrowserZoomShortcut,
   stepBrowserZoom,
   validateBrowserUrl,
@@ -334,6 +335,17 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
     };
   }, [api, measureBounds, pane.paneId, shouldShowNative]);
 
+  const currentUrl = browserState?.url || bindings.url || "";
+  const quietUrl = useMemo(() => formatQuietBrowserUrl(currentUrl), [currentUrl]);
+  const activeServerOrigin = conn.serverUrl || (conn.host ? `http://${conn.host}` : "");
+  const isControlPlane = !effectiveTunnelId && !!activeServerOrigin && isControlPlaneUrl(currentUrl, activeServerOrigin);
+  const controlPlaneAuth = isControlPlane ? browserState?.controlPlaneAuth ?? null : null;
+  const showControlPlaneAuthBar =
+    isControlPlane &&
+    (controlPlaneAuth?.status === "signed_out" ||
+      controlPlaneAuth?.status === "error" ||
+      browserState?.title === "axe: sign in");
+
   const headerBadge = useMemo<PaneBadge | undefined>(() => {
     if (isTunnelExpiredOrClosed) {
       return { text: tunnel?.state === "closed" ? "Closed" : "Expired", tone: "warning" };
@@ -344,8 +356,11 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
     if (effectiveTunnelId) {
       return { text: tunnel?.visibility === "public" ? "POC · Public" : "POC", tone: "info" };
     }
+    if (isControlPlane) {
+      return { text: "Control Plane", tone: "info" };
+    }
     return undefined;
-  }, [browserState?.error, effectiveTunnelId, isTunnelExpiredOrClosed, tunnel?.state, tunnel?.visibility]);
+  }, [browserState?.error, effectiveTunnelId, isControlPlane, isTunnelExpiredOrClosed, tunnel?.state, tunnel?.visibility]);
 
   // Update pane title, badge, and readiness in the host box (for switcher pills, aria-label, RC).
   useEffect(() => {
@@ -369,9 +384,6 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
     host.setTitle(pageTitle, headerBadge);
     host.setReadiness(browserState?.loading ? "loading" : "ready");
   }, [bindings.url, browserState, effectiveTunnelId, headerBadge, host, isTunnelExpiredOrClosed, tunnel]);
-
-  const currentUrl = browserState?.url || bindings.url || "";
-  const quietUrl = useMemo(() => formatQuietBrowserUrl(currentUrl), [currentUrl]);
   const blockedMessage = localBlocked ?? browserState?.blocked?.reason ?? null;
   const pageTitle = browserState?.title || tunnel?.name || "";
   const addressTooltip = pageTitle && quietUrl.displayUrl
@@ -564,6 +576,29 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
             {tunnel?.visibility ? ` · ${tunnel.visibility}` : ""}
             {remaining ? ` · ${remaining}` : ""}
           </span>
+        </div>
+      )}
+
+      {showControlPlaneAuthBar && (
+        <div
+          className={styles.authBar}
+          role="status"
+          data-tone={controlPlaneAuth?.status === "error" ? "error" : "info"}
+          data-testid={`browser-auth-${pane.paneId}`}
+        >
+          <span className={styles.authText}>
+            {controlPlaneAuth?.status === "error"
+              ? controlPlaneAuth.error || "Could not sign in to Control Plane with the active profile."
+              : "Control Plane is signed out."}
+          </span>
+          <button
+            type="button"
+            className={styles.authBtn}
+            onClick={() => void api.browserAction?.(pane.paneId, "authenticate")}
+            data-testid={`browser-auth-btn-${pane.paneId}`}
+          >
+            {controlPlaneAuth?.status === "error" ? "Retry sign-in" : "Sign in with profile"}
+          </button>
         </div>
       )}
 

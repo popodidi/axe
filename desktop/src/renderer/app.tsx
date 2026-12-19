@@ -16,7 +16,7 @@ import { ActivationBanner } from "./components/activation-banner";
 import { CliBanner } from "./components/cli-path";
 import { DotCanvas } from "./components/dot-canvas";
 import { CanvasWorkspace } from "./canvas/canvas-workspace";
-import { LinkDispatchProvider } from "./canvas/link-context";
+import { LinkDispatchProvider, useLinkDispatch } from "./canvas/link-context";
 import { createWorkspaceStore, WorkspaceContext, useWorkspace, useWorkspaceStore, type WorkspaceStoreApi } from "./workspace-store";
 import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
@@ -194,6 +194,7 @@ function useClientSettings(p: ProfileView | undefined) {
 
 function Shell() {
   const api = useAxe();
+  const links = useLinkDispatch();
   const store = useHudStore();
   const draftStore = useDraftStore();
   const workspace = useWorkspaceStore();
@@ -394,7 +395,15 @@ function Shell() {
       end={
         <>
           <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />
-          <ChromeButton label="Open Portal" disabled={!activeId} onClick={() => void api.openPortal()}>
+          <ChromeButton
+            label="Open Portal"
+            disabled={!activeId}
+            onClick={() => {
+              if (links) void links.openControlPlane();
+              else void api.openPortal();
+            }}
+            testId="chrome-portal"
+          >
             <PortalGlyph />
           </ChromeButton>
           <ChromeButton

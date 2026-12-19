@@ -68,6 +68,7 @@ export const RUNTIME_BANNER_POLL_MS = 30_000;
 /** A local profile's chat with no runtime to run it. */
 function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
   const api = useAxe();
+  const links = useLinkDispatch();
   return (
     <div className={styles.notice} role="status" data-testid="runtime-banner">
       <div>
@@ -76,7 +77,14 @@ function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
           {nodeRunning ? "Your local node is running, but bots" : "Bots"} cannot execute until Claude Code or Codex is logged in.
         </p>
       </div>
-      <button type="button" className={styles.noticeAction} onClick={() => void api.openPortal("page:runtimes")}>
+      <button
+        type="button"
+        className={styles.noticeAction}
+        onClick={() => {
+          if (links) void links.openControlPlane({ ref: "page:runtimes" });
+          else void api.openPortal("page:runtimes");
+        }}
+      >
         Connect runtime ↗
       </button>
     </div>

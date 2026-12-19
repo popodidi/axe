@@ -7,15 +7,18 @@ import { useAxe } from "../api";
 import { useHudStore } from "../hud-store";
 import {
   dispatchAppLink,
+  openControlPlane as dispatchControlPlane,
   type AppLinkOptions,
   type BrowserLinkResolver,
   type DispatchOutcome,
+  type OpenControlPlaneOptions,
 } from "../link-router";
 import { useConnection } from "../use-connection";
 import { useWorkspaceStore } from "../workspace-store";
 
 export type LinkDispatcher = {
   openLink(target: string, opts?: AppLinkOptions): Promise<DispatchOutcome>;
+  openControlPlane(opts?: OpenControlPlaneOptions): Promise<DispatchOutcome>;
   originPaneId: string | null;
 };
 
@@ -39,13 +42,25 @@ export function LinkDispatchProvider({
     (target: string, opts: AppLinkOptions = {}) =>
       dispatchAppLink(
         target,
-        { api, workspace, hud, serverHost: conn.host, browserResolver },
+        { api, workspace, hud, serverHost: conn.host, serverUrl: conn.serverUrl, browserResolver },
         { originPaneId: opts.originPaneId ?? originPaneId, ...opts },
       ),
-    [api, workspace, hud, conn.host, browserResolver, originPaneId],
+    [api, workspace, hud, conn.host, conn.serverUrl, browserResolver, originPaneId],
   );
 
-  const value = useMemo<LinkDispatcher>(() => ({ openLink, originPaneId }), [openLink, originPaneId]);
+  const openControlPlane = useCallback(
+    (opts: OpenControlPlaneOptions = {}) =>
+      dispatchControlPlane(
+        { api, workspace, hud, serverHost: conn.host, serverUrl: conn.serverUrl, browserResolver },
+        { originPaneId: opts.originPaneId ?? originPaneId, ...opts },
+      ),
+    [api, workspace, hud, conn.host, conn.serverUrl, browserResolver, originPaneId],
+  );
+
+  const value = useMemo<LinkDispatcher>(
+    () => ({ openLink, openControlPlane, originPaneId }),
+    [openLink, openControlPlane, originPaneId],
+  );
   return <LinkDispatchContext.Provider value={value}>{children}</LinkDispatchContext.Provider>;
 }
 

@@ -18,6 +18,7 @@ import { Alert, Button, Input, Select } from "@axe-os/ui";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { botNameProblem, runtimeReady, type Harness, type LoginMethod, type LoginProvider, type NewBot, type RuntimeReport, type RuntimesView, type WebLogin } from "../../shared/api-types";
 import { ApiError, unwrap, useAxe } from "../api";
+import { useLinkDispatch } from "../canvas/link-context";
 import { useHubNodes, useHubRuntimes, useHubTouch } from "../hub-client";
 import { useProfiles } from "../profiles";
 import { complete as allValid, openLoginForm, sealForm, type FormValue, type LoginForm } from "../sealing";
@@ -291,8 +292,15 @@ export function FirstBotStep({ view, actions, onCreate }: { view: RuntimesView; 
 
 function OpenPortal() {
   const api = useAxe();
+  const links = useLinkDispatch();
   return (
-    <Button variant="ghost" onClick={() => void api.openPortal()}>
+    <Button
+      variant="ghost"
+      onClick={() => {
+        if (links) void links.openControlPlane();
+        else void api.openPortal();
+      }}
+    >
       Open Portal
     </Button>
   );

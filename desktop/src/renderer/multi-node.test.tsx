@@ -255,7 +255,11 @@ describe("HUD: no runtime on this Mac", () => {
       "No runtime connected on this MacYour local node is running, but bots cannot execute until Claude Code or Codex is logged in.Connect runtime ↗",
     );
     await user.click(within(banner).getByRole("button", { name: "Connect runtime ↗" }));
-    expect(api.calls.find((c) => c.method === "openPortal")?.args).toEqual(["page:runtimes"]);
+    await eventually(() => {
+      const mount = api.calls.find((c) => c.method === "browserMount");
+      expect(mount?.args[1]).toMatchObject({ url: "http://127.0.0.1:8790/runtimes" });
+    });
+    expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(0);
   });
 
   it("not with a runtime that can run work, nor on a remote profile", async () => {
