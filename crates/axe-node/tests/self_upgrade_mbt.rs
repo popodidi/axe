@@ -26,10 +26,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::bail;
 use axe_core::bot::ServerInfo;
 use axe_core::config::AutoUpgrade;
 use axe_core::version::{self, Build, PROTOCOL};
@@ -122,6 +121,7 @@ struct Rig {
     upgrader: Upgrader,
     now: Instant,
     fetch_ok: Arc<Mutex<bool>>,
+    fetch_done: Arc<(Mutex<u64>, Condvar)>,
     // Model state
     staged: Option<String>,
     perm_skip: BTreeSet<String>,
@@ -140,16 +140,24 @@ impl Rig {
         std::fs::write(&exe, b"old-binary").unwrap();
         let stage_root = dir.path().to_path_buf();
         let fetch_ok = Arc::new(Mutex::new(true));
+        let fetch_done = Arc::new((Mutex::new(0u64), Condvar::new()));
         let flag = fetch_ok.clone();
+        let done_sig = fetch_done.clone();
         let fetch = Arc::new(move |tag: &str| {
-            if !*flag.lock().unwrap() {
-                bail!("seeded fetch failure for {tag}");
-            }
-            let sdir = stage_root.join(format!(".axe-upgrade-{tag}"));
-            std::fs::create_dir_all(&sdir)?;
-            let bin = sdir.join("axe");
-            std::fs::write(&bin, format!("new-binary-{tag}"))?;
-            Ok(bin)
+            let res = if !*flag.lock().unwrap() {
+                Err(anyhow::anyhow!("seeded fetch failure for {tag}"))
+            } else {
+                let sdir = stage_root.join(format!(".axe-upgrade-{tag}"));
+                std::fs::create_dir_all(&sdir)?;
+                let bin = sdir.join("axe");
+                std::fs::write(&bin, format!("new-binary-{tag}"))?;
+                Ok(bin)
+            };
+            let (lock, cvar) = &*done_sig;
+            let mut count = lock.lock().unwrap();
+            *count += 1;
+            cvar.notify_all();
+            res
         });
         let own = version::build();
         let upgrader = Upgrader::new(mode, true).with_exec(exe, fetch);
@@ -159,6 +167,7 @@ impl Rig {
             upgrader,
             now: Instant::now(),
             fetch_ok,
+            fetch_done,
             staged: None,
             perm_skip: BTreeSet::new(),
             temp_skip: BTreeMap::new(),
@@ -183,17 +192,38 @@ impl Rig {
                 let exp_dec = oracle_decide(self.mode, &self.own, &server);
                 assert_eq!(sut_dec, exp_dec, "decide() oracle mismatch");
 
-                // Drive tick; if a background fetch starts, poll briefly so the
-                // deterministic fetch closure completes without flakiness.
+                let before_fetches = *self.fetch_done.0.lock().unwrap();
+                // Drive tick; if a background fetch starts, synchronize deterministically
+                // on the fetch closure's Condvar and poll with bounded yield until mpsc delivers.
                 let mut step = self.upgrader.tick(&server, self.now);
                 if matches!(&step, Step::Run | Step::Pause(_)) {
                     if let Decision::Upgrade { ref artifact, .. } = exp_dec {
                         let skipped = self.perm_skip.contains(artifact)
                             || self.temp_skip.get(artifact).is_some_and(|&u| self.now < u);
                         if !skipped && self.staged.as_deref() != Some(artifact.as_str()) {
-                            // Wait for the spawned fetch thread to finish and tick again.
-                            std::thread::sleep(Duration::from_millis(15));
-                            step = self.upgrader.tick(&server, self.now);
+                            let (lock, cvar) = &*self.fetch_done;
+                            let mut guard = lock.lock().unwrap();
+                            let deadline = Instant::now() + Duration::from_secs(2);
+                            while *guard == before_fetches {
+                                let rem = deadline.saturating_duration_since(Instant::now());
+                                assert!(!rem.is_zero(), "timed out waiting for fetch closure");
+                                let (g, _) = cvar.wait_timeout(guard, rem).unwrap();
+                                guard = g;
+                            }
+                            drop(guard);
+                            // Allow the spawned thread's immediate `tx.send(...)` to land after the closure returns.
+                            std::thread::sleep(Duration::from_millis(2));
+                            let poll_deadline = Instant::now() + Duration::from_millis(500);
+                            loop {
+                                step = self.upgrader.tick(&server, self.now);
+                                if !fetch_succeeds
+                                    || matches!(&step, Step::Drain(_))
+                                    || Instant::now() >= poll_deadline
+                                {
+                                    break;
+                                }
+                                std::thread::yield_now();
+                            }
                         }
                     }
                 }

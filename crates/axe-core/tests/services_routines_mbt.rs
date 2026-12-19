@@ -262,8 +262,9 @@ impl Rig {
                 } else {
                     res.unwrap_or_else(|e| panic!("report({name}) failed: {e}"));
                     if let Some(ms) = self.services.get_mut(name) {
-                        let sut = service::get(&self.conn, name).unwrap();
-                        ms.status = sut.status;
+                        let mut expected = new_status;
+                        expected.dispatcher = Some("node-1".into());
+                        ms.status = expected;
                     }
                 }
             }
@@ -447,6 +448,30 @@ impl Rig {
                 s.status.state, ms.status.state,
                 "service {name} status state mismatch"
             );
+            assert_eq!(
+                s.status.failures, ms.status.failures,
+                "service {name} status failures mismatch"
+            );
+            assert_eq!(
+                s.status.restarts, ms.status.restarts,
+                "service {name} status restarts mismatch"
+            );
+            assert_eq!(
+                s.status.crash_loop_since, ms.status.crash_loop_since,
+                "service {name} crash_loop_since mismatch"
+            );
+            assert_eq!(
+                s.status.started_at, ms.status.started_at,
+                "service {name} started_at mismatch"
+            );
+            assert_eq!(
+                s.status.last_exit, ms.status.last_exit,
+                "service {name} last_exit mismatch"
+            );
+            assert_eq!(
+                s.status.dispatcher, ms.status.dispatcher,
+                "service {name} dispatcher mismatch"
+            );
         }
         for mr in self.routines.values() {
             let r = routine::get(&self.conn, mr.id).unwrap();
@@ -490,10 +515,11 @@ proptest! {
     }
 }
 
-/// Fault-detection proof: verifies the oracle catches stale-generation status
-/// mutation, exited-service recovery drift, and archived routine trigger leaks.
+/// Oracle self-test & real SUT stale-generation guard check: verifies that
+/// stale dispatcher reports do not mutate persisted service status, exited
+/// services recover via stop -> start, and the oracle detects status drift.
 #[test]
-fn services_and_routines_oracle_catches_seeded_faults() {
+fn services_and_routines_oracle_and_stale_report_guard() {
     let mut rig = Rig::new();
     rig.apply(&Action::DeclareService { idx: 0, restart: 2 });
     rig.apply(&Action::ReportStatus {
@@ -504,6 +530,16 @@ fn services_and_routines_oracle_catches_seeded_faults() {
         crash_loop: false,
         new_start: true,
     });
+    // Real SUT check: stale dispatcher generation must be rejected and leave persisted status intact.
+    rig.apply(&Action::ReportStatus {
+        idx: 0,
+        stale_gen: true,
+        state: 0,
+        failures: 9,
+        crash_loop: true,
+        new_start: true,
+    });
+    rig.check();
     // Exited service recovery: stop -> start re-enables cleanly.
     rig.apply(&Action::SetServiceEnabled {
         idx: 0,
@@ -515,7 +551,7 @@ fn services_and_routines_oracle_catches_seeded_faults() {
     });
     rig.check();
 
-    // Seed fault: corrupt model enabled state -> oracle must catch it.
+    // Oracle self-check: corrupt model enabled state -> oracle must catch it.
     rig.services.get_mut("alpha-svc").unwrap().enabled = false;
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         rig.check();

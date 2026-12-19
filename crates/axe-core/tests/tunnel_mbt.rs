@@ -72,6 +72,7 @@ fn action() -> impl Strategy<Value = Action> {
 struct ModelTunnel {
     owner: String,
     node: Option<String>,
+    target: String,
     state: &'static str, // "open" | "closed" | "expired"
     expires_at: i64,
     visibility: &'static str,
@@ -224,6 +225,7 @@ impl Rig {
                         ModelTunnel {
                             owner: owner_s.into(),
                             node: NODES[node].map(str::to_string),
+                            target: tunnel::parse_target(TARGETS[target]).unwrap(),
                             state: "open",
                             expires_at: self.model.now + ttl,
                             visibility: vis,
@@ -376,15 +378,31 @@ impl Rig {
                         self.model.held.insert(owner, id.clone());
                         NODES[node].map(str::to_string)
                     };
-                    let sut = tunnel::get(&self.conn, &id).unwrap();
-                    let sut_exp = tunnel::epoch_of(&sut.expires_at).unwrap();
+                    let expected_target = format!("http://127.0.0.1:{port}");
+                    let expected_exp = if let Some(prev) = &existing {
+                        if vis_changed || !prev_was_open {
+                            self.model.now + ttl
+                        } else {
+                            let prev_mt = &self.model.tunnels[prev];
+                            if prev_mt.target != expected_target
+                                || prev_mt.expires_at.saturating_sub(self.model.now) < ttl / 2
+                            {
+                                self.model.now + ttl
+                            } else {
+                                prev_mt.expires_at
+                            }
+                        }
+                    } else {
+                        self.model.now + ttl
+                    };
                     self.model.tunnels.insert(
                         id,
                         ModelTunnel {
                             owner: owner_s.into(),
                             node: effective_node,
+                            target: expected_target,
                             state: "open",
-                            expires_at: sut_exp,
+                            expires_at: expected_exp,
                             visibility: vis,
                         },
                     );
@@ -429,6 +447,12 @@ impl Rig {
                 "tunnel {id} visibility mismatch"
             );
             assert_eq!(sut.node, mt.node, "tunnel {id} node binding mismatch");
+            assert_eq!(sut.target, mt.target, "tunnel {id} target mismatch");
+            assert_eq!(
+                tunnel::epoch_of(&sut.expires_at).unwrap(),
+                mt.expires_at,
+                "tunnel {id} expires_at mismatch"
+            );
             if effectively_open {
                 total_open += 1;
                 *by_owner.entry(mt.owner.as_str()).or_default() += 1;

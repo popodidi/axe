@@ -83,8 +83,13 @@ or publishing any release assets (rolling `edge` / `sha-*` builds in
 - **Candidate identity & safe reuse** (`scripts/release_gate_evidence.py`):
   explicitly checks out and verifies the requested 40-hex candidate SHA, binds
   evidence to code, lockfiles, workflow, and profiling config hashes, and
-  reuses a verified pre-tag run only when every binding and job conclusion
-  matches within 24 hours (failing closed to a full inline gate otherwise).
+  reuses a verified pre-tag run only when invoked via `workflow_call` with
+  `allow_evidence_reuse: true` and every binding and job conclusion matches
+  within 24 hours (failing closed to a full inline gate otherwise). Because
+  unchanged `ci.yml` checks out `GITHUB_SHA`, `workflow_dispatch` on `main`
+  intentionally fails closed if newer commits land on `main` before dispatch
+  (`GITHUB_SHA != candidate_sha`); never silently validate newer `main` —
+  either dispatch against a clean candidate ref or re-anchor on the new SHA.
 - **Behavioral checks**: unchanged `.github/workflows/ci.yml` (`full: true`),
   Rust and TypeScript model-based tests with a reproducible fresh candidate
   seed (`PROPTEST_RNG_SEED` and `AXE_MBT_SEED`), covering `axe-core`
