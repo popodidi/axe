@@ -15,9 +15,14 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # - axe-skills-<tag>.tar.gz: skills/axe
 # - install.sh, the one-line installer (releases/latest/download/install.sh)
 # - a .sha256 file per asset and SHA256SUMS
-# The `gate` job first runs ci.yml in full on GitHub-hosted runners (Rust
-# checks with the dashboard embedded, web); nothing is built or published unless it passes,
-# and nothing is published unless the tagged commit is on main. Each binary
+# The `gate` job runs the reusable Stage 1 candidate release gate
+# (release-gate.yml) on GitHub-hosted runners: unchanged ci.yml (full: true),
+# fresh-seed MBT, real Electron E2E, native macos-15 probe, and synthetic
+# real-clock profiling (reusing verified pre-tag evidence when exact candidate
+# SHA, lockfiles, workflow, perf config and crate version match within 24h;
+# failing closed to a full inline gate otherwise). Nothing is built or
+# published unless it passes, and nothing is published unless the tagged commit
+# is on main. Each binary
 # embeds skills/axe (`axe skill install`); `axe upgrade` downloads the binary
 # tarball for its platform and checks it against `<asset>.sha256`.
 # The release notes open with the tag's "What's new" section from
@@ -42,6 +47,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -53,9 +59,10 @@ env:
 jobs:
   gate:
     if: github.repository == 'popodidi/axe'
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/release-gate.yml
     with:
-      full: true
+      candidate_sha: ${{ github.sha }}
+      allow_evidence_reuse: true
 
   # The macOS arm64 binary (build-macos.yml), packaged and published by the
   # release job with the other assets.
