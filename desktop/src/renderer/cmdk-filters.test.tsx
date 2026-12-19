@@ -6,9 +6,14 @@
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { botOf, chatOf, MockApi, withMockHub } from "../test/mock-api";
+import { botOf, chatOf, FakeMic, MockApi, withMockHub } from "../test/mock-api";
+import { eventually } from "../test/render";
+import { normalizeCmdkBrowserUrl } from "../shared/browser";
+import { App } from "./app";
 import { AxeContext } from "./api";
 import { CMDK_DEBOUNCE_MS, Cmdk, type CmdkItem, type CmdkPickOptions } from "./components/cmdk";
+import { createHud } from "./hud-store";
+import { createWorkspaceStore } from "./workspace-store";
 
 const SEEDED_BLOB_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00";
 
@@ -362,5 +367,153 @@ describe("⌘K discoverable filters and atomic filter pills", () => {
     fireEvent.click(empty.querySelector("button")!);
     expect(screen.queryByTestId("cmdk-active-filter")).toBeNull();
     expect(box.value).toBe("nonexistent-xyz");
+  });
+});
+
+describe("⌘K URL entry and Open in browser action", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("normalizes explicit http/https URLs and unambiguous bare domains while rejecting unsafe schemes and ordinary queries", () => {
+    expect(normalizeCmdkBrowserUrl("http://example.com/status?tab=all&limit=20#top")).toEqual({
+      url: "http://example.com/status?tab=all&limit=20#top",
+      display: "example.com/status?tab=all&limit=20#top",
+    });
+    expect(normalizeCmdkBrowserUrl("https://docs.example.org:8443/guide?v=2")).toEqual({
+      url: "https://docs.example.org:8443/guide?v=2",
+      display: "docs.example.org:8443/guide?v=2",
+    });
+    expect(normalizeCmdkBrowserUrl("http://devbox.local:5173/app?mode=preview")).toEqual({
+      url: "http://devbox.local:5173/app?mode=preview",
+      display: "devbox.local:5173/app?mode=preview",
+    });
+    expect(normalizeCmdkBrowserUrl("http://127.0.0.1:4173/demo")).toEqual({
+      url: "http://127.0.0.1:4173/demo",
+      display: "127.0.0.1:4173/demo",
+    });
+    expect(normalizeCmdkBrowserUrl("example.com/docs?q=1")).toEqual({
+      url: "https://example.com/docs?q=1",
+      display: "example.com/docs?q=1",
+    });
+    expect(normalizeCmdkBrowserUrl("localhost:3000/health")).toEqual({
+      url: "http://localhost:3000/health",
+      display: "localhost:3000/health",
+    });
+    expect(normalizeCmdkBrowserUrl("127.0.0.1:8080/metrics")).toEqual({
+      url: "http://127.0.0.1:8080/metrics",
+      display: "127.0.0.1:8080/metrics",
+    });
+
+    // Reject unsafe/unsupported schemes and embedded credentials.
+    expect(normalizeCmdkBrowserUrl("javascript:alert(1)")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("data:text/html,<h1>x</h1>")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("file:///etc/passwd")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("vbscript:msgbox(1)")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("ftp://example.com/pub")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("mailto:user@example.com")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("https://user:pass@example.com/")).toBeNull();
+
+    // Never hijack ordinary searches, filenames, or filter prefixes.
+    expect(normalizeCmdkBrowserUrl("quantum")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("deploy plan")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("localhost")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("quantum-trace.log")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("guides/quantum-manual.md")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("package.json")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("bot:alex")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("task:501")).toBeNull();
+    expect(normalizeCmdkBrowserUrl("error: timeout")).toBeNull();
+  });
+
+  it("offers Open in browser for pasted/typed URLs, never navigates on keystrokes, forwards Cmd modifier, and rejects invalid schemes", async () => {
+    vi.useFakeTimers();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const api = seedApi();
+    const picks: Array<{ item: CmdkItem; opts?: CmdkPickOptions }> = [];
+    render(
+      <AxeContext.Provider value={withMockHub(api)}>
+        <Cmdk me="owner" fresh={[]} onPick={(item, opts) => picks.push({ item, opts })} onClose={() => {}} />
+      </AxeContext.Provider>,
+    );
+    await flush();
+
+    const box = screen.getByRole("combobox") as HTMLInputElement;
+    const testUrl = "http://example.com/status?tab=all&limit=20";
+    fireEvent.change(box, { target: { value: testUrl } });
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+
+    // Offers Open in browser instead of No matches, and does not navigate on keystrokes.
+    expect(screen.queryByTestId("cmdk-empty")).toBeNull();
+    const browserOpt = screen.getByRole("option", { name: /example\.com\/status\?tab=all&limit=20/ });
+    expect(browserOpt.getAttribute("data-kind")).toBe("browser");
+    expect(browserOpt.getAttribute("data-url")).toBe(testUrl);
+    expect(browserOpt.textContent).toContain("Open in browser");
+    expect(picks).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Plain Enter and Cmd-Enter forward the exact URL and newTab modifier.
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+    // Plain click and Cmd-click also work identically.
+    fireEvent.click(browserOpt);
+    fireEvent.click(browserOpt, { metaKey: true });
+
+    expect(picks).toHaveLength(4);
+    expect(picks[0]).toMatchObject({ item: { kind: "browser", url: testUrl }, opts: { newTab: false } });
+    expect(picks[1]).toMatchObject({ item: { kind: "browser", url: testUrl }, opts: { newTab: true } });
+    expect(picks[2]).toMatchObject({ item: { kind: "browser", url: testUrl }, opts: { newTab: false } });
+    expect(picks[3]).toMatchObject({ item: { kind: "browser", url: testUrl }, opts: { newTab: true } });
+
+    // Switching to a kind filter suppresses the URL action.
+    fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+    expect(screen.queryByRole("option", { name: /Open in browser/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Tasks filter" }));
+
+    // Dangerous scheme never offers Open in browser and never navigates on Enter.
+    fireEvent.change(box, { target: { value: "javascript:alert(1)" } });
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+    expect(screen.getByTestId("cmdk-empty")).toBeTruthy();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(picks).toHaveLength(4);
+  });
+
+  it("opens a canvas axe.browser pane through the shared link router when activating a ⌘K URL result", async () => {
+    const api = seedApi();
+    const hud = createHud({ form: "side" });
+    const workspace = createWorkspaceStore();
+    render(<App api={api} hud={hud} workspace={workspace} recorder={new FakeMic()} />);
+    await eventually(() => expect(document.querySelector("[data-composer-input]")).toBeTruthy());
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    await eventually(() => expect(screen.getByRole("combobox")).toBeTruthy());
+    const box = screen.getByRole("combobox");
+    const targetUrl = "https://example.com/workspace?view=grid#panel";
+    fireEvent.change(box, { target: { value: targetUrl } });
+
+    await eventually(() => expect(screen.getByRole("option", { name: /example\.com\/workspace\?view=grid#panel/ })).toBeTruthy());
+    const browserOpt = screen.getByRole("option", { name: /example\.com\/workspace\?view=grid#panel/ });
+    expect(browserOpt.getAttribute("data-kind")).toBe("browser");
+    // No pane created on keystrokes.
+    expect(workspace.getState().root).toBeNull();
+
+    // Activating opens an `axe.browser` canvas pane with the exact URL preserved.
+    fireEvent.keyDown(box, { key: "Enter" });
+    await eventually(() => {
+      const ws = workspace.getState();
+      expect(ws.root?.type).toBe("leaf");
+      if (ws.root?.type === "leaf") {
+        const pane = ws.panes[ws.root.paneId];
+        expect(pane?.componentId).toBe("axe.browser");
+        expect(pane?.bindings).toEqual({ url: targetUrl });
+      }
+    });
   });
 });

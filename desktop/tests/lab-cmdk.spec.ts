@@ -166,4 +166,13 @@ test("⌘K: discoverable filters, atomic pills with Backspace, More menu, and na
   await expect(options.first()).toHaveAttribute("data-kind", "bot");
   const kinds = await options.evaluateAll((els) => els.map((e) => e.getAttribute("data-kind")));
   expect(kinds.every((k) => k === "bot" || k === "readonly")).toBe(true);
+  // Clear filter and enter a URL: offers Open in browser instead of No matches.
+  await page.getByRole("button", { name: "Remove Bots filter" }).click();
+  await combobox.fill("https://example.com/status?tab=all#top");
+  const urlRow = page.getByRole("option").first();
+  await expect(urlRow).toHaveAttribute("data-kind", "browser");
+  await expect(urlRow).toContainText("Open in browser");
+  // Unsafe scheme never offers Open in browser.
+  await combobox.fill("javascript:alert(1)");
+  await expect(page.getByTestId("cmdk-empty")).toBeVisible();
 });

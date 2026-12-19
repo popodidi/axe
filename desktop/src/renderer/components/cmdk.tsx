@@ -29,6 +29,7 @@ import {
   type ChatSearchKind,
   type SearchItem,
 } from "../../shared/api-types";
+import { normalizeCmdkBrowserUrl } from "../../shared/browser";
 import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
@@ -93,10 +94,11 @@ export function cleanDisplayTitle(raw: string): string {
 }
 
 /** Visual item kind for leading icon and metadata treatment. */
-export type CmdkItemKind = "bot" | "thread" | "readonly" | "task" | "doc" | "blob" | "action";
+export type CmdkItemKind = "bot" | "thread" | "readonly" | "task" | "doc" | "blob" | "browser" | "action";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
- * a global resource (`task`, `doc`, `blob`), or a shell command (`action`). */
+ * a global resource (`task`, `doc`, `blob`), a validated browser URL (`browser`),
+ * or a shell command (`action`). */
 export type CmdkItem = {
   id: string;
   kind: CmdkItemKind;
@@ -115,6 +117,8 @@ export type CmdkItem = {
     id: string;
     name?: string;
   };
+  /** Optional validated `http:`/`https:` URL for `browser` items. */
+  url?: string;
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
   /** Optional shell action (e.g. "take_over" for ⌘. in global search). */
@@ -355,6 +359,13 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
           <path d="M10.75 4.75 6.5 9a1.5 1.5 0 0 0 2.12 2.12l4.25-4.25a3 3 0 1 0-4.24-4.24L4.25 7a4.5 4.5 0 0 0 6.36 6.36l3.14-3.14" />
         </svg>
       );
+    case "browser":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <circle cx="8" cy="8" r="5.5" />
+          <path d="M2.75 8h10.5M8 2.5c1.65 1.55 2.5 3.4 2.5 5.5S9.65 11.95 8 13.5C6.35 11.95 5.5 10.1 5.5 8S6.35 4.05 8 2.5Z" />
+        </svg>
+      );
     case "action":
       return (
         <svg className={styles.glyph} viewBox="0 0 16 16">
@@ -463,6 +474,8 @@ export function Cmdk({
     resourceKindsMatch &&
     resources.q.trim().toLowerCase() === resQuery.q.trim().toLowerCase();
 
+  const browserTarget = useMemo(() => (activeFilter === null ? normalizeCmdkBrowserUrl(q) : null), [activeFilter, q]);
+
   const shown = useMemo(() => {
     if (isResourceFilter) {
       if (!resourceQueryMatches) return [];
@@ -476,6 +489,23 @@ export function Cmdk({
     if (activeFilter === null && resourceQueryMatches && settledChatFilter === null) {
       items.push(...cmdkResourceItems(resources.items, resQuery.q, resQuery.exactPrefix));
       items.sort((a, b) => a.rank - b.rank);
+    }
+    if (activeFilter === null && browserTarget) {
+      items.unshift({
+        id: "open-browser-url",
+        kind: "browser",
+        label: browserTarget.display,
+        hint: "Open in browser",
+        meta: "Open in browser",
+        chat: 0,
+        thread: null,
+        bot: null,
+        url: browserTarget.url,
+        rank: 0,
+        state: "idle",
+        unread: 0,
+        at: null,
+      });
     }
     // Preserve global RC takeover action only in unfiltered search so it is
     // never misclassified as a bot, thread, or resource result.
@@ -503,6 +533,7 @@ export function Cmdk({
   }, [
     isResourceFilter,
     activeFilter,
+    browserTarget,
     pages.chats,
     pages.q,
     settledChatFilter,
@@ -854,6 +885,7 @@ export function Cmdk({
                 aria-selected={n === activeIndex}
                 data-kind={i.kind}
                 data-resource-ref={i.resource?.ref}
+                data-url={i.url}
                 data-unread={i.unread > 0 ? "" : undefined}
                 data-readonly={i.readonly ? "" : undefined}
                 className={styles.item}

@@ -70,6 +70,8 @@ export type AppLinkOptions = {
    *  Overrides placement only without advancing `autoSplitCount`, and fails honestly if
    *  `anchorPaneId` is no longer present in the workspace tree. */
   splitPlacement?: SplitPlacementOverride;
+  /** Optional new workspace tab intent (e.g. from `⌘Enter` / `⌘Click` in `⌘K`). */
+  newTab?: boolean;
   explicitExternal?: boolean;
   download?: boolean;
   /** Optional display filename forwarded when opening a `blob:` in `axe.blob`. */

@@ -104,6 +104,108 @@ export function validateBrowserUrl(raw: string): { ok: true; url: string; parsed
 }
 
 /**
+ * Common filename extensions that should remain ordinary search terms rather
+ * than being treated as bare domain names in ⌘K (an explicit `http://` or
+ * `https://` scheme still opens them).
+ */
+const NON_DOMAIN_FILE_EXTS = new Set([
+  "md", "txt", "log", "json", "yaml", "yml", "toml", "xml", "csv",
+  "ts", "tsx", "js", "jsx", "mjs", "cjs", "css", "scss", "html", "htm",
+  "rs", "py", "sh", "go", "rb", "java", "c", "h", "cpp",
+  "png", "jpg", "jpeg", "gif", "webp", "svg", "pdf",
+  "zip", "tar", "gz", "dmg", "pkg", "env", "lock", "bak", "tmp", "sql", "db", "sqlite",
+]);
+
+const LOCAL_BARE_TLDS = new Set(["local", "lan", "home", "internal", "localhost"]);
+const EXPLICIT_HTTP_RE = /^https?:\/\//i;
+const IPV4_HOST_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+function isValidIpv4(host: string): boolean {
+  const m = IPV4_HOST_RE.exec(host);
+  if (!m) return false;
+  return m.slice(1).every((part) => Number(part) <= 255);
+}
+
+function formatBrowserDisplayUrl(rawTrimmed: string, parsed: URL): string {
+  // Preserve explicit scheme/path/query/fragment cleanly without noisy trailing slash on bare origins.
+  const withoutScheme = parsed.toString().replace(/^https?:\/\//i, "");
+  if (parsed.pathname === "/" && !parsed.search && !parsed.hash && !rawTrimmed.endsWith("/")) {
+    return withoutScheme.replace(/\/$/, "");
+  }
+  return withoutScheme;
+}
+
+/**
+ * Recognizes an explicit `http:`/`https:` URL (including local hostnames, ports,
+ * paths, queries, and fragments) or an unambiguous bare domain/host (`example.com`,
+ * `docs.example.org/guide?v=1`, `localhost:3000/app`, `127.0.0.1:4173`) for ⌘K's
+ * "Open in browser" action.
+ *
+ * Reuses `validateBrowserUrl` so unsupported/dangerous schemes (`javascript:`,
+ * `data:`, `file:`, `vbscript:`, etc.) and embedded credentials are always rejected,
+ * and ordinary searches, filenames, and filter prefixes are never hijacked.
+ */
+export function normalizeCmdkBrowserUrl(raw: string): { url: string; display: string } | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /\s/.test(trimmed)) return null;
+
+  // 1. Explicit http:// or https:// URL.
+  if (EXPLICIT_HTTP_RE.test(trimmed)) {
+    const checked = validateBrowserUrl(trimmed);
+    if (!checked.ok || !checked.parsed.hostname) return null;
+    return { url: checked.url, display: formatBrowserDisplayUrl(trimmed, checked.parsed) };
+  }
+
+  // 2. Reject any other scheme or colon-prefixed token (e.g. `javascript:`, `file:`, `bot:alex`, `error:500`).
+  const firstDelimiter = trimmed.search(/[/?#]/);
+  const authority = firstDelimiter === -1 ? trimmed : trimmed.slice(0, firstDelimiter);
+  const colonIdx = authority.indexOf(":");
+  let host = authority;
+  let hasPort = false;
+  if (colonIdx !== -1) {
+    host = authority.slice(0, colonIdx);
+    const portStr = authority.slice(colonIdx + 1);
+    if (!/^\d{1,5}$/.test(portStr)) return null;
+    const portNum = Number(portStr);
+    if (portNum < 1 || portNum > 65535) return null;
+    hasPort = true;
+  }
+  if (!host) return null;
+
+  const lowerHost = host.toLowerCase();
+  const hasPathOrQuery = firstDelimiter !== -1;
+
+  // 3. Unambiguous bare `localhost` (requires port or path/query so plain "localhost" still searches).
+  if (lowerHost === "localhost") {
+    if (!hasPort && !hasPathOrQuery) return null;
+    const checked = validateBrowserUrl(`http://${trimmed}`);
+    if (!checked.ok) return null;
+    return { url: checked.url, display: formatBrowserDisplayUrl(trimmed, checked.parsed) };
+  }
+
+  // 4. Unambiguous bare IPv4 host (e.g. `127.0.0.1:4173/demo`).
+  if (isValidIpv4(lowerHost)) {
+    const checked = validateBrowserUrl(`http://${trimmed}`);
+    if (!checked.ok) return null;
+    return { url: checked.url, display: formatBrowserDisplayUrl(trimmed, checked.parsed) };
+  }
+
+  // 5. Unambiguous dotted domain (at least two valid DNS labels, alphabetic TLD, not a filename extension).
+  const labels = lowerHost.split(".");
+  if (labels.length < 2) return null;
+  if (!labels.every((label) => DNS_LABEL_RE.test(label))) return null;
+  const tld = labels[labels.length - 1];
+  if (!/^[a-z]{2,24}$/.test(tld)) return null;
+  if (NON_DOMAIN_FILE_EXTS.has(tld)) return null;
+
+  const scheme = LOCAL_BARE_TLDS.has(tld) ? "http://" : "https://";
+  const checked = validateBrowserUrl(`${scheme}${trimmed}`);
+  if (!checked.ok) return null;
+  return { url: checked.url, display: formatBrowserDisplayUrl(trimmed, checked.parsed) };
+}
+
+/**
  * Extracts a tunnel ID from a tunnel host URL (`t-<id>.<D>` or `t-<id>-<D>`),
  * when `serverHost` is known.
  */

@@ -300,6 +300,14 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     prefixes stay searchable literal text, and combined prefixes (such as
     `bot: thread:foo`) apply only the first scope while keeping the remainder
     literally.
+  - Paste or type an explicit `http://` / `https://` URL (including local
+    hostnames, ports, paths, queries, and fragments) or an unambiguous bare
+    domain (such as `example.com/docs` or `localhost:3000/app`) in unfiltered
+    **⌘K** to get an **Open in browser** result instead of *No matches*: press
+    **Enter** or click to open it in a canvas browser pane (or **⌘Enter** /
+    **⌘-click** for a new workspace tab) without navigating on keystrokes.
+    Unsupported or dangerous schemes (`javascript:`, `file:`, `data:`, etc.)
+    are rejected and never navigate.
   - Filters and global resources paginate through the server
     (`GET /api/chats?kind=direct|thread` and `GET /api/search?cursor=…`; older
     servers without `/api/search` keep chat search working and note the missing
