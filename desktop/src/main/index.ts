@@ -30,6 +30,7 @@ import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, nativeThe
 import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
+import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
 import { BLOB_SCHEME, CH, type CloseActivePaneCommand, type SettingsSection } from "../shared/ipc";
 import { APP_DISPLAY_NAME, resolveUserDataPath } from "./app-identity";
 import { AppMenu, updateDialogSpec } from "./app-menu";
@@ -213,9 +214,18 @@ function createWindow() {
   });
   contents.on("will-attach-webview", (e) => e.preventDefault());
   contents.on("before-input-event", (e, input) => {
-    if (!isClosePaneShortcut(input)) return;
-    e.preventDefault();
-    if (!input.isAutoRepeat) onCloseActivePaneShortcut?.();
+    if (isClosePaneShortcut(input)) {
+      e.preventDefault();
+      if (!input.isAutoRepeat) onCloseActivePaneShortcut?.();
+      return;
+    }
+    const zoomAction = matchBrowserZoomShortcut(input, process.platform === "darwin");
+    if (zoomAction) {
+      e.preventDefault();
+      if (zoomAction !== "reset" || !input.isAutoRepeat) {
+        send(CH.browserEvent, { type: "zoom_shortcut", action: zoomAction } satisfies BrowserEvent);
+      }
+    }
   });
   win.once("ready-to-show", () => win?.show());
   if (devServer) void win.loadURL(devServer);

@@ -24,7 +24,9 @@ import {
   browserPartitionForProfile,
   clampBrowserZoom,
   deriveTunnelUrl,
+  matchBrowserZoomShortcut,
   parseTunnelAuthRedirect,
+  stepBrowserZoom,
   validateBrowserUrl,
   validateTunnelHandoffLocation,
   type BrowserBounds,
@@ -33,6 +35,7 @@ import {
   type BrowserNavAction,
   type BrowserNavigateTarget,
   type BrowserPaneState,
+  type BrowserZoomAction,
 } from "../shared/browser";
 import type { Result } from "../shared/ipc";
 import { isClosePaneShortcut, type BeforeInputLike } from "./close-pane-shortcut";
@@ -45,6 +48,7 @@ export interface BrowserWebContentsLike {
   isLoading(): boolean;
   setZoomFactor(factor: number): void;
   getZoomFactor(): number;
+  setZoomMode?(mode: "default" | "isolated" | "manual" | "disabled"): void;
   reload(): void;
   stop(): void;
   isDestroyed(): boolean;
@@ -281,6 +285,7 @@ export class BrowserViewManager {
       };
       this.views.set(paneId, managed);
       this.wireWebContents(managed);
+      view.webContents.setZoomMode?.("isolated");
       view.webContents.setZoomFactor(zoomFactor);
       this.syncViewVisibility(managed);
     } else {
@@ -415,6 +420,12 @@ export class BrowserViewManager {
     managed.state = { ...managed.state, zoomFactor: clamped };
     this.emitState(managed);
     return { ok: true, value: managed.state };
+  }
+
+  stepZoom(paneId: string, action: BrowserZoomAction): Result<BrowserPaneState> {
+    const managed = this.views.get(paneId);
+    if (!managed) return { ok: false, status: 404, error: `no browser view for ${paneId}` };
+    return this.setZoom(paneId, stepBrowserZoom(managed.state.zoomFactor, action));
   }
 
   destroy(paneId: string): void {
@@ -668,10 +679,19 @@ export class BrowserViewManager {
     wc.on("before-input-event", (e: unknown, input: unknown) => {
       if (!input || typeof input !== "object") return;
       const inp = input as BeforeInputLike;
-      if (!isClosePaneShortcut(inp)) return;
-      (e as { preventDefault(): void }).preventDefault();
-      if (!inp.isAutoRepeat) {
-        this.deps.onCloseActivePane?.(paneId);
+      if (isClosePaneShortcut(inp)) {
+        (e as { preventDefault(): void }).preventDefault();
+        if (!inp.isAutoRepeat) {
+          this.deps.onCloseActivePane?.(paneId);
+        }
+        return;
+      }
+      const zoomAction = matchBrowserZoomShortcut(inp, process.platform === "darwin");
+      if (zoomAction) {
+        (e as { preventDefault(): void }).preventDefault();
+        if (zoomAction !== "reset" || !inp.isAutoRepeat) {
+          this.stepZoom(paneId, zoomAction);
+        }
       }
     });
   }

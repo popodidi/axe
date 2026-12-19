@@ -3,7 +3,10 @@ import {
   browserPartitionForProfile,
   deriveTunnelUrl,
   extractTunnelIdFromUrl,
+  formatQuietBrowserUrl,
+  matchBrowserZoomShortcut,
   parseTunnelAuthRedirect,
+  stepBrowserZoom,
   validateBrowserUrl,
   validateTunnelHandoffLocation,
   type BrowserBounds,
@@ -284,5 +287,134 @@ describe("BrowserViewManager", () => {
     // Focus event forwards to renderer.
     createdViews[0].webContents.emit("focus");
     expect(events).toContainEqual({ type: "focus", paneId: "pane_1" });
+  });
+
+  it("handles per-pane keyboard zoom shortcuts in WebContentsView before-input-event with clamps and reset", async () => {
+    const events: BrowserEvent[] = [];
+    const createdViews: FakeView[] = [];
+    const mgr = new BrowserViewManager({
+      getActiveProfileId: () => "prof-zoom",
+      getServerUrl: () => "http://axe.lan",
+      requestTunnelAuthHandoff: async () => ({ ok: false, status: 404, error: "not found" }),
+      emit: (e) => events.push(e),
+      createView: (partition) => {
+        const v = new FakeView(partition);
+        createdViews.push(v);
+        return v;
+      },
+      configurePartition: () => {},
+    });
+
+    await mgr.mount("pane_a", { url: "https://example.com/a", visible: true, bounds: { x: 0, y: 0, width: 400, height: 300 } });
+    await mgr.mount("pane_b", { url: "https://example.com/b", visible: true, bounds: { x: 400, y: 0, width: 400, height: 300 } });
+
+    const isMac = process.platform === "darwin";
+    const mod = isMac ? { meta: true, control: false } : { meta: false, control: true };
+
+    // Zoom in pane_a via = and +
+    const p1 = vi.fn();
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: p1 }, { type: "keyDown", key: "=", code: "Equal", ...mod, shift: false, alt: false });
+    expect(p1).toHaveBeenCalledTimes(1);
+    expect(createdViews[0].webContents.getZoomFactor()).toBe(1.1);
+    expect(createdViews[1].webContents.getZoomFactor()).toBe(1);
+
+    const p2 = vi.fn();
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: p2 }, { type: "keyDown", key: "+", code: "Equal", ...mod, shift: true, alt: false });
+    expect(p2).toHaveBeenCalledTimes(1);
+    expect(createdViews[0].webContents.getZoomFactor()).toBe(1.2);
+
+    // Zoom out pane_a
+    const p3 = vi.fn();
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: p3 }, { type: "keyDown", key: "-", code: "Minus", ...mod, shift: false, alt: false });
+    expect(p3).toHaveBeenCalledTimes(1);
+    expect(createdViews[0].webContents.getZoomFactor()).toBe(1.1);
+
+    // Reset pane_a via 0
+    const p4 = vi.fn();
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: p4 }, { type: "keyDown", key: "0", code: "Digit0", ...mod, shift: false, alt: false });
+    expect(p4).toHaveBeenCalledTimes(1);
+    expect(createdViews[0].webContents.getZoomFactor()).toBe(1);
+
+    // Ordinary text editing (+, -, 0 without primary modifier) is NOT intercepted.
+    const plain = vi.fn();
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "+", meta: false, control: false, shift: true, alt: false });
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "-", meta: false, control: false, shift: false, alt: false });
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "0", meta: false, control: false, shift: false, alt: false });
+    expect(plain).not.toHaveBeenCalled();
+
+    // Clamps at 0.5 and 2.0 independently per pane.
+    mgr.setZoom("pane_a", 2.0);
+    mgr.stepZoom("pane_a", "in");
+    expect(createdViews[0].webContents.getZoomFactor()).toBe(2.0);
+    mgr.setZoom("pane_b", 0.5);
+    mgr.stepZoom("pane_b", "out");
+    expect(createdViews[1].webContents.getZoomFactor()).toBe(0.5);
+  });
+});
+
+describe("quiet URL formatting and zoom shortcut helpers", () => {
+  it("formats HTTPS and HTTP URLs accurately without exposing credentials or auth handoff tokens", () => {
+    expect(formatQuietBrowserUrl("https://example.com/docs/guide?tab=1#top")).toEqual({
+      scheme: "https",
+      host: "example.com",
+      path: "/docs/guide?tab=1#top",
+      displayUrl: "https://example.com/docs/guide?tab=1#top",
+    });
+    expect(formatQuietBrowserUrl("http://axe.lan/")).toEqual({
+      scheme: "http",
+      host: "axe.lan",
+      path: "",
+      displayUrl: "http://axe.lan/",
+    });
+    expect(formatQuietBrowserUrl("http://127.0.0.1:8790/tasks/42")).toEqual({
+      scheme: "http",
+      host: "127.0.0.1:8790",
+      path: "/tasks/42",
+      displayUrl: "http://127.0.0.1:8790/tasks/42",
+    });
+    // Strips credentials defensively if ever passed.
+    expect(formatQuietBrowserUrl("https://user:secret@example.com/path")).toEqual({
+      scheme: "https",
+      host: "example.com",
+      path: "/path",
+      displayUrl: "https://example.com/path",
+    });
+    // Redacts reserved auth handoff query tokens.
+    expect(formatQuietBrowserUrl("https://t-abc.axe-os.app/__axe_tunnel_auth?code=secret-token&next=%2F")).toEqual({
+      scheme: "https",
+      host: "t-abc.axe-os.app",
+      path: "/__axe_tunnel_auth",
+      displayUrl: "https://t-abc.axe-os.app/__axe_tunnel_auth",
+    });
+    expect(formatQuietBrowserUrl("http://axe.lan/tunnel/auth?tunnel=abc&token=xyz")).toEqual({
+      scheme: "http",
+      host: "axe.lan",
+      path: "/tunnel/auth",
+      displayUrl: "http://axe.lan/tunnel/auth",
+    });
+  });
+
+  it("matches Cmd/Ctrl zoom shortcuts per platform and ignores ordinary typing", () => {
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "=", meta: true, control: false, shift: false, alt: false }, true)).toBe("in");
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "+", meta: true, control: false, shift: true, alt: false }, true)).toBe("in");
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "-", meta: true, control: false, shift: false, alt: false }, true)).toBe("out");
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "0", meta: true, control: false, shift: false, alt: false }, true)).toBe("reset");
+    // macOS rejects Ctrl+=/Ctrl+-/Ctrl+0
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "=", meta: false, control: true, shift: false, alt: false }, true)).toBeNull();
+    // Linux/Windows accepts Ctrl equivalents and rejects Meta
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "=", meta: false, control: true, shift: false, alt: false }, false)).toBe("in");
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "+", meta: false, control: true, shift: true, alt: false }, false)).toBe("in");
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "-", meta: false, control: true, shift: false, alt: false }, false)).toBe("out");
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "0", meta: false, control: true, shift: false, alt: false }, false)).toBe("reset");
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "=", meta: true, control: false, shift: false, alt: false }, false)).toBeNull();
+    // Plain typing never matches
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "+", meta: false, control: false, shift: true, alt: false }, true)).toBeNull();
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "-", meta: false, control: false, shift: false, alt: false }, false)).toBeNull();
+    expect(matchBrowserZoomShortcut({ type: "keyDown", key: "0", meta: false, control: false, shift: false, alt: false }, false)).toBeNull();
+    // Clamped zoom stepping
+    expect(stepBrowserZoom(1, "in")).toBe(1.1);
+    expect(stepBrowserZoom(2, "in")).toBe(2);
+    expect(stepBrowserZoom(0.5, "out")).toBe(0.5);
+    expect(stepBrowserZoom(1.4, "reset")).toBe(1);
   });
 });

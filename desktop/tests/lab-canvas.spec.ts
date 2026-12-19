@@ -181,19 +181,47 @@ test("persists and restores layout across reload, handles narrow overflow & Cont
   expect(subsAfter).toBeLessThan(subsBefore);
 });
 
-test("axe.browser preset opens ordinary web URLs and tunnel POCs in alternating splits with read-only metadata and modal occlusion", async ({ page }) => {
+test("axe.browser preset unifies header chrome, quiet URL, keyboard zoom, external open, tunnel metadata and occlusion", async ({ page }) => {
   await openCanvasLab(page);
   await page.keyboard.press(`${mod}+B`);
 
-  // 1. Click ordinary external URL -> opens axe.browser pane (fill) with trusted chrome and zoom controls.
+  // 1. Click ordinary external URL -> opens axe.browser pane (fill) with unified single-row header.
   await page.getByTestId("hud").getByRole("link", { name: "External Docs" }).click();
   await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1);
-  const firstAddr = page.locator('[data-component-id="axe.browser"] input[aria-label="Address"]').first();
-  await expect(firstAddr).toHaveValue("https://example.com/docs");
 
-  // Zoom button updates zoom indicator cleanly.
-  await page.locator('[data-component-id="axe.browser"] button[aria-label="Zoom in"]').first().click();
-  await expect(page.locator('[data-testid^="browser-zoom-"]').first()).toHaveText("110%");
+  const browserPane = page.locator('[data-component-id="axe.browser"]').first();
+  const browserHeader = browserPane.locator("header");
+  // Browser controls live inside the shared pane header (no separate second toolbar, no BROWSER label, no zoom +/- UI).
+  await expect(browserHeader.locator('[role="toolbar"][aria-label="Browser navigation"]')).toHaveCount(1);
+  await expect(browserPane.locator("button[aria-label='Zoom in']")).toHaveCount(0);
+  await expect(browserPane.locator("button[aria-label='Zoom out']")).toHaveCount(0);
+  await expect(browserHeader.getByRole("button", { name: "Open in Browser" })).toBeVisible();
+  await expect(browserHeader.getByRole("button", { name: /^Close / })).toBeVisible();
+
+  // Unfocused URL shows quiet scheme icon + clear host + dimmer path; focus reveals full editable URL, Escape restores.
+  await expect(browserHeader.locator('[data-testid^="browser-address-display-"]')).toBeVisible();
+  await expect(browserHeader.locator('[data-testid^="browser-url-host-"]')).toHaveText("example.com");
+  await expect(browserHeader.locator('[data-testid^="browser-url-path-"]')).toHaveText("/docs");
+  await expect(browserHeader.locator('[data-scheme="https"]')).toHaveCount(1);
+
+  const firstAddr = browserHeader.locator('input[aria-label="Address"]');
+  await expect(firstAddr).toHaveValue("https://example.com/docs");
+  await firstAddr.click();
+  await expect(browserHeader.locator('[data-testid^="browser-address-display-"]')).toHaveCount(0);
+  await firstAddr.fill("https://example.com/edited");
+  await firstAddr.press("Escape");
+  await expect(firstAddr).toHaveValue("https://example.com/docs");
+  await expect(browserHeader.locator('[data-testid^="browser-address-display-"]')).toBeVisible();
+
+  // Keyboard zoom shortcuts work when browser pane is focused and reset with Cmd/Ctrl+0.
+  await browserHeader.getByRole("button", { name: "Reload" }).focus();
+  await page.keyboard.press(`${mod}+Equal`);
+  await expect(browserPane.locator('[data-testid^="browser-pane-"]')).toHaveAttribute("data-zoom-factor", "1.1");
+  await page.keyboard.press(`${mod}+Minus`);
+  await expect(browserPane.locator('[data-testid^="browser-pane-"]')).toHaveAttribute("data-zoom-factor", "1");
+  await page.keyboard.press(`${mod}+Equal`);
+  await page.keyboard.press(`${mod}+Digit0`);
+  await expect(browserPane.locator('[data-testid^="browser-pane-"]')).toHaveAttribute("data-zoom-factor", "1");
 
   // 2. Click live POC tunnel link -> splits right, renders read-only hub metadata, zero Extend/write controls.
   await page.getByTestId("hud").getByRole("link", { name: "Live POC" }).click();

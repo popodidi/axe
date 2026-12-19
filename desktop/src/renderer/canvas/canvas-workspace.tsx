@@ -48,12 +48,14 @@ import { LinkDispatchProvider, useLinkDispatch } from "./link-context";
 import { closeActiveCanvasPane, hasBlockingModal } from "./close-active-pane";
 import {
   CloseIcon,
+  MoreIcon,
   ReadingModeIcon,
   SplitDownIcon,
   SplitRightIcon,
   ZoomExpandIcon,
   ZoomRestoreIcon,
 } from "./pane-icons";
+import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "./pane-header-slot";
 import { PaneContent } from "./pane-renderer";
 import styles from "./canvas-workspace.module.css";
 
@@ -191,14 +193,69 @@ function PaneBox({
   const titleInfo = useWorkspace((s) => s.titles[pane.paneId]);
   const readiness = useWorkspace((s) => s.readiness[pane.paneId]);
   const containerRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  const overflowRef = useRef<HTMLDivElement>(null);
   const [dropOver, setDropOver] = useState(false);
+  const [primaryEl, setPrimaryEl] = useState<HTMLDivElement | null>(null);
+  const [extraActionsEl, setExtraActionsEl] = useState<HTMLDivElement | null>(null);
+  const [hasCustomPrimary, setHasCustomPrimary] = useState(false);
+  const [hasExtraActions, setHasExtraActions] = useState(false);
+  const [headerWidth, setHeaderWidth] = useState(0);
+  const [overflowOpen, setOverflowOpen] = useState(false);
+
+  const compactActions = headerWidth > 0 && headerWidth < (hasCustomPrimary ? 400 : 240);
+  const effectiveOverflowOpen = compactActions && overflowOpen;
+
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setHeaderWidth((prev) => (prev === w ? prev : w));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!effectiveOverflowOpen) return;
+    const onPointerDown = (e: globalThis.PointerEvent) => {
+      if (overflowRef.current && !overflowRef.current.contains(e.target as Node)) {
+        setOverflowOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOverflowOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [effectiveOverflowOpen]);
+
+  const headerSlotCtx = useMemo<PaneHeaderSlotContextValue>(
+    () => ({
+      primaryEl,
+      extraActionsEl,
+      setHasCustomPrimary,
+      setHasExtraActions,
+    }),
+    [primaryEl, extraActionsEl],
+  );
 
   const host = useCanvasBoxHost({
     pane,
     theme,
     reducedMotion,
     focused,
-    visible,
+    visible: visible && !effectiveOverflowOpen,
     containerRef,
   });
 
@@ -222,126 +279,219 @@ function PaneBox({
     }
   };
 
+  const handleHeaderDragStart = (e: DragEvent<HTMLElement>) => {
+    if ((e.target as HTMLElement | null)?.closest?.("button, input, textarea, a, [role='button']")) {
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.setData("text/plain", pane.paneId);
+    e.dataTransfer.effectAllowed = "move";
+    onDragStartPane(pane.paneId);
+  };
+
   return (
     <LinkDispatchProvider originPaneId={pane.paneId}>
-      <section
-        ref={containerRef}
-        className={styles.pane}
-        data-testid={`canvas-pane-${pane.paneId}`}
-        data-pane-id={pane.paneId}
-        data-component-id={pane.componentId}
-        data-focused={focused ? "" : undefined}
-        data-zoomed={zoomed ? "" : undefined}
-        data-reading-mode={readingMode ? "" : undefined}
-        data-rc-touched={rcTouched ? "" : undefined}
-        data-readiness={readiness?.state ?? "ready"}
-        data-drop-target={dropOver ? "" : undefined}
-        aria-label={`${kindText}: ${label}`}
-        onPointerDown={() => store.getState().focusPane(pane.paneId)}
-        onFocusCapture={(e) => {
-          if ((e.target as HTMLElement | null)?.closest?.("[data-split-trigger]")) return;
-          store.getState().focusPane(pane.paneId);
-        }}
-        onDragOver={onDragOver}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
-      >
-        <header className={styles.header} data-testid={`pane-header-${pane.paneId}`}>
-          <div
-            className={styles.headerMeta}
-            draggable
-            onDragStart={(e) => {
-              e.dataTransfer.setData("text/plain", pane.paneId);
-              e.dataTransfer.effectAllowed = "move";
-              onDragStartPane(pane.paneId);
-            }}
-            title={`${kindText} · ${label} (drag to swap)`}
+      <PaneHeaderSlotContext.Provider value={headerSlotCtx}>
+        <section
+          ref={containerRef}
+          className={styles.pane}
+          data-testid={`canvas-pane-${pane.paneId}`}
+          data-pane-id={pane.paneId}
+          data-component-id={pane.componentId}
+          data-focused={focused ? "" : undefined}
+          data-zoomed={zoomed ? "" : undefined}
+          data-reading-mode={readingMode ? "" : undefined}
+          data-rc-touched={rcTouched ? "" : undefined}
+          data-readiness={readiness?.state ?? "ready"}
+          data-drop-target={dropOver ? "" : undefined}
+          aria-label={`${kindText}: ${label}`}
+          onPointerDown={() => store.getState().focusPane(pane.paneId)}
+          onFocusCapture={(e) => {
+            if ((e.target as HTMLElement | null)?.closest?.("[data-split-trigger]")) return;
+            store.getState().focusPane(pane.paneId);
+          }}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+        >
+          <header
+            ref={headerRef}
+            className={styles.header}
+            data-testid={`pane-header-${pane.paneId}`}
+            data-custom-primary={hasCustomPrimary ? "" : undefined}
+            data-compact-actions={compactActions ? "" : undefined}
           >
-            <span className={styles.kind}>{kindText}</span>
-            <span className={styles.title}>{label}</span>
-            {badge && <StateBadge tone={badgeToTone(badge.tone)}>{badge.text}</StateBadge>}
-          </div>
-          <div className={styles.actions}>
-            {isDocPane && (
+            {!hasCustomPrimary && (
+              <div
+                className={styles.headerMeta}
+                draggable
+                onDragStart={handleHeaderDragStart}
+                title={`${kindText} · ${label} (drag to swap)`}
+              >
+                <span className={styles.kind}>{kindText}</span>
+                <span className={styles.title}>{label}</span>
+                {badge && <StateBadge tone={badgeToTone(badge.tone)}>{badge.text}</StateBadge>}
+              </div>
+            )}
+            <div
+              ref={setPrimaryEl}
+              className={styles.headerPrimarySlot}
+              hidden={!hasCustomPrimary}
+              draggable={hasCustomPrimary}
+              onDragStart={handleHeaderDragStart}
+            />
+            <div className={styles.actions}>
+              <div ref={setExtraActionsEl} className={styles.extraActions} hidden={!hasExtraActions} />
+              {hasExtraActions && <span className={styles.actionDivider} aria-hidden="true" />}
+              {isDocPane && (
+                <button
+                  type="button"
+                  className={styles.actionBtn}
+                  data-reading-mode-toggle=""
+                  aria-label={readingMode ? "Exit reading mode" : "Enter reading mode"}
+                  aria-pressed={readingMode}
+                  title={readingMode ? "Exit reading mode" : "Enter reading mode"}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() =>
+                    store.getState().configurePane(pane.paneId, {
+                      mode: "patch",
+                      config: { readingMode: !readingMode },
+                    })
+                  }
+                >
+                  <ReadingModeIcon className={styles.actionIcon} />
+                </button>
+              )}
+              {compactActions ? (
+                <div ref={overflowRef} className={styles.overflowWrap}>
+                  <button
+                    type="button"
+                    className={styles.actionBtn}
+                    aria-label={`More actions for ${label}`}
+                    aria-haspopup="menu"
+                    aria-expanded={effectiveOverflowOpen}
+                    title="More pane actions"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => setOverflowOpen((v) => !v)}
+                  >
+                    <MoreIcon className={styles.actionIcon} />
+                  </button>
+                  {effectiveOverflowOpen && (
+                    <div className={styles.overflowMenu} role="menu" aria-label={`Pane actions for ${label}`}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={styles.overflowItem}
+                        data-split-trigger=""
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          hudStore?.getState().openCmdkForSplit(pane.paneId, "right");
+                        }}
+                      >
+                        <SplitRightIcon className={styles.actionIcon} />
+                        <span>Split right</span>
+                        <kbd className={styles.overflowHint}>⌘D</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={styles.overflowItem}
+                        data-split-trigger=""
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          hudStore?.getState().openCmdkForSplit(pane.paneId, "bottom");
+                        }}
+                      >
+                        <SplitDownIcon className={styles.actionIcon} />
+                        <span>Split down</span>
+                        <kbd className={styles.overflowHint}>⌘⇧D</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={styles.overflowItem}
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          store.getState().toggleZoom(pane.paneId);
+                        }}
+                      >
+                        {zoomed ? (
+                          <ZoomRestoreIcon className={styles.actionIcon} />
+                        ) : (
+                          <ZoomExpandIcon className={styles.actionIcon} />
+                        )}
+                        <span>{zoomed ? "Restore split layout" : "Zoom pane"}</span>
+                        <kbd className={styles.overflowHint}>⌘⇧Z</kbd>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className={styles.actionBtn}
+                    data-split-trigger=""
+                    aria-label={`Split ${label} right`}
+                    title="Split right (⌘D)"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      if (hudStore) {
+                        hudStore.getState().openCmdkForSplit(pane.paneId, "right");
+                      }
+                    }}
+                  >
+                    <SplitRightIcon className={styles.actionIcon} />
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.actionBtn}
+                    data-split-trigger=""
+                    aria-label={`Split ${label} down`}
+                    title="Split down (⌘⇧D)"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      if (hudStore) {
+                        hudStore.getState().openCmdkForSplit(pane.paneId, "bottom");
+                      }
+                    }}
+                  >
+                    <SplitDownIcon className={styles.actionIcon} />
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.actionBtn}
+                    aria-label={zoomed ? `Exit zoom for ${label}` : `Zoom ${label}`}
+                    aria-pressed={zoomed}
+                    title={zoomed ? "Restore split layout (⌘⇧Z)" : "Zoom pane in canvas (⌘⇧Z)"}
+                    onClick={() => store.getState().toggleZoom(pane.paneId)}
+                  >
+                    {zoomed ? (
+                      <ZoomRestoreIcon className={styles.actionIcon} />
+                    ) : (
+                      <ZoomExpandIcon className={styles.actionIcon} />
+                    )}
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className={styles.actionBtn}
-                data-reading-mode-toggle=""
-                aria-label={readingMode ? "Exit reading mode" : "Enter reading mode"}
-                aria-pressed={readingMode}
-                title={readingMode ? "Exit reading mode" : "Enter reading mode"}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() =>
-                  store.getState().configurePane(pane.paneId, {
-                    mode: "patch",
-                    config: { readingMode: !readingMode },
-                  })
-                }
+                aria-label={`Close ${label}`}
+                title="Close pane (⌘W)"
+                onClick={() => store.getState().closePane(pane.paneId)}
               >
-                <ReadingModeIcon className={styles.actionIcon} />
+                <CloseIcon className={styles.actionIcon} />
               </button>
-            )}
-            <button
-              type="button"
-              className={styles.actionBtn}
-              data-split-trigger=""
-              aria-label={`Split ${label} right`}
-              title="Split right (⌘D)"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                if (hudStore) {
-                  hudStore.getState().openCmdkForSplit(pane.paneId, "right");
-                }
-              }}
-            >
-              <SplitRightIcon className={styles.actionIcon} />
-            </button>
-            <button
-              type="button"
-              className={styles.actionBtn}
-              data-split-trigger=""
-              aria-label={`Split ${label} down`}
-              title="Split down (⌘⇧D)"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                if (hudStore) {
-                  hudStore.getState().openCmdkForSplit(pane.paneId, "bottom");
-                }
-              }}
-            >
-              <SplitDownIcon className={styles.actionIcon} />
-            </button>
-            <button
-              type="button"
-              className={styles.actionBtn}
-              aria-label={zoomed ? `Exit zoom for ${label}` : `Zoom ${label}`}
-              aria-pressed={zoomed}
-              title={zoomed ? "Restore split layout (⌘⇧Z)" : "Zoom pane in canvas (⌘⇧Z)"}
-              onClick={() => store.getState().toggleZoom(pane.paneId)}
-            >
-              {zoomed ? (
-                <ZoomRestoreIcon className={styles.actionIcon} />
-              ) : (
-                <ZoomExpandIcon className={styles.actionIcon} />
-              )}
-            </button>
-            <button
-              type="button"
-              className={styles.actionBtn}
-              aria-label={`Close ${label}`}
-              title="Close pane (⌘W)"
-              onClick={() => store.getState().closePane(pane.paneId)}
-            >
-              <CloseIcon className={styles.actionIcon} />
-            </button>
+            </div>
+          </header>
+          <div className={styles.body} data-pane-body="">
+            <div className={styles.bodyInner}>
+              <PaneContent key={`${pane.paneId}:${pane.version}`} pane={pane} host={host} />
+            </div>
           </div>
-        </header>
-        <div className={styles.body} data-pane-body="">
-          <div className={styles.bodyInner}>
-            <PaneContent key={`${pane.paneId}:${pane.version}`} pane={pane} host={host} />
-          </div>
-        </div>
-      </section>
+        </section>
+      </PaneHeaderSlotContext.Provider>
     </LinkDispatchProvider>
   );
 }

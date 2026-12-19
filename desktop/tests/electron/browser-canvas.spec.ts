@@ -360,17 +360,145 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       }, { timeout: 15_000 })
       .toContain("axe_fixture_session=profile_cookie_ok");
 
-    // Verify compact single-row toolbar density and zero horizontal overflow on browser panes.
+    // Verify unified single-row header density, zero horizontal overflow, no zoom +/- chrome,
+    // and WebContentsView bounds aligned directly below the unified header.
     const layoutMetrics = await page.evaluate(() => {
-      const toolbars = [...document.querySelectorAll('[role="toolbar"][aria-label="Browser navigation"]')];
       const panes = [...document.querySelectorAll('[data-component-id="axe.browser"]')];
+      const headers = panes.map((p) => p.querySelector("header")!);
+      const toolbars = [...document.querySelectorAll('header [role="toolbar"][aria-label="Browser navigation"]')];
       return {
-        maxToolbarHeight: Math.max(...toolbars.map((t) => Math.round(t.getBoundingClientRect().height))),
+        toolbarCount: toolbars.length,
+        maxHeaderHeight: Math.max(...headers.map((h) => Math.round(h.getBoundingClientRect().height))),
         anyHorizontalOverflow: panes.some((p) => p.scrollWidth > p.clientWidth + 1),
+        zoomButtons: document.querySelectorAll('[data-component-id="axe.browser"] button[aria-label="Zoom in"], [data-component-id="axe.browser"] button[aria-label="Zoom out"]').length,
+        firstHeaderBottom: Math.round(headers[0].getBoundingClientRect().bottom),
       };
     });
-    expect(layoutMetrics.maxToolbarHeight).toBeLessThanOrEqual(40);
+    expect(layoutMetrics.toolbarCount).toBe(2);
+    expect(layoutMetrics.maxHeaderHeight).toBeLessThanOrEqual(40);
     expect(layoutMetrics.anyHorizontalOverflow).toBe(false);
+    expect(layoutMetrics.zoomButtons).toBe(0);
+
+    // Confirm real WebContentsView bounds start right below the unified header.
+    const firstBounds = await app.evaluate(() => {
+      const hooks = (globalThis as { __axeDesktop?: { browserViews?: { inspect(): { views: { bounds: { y: number; height: number } }[] } } } }).__axeDesktop;
+      return hooks?.browserViews?.inspect().views[0]?.bounds ?? null;
+    });
+    expect(firstBounds).not.toBeNull();
+    expect(Math.abs(firstBounds!.y - layoutMetrics.firstHeaderBottom)).toBeLessThanOrEqual(4);
+
+    // Verify back/forward/reload + quiet URL editing (Escape restores, Enter navigates).
+    const firstBrowserPane = page.locator('[data-component-id="axe.browser"]').first();
+    const firstAddrInput = firstBrowserPane.locator('header input[aria-label="Address"]');
+    await expect(firstBrowserPane.locator('[data-testid^="browser-address-display-"]')).toBeVisible();
+    await expect(firstBrowserPane.locator('[data-scheme="http"]')).toHaveCount(1);
+    await firstAddrInput.click();
+    await expect(firstBrowserPane.locator('[data-testid^="browser-address-display-"]')).toHaveCount(0);
+    await firstAddrInput.fill(`${fixtureUrl}/should-cancel`);
+    await firstAddrInput.press("Escape");
+    await expect(firstAddrInput).toHaveValue(`${fixtureUrl}/frame-denied#section-2`);
+    await expect(firstBrowserPane.locator('[data-testid^="browser-address-display-"]')).toBeVisible();
+
+    // Enter navigates to /redirected, then Back -> Forward -> Reload work on the real WebContentsView.
+    await firstAddrInput.click();
+    await firstAddrInput.fill(`${fixtureUrl}/redirected`);
+    await firstAddrInput.press("Enter");
+    await expect
+      .poll(async () => {
+        return app.evaluate(() => {
+          const hooks = (globalThis as { __axeDesktop?: { browserViews?: { inspect(): { views: { url: string; loading: boolean }[] } } } }).__axeDesktop;
+          return hooks?.browserViews?.inspect().views[0] ?? null;
+        });
+      }, { timeout: 15_000 })
+      .toMatchObject({ url: `${fixtureUrl}/redirected`, loading: false });
+
+    await firstBrowserPane.locator('header button[aria-label="Back"]').click();
+    await expect
+      .poll(async () => {
+        return app.evaluate(() => {
+          const hooks = (globalThis as { __axeDesktop?: { browserViews?: { inspect(): { views: { url: string }[] } } } }).__axeDesktop;
+          return hooks?.browserViews?.inspect().views[0]?.url ?? "";
+        });
+      }, { timeout: 10_000 })
+      .toContain("/frame-denied");
+
+    await firstBrowserPane.locator('header button[aria-label="Forward"]').click();
+    await expect
+      .poll(async () => {
+        return app.evaluate(() => {
+          const hooks = (globalThis as { __axeDesktop?: { browserViews?: { inspect(): { views: { url: string }[] } } } }).__axeDesktop;
+          return hooks?.browserViews?.inspect().views[0]?.url ?? "";
+        });
+      }, { timeout: 10_000 })
+      .toContain("/redirected");
+
+    await firstBrowserPane.locator('header button[aria-label="Reload"]').click();
+    await expect
+      .poll(async () => {
+        return app.evaluate(() => {
+          const hooks = (globalThis as { __axeDesktop?: { browserViews?: { inspect(): { views: { loading: boolean }[] } } } }).__axeDesktop;
+          return hooks?.browserViews?.inspect().views[0]?.loading;
+        });
+      }, { timeout: 10_000 })
+      .toBe(false);
+
+    // Navigate first pane back to /frame-denied for visual capture consistency.
+    await firstBrowserPane.locator('header button[aria-label="Back"]').click();
+    await expect
+      .poll(async () => {
+        return app.evaluate(() => {
+          const hooks = (globalThis as { __axeDesktop?: { browserViews?: { inspect(): { views: { url: string; loading: boolean }[] } } } }).__axeDesktop;
+          return hooks?.browserViews?.inspect().views[0] ?? null;
+        });
+      }, { timeout: 10_000 })
+      .toMatchObject({ loading: false });
+
+    // External-open ("goaway") button stays visible in the unified header and dispatches shell.openExternal
+    // for an allowed external URL (the active server's own origin).
+    await firstAddrInput.click();
+    await firstAddrInput.fill(`${axe.url}/healthz`);
+    await firstAddrInput.press("Enter");
+    await expect
+      .poll(async () => {
+        return app.evaluate(() => {
+          const hooks = (globalThis as { __axeDesktop?: { browserViews?: { inspect(): { views: { url: string; loading: boolean }[] } } } }).__axeDesktop;
+          return hooks?.browserViews?.inspect().views[0] ?? null;
+        });
+      }, { timeout: 10_000 })
+      .toMatchObject({ url: `${axe.url}/healthz`, loading: false });
+
+    const openedExternalUrls = await app.evaluate(({ shell }) => {
+      const urls: string[] = [];
+      const orig = shell.openExternal.bind(shell);
+      (globalThis as { __origOpenExternal?: typeof orig; __openedExternalUrls?: string[] }).__origOpenExternal = orig;
+      (globalThis as { __openedExternalUrls?: string[] }).__openedExternalUrls = urls;
+      shell.openExternal = (async (u: string) => {
+        urls.push(u);
+      }) as typeof shell.openExternal;
+      return urls.length;
+    });
+    expect(openedExternalUrls).toBe(0);
+    await firstBrowserPane.locator('header button[aria-label="Open in Browser"]').click();
+    await expect
+      .poll(async () => {
+        return app.evaluate(() => (globalThis as { __openedExternalUrls?: string[] }).__openedExternalUrls ?? []);
+      })
+      .toEqual([`${axe.url}/healthz`]);
+    await app.evaluate(({ shell }) => {
+      const orig = (globalThis as { __origOpenExternal?: typeof shell.openExternal }).__origOpenExternal;
+      if (orig) shell.openExternal = orig;
+    });
+
+    // Navigate back to /frame-denied for visual capture consistency.
+    await firstBrowserPane.locator('header button[aria-label="Back"]').click();
+    await expect
+      .poll(async () => {
+        return app.evaluate(() => {
+          const hooks = (globalThis as { __axeDesktop?: { browserViews?: { inspect(): { views: { url: string; loading: boolean }[] } } } }).__axeDesktop;
+          return hooks?.browserViews?.inspect().views[0] ?? null;
+        });
+      }, { timeout: 10_000 })
+      .toMatchObject({ loading: false });
 
     // Verify a different profile partition is strictly isolated (has no cookie from Profile A).
     const otherPartitionCookies = await app.evaluate(async ({ session }, url) => {
@@ -398,19 +526,54 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
-    // Zoom control updates real WebContentsView zoomFactor & canvas-only pane zoom keeps Side Chat visible.
-    const zoomIn = page.locator('[data-component-id="axe.browser"] button[aria-label="Zoom in"]').first();
-    await zoomIn.click();
-    await expect(page.locator('[data-testid^="browser-zoom-"]').first()).toHaveText("110%");
-    const realZoom = await app.evaluate(({ BrowserWindow }) => {
+    // Keyboard zoom shortcuts:
+    // 1) Focused browser header zooms ONLY that pane without zooming the main app window or sibling pane.
+    const zoomMod = process.platform === "darwin" ? "Meta" : "Control";
+    const readZooms = () =>
+      app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        const mainZoom = Math.round(win.webContents.getZoomFactor() * 100);
+        const children = (win.contentView.children as unknown as {
+          webContents?: { id: number; getZoomFactor(): number };
+        }[]).filter((c) => c.webContents && c.webContents.id !== win.webContents.id);
+        return {
+          mainZoom,
+          childZooms: children.map((c) => Math.round(c.webContents!.getZoomFactor() * 100)),
+        };
+      });
+
+    await firstBrowserPane.locator('header button[aria-label="Reload"]').focus();
+    await page.keyboard.press(`${zoomMod}+Equal`);
+    await expect.poll(readZooms).toEqual({ mainZoom: 100, childZooms: [110, 100] });
+
+    // 2) Focused child WebContentsView handles Cmd/Ctrl + / - / 0 natively via before-input-event.
+    await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
       const child = (win.contentView.children as unknown as {
-        webContents?: { id: number; getZoomFactor(): number };
+        webContents?: { id: number; focus(): void; sendInputEvent(ev: Electron.KeyboardInputEvent): void };
       }[]).find((c) => c.webContents && c.webContents.id !== win.webContents.id);
-      return Math.round(child!.webContents!.getZoomFactor() * 100);
+      const modifiers: ("meta" | "control" | "shift")[] = process.platform === "darwin" ? ["meta", "shift"] : ["control", "shift"];
+      child!.webContents!.focus();
+      child!.webContents!.sendInputEvent({ type: "keyDown", keyCode: "+", modifiers });
+      child!.webContents!.sendInputEvent({ type: "keyUp", keyCode: "+", modifiers });
     });
-    expect(realZoom).toBe(110);
+    await expect.poll(readZooms).toEqual({ mainZoom: 100, childZooms: [120, 100] });
 
+    // 3) Chat composer focus: Cmd/Ctrl+= does NOT zoom the app or any browser pane, and plain +-0= typing works.
+    await composer.click();
+    await page.keyboard.press(`${zoomMod}+Equal`);
+    await page.keyboard.type(" +-0=");
+    await expect(composer).toContainText("+-0=");
+    expect(await readZooms()).toEqual({ mainZoom: 100, childZooms: [120, 100] });
+
+    // 4) Cmd/Ctrl+- and Cmd/Ctrl+0 reset the focused browser pane cleanly.
+    await firstBrowserPane.locator('header button[aria-label="Reload"]').focus();
+    await page.keyboard.press(`${zoomMod}+Minus`);
+    await expect.poll(readZooms).toEqual({ mainZoom: 100, childZooms: [110, 100] });
+    await page.keyboard.press(`${zoomMod}+Digit0`);
+    await expect.poll(readZooms).toEqual({ mainZoom: 100, childZooms: [100, 100] });
+
+    // Canvas-only pane zoom keeps Side Chat visible.
     await page.locator('[data-component-id="axe.browser"] button[title="Zoom pane in canvas (⌘⇧Z)"]').first().click();
     await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-layout-mode", "zoomed");
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");

@@ -1,29 +1,59 @@
 /**
  * Bundled `axe.browser` canvas preset (Phase 2 — `axe-desktop-canvas-v1.md` §4, §8 D2/D5).
  *
- * Renders trusted navigation chrome and read-only hub tunnel metadata in the
- * renderer, while Main manages the isolated `WebContentsView` on the profile's
- * `persist:axe-browser-<profile>` session partition (zero hub/privileged IPC in
- * the external web page).
+ * Projects navigation controls, quiet unfocused / editable focused address bar,
+ * and external-open escape directly into the shared canvas pane header via
+ * `PaneHeaderSlot`, while Main manages the isolated `WebContentsView` on the
+ * profile's `persist:axe-browser-<profile>` session partition (zero hub/privileged
+ * IPC in the external web page).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { TunnelsDetailSnapshot } from "@axe-os/data-hub";
+import { StateBadge, type Tone } from "@axe-os/ui";
 import {
   clampBrowserZoom,
   extractTunnelIdFromUrl,
+  formatQuietBrowserUrl,
+  matchBrowserZoomShortcut,
+  stepBrowserZoom,
   validateBrowserUrl,
   type BrowserBounds,
   type BrowserPaneState,
+  type BrowserZoomAction,
 } from "../../../shared/browser";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, PaneBadge, PaneInstance } from "../../../shared/canvas/contract";
 import { useAxe } from "../../api";
 import { useConnection } from "../../use-connection";
 import { useWorkspaceStore } from "../../workspace-store";
+import { hasBlockingModal } from "../close-active-pane";
+import { PaneHeaderSlot } from "../pane-header-slot";
+import {
+  BackIcon,
+  CloseIcon,
+  ExternalOpenIcon,
+  ForwardIcon,
+  HttpIcon,
+  HttpsIcon,
+  ReloadIcon,
+} from "../pane-icons";
 import styles from "./browser-preset.module.css";
 
 type BrowserConfig = {
   zoomFactor?: number;
 };
+
+function badgeToTone(tone?: PaneBadge["tone"]): Tone {
+  switch (tone) {
+    case "info":
+      return "active";
+    case "warning":
+      return "warn";
+    case "danger":
+      return "bad";
+    default:
+      return "neutral";
+  }
+}
 
 function formatRemaining(expiresAt: string | undefined): string | null {
   if (!expiresAt) return null;
@@ -41,6 +71,30 @@ function boundsEqual(a: BrowserBounds | null, b: BrowserBounds): boolean {
   return !!a && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
+function isMacRenderer(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+}
+
+/**
+ * Determines whether a main-window zoom shortcut belongs to this browser pane.
+ * Returns true only when focus is inside this pane (or on its chrome with no
+ * other pane, companion HUD, or unrelated text field focused).
+ */
+function isBrowserPaneZoomTarget(paneId: string, hostFocused: boolean): boolean {
+  if (typeof document === "undefined") return false;
+  if (hasBlockingModal()) return false;
+  const active = document.activeElement as HTMLElement | null;
+  if (active && active !== document.body && active !== document.documentElement) {
+    const ownerPane = active.closest<HTMLElement>("[data-pane-id]");
+    if (ownerPane) {
+      return ownerPane.dataset.paneId === paneId;
+    }
+    return false;
+  }
+  return hostFocused;
+}
+
 export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const api = useAxe();
   const conn = useConnection();
@@ -51,9 +105,14 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
 
   const [bindings, setBindings] = useState<{ url?: string; tunnelId?: string }>(initialBindings);
   const [zoomFactor, setZoomFactor] = useState<number>(() => clampBrowserZoom(initialConfig.zoomFactor ?? 1));
+  const zoomFactorRef = useRef(zoomFactor);
   const [browserState, setBrowserState] = useState<BrowserPaneState | null>(null);
-  const [addressDraft, setAddressDraft] = useState<string>(initialBindings.url ?? (initialBindings.tunnelId ? `tunnel:${initialBindings.tunnelId}` : ""));
+  const [addressDraft, setAddressDraft] = useState<string>(
+    initialBindings.url ? formatQuietBrowserUrl(initialBindings.url).displayUrl : initialBindings.tunnelId ? `tunnel:${initialBindings.tunnelId}` : "",
+  );
+  const [addressFocused, setAddressFocused] = useState(false);
   const addressFocusedRef = useRef(false);
+  const addressInputRef = useRef<HTMLInputElement>(null);
   const [localBlocked, setLocalBlocked] = useState<string | null>(null);
   const [tunnelSnap, setTunnelSnap] = useState<TunnelsDetailSnapshot | null>(null);
   const [visible, setVisible] = useState<boolean>(host.visible);
@@ -61,6 +120,10 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
   const viewportRef = useRef<HTMLDivElement>(null);
   const lastBoundsRef = useRef<BrowserBounds | null>(null);
   const mountedRef = useRef(false);
+
+  useEffect(() => {
+    zoomFactorRef.current = zoomFactor;
+  }, [zoomFactor]);
 
   // Detect tunnel ID either from explicit `bindings.tunnelId` or from a `t-<id>` URL.
   const effectiveTunnelId = useMemo(() => {
@@ -81,6 +144,32 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
   const hasError = !!browserState?.error;
   const shouldShowNative = visible && !hasError && !isTunnelExpiredOrClosed;
 
+  const applyZoom = useCallback(
+    (next: number, opts?: { fromNative?: boolean }) => {
+      const clamped = clampBrowserZoom(next);
+      zoomFactorRef.current = clamped;
+      setZoomFactor(clamped);
+      if (!opts?.fromNative) {
+        void api.browserSetZoom?.(pane.paneId, clamped);
+      }
+      const persisted = workspace.getState().panes[pane.paneId]?.config?.zoomFactor;
+      if (persisted !== clamped) {
+        workspace.getState().configurePane(pane.paneId, {
+          mode: "patch",
+          config: { zoomFactor: clamped },
+        });
+      }
+    },
+    [api, pane.paneId, workspace],
+  );
+
+  const triggerZoomAction = useCallback(
+    (action: BrowserZoomAction) => {
+      applyZoom(stepBrowserZoom(zoomFactorRef.current, action));
+    },
+    [applyZoom],
+  );
+
   // Listen for live config/bindings updates without remounting.
   useEffect(() => {
     return host.onConfigChange<BrowserConfig>(({ config, bindings: nextBindings }) => {
@@ -88,13 +177,16 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
       setBindings(nb);
       if (config.zoomFactor !== undefined) {
         const nextZ = clampBrowserZoom(config.zoomFactor);
-        setZoomFactor(nextZ);
-        void api.browserSetZoom?.(pane.paneId, nextZ);
+        if (nextZ !== zoomFactorRef.current) {
+          zoomFactorRef.current = nextZ;
+          setZoomFactor(nextZ);
+          void api.browserSetZoom?.(pane.paneId, nextZ);
+        }
       }
     });
   }, [api, host, pane.paneId]);
 
-  // Track pane visibility (hidden when another pane is zoomed or narrow switcher hides it).
+  // Track pane visibility (hidden when another pane is zoomed, narrow switcher hides it, or overflow menu opens).
   useEffect(() => {
     return host.onVisibilityChange((v) => setVisible(v));
   }, [host]);
@@ -107,18 +199,53 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
     });
   }, [effectiveTunnelId, host]);
 
-  // Subscribe to Main `BrowserEvent` updates for this pane.
+  // Subscribe to Main `BrowserEvent` updates and Main-intercepted zoom shortcuts.
   useEffect(() => {
     if (!api.onBrowserEvent) return;
     return api.onBrowserEvent((ev) => {
       if (ev.type === "state" && ev.state.paneId === pane.paneId) {
         setBrowserState(ev.state);
         if (!addressFocusedRef.current && ev.state.url) {
-          setAddressDraft(ev.state.url);
+          setAddressDraft(formatQuietBrowserUrl(ev.state.url).displayUrl);
+        }
+        const nextZoom = clampBrowserZoom(ev.state.zoomFactor);
+        if (nextZoom !== zoomFactorRef.current) {
+          applyZoom(nextZoom, { fromNative: true });
+        }
+      } else if (ev.type === "zoom_shortcut") {
+        if (isBrowserPaneZoomTarget(pane.paneId, host.focused)) {
+          triggerZoomAction(ev.action);
         }
       }
     });
-  }, [api, pane.paneId]);
+  }, [api, applyZoom, host, pane.paneId, triggerZoomAction]);
+
+  // Renderer keyboard fallback for non-Electron environments (browser lab / unit tests).
+  // In Electron, Main intercepts `before-input-event` with `preventDefault()` so this does not double-fire.
+  useEffect(() => {
+    const isMac = isMacRenderer();
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = matchBrowserZoomShortcut(
+        {
+          key: e.key,
+          code: e.code,
+          meta: e.metaKey,
+          control: e.ctrlKey,
+          shift: e.shiftKey,
+          alt: e.altKey,
+        },
+        isMac,
+      );
+      if (!action) return;
+      if (!isBrowserPaneZoomTarget(pane.paneId, host.focused)) return;
+      e.preventDefault();
+      if (action !== "reset" || !e.repeat) {
+        triggerZoomAction(action);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [host, pane.paneId, triggerZoomAction]);
 
   // Compute current DIP bounds of the viewport slot.
   const measureBounds = useCallback((): BrowserBounds => {
@@ -152,7 +279,9 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
         if (!alive) return;
         if (res.ok) {
           setBrowserState(res.value);
-          if (res.value.url) setAddressDraft(res.value.url);
+          if (res.value.url) {
+            setAddressDraft(formatQuietBrowserUrl(res.value.url).displayUrl);
+          }
         } else {
           setLocalBlocked(res.error);
         }
@@ -205,29 +334,49 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
     };
   }, [api, measureBounds, pane.paneId, shouldShowNative]);
 
-  // Update pane title, badge, and readiness in the host box.
+  const headerBadge = useMemo<PaneBadge | undefined>(() => {
+    if (isTunnelExpiredOrClosed) {
+      return { text: tunnel?.state === "closed" ? "Closed" : "Expired", tone: "warning" };
+    }
+    if (browserState?.error) {
+      return { text: "Error", tone: "danger" };
+    }
+    if (effectiveTunnelId) {
+      return { text: tunnel?.visibility === "public" ? "POC · Public" : "POC", tone: "info" };
+    }
+    return undefined;
+  }, [browserState?.error, effectiveTunnelId, isTunnelExpiredOrClosed, tunnel?.state, tunnel?.visibility]);
+
+  // Update pane title, badge, and readiness in the host box (for switcher pills, aria-label, RC).
   useEffect(() => {
     if (isTunnelExpiredOrClosed) {
       const label = tunnel?.name || effectiveTunnelId || "Tunnel POC";
-      host.setTitle(label, { text: tunnel?.state === "closed" ? "Closed" : "Expired", tone: "warning" });
+      host.setTitle(label, headerBadge);
       host.setReadiness("stale", "Tunnel is no longer open");
       return;
     }
     if (browserState?.error) {
-      host.setTitle(browserState.title || browserState.url || "Browser", { text: "Error", tone: "danger" });
+      host.setTitle(browserState.title || browserState.url || "Browser", headerBadge);
       host.setReadiness("error", browserState.error.description);
       return;
     }
-    const pageTitle = browserState?.title || tunnel?.name || browserState?.url || bindings.url || (effectiveTunnelId ? `Tunnel ${effectiveTunnelId}` : "Browser");
-    const badge = effectiveTunnelId
-      ? { text: tunnel?.visibility === "public" ? "POC · Public" : "POC", tone: "info" as const }
-      : undefined;
-    host.setTitle(pageTitle, badge);
+    const pageTitle =
+      browserState?.title ||
+      tunnel?.name ||
+      browserState?.url ||
+      bindings.url ||
+      (effectiveTunnelId ? `Tunnel ${effectiveTunnelId}` : "Browser");
+    host.setTitle(pageTitle, headerBadge);
     host.setReadiness(browserState?.loading ? "loading" : "ready");
-  }, [bindings.url, browserState, effectiveTunnelId, host, isTunnelExpiredOrClosed, tunnel]);
+  }, [bindings.url, browserState, effectiveTunnelId, headerBadge, host, isTunnelExpiredOrClosed, tunnel]);
 
   const currentUrl = browserState?.url || bindings.url || "";
+  const quietUrl = useMemo(() => formatQuietBrowserUrl(currentUrl), [currentUrl]);
   const blockedMessage = localBlocked ?? browserState?.blocked?.reason ?? null;
+  const pageTitle = browserState?.title || tunnel?.name || "";
+  const addressTooltip = pageTitle && quietUrl.displayUrl
+    ? `${pageTitle} — ${quietUrl.displayUrl}`
+    : quietUrl.displayUrl || (effectiveTunnelId ? `tunnel:${effectiveTunnelId}` : "Address");
 
   const submitAddress = (e: FormEvent) => {
     e.preventDefault();
@@ -239,21 +388,23 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
       setLocalBlocked(checked.reason);
       return;
     }
+    prevTargetRef.current = { url: checked.url };
     void api.browserNavigate?.(pane.paneId, { url: checked.url });
     workspace.getState().configurePane(pane.paneId, {
       mode: "replace",
       bindings: { url: checked.url },
     });
+    addressInputRef.current?.blur();
   };
 
-  const applyZoom = (next: number) => {
-    const clamped = clampBrowserZoom(next);
-    setZoomFactor(clamped);
-    void api.browserSetZoom?.(pane.paneId, clamped);
-    workspace.getState().configurePane(pane.paneId, {
-      mode: "patch",
-      config: { zoomFactor: clamped },
-    });
+  const handleAddressKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setLocalBlocked(null);
+      setAddressDraft(quietUrl.displayUrl || (effectiveTunnelId ? `tunnel:${effectiveTunnelId}` : ""));
+      addressInputRef.current?.blur();
+    }
   };
 
   const openExternal = () => {
@@ -278,94 +429,128 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
 
   const remaining = formatRemaining(tunnel?.expires_at);
 
-  return (
-    <div className={styles.root} data-testid={`browser-pane-${pane.paneId}`}>
-      <div className={styles.toolbar} role="toolbar" aria-label="Browser navigation">
-        <div className={styles.navGroup}>
-          <button
-            type="button"
-            className={styles.navBtn}
-            aria-label="Back"
-            title="Back"
-            disabled={!browserState?.canGoBack}
-            onClick={() => void api.browserAction?.(pane.paneId, "back")}
-          >
-            ←
-          </button>
-          <button
-            type="button"
-            className={styles.navBtn}
-            aria-label="Forward"
-            title="Forward"
-            disabled={!browserState?.canGoForward}
-            onClick={() => void api.browserAction?.(pane.paneId, "forward")}
-          >
-            →
-          </button>
-          <button
-            type="button"
-            className={styles.navBtn}
-            aria-label={browserState?.loading ? "Stop loading" : "Reload"}
-            title={browserState?.loading ? "Stop" : "Reload"}
-            onClick={() => void api.browserAction?.(pane.paneId, browserState?.loading ? "stop" : "reload")}
-          >
-            {browserState?.loading ? "×" : "↻"}
-          </button>
-        </div>
+  const headerPrimary = (
+    <div className={styles.headerControls} role="toolbar" aria-label="Browser navigation">
+      <div className={styles.navGroup}>
+        <button
+          type="button"
+          className={styles.navBtn}
+          aria-label="Back"
+          title="Back"
+          disabled={!browserState?.canGoBack}
+          onClick={() => void api.browserAction?.(pane.paneId, "back")}
+        >
+          <BackIcon className={styles.navIcon} />
+        </button>
+        <button
+          type="button"
+          className={styles.navBtn}
+          aria-label="Forward"
+          title="Forward"
+          disabled={!browserState?.canGoForward}
+          onClick={() => void api.browserAction?.(pane.paneId, "forward")}
+        >
+          <ForwardIcon className={styles.navIcon} />
+        </button>
+        <button
+          type="button"
+          className={styles.navBtn}
+          aria-label={browserState?.loading ? "Stop loading" : "Reload"}
+          title={browserState?.loading ? "Stop" : "Reload"}
+          onClick={() => void api.browserAction?.(pane.paneId, browserState?.loading ? "stop" : "reload")}
+        >
+          {browserState?.loading ? (
+            <CloseIcon className={styles.navIcon} />
+          ) : (
+            <ReloadIcon className={styles.navIcon} />
+          )}
+        </button>
+      </div>
 
-        <form className={styles.addressForm} onSubmit={submitAddress}>
+      <form className={styles.addressForm} onSubmit={submitAddress}>
+        <div
+          className={styles.addressField}
+          data-focused={addressFocused ? "" : undefined}
+          title={addressTooltip}
+        >
           <input
+            ref={addressInputRef}
             type="text"
             className={styles.addressInput}
             aria-label="Address"
             value={addressDraft}
             onFocus={() => {
               addressFocusedRef.current = true;
+              setAddressFocused(true);
+              const nextDraft = quietUrl.displayUrl || addressDraft;
+              setAddressDraft(nextDraft);
+              requestAnimationFrame(() => {
+                if (addressFocusedRef.current) {
+                  addressInputRef.current?.select();
+                }
+              });
             }}
             onBlur={() => {
               addressFocusedRef.current = false;
+              setAddressFocused(false);
+              setAddressDraft(quietUrl.displayUrl || (effectiveTunnelId ? `tunnel:${effectiveTunnelId}` : ""));
             }}
             onChange={(e) => setAddressDraft(e.target.value)}
+            onKeyDown={handleAddressKeyDown}
             spellCheck={false}
           />
-        </form>
-
-        <div className={styles.zoomGroup}>
-          <button
-            type="button"
-            className={styles.navBtn}
-            aria-label="Zoom out"
-            title="Zoom out"
-            disabled={zoomFactor <= 0.5}
-            onClick={() => applyZoom(zoomFactor - 0.1)}
-          >
-            −
-          </button>
-          <span className={styles.zoomLabel} data-testid={`browser-zoom-${pane.paneId}`}>
-            {Math.round(zoomFactor * 100)}%
-          </span>
-          <button
-            type="button"
-            className={styles.navBtn}
-            aria-label="Zoom in"
-            title="Zoom in"
-            disabled={zoomFactor >= 2.0}
-            onClick={() => applyZoom(zoomFactor + 0.1)}
-          >
-            +
-          </button>
+          {!addressFocused && (
+            <div
+              className={styles.addressDisplay}
+              aria-hidden="true"
+              data-testid={`browser-address-display-${pane.paneId}`}
+            >
+              {quietUrl.scheme === "https" && (
+                <span className={styles.schemeIcon} data-scheme="https" title="HTTPS">
+                  <HttpsIcon className={styles.schemeGlyph} />
+                </span>
+              )}
+              {quietUrl.scheme === "http" && (
+                <span className={styles.schemeIcon} data-scheme="http" title="HTTP (not encrypted)">
+                  <HttpIcon className={styles.schemeGlyph} />
+                </span>
+              )}
+              <span className={styles.urlHost} data-testid={`browser-url-host-${pane.paneId}`}>
+                {quietUrl.host || (effectiveTunnelId ? `t-${effectiveTunnelId}` : "Enter URL")}
+              </span>
+              {quietUrl.path && (
+                <span className={styles.urlPath} data-testid={`browser-url-path-${pane.paneId}`}>
+                  {quietUrl.path}
+                </span>
+              )}
+            </div>
+          )}
         </div>
+      </form>
 
-        <button
-          type="button"
-          className={styles.navBtn}
-          aria-label="Open in Browser"
-          title="Open in system browser"
-          onClick={openExternal}
-        >
-          ↗
-        </button>
-      </div>
+      {headerBadge && (
+        <span className={styles.headerBadge}>
+          <StateBadge tone={badgeToTone(headerBadge.tone)}>{headerBadge.text}</StateBadge>
+        </span>
+      )}
+    </div>
+  );
+
+  const headerExtraActions = (
+    <button
+      type="button"
+      className={styles.navBtn}
+      aria-label="Open in Browser"
+      title="Open in system browser"
+      onClick={openExternal}
+    >
+      <ExternalOpenIcon className={styles.navIcon} />
+    </button>
+  );
+
+  return (
+    <div className={styles.root} data-testid={`browser-pane-${pane.paneId}`} data-zoom-factor={zoomFactor}>
+      <PaneHeaderSlot primary={headerPrimary} extraActions={headerExtraActions} />
 
       {effectiveTunnelId && (
         <div className={styles.tunnelBar} data-testid={`browser-tunnel-meta-${pane.paneId}`}>

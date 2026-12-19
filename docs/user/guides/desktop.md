@@ -222,11 +222,18 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     wraps the existing chat surface with sending preserved. `axe.browser` hosts
     ordinary websites and `tunnel:` POCs in Main-managed isolated
     `WebContentsView`s (`persist:axe-browser-<profile>`, zero hub/privileged
-    IPC in external web pages) with trusted navigation chrome, per-pane zoom
-    (`50%–200%`), read-only tunnel metadata/expiry states, host-controlled
-    scheme/popup policy (routing safe new-window targets into sibling canvas
-    panes), an **Open in Browser ↗** fallback, and automatic modal/overlay
-    occlusion hiding so dialogs, ⌘K, and RC consent are never obscured.
+    IPC in external web pages) with a unified single-row pane header combining
+    back/forward/reload (stop while loading), a quiet unfocused address display
+    (HTTPS/HTTP indicator, clear domain, dimmer clipped path) that reveals the
+    full editable URL on focus (**Enter** to navigate, **Esc** to restore),
+    keyboard per-pane zoom (**⌘+** / **⌘=**, **⌘-**, **⌘0**; **Ctrl** on
+    Linux/Windows, `50%–200%` without zooming the rest of the app), read-only
+    tunnel metadata/expiry states, host-controlled scheme/popup policy (routing
+    safe new-window targets into sibling canvas panes), an **Open in Browser ↗**
+    escape button alongside the shared pane controls (collapsing secondary
+    split/zoom actions into an overflow menu at narrow widths), and automatic
+    modal/overlay occlusion hiding so dialogs, ⌘K, and RC consent are never
+    obscured.
   - **Pane interactions & persistence:** drag split gutters to resize (double-click
     for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** (or the pane header
     split buttons) to open global **⌘K** search and place the chosen resource to

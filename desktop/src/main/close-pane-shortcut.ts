@@ -6,6 +6,7 @@
 export type BeforeInputLike = {
   type: string;
   key: string;
+  code?: string;
   meta: boolean;
   control: boolean;
   shift: boolean;

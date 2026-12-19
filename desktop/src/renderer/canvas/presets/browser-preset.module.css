@@ -11,43 +11,41 @@
   color: var(--text-primary);
 }
 
-.toolbar {
+/* Unified browser controls projected into the shared canvas pane header. */
+.headerControls {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
   gap: var(--space-4px);
-  padding: var(--space-4px) var(--space-10px) var(--space-6px);
+  width: 100%;
   min-width: 0;
-  flex-shrink: 0;
   overflow: hidden;
 }
 
 .navGroup {
   display: flex;
   align-items: center;
-  gap: var(--space-2px);
+  gap: var(--space-quarter);
   flex-shrink: 0;
 }
 
 .navBtn {
   appearance: none;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  width: var(--space-3);
-  height: var(--space-3);
+  display: inline-grid;
+  place-items: center;
+  width: var(--canvas-action-size);
+  height: var(--canvas-action-size);
   padding: 0;
+  border: 0;
   border-radius: var(--radius-xs);
-  font-size: var(--text-label);
-  line-height: 1;
+  background: transparent;
+  color: var(--text-tertiary);
   cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex-shrink: 0;
   transition:
     background-color var(--transition-hover),
-    color var(--transition-hover);
+    color var(--transition-hover),
+    transform var(--transition-hover);
 }
 
 .navBtn:hover:not(:disabled) {
@@ -55,9 +53,29 @@
   color: var(--text-primary);
 }
 
+.navBtn:active:not(:disabled) {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  transform: scale(var(--press-scale));
+}
+
+.navBtn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  box-shadow: var(--canvas-action-focus-edge);
+  outline: none;
+}
+
 .navBtn:disabled {
-  opacity: 0.35;
+  opacity: 0.32;
   cursor: default;
+}
+
+.navIcon {
+  width: var(--canvas-action-icon);
+  height: var(--canvas-action-icon);
+  display: block;
+  flex: none;
 }
 
 .addressForm {
@@ -68,46 +86,107 @@
   align-items: center;
 }
 
+.addressField {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: var(--canvas-action-size);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  transition:
+    background-color var(--transition-hover),
+    box-shadow var(--transition-hover);
+}
+
+.addressField:hover:not([data-focused]) {
+  background: var(--surface-hover);
+}
+
+.addressField[data-focused] {
+  background: var(--surface-2);
+  box-shadow: var(--canvas-action-focus-edge);
+}
+
 .addressInput {
   box-sizing: border-box;
   width: 100%;
+  height: 100%;
   min-width: 0;
-  height: var(--space-3);
   padding: 0 var(--space-1);
+  border: 0;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--border-control-color);
-  background: var(--surface-1);
+  background: transparent;
   color: var(--text-primary);
   font-size: var(--text-caption);
   font-family: var(--font-mono);
-  text-overflow: ellipsis;
+  line-height: var(--lh-caption);
   outline: none;
 }
 
-.addressInput:focus {
-  border-color: var(--status-info);
+.addressField:not([data-focused]) .addressInput {
+  color: transparent;
+  caret-color: transparent;
+  cursor: text;
 }
 
-.zoomGroup {
+.addressDisplay {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-2px);
-  flex-shrink: 0;
+  gap: var(--space-4px);
+  padding: 0 var(--space-6px);
+  min-width: 0;
+  overflow: hidden;
+  pointer-events: none;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
 }
 
-.zoomLabel {
-  font-size: var(--text-caption);
+.schemeIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+}
+
+.schemeIcon[data-scheme="https"] {
   color: var(--text-secondary);
-  min-width: var(--space-4);
-  text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 
-/* On compact split panes, hide zoom buttons so the URL bar stays single-row and readable. */
-@container (max-width: 22rem) {
-  .zoomGroup {
-    display: none;
-  }
+.schemeGlyph {
+  width: var(--rail-chevron-size);
+  height: var(--rail-chevron-size);
+  display: block;
+}
+
+.urlHost {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.urlPath {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-weight: var(--weight-normal);
+}
+
+.headerBadge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
 }
 
 .tunnelBar {

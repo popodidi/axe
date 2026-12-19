@@ -40,10 +40,13 @@ export type BrowserPaneState = {
   blocked: BrowserBlockedNotice | null;
 };
 
+export type BrowserZoomAction = "in" | "out" | "reset";
+
 export type BrowserEvent =
   | { type: "state"; state: BrowserPaneState }
   | { type: "new_window"; paneId: string; url: string }
   | { type: "focus"; paneId: string }
+  | { type: "zoom_shortcut"; action: BrowserZoomAction }
   | { type: "destroyed"; paneId: string };
 
 export type BrowserMountOptions = {
@@ -61,10 +64,87 @@ export type BrowserNavigateTarget = {
 
 export const BROWSER_MIN_ZOOM = 0.5;
 export const BROWSER_MAX_ZOOM = 2.0;
+export const BROWSER_ZOOM_STEP = 0.1;
 
 export function clampBrowserZoom(z: number): number {
   if (!Number.isFinite(z)) return 1;
   return Math.round(Math.min(BROWSER_MAX_ZOOM, Math.max(BROWSER_MIN_ZOOM, z)) * 100) / 100;
+}
+
+export function stepBrowserZoom(current: number, action: BrowserZoomAction): number {
+  if (action === "reset") return 1;
+  const base = clampBrowserZoom(current);
+  return clampBrowserZoom(base + (action === "in" ? BROWSER_ZOOM_STEP : -BROWSER_ZOOM_STEP));
+}
+
+export type BrowserZoomKeyInput = {
+  type?: string;
+  key: string;
+  code?: string;
+  meta: boolean;
+  control: boolean;
+  shift: boolean;
+  alt: boolean;
+};
+
+/**
+ * Matches browser zoom shortcuts (`Cmd/Ctrl +`, `Cmd/Ctrl =`, `Cmd/Ctrl -`,
+ * `Cmd/Ctrl 0`) without intercepting ordinary text editing or unrelated chords.
+ */
+export function matchBrowserZoomShortcut(input: BrowserZoomKeyInput, isMac: boolean): BrowserZoomAction | null {
+  if (input.type !== undefined && input.type !== "keyDown") return null;
+  if (input.alt) return null;
+  const primary = isMac ? input.meta && !input.control : input.control && !input.meta;
+  if (!primary) return null;
+  if (input.key === "+" || input.key === "=" || input.code === "Equal" || input.code === "NumpadAdd") {
+    return "in";
+  }
+  if (!input.shift && (input.key === "-" || input.code === "Minus" || input.code === "NumpadSubtract")) {
+    return "out";
+  }
+  if (!input.shift && (input.key === "0" || input.code === "Digit0" || input.code === "Numpad0")) {
+    return "reset";
+  }
+  return null;
+}
+
+export type QuietBrowserUrl = {
+  scheme: "https" | "http" | "other";
+  host: string;
+  path: string;
+  /** Safe full URL for editing/copying (strips credentials and auth handoff query tokens). */
+  displayUrl: string;
+};
+
+/**
+ * Splits a browser URL into scheme, clear origin host, and dimmer path for
+ * quiet unfocused display. Never exposes embedded credentials or reserved
+ * auth handoff query parameters.
+ */
+export function formatQuietBrowserUrl(rawUrl: string): QuietBrowserUrl {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { scheme: "other", host: "", path: "", displayUrl: "" };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { scheme: "other", host: trimmed, path: "", displayUrl: trimmed };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { scheme: "other", host: trimmed, path: "", displayUrl: trimmed };
+  }
+  const scheme = parsed.protocol === "https:" ? "https" : "http";
+  const host = parsed.host;
+  if (parsed.pathname.startsWith("/__axe_") || parsed.pathname === "/tunnel/auth") {
+    const cleanUrl = `${parsed.protocol}//${host}${parsed.pathname}`;
+    return { scheme, host, path: parsed.pathname, displayUrl: cleanUrl };
+  }
+  const rawPath = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  const path = rawPath === "/" ? "" : rawPath;
+  const displayUrl = `${parsed.protocol}//${host}${rawPath}`;
+  return { scheme, host, path, displayUrl };
 }
 
 /**
