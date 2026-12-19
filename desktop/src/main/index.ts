@@ -30,9 +30,10 @@ import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, net, powe
 import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
-import { BLOB_SCHEME, CH, type SettingsSection } from "../shared/ipc";
+import { BLOB_SCHEME, CH, type CloseActivePaneCommand, type SettingsSection } from "../shared/ipc";
 import { APP_DISPLAY_NAME, resolveUserDataPath } from "./app-identity";
 import { AppMenu, updateDialogSpec } from "./app-menu";
+import { isClosePaneShortcut } from "./close-pane-shortcut";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { bridgeTransport } from "./hub/bridge-transport";
@@ -119,6 +120,7 @@ let win: BrowserWindow | null = null;
 let appMenu: AppMenu | null = null;
 let tray: AppTray | null = null;
 let localStt: LocalStt | undefined;
+let onCloseActivePaneShortcut: (() => void) | null = null;
 /** Set once Desktop is really quitting: closing the window then closes it. */
 let quitting = false;
 
@@ -205,6 +207,11 @@ function createWindow() {
     if (!isAppUrl(url, appRef)) e.preventDefault();
   });
   contents.on("will-attach-webview", (e) => e.preventDefault());
+  contents.on("before-input-event", (e, input) => {
+    if (!isClosePaneShortcut(input)) return;
+    e.preventDefault();
+    if (!input.isAutoRepeat) onCloseActivePaneShortcut?.();
+  });
   win.once("ready-to-show", () => win?.show());
   if (devServer) void win.loadURL(devServer);
   else void win.loadFile(rendererFile);
@@ -396,6 +403,26 @@ app.whenReady().then(async () => {
       });
     manualUpdateDialog = p;
   };
+  const dispatchCloseActivePane = (source: CloseActivePaneCommand["source"], targetPaneId?: string) => {
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    const activeProfileId = activator.state.activeId ?? store.activeId ?? null;
+    const resolvedTarget =
+      targetPaneId ??
+      browserViews?.getFocusedPaneId() ??
+      componentViews?.getFocusedPaneId() ??
+      undefined;
+    send(CH.closeActivePane, {
+      source,
+      profileId: activeProfileId,
+      ...(resolvedTarget ? { targetPaneId: resolvedTarget } : {}),
+    } satisfies CloseActivePaneCommand);
+  };
+  onCloseActivePaneShortcut = () => dispatchCloseActivePane("shortcut");
+  const focusMainIfActive = () => {
+    if (win && !win.isDestroyed() && win.isFocused()) {
+      win.webContents.focus();
+    }
+  };
   const updateAppMenu = () => {
     appMenu?.update({
       appName: APP_DISPLAY_NAME,
@@ -403,7 +430,14 @@ app.whenReady().then(async () => {
     });
   };
   if (process.platform === "darwin" || process.env.AXE_DESKTOP_APP_MENU === "1") {
-    appMenu = new AppMenu({ checkUpdates: checkUpdatesFromMenu });
+    appMenu = new AppMenu({
+      checkUpdates: checkUpdatesFromMenu,
+      closeActivePane: (source = "menu") => dispatchCloseActivePane(source),
+      closeWindow: () => {
+        const focused = BrowserWindow.getFocusedWindow() ?? win;
+        if (focused && !focused.isDestroyed()) focused.close();
+      },
+    });
     if (hooks) hooks.appMenu = appMenu;
     updateAppMenu();
   }
@@ -584,6 +618,8 @@ app.whenReady().then(async () => {
     getServerUrl: () => bridge.serverUrl,
     requestTunnelAuthHandoff: (tunnelId, next) => bridge.requestTunnelAuthHandoff(tunnelId, next),
     emit: (event) => send(CH.browserEvent, event),
+    onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
+    onFocusedViewDestroyed: focusMainIfActive,
   });
   componentViews = new ComponentViewManager({
     hub,
@@ -603,6 +639,8 @@ app.whenReady().then(async () => {
     },
     preloadPath: join(import.meta.dirname, "../preload/component-sandbox.cjs"),
     emit: (event) => send(CH.componentEvent, event),
+    onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
+    onFocusedViewDestroyed: focusMainIfActive,
   });
   if (hooks) {
     hooks.browserViews = browserViews;

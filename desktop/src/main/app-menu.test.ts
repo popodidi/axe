@@ -21,6 +21,7 @@ vi.mock("electron", () => {
     id: o.id ?? "",
     label: o.label ?? "",
     role: o.role,
+    accelerator: o.accelerator,
     enabled: o.enabled ?? true,
     click: o.click,
     submenu: Array.isArray(o.submenu) ? { items: o.submenu.map(buildItem) } : undefined,
@@ -77,11 +78,13 @@ beforeEach(() => {
 });
 
 describe("appMenuTemplate", () => {
-  it("places Check for Updates… directly after About and preserves native macOS roles and platform menus", () => {
+  it("places Check for Updates… directly after About, replaces fileMenu with Close Pane on Cmd/Ctrl-W, and preserves native roles", () => {
     const checkUpdates = vi.fn();
-    const tpl = appMenuTemplate({ appName: "Axe", update: state() }, { checkUpdates });
+    const closeActivePane = vi.fn();
+    const closeWindow = vi.fn();
+    const tpl = appMenuTemplate({ appName: "Axe", update: state() }, { checkUpdates, closeActivePane, closeWindow });
 
-    expect(tpl.map((m) => m.role ?? m.label)).toEqual(["Axe", "fileMenu", "editMenu", "viewMenu", "windowMenu"]);
+    expect(tpl.map((m) => m.role ?? m.label)).toEqual(["Axe", "File", "editMenu", "viewMenu", "windowMenu"]);
 
     const appSubmenu = tpl[0].submenu as MenuItemConstructorOptions[];
     expect(appSubmenu[0]).toEqual({ role: "about", label: "About Axe" });
@@ -106,8 +109,40 @@ describe("appMenuTemplate", () => {
       "quit",
     ]);
 
+    const fileSubmenu = tpl[1].submenu as MenuItemConstructorOptions[];
+    expect(fileSubmenu.map((i) => i.id ?? i.type)).toEqual(["close-active-pane", "separator", "close-window"]);
+    expect(fileSubmenu[0]).toMatchObject({
+      id: "close-active-pane",
+      label: "Close Pane",
+      accelerator: "CommandOrControl+W",
+    });
+    expect(fileSubmenu[0].role).toBeUndefined();
+    expect(fileSubmenu[2]).toMatchObject({
+      id: "close-window",
+      label: "Close Window",
+      accelerator: "Shift+CommandOrControl+W",
+    });
+    expect(fileSubmenu[2].role).toBeUndefined();
+
     (appSubmenu[1].click as () => void)();
     expect(checkUpdates).toHaveBeenCalledTimes(1);
+
+    (fileSubmenu[0].click as (i: unknown, w: unknown, e: { triggeredByAccelerator?: boolean }) => void)(
+      null,
+      undefined,
+      { triggeredByAccelerator: false },
+    );
+    expect(closeActivePane).toHaveBeenLastCalledWith("menu");
+
+    (fileSubmenu[0].click as (i: unknown, w: unknown, e: { triggeredByAccelerator?: boolean }) => void)(
+      null,
+      undefined,
+      { triggeredByAccelerator: true },
+    );
+    expect(closeActivePane).toHaveBeenLastCalledWith("shortcut");
+
+    (fileSubmenu[2].click as () => void)();
+    expect(closeWindow).toHaveBeenCalledTimes(1);
   });
 
   it("reflects checking, downloading, off, and ready/available/error states", () => {

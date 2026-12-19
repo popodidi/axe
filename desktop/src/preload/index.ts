@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { ViewPatch } from "@axe-os/data-hub";
 import type { BridgeEvent } from "../shared/frames";
-import { CH, blobUrl, type AxeApi, type ConnState, type SettingsSection } from "../shared/ipc";
+import { CH, blobUrl, type AxeApi, type CloseActivePaneCommand, type ConnState, type SettingsSection } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
 type ChatTarget = { chatId: number; threadId: number | null };
 import type { UpdateState } from "../shared/updates";
@@ -115,6 +115,7 @@ const api: AxeApi = {
   setViewing: (chatIds) => ipcRenderer.send(CH.setViewing, chatIds),
   onOpenChat: (cb) => listen<ChatTarget>(CH.openChat, cb),
   onOpenSettings: (cb) => listen<SettingsSection>(CH.openSettings, cb),
+  onCloseActivePane: (cb) => listen<CloseActivePaneCommand>(CH.closeActivePane, cb),
   onRcCall: (cb) => listen<{ id: number; call: RcUiCall }>(CH.rcCall, (v) => cb(v.id, v.call)),
   rcReply: (id, reply) => ipcRenderer.send(CH.rcReply, id, reply),
   rcState: (patch) => ipcRenderer.send(CH.rcState, patch),

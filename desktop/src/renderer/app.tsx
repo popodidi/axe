@@ -95,6 +95,7 @@ function Frame({
   end,
   theme = "dark",
   showCanvas = false,
+  profileId = null,
   flashedPaneIds,
   canvasLoading = false,
   children,
@@ -104,6 +105,7 @@ function Frame({
   end?: React.ReactNode;
   theme?: "dark" | "light";
   showCanvas?: boolean;
+  profileId?: string | null;
   flashedPaneIds?: ReadonlySet<string>;
   canvasLoading?: boolean;
   children: React.ReactNode;
@@ -118,7 +120,7 @@ function Frame({
     <div className={shell.root} style={vars} data-form={form} data-side={side} data-resizing={resizing || undefined}>
       <TitleBar start={start} middle={middle} end={end} />
       <main className={shell.workspace} data-testid="workspace" aria-label="Workspace">
-        {showCanvas ? <CanvasWorkspace theme={theme} flashedPaneIds={flashedPaneIds} loading={canvasLoading} /> : <DotCanvas />}
+        {showCanvas ? <CanvasWorkspace theme={theme} profileId={profileId} flashedPaneIds={flashedPaneIds} loading={canvasLoading} /> : <DotCanvas />}
       </main>
       {children}
     </div>
@@ -293,6 +295,7 @@ function Shell() {
       <Frame
       theme={resolvedTheme}
       showCanvas={!!activeId}
+      profileId={activeId ?? null}
       flashedPaneIds={flashedPaneIds}
       canvasLoading={workspaceLoading}
       middle={

@@ -224,7 +224,13 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     counter, **⌘⌥←/→/↑/↓** or **⌘[** / **⌘]** for focus, **⌘⌃←/→/↑/↓** for
     5% keyboard resize, **⌘⇧Z** for non-destructive **canvas-only** pane zoom
     (keeping Side Chat visible; opening a link or split result restores the split
-    layout), and **⌘W** to close the focused pane (UI view only). When the canvas
+    layout), and **⌘W** (or **File → Close Pane**) to close the active canvas
+    pane without closing or hiding Axe (also when a browser or generated
+    component view is focused, while respecting open modals and focused text
+    inputs; UI view only, preserving underlying resources). Closing the last
+    pane leaves the empty canvas open rather than closing the window; use
+    **⌘⇧W** (**File → Close Window**) or the window close button to hide/close
+    the window, and **⌘Q** to quit. When the canvas
     is empty (including after closing the last pane, and outside Full-area chat),
     a quiet centered **⌘K** button opens global search so the first selected
     resource fills the canvas. Narrow windows switch to a focused reading pane
@@ -514,7 +520,8 @@ only what that node reported, picking one it lacks downloads it there
 ## 5d. Notifications
 
 Desktop shows the owner's notifications as macOS banners, a Dock badge and
-unread rows in the menu bar, also while the window is hidden (**⌘W**); it
+unread rows in the menu bar, also while the window is hidden (**⌘⇧W** or the
+window close button); it
 stops at **⌘Q**. Which ones exist is decided on the server by the owner's
 subscriptions ([Notifications](../concepts/notifications.md)); Desktop only
 presents them (`desktop/src/main/notify/notification-center.ts`).

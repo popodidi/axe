@@ -35,6 +35,7 @@ import {
   type BrowserPaneState,
 } from "../shared/browser";
 import type { Result } from "../shared/ipc";
+import { isClosePaneShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { WEB_PREFERENCES } from "./security";
 
 export interface BrowserWebContentsLike {
@@ -47,6 +48,7 @@ export interface BrowserWebContentsLike {
   reload(): void;
   stop(): void;
   isDestroyed(): boolean;
+  isFocused?(): boolean;
   capturePage?(rect?: Electron.Rectangle): Promise<NativeImage>;
   close?: () => void;
   destroy?: () => void;
@@ -81,6 +83,10 @@ export interface BrowserViewManagerDeps {
   getServerUrl: () => string;
   requestTunnelAuthHandoff: (tunnelId: string, next?: string) => Promise<Result<{ location: string }>>;
   emit: (event: BrowserEvent) => void;
+  /** Dispatched when the user presses Cmd/Ctrl-W while a browser child view is focused. */
+  onCloseActivePane?: (paneId: string) => void;
+  /** Called after destroying a focused child view so Main can restore host window focus. */
+  onFocusedViewDestroyed?: () => void;
   /** Injectable factory for unit tests; defaults to real Electron `WebContentsView`. */
   createView?: (partition: string) => BrowserViewLike;
   /** Injectable session hardening hook; defaults to Electron `session.fromPartition`. */
@@ -415,6 +421,8 @@ export class BrowserViewManager {
     const managed = this.views.get(paneId);
     if (!managed) return;
     this.views.delete(paneId);
+    const wc = managed.view.webContents;
+    const wasFocused = !wc.isDestroyed() && !!wc.isFocused?.();
     if (managed.attached && this.host) {
       try {
         this.host.removeChildView(managed.view);
@@ -423,7 +431,6 @@ export class BrowserViewManager {
       }
     }
     managed.attached = false;
-    const wc = managed.view.webContents;
     try {
       wc.removeAllListeners();
       if (!wc.isDestroyed()) {
@@ -433,7 +440,20 @@ export class BrowserViewManager {
     } catch {
       // Already closed/destroyed.
     }
+    if (wasFocused) {
+      this.deps.onFocusedViewDestroyed?.();
+    }
     this.deps.emit({ type: "destroyed", paneId });
+  }
+
+  /** Returns the pane ID of the currently focused visible browser child view, if any. */
+  getFocusedPaneId(): string | null {
+    for (const m of this.views.values()) {
+      if (m.attached && m.state.visible && !m.view.webContents.isDestroyed() && m.view.webContents.isFocused?.()) {
+        return m.paneId;
+      }
+    }
+    return null;
   }
 
   destroyAll(): void {
@@ -643,6 +663,16 @@ export class BrowserViewManager {
 
     wc.on("focus", () => {
       this.deps.emit({ type: "focus", paneId });
+    });
+
+    wc.on("before-input-event", (e: unknown, input: unknown) => {
+      if (!input || typeof input !== "object") return;
+      const inp = input as BeforeInputLike;
+      if (!isClosePaneShortcut(inp)) return;
+      (e as { preventDefault(): void }).preventDefault();
+      if (!inp.isAutoRepeat) {
+        this.deps.onCloseActivePane?.(paneId);
+      }
     });
   }
 

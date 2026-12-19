@@ -41,6 +41,7 @@ import {
   type SandboxToHostMessage,
 } from "../shared/component-sandbox";
 import type { Result } from "../shared/ipc";
+import { isClosePaneShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { WEB_PREFERENCES } from "./security";
 
 export interface MessagePortLike {
@@ -57,6 +58,7 @@ export interface ComponentWebContentsLike {
   getOSProcessId?(): number;
   capturePage?(rect?: Electron.Rectangle): Promise<NativeImage>;
   isDestroyed(): boolean;
+  isFocused?(): boolean;
   close?: () => void;
   destroy?: () => void;
   setWindowOpenHandler(handler: (details: { url: string; disposition?: string }) => { action: "deny" }): void;
@@ -82,6 +84,10 @@ export interface ComponentViewManagerDeps {
   fetchBlobBytes: (sha256: string) => Promise<Result<Uint8Array>>;
   preloadPath: string;
   emit: (event: ComponentEvent) => void;
+  /** Dispatched when the user presses Cmd/Ctrl-W while a generated component view is focused. */
+  onCloseActivePane?: (paneId: string) => void;
+  /** Called after destroying a focused child view so Main can restore host window focus. */
+  onFocusedViewDestroyed?: () => void;
   createView?: (partition: string, preloadPath: string) => ComponentViewLike;
   configurePartition?: (partition: string, onNetworkBlocked: (url: string) => void) => void;
   createChannel?: () => { port1: MessagePortLike; port2: unknown };
@@ -719,6 +725,8 @@ export class ComponentViewManager {
     const managed = this.views.get(paneId);
     if (!managed) return;
     this.views.delete(paneId);
+    const wc = managed.view.webContents;
+    const wasFocused = !wc.isDestroyed() && !!wc.isFocused?.();
     this.teardownPortAndSubs(managed);
     if (managed.attached && this.host) {
       try {
@@ -728,7 +736,6 @@ export class ComponentViewManager {
       }
     }
     managed.attached = false;
-    const wc = managed.view.webContents;
     try {
       wc.removeAllListeners();
       if (!wc.isDestroyed()) {
@@ -738,7 +745,20 @@ export class ComponentViewManager {
     } catch {
       // Already destroyed.
     }
+    if (wasFocused) {
+      this.deps.onFocusedViewDestroyed?.();
+    }
     this.deps.emit({ type: "destroyed", paneId });
+  }
+
+  /** Returns the pane ID of the currently focused visible component child view, if any. */
+  getFocusedPaneId(): string | null {
+    for (const m of this.views.values()) {
+      if (m.attached && m.state.visible && !m.view.webContents.isDestroyed() && m.view.webContents.isFocused?.()) {
+        return m.paneId;
+      }
+    }
+    return null;
   }
 
   destroyAll(): void {
@@ -830,6 +850,16 @@ export class ComponentViewManager {
     });
     wc.on("focus", () => {
       this.deps.emit({ type: "focus", paneId });
+    });
+
+    wc.on("before-input-event", (e: unknown, input: unknown) => {
+      if (!input || typeof input !== "object") return;
+      const inp = input as BeforeInputLike;
+      if (!isClosePaneShortcut(inp)) return;
+      (e as { preventDefault(): void }).preventDefault();
+      if (!inp.isAutoRepeat) {
+        this.deps.onCloseActivePane?.(paneId);
+      }
     });
   }
 

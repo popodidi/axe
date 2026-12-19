@@ -44,6 +44,7 @@ import {
   type Rect,
 } from "./canvas-layout";
 import { LinkDispatchProvider, useLinkDispatch } from "./link-context";
+import { closeActiveCanvasPane, hasBlockingModal } from "./close-active-pane";
 import {
   CloseIcon,
   SplitDownIcon,
@@ -326,11 +327,13 @@ export function CanvasWorkspace({
   reducedMotion = false,
   flashedPaneIds,
   loading = false,
+  profileId = null,
 }: {
   theme?: "dark" | "light";
   reducedMotion?: boolean;
   flashedPaneIds?: ReadonlySet<string>;
   loading?: boolean;
+  profileId?: string | null;
 }) {
   const api = useAxe();
   const links = useLinkDispatch();
@@ -467,12 +470,26 @@ export function CanvasWorkspace({
     });
   }, [api, links, store]);
 
+  // Canonical close-active-pane command from Main (native menu, Cmd/Ctrl-W, or focused child view).
+  useEffect(() => {
+    if (!api.onCloseActivePane) return;
+    return api.onCloseActivePane((cmd) => {
+      closeActiveCanvasPane({
+        cmd,
+        store,
+        activeProfileId: profileId,
+        loading,
+        hudForm,
+      });
+    });
+  }, [api, store, profileId, loading, hudForm]);
+
   // Keyboard shortcuts for canvas split, focus, resize, zoom, close.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
-      if (document.querySelector("[data-axe-layer]")) return;
+      if (hasBlockingModal()) return;
       const s = store.getState();
       if (!s.root) return;
 
@@ -481,7 +498,6 @@ export function CanvasWorkspace({
       const inEditable =
         target instanceof HTMLElement &&
         (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
-      const inWorkspace = target instanceof Node && !!canvasRef.current?.contains(target);
 
       const key = e.key.toLowerCase();
 
@@ -504,10 +520,19 @@ export function CanvasWorkspace({
         return;
       }
 
-      // ⌘W: close focused pane when focus is in workspace
-      if (!e.shiftKey && !e.altKey && key === "w" && inWorkspace && !inEditable) {
-        e.preventDefault();
-        s.closePane();
+      // ⌘W / Ctrl+W fallback when running outside Electron Main (e.g. browser lab).
+      // In Electron, Main intercepts `before-input-event` with `preventDefault()` so this does not double-fire.
+      if (!e.shiftKey && !e.altKey && key === "w") {
+        const closed = closeActiveCanvasPane({
+          cmd: { source: "shortcut", profileId },
+          store,
+          activeProfileId: profileId,
+          loading,
+          hudForm,
+        });
+        if (closed || !inEditable) {
+          e.preventDefault();
+        }
         return;
       }
 
@@ -545,7 +570,7 @@ export function CanvasWorkspace({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [store, hudStore]);
+  }, [store, hudStore, profileId, loading, hudForm]);
 
   const startResize = useCallback(
     (gutter: GutterLayout, e: PointerEvent<HTMLDivElement>) => {

@@ -205,6 +205,8 @@ export type AxeApi = {
   onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void): () => void;
   /** A native menu item asked to open Settings on a specific section. */
   onOpenSettings(cb: (section: SettingsSection) => void): () => void;
+  /** Canonical close-active-pane command from Main (native File -> Close Pane, Cmd/Ctrl-W, or focused child view). */
+  onCloseActivePane?(cb: (cmd: CloseActivePaneCommand) => void): () => void;
 
   // Remote control: Main's RcHost asks the window to read or apply a
   // validated request (main/rc/rc-host.ts), pushes drive/consent state,
@@ -236,6 +238,15 @@ export type AxeApi = {
 
 /** A section in Settings (`settings-dialog.tsx`). */
 export type SettingsSection = "connection" | "node" | "speech" | "rules" | "general" | "remote" | "voice" | "notifications" | "cli" | "updates";
+
+/** Canonical close-active-pane command dispatched from Main to the renderer. */
+export type CloseActivePaneCommand = {
+  source: "menu" | "shortcut" | "child-view";
+  /** Active profile at dispatch time (prevents cross-profile closure during switch). */
+  profileId: string | null;
+  /** Pane ID when dispatched from a focused child WebContentsView (browser or generated component). */
+  targetPaneId?: string;
+};
 
 /** A delivery subscriber change: Desktop on or off; Telegram's bot and delay. */
 export type SinkChange = { sink: "desktop" | "telegram"; enabled?: boolean; config?: { bot?: string; delay_seconds?: number } };
@@ -335,6 +346,7 @@ export const CH = {
   setViewing: "axe:set-viewing",
   openChat: "axe:open-chat",
   openSettings: "axe:open-settings",
+  closeActivePane: "axe:close-active-pane",
   rcCall: "axe:rc-call",
   rcReply: "axe:rc-reply",
   rcState: "axe:rc-state",

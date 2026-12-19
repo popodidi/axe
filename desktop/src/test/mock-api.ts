@@ -15,7 +15,7 @@ import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from ".
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
-import type { AxeApi, ConnState, MessageEditBody, Result, SettingsSection, SinkChange } from "../shared/ipc";
+import type { AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, Result, SettingsSection, SinkChange } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
@@ -1360,6 +1360,7 @@ export class MockApi implements AxeApi {
   notifyEnabled = false;
   private openChatCbs = new Set<(t: { chatId: number; threadId: number | null }) => void>();
   private openSettingsCbs = new Set<(section: SettingsSection) => void>();
+  private closeActivePaneCbs = new Set<(cmd: CloseActivePaneCommand) => void>();
   setViewing(chatIds: number[]) {
     this.viewing = [...chatIds];
     this.hub.setViewing(chatIds);
@@ -1374,6 +1375,13 @@ export class MockApi implements AxeApi {
   }
   emitOpenSettings(section: SettingsSection) {
     for (const cb of this.openSettingsCbs) cb(section);
+  }
+  onCloseActivePane(cb: (cmd: CloseActivePaneCommand) => void) {
+    this.closeActivePaneCbs.add(cb);
+    return () => void this.closeActivePaneCbs.delete(cb);
+  }
+  emitCloseActivePane(cmd: CloseActivePaneCommand) {
+    for (const cb of this.closeActivePaneCbs) cb(cmd);
   }
   private rcCbs = new Set<(id: number, call: RcUiCall) => void>();
   private rcDriveCbs = new Set<(view: RcDriveView) => void>();

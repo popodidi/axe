@@ -6,8 +6,13 @@
  * Places `Check for Updates…` directly below `About <App>` in the macOS
  * application menu while preserving Electron's standard macOS roles
  * (`about`, `services`, `hide`, `hideOthers`, `unhide`, `quit`) and
- * platform menus (`fileMenu`, `editMenu`, `viewMenu`, `windowMenu`),
- * including all standard Edit shortcuts (Undo/Redo/Cut/Copy/Paste/Select All).
+ * platform menus (`editMenu`, `viewMenu`, `windowMenu`), including all
+ * standard Edit shortcuts (Undo/Redo/Cut/Copy/Paste/Select All).
+ *
+ * Replaces the default `fileMenu` (`role: "close"` on `CommandOrControl+W`)
+ * with an explicit `File` menu where `Close Pane` owns `CommandOrControl+W`
+ * and `Close Window` uses `Shift+CommandOrControl+W`, so `⌘W` closes the
+ * active canvas pane rather than the Axe window.
  */
 import { Menu, type MenuItemConstructorOptions } from "electron";
 import type { UpdateState } from "../shared/updates";
@@ -19,6 +24,8 @@ export type AppMenuModel = {
 
 export type AppMenuActions = {
   checkUpdates(): void;
+  closeActivePane?(source?: "menu" | "shortcut"): void;
+  closeWindow?(): void;
 };
 
 export type UpdateDialogSpec = {
@@ -62,7 +69,27 @@ export function appMenuTemplate(m: AppMenuModel, act: AppMenuActions): MenuItemC
         { role: "quit", label: `Quit ${m.appName}` },
       ],
     },
-    { role: "fileMenu" },
+    {
+      id: "file",
+      label: "File",
+      submenu: [
+        {
+          id: "close-active-pane",
+          label: "Close Pane",
+          accelerator: "CommandOrControl+W",
+          click: (_item, _win, event) => {
+            act.closeActivePane?.(event?.triggeredByAccelerator ? "shortcut" : "menu");
+          },
+        },
+        { type: "separator" },
+        {
+          id: "close-window",
+          label: "Close Window",
+          accelerator: "Shift+CommandOrControl+W",
+          click: () => act.closeWindow?.(),
+        },
+      ],
+    },
     { role: "editMenu" },
     { role: "viewMenu" },
     { role: "windowMenu" },
@@ -165,9 +192,15 @@ export class AppMenu {
 
   /** Flattened menu items for end-to-end tests. */
   items() {
-    const walk = (items: Electron.MenuItem[]): { id: string; label: string; role?: string; enabled: boolean }[] =>
+    const walk = (items: Electron.MenuItem[]): { id: string; label: string; role?: string; accelerator?: string; enabled: boolean }[] =>
       items.flatMap((i) => [
-        { id: i.id, label: i.label, ...(i.role ? { role: i.role } : {}), enabled: i.enabled },
+        {
+          id: i.id,
+          label: i.label,
+          ...(i.role ? { role: i.role } : {}),
+          ...(i.accelerator ? { accelerator: i.accelerator } : {}),
+          enabled: i.enabled,
+        },
         ...(i.submenu ? walk(i.submenu.items) : []),
       ]);
     return this.menu ? walk(this.menu.items) : [];
