@@ -80,9 +80,11 @@ own area (`rule::in_bot_area`: `bot=<itself>` without `owner=`, or
 `owner=bot:<itself>` without `bot=`), including owner-created ones; the owner
 adds and removes any rule. A bot may set its own backup runtime
 (`axe bot set <self> --backup <rt|none>`) to an enabled runtime its node
-reports (or clear it with `none`), while runtimes, logins, a bot's primary
-runtime, repos, labels, node placement, shared rules and the default rule stay
-the owner's. Ownership does not change selection: a bot rule competes by
+reports (or clear it with `none`). The owner can delegate primary and backup
+selection on specific bots or all bots with
+[`bot.runtime`](../reference/api.md#delegating-runtime-selection).
+Runtime management, logins, repos, labels, node placement, shared rules and
+the default rule stay the owner's. Ownership does not change selection: a bot rule competes by
 specificity, then priority, then age like any other, so
 `owner=bot:x,label=writing` (two keys) beats the owner's `label=writing`
 for x's writing tasks, the owner's rule still decides every other bot's,

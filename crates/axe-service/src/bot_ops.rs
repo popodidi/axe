@@ -15,10 +15,37 @@ const DEFAULT_RUNS_LIMIT: i64 = 50;
 const MAX_RUNS_LIMIT: i64 = 500;
 const PORTAL_CLIENT: &str = "axe_control_plane";
 
-/// Bot fields that change what a bot executes or with what: only the owner
-/// sets them (`bot.set` security check). A bot may change its own `backup`
-/// runtime to an enabled runtime on its node (or `none`).
-pub const EXEC_BOT_FIELDS: [&str; 5] = ["agent", "repos", "add_labels", "remove_labels", "node"];
+/// Only the owner sets repos, labels and placement. A bot may select its
+/// own backup or, with `bot.runtime`, either runtime on the granted bot.
+pub const EXEC_BOT_FIELDS: [&str; 6] = [
+    "agent",
+    "backup",
+    "repos",
+    "add_labels",
+    "remove_labels",
+    "node",
+];
+
+/// A cross-bot PATCH can use `bot.runtime` without `bot.control` only
+/// when no other setting changes. The CLI sends nulls, empty label lists
+/// and `stop: false` for omitted flags. Fail closed on new fields.
+pub(crate) fn runtime_only(req: &Request) -> bool {
+    req.method == "PATCH"
+        && (!req.body["agent"].is_null() || !req.body["backup"].is_null())
+        && req.body.as_object().is_some_and(|body| {
+            body.iter().all(|(key, value)| {
+                value.is_null()
+                    || match key.as_str() {
+                        "agent" | "backup" | "why" | "actor" | "session" => true,
+                        "add_labels" | "remove_labels" => {
+                            value.as_array().is_some_and(Vec::is_empty)
+                        }
+                        "stop" => value == false,
+                        _ => false,
+                    }
+            })
+        })
+}
 
 fn bot_resource(req: &Request) -> String {
     format!("bot:{}", req.param("name"))
@@ -33,14 +60,13 @@ fn work_bot(_: &Request) -> Work {
 }
 
 fn check_bot_exec_fields(
-    _conn: &Connection,
+    conn: &Connection,
     ctx: &iam::Ctx,
     req: &Request,
 ) -> anyhow::Result<Option<(String, String)>> {
     let name = req.param("name");
-    let who = &ctx.principal;
-    let owner_sets = "only the owner changes it (the portal, or the owner's own CLI)";
-    let fields: Vec<&str> = EXEC_BOT_FIELDS
+    let target = bot_resource(req);
+    let mut fields: Vec<&str> = EXEC_BOT_FIELDS
         .into_iter()
         .filter(|f| match req.body.get(*f) {
             None | Some(Value::Null) => false,
@@ -48,14 +74,25 @@ fn check_bot_exec_fields(
             Some(_) => true,
         })
         .collect();
+    if fields.contains(&"agent") || fields.contains(&"backup") {
+        let own = iam::acts_as(conn, ctx)?;
+        let delegated = req.method == "PATCH"
+            && own.is_some()
+            && iam::check(conn, ctx, "bot.runtime", &target)?;
+        fields.retain(|f| match *f {
+            "agent" => !delegated,
+            "backup" => !delegated && own.as_ref() != Some(&target),
+            _ => true,
+        });
+    }
     if fields.is_empty() {
         return Ok(None);
     }
     let why = format!(
-        "{who} may not change bot {name}'s {}: a bot's primary runtime, repos, labels and node are security settings; {owner_sets}",
-        fields.join(", ")
+        "{} may not change bot {name}'s security settings ({}): only the owner can delegate runtime selection with bot.runtime or change repos, labels and node",
+        ctx.principal, fields.join(", ")
     );
-    Ok(Some((why, format!("bot:{name}"))))
+    Ok(Some((why, target)))
 }
 
 fn check_channel_security(
@@ -1484,19 +1521,26 @@ fn set(c: &Call) -> Result<Reply, ServiceError> {
     }
     let name = c.req.param("name");
     let b: Body = c.req.json()?;
-    if let Some(owner) = c.caller.acts_as(&c.host.conn(true))? {
-        if let Some(backup) = b
-            .edit
-            .backup
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != "none")
-        {
+    let mut actor = c.caller.writer(b.who.actor, b.who.session);
+    if b.edit.agent.is_some() || b.edit.backup.is_some() {
+        let owner = c.caller.acts_as(&c.host.conn(true))?;
+        if let Some(owner) = owner {
             let node = node_bind::bot_node(&c.host.conn(true), name)?;
-            c.host.bot_backup_runtime_ok(&owner, &node, backup)?;
+            let primary = b.edit.agent.as_deref().map(str::trim);
+            let backup = b
+                .edit
+                .backup
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "none");
+            for runtime in primary.into_iter().chain(backup) {
+                c.host.bot_selected_runtime_ok(&owner, &node, runtime)?;
+            }
+            // A task run exercises its owning bot's grant. Attribute the
+            // runtime events to that bot, keeping the run's session.
+            actor.name = owner;
         }
     }
-    let actor = c.caller.writer(b.who.actor, b.who.session);
     if let Some(notes) = &b.notes {
         let updated = bot::set_notes_at(
             &mut c.host.conn(false),

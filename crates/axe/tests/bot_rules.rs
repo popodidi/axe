@@ -2,6 +2,7 @@
 //! owner; a bot adds and removes only its own, for its own work
 //! (`owner=bot:<itself>`, plus label, workload or repo) on runtimes that
 //! exist and are enabled; the owner removes any; selection is unchanged.
+//! Bot runtime settings use the same node reports and scoped IAM grants.
 mod common;
 
 use common::{key_for, seed_bot, Server, TOKEN};
@@ -491,4 +492,225 @@ fn bots_set_own_backup_runtime_on_enabled_node_runtimes_only() {
         let (st, v) = patch_as(&s, "bot:x", "/api/bots/x", body.clone());
         assert_eq!(st, 403, "{body}: {v}");
     }
+}
+
+#[test]
+fn runtime_grant_changes_only_enabled_runtimes_and_audits_the_bot() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    seed_bot(&s.db, "ops");
+    seed_bot(&s.db, "x");
+    let patch = |body| patch_as(&s, "bot:ops", "/api/bots/x", body);
+    let change = json!({"agent":"codex-1", "backup":"claude-1", "why":"switch"});
+    assert_eq!(patch(change.clone()).0, 403);
+    s.ok(&[
+        "iam",
+        "grant",
+        "bot:ops",
+        "--perm",
+        "bot.runtime",
+        "--on",
+        "*",
+    ]);
+    let (status, err) = patch(change.clone());
+    assert_eq!(status, 403, "{err}");
+    assert!(
+        err["error"].as_str().unwrap().contains("has not reported"),
+        "{err}"
+    );
+    let mut pending = rt("pi-1", "pi", "ok");
+    pending["pending"] = json!(true);
+    report(
+        &s,
+        json!([
+            rt("codex-1", "codex", "ok"),
+            rt("claude-1", "claude-code", "limited"),
+            rt("codex-2", "codex", "disabled"),
+            pending,
+        ]),
+    );
+    let (status, out) = patch(change);
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["agent"], "codex-1");
+    assert_eq!(out["backup"], "claude-1");
+    for bad in ["codex-2", "pi-1", "unknown"] {
+        for field in ["agent", "backup"] {
+            let (status, err) = patch(json!({field:bad, "why":"unavailable"}));
+            assert_eq!(status, 403, "{field} {bad}: {err}");
+        }
+    }
+    for mut body in [
+        json!({"repos":[]}),
+        json!({"add_labels":["a"]}),
+        json!({"remove_labels":["a"]}),
+        json!({"node":"d1"}),
+        json!({"identity":"other"}),
+        json!({"notes":"other"}),
+        json!({"stop":true}),
+    ] {
+        body["why"] = json!("forbidden");
+        assert_eq!(patch(body.clone()).0, 403, "{body}");
+        body["agent"] = json!("claude-1");
+        body["backup"] = json!("none");
+        assert_eq!(patch(body.clone()).0, 403, "{body}");
+    }
+    let x = s.get("/api/bots/x");
+    assert_eq!(x["agent"], "codex-1");
+    assert_eq!(x["backup"], "claude-1");
+    // The grant also applies to self, where the ordinary bot.self gate passes.
+    let (status, err) = patch_as(
+        &s,
+        "bot:ops",
+        "/api/bots/ops",
+        json!({"agent":"codex-1", "repos":[], "why":"mixed"}),
+    );
+    assert_eq!(status, 403, "{err}");
+    assert!(err["error"].as_str().unwrap().contains("repos"), "{err}");
+    assert_eq!(
+        patch_as(
+            &s,
+            "bot:ops",
+            "/api/bots/ops",
+            json!({"agent":"codex-1","why":"self"})
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        patch_as(
+            &s,
+            "bot:ops",
+            "/api/bots/x/channels/telegram",
+            json!({"enabled":false})
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        post_as(&s, "bot:ops", "/api/runtimes", json!({"harness":"codex"})).0,
+        403
+    );
+    // Exercise the CLI's null/default fields as well as sparse PATCH requests.
+    s.ok_as(
+        "bot:ops",
+        &["bot", "set", "x", "--backup", "none", "--why", "clear"],
+    );
+    assert!(s.get("/api/bots/x")["backup"].is_null());
+    let log = s.get("/api/bots/x/events");
+    for (kind, count) in [("agent", 1), ("backup", 2)] {
+        let events: Vec<_> = log
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == kind)
+            .collect();
+        assert_eq!(events.len(), count, "{events:?}");
+        assert!(events.iter().all(|e| e["actor"] == "bot:ops"), "{events:?}");
+    }
+}
+
+#[test]
+fn runtime_grant_is_owner_only_scoped_and_revocable() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    for name in ["ops", "x", "y"] {
+        seed_bot(&s.db, name);
+    }
+    report(
+        &s,
+        json!([
+            rt("codex-1", "codex", "ok"),
+            rt("claude-1", "claude-code", "ok")
+        ]),
+    );
+    let change = |target: &str| {
+        patch_as(
+            &s,
+            "bot:ops",
+            &format!("/api/bots/{target}"),
+            json!({"agent":"codex-1", "why":"switch"}),
+        )
+        .0
+    };
+    assert_eq!(change("x"), 403);
+    let bind = |action: &str, perm: &str| {
+        s.ok(&["iam", action, "bot:ops", "--perm", perm, "--on", "bot:x"]);
+    };
+    bind("grant", "bot.runtime");
+    assert_eq!(change("x"), 200);
+    assert_eq!(change("ops"), 403);
+    assert_eq!(change("y"), 403);
+    bind("revoke", "bot.runtime");
+    bind("grant", "bot.control");
+    assert_eq!(change("x"), 403);
+    assert_eq!(
+        patch_as(
+            &s,
+            "bot:ops",
+            "/api/bots/x",
+            json!({"backup":"claude-1","why":"cross"})
+        )
+        .0,
+        403
+    );
+
+    // Even delegated IAM administration cannot give away runtime selection.
+    s.ok(&["iam", "grant", "bot:ops", "--perm", "iam.admin"]);
+    for mut body in [
+        json!({"perm":"bot.runtime"}),
+        json!({"perm":"*"}),
+        json!({"role":"roles/owner"}),
+    ] {
+        body["principal"] = json!("bot:ops");
+        let (status, err) = post_as(&s, "bot:ops", "/api/iam/bindings", body);
+        assert_eq!(status, 403, "{err}");
+    }
+    assert_eq!(change("y"), 403);
+}
+
+#[test]
+fn task_runtime_edit_uses_and_records_its_owning_bot() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    seed_bot(&s.db, "x");
+    s.ok(&["task", "add", "--title", "switch", "--owner", "bot:ops"]);
+    report(&s, json!([rt("codex-1", "codex", "ok")]));
+    s.ok(&[
+        "iam",
+        "grant",
+        "bot:ops",
+        "--perm",
+        "bot.runtime",
+        "--on",
+        "bot:x",
+    ]);
+    let conn = axe::db::open(&s.db).unwrap();
+    conn.execute(
+        "INSERT INTO runs(task_id, agent, mode, claim, started_at, log_path)
+         VALUES(1,'x','fresh','c','2026-12-11T00:00:00Z','/dev/null')",
+        [],
+    )
+    .unwrap();
+    let token = axe::iam::mint_run(
+        &conn,
+        conn.last_insert_rowid(),
+        Some(1),
+        axe::remote::epoch(),
+    )
+    .unwrap();
+    let out = s
+        .cli(&["bot", "set", "x", "--agent", "codex-1", "--why", "switch"])
+        .env("AXE_TOKEN", token)
+        .env("AXE_ACTOR", "agent")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let log = s.get("/api/bots/x/events");
+    assert!(
+        log.as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "agent" && e["actor"] == "bot:ops"),
+        "{log}"
+    );
 }

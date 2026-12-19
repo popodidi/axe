@@ -92,6 +92,7 @@ pub const PERMS: &[&str] = &[
     "bot.self",
     "bot.reach",
     "bot.control",
+    "bot.runtime",
     "chat.member",
     "service.manage",
     "runtime.manage",
@@ -124,7 +125,9 @@ pub const PERMS: &[&str] = &[
 /// `bot.control` on any other bot: reach comes from a binding on each bot
 /// (`bot add` grants [`LOCAL_BOTS`] one). `rc.read` and `rc.drive` only let
 /// a bot's request reach a remote-control client (Axe Desktop), which
-/// decides itself what that bot may see or change.
+/// decides itself what that bot may see or change. A bot may select its
+/// own backup. Only the owner can delegate primary and cross-bot runtime
+/// selection with `bot.runtime`, independent of `bot.control`.
 const BOT_PERMS: &[&str] = &[
     "meta.read",
     "task.rw",
@@ -308,8 +311,8 @@ pub fn actor_ok(principal: &str, actor: Option<&str>) -> bool {
 }
 
 /// Adds a binding: `principal` gets role or permission `name` on
-/// `resource`. Only a caller with `iam.admin` (the owner) may; the change
-/// is audited. Returns whether it was new.
+/// `resource`. Requires `iam.admin`. Only the owner can grant `bot.runtime`,
+/// including through a wildcard. Audits the change and returns whether it was new.
 #[allow(clippy::too_many_arguments)]
 pub fn grant(
     conn: &Connection,
@@ -323,10 +326,16 @@ pub fn grant(
     now: i64,
 ) -> Result<bool> {
     if !check(conn, caller, "iam.admin", "*")? {
-        bail!(
+        return Err(crate::db::Forbidden(format!(
             "{} lacks iam.admin: only the owner changes IAM bindings",
             caller.principal
-        );
+        ))
+        .into());
+    }
+    // Even a delegated IAM administrator cannot grant runtime selection
+    // directly or via an all-permissions binding.
+    if caller.principal != OWNER && matches!(name, "bot.runtime" | "*" | ROLE_OWNER) {
+        return Err(crate::db::Forbidden("only the owner may grant bot.runtime".into()).into());
     }
     if role && role_perms(name).is_none() {
         bail!("unknown role {name:?}");
@@ -373,10 +382,11 @@ pub fn ungrant(
     now: i64,
 ) -> Result<bool> {
     if !check(conn, caller, "iam.admin", "*")? {
-        bail!(
+        return Err(crate::db::Forbidden(format!(
             "{} lacks iam.admin: only the owner changes IAM bindings",
             caller.principal
-        );
+        ))
+        .into());
     }
     let kind = if role { "role" } else { "perm" };
     let removed = conn.execute(
@@ -1452,6 +1462,7 @@ mod tests {
         assert_eq!(role_perms(ROLE_STATS).unwrap(), ["meta.read", "stats.read"]);
         for r in [ROLE_BOT, ROLE_NODE, ROLE_OPS, ROLE_STATS] {
             assert!(!role_perms(r).unwrap().contains(&"iam.admin"), "{r}");
+            assert!(!role_perms(r).unwrap().contains(&"bot.runtime"), "{r}");
         }
         assert!(!BOT_PERMS.iter().any(|p| p.starts_with("dispatcher.")));
         // Security config is the human's (store doc

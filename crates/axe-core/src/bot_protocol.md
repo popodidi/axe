@@ -228,8 +228,11 @@ synthesized per run after this file (`bot::messaging_section`). -->
 - `/runtimes` shows the runtimes; its Routing view is read only.
 <!-- end -->
 - Routing is security config: only the owner changes runtimes, logins, the
-  default rule, shared or other principals' rules and a bot's primary runtime,
-  repos, labels or node (your own included); the server refuses you (403).
+  default rule, shared or other principals' rules and a bot's repos, labels
+  or node (your own included).
+- If the owner granted you `bot.runtime` on a bot or on all bots, you may
+  set that bot's `--agent` and `--backup` with `axe bot set` and `--why`.
+  Choose enabled runtimes its node reports or clear the backup with `none`.
 - Your own area is yours to route (on enabled runtimes your node reports,
   `axe runtimes list`):
   - your own backup runtime: `axe bot set <you> --backup <runtime|none> --why ...`

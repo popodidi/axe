@@ -37,7 +37,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot set NAME --notes-file F --notes-rev N --why …` | Replace its notebook via unified `bot.set` (`PATCH /api/bots/{name}`; 12 KiB cap; over it is refused; `--notes-file -` reads stdin; legacy `PUT /api/bots/{name}/notes` kept as an alias); with `--notes-rev`, refused when another run wrote it since revision N (`axe bot show` prints the revision) |
 | `axe bot notes append --bot NAME --text T` | Add lines to the end of its notebook without a revision (`--file F`) |
 | `axe bot notes archive --bot NAME --file F` | Append done history to its notes archive, the store doc `bots/NAME/notes-archive.md` |
-| `axe bot set NAME …` | Change identity, conduct, repos, labels (`--label`, `--unlabel`), runtime or session rotation (with `--why`). Primary runtime (`--agent`), repos, labels and node are the owner's: a bot or task run gets 403 for them, on itself too ([Security config](../reference/api.md#security-config)). A bot may set its own `--backup` to an enabled runtime its node reports, or clear it with `--backup none` |
+| `axe bot set NAME …` | Change identity, conduct, repos, labels (`--label`, `--unlabel`), runtime or session rotation (with `--why`). Only the owner changes repos, labels and node. See [Runtime settings](#runtime-settings) for `--agent` and `--backup`. |
 | `axe bot pause` / `resume` / `stop` | Control its runs (Telegram `/cancel` aborts the live run and keeps queued messages; an automatic pause alert has a *Resume* button; a bot pauses after 3 failed runs in a row, and when all 3 failed with the same CLI error the alert quotes that error in plain words instead of pointing at `axe bot log`) |
 | `axe bot stop NAME --context telegram:42` / `axe bot reset NAME --tg` | Stop one context's live run, or forget one context's session (default `--all`: every context) |
 | `axe bot reset NAME` | Operator only: clear its agent sessions so the next runs start fresh |
@@ -50,6 +50,24 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot list --label web --label ops --repo axe` | Only bots with every label (repeat `--label`) and, with `--repo`, working in that repo |
 | `axe bot list --node mac` | Only bots living on node `mac` (the `NODE` column) |
 | `axe context explain --bot NAME` | What its runs get from the doc store and why: its repos, `owner:bot:NAME`, its labels in order, `global` |
+
+## Runtime settings
+
+A bot can choose its own backup from enabled runtimes its node reports,
+or clear it with `--backup none`. Only the owner can delegate changes to
+the primary runtime or another bot's backup. For example, the owner runs
+`axe iam grant bot:ops --perm bot.runtime --on bot:worker` to let `ops`
+change those two settings on `worker`. Then `ops` can run
+
+```sh
+axe bot set worker --agent codex-1 --backup claude-1 --why "Switch the primary to Codex"
+```
+
+Both runtimes must be enabled on the worker's node. Changing the primary
+requires an idle bot and starts a fresh session on the next run.
+`axe bot log worker` shows who changed each setting and why. See
+[Delegating runtime selection](../reference/api.md#delegating-runtime-selection)
+for how to grant access to all bots or revoke a grant.
 
 ## Board lines and task events
 

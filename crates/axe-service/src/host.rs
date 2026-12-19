@@ -161,10 +161,10 @@ pub trait Host: Send + Sync + 'static {
     fn chat_sink(&self) -> Box<dyn axe_core::messaging::EventSink + '_>;
     /// Checks whether `agent` is an enabled bot runtime on `node`.
     fn bot_runtime_ok(&self, node: &str, agent: &str) -> Result<(), ServiceError>;
-    /// Checks whether bot `owner` may set its own backup runtime to `agent` on
+    /// Checks whether bot `owner` may select primary or backup `agent` on
     /// `node`: `node` must have reported its runtimes and the resolved runtime
     /// must be enabled (neither pending nor disabled). 403 otherwise.
-    fn bot_backup_runtime_ok(
+    fn bot_selected_runtime_ok(
         &self,
         owner: &str,
         node: &str,
@@ -432,7 +432,7 @@ impl<'h> Service<'h> {
             Some(f) => f(req),
             None => "*".to_string(),
         };
-        let (ok, resource, own, policy) = {
+        let (ok, resource, own, policy, perm) = {
             let conn = self.host.conn(true);
             let resource = match raw_resource.strip_prefix("wake:") {
                 Some(id) => match id.parse::<i64>() {
@@ -445,7 +445,16 @@ impl<'h> Service<'h> {
             };
             let own = iam::acts_as(&conn, ctx)
                 .map_err(|e| ServiceError::forbidden(format!("checking access: {e:#}")))?;
-            let ok = iam::check(&conn, ctx, op.perm, &resource)
+            // A runtime-only edit of another bot needs no general control.
+            let perm = if op.id == "bot.set"
+                && own.as_ref().is_some_and(|o| o != &resource)
+                && crate::bot_ops::runtime_only(req)
+            {
+                "bot.runtime"
+            } else {
+                op.perm
+            };
+            let ok = iam::check(&conn, ctx, perm, &resource)
                 .map_err(|e| ServiceError::forbidden(format!("checking access: {e:#}")))?;
             let policy = match resource.strip_prefix("bot:") {
                 Some(bot) if !ok => Some(
@@ -454,12 +463,12 @@ impl<'h> Service<'h> {
                 ),
                 _ => None,
             };
-            (ok, resource, own, policy)
+            (ok, resource, own, policy, perm)
         };
         if ok {
             return Ok(());
         }
-        let need = iam::effective_perm(own.as_deref(), op.perm, &resource);
+        let need = iam::effective_perm(own.as_deref(), perm, &resource);
         let mut why = format!(
             "{} lacks {need} on {resource}{}",
             ctx.principal,

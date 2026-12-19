@@ -43,7 +43,8 @@ pub enum Work {
     NewTunnel,
     /// A bot's own configuration, notes, board, schedules, subscriptions
     /// and wakes: its `bot:<name>` or `wake:<id>` resource check
-    /// (`bot.self` -> `bot.control`) is its owner check.
+    /// (`bot.self` -> `bot.control`, or `bot.runtime` for a runtime-only
+    /// PATCH on another bot) is its owner check.
     Bot,
     /// A principal's subscriptions, notifications and delivery sinks: the
     /// body's `principal` (none: the caller's own).

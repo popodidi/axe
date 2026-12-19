@@ -315,15 +315,7 @@ fn change_binding(
         resource,
         why,
         now,
-    )
-    .map_err(|e| {
-        let status = if format!("{e}").contains("lacks iam.admin") {
-            403
-        } else {
-            400
-        };
-        ServiceError::new(status, format!("{e:#}"))
-    })?;
+    )?;
     let mut notice = Value::Null;
     if changed {
         let kind = if role { "role" } else { "permission" };

@@ -108,7 +108,7 @@ through a per-bot binding instead: `axe bot add` grants `group:local_bots`
 new one; `axe bot add --owner-only` skips it, and `axe bot access deny
 <bot> local_bots` removes it later, leaving that bot owner-only (no binding
 on `*` that would open every bot at once). On another bot, a wake (`POST /api/bots/<name>/wakes`) needs `bot.reach`
-and everything else `bot.control` (`effective_perm` in
+and general control needs `bot.control` (`effective_perm` in
 `crates/axe-core/src/iam.rs`); a task run acts as the bot that owns its
 task, with that bot's bindings. Only that bot's own run token takes its inbox (`inbox --take`, the
 hooks). A refused call on another bot is a 403 whose body adds
@@ -138,6 +138,25 @@ need `iam.admin` (the owner), are recorded in `iam_events` and send the
 owner one notice. `axe bot access audit-wakes --days 30`
 (`GET /api/iam/audit-wakes`) lists the cross-bot wakes of the last days with
 the `allow` that would keep each working, for the owner to pick.
+
+### Delegating runtime selection
+
+Only the owner can grant `bot.runtime`. For example, the owner can let
+`ops` select the primary and backup runtimes of `worker` with
+`axe iam grant bot:ops --perm bot.runtime --on bot:worker`. Use `--on '*'`
+(or omit `--on`) for all bots, including `ops` itself. To remove the
+single-bot grant, run `axe iam revoke bot:ops --perm bot.runtime --on bot:worker`.
+
+No default bot role includes this permission. A bot or its task run may
+send `PATCH /api/bots/<name>` with `agent`, `backup` and a reason (`why`)
+on a granted target without `bot.control`. The target's node must report
+each selected runtime as enabled. Use `none` to clear the backup.
+The target's [bot log](../primitives/bot.md#runtime-settings) records
+each change with the acting bot and reason.
+
+The grant gives no control over other settings, runtime creation or logins.
+If any field needs permission the caller lacks, the server refuses the
+whole request with 403. A bot can still change its own backup without a grant.
 
 ### Owned work
 
@@ -174,8 +193,7 @@ notifications](../concepts/notifications.md#access)).
 
 ### Security config
 
-Security config is the human's: a bot or task run credential reads it but
-gets 403 on every change. `roles/bot.default` holds no `runtime.manage`,
+The owner manages security config. A bot or task run can read it. `roles/bot.default` holds no `runtime.manage`,
 `admission.manage`, `repo.rw` or `setup.rw`, so `axe runtimes
 add|login|install|upgrade|rm`, `axe admission hold|release`, `axe repo
 set|rm` and the setup dismissals are refused. It holds `rule.rw` for its
@@ -187,11 +205,10 @@ On top of the route table (`check_bot_exec_fields` in
 `crates/axe-service/src/bot_ops.rs` and `security_gate` in
 `crates/axe-service/src/host.rs`), a bot or task run may not:
 
-- change a bot's primary runtime, repos, labels or node (`agent`, `repos`,
-  `add_labels`, `remove_labels`, `node` on `PATCH /api/bots/<name>`), its own
-  included; its own `backup` runtime (to an enabled runtime its node reports,
-  or `none`), identity, conduct, notes, rotation and other settings stay its
-  own to change (another bot's `backup` stays refused);
+- change any bot's repos, labels or node (`repos`, `add_labels`,
+  `remove_labels`, `node` on `PATCH /api/bots/<name>`), including its own,
+- change a primary runtime or another bot's backup without
+  [`bot.runtime`](#delegating-runtime-selection), even with `bot.control`,
 - change a bot's channels (`/api/bots/<name>/channels/...`);
 - ask for a [sealed form](../concepts/sealed-forms.md) for anything but its
   own bot's or task's secrets (a task run: its own task, or its task owner
@@ -199,7 +216,7 @@ On top of the route table (`check_bot_exec_fields` in
   or a runtime login; and a bot's form goes from its own bot (`--bot` with
   `--channel tg`; a `--channel chat` card goes from the caller itself).
 
-Each refusal is a 403 `{"error", "missing_perm": "iam.admin"}` and an
+Each refusal at this extra security check is a 403 `{"error", "missing_perm": "iam.admin"}` and an
 `iam_events` row of kind `deny` (no owner alert).
 
 The node mints a token for each run it starts (`AXE_TOKEN` in the agent's
@@ -215,9 +232,10 @@ that bot's permissions and nothing more; each start revokes the last one,
 and stopping, removing, opting out or moving the service revokes it. When
 it cannot be minted, the service does not start. A write made with a `tokens` credential takes its actor from the
 principal: a body `actor` that names someone else is refused (400), so a bot
-cannot write as the owner or another bot: the actor recorded is always the
+cannot write as the owner or another bot: the actor recorded is the
 credential's principal (the owner's `human` or `owner`, a node's
-`dispatcher`, `housekeeper` or `ops`). Each device has its own API key
+`dispatcher`, `housekeeper` or `ops`). For a task run editing runtime settings, the bot log records the
+owner bot whose permissions the run uses. Each device has its own API key
 (`axe token create --label <device>`; a node joined with `axe node join`
 signs with its own key instead, see [Nodes](#nodes)). Only a server started with
 `--no-auth` takes a body actor as sent. `axe mono` gives its node a key of its own (`node:default`).
@@ -240,8 +258,8 @@ A bot uses only its own node's runtimes. Its primary and backup
 and a bot's own rule (`axe rule add` by a bot) are checked against the
 runtimes that node last reported; a miss is refused with the node and what
 it has (`unknown runtime "claude-1": node b has only codex-2 (codex)`;
-`bot_runtime_ok`, `bot_backup_runtime_ok`, and `rule_runtimes` in
-`server.rs`, with bot-initiated `backup` and rule writes requiring a reported,
+`bot_runtime_ok`, `bot_selected_runtime_ok`, and `rule_runtimes` in
+`server.rs`, with bot-initiated `agent`, `backup` and rule writes requiring a reported,
 enabled runtime). When a run is
 resolved, `axe rule explain --bot NAME` (or `--task ID`; `GET
 /api/runtime-config`: `node`, `on_node`) prints the node, its runtimes and
