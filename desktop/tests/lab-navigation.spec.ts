@@ -698,3 +698,189 @@ test("sidebar rows animate smoothly on reorder with coherent selection pill, bur
   expect(reducedAnims).toBe(0);
   expect((await chatOrder())[0]).toBe(3);
 });
+
+test("deferred read-induced thread reorder stays stable while active and animates smoothly on release in inline and full lists", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByTestId("chat-surface")).toBeVisible();
+  await seedCrowdedWorkspace(page);
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+
+  // Configure two unread threads on ops-bot (id=1):
+  // - 1002 (unread=2, older than read 1000 & 1001, newer than 1003) -> slot 0
+  // - 1003 (unread=3, older than read 1000, 1001, 1004) -> slot 1
+  // Read threads: 1000 (newest), 1001 (2nd), 1004 (3rd), ...
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      lab: {
+        api: {
+          chats: Array<Record<string, unknown>>;
+          markRead(chatId: number, seq: number): Promise<unknown>;
+          emit(e: unknown): void;
+        };
+      };
+    };
+    const origMarkRead = w.lab.api.markRead.bind(w.lab.api);
+    w.lab.api.markRead = (chatId: number, seq: number) => {
+      const target = w.lab.api.chats.find((c) => c.id === chatId);
+      if (target && Number(target.unread) > 0) {
+        const delta = Number(target.unread);
+        target.unread = 0;
+        const parent = w.lab.api.chats.find((c) => c.id === target.parent_chat_id);
+        const summary = parent?.thread_summary as { total: number; unread: number; working: number } | null | undefined;
+        if (parent && summary) {
+          parent.thread_summary = { ...summary, unread: Math.max(0, summary.unread - delta) };
+        }
+      }
+      return origMarkRead(chatId, seq);
+    };
+    w.lab.api.chats = w.lab.api.chats.map((c) => {
+      if (c.id === 1) return { ...c, thread_summary: { total: 65, unread: 5, working: 0 } };
+      if (c.id === 1000) return { ...c, unread: 0, status: "idle", updated_at: "2026-12-18T09:50:00Z" };
+      if (c.id === 1001) return { ...c, unread: 0, updated_at: "2026-12-18T09:40:00Z" };
+      if (c.id === 1002) return { ...c, unread: 2, updated_at: "2026-12-18T09:20:00Z" };
+      if (c.id === 1003) return { ...c, unread: 3, updated_at: "2026-12-18T09:10:00Z" };
+      if (c.id === 1004) return { ...c, unread: 0, updated_at: "2026-12-18T09:30:00Z" };
+      return c;
+    });
+    w.lab.api.emit({ type: "resync" });
+  });
+  await page.waitForTimeout(340);
+
+  const rail = page.getByTestId("chat-rail");
+  const sublayer = page.getByTestId("chat-threads-1");
+  const pill = page.getByTestId("sidebar-selection-pill");
+  const threadOrder = () =>
+    sublayer.locator("button[data-thread-id]").evaluateAll((els) => els.map((e) => Number((e as HTMLElement).dataset.threadId)));
+  const rectOf = async (loc: ReturnType<typeof page.locator>) => {
+    const b = await loc.boundingBox();
+    expect(b).not.toBeNull();
+    return b!;
+  };
+
+  expect(await threadOrder()).toEqual([1002, 1003, 1000, 1001]);
+
+  // 1. Click unread thread 1003 at slot 1 (below unread 1002):
+  //    markRead fires immediately, unread dot disappears immediately, row stays at slot 1 (NOT pinned to top and NOT dropped out of K=4!).
+  const t1003Btn = sublayer.locator('button[data-thread-id="1003"]');
+  const before1003 = await rectOf(t1003Btn);
+  await t1003Btn.click();
+  await expect(t1003Btn).not.toHaveAttribute("data-unread");
+  await expect(t1003Btn).toHaveAttribute("data-selected", "true");
+  await page.waitForTimeout(340);
+  expect(await threadOrder()).toEqual([1002, 1003, 1000, 1001]);
+  const afterClick1003 = await rectOf(t1003Btn);
+  expect(Math.abs(afterClick1003.y - before1003.y)).toBeLessThanOrEqual(1.5);
+  const pillOn1003 = await rectOf(pill);
+  expect(Math.abs(pillOn1003.y - afterClick1003.y)).toBeLessThanOrEqual(1.5);
+
+  // 2. Keyboard-activate unread thread 1002 (at slot 0) while 1003 is active:
+  //    1003 releases (drops below read 1000, 1001, 1004 -> out of K=4), 1002 marks read immediately and stays stable at slot 0!
+  const t1002Btn = sublayer.locator('button[data-thread-id="1002"]');
+  const before1002 = await rectOf(t1002Btn);
+  await t1002Btn.focus();
+  await page.keyboard.press("Enter");
+  await expect(t1002Btn).not.toHaveAttribute("data-unread");
+  await expect(t1002Btn).toHaveAttribute("data-selected", "true");
+  await page.waitForTimeout(340);
+  expect(await threadOrder()).toEqual([1002, 1000, 1001, 1004]);
+  const afterKey1002 = await rectOf(t1002Btn);
+  expect(Math.abs(afterKey1002.y - before1002.y)).toBeLessThanOrEqual(1.5);
+
+  // 3. Navigate away to read thread 1000 -> 1002 releases and smoothly animates DOWN from slot 0 to slot 3
+  //    (relative to its thread sublayer, 1000 glides UP from slot 1 to slot 0 while ops-bot itself also
+  //    releases below unread eng-lead!).
+  const sublayerRelY = (tid: number) =>
+    page.evaluate((id: number) => {
+      const sub = document.querySelector('[data-testid="chat-threads-1"]')?.getBoundingClientRect();
+      const row = document.querySelector(`[data-testid="chat-threads-1"] button[data-thread-id="${id}"]`)?.getBoundingClientRect();
+      return (row?.top ?? 0) - (sub?.top ?? 0);
+    }, tid);
+  const start1002RelY = await sublayerRelY(1002);
+  const start1000RelY = await sublayerRelY(1000);
+  await sublayer.locator('button[data-thread-id="1000"]').click();
+  await page.waitForTimeout(60);
+  const mid1002RelY = await sublayerRelY(1002);
+  const mid1000RelY = await sublayerRelY(1000);
+  // Mid-flight: inside the thread list, 1002 is gliding downward from slot 0 and 1000 is gliding upward from slot 1.
+  expect(mid1002RelY).toBeGreaterThan(start1002RelY + 2);
+  expect(mid1000RelY).toBeLessThan(start1000RelY - 1);
+
+  await page.waitForTimeout(340);
+  expect(await threadOrder()).toEqual([1000, 1001, 1004, 1002]);
+  const settledPill = await rectOf(pill);
+  const settled1000 = await rectOf(sublayer.locator('button[data-thread-id="1000"]'));
+  expect(Math.abs(settledPill.y - settled1000.y)).toBeLessThanOrEqual(1.5);
+
+  // 4. Full thread-list side-panel page: unread thread stays stable while active, then animates smoothly on release.
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      lab: { api: { chats: Array<Record<string, unknown>>; emit(e: unknown): void } };
+    };
+    w.lab.api.chats = w.lab.api.chats.map((c) =>
+      c.id === 1003 ? { ...c, unread: 2, updated_at: "2026-12-18T09:10:00Z" } : c,
+    );
+    w.lab.api.emit({ type: "resync" });
+  });
+  await page.waitForTimeout(340);
+  await page.getByTestId("all-threads-1").click();
+  const threadsPage = page.getByTestId("sidebar-threads-page");
+  await expect(threadsPage).toBeVisible();
+  await page.waitForTimeout(320);
+
+  const pageOrder = () =>
+    threadsPage
+      .locator("button[data-sidebar-thread-item]")
+      .evaluateAll((els) => els.slice(0, 5).map((e) => Number((e as HTMLElement).dataset.threadId)));
+  expect(await pageOrder()).toEqual([1003, 1000, 1001, 1004, 1002]);
+
+  // Select unread 1003 in full list -> unread dot clears immediately, stays at slot 0 while active
+  const page1003 = threadsPage.locator('button[data-thread-id="1003"]');
+  const page1003Before = await rectOf(page1003);
+  await page1003.click();
+  await expect(page1003).not.toHaveAttribute("data-unread");
+  await page.waitForTimeout(320);
+  expect(await pageOrder()).toEqual([1003, 1000, 1001, 1004, 1002]);
+  expect(Math.abs((await rectOf(page1003)).y - page1003Before.y)).toBeLessThanOrEqual(1.5);
+
+  // Click read 1000 in full list -> 1003 releases and smoothly glides down to index 4!
+  await threadsPage.locator('button[data-thread-id="1000"]').click();
+  await page.waitForTimeout(60);
+  const midPage1003Y = (await rectOf(page1003)).y;
+  expect(midPage1003Y).toBeGreaterThan(page1003Before.y + 2);
+  await page.waitForTimeout(340);
+  expect(await pageOrder()).toEqual([1000, 1001, 1004, 1002, 1003]);
+
+  // Zero lingering running reorder animations after settle
+  const lingering = await rail.locator("li[data-reorder-key]").evaluateAll((els) =>
+    els.reduce((sum, el) => sum + el.getAnimations().length, 0),
+  );
+  expect(lingering).toBe(0);
+
+  // 5. Reduced motion: release snaps immediately with zero WAAPI animations
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      lab: { api: { chats: Array<Record<string, unknown>>; emit(e: unknown): void } };
+    };
+    w.lab.api.chats = w.lab.api.chats.map((c) =>
+      c.id === 1003 ? { ...c, unread: 1, updated_at: "2026-12-18T09:10:00Z" } : c,
+    );
+    w.lab.api.emit({ type: "resync" });
+  });
+  await page.waitForTimeout(30);
+  expect(await pageOrder()).toEqual([1003, 1000, 1001, 1004, 1002]);
+  await page1003.click();
+  await expect(page1003).not.toHaveAttribute("data-unread");
+  expect(await pageOrder()).toEqual([1003, 1000, 1001, 1004, 1002]);
+  await threadsPage.locator('button[data-thread-id="1001"]').click();
+  await page.waitForTimeout(30);
+  expect(await pageOrder()).toEqual([1000, 1001, 1004, 1002, 1003]);
+  const reducedAnims2 = await threadsPage.locator("li[data-reorder-key]").evaluateAll((els) =>
+    els.reduce((sum, el) => sum + el.getAnimations().length, 0),
+  );
+  expect(reducedAnims2).toBe(0);
+});

@@ -6,7 +6,15 @@ import { RAIL_WIDTH } from "../shared/profiles";
 import { MockApi } from "../test/mock-api";
 import { App } from "./app";
 import { botInitials } from "./components/bot-monogram";
-import { chatRailItems, chatSubtitle, compareThreadsByActivity, INLINE_THREAD_LIMIT, rankInlineThreads } from "./components/chat-rail";
+import {
+  chatRailItems,
+  chatSubtitle,
+  compareThreadsByActivity,
+  INLINE_THREAD_LIMIT,
+  nextRetainedUnreadThread,
+  rankInlineThreads,
+  rankSidebarThreads,
+} from "./components/chat-rail";
 import { createHud } from "./hud-store";
 
 function makeChat(id: number, overrides: Partial<Chat> = {}): Chat {
@@ -90,6 +98,54 @@ describe("rankInlineThreads & chatRailItems (unread-first, last-active DESC, sta
     const c4 = makeChat(4, { updated_at: "2026-12-18T10:00:00Z", unread: 0, thread_summary: { total: 0, unread: 0, working: 0 } });
     const items = chatRailItems([c1, c2, c3, c4], "owner");
     expect(items.map((i) => i.chatId)).toEqual([3, 2, 4, 1]);
+  });
+
+  it("defers read-induced reorder only for retainedUnreadThreadId without pinning to top or leaving ghost rows", () => {
+    const tUnreadNewer = makeChat(20, { kind: "thread", parent_chat_id: 1, title: "Unread newer", unread: 1, updated_at: "2026-12-18T08:50:00Z", thread_summary: null });
+    const tActiveNowRead = makeChat(21, { kind: "thread", parent_chat_id: 1, title: "Active now read", unread: 0, updated_at: "2026-12-18T08:10:00Z", thread_summary: null });
+    const tRead1 = makeChat(22, { kind: "thread", parent_chat_id: 1, title: "Read 1", unread: 0, updated_at: "2026-12-18T09:30:00Z", thread_summary: null });
+    const tRead2 = makeChat(23, { kind: "thread", parent_chat_id: 1, title: "Read 2", unread: 0, updated_at: "2026-12-18T09:20:00Z", thread_summary: null });
+    const tRead3 = makeChat(24, { kind: "thread", parent_chat_id: 1, title: "Read 3", unread: 0, updated_at: "2026-12-18T09:10:00Z", thread_summary: null });
+    const tRead4 = makeChat(25, { kind: "thread", parent_chat_id: 1, title: "Read 4", unread: 0, updated_at: "2026-12-18T09:00:00Z", thread_summary: null });
+    const all = [tUnreadNewer, tActiveNowRead, tRead1, tRead2, tRead3, tRead4];
+
+    // While retained: stays at index 1 (below newer unread thread 20, NOT pinned to top) and stays inside K=4 limit.
+    expect(rankInlineThreads(all, 1, tActiveNowRead, INLINE_THREAD_LIMIT, 21).map((t) => t.id)).toEqual([20, 21, 22, 23]);
+    // On release: drops below newer read threads and out of K=4 limit.
+    expect(rankInlineThreads(all, 1, tRead1, INLINE_THREAD_LIMIT, null).map((t) => t.id)).toEqual([20, 22, 23, 24]);
+
+    // Filter exclusion & archive exclusion win over retention (no ghost rows).
+    expect(rankSidebarThreads(all, 1, { query: "Active", retainedUnreadThreadId: 21 }).map((t) => t.id)).toEqual([21]);
+    expect(rankSidebarThreads(all, 1, { query: "Read 2", retainedUnreadThreadId: 21 }).map((t) => t.id)).toEqual([23]);
+    const archivedActive = { ...tActiveNowRead, archived_at: "2026-12-18T10:00:00Z" };
+    expect(rankSidebarThreads([tUnreadNewer, archivedActive, tRead1], 1, { retainedUnreadThreadId: 21 }).map((t) => t.id)).toEqual([20, 22]);
+
+    // Retained parent keeps parent chat stable until release while keeping true unread count unchanged.
+    const cOlder = makeChat(1, { updated_at: "2026-12-18T08:00:00Z", unread: 0, thread_summary: { total: 2, unread: 0, working: 0 } });
+    const cNewer = makeChat(2, { updated_at: "2026-12-18T10:00:00Z", unread: 0, thread_summary: { total: 1, unread: 0, working: 0 } });
+    const retainedRail = chatRailItems([cOlder, cNewer], "owner", [], 1);
+    expect(retainedRail.map((i) => i.chatId)).toEqual([1, 2]);
+    expect(retainedRail[0].threadUnread).toBe(0);
+    expect(chatRailItems([cOlder, cNewer], "owner", [], null).map((i) => i.chatId)).toEqual([2, 1]);
+
+    // nextRetainedUnreadThread transitions: capture unread, hold after markRead, release on leave/archive/profile change.
+    const unreadT = { ...tActiveNowRead, unread: 2 };
+    const s1 = nextRetainedUnreadThread(null, { profileId: "p1", activeThread: unreadT, chats: [unreadT, tRead1] });
+    expect(s1).toEqual({ profileId: "p1", threadId: 21, parentChatId: 1 });
+    const s2 = nextRetainedUnreadThread(s1, { profileId: "p1", activeThread: tActiveNowRead, chats: [tActiveNowRead, tRead1] });
+    expect(s2).toEqual(s1);
+    // Profile change clears retention even if the same numeric thread ID is active in the new profile.
+    expect(nextRetainedUnreadThread(s2, { profileId: "p2", activeThread: tActiveNowRead, chats: [tActiveNowRead] })).toBeNull();
+    // Archiving clears retention immediately.
+    expect(nextRetainedUnreadThread(s2, { profileId: "p1", activeThread: archivedActive, chats: [archivedActive] })).toBeNull();
+    // Navigating to a read thread clears retention immediately.
+    expect(nextRetainedUnreadThread(s2, { profileId: "p1", activeThread: tRead1, chats: [tActiveNowRead, tRead1] })).toBeNull();
+    // Navigating to another unread thread releases old and retains new.
+    expect(nextRetainedUnreadThread(s2, { profileId: "p1", activeThread: tUnreadNewer, chats: [tActiveNowRead, tUnreadNewer] })).toEqual({
+      profileId: "p1",
+      threadId: 20,
+      parentChatId: 1,
+    });
   });
 });
 
@@ -457,5 +513,137 @@ describe("Desktop chat navigation, sidebar page, ordering, resize, and animation
     } finally {
       Element.prototype.animate = origAnimate;
     }
+  });
+
+  it("defers read-induced thread reorder while active in inline and full lists, keeping markRead and unread counters immediate", async () => {
+    const mock = setupMockWithThreads();
+    // Give threads 101 (unread, older than 100) and 104 (unread, older than all top-4 read threads) bot messages so ChatSurface fires markRead.
+    mock.chats = mock.chats.map((c) => {
+      if (c.id === 1) return { ...c, thread_summary: { total: 6, unread: 5, working: 0 } };
+      if (c.id === 100) return { ...c, status: "idle" };
+      if (c.id === 101) return { ...c, unread: 2, updated_at: "2026-12-15T09:00:00Z" };
+      if (c.id === 104) return { ...c, unread: 3, updated_at: "2026-12-14T09:00:00Z" };
+      return c;
+    });
+    for (const tid of [100, 101, 102, 103, 104, 105]) {
+      mock.messages.set(tid, [
+        {
+          id: tid * 10,
+          chat_id: tid,
+          sender: "bot:ops-bot",
+          kind: "text",
+          text: `Bot update in thread ${tid}`,
+          refs: [],
+          attachments: [],
+          reply_to: null,
+          edit_of: null,
+          cause: null,
+          hops: 0,
+          client: "",
+          flags: {},
+          at: "2026-12-18T09:00:00Z",
+        },
+      ]);
+    }
+    // Mirror server-side markRead clearing unread on subsequent pageChats fetches in this test.
+    const origMarkRead = mock.markRead.bind(mock);
+    mock.markRead = (chatId: number, seq: number) => {
+      const target = mock.chats.find((c) => c.id === chatId);
+      if (target && target.unread > 0) {
+        const delta = target.unread;
+        target.unread = 0;
+        if (target.parent_chat_id) {
+          const parent = mock.chats.find((c) => c.id === target.parent_chat_id);
+          if (parent?.thread_summary) {
+            parent.thread_summary = {
+              ...parent.thread_summary,
+              unread: Math.max(0, parent.thread_summary.unread - delta),
+            };
+          }
+        }
+      }
+      return origMarkRead(chatId, seq);
+    };
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+
+    const hud = createHud({ form: "full", chatId: 1 });
+    render(<App api={mock} hud={hud} />);
+
+    const sublayer = await screen.findByTestId("chat-threads-1");
+    const inlineIds = () =>
+      [...sublayer.querySelectorAll<HTMLButtonElement>("button[data-thread-id]")].map((b) => Number(b.dataset.threadId));
+    // Initial inline order: unread 101 (Dec 15), unread 104 (Dec 14), then read 100 (Dec 18), read 102 (Dec 16)
+    expect(inlineIds()).toEqual([101, 104, 100, 102]);
+
+    // 1. Click unread thread 104 (at index 1, below unread 101) -> markRead fires immediately, unread dot clears immediately,
+    //    row stays at index 1 (NOT pinned to top and NOT dropped out of K=4 limit!).
+    fireEvent.click(sublayer.querySelector('button[data-thread-id="104"]') as HTMLButtonElement);
+    await waitFor(() =>
+      expect(mock.calls.some((c) => c.method === "markRead" && c.args[0] === 104)).toBe(true),
+    );
+    await waitFor(() =>
+      expect(sublayer.querySelector('button[data-thread-id="104"]')?.hasAttribute("data-unread")).toBe(false),
+    );
+    expect(inlineIds()).toEqual([101, 104, 100, 102]);
+    expect(sublayer.querySelector('button[data-thread-id="104"]')?.getAttribute("data-selected")).toBe("true");
+    // Unread counter on parent chat updated immediately (5 -> 2)
+    expect(screen.getByTestId("chat-rail").textContent).toContain("6 threads · 2 unread");
+
+    // 2. Open full-sidebar thread page while 104 is still active -> retained position preserved there too!
+    fireEvent.click(screen.getByTestId("all-threads-1"));
+    const page = await screen.findByTestId("sidebar-threads-page");
+    const pageIds = () =>
+      [...page.querySelectorAll<HTMLButtonElement>("button[data-sidebar-thread-item]")].map((b) => Number(b.dataset.threadId));
+    await waitFor(() => expect(pageIds().slice(0, 4)).toEqual([101, 104, 100, 102]));
+
+    // 3. Filter in full list excludes non-matching active retained thread (no ghost row)
+    fireEvent.change(screen.getByTestId("sidebar-threads-search"), { target: { value: "Polar" } });
+    await waitFor(() => expect(pageIds()).toEqual([105]));
+    fireEvent.change(screen.getByTestId("sidebar-threads-search"), { target: { value: "" } });
+    await waitFor(() => expect(pageIds().slice(0, 4)).toEqual([101, 104, 100, 102]));
+
+    // 4. Select the other unread thread 101 while 104 is active -> 104 releases to its read position (after 100, 102, 103),
+    //    101 is marked read immediately AND stays at index 0!
+    fireEvent.click(page.querySelector('button[data-thread-id="101"]') as HTMLButtonElement);
+    await waitFor(() =>
+      expect(mock.calls.some((c) => c.method === "markRead" && c.args[0] === 101)).toBe(true),
+    );
+    await waitFor(() =>
+      expect(page.querySelector('button[data-thread-id="101"]')?.hasAttribute("data-unread")).toBe(false),
+    );
+    expect(pageIds()).toEqual([101, 100, 102, 103, 104, 105]);
+
+    // 5. Return to inline list -> 101 is still retained at index 0; incoming unread on 103 moves 103 above 101
+    //    while 101 stays in the unread band.
+    fireEvent.click(screen.getByTestId("sidebar-threads-back"));
+    await waitFor(() => expect(screen.queryByTestId("sidebar-threads-page")).toBeNull(), { timeout: 1000 });
+    expect(inlineIds()).toEqual([101, 100, 102, 103]);
+
+    mock.chats = mock.chats.map((c) =>
+      c.id === 103 ? { ...c, unread: 1, updated_at: "2026-12-18T12:00:00Z" } : c,
+    );
+    mock.emit({ type: "resync" });
+    await waitFor(() => expect(inlineIds()).toEqual([103, 101, 100, 102]));
+
+    // 6. Select read thread 100 -> 101 releases and moves to its read position (after 100 and 102).
+    fireEvent.click(sublayer.querySelector('button[data-thread-id="100"]') as HTMLButtonElement);
+    await waitFor(() => expect(hud.getState().threadId).toBe(100));
+    expect(inlineIds()).toEqual([103, 100, 102, 101]);
+
+    // 7. Archiving an active retained thread removes it immediately without leaving a ghost row.
+    fireEvent.click(sublayer.querySelector('button[data-thread-id="103"]') as HTMLButtonElement);
+    await waitFor(() =>
+      expect(sublayer.querySelector('button[data-thread-id="103"]')?.hasAttribute("data-unread")).toBe(false),
+    );
+    expect(inlineIds()[0]).toBe(103);
+    mock.chats = mock.chats.map((c) =>
+      c.id === 103 ? { ...c, archived_at: "2026-12-18T12:05:00Z" } : c,
+    );
+    mock.emit({ type: "resync" });
+    await waitFor(() => expect(inlineIds()).not.toContain(103));
+
+    // 8. Verify no retained presentation state is persisted to localStorage
+    const retainedKeys = Object.keys(localStorage).filter((k) => k.toLowerCase().includes("retain"));
+    expect(retainedKeys).toEqual([]);
   });
 });

@@ -650,38 +650,120 @@ export function chatSubtitle(item: ChatRailItem): string {
 
 /**
  * Stable activity comparator for threads:
- * 1. Unread (`unread > 0`) first.
+ * 1. Unread (`unread > 0`) first — or the currently active thread whose
+ *    read-induced reorder is temporarily deferred until navigation away
+ *    (`retainedUnreadThreadId`).
  * 2. Last active time descending (`updated_at DESC`).
  * 3. Stable ID tiebreak (`id DESC`).
- * Never promotes based on selection or focus.
+ * Never promotes an already-read thread based on selection or focus.
  */
-export function compareThreadsByActivity(a: Chat, b: Chat): number {
-  const aUnread = a.unread > 0 ? 1 : 0;
-  const bUnread = b.unread > 0 ? 1 : 0;
+export function compareThreadsByActivity(
+  a: Chat,
+  b: Chat,
+  retainedUnreadThreadId: number | null = null,
+): number {
+  const aUnread = a.unread > 0 || (retainedUnreadThreadId !== null && a.id === retainedUnreadThreadId) ? 1 : 0;
+  const bUnread = b.unread > 0 || (retainedUnreadThreadId !== null && b.id === retainedUnreadThreadId) ? 1 : 0;
   if (aUnread !== bUnread) return bUnread - aUnread;
   return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
 }
 
 /**
+ * Shared thread filtering and ordering for both inline thread sublayers and
+ * the full-sidebar thread browser page:
+ * - Genuine removal, archive exclusion, and filter exclusion always win over
+ *   temporary read-sort retention (never leaves ghost rows).
+ * - Unread first (plus at most one active `retainedUnreadThreadId`), then
+ *   last-active descending, with stable ID tiebreak.
+ */
+export function rankSidebarThreads(
+  threads: Chat[],
+  parentChatId: number,
+  options: {
+    query?: string;
+    includeArchived?: boolean;
+    limit?: number;
+    retainedUnreadThreadId?: number | null;
+  } = {},
+): Chat[] {
+  const { query = "", includeArchived = false, limit, retainedUnreadThreadId = null } = options;
+  const term = query.trim().toLowerCase();
+  const byId = new Map<number, Chat>();
+  for (const t of threads) {
+    if (t.parent_chat_id !== parentChatId) continue;
+    if (!includeArchived && t.archived_at) continue;
+    if (t.last_message == null) continue;
+    if (term && !displayThreadTitle(t).toLowerCase().includes(term)) continue;
+    byId.set(t.id, t);
+  }
+  const sorted = [...byId.values()].sort((a, b) => compareThreadsByActivity(a, b, retainedUnreadThreadId));
+  return limit !== undefined ? sorted.slice(0, limit) : sorted;
+}
+
+/**
  * Ranks up to `limit` (`K = 4`) inline threads for a parent chat:
  * - Non-archived, non-empty threads belonging to `parentChatId`.
- * - Unread first, then last-active descending, with stable ID tiebreak.
- * - Never injects or promotes the currently selected/focused thread.
+ * - Unread first (respecting deferred read-sort retention for an active
+ *   previously-unread thread), then last-active descending, with stable ID tiebreak.
+ * - Never injects or promotes an already-read selected/focused thread.
  */
 export function rankInlineThreads(
   threads: Chat[],
   parentChatId: number,
   _activeThread?: Chat | null,
   limit = INLINE_THREAD_LIMIT,
+  retainedUnreadThreadId: number | null = null,
 ): Chat[] {
-  const byId = new Map<number, Chat>();
-  for (const t of threads) {
-    if (t.parent_chat_id !== parentChatId) continue;
-    if (t.archived_at) continue;
-    if (t.last_message == null) continue;
-    byId.set(t.id, t);
+  return rankSidebarThreads(threads, parentChatId, {
+    includeArchived: false,
+    limit,
+    retainedUnreadThreadId,
+  });
+}
+
+/**
+ * Local-only presentation state that defers read-induced reordering for an
+ * active thread that was unread when opened, until the user navigates away
+ * (or the thread is archived / profile switches). Never persisted.
+ */
+export type RetainedUnreadThread = {
+  profileId: string | undefined;
+  threadId: number;
+  parentChatId: number | null;
+};
+
+export function sameRetainedUnread(a: RetainedUnreadThread | null, b: RetainedUnreadThread | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.profileId === b.profileId && a.threadId === b.threadId && a.parentChatId === b.parentChatId;
+}
+
+export function nextRetainedUnreadThread(
+  prev: RetainedUnreadThread | null,
+  params: {
+    profileId: string | undefined;
+    activeThread: Chat | null;
+    chats: Chat[];
+  },
+): RetainedUnreadThread | null {
+  const { profileId, activeThread, chats } = params;
+  const scopedPrev = prev && prev.profileId === profileId ? prev : null;
+  if (!activeThread) return null;
+
+  const live = chats.find((c) => c.id === activeThread.id) ?? activeThread;
+  if (live.archived_at) return null;
+
+  const parentChatId = live.parent_chat_id ?? activeThread.parent_chat_id ?? null;
+  if (scopedPrev && scopedPrev.threadId === activeThread.id) {
+    return scopedPrev.parentChatId === parentChatId
+      ? scopedPrev
+      : { profileId, threadId: activeThread.id, parentChatId };
   }
-  return [...byId.values()].sort(compareThreadsByActivity).slice(0, limit);
+
+  if (live.unread > 0 || activeThread.unread > 0) {
+    return { profileId, threadId: activeThread.id, parentChatId };
+  }
+  return null;
 }
 
 /**
@@ -689,7 +771,12 @@ export function rankInlineThreads(
  * stable ID tiebreak), then unchatted bots, then read-only bot-to-bot chats
  * (last-active descending, stable ID tiebreak).
  */
-export function chatRailItems(chats: Chat[], me: string, fresh: BotSummary[] = []): ChatRailItem[] {
+export function chatRailItems(
+  chats: Chat[],
+  me: string,
+  fresh: BotSummary[] = [],
+  retainedUnreadParentId: number | null = null,
+): ChatRailItem[] {
   // Fallback local rollup for older servers that don't yet emit `thread_summary`.
   const fallbackByParent = new Map<number, { total: number; unread: number; working: number }>();
   for (const c of chats) {
@@ -738,8 +825,10 @@ export function chatRailItems(chats: Chat[], me: string, fresh: BotSummary[] = [
     }
   }
   writable.sort((a, b) => {
-    const aUnread = a.unread + a.threadUnread > 0 ? 1 : 0;
-    const bUnread = b.unread + b.threadUnread > 0 ? 1 : 0;
+    const aUnread =
+      a.unread + a.threadUnread > 0 || (retainedUnreadParentId !== null && a.chatId === retainedUnreadParentId) ? 1 : 0;
+    const bUnread =
+      b.unread + b.threadUnread > 0 || (retainedUnreadParentId !== null && b.chatId === retainedUnreadParentId) ? 1 : 0;
     if (aUnread !== bUnread) return bUnread - aUnread;
     const byAt = (b.at ?? "").localeCompare(a.at ?? "");
     if (byAt !== 0) return byAt;
@@ -937,6 +1026,7 @@ function ChatThreadSublayer({
   threadTotal,
   fallbackThreads,
   activeThread,
+  retainedUnreadThreadId,
   onSelectThread,
   onOpenAllThreads,
   onReorderMotion,
@@ -947,6 +1037,7 @@ function ChatThreadSublayer({
   threadTotal: number;
   fallbackThreads: Chat[];
   activeThread: Chat | null;
+  retainedUnreadThreadId: number | null;
   onSelectThread: (thread: Chat) => void;
   onOpenAllThreads: (parentChatId: number, parentTitle: string, total: number, triggerEl: HTMLButtonElement | null) => void;
   onReorderMotion?: (durationMs: number) => void;
@@ -976,8 +1067,8 @@ function ChatThreadSublayer({
   }, [fallbackThreads, hubThreads.chats]);
 
   const ranked = useMemo(
-    () => rankInlineThreads(source, parentChatId, activeThread, INLINE_THREAD_LIMIT),
-    [source, parentChatId, activeThread],
+    () => rankInlineThreads(source, parentChatId, activeThread, INLINE_THREAD_LIMIT, retainedUnreadThreadId),
+    [source, parentChatId, activeThread, retainedUnreadThreadId],
   );
   const rankedKeys = useMemo(() => ranked.map((t) => `t${t.id}`), [ranked]);
   useReorderFlip(threadListRef, rankedKeys, {
@@ -1220,6 +1311,7 @@ function SidebarThreadsPage({
   parentTitle,
   totalThreads,
   activeThread,
+  retainedUnreadThreadId,
   fallbackThreads,
   phase,
   overlay,
@@ -1231,6 +1323,7 @@ function SidebarThreadsPage({
   parentTitle: string;
   totalThreads: number;
   activeThread: Chat | null;
+  retainedUnreadThreadId: number | null;
   fallbackThreads: Chat[];
   phase: "enter" | "open" | "closing";
   overlay: boolean;
@@ -1274,18 +1367,13 @@ function SidebarThreadsPage({
   });
 
   const threads = useMemo(() => {
-    const byId = new Map<number, Chat>();
     const source = pages.chats.length > 0 || pages.loaded ? pages.chats : fallbackThreads;
-    const term = q.trim().toLowerCase();
-    for (const t of source) {
-      if (t.parent_chat_id !== parentChatId) continue;
-      if (!includeArchived && t.archived_at) continue;
-      if (t.last_message == null) continue;
-      if (term && !displayThreadTitle(t).toLowerCase().includes(term)) continue;
-      byId.set(t.id, t);
-    }
-    return [...byId.values()].sort(compareThreadsByActivity);
-  }, [pages.chats, pages.loaded, fallbackThreads, parentChatId, includeArchived, q]);
+    return rankSidebarThreads(source, parentChatId, {
+      query: q,
+      includeArchived,
+      retainedUnreadThreadId,
+    });
+  }, [pages.chats, pages.loaded, fallbackThreads, parentChatId, includeArchived, q, retainedUnreadThreadId]);
 
   const threadKeys = useMemo(() => threads.map((t) => `t${t.id}`), [threads]);
   useReorderFlip(threadListRef, threadKeys, {
@@ -1498,7 +1586,41 @@ export function ChatRail({
   onSelectThread?: (thread: Chat) => void;
   onClose?: () => void;
 }) {
-  const items = useMemo(() => chatRailItems(chats, me, fresh), [chats, me, fresh]);
+  const [retainedUnread, setRetainedUnread] = useState<RetainedUnreadThread | null>(() =>
+    nextRetainedUnreadThread(null, { profileId, activeThread, chats }),
+  );
+  const effectiveRetainedUnread = nextRetainedUnreadThread(retainedUnread, {
+    profileId,
+    activeThread,
+    chats,
+  });
+  if (!sameRetainedUnread(retainedUnread, effectiveRetainedUnread)) {
+    setRetainedUnread(effectiveRetainedUnread);
+  }
+  const retainedUnreadThreadId = effectiveRetainedUnread?.threadId ?? null;
+  const retainedUnreadParentId = effectiveRetainedUnread?.parentChatId ?? null;
+
+  const handleSelectThread = useCallback(
+    (thread: Chat) => {
+      // Capture pre-read unread status before selection triggers markRead to avoid any one-frame flash.
+      if (!thread.archived_at && thread.unread > 0) {
+        setRetainedUnread({
+          profileId,
+          threadId: thread.id,
+          parentChatId: thread.parent_chat_id ?? null,
+        });
+      } else if (effectiveRetainedUnread?.threadId !== thread.id) {
+        setRetainedUnread(null);
+      }
+      onSelectThread?.(thread);
+    },
+    [profileId, effectiveRetainedUnread, onSelectThread],
+  );
+
+  const items = useMemo(
+    () => chatRailItems(chats, me, fresh, retainedUnreadParentId),
+    [chats, me, fresh, retainedUnreadParentId],
+  );
   const writable = useMemo(() => items.filter((i) => !i.readOnly), [items]);
   const readOnly = useMemo(() => items.filter((i) => i.readOnly), [items]);
   const navRef = useRef<HTMLElement>(null);
@@ -1784,7 +1906,8 @@ export function ChatRail({
               threadTotal={item.threadTotal}
               fallbackThreads={threadsByParent.get(item.chatId) ?? []}
               activeThread={activeThread && activeThread.parent_chat_id === item.chatId ? activeThread : null}
-              onSelectThread={onSelectThread}
+              retainedUnreadThreadId={retainedUnreadParentId === item.chatId ? retainedUnreadThreadId : null}
+              onSelectThread={handleSelectThread}
               onOpenAllThreads={openThreadsPage}
               onReorderMotion={notifyReorderMotion}
             />
@@ -1845,10 +1968,11 @@ export function ChatRail({
             parentTitle={pageTarget.parentTitle}
             totalThreads={pageTarget.total}
             activeThread={activeThread && activeThread.parent_chat_id === pageTarget.parentChatId ? activeThread : null}
+            retainedUnreadThreadId={retainedUnreadParentId === pageTarget.parentChatId ? retainedUnreadThreadId : null}
             fallbackThreads={threadsByParent.get(pageTarget.parentChatId) ?? []}
             phase={pagePhase}
             overlay={overlay}
-            onSelectThread={onSelectThread}
+            onSelectThread={handleSelectThread}
             onBack={closeThreadsPage}
             onClose={onClose}
           />

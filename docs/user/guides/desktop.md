@@ -251,11 +251,15 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   the left chat sidebar displays two-line chat rows with two-letter monogram
   tiles, honest status/thread subtitles, and a bounded inline thread sublayer
   (up to four threads beneath an expanded chat, sorted unread-first then by
-  last active time without promoting the selected thread; unread dots mark
-  unread threads separately from the raised selection pill). Chat rows,
-  expanded bot groups, and visible thread rows animate smoothly into their new
-  positions when unread or activity updates change their order (instant under
-  reduced motion). Clicking another
+  last active time without promoting an already-read selected thread; unread
+  dots mark unread threads separately from the raised selection pill). Opening
+  an unread thread marks it read and clears its unread indicator immediately
+  while holding its sidebar row in place until you navigate away, then smoothly
+  animates rows into their updated unread-first/activity order in both the
+  inline list and the full thread-list page (instant under reduced motion).
+  Chat rows, expanded bot groups, and visible thread rows animate smoothly into
+  their new positions when unread or activity updates change their order
+  (instant under reduced motion). Clicking another
   bot smoothly animates bot-section expansion and collapse (instant under
   reduced motion). Clicking **All N threads · Filter…** pushes a full-sidebar
   thread browser page in from the right (with Back / **Esc** sliding it right
