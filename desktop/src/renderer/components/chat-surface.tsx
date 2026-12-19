@@ -452,7 +452,7 @@ function MessageList({
     content = list.map((m, i) => (
       <MessageView
         key={m.id}
-        chat={chat}
+        chatId={chat.id}
         m={m}
         me={me}
         inThread={inThread}
@@ -512,7 +512,7 @@ function MessageList({
         <div ref={column} className={styles.column}>
           {root && (
             <MessageView
-              chat={root.chat}
+              chatId={root.chat.id}
               m={root.m}
               me={me}
               inThread
