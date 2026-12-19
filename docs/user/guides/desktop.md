@@ -150,7 +150,7 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Non-image attachments show their filename and remove button. Unsent
   attachments — including uploaded files, images, in-progress or failed uploads
   (with **Retry**), and pasted-text cards — stay attached to their chat or
-  thread across chat, thread, view (Focus, Full, Side, Canvas), and profile
+  thread across chat, thread, view (Full, Side, Pill, Canvas), and profile
   switches without leaking between contexts, and are cleared only on successful
   send or explicit removal (`desktop/src/renderer/draft-store.ts`). Across an
   app refresh or restart, already-uploaded attachment references persist
@@ -289,7 +289,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   popover, a reply quote, the thread, and then **Full** (collapsing directly to
   the Pill). Docked (**Side**), Esc closes only the reply and the thread.
 - **⌘K** opens global search, always centered across the full window (whether the
-  companion is floating, docked left/right, or resized) over a scrim; the
+  companion is full-area, docked left/right, collapsed to the pill, or resized) over a scrim; the
   companion stays as it is underneath, and blocking app dialogs stay above it.
   - Type any text to search bots, threads, chats, tasks, docs, and blobs
     together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
@@ -418,7 +418,7 @@ Click the Axe icon in the macOS menu bar.
 - Quit actions:
   - **Quit Axe** (`⌘Q`): quits the Electron app while leaving the `launchd`
     daemons running.
-  - **Quit Desktop & Stop Local Daemons**: stops and unloads the `launchd`
+  - **Quit Axe & Stop Local Daemons**: stops and unloads the `launchd`
     agents before quitting.
 
 If a local node has active runs when you switch profiles, restart, stop, or
@@ -443,9 +443,9 @@ launchctl print "gui/$(id -u)/io.axe-os.node" | head -n 20
   `Local Node: Stopped` (and `Server: Local … · Stopped`), the plists are
   removed, and `launchctl print` reports the service is not found. Clicking
   **Restart Local Daemons** brings them back to `Running`.
-- After **Quit Desktop** (`⌘Q`): the app exits, the menu bar icon disappears,
+- After **Quit Axe** (`⌘Q`): the app exits, the menu bar icon disappears,
   and `launchctl print` still shows the daemons running; relaunching Axe
-  Desktop adopts them without restarting.
+  adopts them without restarting.
 
 ## 5b. A local node on a remote server
 
@@ -765,7 +765,7 @@ To remove Axe and all local state from a Mac:
          ~/Library/LaunchAgents/io.axe-os.node.plist
    ```
 
-3. **Remove the `axe` PATH symlink** (only if it points into `Axe.app` or an older `Axe Desktop.app`;
+3. **Remove the `axe` PATH symlink** (only if it points into `Axe Desktop.app` or `Axe.app`;
    restore `axe.bak` if you previously switched from your own `axe`):
 
    ```sh
