@@ -1322,6 +1322,37 @@ export class AxeDataHub {
         }
         return res as HubActionResult<A>;
       }
+      case "startThread": {
+        if (!this.transport.startThread) {
+          return { ok: false, status: 501, error: "starting a thread directly is not supported" } as HubActionResult<A>;
+        }
+        const res = await this.transport.startThread({
+          chatId: a.chatId,
+          text: a.text,
+          ...(a.refs?.length ? { refs: a.refs } : {}),
+          attachments: a.attachments,
+          idempotencyKey: a.idempotencyKey,
+          ...(a.replyTo !== undefined ? { replyTo: a.replyTo } : {}),
+          ...(a.title !== undefined ? { title: a.title } : {}),
+        });
+        if (res.ok) {
+          const { message, thread } = res.value;
+          const hadThread = this.chats.has(thread.id);
+          this.applyIncomingMessage(message, undefined, undefined, true);
+          const seq = ++this.liveSeq;
+          this.upsertChat(thread, seq);
+          this.addChatToList(thread.id);
+          this.syncThreadSlicesForChat(thread);
+          this.bumpThreadSummary(a.chatId, message.id, thread.id, null, seq);
+          if (!hadThread) {
+            this.adjustParentThreadSummary(a.chatId, 1, 0, seq);
+          }
+          if (thread.last_message == null) this.ensureEmptyThreadSlice(thread.id);
+          this.notifyChatsAndSearches();
+          this.notifyMessages(a.chatId);
+        }
+        return res as HubActionResult<A>;
+      }
       case "updateChat": {
         if (!this.transport.updateChat) {
           return { ok: false, status: 501, error: "chat updates are not supported" } as HubActionResult<A>;

@@ -7054,10 +7054,13 @@ enum ChatCmd {
         #[arg(long)]
         reply_to: Option<i64>,
         /// Post in the thread on this message of CHAT (opened on first use)
-        #[arg(long, value_name = "MSG")]
+        #[arg(long, value_name = "MSG", conflicts_with = "new_thread")]
         thread: Option<String>,
-        /// Optional title when opening a new thread (requires --thread; never overwrites an existing thread's title)
-        #[arg(long, requires = "thread", value_name = "TITLE")]
+        /// Post the message in CHAT, open a new thread on it, and wake bots only in that thread
+        #[arg(long, conflicts_with = "thread")]
+        new_thread: bool,
+        /// Optional title when opening a new thread (requires --thread or --new-thread; never overwrites an existing thread's title)
+        #[arg(long, value_name = "TITLE")]
         thread_title: Option<String>,
         /// A typed reference (task:3089, doc:PATH, ...); repeat
         #[arg(long = "ref")]
@@ -10985,6 +10988,7 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             args,
             reply_to,
             thread,
+            new_thread,
             thread_title,
             refs,
             file,
@@ -10993,6 +10997,9 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             buttons,
             json,
         } => {
+            if thread_title.is_some() && thread.is_none() && !*new_thread {
+                anyhow::bail!("--thread-title requires --thread or --new-thread");
+            }
             // The values after CHAT: the text, unless it comes from a file,
             // or there are only attachments and the one value is the chat.
             let only_files = (!file.is_empty() || !blob.is_empty())
@@ -11056,6 +11063,24 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_nanos())
             );
+            if *new_thread {
+                let mut body = json!({"text": text, "reply_to": reply_to, "refs": refs,
+                    "attachments": attachments, "buttons": buttons, "idempotency_key": key,
+                    "client": HEADLESS_CLI,
+                    "client_version": axe_core::version::VERSION});
+                if let Some(t) = thread_title {
+                    body["title"] = json!(t);
+                }
+                let v: Value = c.send("POST", &format!("{}/threads", base(chat)), body)?;
+                if *json {
+                    return print_json(&v);
+                }
+                println!(
+                    "sent #{} in chat {chat} (thread {})",
+                    v["message"]["id"], v["thread"]["id"]
+                );
+                return Ok(());
+            }
             let v: Value = c.send(
                 "POST",
                 &format!("{}/messages", base(chat)),

@@ -194,6 +194,7 @@ export class MockApi implements AxeApi {
         editMessage: (chatId, msgId, body) => this.editMessage(chatId, msgId, body),
         pressButton: (chatId, msgId, data, idempotencyKey) => this.pressButton(chatId, msgId, data, idempotencyKey),
         openThread: (chatId, msgId) => this.openThread(chatId, msgId),
+        startThread: (m) => this.startThread(m),
         updateChat: (chatId, body) => this.updateChat(chatId, body),
         pairChat: (bot) => this.pairChat(bot),
         markRead: (chatId, seq) => this.markRead(chatId, seq),
@@ -885,6 +886,58 @@ export class MockApi implements AxeApi {
       if (root) root.thread = { chat_id: t.id, reply_count: 0, last_at: null, unread: 0 };
       this.emit({ type: "thread_created", chat_id: chatId, root_message_id: msgId, thread: structuredClone(t) });
       return { ok: true as const, value: structuredClone(t) };
+    });
+  }
+  startThread(m: {
+    chatId: number;
+    text: string;
+    refs?: string[];
+    attachments: Attachment[];
+    idempotencyKey: string;
+    replyTo?: number;
+    title?: string;
+  }) {
+    return this.reply("startThread", [m], () => {
+      const c = this.chats.find((x) => x.id === m.chatId);
+      if (!c) return { ok: false as const, status: 404, error: "not found" };
+      if (c.kind !== "direct") {
+        return { ok: false as const, status: 400, error: `chat ${c.id} is a ${c.kind} chat: threads open on messages of direct chats only (one layer)` };
+      }
+      if (!this.isMember(c)) return { ok: false as const, status: 403, error: `${this.state.principal} is not a member of chat ${c.id}` };
+      if (c.archived_at) return { ok: false as const, status: 400, error: `chat ${c.id} is archived: unarchive it to post` };
+      const k = `${m.chatId}:${m.idempotencyKey}`;
+      const prior = this.keys.get(k);
+      if (prior !== undefined) {
+        const msg = this.messages.get(m.chatId)!.find((x) => x.id === prior)!;
+        const existing = this.chats.find((x) => x.kind === "thread" && x.root_message_id === prior);
+        if (!existing) {
+          return { ok: false as const, status: 400, error: `idempotency_key was already used by message #${prior} without a thread` };
+        }
+        if (existing.archived_at) {
+          return { ok: false as const, status: 400, error: `thread ${existing.id} is archived: unarchive it to post` };
+        }
+        return { ok: true as const, value: { message: structuredClone(msg), thread: structuredClone(existing) } };
+      }
+      if (!m.text.trim() && m.attachments.length === 0) {
+        return { ok: false as const, status: 400, error: "text must not be empty" };
+      }
+      if (m.replyTo !== undefined && !this.messages.get(m.chatId)!.some((x) => x.id === m.replyTo)) {
+        return { ok: false as const, status: 404, error: `message ${m.replyTo} of chat ${m.chatId} not found` };
+      }
+      const msg = this.say(m.chatId, this.state.principal, m.text, { attachments: m.attachments, replyTo: m.replyTo, refs: m.refs });
+      this.keys.set(k, msg.id);
+      const flatTitle = m.title?.trim() || m.text.trim().replace(/\s+/g, " ").slice(0, 80) || `thread on #${msg.id}`;
+      const t = chatOf(++this.next, c.members.map((x) => x.principal), {
+        kind: "thread",
+        parent_chat_id: m.chatId,
+        root_message_id: msg.id,
+        title: flatTitle,
+      });
+      this.chats.push(t);
+      this.messages.set(t.id, []);
+      msg.thread = { chat_id: t.id, reply_count: 0, last_at: null, unread: 0 };
+      this.emit({ type: "thread_created", chat_id: m.chatId, root_message_id: msg.id, thread: structuredClone(t) });
+      return { ok: true as const, value: { message: structuredClone(msg), thread: structuredClone(t) } };
     });
   }
   updateChat(chatId: number, body: import("@axe-os/api-types").ChatEditBody) {
@@ -1652,6 +1705,7 @@ export function withMockHub(
       editMessage: nope,
       pressButton: nope,
       openThread: nope,
+      startThread: nope,
       pairChat: nope,
       markRead: nope,
     },

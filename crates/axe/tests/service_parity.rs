@@ -1855,3 +1855,62 @@ fn s4b_runtimes_setup_owner_label_runs_meta_parity() {
     assert_eq!(h_lbl.0, 403, "{h_lbl:?}");
     assert_eq!(h_lbl, d_lbl);
 }
+
+#[test]
+fn chat_thread_start_matches_over_http_and_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = common::Server::start(dir.path());
+    let host = Db::open(&srv);
+    let owner = owner();
+    let tok = srv.token().unwrap();
+
+    // Create a direct chat with a bot so thread_start has a valid direct parent.
+    srv.ok(&["bot", "add", "alpha"]);
+    let (st, created) = http(
+        &srv,
+        &tok,
+        "POST",
+        "/api/chats/pair",
+        json!({"with": "alpha"}),
+    );
+    assert_eq!(st, 200, "{created}");
+    let chat_id = created["id"].as_i64().unwrap();
+    let path = format!("/api/chats/{chat_id}/threads");
+
+    // 1. Atomic create via HTTP (201) + idempotent replay via Service::dispatch (200) match.
+    let body = json!({
+        "text": "Parity thread start",
+        "title": "Parity Thread",
+        "idempotency_key": "parity-thread-start-1",
+        "client": "headless_cli",
+    });
+    let (h_st, h_val) = http(&srv, &tok, "POST", &path, body.clone());
+    assert_eq!(h_st, 201, "{h_val}");
+    let (d_st, d_val) = dispatch(&host, &owner, "POST", &path, body);
+    assert_eq!(d_st, 200, "{d_val}");
+    assert_eq!(h_val["message"]["id"], d_val["message"]["id"]);
+    assert_eq!(h_val["thread"]["id"], d_val["thread"]["id"]);
+    assert_eq!(h_val["thread"]["title"], "Parity Thread");
+
+    // 2. Single-level rejection on the created thread matches identically (400).
+    let thread_id = h_val["thread"]["id"].as_i64().unwrap();
+    let nested_path = format!("/api/chats/{thread_id}/threads");
+    let nested_body = json!({
+        "text": "Nested",
+        "client": "headless_cli",
+    });
+    assert_eq!(
+        http(&srv, &tok, "POST", &nested_path, nested_body.clone()),
+        dispatch(&host, &owner, "POST", &nested_path, nested_body),
+    );
+
+    // 3. Empty message refusal matches identically (400).
+    let empty_body = json!({
+        "text": "   ",
+        "client": "headless_cli",
+    });
+    assert_eq!(
+        http(&srv, &tok, "POST", &path, empty_body.clone()),
+        dispatch(&host, &owner, "POST", &path, empty_body),
+    );
+}

@@ -1016,6 +1016,12 @@ export const validate = {
         const [chatId, msgId] = validate.chatMsg(r.chatId, r.msgId);
         return [{ type: "openThread", chatId, msgId }] as const;
       }
+      case "startThread": {
+        const [m] = validate.sendMessage(r);
+        let title: string | undefined;
+        if (r.title !== undefined) title = text(r.title, "title", 200);
+        return [{ type: "startThread", ...m, ...(title !== undefined ? { title } : {}) }] as const;
+      }
       case "pairChat": {
         const [bot] = validate.pairChat(r.bot);
         return [{ type: "pairChat", bot }] as const;

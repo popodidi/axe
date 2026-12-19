@@ -4388,3 +4388,286 @@ fn bot_manages_titles_and_archives_in_own_owner_chats_only() {
     assert_eq!(v["title"], "Owner Final");
     assert_eq!(v["policy"]["bot_wake"], "mention");
 }
+
+/// Atomic send-and-thread (`POST /api/chats/{id}/threads` and `axe chat send --new-thread`):
+/// persists one root message in the direct chat, creates one thread, queues durable wakes
+/// ONLY in the thread context (zero parent-context wakes), delivers root text/attachments/
+/// mentions/refs to the actual claimed thread-context bot run without duplicate messages,
+/// routes the bot's reply into the thread, stays idempotent across retries and concurrent
+/// races, and enforces single-level, membership, empty, and archive checks.
+#[test]
+fn atomic_send_and_thread_real_bot_context_idempotency_races_and_guards() {
+    let sdir = tempfile::tempdir().unwrap();
+    let srv = Server::start(sdir.path());
+    add_bot(&srv, sdir.path(), "alpha");
+    let direct: Value = serde_json::from_str(&srv.ok(&[
+        "chat",
+        "new",
+        "--with",
+        "bot:alpha",
+        "--title",
+        "alpha",
+        "--json",
+    ]))
+    .unwrap();
+    let direct_id = direct["id"].as_i64().unwrap();
+
+    // Upload a real attachment file via CLI `--new-thread`, with mention, ref, and explicit title.
+    let fpath = sdir.path().join("spec.txt");
+    std::fs::write(&fpath, "atomic thread attachment body").unwrap();
+    let started: Value = serde_json::from_str(&srv.ok(&[
+        "chat",
+        "send",
+        &direct_id.to_string(),
+        "--new-thread",
+        "--thread-title",
+        "Slash Thread Launch",
+        "--file",
+        fpath.to_str().unwrap(),
+        "--ref",
+        "task:4031",
+        "@alpha please investigate this in a thread",
+        "--json",
+    ]))
+    .unwrap();
+    let root_id = started["message"]["id"].as_i64().unwrap();
+    let thread_id = started["thread"]["id"].as_i64().unwrap();
+    assert_eq!(started["message"]["chat_id"], direct_id);
+    assert_eq!(started["message"]["thread"]["chat_id"], thread_id);
+    assert_eq!(started["thread"]["kind"], "thread");
+    assert_eq!(started["thread"]["parent_chat_id"], direct_id);
+    assert_eq!(started["thread"]["root_message_id"], root_id);
+    assert_eq!(started["thread"]["title"], "Slash Thread Launch");
+
+    // Zero messages fabricated inside the thread before the bot replies.
+    let thread_msgs_before: Value =
+        serde_json::from_str(&srv.ok(&["chat", "log", &thread_id.to_string(), "--json"])).unwrap();
+    assert_eq!(thread_msgs_before.as_array().unwrap().len(), 0);
+
+    // Zero parent-context wakes; exactly one durable thread-context wake.
+    let mut conn = Connection::open(&srv.db).unwrap();
+    let parent_wakes: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM bot_wakes w
+             JOIN bot_contexts c ON c.id=w.context_id
+             WHERE c.chat_id=?1",
+            [direct_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(parent_wakes, 0, "parent chat must never be woken");
+
+    // Claim the actual bot run and verify its real context and rendered prompt.
+    let claimed = {
+        let tx = conn.transaction().unwrap();
+        let c = bot::claim(
+            &tx,
+            "alpha",
+            None,
+            "claim-1",
+            "node-1",
+            "gen-1",
+            9_999_999_999,
+        )
+        .unwrap()
+        .expect("bot alpha must be woken in the new thread context");
+        tx.commit().unwrap();
+        c
+    };
+    assert_eq!(
+        claimed.context.as_deref(),
+        Some(chat::context_key(thread_id).as_str()),
+        "claimed run must execute in the thread context, not parent"
+    );
+    assert_eq!(claimed.wakes.len(), 1);
+    let line = bot::wake_line(&claimed.wakes[0]);
+    assert!(
+        line.contains(&format!("in thread {thread_id}")),
+        "wake line must name the thread to reply in: {line}"
+    );
+    assert!(
+        line.contains("@alpha please investigate this in a thread"),
+        "wake line must carry the root message text & mention: {line}"
+    );
+    assert!(
+        line.contains(&format!("axe chat file {direct_id} {root_id}")),
+        "wake line must point attachment download at the parent chat owning the root message: {line}"
+    );
+    assert!(
+        line.contains("task:4031"),
+        "wake line must carry refs: {line}"
+    );
+    // Must not falsely say `re #<root>` pointing to itself.
+    assert!(
+        !line.contains(&format!("re #{root_id}")),
+        "root wake must not self-quote: {line}"
+    );
+
+    // Bot replies using its run context (`AXE_BOT_CONTEXT=axe_chat:<thread>`): reply lands in thread!
+    let bot_out = srv
+        .cli(&["chat", "send", "On it in the thread", "--json"])
+        .env("AXE_TOKEN", common::key_for(&srv.db, "bot:alpha"))
+        .env("AXE_ACTOR", "bot:alpha")
+        .env("AXE_BOT", "alpha")
+        .env("AXE_BOT_CONTEXT", chat::context_key(thread_id))
+        .output()
+        .unwrap();
+    assert!(bot_out.status.success(), "{bot_out:?}");
+    let bot_reply: Value = serde_json::from_slice(&bot_out.stdout).unwrap();
+    assert_eq!(bot_reply["chat_id"], thread_id);
+    let thread_msgs_after: Value =
+        serde_json::from_str(&srv.ok(&["chat", "log", &thread_id.to_string(), "--json"])).unwrap();
+    assert_eq!(thread_msgs_after.as_array().unwrap().len(), 1);
+    assert_eq!(thread_msgs_after[0]["text"], "On it in the thread");
+
+    // Concurrent racing requests with the same idempotency_key produce exactly 1 root, 1 thread, 1 wake.
+    let race_key = "race-atomic-thread-1";
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let db_path = srv.db.clone();
+        handles.push(std::thread::spawn(move || {
+            let mut c = Connection::open(&db_path).unwrap();
+            c.busy_timeout(Duration::from_secs(5)).unwrap();
+            chat::post_and_thread(
+                &mut c,
+                &chat::NoopSink,
+                "owner",
+                direct_id,
+                &Post {
+                    text: "Concurrent launch".into(),
+                    idempotency_key: Some(race_key.into()),
+                    client: "axe_desktop_app".into(),
+                    ..Post::default()
+                },
+                None,
+                (T0 + 10) * 1000,
+            )
+            .unwrap()
+        }));
+    }
+    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    let new_count = results.iter().filter(|(_, new)| *new).count();
+    assert_eq!(
+        new_count, 1,
+        "exactly one concurrent request creates the root/thread"
+    );
+    let first_root = results[0].0.message.id;
+    let first_thread = results[0].0.thread.id;
+    for (res, _) in &results {
+        assert_eq!(res.message.id, first_root);
+        assert_eq!(res.thread.id, first_thread);
+    }
+    let race_wakes: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM bot_wakes WHERE chat_message_ref=?1",
+            [first_root],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        race_wakes, 1,
+        "exactly one wake queued across concurrent retries"
+    );
+
+    // Nested thread (single-level guard): rejected cleanly with clear reason.
+    let nested_err = chat::post_and_thread(
+        &mut conn,
+        &chat::NoopSink,
+        "owner",
+        thread_id,
+        &Post {
+            text: "Nested attempt".into(),
+            client: "axe_desktop_app".into(),
+            ..Post::default()
+        },
+        None,
+        (T0 + 20) * 1000,
+    )
+    .unwrap_err();
+    assert!(
+        nested_err.to_string().contains("one layer"),
+        "{nested_err:#}"
+    );
+
+    // Empty message with no attachments: rejected cleanly.
+    let empty_err = chat::post_and_thread(
+        &mut conn,
+        &chat::NoopSink,
+        "owner",
+        direct_id,
+        &Post {
+            text: "   ".into(),
+            client: "axe_desktop_app".into(),
+            ..Post::default()
+        },
+        None,
+        (T0 + 21) * 1000,
+    )
+    .unwrap_err();
+    assert!(empty_err.to_string().contains("empty"), "{empty_err:#}");
+
+    // Non-member: rejected with Forbidden.
+    add_bot(&srv, sdir.path(), "outsider");
+    let non_member_err = chat::post_and_thread(
+        &mut conn,
+        &chat::NoopSink,
+        "bot:outsider",
+        direct_id,
+        &Post {
+            text: "Unauthorized".into(),
+            client: "headless_cli".into(),
+            ..Post::default()
+        },
+        None,
+        (T0 + 22) * 1000,
+    )
+    .unwrap_err();
+    assert!(
+        non_member_err.to_string().contains("not a member")
+            || non_member_err.to_string().contains("not found"),
+        "{non_member_err:#}"
+    );
+
+    // Archived thread: idempotency retry after archiving is rejected (no implicit unarchive).
+    srv.ok(&["chat", "archive", &first_thread.to_string()]);
+    let archived_retry_err = chat::post_and_thread(
+        &mut conn,
+        &chat::NoopSink,
+        "owner",
+        direct_id,
+        &Post {
+            text: "Concurrent launch".into(),
+            idempotency_key: Some(race_key.into()),
+            client: "axe_desktop_app".into(),
+            ..Post::default()
+        },
+        None,
+        (T0 + 23) * 1000,
+    )
+    .unwrap_err();
+    assert!(
+        archived_retry_err.to_string().contains("archived"),
+        "{archived_retry_err:#}"
+    );
+
+    // Archived parent chat: rejected cleanly.
+    srv.ok(&["chat", "archive", &direct_id.to_string()]);
+    let archived_parent_err = chat::post_and_thread(
+        &mut conn,
+        &chat::NoopSink,
+        "owner",
+        direct_id,
+        &Post {
+            text: "In archived parent".into(),
+            client: "axe_desktop_app".into(),
+            ..Post::default()
+        },
+        None,
+        (T0 + 24) * 1000,
+    )
+    .unwrap_err();
+    assert!(
+        archived_parent_err.to_string().contains("archived"),
+        "{archived_parent_err:#}"
+    );
+}

@@ -29,8 +29,16 @@
  * Esc cancels it, and a send clears it (a failed send keeps it).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import type { Chat } from "../../shared/api-types";
 import { MentionEditor, type MentionEditorHandle } from "./mention-editor";
 import type { SerializedComposer } from "./mention-schema";
+import {
+  COMPOSER_PLACEHOLDER,
+  DEFAULT_SLASH_COMMANDS,
+  resolveSlashCommand,
+  type SlashCommandContext,
+  type SlashCommandRegistry,
+} from "./slash-commands";
 import { newKey, unwrap, useAxe } from "../api";
 import {
   draftContextKey,
@@ -195,17 +203,31 @@ export function Composer({
   chatId,
   create,
   onCreated,
+  onThreadStarted,
   me,
   variant,
-  placeholder,
+  placeholder = COMPOSER_PLACEHOLDER,
+  ariaLabel,
+  ariaDescription,
+  composerContext,
+  chatKind,
+  canThread = variant === "primary",
+  slashCommands = DEFAULT_SLASH_COMMANDS,
 }: {
   /** null: a draft thread, created by the first send (`create`). */
   chatId: number | null;
   create?: () => Promise<number>;
   onCreated?: (id: number) => void;
+  onThreadStarted?: (thread: Chat) => void;
   me: string;
   variant: "primary" | "thread";
-  placeholder: string;
+  placeholder?: string;
+  ariaLabel?: string;
+  ariaDescription?: string;
+  composerContext?: string;
+  chatKind?: string | null;
+  canThread?: boolean;
+  slashCommands?: SlashCommandRegistry;
 }) {
   const api = useAxe();
   const links = useLinkDispatch();
@@ -504,6 +526,13 @@ export function Composer({
     }
   };
 
+  const slashContext: SlashCommandContext = {
+    variant,
+    chatKind,
+    canThread,
+    inThread: variant === "thread" || chatKind === "thread",
+  };
+
   const send = async () => {
     if (sending) return;
     if (files.some((f) => f.status === "uploading")) return setError("Wait for the upload to finish");
@@ -514,6 +543,17 @@ export function Composer({
     const sendText = ser.text;
     const sendRefs = ser.refs;
     if (!sendText.trim() && !attachments.length) return;
+    // Dispatch registered leading `/command` through the command registry so
+    // Composer never branches on specific command names. Unknown commands and
+    // normal text/code/URLs fall through to ordinary sendMessage unchanged.
+    const matchedCommand = resolveSlashCommand(slashCommands, sendText);
+    if (matchedCommand) {
+      const avail = matchedCommand.descriptor.availability(slashContext);
+      if (!avail.available) {
+        setError(avail.reason);
+        return;
+      }
+    }
     // The same text, reply and attachments retried keep their key: the server returns the first post.
     const replyTo = reply?.id;
     const atts = attachments.map((a) => a.sha256).join(",");
@@ -530,7 +570,49 @@ export function Composer({
       setLocalSending(true);
     }
     setError("");
+    setNote("");
     try {
+      if (matchedCommand) {
+        const outcome = await matchedCommand.descriptor.execute(
+          {
+            args: matchedCommand.parsed.args,
+            refs: sendRefs,
+            attachments,
+            ...(replyTo !== undefined ? { replyTo } : {}),
+            idempotencyKey,
+          },
+          {
+            chatId,
+            api,
+            onThreadStarted,
+            showNote: (m) => setNote(m),
+            focusEditor: () => editor.current?.focus(),
+            ensureCommandPrefix: (name) => editor.current?.ensureCommandPrefix(name),
+          },
+        );
+        if (outcome.outcome === "needs_input") {
+          setNote(outcome.note);
+          return;
+        }
+        if (outcome.outcome === "unavailable") {
+          setError(outcome.error);
+          return;
+        }
+        if (replyTo && chatId !== null) hud.getState().replyTo(chatId, null);
+        touched.current = true;
+        refsRef.current = [];
+        setText("");
+        editor.current?.clear();
+        if (contextKey && chatId !== null) {
+          drafts.getState().clearAfterSend(contextKey, profileId, api, chatId, hud);
+          lastAppliedRev.current = drafts.getState().entries[contextKey]?.textRev ?? lastAppliedRev.current;
+        } else {
+          localKey.current = null;
+          localAttempts.current.clear();
+          setLocalFiles((p) => (releaseOwnedPreviews(p, hud), []));
+        }
+        return;
+      }
       const to = chatId ?? (await create!());
       await unwrap(
         api.hubAction({
@@ -761,7 +843,12 @@ export function Composer({
           chatId={chatId}
           hidden={!!voice}
           placeholder={placeholder}
-          ariaLabel={variant === "thread" ? "Reply in thread" : "Message"}
+          ariaLabel={ariaLabel ?? (variant === "thread" ? "Reply in thread" : "Message")}
+          ariaDescription={ariaDescription}
+          composerContext={composerContext}
+          slashCommands={slashCommands}
+          slashContext={slashContext}
+          onSlashUnavailable={(reason) => setError(reason)}
           onChange={handleEditorChange}
           onSubmit={() => void send()}
           onPasteFiles={(list) => void upload(list)}

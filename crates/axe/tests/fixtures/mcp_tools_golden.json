@@ -1980,6 +1980,34 @@
         "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": false,
+        "title": "chat.thread_start"
+      },
+      "description": "Post a root message in a direct chat, open its thread, and wake bots only in the thread",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "chat_thread_start",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
         "title": "chat.press"
       },
       "description": "Press an interactive button on a chat message",

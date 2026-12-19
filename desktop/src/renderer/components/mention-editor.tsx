@@ -62,6 +62,16 @@ import {
   type ActiveMentionTrigger,
   type SerializedComposer,
 } from "./mention-schema";
+import { SlashCommandPicker } from "./slash-command-picker";
+import {
+  DEFAULT_SLASH_COMMANDS,
+  detectSlashTrigger,
+  matchSlashCommands,
+  type ActiveSlashTrigger,
+  type SlashCommandContext,
+  type SlashCommandMatch,
+  type SlashCommandRegistry,
+} from "./slash-commands";
 
 export type MentionEditorHandle = {
   focus(): void;
@@ -69,6 +79,7 @@ export type MentionEditorHandle = {
   clear(): void;
   setDraft(raw: string): void;
   insertPlainText(text: string): void;
+  ensureCommandPrefix(name: string): void;
   getSerialized(): SerializedComposer;
   getElement(): HTMLElement | null;
 };
@@ -78,8 +89,15 @@ export type MentionEditorProps = {
   chatId: number | null;
   placeholder: string;
   ariaLabel: string;
+  /** Accessible recipient/context description announced separately from placeholder. */
+  ariaDescription?: string;
+  /** Short recipient/context name exposed as `data-composer-context`. */
+  composerContext?: string;
   disabled?: boolean;
   hidden?: boolean;
+  slashCommands?: SlashCommandRegistry;
+  slashContext?: SlashCommandContext;
+  onSlashUnavailable?: (reason: string) => void;
   onChange: (serialized: SerializedComposer, draftWire: string) => void;
   onSubmit: () => void;
   onPasteFiles: (files: File[]) => void;
@@ -156,8 +174,13 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       chatId,
       placeholder,
       ariaLabel,
+      ariaDescription,
+      composerContext,
       disabled = false,
       hidden = false,
+      slashCommands = DEFAULT_SLASH_COMMANDS,
+      slashContext,
+      onSlashUnavailable,
       onChange,
       onSubmit,
       onPasteFiles,
@@ -167,6 +190,8 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     ref,
   ) {
     const pickerId = useId();
+    const slashPickerId = useId();
+    const descId = useId();
     const api = useAxe();
     const links = useLinkDispatch();
     const hostRef = useRef<HTMLDivElement>(null);
@@ -178,9 +203,12 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     const [mentionRefs, setMentionRefs] = useState<string[]>([]);
     const [trigger, setTrigger] = useState<ActiveMentionTrigger | null>(null);
     const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+    const [slashTrigger, setSlashTrigger] = useState<ActiveSlashTrigger | null>(null);
+    const [slashDismissedAt, setSlashDismissedAt] = useState<number | null>(null);
     const [caretRect, setCaretRect] = useState<CaretRect | null>(null);
     const [paneRect, setPaneRect] = useState<RectBox | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
+    const [slashActiveIndex, setSlashActiveIndex] = useState(0);
     const [capNotice, setCapNotice] = useState(false);
     const [announcement, setAnnouncement] = useState("");
 
@@ -215,10 +243,46 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       onPasteFiles,
       onLongPaste,
       onVoiceShortcut,
+      onSlashUnavailable,
     });
-    callbacksRef.current = { onChange, onSubmit, onPasteFiles, onLongPaste, onVoiceShortcut };
+    callbacksRef.current = {
+      onChange,
+      onSubmit,
+      onPasteFiles,
+      onLongPaste,
+      onVoiceShortcut,
+      onSlashUnavailable,
+    };
 
-    const pickerOpen = trigger !== null && dismissedAt !== trigger.from && caretRect !== null;
+    const resolvedSlashContext = useMemo<SlashCommandContext>(
+      () =>
+        slashContext ?? {
+          variant,
+          canThread: variant === "primary",
+          inThread: variant === "thread",
+        },
+      [slashContext, variant],
+    );
+
+    const slashMatches = useMemo<SlashCommandMatch[]>(
+      () =>
+        slashTrigger
+          ? matchSlashCommands(slashCommands, slashTrigger.query, resolvedSlashContext)
+          : [],
+      [slashCommands, slashTrigger, resolvedSlashContext],
+    );
+
+    const slashPickerOpen =
+      slashTrigger !== null &&
+      slashDismissedAt !== slashTrigger.from &&
+      slashMatches.length > 0 &&
+      caretRect !== null;
+
+    const pickerOpen =
+      !slashPickerOpen &&
+      trigger !== null &&
+      dismissedAt !== trigger.from &&
+      caretRect !== null;
 
     const searchKinds = useMemo<SearchKind[] | undefined>(
       () => (trigger?.kindFilter ? [trigger.kindFilter] : undefined),
@@ -248,17 +312,29 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       setActiveIndex(0);
     }, [trigger?.raw, search.items.length]);
 
+    useEffect(() => {
+      setSlashActiveIndex(0);
+    }, [slashTrigger?.raw, slashMatches.length]);
+
     const pickerStateRef = useRef({
       open: false,
       trigger: null as ActiveMentionTrigger | null,
       items: [] as SearchItem[],
       activeIndex: 0,
+      slashOpen: false,
+      slashTrigger: null as ActiveSlashTrigger | null,
+      slashItems: [] as SlashCommandMatch[],
+      slashActiveIndex: 0,
     });
     pickerStateRef.current = {
       open: pickerOpen,
       trigger,
       items: search.items,
       activeIndex,
+      slashOpen: slashPickerOpen,
+      slashTrigger,
+      slashItems: slashMatches,
+      slashActiveIndex,
     };
 
     const measureCaret = useCallback(() => {
@@ -268,8 +344,9 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         setCaretRect(null);
         return;
       }
-      const curTrigger = detectMentionTrigger(view.state);
-      if (!curTrigger || view.composing) {
+      const curMention = detectMentionTrigger(view.state);
+      const curSlash = detectSlashTrigger(view.state);
+      if ((!curMention && !curSlash) || view.composing) {
         setCaretRect(null);
         return;
       }
@@ -298,6 +375,29 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         setCaretRect(null);
       }
     }, []);
+
+    const selectSlashItem = useCallback((match: SlashCommandMatch) => {
+      const view = viewRef.current;
+      const cur = pickerStateRef.current.slashTrigger;
+      if (!view || !cur) return;
+      if (!match.availability.available) {
+        setSlashDismissedAt(cur.from);
+        setAnnouncement(match.availability.reason);
+        callbacksRef.current.onSlashUnavailable?.(match.availability.reason);
+        view.focus();
+        return;
+      }
+      const insertText = `/${match.descriptor.name} `;
+      const tr = view.state.tr.insertText(insertText, cur.from, cur.to);
+      view.dispatch(tr.scrollIntoView());
+      setSlashTrigger(null);
+      setSlashDismissedAt(null);
+      setAnnouncement(`Selected /${match.descriptor.name}`);
+      view.focus();
+    }, []);
+
+    const selectSlashRef = useRef(selectSlashItem);
+    selectSlashRef.current = selectSlashItem;
 
     const insertMentionItem = useCallback(
       (item: SearchItem) => {
@@ -355,12 +455,16 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
 
         if (view.composing) {
           setTrigger(null);
+          setSlashTrigger(null);
           return;
         }
-        const nextTrigger = detectMentionTrigger(state);
+        const nextSlash = detectSlashTrigger(state);
+        const nextTrigger = nextSlash ? null : detectMentionTrigger(state);
+        setSlashTrigger(nextSlash);
         setTrigger(nextTrigger);
-        if (!nextTrigger) {
-          setDismissedAt(null);
+        if (!nextSlash) setSlashDismissedAt(null);
+        if (!nextTrigger) setDismissedAt(null);
+        if (!nextSlash && !nextTrigger) {
           setCaretRect(null);
         } else {
           requestAnimationFrame(() => measureCaret());
@@ -688,6 +792,35 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
             if (v.composing || event.isComposing) return false;
 
             const ps = pickerStateRef.current;
+            if (ps.slashOpen) {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                if (ps.slashItems.length > 0) {
+                  setSlashActiveIndex((i) => (i + 1) % ps.slashItems.length);
+                }
+                return true;
+              }
+              if (event.key === "ArrowUp") {
+                event.preventDefault();
+                if (ps.slashItems.length > 0) {
+                  setSlashActiveIndex((i) => (i - 1 + ps.slashItems.length) % ps.slashItems.length);
+                }
+                return true;
+              }
+              if (event.key === "Enter" || event.key === "Tab") {
+                if (ps.slashItems.length > 0) {
+                  event.preventDefault();
+                  const chosen = ps.slashItems[Math.min(ps.slashActiveIndex, ps.slashItems.length - 1)];
+                  if (chosen) selectSlashRef.current(chosen);
+                  return true;
+                }
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                if (ps.slashTrigger) setSlashDismissedAt(ps.slashTrigger.from);
+                return true;
+              }
+            }
             if (ps.open) {
               if (event.key === "ArrowDown") {
                 event.preventDefault();
@@ -765,11 +898,32 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       if (!el) return;
       el.hidden = hidden;
       el.setAttribute("aria-label", ariaLabel);
+      if (ariaDescription) {
+        el.setAttribute("aria-describedby", descId);
+      } else {
+        el.removeAttribute("aria-describedby");
+      }
+      if (composerContext) {
+        el.setAttribute("data-composer-context", composerContext);
+      } else {
+        el.removeAttribute("data-composer-context");
+      }
       el.setAttribute("data-composer", variant);
       el.setAttribute("data-placeholder", placeholder);
       el.setAttribute("aria-placeholder", placeholder);
-      el.setAttribute("aria-expanded", pickerOpen ? "true" : "false");
-      if (pickerOpen) {
+      const anyPickerOpen = slashPickerOpen || pickerOpen;
+      el.setAttribute("aria-expanded", anyPickerOpen ? "true" : "false");
+      if (slashPickerOpen) {
+        el.setAttribute("aria-controls", slashPickerId);
+        if (slashMatches.length > 0) {
+          el.setAttribute(
+            "aria-activedescendant",
+            `${slashPickerId}-opt-${Math.min(slashActiveIndex, slashMatches.length - 1)}`,
+          );
+        } else {
+          el.removeAttribute("aria-activedescendant");
+        }
+      } else if (pickerOpen) {
         el.setAttribute("aria-controls", pickerId);
         if (search.items.length > 0) {
           el.setAttribute(
@@ -783,11 +937,27 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         el.removeAttribute("aria-controls");
         el.removeAttribute("aria-activedescendant");
       }
-    }, [hidden, ariaLabel, variant, placeholder, pickerOpen, pickerId, search.items.length, activeIndex]);
+    }, [
+      hidden,
+      ariaLabel,
+      ariaDescription,
+      descId,
+      composerContext,
+      variant,
+      placeholder,
+      slashPickerOpen,
+      slashPickerId,
+      slashMatches.length,
+      slashActiveIndex,
+      pickerOpen,
+      pickerId,
+      search.items.length,
+      activeIndex,
+    ]);
 
     // rAF-coalesced geometry recomputation on scroll and pane/window resize.
     useEffect(() => {
-      if (!trigger) return;
+      if (!trigger && !slashTrigger) return;
       let raf = 0;
       const schedule = () => {
         if (raf) return;
@@ -813,7 +983,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         window.removeEventListener("scroll", schedule, true);
         window.removeEventListener("resize", schedule);
       };
-    }, [trigger, measureCaret]);
+    }, [trigger, slashTrigger, measureCaret]);
 
     useImperativeHandle(
       ref,
@@ -845,6 +1015,8 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           setMentionRefs([]);
           setTrigger(null);
           setDismissedAt(null);
+          setSlashTrigger(null);
+          setSlashDismissedAt(null);
           setCaretRect(null);
           setCapNotice(false);
         },
@@ -864,6 +1036,8 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           setMentionRefs(ser.refs);
           setTrigger(null);
           setDismissedAt(null);
+          setSlashTrigger(null);
+          setSlashDismissedAt(null);
           setCaretRect(null);
         },
         insertPlainText(text: string) {
@@ -874,6 +1048,24 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
             fragDoc.slice(1, fragDoc.content.size - 1),
           );
           view.dispatch(tr.scrollIntoView());
+          view.focus();
+        },
+        ensureCommandPrefix(name: string) {
+          const view = viewRef.current;
+          if (!view) return;
+          const prefix = `/${name} `;
+          const cur = serializeDoc(view.state.doc).text;
+          if (cur.trim().toLowerCase() === `/${name.toLowerCase()}`) {
+            const firstBlock = view.state.doc.firstChild;
+            if (firstBlock) {
+              const from = 1;
+              const to = 1 + firstBlock.content.size;
+              view.dispatch(view.state.tr.insertText(prefix, from, to).scrollIntoView());
+            }
+          }
+          const end = view.state.doc.content.size;
+          const sel = TextSelection.near(view.state.doc.resolve(end), -1);
+          view.dispatch(view.state.tr.setSelection(sel).scrollIntoView());
           view.focus();
         },
         getSerialized() {
@@ -903,9 +1095,25 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
             Up to {MENTION_CAP} references per message
           </div>
         )}
+        {ariaDescription && (
+          <span id={descId} className={styles.srOnly}>
+            {ariaDescription}
+          </span>
+        )}
         <div className={styles.srOnly} aria-live="polite" aria-atomic="true">
           {announcement}
         </div>
+        <SlashCommandPicker
+          id={slashPickerId}
+          open={slashPickerOpen && !hidden}
+          caret={caretRect}
+          paneRect={paneRect}
+          query={slashTrigger?.query ?? ""}
+          items={slashMatches}
+          activeIndex={Math.min(slashActiveIndex, Math.max(0, slashMatches.length - 1))}
+          onSelect={selectSlashItem}
+          onHover={setSlashActiveIndex}
+        />
         <MentionPicker
           id={pickerId}
           open={pickerOpen && !hidden}

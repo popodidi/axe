@@ -35,6 +35,15 @@ pub struct ThreadOpen {
     pub title: Option<String>,
 }
 
+/// `POST /api/chats/{id}/threads` request body.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ThreadStart {
+    #[serde(flatten)]
+    pub post: Post,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
 /// `POST /api/chats/{id}/messages/{msg}/press` request body.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -244,6 +253,25 @@ pub static THREAD: Op = Op {
     work_of: None,
     security_check: None,
     handler: thread,
+};
+
+pub static THREAD_START: Op = Op {
+    id: "chat.thread_start",
+    kind: OpKind::Write,
+    summary:
+        "Post a root message in a direct chat, open its thread, and wake bots only in the thread",
+    http: Route {
+        method: "POST",
+        path: "/api/chats/{id}/threads",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "chat.member",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: thread_start,
 };
 
 pub static PRESS: Op = Op {
@@ -577,6 +605,37 @@ fn thread(c: &Call) -> Result<Reply, ServiceError> {
         ]));
     }
     Reply::with(if new { 201 } else { 200 }, chat)
+}
+
+fn thread_start(c: &Call) -> Result<Reply, ServiceError> {
+    let id = parse_id(c.req.param("id"))?;
+    let (body, actor): (ThreadStart, _) = body_without_who(c)?;
+    let who = principal(c, actor.as_deref())?;
+    for a in &body.post.attachments {
+        if c.host.blobs().stat(&a.sha256)?.is_none() {
+            return Err(ServiceError::bad_request(format!(
+                "attachment {}: no such blob (upload it first)",
+                a.sha256
+            )));
+        }
+    }
+    let sink = c.host.chat_sink();
+    let (started, new) = messaging::post_and_thread_from(
+        &mut c.host.conn(false),
+        sink.as_ref(),
+        &who,
+        id,
+        &body.post,
+        body.title.as_deref(),
+        remote::epoch_ms(),
+        c.caller.chat_chain(),
+    )?;
+    if new {
+        c.host.changed_on(&axe_core::topic::Topics::of([
+            axe_core::topic::Topic::Chats,
+        ]));
+    }
+    Reply::with(if new { 201 } else { 200 }, started)
 }
 
 fn press(c: &Call) -> Result<Reply, ServiceError> {

@@ -3101,6 +3101,49 @@
       }
     },
     {
+      "id": "chat.thread_start",
+      "kind": "write",
+      "summary": "Post a root message in a direct chat, open its thread, and wake bots only in the thread",
+      "http": {
+        "method": "POST",
+        "path": "/api/chats/{id}/threads"
+      },
+      "outlets": {
+        "api": true,
+        "cli": false,
+        "call": true,
+        "mcp": true
+      },
+      "path_params": [
+        "id"
+      ],
+      "mcp_name": "chat_thread_start",
+      "annotations": {
+        "title": "chat.thread_start",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
       "id": "chat.press",
       "kind": "write",
       "summary": "Press an interactive button on a chat message",

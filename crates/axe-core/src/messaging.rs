@@ -426,6 +426,15 @@ pub struct ThreadSummary {
     pub unread: i64,
 }
 
+/// The root message and thread created atomically by [`post_and_thread_from`]
+/// (`POST /api/chats/{id}/threads`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ThreadStartResult {
+    pub message: ChatMessage,
+    pub thread: Chat,
+}
+
 /// A new chat (`POST /api/chats`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1539,6 +1548,30 @@ pub fn thread(
     thread_with_title(conn, sink, who, chat, root, None, now)
 }
 
+fn validate_explicit_title(title: Option<&str>) -> Result<Option<String>> {
+    match title {
+        Some(t) => {
+            let trimmed = t.trim();
+            if trimmed.is_empty() {
+                bail!("title must not be empty");
+            }
+            check_title(trimmed)?;
+            Ok(Some(trimmed.to_string()))
+        }
+        None => Ok(None),
+    }
+}
+
+fn default_thread_title(text: &str, root: i64) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = flat.chars().take(80).collect();
+    if cut.is_empty() {
+        format!("thread on #{root}")
+    } else {
+        cut
+    }
+}
+
 /// Like [`thread`], with an optional explicit `title` used only when creating
 /// a new thread (ignored if an active thread already exists, so retries never
 /// overwrite a manually edited title). Rejects if the existing thread on
@@ -1552,17 +1585,7 @@ pub fn thread_with_title(
     title: Option<&str>,
     now: i64,
 ) -> Result<(Chat, bool)> {
-    let explicit_title = match title {
-        Some(t) => {
-            let trimmed = t.trim();
-            if trimmed.is_empty() {
-                bail!("title must not be empty");
-            }
-            check_title(trimmed)?;
-            Some(trimmed.to_string())
-        }
-        None => None,
-    };
+    let explicit_title = validate_explicit_title(title)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let parent = visible(&tx, who, chat)?;
     let m = message_in(&tx, chat, root)?;
@@ -1597,18 +1620,7 @@ pub fn thread_with_title(
         bail!("message {root} is deleted");
     }
     let at = ts(now);
-    let title: String = match explicit_title {
-        Some(t) => t,
-        None => {
-            let flat = m.text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let cut: String = flat.chars().take(80).collect();
-            if cut.is_empty() {
-                format!("thread on #{root}")
-            } else {
-                cut
-            }
-        }
-    };
+    let title = explicit_title.unwrap_or_else(|| default_thread_title(&m.text, root));
     tx.execute(
         "INSERT INTO chats (title, kind, created_by, policy, created_at, updated_at,
            parent_chat_id, root_message_id)
@@ -1935,7 +1947,10 @@ fn post_kind(
                 .query_row(
                     "SELECT m.id, m.hops FROM bot_wakes w
                      JOIN chat_messages m ON m.id=w.chat_message_ref
-                     WHERE w.run_id=?3 AND m.chat_id=?1 AND m.sender<>?2
+                     WHERE w.run_id=?3
+                       AND (m.chat_id=?1
+                            OR EXISTS (SELECT 1 FROM chats tc WHERE tc.id=?1 AND tc.root_message_id=m.id))
+                       AND m.sender<>?2
                      ORDER BY m.hops DESC, m.id DESC LIMIT 1",
                     params![chat, who, run],
                     |r| Ok((r.get(0)?, r.get(1)?)),
@@ -2067,6 +2082,269 @@ fn post_kind(
         sink.emit(CoreEvent::ContextStateChanged { bot, context });
     }
     Ok(m)
+}
+
+/// Atomically posts a root message in direct chat `chat`, opens its thread
+/// (using optional `title` or deriving from the root message text), and queues
+/// durable bot wakes ONLY in the new thread context (never in the parent chat).
+///
+/// Idempotent on `p.idempotency_key`: a retry with the same key returns the
+/// existing root message and thread with `new == false`, creating no duplicate
+/// root message, thread, or wake. Rejects if `chat` is not a direct chat (one
+/// thread layer), if `who` is not a member, if `chat` is archived, or if an
+/// idempotency-matched thread has since been archived.
+pub fn post_and_thread(
+    conn: &mut Connection,
+    sink: &dyn EventSink,
+    who: &str,
+    chat: i64,
+    p: &Post,
+    title: Option<&str>,
+    now_ms: i64,
+) -> Result<(ThreadStartResult, bool)> {
+    post_and_thread_from(conn, sink, who, chat, p, title, now_ms, Chain::Latest)
+}
+
+/// Like [`post_and_thread`], with `chain` controlling bot-to-bot hop attribution.
+#[allow(clippy::too_many_arguments)]
+pub fn post_and_thread_from(
+    conn: &mut Connection,
+    sink: &dyn EventSink,
+    who: &str,
+    chat: i64,
+    p: &Post,
+    title: Option<&str>,
+    now_ms: i64,
+    chain: Chain,
+) -> Result<(ThreadStartResult, bool)> {
+    let explicit_title = validate_explicit_title(title)?;
+    let now = now_ms.div_euclid(1000);
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let c = visible(&tx, who, chat)?;
+    if c.kind != DIRECT {
+        bail!(
+            "chat {chat} is a {} chat: threads open on messages of direct chats only \
+             (one layer)",
+            c.kind
+        );
+    }
+    if !c.members.iter().any(|m| m.principal == who) {
+        return Err(Forbidden(format!("{who} is not a member of chat {chat}")).into());
+    }
+    if c.archived_at.is_some() {
+        bail!("chat {chat} is archived: unarchive it to post");
+    }
+    let client = client_of(&p.client)?;
+    let client_version = client_version_of(&p.client_version)?;
+    if let Some(k) = &p.idempotency_key {
+        if k.is_empty() || k.len() > IDEMPOTENCY_KEY_CAP {
+            bail!("idempotency_key: 1 to {IDEMPOTENCY_KEY_CAP} bytes");
+        }
+        if let Some(msg_id) = posted_with_key(&tx, chat, who, k)? {
+            let thread_id: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM chats WHERE root_message_id=?1",
+                    [msg_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(tid) = thread_id {
+                let thread = load(&tx, who, tid)?;
+                if thread.archived_at.is_some() {
+                    bail!("thread {tid} is archived: unarchive it to post");
+                }
+                let mut message = message_in(&tx, chat, msg_id)?;
+                attach_threads(&tx, who, chat, std::slice::from_mut(&mut message))?;
+                return Ok((ThreadStartResult { message, thread }, false));
+            }
+            bail!("idempotency_key {k:?} was already used by message #{msg_id} without a thread");
+        }
+    }
+    if p.text.trim().is_empty() && p.attachments.is_empty() {
+        bail!("text must not be empty");
+    }
+    if p.text.len() > TEXT_CAP {
+        bail!("text is over {TEXT_CAP} bytes");
+    }
+    check_buttons(&p.buttons)?;
+    let refs = crate::refs::collect(&p.text, &p.refs)?;
+    let from_bot = bot_name(who).is_some();
+    if from_bot {
+        check_rate(&tx, who, now_ms)?;
+    }
+    let reply_sender = match p.reply_to {
+        Some(r) => Some(message_in(&tx, chat, r)?.sender),
+        None => None,
+    };
+    let (hops, cause): (i64, Option<i64>) = if from_bot {
+        let prior: Option<(i64, i64)> = match chain {
+            Chain::Latest => tx
+                .query_row(
+                    "SELECT id, hops FROM chat_messages WHERE chat_id=?1 AND sender<>?2
+                     ORDER BY id DESC LIMIT 1",
+                    params![chat, who],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?,
+            Chain::Run(run) => tx
+                .query_row(
+                    "SELECT m.id, m.hops FROM bot_wakes w
+                     JOIN chat_messages m ON m.id=w.chat_message_ref
+                     WHERE w.run_id=?3 AND m.chat_id=?1 AND m.sender<>?2
+                     ORDER BY m.hops DESC, m.id DESC LIMIT 1",
+                    params![chat, who, run],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?,
+            Chain::Fresh => None,
+        };
+        match prior {
+            Some((id, h)) => (h + 1, Some(id)),
+            None => (1, None),
+        }
+    } else {
+        (0, None)
+    };
+    let repeats = from_bot && repeats(&tx, chat, who, &p.text)?;
+    let mut wake: Vec<(i64, String)> = Vec::new();
+    let mut suppressed: Vec<String> = Vec::new();
+    let mut throttled: Option<&str> = None;
+    if hops < MAX_HOPS {
+        for m in &c.members {
+            let Some(name) = bot_name(&m.principal) else {
+                continue;
+            };
+            if m.principal == who || m.role == "observer" {
+                continue;
+            }
+            let wakes = c.policy.bot_wake == WAKE_ALL
+                || mentions(&p.text, name)
+                || reply_sender.as_deref() == Some(m.principal.as_str());
+            if !wakes {
+                continue;
+            }
+            let Some(bot) = bot::id_of(&tx, name)? else {
+                continue;
+            };
+            if from_bot {
+                let why = if repeats {
+                    Some("repetition")
+                } else if !reaches(&tx, who, &m.principal)? {
+                    Some("no_reach")
+                } else {
+                    pair_limit(&tx, chat, who, &m.principal, now_ms)?
+                };
+                if let Some(why) = why {
+                    throttled.get_or_insert(why);
+                    suppressed.push(m.principal.clone());
+                    continue;
+                }
+            }
+            wake.push((bot, m.principal.clone()));
+        }
+    }
+    let mut flags = json!({});
+    if !p.buttons.is_empty() {
+        flags["buttons"] = json!(p.buttons);
+    }
+    if hops >= MAX_HOPS {
+        flags["hop_capped"] = json!(true);
+    }
+    if let Some(k) = &p.idempotency_key {
+        flags["idempotency_key"] = json!(k);
+    }
+    if !wake.is_empty() {
+        flags["woke"] = json!(wake.iter().map(|(_, p)| p).collect::<Vec<_>>());
+    }
+    if let Some(why) = throttled {
+        flags["throttled"] = json!(why);
+        flags["suppressed"] = json!(suppressed);
+    }
+    let msg_at = ts_ms(now_ms);
+    tx.execute(
+        "INSERT INTO chat_messages (chat_id, sender, kind, text, refs, attachments, reply_to,
+           cause, hops, flags, at, client, client_version)
+         VALUES (?1,?2,'text',?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        params![
+            chat,
+            who,
+            p.text,
+            json!(refs).to_string(),
+            json!(p.attachments).to_string(),
+            p.reply_to,
+            cause,
+            hops,
+            flags.to_string(),
+            msg_at,
+            client,
+            client_version
+        ],
+    )?;
+    let root_id = tx.last_insert_rowid();
+    for a in &p.attachments {
+        crate::search::upsert_blob(
+            &tx,
+            &a.sha256,
+            Some(&a.name),
+            a.mime.as_deref().unwrap_or(""),
+            a.size.unwrap_or(0).max(0) as u64,
+            Some(chat),
+            &msg_at,
+        )?;
+    }
+    tx.execute(
+        "UPDATE chat_members SET read_seq=MAX(read_seq, ?3) WHERE chat_id=?1 AND principal=?2",
+        params![chat, who, root_id],
+    )?;
+    let at = ts(now);
+    let thread_title = explicit_title.unwrap_or_else(|| default_thread_title(&p.text, root_id));
+    tx.execute(
+        "INSERT INTO chats (title, kind, created_by, policy, created_at, updated_at,
+           parent_chat_id, root_message_id)
+         VALUES (?1,'thread',?2,?3,?4,?4,?5,?6)",
+        params![
+            thread_title,
+            who,
+            json!({"bot_wake": c.policy.bot_wake}).to_string(),
+            at,
+            chat,
+            root_id
+        ],
+    )?;
+    let thread_id = tx.last_insert_rowid();
+    for x in &c.members {
+        insert_member(&tx, thread_id, &x.principal, &x.role, &at)?;
+    }
+    let mut woken = Vec::new();
+    let thread_ctx_key = context_key(thread_id);
+    for (bot, principal) in &wake {
+        let ctx = bot_context::ensure(&tx, *bot, &thread_ctx_key)?;
+        queue_wake(&tx, *bot, ctx, root_id, who, now_ms)?;
+        woken.push((
+            bot_name(principal).unwrap_or_default().to_string(),
+            thread_ctx_key.clone(),
+        ));
+    }
+    tx.execute(
+        "UPDATE chats SET updated_at=?2 WHERE id=?1",
+        params![chat, at],
+    )?;
+    crate::MESSAGE_SINK(&tx, chat, root_id)?;
+    let mut message = message_in(&tx, chat, root_id)?;
+    attach_threads(&tx, who, chat, std::slice::from_mut(&mut message))?;
+    let thread = load(&tx, who, thread_id)?;
+    tx.commit()?;
+    sink.emit(CoreEvent::MessagePosted { chat, id: root_id });
+    sink.emit(CoreEvent::ChatChanged { chat: thread_id });
+    sink.emit(CoreEvent::ThreadCreated {
+        chat,
+        thread: thread_id,
+        root: root_id,
+    });
+    for (bot, context) in woken {
+        sink.emit(CoreEvent::ContextStateChanged { bot, context });
+    }
+    Ok((ThreadStartResult { message, thread }, true))
 }
 
 /// Recent messages a guard window looks at: the newest this many (of one

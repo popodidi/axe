@@ -827,6 +827,27 @@ export class ClientBridge {
     return this.request<Chat>("POST", `/api/chats/${chatId}/messages/${msgId}/thread`, {});
   }
 
+  startThread(m: {
+    chatId: number;
+    text: string;
+    refs?: string[];
+    attachments: Attachment[];
+    idempotencyKey: string;
+    replyTo?: number;
+    title?: string;
+  }) {
+    return this.retried<import("@axe-os/api-types").ThreadStartResult>("POST", `/api/chats/${m.chatId}/threads`, {
+      text: m.text,
+      ...(m.refs?.length ? { refs: m.refs } : {}),
+      attachments: m.attachments,
+      idempotency_key: m.idempotencyKey,
+      ...(m.replyTo ? { reply_to: m.replyTo } : {}),
+      ...(m.title ? { title: m.title } : {}),
+      client: CLIENT,
+      ...(this.deps.clientVersion ? { client_version: this.deps.clientVersion } : {}),
+    });
+  }
+
   updateChat(chatId: number, body: import("@axe-os/api-types").ChatEditBody) {
     return this.request<Chat>("PATCH", `/api/chats/${chatId}`, body);
   }

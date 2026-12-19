@@ -92,6 +92,14 @@ enum Action {
         pick: usize,
         by_owner: bool,
     },
+    /// Someone atomically posts a root message and starts a thread on chat `chat`
+    /// (optionally retrying with the same idempotency key).
+    StartThread {
+        chat: usize,
+        word: usize,
+        by_owner: bool,
+        retry: bool,
+    },
     /// Bot `a` posts buttons to the owner; the owner presses one (maybe
     /// twice with one key), and tries a press on the bot-to-bot chat.
     Press { twice: bool },
@@ -116,6 +124,14 @@ fn action() -> impl Strategy<Value = Action> {
         4 => (0..3usize).prop_map(Action::Step),
         2 => (0..8usize, 0..50usize, any::<bool>())
             .prop_map(|(chat, pick, by_owner)| Action::Thread { chat, pick, by_owner }),
+        2 => (0..8usize, 0..5usize, any::<bool>(), any::<bool>()).prop_map(
+            |(chat, word, by_owner, retry)| Action::StartThread {
+                chat,
+                word,
+                by_owner,
+                retry,
+            },
+        ),
         1 => any::<bool>().prop_map(|twice| Action::Press { twice }),
         1 => Just(Action::OwnerOnB2b),
         1 => any::<bool>().prop_map(|add| Action::Group { add }),
@@ -505,21 +521,27 @@ impl Rig {
         }
     }
 
-    /// Bot `name`'s undelivered wakes: (wake, chat, message), taken.
-    fn take_wakes(&mut self, name: &str) -> Vec<(i64, i64, i64)> {
-        let w: Vec<(i64, i64, i64)> = self
+    /// Bot `name`'s undelivered wakes: (wake, target_chat, message, is_thread_root), taken.
+    fn take_wakes(&mut self, name: &str) -> Vec<(i64, i64, i64, bool)> {
+        let w: Vec<(i64, i64, i64, bool)> = self
             .conn
             .prepare(
-                "SELECT w.id, m.chat_id, m.id FROM bot_wakes w JOIN bots b ON b.id=w.bot_id
+                "SELECT w.id, COALESCE(c.chat_id, m.chat_id), m.id,
+                        CASE WHEN c.chat_id IS NOT NULL AND c.chat_id<>m.chat_id THEN 1 ELSE 0 END
+                 FROM bot_wakes w
+                 JOIN bots b ON b.id=w.bot_id
+                 LEFT JOIN bot_contexts c ON c.id=w.context_id
                  JOIN chat_messages m ON m.id=w.chat_message_ref
                  WHERE b.name=?1 AND w.run_id IS NULL ORDER BY w.id",
             )
             .unwrap()
-            .query_map([name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_map([name], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0))
+            })
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        for (id, _, _) in &w {
+        for (id, _, _, _) in &w {
             self.conn
                 .execute("DELETE FROM bot_wakes WHERE id=?1", [id])
                 .unwrap();
@@ -531,11 +553,11 @@ impl Rig {
     /// Returns how many it answered.
     fn echo(&mut self, bot: usize, echo: bool) -> usize {
         let name = BOTS[bot];
-        let mut last: BTreeMap<i64, i64> = BTreeMap::new();
-        for (_, chat, msg) in self.take_wakes(name) {
-            last.insert(chat, msg);
+        let mut last: BTreeMap<i64, (i64, bool)> = BTreeMap::new();
+        for (_, chat, msg, is_root) in self.take_wakes(name) {
+            last.insert(chat, (msg, is_root));
         }
-        for (&chat, &msg) in &last {
+        for (&chat, &(msg, is_root)) in &last {
             let text = if echo {
                 self.msgs
                     .get(&msg)
@@ -543,7 +565,8 @@ impl Rig {
             } else {
                 format!("{name} on {msg} {}", msg % 7)
             };
-            let _ = self.post(&format!("bot:{name}"), chat, &text, Some(msg), None);
+            let reply_to = if is_root { None } else { Some(msg) };
+            let _ = self.post(&format!("bot:{name}"), chat, &text, reply_to, None);
         }
         last.len()
     }
@@ -605,6 +628,12 @@ impl Rig {
                 pick,
                 by_owner,
             } => self.thread(chat, pick, by_owner),
+            Action::StartThread {
+                chat,
+                word,
+                by_owner,
+                retry,
+            } => self.start_thread(chat, word, by_owner, retry),
             Action::Press { twice } => self.press(twice),
             Action::OwnerOnB2b => {
                 let ab = self.chats[AB];
@@ -720,6 +749,123 @@ impl Rig {
             .unwrap()
             .clone();
         let _ = self.post(&writer, thread, &format!("in thread {thread}"), None, None);
+    }
+
+    /// Atomically posts a root message and opens its thread on `chats[chat % n]`,
+    /// asserting one-layer enforcement, zero parent-context wakes, durable thread
+    /// wake, and idempotency on retry.
+    fn start_thread(&mut self, chat: usize, word: usize, by_owner: bool, retry: bool) {
+        let c = self.chats[chat % self.chats.len()];
+        let who = if by_owner {
+            "owner".to_string()
+        } else {
+            self.bots_of(c)[0].clone()
+        };
+        let key = format!("st-{}-{}-{c}-{word}", self.now_ms, self.msgs.len());
+        let text = WORDS[word];
+        let p = Post {
+            text: text.into(),
+            idempotency_key: Some(key.clone()),
+            client: "axe_desktop_app".into(),
+            ..Post::default()
+        };
+        let parent_wakes_before: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM bot_wakes w
+                 JOIN bot_contexts ctx ON ctx.id=w.context_id
+                 WHERE ctx.chat_id=?1",
+                [c],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let r = chat::post_and_thread(&mut self.conn, &self.sink, &who, c, &p, None, self.now_ms);
+        self.fan_out();
+        if self.roots.contains_key(&c) {
+            let e = r.unwrap_err();
+            assert!(!is_forbidden(&e), "{e:#}");
+            assert!(e.to_string().contains("one layer"), "{e:#}");
+            return;
+        }
+        let member = self.members[&c].contains(&who);
+        match r {
+            Ok((started, new)) => {
+                assert!(new && member, "{who} started a thread on chat {c}");
+                assert_eq!(started.message.chat_id, c);
+                assert_eq!(started.thread.kind, chat::THREAD);
+                assert_eq!(started.thread.parent_chat_id, Some(c));
+                assert_eq!(started.thread.root_message_id, Some(started.message.id));
+                if who.starts_with("bot:") {
+                    self.posts.entry(who.clone()).or_default().push(self.now_ms);
+                }
+                self.members
+                    .insert(started.thread.id, self.members[&c].clone());
+                self.roots.insert(started.thread.id, started.message.id);
+                self.chats.push(started.thread.id);
+                self.record(&who, c, &started.message, text);
+                // Zero new wakes in the parent chat context.
+                let parent_wakes_after: i64 = self
+                    .conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM bot_wakes w
+                         JOIN bot_contexts ctx ON ctx.id=w.context_id
+                         WHERE ctx.chat_id=?1",
+                        [c],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    parent_wakes_before, parent_wakes_after,
+                    "post_and_thread must never wake the parent chat context"
+                );
+                // Every wake created for this root message MUST belong to the thread context.
+                let wake_chats: Vec<i64> = self
+                    .conn
+                    .prepare(
+                        "SELECT ctx.chat_id FROM bot_wakes w
+                         JOIN bot_contexts ctx ON ctx.id=w.context_id
+                         WHERE w.chat_message_ref=?1",
+                    )
+                    .unwrap()
+                    .query_map([started.message.id], |r| r.get(0))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap();
+                for wc in &wake_chats {
+                    assert_eq!(
+                        *wc, started.thread.id,
+                        "wake landed in chat {wc} instead of thread {}",
+                        started.thread.id
+                    );
+                }
+                if retry {
+                    let (again, new2) = chat::post_and_thread(
+                        &mut self.conn,
+                        &self.sink,
+                        &who,
+                        c,
+                        &p,
+                        Some("Should Not Overwrite"),
+                        self.now_ms,
+                    )
+                    .unwrap();
+                    self.fan_out();
+                    assert!(!new2);
+                    assert_eq!(again.message.id, started.message.id);
+                    assert_eq!(again.thread.id, started.thread.id);
+                    assert_eq!(again.thread.title, started.thread.title);
+                }
+            }
+            Err(e) if is_forbidden(&e) => {
+                assert!(!member, "{e:#}");
+            }
+            Err(e) => {
+                let _rl = e
+                    .downcast_ref::<RateLimited>()
+                    .unwrap_or_else(|| panic!("unexpected start_thread error: {e:#}"));
+                assert!(who.starts_with("bot:"));
+            }
+        }
     }
 
     /// Bot a posts buttons to the owner; the owner presses one.

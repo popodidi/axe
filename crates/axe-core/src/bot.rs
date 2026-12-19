@@ -2439,17 +2439,22 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
         "SELECT w.id, w.kind, w.body, w.due_at, w.created_at, w.actor, w.run_id, w.delivered_via,
            w.redelivered, m.id, m.kind, m.text, m.reply_to, m.edit_of, m.attachments, m.flags, m.at,
            t.text, w.uses, c.context_key,
-           cm.id, cm.kind, cm.text, COALESCE(cm.reply_to, ch.root_message_id), cm.edit_of,
-           cm.attachments, cm.flags, cm.at,
-           COALESCE(ct.text, rt.text), cm.chat_id, cm.sender, cm.refs, m.channel, cm.client,
+           cm.id, cm.kind, cm.text,
+           CASE WHEN cm.id=ch.root_message_id THEN cm.reply_to
+                ELSE COALESCE(cm.reply_to, ch.root_message_id) END,
+           cm.edit_of, cm.attachments, cm.flags, cm.at,
+           CASE WHEN cm.id=ch.root_message_id THEN ct.text
+                ELSE COALESCE(ct.text, rt.text) END,
+           cm.chat_id, cm.sender, cm.refs, m.channel, cm.client,
            w.client, ch.root_message_id, cm.client_version, w.client_version
          FROM bot_wakes w LEFT JOIN bot_messages m ON m.id=w.message_ref
            LEFT JOIN bot_messages t ON t.id=m.reply_to AND t.bot_id=m.bot_id
            LEFT JOIN bot_contexts c ON c.id=w.context_id
            LEFT JOIN chat_messages cm ON cm.id=w.chat_message_ref
            LEFT JOIN chat_messages ct ON ct.id=cm.reply_to AND ct.chat_id=cm.chat_id
-           LEFT JOIN chats ch ON ch.id=cm.chat_id
-           LEFT JOIN chat_messages rt ON rt.id=ch.root_message_id AND cm.reply_to IS NULL
+           LEFT JOIN chats ch ON ch.id=COALESCE(c.chat_id, cm.chat_id)
+           LEFT JOIN chat_messages rt ON rt.id=ch.root_message_id
+             AND cm.reply_to IS NULL AND cm.id<>ch.root_message_id
          WHERE {clause} ORDER BY julianday(w.due_at), w.id"
     ))?;
     let rows = stmt.query_map(p, |r| {
@@ -3631,9 +3636,17 @@ pub fn wake_line(w: &Wake) -> String {
     if let Some(s) = m.sender.as_deref().filter(|s| s.starts_with("bot:")) {
         text = format!("(from {s}, not the owner) {text}");
     }
-    // A thread's message names its thread (the chat to answer in) before
-    // `re #<root>`, its root message in the parent chat.
-    let at_msg = match (m.thread_root, m.chat) {
+    // A thread's message (or a root message that started a thread directly)
+    // names its thread (the chat to answer in) before `re #<root>`, while
+    // attachment download commands below still use `m.chat` (the chat owning
+    // the message, which is the parent chat for a thread-opening root message).
+    let thread_chat = w
+        .context
+        .as_deref()
+        .and_then(|k| k.strip_prefix(crate::bot_context::AXE_CHAT_PREFIX))
+        .and_then(|s| s.parse::<i64>().ok())
+        .or(m.chat);
+    let at_msg = match (m.thread_root, thread_chat) {
         (Some(_), Some(t)) => format!("in thread {t} {at_msg}"),
         _ => at_msg,
     };
@@ -4128,12 +4141,15 @@ pub fn messaging_section(facts: &Facts) -> String {
                  - Replies vs threads: `--reply-to <id>` stays in the current chat with a \
                  quote of `<id>`; `axe chat send --thread <id> 'text'` moves a topic into \
                  a thread off message `<id>` (a chat of its own with its own session, \
-                 opened on first use). When opening a new thread, you can give it a short, \
+                 opened on first use), and `axe chat send --new-thread 'text'` posts a \
+                 root message in a direct chat, opens its thread, and wakes bots only in \
+                 that thread. When opening a new thread, you can give it a short, \
                  descriptive title with `--thread-title`: e.g. \
                  `axe chat send --thread 812 --thread-title 'Canvas rollout' 'text'` \
                  (optional; omit to derive from the root message; never overwrites an \
-                 existing thread's title). A wake line `in thread <T>` came from thread T; \
-                 stay in that thread for its follow-ups with `axe chat send 'text'` (or \
+                 existing thread's title). A wake line `in thread <T>` belongs to thread T \
+                 (either its opening root message or a reply inside T); stay in that \
+                 thread for its follow-ups with `axe chat send 'text'` (or \
                  `axe chat send <T> ...` from another context) and read it with \
                  `axe chat log <T>`. `axe chat log` marks a message that has one \
                  `[thread <T>: N replies]`.\n\

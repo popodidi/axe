@@ -46,14 +46,14 @@ async function pick(page: Page, name: RegExp, by: By, query: string) {
 for (const by of ["enter", "click"] as const) {
   test(`⌘K by ${by}: opens picked chats and read-only chats in axe.chat canvas panes`, async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator('[data-placeholder="Message cos…"]')).toBeVisible();
+    await expect(page.locator('[data-placeholder="/ for commands · @ to reference"][data-composer-context="cos"]')).toBeVisible();
 
     // ops: opens in an axe.chat canvas pane even while its messages are still loading.
     await page.evaluate(() => (window as unknown as { lab: { api: { holding: Set<string> } } }).lab.api.holding.add("listMessages"));
     await openCmdk(page, "message");
     await pick(page, /^ops Bot/, by, "ops");
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
-    await expect(page.locator('[data-component-id="axe.chat"]').last().locator('[data-placeholder="Message ops…"]')).toBeVisible();
+    await expect(page.locator('[data-component-id="axe.chat"]').last().locator('[data-placeholder="/ for commands · @ to reference"][data-composer-context="ops"]')).toBeVisible();
     await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { holding: Set<string>; release(): void } } }).lab.api;
       api.holding.delete("listMessages");
@@ -74,7 +74,7 @@ for (const by of ["enter", "click"] as const) {
 
   test(`⌘K by ${by}: a chat the HUD does not list yet renders in its axe.chat canvas pane once it arrives`, async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator('[data-placeholder="Message cos…"]')).toBeVisible();
+    await expect(page.locator('[data-placeholder="/ for commands · @ to reference"][data-composer-context="cos"]')).toBeVisible();
     // A chat made elsewhere: the server has it, the HUD's list not yet.
     await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { chats: { id: number; title: string; members: { principal: string }[]; updated_at: string }[]; messages: Map<number, unknown[]> } } }).lab.api;
@@ -91,7 +91,7 @@ for (const by of ["enter", "click"] as const) {
       const api = (window as unknown as { lab: { api: { chats: { id: number }[]; emit(e: unknown): void } } }).lab.api;
       api.emit({ type: "chat_changed", chat_id: 9, chat: structuredClone(api.chats.find((c) => c.id === 9)) });
     });
-    await expect(page.locator('[data-component-id="axe.chat"] [data-placeholder="Message tn…"]')).toBeVisible();
+    await expect(page.locator('[data-component-id="axe.chat"] [data-placeholder="/ for commands · @ to reference"][data-composer-context="tn"]')).toBeVisible();
   });
 
   test(`⌘K by ${by}: a picked thread opens its axe.chat canvas pane with the thread pane visible`, async ({ page }) => {

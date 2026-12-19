@@ -35,6 +35,7 @@ import type {
   Task,
   TaskEvent,
   TaskSummary,
+  ThreadStartResult,
   Tunnel,
   TunnelDetail,
   WebLogin,
@@ -57,6 +58,15 @@ export type AxeTransport = {
   editMessage(chatId: number, msgId: number, body: MessageEditBody): Promise<Result<ChatMessage>>;
   pressButton(chatId: number, msgId: number, data: string, idempotencyKey: string): Promise<Result<ChatMessage>>;
   openThread(chatId: number, msgId: number): Promise<Result<Chat>>;
+  startThread?(m: {
+    chatId: number;
+    text: string;
+    refs?: string[];
+    attachments: Attachment[];
+    idempotencyKey: string;
+    replyTo?: number;
+    title?: string;
+  }): Promise<Result<ThreadStartResult>>;
   updateChat?(chatId: number, body: ChatEditBody): Promise<Result<Chat>>;
   pairChat(bot: string): Promise<Result<Chat>>;
   markRead(chatId: number, seq: number): Promise<Result<null>>;
@@ -533,6 +543,16 @@ export type HubAction =
   | { type: "editMessage"; chatId: number; msgId: number; body: MessageEditBody }
   | { type: "pressButton"; chatId: number; msgId: number; data: string; idempotencyKey: string }
   | { type: "openThread"; chatId: number; msgId: number }
+  | {
+      type: "startThread";
+      chatId: number;
+      text: string;
+      refs?: string[];
+      attachments: Attachment[];
+      idempotencyKey: string;
+      replyTo?: number;
+      title?: string;
+    }
   | { type: "updateChat"; chatId: number; body: ChatEditBody }
   | { type: "pairChat"; bot: string }
   | { type: "markRead"; chatId: number; seq: number }
@@ -560,7 +580,9 @@ export type HubActionResult<A extends HubAction = HubAction> =
         ? Result<ChatMessage>
         : A extends { type: "openThread" }
           ? Result<Chat>
-          : A extends { type: "updateChat" }
+          : A extends { type: "startThread" }
+            ? Result<ThreadStartResult>
+            : A extends { type: "updateChat" }
             ? Result<Chat>
             : A extends { type: "pairChat" }
             ? Result<Chat>

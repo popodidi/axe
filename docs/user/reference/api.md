@@ -552,6 +552,7 @@ CLI and the registry against each other.
 | `chat.message` | Read | `GET /api/chats/{id}/messages/{msg}` | | | `chat.member` | |
 | `chat.send` | Write | `POST /api/chats/{id}/messages` | | `axe chat send` | `chat.member` | Collaboration |
 | `chat.thread` | Write | `POST /api/chats/{id}/messages/{msg}/thread` | | | `chat.member` | Collaboration |
+| `chat.thread_start` | Write | `POST /api/chats/{id}/threads` | | | `chat.member` | Collaboration |
 | `chat.press` | Write | `POST /api/chats/{id}/messages/{msg}/press` | | | `chat.member` | Collaboration |
 | `chat.edit` | Write | `PATCH /api/chats/{id}/messages/{msg}` | | `axe chat edit` | `chat.member` | Collaboration |
 | `chat.read` | Write | `POST /api/chats/{id}/read` | | | `chat.member` | Collaboration |

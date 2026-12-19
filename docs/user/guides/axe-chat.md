@@ -54,7 +54,11 @@ bots on every message, and is its own context of each bot
 and its root message (`[message #820 re #812 in thread 9 ...]`, with the
 root's first words). `axe chat send --thread 812 'text'` posts in the thread
 on message 812 (opening it on first use; pass `--thread-title 'Short title'`
-to name a new thread on creation); `axe chat log` marks a message
+to name a new thread on creation). To post a new root message and immediately
+open its thread in one atomic operation (waking bots only in the new thread
+context, never in the parent chat), use `axe chat send --new-thread 7 'text'`
+(optional `--thread-title 'Short title'`, or `POST /api/chats/<id>/threads`
+returning `{"message": ..., "thread": ...}`). `axe chat log` marks a message
 that has an active thread (`[thread 9: 3 replies]`) and `axe chat log 9` reads it.
 Archiving a thread (`axe chat archive 9` or `PATCH /api/chats/9` with
 `{"archived": true}`) keeps its history readable (`axe chat list --archived`,
@@ -86,6 +90,7 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 | `axe chat new --with bot:cos --title Release` | Start a direct chat with one other member (`--bot-wake all\|mention`; two or more is refused: groups are disabled) |
 | `axe chat send 7 'text'` | Send a message (`--reply-to ID`, `--file PATH` attaches a file, `--blob SHA`, `--buttons "Yes=yes,No=no"`, `--ref task:3089`, `--text-file F`) |
 | `axe chat send --thread 812 7 'text'` | Post in the thread on message 812 of chat 7, opened on first use (`--thread-title TITLE` names a new thread; [Threads](#threads)) |
+| `axe chat send --new-thread 7 'text'` | Atomically post a root message in direct chat 7, open its thread, and wake bots only in the thread (`--thread-title TITLE` optional) |
 | `axe chat send ops 'text'` | Send to your chat with bot `ops`, created on first use (how a bot asks another) |
 | `axe chat log 7 --after 812` | Read a chat, oldest first (`--before`, `--limit`, `--json`) |
 | `axe chat edit 7 812 'new text'` | Edit one of your messages (`--buttons`, `--clear-buttons`; with either, the text is optional: `axe chat edit 7 812 --clear-buttons`). Two values are `ID TEXT` (`axe chat edit 812 'new text'` in an `axe_chat` run), or `CHAT ID` with a button flag when the second is a number |
@@ -205,8 +210,9 @@ of the following page, or `null` on the last), `GET/PATCH /api/chats/<id>`
 `delete`), `POST /api/chats/<id>/read` (`seq`),
 `GET/POST /api/chats/<id>/members`, `DELETE /api/chats/<id>/members/<principal>`,
 `POST /api/chats/pair` (`with`: a bot) for the caller's chat with that
-bot, created on first use, `POST /api/chats/<id>/messages/<msg>/thread`
-([Threads](#threads)) and `POST /api/chats/<id>/messages/<msg>/press`
+bot, created on first use, `POST /api/chats/<id>/messages/<msg>/thread`,
+`POST /api/chats/<id>/threads` (atomic root message + thread + thread-only wake;
+[Threads](#threads)) and `POST /api/chats/<id>/messages/<msg>/press`
 (`data`, `client`, `idempotency_key`, and `client_version` on servers
 naming the `client_version` capability): a press of one of the message's
 buttons, stored as a `button` message replying to it (text: the button's

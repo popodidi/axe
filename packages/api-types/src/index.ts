@@ -79,6 +79,12 @@ export type ChatMessage = Omit<WireMessage, "thread"> & {
   thread?: ThreadSummary | null;
 };
 
+/** Atomic result of `POST /api/chats/{id}/threads`: root message + created thread. */
+export type ThreadStartResult = {
+  message: ChatMessage;
+  thread: Chat;
+};
+
 export type ServerVersion = Omit<WireVersion, "capabilities" | "max_blob_bytes"> & {
   capabilities?: string[];
   max_blob_bytes?: number;

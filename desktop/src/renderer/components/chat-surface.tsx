@@ -55,6 +55,7 @@ import { hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
 import { StatusLine } from "./bot-status";
 import { cleanDisplayTitle } from "./cmdk";
 import { Composer } from "./composer";
+import { COMPOSER_PLACEHOLDER } from "./slash-commands";
 import { MessageView, type Decision } from "./message-view";
 import styles from "./chat-surface.module.css";
 
@@ -940,7 +941,22 @@ export function ChatSurface({
         />
         <div className={styles.dock} data-variant="primary">
           {!readOnly && <StatusLine chat={chat} bot={title} />}
-          {readOnly ? <ReadOnlyFooter chat={chat} /> : <Composer chatId={chat.id} me={me} variant="primary" placeholder={`Message ${title}…`} />}
+          {readOnly ? (
+            <ReadOnlyFooter chat={chat} />
+          ) : (
+            <Composer
+              chatId={chat.id}
+              me={me}
+              variant="primary"
+              placeholder={COMPOSER_PLACEHOLDER}
+              ariaLabel="Message"
+              ariaDescription={`Message ${title}`}
+              composerContext={title}
+              chatKind={chat.kind}
+              canThread={canThread}
+              onThreadStarted={(t) => onOpenThread(t, null)}
+            />
+          )}
         </div>
       </div>
       {open && <ThreadResizer width={threadWidth} onWidth={resize} />}
@@ -1064,7 +1080,12 @@ export function ChatSurface({
                 onCreated={() => created.current && onOpenThread(created.current, null)}
                 me={me}
                 variant="thread"
-                placeholder="Reply in thread…"
+                placeholder={COMPOSER_PLACEHOLDER}
+                ariaLabel="Reply in thread"
+                ariaDescription={shown.thread ? `Reply in thread ${currentThreadTitle}` : `Reply in thread on ${title}`}
+                composerContext={shown.thread ? currentThreadTitle : title}
+                chatKind="thread"
+                canThread={false}
               />
             )}
           </div>

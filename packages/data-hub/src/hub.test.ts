@@ -1161,4 +1161,70 @@ describe("AxeDataHub", () => {
     sMsgs.unsubscribe();
     hub.dispose();
   });
+
+  it("startThread atomically updates parent messages, thread list, parent thread_summary, and stays idempotent on live WS replay", async () => {
+    const parent = makeChat(1, {
+      title: "cos",
+      kind: "direct",
+      thread_summary: { total: 0, unread: 0, working: 0 },
+    });
+    const rootMsg = makeMsg(200, 1, "Investigate rollout", {
+      thread: { chat_id: 21, reply_count: 0, last_at: null, unread: 0 },
+    });
+    const createdThread = makeChat(21, {
+      title: "Investigate rollout",
+      kind: "thread",
+      parent_chat_id: 1,
+      root_message_id: 200,
+      last_message: null,
+      unread: 0,
+    });
+    const startThread = vi.fn(async () => ({
+      ok: true as const,
+      value: { message: rootMsg, thread: createdThread },
+    }));
+    const transport = makeTransport({
+      listChats: async () => ({ ok: true as const, value: [parent] }),
+      pageChats: async () => ({ ok: true as const, value: { chats: [], next: null } }),
+      listMessages: async () => ({ ok: true as const, value: [] }),
+      startThread,
+    });
+    const hub = new AxeDataHub({ transport, clock: new FakeClock() });
+    hub.setConnected(true);
+
+    const sSum = hub.subscribe({ kind: "chats.summary" }, () => {});
+    const sThreads = hub.subscribe({ kind: "chat.threads", parentChatId: 1, limit: 10 }, () => {});
+    const sMsgs = hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 50 }, () => {});
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const res = await hub.action({
+      type: "startThread",
+      chatId: 1,
+      text: "Investigate rollout",
+      attachments: [],
+      idempotencyKey: "k-start-thread-1",
+    });
+    expect(res.ok).toBe(true);
+    expect(startThread).toHaveBeenCalledTimes(1);
+
+    // Coherently updated before WS arrives.
+    const msgsSnap = hub.snapshot({ kind: "chat.messages", chatId: 1, limit: 50 });
+    expect(msgsSnap.messages.map((m) => m.id)).toEqual([200]);
+    expect(msgsSnap.messages[0]?.thread?.chat_id).toBe(21);
+    expect(hub.snapshot({ kind: "chat.threads", parentChatId: 1, limit: 10 }).chats.map((c) => c.id)).toEqual([21]);
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 1)?.thread_summary?.total).toBe(1);
+
+    // Live WS frames arriving afterwards do not duplicate message, thread, or rollup count.
+    hub.applyEvent({ type: "message", chat_id: 1, message: rootMsg });
+    hub.applyEvent({ type: "thread_created", chat_id: 1, root_message_id: 200, thread: createdThread });
+    expect(hub.snapshot({ kind: "chat.messages", chatId: 1, limit: 50 }).messages.map((m) => m.id)).toEqual([200]);
+    expect(hub.snapshot({ kind: "chat.threads", parentChatId: 1, limit: 10 }).chats.map((c) => c.id)).toEqual([21]);
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 1)?.thread_summary?.total).toBe(1);
+
+    sSum.unsubscribe();
+    sThreads.unsubscribe();
+    sMsgs.unsubscribe();
+    hub.dispose();
+  });
 });
