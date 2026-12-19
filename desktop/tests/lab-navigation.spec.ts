@@ -493,3 +493,208 @@ test("bot row trailing controls never overlap metadata, and shared selection pil
   expect(Math.abs(reducedPill.y - reducedTarget.y)).toBeLessThanOrEqual(1.5);
   await expect(pill).not.toHaveAttribute("data-moving");
 });
+
+test("sidebar rows animate smoothly on reorder with coherent selection pill, bursts, focus preservation, overlay, and reduced motion", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByTestId("chat-surface")).toBeVisible();
+  await seedCrowdedWorkspace(page);
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+  await page.waitForTimeout(340);
+
+  const rail = page.getByTestId("chat-rail");
+  const pill = page.getByTestId("sidebar-selection-pill");
+  const sublayer = page.getByTestId("chat-threads-1");
+
+  const rectOf = async (loc: ReturnType<typeof page.locator>) => {
+    const b = await loc.boundingBox();
+    expect(b).not.toBeNull();
+    return b!;
+  };
+  const primaryWrap = (chatId: number) => rail.locator(`[data-selection-target="c:${chatId}"]`);
+  const botBtn = (chatId: number) => rail.locator(`button[data-chat-id="${chatId}"]`);
+  const chatOrder = () =>
+    rail.locator("button[data-chat-id]").evaluateAll((els) => els.map((e) => Number((e as HTMLElement).dataset.chatId)));
+  const threadOrder = () =>
+    sublayer.locator("button[data-thread-id]").evaluateAll((els) => els.map((e) => Number((e as HTMLElement).dataset.threadId)));
+
+  // 1. Selected expanded bot (ops-bot id=1) moves down coherently with its raised selection pill when billing-ops (id=4) gets unread
+  const startB1 = await rectOf(botBtn(1));
+  const startB4 = await rectOf(botBtn(4));
+  expect(startB4.y).toBeGreaterThan(startB1.y + 100);
+
+  await page.evaluate(() => {
+    const w = window as unknown as { lab: { api: { chats: Array<Record<string, unknown>>; emit(e: unknown): void } } };
+    w.lab.api.chats = w.lab.api.chats.map((c) =>
+      c.id === 4 ? { ...c, unread: 2, updated_at: "2026-12-18T11:00:00Z" } : c,
+    );
+    w.lab.api.emit({ type: "resync" });
+  });
+
+  await page.waitForTimeout(60);
+  const midSnap = await page.evaluate(() => {
+    const b1 = document.querySelector('[data-testid="chat-rail"] button[data-chat-id="1"]')?.getBoundingClientRect();
+    const b4 = document.querySelector('[data-testid="chat-rail"] button[data-chat-id="4"]')?.getBoundingClientRect();
+    const pillEl = document.querySelector('[data-testid="sidebar-selection-pill"]')?.getBoundingClientRect();
+    const wrap1 = document.querySelector('[data-testid="chat-rail"] [data-selection-target="c:1"]')?.getBoundingClientRect();
+    return { b1Y: b1?.top ?? 0, b4Y: b4?.top ?? 0, pillY: pillEl?.top ?? 0, wrap1Y: wrap1?.top ?? 0 };
+  });
+  // Mid-flight: billing-ops has not instantaneously snapped to the top yet, and pill stays locked to moving ops-bot
+  expect(midSnap.b4Y).toBeGreaterThan(startB1.y + 4);
+  expect(midSnap.b4Y).toBeLessThan(startB4.y - 4);
+  expect(midSnap.b1Y).toBeGreaterThanOrEqual(startB1.y);
+  expect(Math.abs(midSnap.pillY - midSnap.wrap1Y)).toBeLessThanOrEqual(2.5);
+
+  await page.waitForTimeout(320);
+  const settledB1 = await rectOf(botBtn(1));
+  const settledB4 = await rectOf(botBtn(4));
+  const settledPill = await rectOf(pill);
+  const settledWrap1 = await rectOf(primaryWrap(1));
+  expect(settledB1.y).toBeGreaterThan(startB1.y + 30);
+  expect(Math.abs(settledB4.y - startB1.y)).toBeLessThanOrEqual(1.5);
+  expect(Math.abs(settledPill.y - settledWrap1.y)).toBeLessThanOrEqual(1.5);
+  expect((await chatOrder()).slice(0, 2)).toEqual([4, 1]);
+
+  // 2. Visible inline thread reorder inside expanded ops-bot + selected thread pill lock
+  const initialThreads = await threadOrder();
+  const bottomThreadId = initialThreads[initialThreads.length - 1];
+  const secondThreadId = initialThreads[1];
+  // Select the 2nd visible thread so it wears the raised pill
+  await sublayer.locator(`button[data-thread-id="${secondThreadId}"]`).click();
+  await page.waitForTimeout(320);
+
+  const startBottomThread = await rectOf(sublayer.locator(`button[data-thread-id="${bottomThreadId}"]`));
+  await page.evaluate((tid: number) => {
+    const w = window as unknown as { lab: { api: { chats: Array<Record<string, unknown>>; emit(e: unknown): void } } };
+    w.lab.api.chats = w.lab.api.chats.map((c) =>
+      c.id === tid ? { ...c, unread: 1, updated_at: "2026-12-18T23:30:00Z" } : c,
+    );
+    w.lab.api.emit({ type: "resync" });
+  }, bottomThreadId);
+
+  await page.waitForTimeout(60);
+  const midThreadSnap = await page.evaluate(
+    ({ movingId, selectedId }) => {
+      const moving = document
+        .querySelector(`[data-testid="chat-threads-1"] button[data-thread-id="${movingId}"]`)
+        ?.getBoundingClientRect();
+      const sel = document
+        .querySelector(`[data-testid="chat-threads-1"] button[data-thread-id="${selectedId}"]`)
+        ?.getBoundingClientRect();
+      const pillEl = document.querySelector('[data-testid="sidebar-selection-pill"]')?.getBoundingClientRect();
+      return { movingY: moving?.top ?? 0, selY: sel?.top ?? 0, pillY: pillEl?.top ?? 0 };
+    },
+    { movingId: bottomThreadId, selectedId: secondThreadId },
+  );
+  expect(midThreadSnap.movingY).toBeLessThan(startBottomThread.y - 2);
+  expect(Math.abs(midThreadSnap.pillY - midThreadSnap.selY)).toBeLessThanOrEqual(2.5);
+
+  await page.waitForTimeout(320);
+  const afterThreads = await threadOrder();
+  expect(afterThreads[0]).toBe(bottomThreadId);
+  const settledThreadPill = await rectOf(pill);
+  const settledSelectedThread = await rectOf(sublayer.locator(`button[data-thread-id="${secondThreadId}"]`));
+  expect(Math.abs(settledThreadPill.y - settledSelectedThread.y)).toBeLessThanOrEqual(1.5);
+
+  // 3. Rapid burst reorder + keyboard focus preservation without scroll jump
+  await botBtn(1).focus();
+  await expect(botBtn(1)).toBeFocused();
+  await page.evaluate(() => {
+    const w = window as unknown as { lab: { api: { chats: Array<Record<string, unknown>>; emit(e: unknown): void } } };
+    w.lab.api.chats = w.lab.api.chats.map((c) =>
+      c.id === 3 ? { ...c, unread: 1, updated_at: "2026-12-18T11:10:00Z" } : c,
+    );
+    w.lab.api.emit({ type: "resync" });
+  });
+  await page.waitForTimeout(55);
+  await page.evaluate(() => {
+    const w = window as unknown as { lab: { api: { chats: Array<Record<string, unknown>>; emit(e: unknown): void } } };
+    w.lab.api.chats = w.lab.api.chats.map((c) =>
+      c.id === 5 ? { ...c, unread: 1, updated_at: "2026-12-18T11:15:00Z" } : c,
+    );
+    w.lab.api.emit({ type: "resync" });
+  });
+  await page.waitForTimeout(360);
+  expect((await chatOrder()).slice(0, 3)).toEqual([5, 3, 4]);
+  await expect(botBtn(1)).toBeFocused();
+  // Zero lingering running reorder animations after settle
+  const lingeringAnims = await rail.locator("li[data-reorder-key]").evaluateAll((els) =>
+    els.reduce((sum, el) => sum + el.getAnimations().length, 0),
+  );
+  expect(lingeringAnims).toBe(0);
+
+  // 4. Arrival and removal settle cleanly
+  await page.evaluate(() => {
+    const w = window as unknown as { lab: { api: { chats: Array<Record<string, unknown>>; emit(e: unknown): void } } };
+    w.lab.api.chats = [
+      ...w.lab.api.chats,
+      {
+        id: 6,
+        title: "",
+        kind: "direct",
+        created_by: "owner",
+        policy: { bot_wake: "always" },
+        archived_at: null,
+        created_at: "2026-12-18T11:20:00Z",
+        updated_at: "2026-12-18T11:20:00Z",
+        members: [
+          { principal: "owner", role: "owner", joined_at: "2026-12-18T11:20:00Z", left_at: null, read_seq: 0 },
+          { principal: "bot:fresh-alert", role: "member", joined_at: "2026-12-18T11:20:00Z", left_at: null, read_seq: 0 },
+        ],
+        last_message: 600,
+        unread: 1,
+        status: "idle",
+        parent_chat_id: null,
+        root_message_id: null,
+        thread_summary: { total: 0, unread: 0, working: 0 },
+      },
+    ];
+    w.lab.api.emit({ type: "resync" });
+  });
+  await page.waitForTimeout(340);
+  expect((await chatOrder())[0]).toBe(6);
+
+  await page.evaluate(() => {
+    const w = window as unknown as { lab: { api: { chats: Array<Record<string, unknown>>; emit(e: unknown): void } } };
+    w.lab.api.chats = w.lab.api.chats.filter((c) => c.id !== 6);
+    w.lab.api.emit({ type: "resync" });
+  });
+  await page.waitForTimeout(340);
+  expect((await chatOrder())[0]).toBe(5);
+
+  // 5. Narrow overlay drawer reorder works cleanly without clipping
+  await page.setViewportSize({ width: 640, height: 760 });
+  await page.getByTestId("chat-list-toggle").click();
+  await expect(page.getByTestId("chat-rail-scrim")).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const w = window as unknown as { lab: { api: { chats: Array<Record<string, unknown>>; emit(e: unknown): void } } };
+    w.lab.api.chats = w.lab.api.chats.map((c) =>
+      c.id === 2 ? { ...c, unread: 4, updated_at: "2026-12-18T11:30:00Z" } : c,
+    );
+    w.lab.api.emit({ type: "resync" });
+  });
+  await page.waitForTimeout(340);
+  expect((await chatOrder())[0]).toBe(2);
+  await page.keyboard.press("Escape");
+
+  // 6. Reduced motion: reorder snaps immediately with zero running animations
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => {
+    const w = window as unknown as { lab: { api: { chats: Array<Record<string, unknown>>; emit(e: unknown): void } } };
+    w.lab.api.chats = w.lab.api.chats.map((c) =>
+      c.id === 3 ? { ...c, unread: 5, updated_at: "2026-12-18T11:40:00Z" } : c,
+    );
+    w.lab.api.emit({ type: "resync" });
+  });
+  await page.waitForTimeout(20);
+  const reducedAnims = await rail.locator("li[data-reorder-key]").evaluateAll((els) =>
+    els.reduce((sum, el) => sum + el.getAnimations().length, 0),
+  );
+  expect(reducedAnims).toBe(0);
+  expect((await chatOrder())[0]).toBe(3);
+});

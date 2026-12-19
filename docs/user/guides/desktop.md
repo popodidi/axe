@@ -250,7 +250,10 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   tiles, honest status/thread subtitles, and a bounded inline thread sublayer
   (up to four threads beneath an expanded chat, sorted unread-first then by
   last active time without promoting the selected thread; unread dots mark
-  unread threads separately from the raised selection pill). Clicking another
+  unread threads separately from the raised selection pill). Chat rows,
+  expanded bot groups, and visible thread rows animate smoothly into their new
+  positions when unread or activity updates change their order (instant under
+  reduced motion). Clicking another
   bot smoothly animates bot-section expansion and collapse (instant under
   reduced motion). Clicking **All N threads · Filter…** pushes a full-sidebar
   thread browser page in from the right (with Back / **Esc** sliding it right

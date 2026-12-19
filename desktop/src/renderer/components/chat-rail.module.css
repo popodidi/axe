@@ -510,6 +510,7 @@
   border-left: var(--border-subtle);
 }
 .threadList {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-2px);

@@ -61,6 +61,7 @@
   --chat-rail-radius: 11px;
   --rail-duration: var(--duration-layout);
   --rail-page-duration: var(--duration-layout);
+  --rail-reorder-duration: var(--duration-layout);
   --rail-section-duration: 200ms;
   --rail-fade: 160ms;
   --rail-scrim-fade: 200ms;
@@ -318,6 +319,7 @@
     --drive-flash-duration: 0ms;
     --rail-duration: 0ms;
     --rail-page-duration: 0ms;
+    --rail-reorder-duration: 0ms;
     --rail-section-duration: 0ms;
     --rail-fade: 0ms;
     --rail-scrim-fade: 0ms;

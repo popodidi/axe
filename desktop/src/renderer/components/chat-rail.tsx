@@ -40,9 +40,295 @@ const PAGE_EXIT_MS = 290;
 const PILL_TAU_MS = 52;
 const PILL_TRACK_MS = 340;
 const PILL_EPSILON_PX = 0.4;
+const REORDER_DURATION_FALLBACK_MS = 275;
+const REORDER_FADE_FALLBACK_MS = 160;
+const REORDER_EASE_FALLBACK = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+const REORDER_MIN_DELTA_PX = 0.5;
+const REORDER_MIN_CLAMP_PX = 480;
 
 function prefersReducedMotion(): boolean {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function readMsToken(name: string, fallback: number): number {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return fallback;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  if (!raw) return fallback;
+  const n = parseFloat(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return raw.endsWith("ms") ? n : raw.endsWith("s") ? n * 1000 : n;
+}
+
+function readCssToken(name: string, fallback: string): string {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return fallback;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return raw || fallback;
+}
+
+function currentTranslateY(el: HTMLElement): number {
+  if (typeof getComputedStyle !== "function") return 0;
+  const t = getComputedStyle(el).transform;
+  if (!t || t === "none") return 0;
+  if (typeof DOMMatrix !== "undefined") {
+    try {
+      const m = new DOMMatrix(t);
+      return Number.isFinite(m.m42) ? m.m42 : 0;
+    } catch {
+      // fall through to matrix regex
+    }
+  }
+  const m2d = t.match(/^matrix\(([^)]+)\)$/);
+  if (m2d) {
+    const parts = m2d[1].split(",").map((s) => parseFloat(s.trim()));
+    return parts.length === 6 && Number.isFinite(parts[5]) ? parts[5] : 0;
+  }
+  const m3d = t.match(/^matrix3d\(([^)]+)\)$/);
+  if (m3d) {
+    const parts = m3d[1].split(",").map((s) => parseFloat(s.trim()));
+    return parts.length === 16 && Number.isFinite(parts[13]) ? parts[13] : 0;
+  }
+  return 0;
+}
+
+/**
+ * Interruptible FLIP reorder animation for a keyed `<ul>` of sidebar rows:
+ * - Animates rows smoothly when ordering or membership changes (unread/activity
+ *   updates, arrivals/removals) via WAAPI `translate3d` on `<li>`, without
+ *   interfering with `CollapsibleSublayer` height transitions when order is unchanged.
+ * - Uses `offsetTop` relative to the `position: relative` list so nested thread
+ *   sublayers never double-count a moving parent group's transform.
+ * - Handles rapid bursts by reading the live interpolated `translateY`, canceling
+ *   the prior animation, and retargeting from the current visual position with zero
+ *   queued backlog.
+ * - Preserves keyboard focus across DOM node reordering without scroll jumps.
+ * - Snaps immediately with zero motion under `prefers-reduced-motion: reduce`.
+ */
+function useReorderFlip(
+  listRef: React.RefObject<HTMLUListElement | null>,
+  keys: string[],
+  options: { resetKey?: string; onMotion?: (durationMs: number) => void } = {},
+) {
+  const { resetKey = "", onMotion } = options;
+  const onMotionRef = useRef(onMotion);
+  useLayoutEffect(() => {
+    onMotionRef.current = onMotion;
+  }, [onMotion]);
+
+  const stateRef = useRef<{
+    prevKeys: string[] | null;
+    prevTops: Map<string, number>;
+    anims: Map<string, Animation>;
+    resetKey: string;
+    lastFocused: HTMLElement | null;
+  }>({
+    prevKeys: null,
+    prevTops: new Map(),
+    anims: new Map(),
+    resetKey,
+    lastFocused: null,
+  });
+
+  // Keep layout baselines fresh across expand/collapse & resize, and track
+  // focused descendants so DOM insertBefore reordering never drops focus.
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const st = stateRef.current;
+
+    const refreshTops = () => {
+      const next = new Map<string, number>();
+      for (const child of list.children) {
+        if (child instanceof HTMLElement && child.dataset.reorderKey) {
+          next.set(child.dataset.reorderKey, child.offsetTop);
+        }
+      }
+      st.prevTops = next;
+    };
+
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target instanceof HTMLElement) st.lastFocused = e.target;
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      const rel = e.relatedTarget;
+      if (rel instanceof Node && !list.contains(rel)) {
+        st.lastFocused = null;
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Node && !list.contains(e.target)) {
+        st.lastFocused = null;
+      }
+    };
+
+    list.addEventListener("focusin", onFocusIn);
+    list.addEventListener("focusout", onFocusOut);
+    document.addEventListener("pointerdown", onPointerDown, true);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(refreshTops);
+      ro.observe(list);
+    }
+
+    return () => {
+      list.removeEventListener("focusin", onFocusIn);
+      list.removeEventListener("focusout", onFocusOut);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      ro?.disconnect();
+    };
+  }, [listRef]);
+
+  // Cancel any in-flight animations on unmount.
+  useEffect(() => {
+    const st = stateRef.current;
+    return () => {
+      for (const a of st.anims.values()) a.cancel();
+      st.anims.clear();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const st = stateRef.current;
+    if (!list) {
+      st.prevKeys = null;
+      st.prevTops.clear();
+      st.resetKey = resetKey;
+      return;
+    }
+
+    const cancelAll = () => {
+      for (const a of st.anims.values()) a.cancel();
+      st.anims.clear();
+    };
+
+    const snapshot = () => {
+      const tops = new Map<string, number>();
+      for (const child of list.children) {
+        if (child instanceof HTMLElement && child.dataset.reorderKey) {
+          tops.set(child.dataset.reorderKey, child.offsetTop);
+        }
+      }
+      st.prevTops = tops;
+      st.prevKeys = keys;
+      st.resetKey = resetKey;
+    };
+
+    // Initial mount, profile/filter switch, or first population from empty: snapshot only.
+    if (st.prevKeys === null || st.resetKey !== resetKey || st.prevKeys.length === 0) {
+      cancelAll();
+      snapshot();
+      return;
+    }
+
+    const sameOrder =
+      st.prevKeys.length === keys.length && st.prevKeys.every((k, idx) => k === keys[idx]);
+    if (sameOrder) {
+      // Order unchanged (e.g., expand/collapse or badge update): keep baselines current without interrupting.
+      snapshot();
+      return;
+    }
+
+    // Preserve keyboard focus if DOM reordering caused the browser to blur to document.body.
+    if (
+      st.lastFocused &&
+      st.lastFocused.isConnected &&
+      list.contains(st.lastFocused) &&
+      !st.lastFocused.closest("[inert]") &&
+      document.activeElement === document.body
+    ) {
+      st.lastFocused.focus({ preventScroll: true });
+    }
+
+    const reduced = prefersReducedMotion();
+    const duration = readMsToken("--rail-reorder-duration", REORDER_DURATION_FALLBACK_MS);
+    const easing = readCssToken("--ease-layout", REORDER_EASE_FALLBACK);
+    const fadeDuration = readMsToken("--rail-fade", REORDER_FADE_FALLBACK_MS);
+    const fadeEasing = readCssToken("--ease-standard", "ease");
+
+    if (reduced || duration <= 0 || typeof Element.prototype.animate !== "function") {
+      cancelAll();
+      snapshot();
+      return;
+    }
+
+    const scrollParent = list.closest('[data-testid="chat-rail-scroll"], [data-testid="sidebar-threads-list"]');
+    const maxTravel = Math.max(REORDER_MIN_CLAMP_PX, scrollParent instanceof HTMLElement ? scrollParent.clientHeight : 0);
+
+    const presentKeys = new Set<string>();
+    const nextTops = new Map<string, number>();
+    let anyMoved = false;
+
+    for (const child of list.children) {
+      if (!(child instanceof HTMLElement)) continue;
+      const key = child.dataset.reorderKey;
+      if (!key) continue;
+      presentKeys.add(key);
+
+      const newTop = child.offsetTop;
+      nextTops.set(key, newTop);
+
+      const oldLayoutTop = st.prevTops.get(key);
+      const prevAnim = st.anims.get(key);
+
+      if (oldLayoutTop !== undefined) {
+        const liveOffset = prevAnim ? currentTranslateY(child) : 0;
+        if (prevAnim) {
+          prevAnim.cancel();
+          st.anims.delete(key);
+        }
+        const rawDelta = oldLayoutTop + liveOffset - newTop;
+        if (Math.abs(rawDelta) >= REORDER_MIN_DELTA_PX) {
+          const clamped = Math.max(-maxTravel, Math.min(maxTravel, rawDelta));
+          const anim = child.animate(
+            [
+              { transform: `translate3d(0, ${clamped.toFixed(2)}px, 0)` },
+              { transform: "translate3d(0, 0, 0)" },
+            ],
+            { duration, easing },
+          );
+          st.anims.set(key, anim);
+          const clear = () => {
+            if (st.anims.get(key) === anim) st.anims.delete(key);
+          };
+          anim.onfinish = clear;
+          anim.oncancel = clear;
+          anyMoved = true;
+        }
+      } else if (fadeDuration > 0) {
+        // Newly arrived row: subtle opacity entrance without bounce or stagger.
+        if (prevAnim) {
+          prevAnim.cancel();
+          st.anims.delete(key);
+        }
+        const anim = child.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: fadeDuration,
+          easing: fadeEasing,
+        });
+        st.anims.set(key, anim);
+        const clear = () => {
+          if (st.anims.get(key) === anim) st.anims.delete(key);
+        };
+        anim.onfinish = clear;
+        anim.oncancel = clear;
+      }
+    }
+
+    for (const [key, anim] of st.anims) {
+      if (!presentKeys.has(key)) {
+        anim.cancel();
+        st.anims.delete(key);
+      }
+    }
+
+    st.prevTops = nextTops;
+    st.prevKeys = keys;
+    st.resetKey = resetKey;
+
+    if (anyMoved) {
+      onMotionRef.current?.(duration);
+    }
+  }, [listRef, keys, resetKey]);
 }
 
 type PillRect = { x: number; y: number; w: number; h: number; radius: "primary" | "compact" };
@@ -62,6 +348,7 @@ function useSlidingSelection(
   pillRef: React.RefObject<HTMLDivElement | null>,
   selectedKey: string | null,
   layoutDeps: unknown,
+  reorderLockUntilRef: React.RefObject<number>,
 ) {
   const animRef = useRef<{
     x: number;
@@ -72,6 +359,7 @@ function useSlidingSelection(
     visible: boolean;
     key: string | null;
     rafId: number | null;
+    mode: "idle" | "slide" | "lock";
     lastTime: number;
     trackUntil: number;
   }>({
@@ -83,6 +371,7 @@ function useSlidingSelection(
     visible: false,
     key: null,
     rafId: null,
+    mode: "idle",
     lastTime: 0,
     trackUntil: 0,
   });
@@ -134,6 +423,67 @@ function useSlidingSelection(
     [stageRef, pillRef],
   );
 
+  const startLockLoop = useCallback(
+    (untilMs: number) => {
+      const anim = animRef.current;
+      if (prefersReducedMotion()) {
+        const live = measureTarget();
+        if (live) {
+          anim.x = live.x;
+          anim.y = live.y;
+          anim.w = live.w;
+          anim.h = live.h;
+          anim.radius = live.radius;
+          anim.visible = true;
+          applyPill(live, false);
+        }
+        return;
+      }
+      if (anim.rafId !== null && anim.mode === "slide") {
+        // Already sliding due to selection change: extend tracking until reorder settles.
+        anim.trackUntil = Math.max(anim.trackUntil, untilMs);
+        return;
+      }
+      anim.trackUntil = Math.max(anim.trackUntil, untilMs);
+      anim.mode = "lock";
+      const immediate = measureTarget();
+      if (immediate) {
+        anim.x = immediate.x;
+        anim.y = immediate.y;
+        anim.w = immediate.w;
+        anim.h = immediate.h;
+        anim.radius = immediate.radius;
+        anim.visible = true;
+        applyPill(immediate, false);
+      }
+      if (anim.rafId !== null) return;
+      const step = (now: number) => {
+        anim.rafId = null;
+        const target = measureTarget();
+        if (!target) {
+          anim.visible = false;
+          anim.mode = "idle";
+          applyPill(null, false);
+          return;
+        }
+        anim.x = target.x;
+        anim.y = target.y;
+        anim.w = target.w;
+        anim.h = target.h;
+        anim.radius = target.radius;
+        anim.visible = true;
+        applyPill(target, false);
+        if (prefersReducedMotion() || now >= anim.trackUntil) {
+          anim.mode = "idle";
+          return;
+        }
+        anim.rafId = requestAnimationFrame(step);
+      };
+      anim.rafId = requestAnimationFrame(step);
+    },
+    [measureTarget, applyPill],
+  );
+
   useLayoutEffect(() => {
     const anim = animRef.current;
     const stopLoop = () => {
@@ -141,6 +491,7 @@ function useSlidingSelection(
         cancelAnimationFrame(anim.rafId);
         anim.rafId = null;
       }
+      anim.mode = "idle";
     };
 
     const snapTo = (rect: PillRect | null) => {
@@ -162,7 +513,12 @@ function useSlidingSelection(
     };
 
     const startTracking = (durationMs: number) => {
-      anim.trackUntil = Math.max(anim.trackUntil, performance.now() + durationMs);
+      if (anim.rafId !== null && anim.mode === "lock") {
+        cancelAnimationFrame(anim.rafId);
+        anim.rafId = null;
+      }
+      anim.mode = "slide";
+      anim.trackUntil = Math.max(anim.trackUntil, performance.now() + durationMs, reorderLockUntilRef.current);
       if (anim.rafId !== null) return;
       anim.lastTime = performance.now();
       const step = (now: number) => {
@@ -170,6 +526,7 @@ function useSlidingSelection(
         const target = measureTarget();
         if (!target) {
           anim.visible = false;
+          anim.mode = "idle";
           applyPill(null, false);
           return;
         }
@@ -205,6 +562,8 @@ function useSlidingSelection(
     const target = measureTarget();
     const keyChanged = anim.key !== selectedKey;
     anim.key = selectedKey;
+    const now = performance.now();
+    const reorderActive = reorderLockUntilRef.current > now;
 
     if (!target) {
       snapTo(null);
@@ -212,6 +571,9 @@ function useSlidingSelection(
       snapTo(target);
     } else if (keyChanged) {
       startTracking(PILL_TRACK_MS);
+    } else if (reorderActive) {
+      // Selected row (or its ancestor) is gliding via reorder FLIP: stay pixel-locked per frame.
+      startLockLoop(reorderLockUntilRef.current);
     } else if (anim.rafId === null) {
       // Layout/height changed without a selection change: keep pill locked to the selected row.
       snapTo(target);
@@ -227,7 +589,7 @@ function useSlidingSelection(
           return;
         }
         if (anim.rafId !== null) {
-          // Concurrent section height shift while sliding: extend tracking window slightly.
+          // Concurrent section height shift while sliding/locking: extend tracking window slightly.
           anim.trackUntil = Math.max(anim.trackUntil, performance.now() + 120);
           return;
         }
@@ -239,7 +601,7 @@ function useSlidingSelection(
     return () => {
       ro?.disconnect();
     };
-  }, [stageRef, pillRef, selectedKey, layoutDeps, measureTarget, applyPill]);
+  }, [stageRef, pillRef, selectedKey, layoutDeps, reorderLockUntilRef, measureTarget, applyPill, startLockLoop]);
 
   useEffect(() => {
     const anim = animRef.current;
@@ -250,6 +612,8 @@ function useSlidingSelection(
       }
     };
   }, []);
+
+  return startLockLoop;
 }
 
 export type ChatRailItem = {
@@ -575,6 +939,7 @@ function ChatThreadSublayer({
   activeThread,
   onSelectThread,
   onOpenAllThreads,
+  onReorderMotion,
 }: {
   parentChatId: number;
   parentTitle: string;
@@ -584,6 +949,7 @@ function ChatThreadSublayer({
   activeThread: Chat | null;
   onSelectThread: (thread: Chat) => void;
   onOpenAllThreads: (parentChatId: number, parentTitle: string, total: number, triggerEl: HTMLButtonElement | null) => void;
+  onReorderMotion?: (durationMs: number) => void;
 }) {
   const api = useAxe();
   const hubThreads = useHubChatThreads(parentChatId, { limit: 12, enabled: true });
@@ -593,6 +959,7 @@ function ChatThreadSublayer({
   const [archivingId, setArchivingId] = useState<number | null>(null);
   const [rowError, setRowError] = useState<{ id: number; message: string } | null>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
+  const threadListRef = useRef<HTMLUListElement>(null);
   const commitLockRef = useRef(false);
 
   useEffect(() => {
@@ -612,6 +979,11 @@ function ChatThreadSublayer({
     () => rankInlineThreads(source, parentChatId, activeThread, INLINE_THREAD_LIMIT),
     [source, parentChatId, activeThread],
   );
+  const rankedKeys = useMemo(() => ranked.map((t) => `t${t.id}`), [ranked]);
+  useReorderFlip(threadListRef, rankedKeys, {
+    resetKey: String(parentChatId),
+    onMotion: onReorderMotion,
+  });
   const count = Math.max(threadTotal, ranked.length);
   if (ranked.length === 0 && count === 0) return null;
 
@@ -682,7 +1054,7 @@ function ChatThreadSublayer({
 
   return (
     <div className={styles.sublayer} data-testid={`chat-threads-${parentChatId}`}>
-      <ul className={styles.threadList}>
+      <ul ref={threadListRef} className={styles.threadList}>
         {ranked.map((t) => {
           const selected = activeThread?.id === t.id;
           const title = displayThreadTitle(t);
@@ -692,7 +1064,7 @@ function ChatThreadSublayer({
           const isEditing = editingId === t.id;
           const err = rowError?.id === t.id ? rowError.message : null;
           return (
-            <li key={t.id} className={styles.row}>
+            <li key={t.id} data-reorder-key={`t${t.id}`} className={styles.row}>
               {isEditing ? (
                 <div className={styles.threadEditWrap}>
                   <input
@@ -870,6 +1242,7 @@ function SidebarThreadsPage({
   const [includeArchived, setIncludeArchived] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const threadListRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     if (phase === "open") {
@@ -913,6 +1286,11 @@ function SidebarThreadsPage({
     }
     return [...byId.values()].sort(compareThreadsByActivity);
   }, [pages.chats, pages.loaded, fallbackThreads, parentChatId, includeArchived, q]);
+
+  const threadKeys = useMemo(() => threads.map((t) => `t${t.id}`), [threads]);
+  useReorderFlip(threadListRef, threadKeys, {
+    resetKey: `${parentChatId}:${q}:${includeArchived ? "1" : "0"}`,
+  });
 
   const maybeLoadMore = () => {
     const el = listRef.current;
@@ -1019,14 +1397,14 @@ function SidebarThreadsPage({
           </div>
         ) : (
           <>
-            <ul className={styles.threadList}>
+            <ul ref={threadListRef} className={styles.threadList}>
               {threads.map((t) => {
                 const selected = activeThread?.id === t.id;
                 const title = displayThreadTitle(t);
                 const working = botState(t.status) === "working";
                 const time = ago(t.updated_at);
                 return (
-                  <li key={t.id} className={styles.row}>
+                  <li key={t.id} data-reorder-key={`t${t.id}`} className={styles.row}>
                     <button
                       type="button"
                       className={styles.threadItem}
@@ -1127,6 +1505,10 @@ export function ChatRail({
   const rootScrollRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
+  const writableListRef = useRef<HTMLUListElement>(null);
+  const readOnlyListRef = useRef<HTMLUListElement>(null);
+  const reorderLockUntilRef = useRef<number>(0);
+  const startPillLockRef = useRef<(untilMs: number) => void>(() => {});
   const returnFocusElRef = useRef<HTMLButtonElement | null>(null);
   const savedRootScrollRef = useRef<number>(0);
 
@@ -1227,6 +1609,18 @@ export function ChatRail({
 
   const isPageActive = pageTarget !== null && pagePhase !== null && pagePhase !== "closing";
 
+  const notifyReorderMotion = useCallback((durationMs: number) => {
+    const until = performance.now() + durationMs + 48;
+    reorderLockUntilRef.current = Math.max(reorderLockUntilRef.current, until);
+    startPillLockRef.current(until);
+  }, []);
+
+  const writableKeys = useMemo(() => writable.map((i) => i.id), [writable]);
+  const readOnlyKeys = useMemo(() => readOnly.map((i) => i.id), [readOnly]);
+  const railResetKey = profileId ?? "default";
+  useReorderFlip(writableListRef, writableKeys, { resetKey: railResetKey, onMotion: notifyReorderMotion });
+  useReorderFlip(readOnlyListRef, readOnlyKeys, { resetKey: railResetKey, onMotion: notifyReorderMotion });
+
   const selectedTargetKey = useMemo(() => {
     if (activeThread && activeThread.parent_chat_id === activeChatId) return `t:${activeThread.id}`;
     if (activeChatId !== null) return `c:${activeChatId}`;
@@ -1234,7 +1628,10 @@ export function ChatRail({
   }, [activeChatId, activeThread]);
 
   const layoutDeps = useMemo(() => ({ items, overrides }), [items, overrides]);
-  useSlidingSelection(stageRef, pillRef, selectedTargetKey, layoutDeps);
+  const startPillLock = useSlidingSelection(stageRef, pillRef, selectedTargetKey, layoutDeps, reorderLockUntilRef);
+  useLayoutEffect(() => {
+    startPillLockRef.current = startPillLock;
+  }, [startPillLock]);
 
   const threadsByParent = useMemo(() => {
     const m = new Map<number, Chat[]>();
@@ -1273,7 +1670,7 @@ export function ChatRail({
 
     if (item.readOnly) {
       return (
-        <li key={item.id} className={styles.row}>
+        <li key={item.id} data-reorder-key={item.id} className={styles.row}>
           <button
             type="button"
             className={styles.roItem}
@@ -1312,7 +1709,7 @@ export function ChatRail({
     const subtitle = chatSubtitle(item);
 
     return (
-      <li key={item.id} className={styles.row}>
+      <li key={item.id} data-reorder-key={item.id} className={styles.row}>
         <div
           className={styles.primaryWrap}
           data-selected={selected || undefined}
@@ -1389,6 +1786,7 @@ export function ChatRail({
               activeThread={activeThread && activeThread.parent_chat_id === item.chatId ? activeThread : null}
               onSelectThread={onSelectThread}
               onOpenAllThreads={openThreadsPage}
+              onReorderMotion={notifyReorderMotion}
             />
           </CollapsibleSublayer>
         )}
@@ -1427,14 +1825,14 @@ export function ChatRail({
           <div ref={rootScrollRef} className={styles.scroll} data-testid="chat-rail-scroll">
             <div ref={stageRef} className={styles.listStage} data-testid="chat-rail-stage">
               <div ref={pillRef} className={styles.selectionSurface} data-testid="sidebar-selection-pill" aria-hidden="true" />
-              <ul className={styles.list}>{writable.map(renderItem)}</ul>
+              <ul ref={writableListRef} className={styles.list}>{writable.map(renderItem)}</ul>
               {readOnly.length > 0 && (
                 <>
                   <div className={styles.section}>
                     <span>Read-only</span>
                     <span className={styles.count}>{readOnly.length}</span>
                   </div>
-                  <ul className={styles.list}>{readOnly.map(renderItem)}</ul>
+                  <ul ref={readOnlyListRef} className={styles.list}>{readOnly.map(renderItem)}</ul>
                 </>
               )}
             </div>

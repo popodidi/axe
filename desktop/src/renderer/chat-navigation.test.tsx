@@ -405,4 +405,57 @@ describe("Desktop chat navigation, sidebar page, ordering, resize, and animation
     fireEvent.click(screen.getByTestId("chat-expand-1"));
     expect(screen.queryByTestId("chat-threads-1")).toBeNull();
   });
+
+  it("preserves unread-first ordering, selection, and unread dots across live reorders and suppresses motion under reduced-motion", async () => {
+    const mock = setupMockWithThreads();
+    const hud = createHud({ form: "full", chatId: 1 });
+    render(<App api={mock} hud={hud} />);
+
+    await screen.findByTestId("chat-threads-1");
+    const rail = screen.getByTestId("chat-rail");
+    const chatIds = () =>
+      [...rail.querySelectorAll<HTMLButtonElement>("button[data-chat-id]")].map((b) => Number(b.dataset.chatId));
+    expect(chatIds()).toEqual([1, 2]);
+    expect(rail.querySelector('button[data-chat-id="1"]')?.getAttribute("data-selected")).toBe("true");
+
+    // Bot 2 receives a newer unread message -> moves to top while bot 1 stays selected with its expanded threads
+    mock.chats = mock.chats.map((c) =>
+      c.id === 2 ? { ...c, unread: 3, updated_at: "2026-12-18T11:00:00Z" } : c,
+    );
+    mock.emit({ type: "resync" });
+
+    await waitFor(() => expect(chatIds()).toEqual([2, 1]));
+    expect(hud.getState().chatId).toBe(1);
+    expect(rail.querySelector('button[data-chat-id="1"]')?.getAttribute("data-selected")).toBe("true");
+    expect(rail.querySelector('button[data-chat-id="2"]')?.getAttribute("data-unread")).toBe("true");
+    expect(screen.getByTestId("chat-threads-1")).toBeTruthy();
+
+    // Reduced motion: live reorder still updates truth immediately without invoking Element.prototype.animate
+    const animateSpy = vi.fn(() => ({ cancel: vi.fn(), onfinish: null, oncancel: null }) as unknown as Animation);
+    const origAnimate = Element.prototype.animate;
+    Element.prototype.animate = animateSpy;
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query: string) =>
+        ({
+          matches: query.includes("prefers-reduced-motion"),
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    );
+    try {
+      mock.chats = mock.chats.map((c) =>
+        c.id === 1 ? { ...c, unread: 1, updated_at: "2026-12-18T12:00:00Z" } : c,
+      );
+      mock.emit({ type: "resync" });
+      await waitFor(() => expect(chatIds()).toEqual([1, 2]));
+      expect(animateSpy).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.animate = origAnimate;
+    }
+  });
 });
