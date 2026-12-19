@@ -1161,6 +1161,17 @@ fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<()> {
 /// watermark. Performs an incremental diff when `docs_head` is an ancestor of
 /// the current `HEAD`, or a full docs resync otherwise.
 pub fn sync_docs(db: &Db, docs: &crate::doc::Store, batch_size: usize) -> Result<DocsSyncOutcome> {
+    sync_docs_inner(db, docs, batch_size, false, |_| {}, || {})
+}
+
+fn sync_docs_inner(
+    db: &Db,
+    docs: &crate::doc::Store,
+    batch_size: usize,
+    force_full: bool,
+    mut before_batch: impl FnMut(usize),
+    before_prune: impl FnOnce(),
+) -> Result<DocsSyncOutcome> {
     let head = docs.head_commit()?;
     let prev_head = {
         let (conn, _) = db.read();
@@ -1168,17 +1179,19 @@ pub fn sync_docs(db: &Db, docs: &crate::doc::Store, batch_size: usize) -> Result
     };
 
     match (&prev_head, &head) {
-        (Some(p), Some(h)) if p == h => return Ok(DocsSyncOutcome::UpToDate),
-        (None, None) => return Ok(DocsSyncOutcome::UpToDate),
-        (Some(_), None) => {
+        (Some(p), Some(h)) if !force_full && p == h => return Ok(DocsSyncOutcome::UpToDate),
+        (None, None) if !force_full => return Ok(DocsSyncOutcome::UpToDate),
+        (_, None) => {
             let (mut conn, _) = db.write();
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            tx.execute("DELETE FROM search_resources WHERE kind = 'doc'", [])?;
-            tx.execute(
-                "DELETE FROM search_index_meta WHERE key = ?1",
-                [META_DOCS_HEAD],
-            )?;
-            tx.commit()?;
+            if docs.head_commit()?.is_none() {
+                tx.execute("DELETE FROM search_resources WHERE kind = 'doc'", [])?;
+                tx.execute(
+                    "DELETE FROM search_index_meta WHERE key = ?1",
+                    [META_DOCS_HEAD],
+                )?;
+                tx.commit()?;
+            }
             return Ok(DocsSyncOutcome::Full { indexed: 0 });
         }
         _ => {}
@@ -1188,56 +1201,63 @@ pub fn sync_docs(db: &Db, docs: &crate::doc::Store, batch_size: usize) -> Result
     let batch_size = batch_size.max(1);
 
     // Try incremental diff if prev_head exists and is an ancestor of head.
-    if let Some(prev) = prev_head.as_deref() {
-        if let Some(changes) = docs.diff_paths(prev, &head)? {
-            let mut to_delete: Vec<String> = Vec::new();
-            let mut to_upsert: Vec<String> = Vec::new();
-            for (status, path, new_path) in changes {
-                match status {
-                    'D' => to_delete.push(path),
-                    'R' => {
-                        to_delete.push(path);
-                        if let Some(np) = new_path {
-                            to_upsert.push(np);
+    if !force_full {
+        if let Some(prev) = prev_head.as_deref() {
+            if let Some(changes) = docs.diff_paths(prev, &head)? {
+                let mut to_delete: Vec<String> = Vec::new();
+                let mut to_upsert: Vec<String> = Vec::new();
+                for (status, path, new_path) in changes {
+                    match status {
+                        'D' => to_delete.push(path),
+                        'R' => {
+                            to_delete.push(path);
+                            if let Some(np) = new_path {
+                                to_upsert.push(np);
+                            }
                         }
+                        _ => to_upsert.push(path),
                     }
-                    _ => to_upsert.push(path),
                 }
-            }
 
-            let headers = docs.read_prefixes_at(&head, &to_upsert, DOC_HEADER_BYTES)?;
-            let now = crate::db::now();
-            let (mut conn, _) = db.write();
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            for p in &to_delete {
-                tx.execute(
-                    "DELETE FROM search_resources WHERE kind = 'doc' AND ref_id = ?1",
-                    [p],
-                )?;
+                let headers = docs.read_prefixes_at(&head, &to_upsert, DOC_HEADER_BYTES)?;
+                let now = crate::db::now();
+                let (mut conn, _) = db.write();
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                // Skip if a concurrent sync already moved the watermark so we
+                // never rewind docs_head or apply a stale diff.
+                if get_meta(&tx, META_DOCS_HEAD)?.as_deref() != Some(prev) {
+                    return Ok(DocsSyncOutcome::UpToDate);
+                }
+                for p in &to_delete {
+                    tx.execute(
+                        "DELETE FROM search_resources WHERE kind = 'doc' AND ref_id = ?1",
+                        [p],
+                    )?;
+                }
+                for p in &to_upsert {
+                    let title = doc_title_for(p, headers.get(p).map(String::as_str));
+                    upsert_row(
+                        &tx,
+                        SearchKind::Doc,
+                        p,
+                        &title,
+                        p,
+                        p,
+                        "",
+                        "",
+                        None,
+                        false,
+                        &now,
+                        false,
+                    )?;
+                }
+                set_meta(&tx, META_DOCS_HEAD, &head)?;
+                tx.commit()?;
+                return Ok(DocsSyncOutcome::Incremental {
+                    updated: to_upsert.len(),
+                    deleted: to_delete.len(),
+                });
             }
-            for p in &to_upsert {
-                let title = doc_title_for(p, headers.get(p).map(String::as_str));
-                upsert_row(
-                    &tx,
-                    SearchKind::Doc,
-                    p,
-                    &title,
-                    p,
-                    p,
-                    "",
-                    "",
-                    None,
-                    false,
-                    &now,
-                    false,
-                )?;
-            }
-            set_meta(&tx, META_DOCS_HEAD, &head)?;
-            tx.commit()?;
-            return Ok(DocsSyncOutcome::Incremental {
-                updated: to_upsert.len(),
-                deleted: to_delete.len(),
-            });
         }
     }
 
@@ -1247,9 +1267,16 @@ pub fn sync_docs(db: &Db, docs: &crate::doc::Store, batch_size: usize) -> Result
     let headers = docs.read_prefixes_at(&head, &paths, DOC_HEADER_BYTES)?;
     let live_set: HashSet<&str> = paths.iter().map(String::as_str).collect();
 
-    for chunk in entries.chunks(batch_size) {
+    for (batch_idx, chunk) in entries.chunks(batch_size).enumerate() {
+        before_batch(batch_idx);
         let (mut conn, _) = db.write();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Abort early if a concurrent sync already moved `docs_head` so a
+        // stale full-sync batch never resurrects a concurrently deleted doc
+        // or overwrites a newer update.
+        if get_meta(&tx, META_DOCS_HEAD)? != prev_head {
+            return Ok(DocsSyncOutcome::UpToDate);
+        }
         for e in chunk {
             let title = doc_title_for(&e.path, headers.get(&e.path).map(String::as_str));
             upsert_row(
@@ -1264,33 +1291,43 @@ pub fn sync_docs(db: &Db, docs: &crate::doc::Store, batch_size: usize) -> Result
                 None,
                 false,
                 &e.updated_at,
-                false,
+                true,
             )?;
         }
         tx.commit()?;
     }
 
-    // Remove any stale doc rows not present in current HEAD, then advance watermark.
-    {
+    before_prune();
+
+    // Remove any stale doc rows not present in `head`, then advance watermark.
+    // Re-check git HEAD (outside the write lock) and the stored watermark so a
+    // slower full sync never prunes docs added by a newer commit/sync or rewinds
+    // `docs_head`.
+    let latest_head = docs.head_commit()?;
+    if latest_head.as_deref() == Some(head.as_str()) {
         let (mut conn, _) = db.write();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing: Vec<String> = {
-            let mut stmt = tx.prepare("SELECT ref_id FROM search_resources WHERE kind = 'doc'")?;
-            let rows = stmt
-                .query_map([], |r| r.get(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
-        for p in existing {
-            if !live_set.contains(p.as_str()) {
-                tx.execute(
-                    "DELETE FROM search_resources WHERE kind = 'doc' AND ref_id = ?1",
-                    [p],
-                )?;
+        let current_meta = get_meta(&tx, META_DOCS_HEAD)?;
+        if current_meta == prev_head {
+            let existing: Vec<String> = {
+                let mut stmt =
+                    tx.prepare("SELECT ref_id FROM search_resources WHERE kind = 'doc'")?;
+                let rows = stmt
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows
+            };
+            for p in existing {
+                if !live_set.contains(p.as_str()) {
+                    tx.execute(
+                        "DELETE FROM search_resources WHERE kind = 'doc' AND ref_id = ?1",
+                        [p],
+                    )?;
+                }
             }
+            set_meta(&tx, META_DOCS_HEAD, &head)?;
+            tx.commit()?;
         }
-        set_meta(&tx, META_DOCS_HEAD, &head)?;
-        tx.commit()?;
     }
 
     Ok(DocsSyncOutcome::Full {
@@ -1350,6 +1387,16 @@ pub fn rebuild_index(
     blobs: Option<&crate::blob::Store>,
     batch_size: usize,
 ) -> Result<RebuildStats> {
+    rebuild_index_with_hook(db, docs, blobs, batch_size, || {})
+}
+
+fn rebuild_index_with_hook(
+    db: &Db,
+    docs: Option<&crate::doc::Store>,
+    blobs: Option<&crate::blob::Store>,
+    batch_size: usize,
+    before_prune: impl FnOnce(),
+) -> Result<RebuildStats> {
     let batch_size = batch_size.max(1);
     let mut stats = RebuildStats::default();
 
@@ -1361,26 +1408,33 @@ pub fn rebuild_index(
         tx.commit()?;
     }
 
-    // 1. Bots
-    let bot_rows: Vec<(String, String, String, bool)> = {
-        let (conn, _) = db.read();
-        let mut stmt = conn.prepare(
-            "SELECT b.name, b.state, b.updated_at,
-                COALESCE((SELECT e.kind = 'archive' FROM bot_events e
-                          WHERE e.bot_id = b.id AND e.kind IN ('archive', 'unarchive')
-                          ORDER BY e.id DESC LIMIT 1), 0)
-             FROM bots b ORDER BY b.name ASC",
-        )?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
-    };
-    let live_bots: HashSet<&str> = bot_rows.iter().map(|r| r.0.as_str()).collect();
-    for chunk in bot_rows.chunks(batch_size) {
+    // 1. Bots (batched by id inside each IMMEDIATE write transaction so a
+    //    concurrent rename/delete is never resurrected and a newer update is
+    //    never overwritten by a stale read snapshot).
+    let mut last_bot_id: i64 = 0;
+    loop {
         let (mut conn, _) = db.write();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for (name, state, updated_at, archived) in chunk {
+        let batch: Vec<(i64, String, String, String, bool)> = {
+            let mut stmt = tx.prepare(
+                "SELECT b.id, b.name, b.state, b.updated_at,
+                    COALESCE((SELECT e.kind = 'archive' FROM bot_events e
+                              WHERE e.bot_id = b.id AND e.kind IN ('archive', 'unarchive')
+                              ORDER BY e.id DESC LIMIT 1), 0)
+                 FROM bots b WHERE b.id > ?1 ORDER BY b.id ASC LIMIT ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![last_bot_id, batch_size as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        if batch.is_empty() {
+            break;
+        }
+        last_bot_id = batch.last().unwrap().0;
+        for (_, name, state, updated_at, archived) in &batch {
             let subtitle = if *archived {
                 "archived".to_string()
             } else {
@@ -1402,16 +1456,17 @@ pub fn rebuild_index(
             )?;
         }
         tx.commit()?;
+        stats.bots += batch.len();
     }
-    stats.bots = bot_rows.len();
 
-    // 2. Tasks (batched by id)
+    // 2. Tasks (batched by id inside each IMMEDIATE write transaction for the
+    //    same concurrency guarantees as bots).
     let mut last_task_id: i64 = 0;
-    let mut live_tasks: HashSet<String> = HashSet::new();
     loop {
+        let (mut conn, _) = db.write();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let batch: Vec<(i64, String, String, Option<String>, String)> = {
-            let (conn, _) = db.read();
-            let mut stmt = conn.prepare(
+            let mut stmt = tx.prepare(
                 "SELECT id, title, state, owner, updated_at FROM tasks
                  WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
             )?;
@@ -1426,8 +1481,6 @@ pub fn rebuild_index(
             break;
         }
         last_task_id = batch.last().unwrap().0;
-        let (mut conn, _) = db.write();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for (id, title, state, owner, updated_at) in &batch {
             let id_s = id.to_string();
             let owner_s = owner.as_deref().unwrap_or("");
@@ -1447,29 +1500,35 @@ pub fn rebuild_index(
                 updated_at,
                 true,
             )?;
-            live_tasks.insert(id_s);
         }
         tx.commit()?;
         stats.tasks += batch.len();
     }
 
-    // 3. Docs (via docs.git watermark sync)
+    // 3. Docs (full reconciliation without wiping docs_head for concurrent readers)
     if let Some(d) = docs {
-        // Clear watermark before rebuild so full docs list is reconciled.
+        if let DocsSyncOutcome::Full { indexed } =
+            sync_docs_inner(db, d, batch_size, true, |_| {}, || {})?
         {
-            let (conn, _) = db.write();
-            conn.execute(
-                "DELETE FROM search_index_meta WHERE key = ?1",
-                [META_DOCS_HEAD],
-            )?;
-        }
-        if let DocsSyncOutcome::Full { indexed } = sync_docs(db, d, batch_size)? {
             stats.docs = indexed;
         }
     }
 
-    // 4. Blobs: gather authoritative metadata from blob store + chat_messages.attachments
-    //    + task event signed links.
+    // 4. Blobs: record pre-existing index rows before snapshotting authoritative
+    //    sources so blobs uploaded/attached concurrently during rebuild are never
+    //    treated as stale candidates.
+    let pre_existing_blobs: Vec<(String, String)> = {
+        let (conn, _) = db.read();
+        let mut stmt =
+            conn.prepare("SELECT ref_id, updated_at FROM search_resources WHERE kind = 'blob'")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+
+    // Gather authoritative metadata from blob store + chat_messages.attachments
+    // + task event signed links.
     struct BlobEntry {
         name: Option<String>,
         mime: String,
@@ -1604,30 +1663,66 @@ pub fn rebuild_index(
     }
     stats.blobs = blob_vec.len();
 
+    // Filter pre-existing blob rows missing from the snapshot, verifying outside
+    // the write lock that they do not exist in the blob store (covers both
+    // concurrent re-uploads and non-local S3 stores where `list()` is skipped).
+    let mut stale_blob_candidates: Vec<(String, String)> = Vec::new();
+    for (sha, old_updated_at) in pre_existing_blobs {
+        if live_blobs.contains(sha.as_str()) {
+            continue;
+        }
+        if let Some(store) = blobs {
+            match store.stat(&sha) {
+                Ok(Some(_)) | Err(_) => continue,
+                Ok(None) => {}
+            }
+        }
+        stale_blob_candidates.push((sha, old_updated_at));
+    }
+
+    before_prune();
+
     // Remove stale bot/task/blob rows that no longer exist in authoritative stores.
     {
         let (mut conn, _) = db.write();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing: Vec<(String, String)> = {
-            let mut stmt = tx.prepare(
-                "SELECT kind, ref_id FROM search_resources WHERE kind IN ('bot', 'task', 'blob')",
+        // Authoritative SQLite tables (`bots`, `tasks`) are checked inside the
+        // IMMEDIATE write transaction so concurrent creates/updates/renames are
+        // never pruned, while genuinely stale rows are always removed.
+        tx.execute(
+            "DELETE FROM search_resources
+             WHERE kind = 'bot'
+               AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.name = search_resources.ref_id)",
+            [],
+        )?;
+        tx.execute(
+            "DELETE FROM search_resources
+             WHERE kind = 'task'
+               AND NOT EXISTS (
+                   SELECT 1 FROM tasks t
+                   WHERE t.id = CAST(search_resources.ref_id AS INTEGER)
+                     AND CAST(t.id AS TEXT) = search_resources.ref_id
+               )",
+            [],
+        )?;
+        for (sha, old_updated_at) in &stale_blob_candidates {
+            let pattern = format!("%{sha}%");
+            let referenced: bool = tx.query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM chat_messages
+                    WHERE attachments IS NOT NULL
+                      AND attachments != ''
+                      AND attachments != '[]'
+                      AND attachments LIKE ?1
+                )",
+                [&pattern],
+                |r| r.get(0),
             )?;
-            let rows = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
-        for (kind, ref_id) in existing {
-            let keep = match kind.as_str() {
-                "bot" => live_bots.contains(ref_id.as_str()),
-                "task" => live_tasks.contains(ref_id.as_str()),
-                "blob" => live_blobs.contains(ref_id.as_str()),
-                _ => true,
-            };
-            if !keep {
+            if !referenced {
                 tx.execute(
-                    "DELETE FROM search_resources WHERE kind = ?1 AND ref_id = ?2",
-                    params![kind, ref_id],
+                    "DELETE FROM search_resources
+                     WHERE kind = 'blob' AND ref_id = ?1 AND updated_at = ?2",
+                    params![sha, old_updated_at],
                 )?;
             }
         }
@@ -1689,5 +1784,734 @@ mod tests {
             Some("\"design\" AND \"doc\"".to_string())
         );
         assert_eq!(build_fts5_query(&["go", "文件"]), None);
+    }
+
+    #[test]
+    fn rebuild_prune_preserves_concurrent_task_create_and_prunes_stale_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("axe.db");
+        let conn = crate::db::open(&db_path).unwrap();
+        let db = Arc::new(Db::with_writer(conn, &db_path, 2, -2000).unwrap());
+        let actor = crate::db::Actor::new("owner");
+
+        // Seed one bot and one genuinely stale task row in search_resources (task 999 does not exist).
+        {
+            let (mut c, _) = db.write();
+            crate::bot::create(
+                &mut c,
+                &actor,
+                &crate::bot::NewBot {
+                    name: "repro-bot".into(),
+                    agent: Some("claude".into()),
+                    identity: String::new(),
+                    conduct: String::new(),
+                    notes: String::new(),
+                    heartbeat: None,
+                    nudge_after: None,
+                    labels: vec![],
+                },
+                1_760_000_000,
+            )
+            .unwrap();
+            upsert_row(
+                &c,
+                SearchKind::Task,
+                "999",
+                "Ghost stale task",
+                "999",
+                "#999 · pending",
+                "bot:repro-bot",
+                "",
+                None,
+                false,
+                "2026-01-01T00:00:00Z",
+                false,
+            )
+            .unwrap();
+        }
+
+        let enter_prune = Arc::new(std::sync::Barrier::new(2));
+        let release_prune = Arc::new(std::sync::Barrier::new(2));
+
+        let db_bg = Arc::clone(&db);
+        let enter_bg = Arc::clone(&enter_prune);
+        let release_bg = Arc::clone(&release_prune);
+        let handle = std::thread::spawn(move || {
+            rebuild_index_with_hook(&db_bg, None, None, DEFAULT_BATCH_SIZE, move || {
+                enter_bg.wait();
+                release_bg.wait();
+            })
+            .unwrap()
+        });
+
+        // Wait until rebuild_index has snapshotted tasks (empty) and paused right before prune.
+        enter_prune.wait();
+
+        // Concurrently create a task while rebuild_index is paused before prune.
+        let tid = {
+            let (mut c, _) = db.write();
+            crate::db::add_task_full(
+                &mut c,
+                &actor,
+                &crate::db::NewTask {
+                    title: "Build 設計文件 search endpoint",
+                    detail: "",
+                    state: "pending",
+                    agent: None,
+                },
+                &[],
+                None,
+                None,
+                &crate::db::Fields {
+                    owner: Some("bot:repro-bot".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+
+        // Release rebuild_index to execute stale-row prune.
+        release_prune.wait();
+        handle.join().unwrap();
+
+        let (conn, _) = db.read();
+        // Primary business row in `tasks` MUST remain intact regardless.
+        let primary_title: String = conn
+            .query_row("SELECT title FROM tasks WHERE id = ?1", [tid], |r| r.get(0))
+            .expect("primary task row must remain intact");
+        assert_eq!(primary_title, "Build 設計文件 search endpoint");
+
+        // Stale row 999 must be pruned.
+        let stale_present: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM search_resources WHERE kind = 'task' AND ref_id = '999')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!stale_present, "stale task row 999 must be pruned");
+
+        // Newly created task must still be searchable via 2-char CJK query!
+        let res = query(
+            &conn,
+            None,
+            &SearchRequest {
+                q: "文件",
+                kinds: vec![SearchKind::Task],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            res.items.iter().any(|i| i.id == tid.to_string()),
+            "concurrently created task {tid} was lost from search index: {res:?}"
+        );
+    }
+
+    #[test]
+    fn rebuild_preserves_concurrent_task_update_delete_and_prunes_non_numeric_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("axe.db");
+        let conn = crate::db::open(&db_path).unwrap();
+        let db = Arc::new(Db::with_writer(conn, &db_path, 2, -2000).unwrap());
+        let actor = crate::db::Actor::new("owner");
+
+        let (t1, t2) = {
+            let (mut c, _) = db.write();
+            crate::bot::create(
+                &mut c,
+                &actor,
+                &crate::bot::NewBot {
+                    name: "ops-bot".into(),
+                    agent: Some("claude".into()),
+                    identity: String::new(),
+                    conduct: String::new(),
+                    notes: String::new(),
+                    heartbeat: None,
+                    nudge_after: None,
+                    labels: vec![],
+                },
+                1_760_000_000,
+            )
+            .unwrap();
+            let t1 = crate::db::add_task_full(
+                &mut c,
+                &actor,
+                &crate::db::NewTask {
+                    title: "Original title alpha",
+                    detail: "",
+                    state: "pending",
+                    agent: None,
+                },
+                &[],
+                None,
+                None,
+                &crate::db::Fields {
+                    owner: Some("bot:ops-bot".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let t2 = crate::db::add_task_full(
+                &mut c,
+                &actor,
+                &crate::db::NewTask {
+                    title: "Ephemeral task to delete",
+                    detail: "",
+                    state: "pending",
+                    agent: None,
+                },
+                &[],
+                None,
+                None,
+                &crate::db::Fields {
+                    owner: Some("bot:ops-bot".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            // Seed malformed/non-numeric stale task ref_ids that must be pruned
+            // without affecting real task `t1`.
+            for stale_ref in [format!("0{t1}"), "not-a-task-id".into()] {
+                upsert_row(
+                    &c,
+                    SearchKind::Task,
+                    &stale_ref,
+                    "Malformed stale task",
+                    &stale_ref,
+                    "",
+                    "",
+                    "",
+                    None,
+                    false,
+                    "2026-01-01T00:00:00Z",
+                    false,
+                )
+                .unwrap();
+            }
+            (t1, t2)
+        };
+
+        let enter_prune = Arc::new(std::sync::Barrier::new(2));
+        let release_prune = Arc::new(std::sync::Barrier::new(2));
+        let db_bg = Arc::clone(&db);
+        let enter_bg = Arc::clone(&enter_prune);
+        let release_bg = Arc::clone(&release_prune);
+        let handle = std::thread::spawn(move || {
+            rebuild_index_with_hook(&db_bg, None, None, 1, move || {
+                enter_bg.wait();
+                release_bg.wait();
+            })
+            .unwrap()
+        });
+
+        enter_prune.wait();
+
+        // Concurrently update t1 and delete t2 before prune runs.
+        {
+            let (mut c, _) = db.write();
+            crate::db::set_task(
+                &mut c,
+                &actor,
+                t1,
+                &crate::db::Changes {
+                    title: Some("Updated title omega".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let tx = c
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap();
+            tx.execute("DELETE FROM events WHERE task_id = ?1", [t2])
+                .unwrap();
+            tx.execute("DELETE FROM tasks WHERE id = ?1", [t2]).unwrap();
+            upsert_task(&tx, t2).unwrap();
+            tx.commit().unwrap();
+        }
+
+        release_prune.wait();
+        handle.join().unwrap();
+
+        let (conn, _) = db.read();
+        let res_updated = query(
+            &conn,
+            None,
+            &SearchRequest {
+                q: "omega",
+                kinds: vec![SearchKind::Task],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(res_updated.items.len(), 1);
+        assert_eq!(res_updated.items[0].id, t1.to_string());
+        assert_eq!(res_updated.items[0].title, "Updated title omega");
+
+        let res_deleted = query(
+            &conn,
+            None,
+            &SearchRequest {
+                q: "Ephemeral",
+                kinds: vec![SearchKind::Task],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            res_deleted.items.is_empty(),
+            "deleted task t2 must not remain in search index"
+        );
+
+        let malformed_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM search_resources
+                 WHERE kind = 'task' AND ref_id IN (?1, 'not-a-task-id')",
+                [format!("0{t1}")],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            malformed_count, 0,
+            "malformed stale task rows must be pruned"
+        );
+    }
+
+    #[test]
+    fn rebuild_preserves_concurrent_bot_create_rename_and_blob_upload_and_prunes_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("axe.db");
+        let conn = crate::db::open(&db_path).unwrap();
+        let db = Arc::new(Db::with_writer(conn, &db_path, 2, -2000).unwrap());
+        let blobs =
+            Arc::new(crate::blob::Store::open(&crate::config::Blobs::default(), &db_path).unwrap());
+        let actor = crate::db::Actor::new("owner");
+        let stale_sha = "0".repeat(64);
+
+        {
+            let (mut c, _) = db.write();
+            crate::bot::create(
+                &mut c,
+                &actor,
+                &crate::bot::NewBot {
+                    name: "alpha-bot".into(),
+                    agent: Some("claude".into()),
+                    identity: String::new(),
+                    conduct: String::new(),
+                    notes: String::new(),
+                    heartbeat: None,
+                    nudge_after: None,
+                    labels: vec![],
+                },
+                1_760_000_000,
+            )
+            .unwrap();
+            // Seed genuinely stale bot and blob rows.
+            upsert_row(
+                &c,
+                SearchKind::Bot,
+                "ghost-bot",
+                "ghost-bot",
+                "ghost-bot",
+                "active",
+                "bot:ghost-bot",
+                "",
+                None,
+                false,
+                "2026-01-01T00:00:00Z",
+                false,
+            )
+            .unwrap();
+            upsert_blob(
+                &c,
+                &stale_sha,
+                Some("stale-report.pdf"),
+                "application/pdf",
+                128,
+                None,
+                "2026-01-01T00:00:00Z",
+            )
+            .unwrap();
+        }
+
+        let enter_prune = Arc::new(std::sync::Barrier::new(2));
+        let release_prune = Arc::new(std::sync::Barrier::new(2));
+        let db_bg = Arc::clone(&db);
+        let blobs_bg = Arc::clone(&blobs);
+        let enter_bg = Arc::clone(&enter_prune);
+        let release_bg = Arc::clone(&release_prune);
+        let handle = std::thread::spawn(move || {
+            rebuild_index_with_hook(&db_bg, None, Some(&blobs_bg), 1, move || {
+                enter_bg.wait();
+                release_bg.wait();
+            })
+            .unwrap()
+        });
+
+        enter_prune.wait();
+
+        // Concurrently rename alpha-bot -> beta-bot, create gamma-bot, and upload a new blob.
+        let uploaded_sha = {
+            let (mut c, _) = db.write();
+            crate::bot::rename(
+                &mut c,
+                &actor,
+                "alpha-bot",
+                "beta-bot",
+                "concurrent rename",
+                Some("msg #1"),
+            )
+            .unwrap();
+            crate::bot::create(
+                &mut c,
+                &actor,
+                &crate::bot::NewBot {
+                    name: "gamma-bot".into(),
+                    agent: Some("claude".into()),
+                    identity: String::new(),
+                    conduct: String::new(),
+                    notes: String::new(),
+                    heartbeat: None,
+                    nudge_after: None,
+                    labels: vec![],
+                },
+                1_760_000_010,
+            )
+            .unwrap();
+            let payload = b"concurrent blob bytes";
+            let (meta, _) = blobs
+                .put(&mut &payload[..], payload.len() as u64, "text/plain")
+                .unwrap();
+            upsert_blob(
+                &c,
+                &meta.sha256,
+                Some("live-upload.txt"),
+                &meta.content_type,
+                meta.size,
+                None,
+                meta.created_at.as_deref().unwrap_or("2026-01-02T00:00:00Z"),
+            )
+            .unwrap();
+            meta.sha256
+        };
+
+        release_prune.wait();
+        handle.join().unwrap();
+
+        let (conn, _) = db.read();
+        for expected_bot in ["beta-bot", "gamma-bot"] {
+            let res = query(
+                &conn,
+                None,
+                &SearchRequest {
+                    q: expected_bot,
+                    kinds: vec![SearchKind::Bot],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(
+                res.items.iter().any(|i| i.id == expected_bot),
+                "bot {expected_bot} must survive rebuild prune: {res:?}"
+            );
+        }
+        for gone_bot in ["alpha-bot", "ghost-bot"] {
+            let res = query(
+                &conn,
+                None,
+                &SearchRequest {
+                    q: gone_bot,
+                    kinds: vec![SearchKind::Bot],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(
+                res.items.is_empty(),
+                "stale/renamed bot {gone_bot} must be pruned: {res:?}"
+            );
+        }
+
+        let live_blob = query(
+            &conn,
+            None,
+            &SearchRequest {
+                q: "live-upload",
+                kinds: vec![SearchKind::Blob],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            live_blob.items.iter().any(|i| i.id == uploaded_sha),
+            "concurrently uploaded blob must survive rebuild prune: {live_blob:?}"
+        );
+
+        let stale_blob = query(
+            &conn,
+            None,
+            &SearchRequest {
+                q: "stale-report",
+                kinds: vec![SearchKind::Blob],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            stale_blob.items.is_empty(),
+            "stale blob row must be pruned: {stale_blob:?}"
+        );
+    }
+
+    #[test]
+    fn sync_docs_full_does_not_prune_concurrent_commit_or_rewind_watermark() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("axe.db");
+        let conn = crate::db::open(&db_path).unwrap();
+        let db = Arc::new(Db::with_writer(conn, &db_path, 2, -2000).unwrap());
+        let docs =
+            Arc::new(crate::doc::Store::open(&crate::config::Docs::default(), &db_path).unwrap());
+
+        docs.put(
+            "notes/first.md",
+            &crate::doc::Body::Doc("# First Doc\n".into()),
+            None,
+            "owner",
+            "add first",
+        )
+        .unwrap();
+
+        let enter_prune = Arc::new(std::sync::Barrier::new(2));
+        let release_prune = Arc::new(std::sync::Barrier::new(2));
+        let db_bg = Arc::clone(&db);
+        let docs_bg = Arc::clone(&docs);
+        let enter_bg = Arc::clone(&enter_prune);
+        let release_bg = Arc::clone(&release_prune);
+        let handle = std::thread::spawn(move || {
+            sync_docs_inner(
+                &db_bg,
+                &docs_bg,
+                1,
+                true,
+                |_| {},
+                move || {
+                    enter_bg.wait();
+                    release_bg.wait();
+                },
+            )
+            .unwrap()
+        });
+
+        enter_prune.wait();
+
+        // Concurrently commit a new doc and run sync_docs (as GET /api/search does).
+        docs.put(
+            "notes/second.md",
+            &crate::doc::Body::Doc("# Second Concurrent Doc\n".into()),
+            None,
+            "owner",
+            "add second",
+        )
+        .unwrap();
+        let latest_head = docs.head_commit().unwrap().unwrap();
+        sync_docs(&db, &docs, DEFAULT_BATCH_SIZE).unwrap();
+
+        release_prune.wait();
+        handle.join().unwrap();
+
+        let (conn, _) = db.read();
+        assert_eq!(
+            get_meta(&conn, META_DOCS_HEAD).unwrap().as_deref(),
+            Some(latest_head.as_str()),
+            "older full sync must not rewind docs_head"
+        );
+        let res = query(
+            &conn,
+            None,
+            &SearchRequest {
+                q: "Second Concurrent",
+                kinds: vec![SearchKind::Doc],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            res.items.iter().any(|i| i.id == "notes/second.md"),
+            "concurrently committed doc must not be pruned by slower full sync: {res:?}"
+        );
+
+        // Repeat/restart: ensure_backfilled is idempotent once complete, and
+        // still prunes genuinely stale doc rows on a clean forced rebuild.
+        drop(conn);
+        {
+            let (c, _) = db.write();
+            upsert_row(
+                &c,
+                SearchKind::Doc,
+                "notes/ghost.md",
+                "Ghost Doc",
+                "notes/ghost.md",
+                "notes/ghost.md",
+                "",
+                "",
+                None,
+                false,
+                "2026-01-01T00:00:00Z",
+                false,
+            )
+            .unwrap();
+        }
+        let stats = ensure_backfilled(&db, Some(&docs), None, DEFAULT_BATCH_SIZE)
+            .unwrap()
+            .expect("initial ensure_backfilled must run rebuild");
+        assert_eq!(stats.docs, 2);
+        assert!(
+            ensure_backfilled(&db, Some(&docs), None, DEFAULT_BATCH_SIZE)
+                .unwrap()
+                .is_none(),
+            "repeat ensure_backfilled must be a no-op once complete"
+        );
+        let (conn, _) = db.read();
+        let ghost = query(
+            &conn,
+            None,
+            &SearchRequest {
+                q: "Ghost Doc",
+                kinds: vec![SearchKind::Doc],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(ghost.items.is_empty(), "stale doc row must be pruned");
+    }
+
+    #[test]
+    fn sync_docs_full_batch_does_not_resurrect_concurrent_delete_or_overwrite_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("axe.db");
+        let conn = crate::db::open(&db_path).unwrap();
+        let db = Arc::new(Db::with_writer(conn, &db_path, 2, -2000).unwrap());
+        let docs =
+            Arc::new(crate::doc::Store::open(&crate::config::Docs::default(), &db_path).unwrap());
+
+        // Seed 3 docs at H1 and perform initial sync so docs_head = Some(H1).
+        docs.put(
+            "notes/a-keep.md",
+            &crate::doc::Body::Doc("# Keep Doc\n".into()),
+            None,
+            "owner",
+            "add a",
+        )
+        .unwrap();
+        docs.put(
+            "notes/b-delete.md",
+            &crate::doc::Body::Doc("# Delete Me Doc\n".into()),
+            None,
+            "owner",
+            "add b",
+        )
+        .unwrap();
+        docs.put(
+            "notes/c-update.md",
+            &crate::doc::Body::Doc("# Update V1 Title\n".into()),
+            None,
+            "owner",
+            "add c",
+        )
+        .unwrap();
+        sync_docs(&db, &docs, DEFAULT_BATCH_SIZE).unwrap();
+
+        let enter_batch = Arc::new(std::sync::Barrier::new(2));
+        let release_batch = Arc::new(std::sync::Barrier::new(2));
+        let db_bg = Arc::clone(&db);
+        let docs_bg = Arc::clone(&docs);
+        let enter_bg = Arc::clone(&enter_batch);
+        let release_bg = Arc::clone(&release_batch);
+
+        // Start a forced full sync with batch_size=1; pause right before batch 1
+        // (between batch 0 and batch 1, before b-delete.md and c-update.md are written).
+        let handle = std::thread::spawn(move || {
+            sync_docs_inner(
+                &db_bg,
+                &docs_bg,
+                1,
+                true,
+                move |batch_idx| {
+                    if batch_idx == 1 {
+                        enter_bg.wait();
+                        release_bg.wait();
+                    }
+                },
+                || {},
+            )
+            .unwrap()
+        });
+
+        enter_batch.wait();
+
+        // Concurrently delete b-delete.md, update c-update.md, and run sync_docs
+        // (as GET /api/search?kinds=doc does) advancing docs_head to H2.
+        docs.remove("notes/b-delete.md", false, "owner").unwrap();
+        docs.put(
+            "notes/c-update.md",
+            &crate::doc::Body::Doc("# Update V2 Fresh Title\n".into()),
+            None,
+            "owner",
+            "update c",
+        )
+        .unwrap();
+        let latest_head = docs.head_commit().unwrap().unwrap();
+        sync_docs(&db, &docs, DEFAULT_BATCH_SIZE).unwrap();
+
+        // Release the slower full sync's remaining batch upserts.
+        release_batch.wait();
+        handle.join().unwrap();
+
+        // Subsequent sync_docs must be UpToDate at latest_head.
+        assert_eq!(
+            sync_docs(&db, &docs, DEFAULT_BATCH_SIZE).unwrap(),
+            DocsSyncOutcome::UpToDate
+        );
+
+        let (conn, _) = db.read();
+        assert_eq!(
+            get_meta(&conn, META_DOCS_HEAD).unwrap().as_deref(),
+            Some(latest_head.as_str()),
+            "docs_head must remain at latest_head"
+        );
+
+        // Deleted doc MUST NOT be resurrected by stale full-sync batch!
+        let deleted = query(
+            &conn,
+            None,
+            &SearchRequest {
+                q: "Delete Me",
+                kinds: vec![SearchKind::Doc],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            deleted.items.is_empty(),
+            "concurrently deleted doc was resurrected by stale full-sync batch: {deleted:?}"
+        );
+
+        // Updated doc MUST keep its V2 title (not overwritten by V1 snapshot)!
+        let updated = query(
+            &conn,
+            None,
+            &SearchRequest {
+                q: "Update V2 Fresh",
+                kinds: vec![SearchKind::Doc],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            updated.items.len(),
+            1,
+            "concurrently updated doc title was overwritten by stale full-sync batch: {updated:?}"
+        );
+        assert_eq!(updated.items[0].id, "notes/c-update.md");
     }
 }
