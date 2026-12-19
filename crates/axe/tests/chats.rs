@@ -3531,11 +3531,56 @@ fn thread_titles_permissions_validation_and_create_retry() {
     assert!(created);
     assert_eq!(th.title, "Canvas rollout");
 
-    // Non-manager bot cannot rename or archive the thread (403 Forbidden).
+    // The bot in its own owner direct chat may rename its thread (validation
+    // still applies), while policy changes and unrelated bots remain denied.
+    assert!(chat::set(
+        &mut c,
+        &sink,
+        "bot:a",
+        th.id,
+        &ChatEdit {
+            title: Some("   ".into()),
+            bot_wake: None,
+            archived: None,
+        },
+        T0 + 3,
+    )
+    .is_err());
+    let bot_renamed = chat::set(
+        &mut c,
+        &sink,
+        "bot:a",
+        th.id,
+        &ChatEdit {
+            title: Some("  Bot Thread Title  ".into()),
+            bot_wake: None,
+            archived: None,
+        },
+        T0 + 3,
+    )
+    .unwrap();
+    assert_eq!(bot_renamed.title, "Bot Thread Title");
     let err = chat::set(
         &mut c,
         &sink,
         "bot:a",
+        th.id,
+        &ChatEdit {
+            title: None,
+            bot_wake: Some("mention".into()),
+            archived: None,
+        },
+        T0 + 3,
+    )
+    .unwrap_err();
+    assert!(
+        err.downcast_ref::<db::Forbidden>().is_some(),
+        "expected Forbidden for bot_wake, got {err:#}"
+    );
+    assert!(chat::set(
+        &mut c,
+        &sink,
+        "bot:b",
         th.id,
         &ChatEdit {
             title: Some("Bot hijack".into()),
@@ -3544,11 +3589,7 @@ fn thread_titles_permissions_validation_and_create_retry() {
         },
         T0 + 3,
     )
-    .unwrap_err();
-    assert!(
-        err.downcast_ref::<db::Forbidden>().is_some(),
-        "expected Forbidden, got {err:#}"
-    );
+    .is_err());
 
     // Owner validates and renames the thread.
     assert!(chat::set(
@@ -3887,4 +3928,463 @@ fn thread_archive_hiding_post_rejection_concurrency_and_unarchive() {
         .unwrap()
         .status
         .success());
+}
+
+/// Scoped bot management: an authenticated bot can rename and archive/unarchive
+/// its own direct chat with the owner and threads rooted there (regardless of
+/// whether the owner or the bot created the thread), through core, HTTP API,
+/// and CLI. Policy changes, membership changes, bot-to-bot chats, legacy group
+/// chats, removed/observer members, unrelated bots, unowned task runs, and
+/// forged actor strings remain denied.
+#[test]
+fn bot_manages_titles_and_archives_in_own_owner_chats_only() {
+    // --- Core-level edge cases: legacy group, observer role, removed parent member ---
+    {
+        let (_dir, mut c) = rig();
+        let sink = Collector::default();
+        let direct = chat::pair(&mut c, &sink, "owner", "a", T0).unwrap();
+        let root_owner = post(&mut c, "owner", direct.id, "Owner topic", T0 * 1000);
+        let root_bot = post(&mut c, "bot:a", direct.id, "Bot topic", (T0 + 1) * 1000);
+        let (owner_th, _) =
+            chat::thread(&mut c, &sink, "owner", direct.id, root_owner, T0 + 2).unwrap();
+        let (bot_th, _) =
+            chat::thread(&mut c, &sink, "bot:a", direct.id, root_bot, T0 + 3).unwrap();
+
+        // Both owner-created and bot-created threads work immediately for bot:a.
+        for tid in [direct.id, owner_th.id, bot_th.id] {
+            let renamed = chat::set(
+                &mut c,
+                &sink,
+                "bot:a",
+                tid,
+                &ChatEdit {
+                    title: Some(format!("Title {tid}")),
+                    ..ChatEdit::default()
+                },
+                T0 + 4,
+            )
+            .unwrap();
+            assert_eq!(renamed.title, format!("Title {tid}"));
+        }
+
+        // Combined title + bot_wake is rejected atomically (title unchanged).
+        let err = chat::set(
+            &mut c,
+            &sink,
+            "bot:a",
+            owner_th.id,
+            &ChatEdit {
+                title: Some("Should not apply".into()),
+                bot_wake: Some("mention".into()),
+                archived: None,
+            },
+            T0 + 5,
+        )
+        .unwrap_err();
+        assert!(err.downcast_ref::<db::Forbidden>().is_some());
+        assert_eq!(
+            chat::get(&c, "owner", owner_th.id).unwrap().title,
+            format!("Title {}", owner_th.id)
+        );
+
+        // Bot-to-bot direct chat (bot:b created, bot:a is role=member) and its thread:
+        // bot:a MUST NOT rename or archive either.
+        link(&c, "a", "b");
+        link(&c, "b", "a");
+        let b2b = chat::pair(&mut c, &sink, "bot:b", "a", T0 + 6).unwrap();
+        let b2b_msg = post(&mut c, "bot:b", b2b.id, "sync", (T0 + 7) * 1000);
+        let (b2b_th, _) = chat::thread(&mut c, &sink, "bot:b", b2b.id, b2b_msg, T0 + 8).unwrap();
+        for tid in [b2b.id, b2b_th.id] {
+            let err = chat::set(
+                &mut c,
+                &sink,
+                "bot:a",
+                tid,
+                &ChatEdit {
+                    title: Some("nope".into()),
+                    ..ChatEdit::default()
+                },
+                T0 + 9,
+            )
+            .unwrap_err();
+            assert!(err.downcast_ref::<db::Forbidden>().is_some());
+            let err = chat::set(
+                &mut c,
+                &sink,
+                "bot:a",
+                tid,
+                &ChatEdit {
+                    archived: Some(true),
+                    ..ChatEdit::default()
+                },
+                T0 + 9,
+            )
+            .unwrap_err();
+            assert!(err.downcast_ref::<db::Forbidden>().is_some());
+        }
+
+        // Legacy group chat (owner + bot:a + bot:b): bot:a MUST NOT rename or archive.
+        c.execute(
+            "INSERT INTO chats (title, kind, created_by, policy, created_at, updated_at)
+             VALUES ('Legacy group', 'group', 'owner', '{\"bot_wake\":\"mention\"}',
+                     '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        let legacy_group = c.last_insert_rowid();
+        for (p, role) in [("owner", "owner"), ("bot:a", "member"), ("bot:b", "member")] {
+            c.execute(
+                "INSERT INTO chat_members (chat_id, principal, role, joined_at)
+                 VALUES (?1, ?2, ?3, '2026-12-01T00:00:00Z')",
+                rusqlite::params![legacy_group, p, role],
+            )
+            .unwrap();
+        }
+        let err = chat::set(
+            &mut c,
+            &sink,
+            "bot:a",
+            legacy_group,
+            &ChatEdit {
+                title: Some("hijack".into()),
+                ..ChatEdit::default()
+            },
+            T0 + 10,
+        )
+        .unwrap_err();
+        assert!(err.downcast_ref::<db::Forbidden>().is_some());
+
+        // Observer role in an owner direct chat MUST NOT rename or archive.
+        let obs_chat = chat::pair(&mut c, &sink, "owner", "b", T0 + 11).unwrap();
+        c.execute(
+            "UPDATE chat_members SET role='observer' WHERE chat_id=?1 AND principal='bot:b'",
+            [obs_chat.id],
+        )
+        .unwrap();
+        let err = chat::set(
+            &mut c,
+            &sink,
+            "bot:b",
+            obs_chat.id,
+            &ChatEdit {
+                title: Some("observer edit".into()),
+                ..ChatEdit::default()
+            },
+            T0 + 12,
+        )
+        .unwrap_err();
+        assert!(err.downcast_ref::<db::Forbidden>().is_some());
+
+        // Non-bot / synthetic actors cannot pass even if called directly.
+        assert!(chat::set(
+            &mut c,
+            &sink,
+            "agent",
+            owner_th.id,
+            &ChatEdit {
+                title: Some("agent".into()),
+                ..ChatEdit::default()
+            },
+            T0 + 12,
+        )
+        .is_err());
+
+        // Removed from thread: bot:a gets not found on read and set.
+        chat::remove_member(&mut c, &sink, "owner", bot_th.id, "bot:a", T0 + 13).unwrap();
+        assert!(chat::get(&c, "bot:a", bot_th.id).is_err());
+        assert!(chat::set(
+            &mut c,
+            &sink,
+            "bot:a",
+            bot_th.id,
+            &ChatEdit {
+                title: Some("after removal".into()),
+                ..ChatEdit::default()
+            },
+            T0 + 14,
+        )
+        .is_err());
+
+        // Removed from parent direct chat while still active in thread: thread
+        // is no longer rooted in bot:a's active owner direct chat -> Forbidden.
+        chat::remove_member(&mut c, &sink, "owner", direct.id, "bot:a", T0 + 15).unwrap();
+        let err = chat::set(
+            &mut c,
+            &sink,
+            "bot:a",
+            owner_th.id,
+            &ChatEdit {
+                title: Some("orphaned thread".into()),
+                ..ChatEdit::default()
+            },
+            T0 + 16,
+        )
+        .unwrap_err();
+        assert!(err.downcast_ref::<db::Forbidden>().is_some());
+    }
+
+    // --- Service / HTTP API / CLI end-to-end with authenticated tokens ---
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    add_bot(&srv, dir.path(), "a");
+    add_bot(&srv, dir.path(), "b");
+
+    let c = Connection::open(&srv.db).unwrap();
+    let tok_a = run_token(&c, "a");
+    let tok_b = run_token(&c, "b");
+
+    // Owner creates direct chat with bot:a (owner=owner, bot:a=member).
+    let direct_id = owner_chat(&srv, "a");
+    let owner_msg = say(&srv, direct_id, "owner", "owner thread root", None);
+    let owner_msg_id = owner_msg["id"].as_i64().unwrap();
+    let (st, owner_th) = send(
+        &srv,
+        "POST",
+        &format!("/api/chats/{direct_id}/messages/{owner_msg_id}/thread"),
+        json!({}),
+    );
+    assert_eq!(st, 201, "{owner_th}");
+    let owner_th_id = owner_th["id"].as_i64().unwrap();
+
+    // Bot:a creates a second thread in the same owner direct chat.
+    let bot_msg = say(&srv, direct_id, "bot:a", "bot thread root", None);
+    let bot_msg_id = bot_msg["id"].as_i64().unwrap();
+    let (st, bot_th) = call(
+        &srv,
+        "POST",
+        &format!("/api/chats/{direct_id}/messages/{bot_msg_id}/thread"),
+        &tok_a,
+        json!({}),
+    );
+    assert_eq!(st, 201, "{bot_th}");
+    let bot_th_id = bot_th["id"].as_i64().unwrap();
+
+    // CLI as authenticated bot:a: rename own direct chat, owner-created thread,
+    // and bot-created thread; archive and unarchive; verify archived send denied.
+    let run_cli_as = |name: &str, token: &str, args: &[&str]| {
+        srv.cli(args)
+            .env("AXE_TOKEN", token)
+            .env("AXE_ACTOR", format!("bot:{name}"))
+            .env("AXE_BOT", name)
+            .output()
+            .unwrap()
+    };
+
+    for (cid, new_title) in [
+        (direct_id, "Alpha Owner Direct"),
+        (owner_th_id, "Owner Thread Renamed"),
+        (bot_th_id, "Bot Thread Renamed"),
+    ] {
+        let out = run_cli_as(
+            "a",
+            &tok_a,
+            &["chat", "set", &cid.to_string(), "--title", new_title],
+        );
+        assert!(
+            out.status.success(),
+            "bot:a rename {cid} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let shown: Value =
+            serde_json::from_str(&srv.ok(&["chat", "show", &cid.to_string(), "--json"])).unwrap();
+        assert_eq!(shown["title"], new_title);
+    }
+
+    // Archive owner-created thread via CLI as bot:a.
+    let arch = run_cli_as("a", &tok_a, &["chat", "archive", &owner_th_id.to_string()]);
+    assert!(
+        arch.status.success(),
+        "bot:a archive failed: {}",
+        String::from_utf8_lossy(&arch.stderr)
+    );
+    let shown: Value =
+        serde_json::from_str(&srv.ok(&["chat", "show", &owner_th_id.to_string(), "--json"]))
+            .unwrap();
+    assert!(shown["archived_at"].is_string());
+
+    // Archived send denied for both bot:a and owner.
+    let send_fail = run_cli_as(
+        "a",
+        &tok_a,
+        &["chat", "send", &owner_th_id.to_string(), "should fail"],
+    );
+    assert!(!send_fail.status.success());
+    assert!(String::from_utf8_lossy(&send_fail.stderr).contains("archived"));
+    let owner_send_fail = srv
+        .cli(&["chat", "send", &owner_th_id.to_string(), "owner fail"])
+        .output()
+        .unwrap();
+    assert!(!owner_send_fail.status.success());
+
+    // Unarchive via CLI as bot:a, then posting works again.
+    let unarch = run_cli_as(
+        "a",
+        &tok_a,
+        &["chat", "archive", &owner_th_id.to_string(), "--undo"],
+    );
+    assert!(
+        unarch.status.success(),
+        "bot:a unarchive failed: {}",
+        String::from_utf8_lossy(&unarch.stderr)
+    );
+    let send_ok = run_cli_as(
+        "a",
+        &tok_a,
+        &["chat", "send", &owner_th_id.to_string(), "reopened"],
+    );
+    assert!(send_ok.status.success());
+
+    // Archive and unarchive own direct chat via API as bot:a.
+    let (st, v) = call(
+        &srv,
+        "PATCH",
+        &format!("/api/chats/{direct_id}"),
+        &tok_a,
+        json!({"archived": true}),
+    );
+    assert_eq!(st, 200, "{v}");
+    assert!(v["archived_at"].is_string());
+    let (st, v) = call(
+        &srv,
+        "PATCH",
+        &format!("/api/chats/{direct_id}"),
+        &tok_a,
+        json!({"archived": false}),
+    );
+    assert_eq!(st, 200, "{v}");
+    assert!(v["archived_at"].is_null());
+
+    // Policy and membership changes remain 403 Forbidden for bot:a, and forged
+    // actor strings are rejected at the credential boundary (400).
+    let (st, v) = call(
+        &srv,
+        "PATCH",
+        &format!("/api/chats/{owner_th_id}"),
+        &tok_a,
+        json!({"bot_wake": "mention"}),
+    );
+    assert_eq!(st, 403, "{v}");
+    let (st, v) = call(
+        &srv,
+        "PATCH",
+        &format!("/api/chats/{owner_th_id}"),
+        &tok_a,
+        json!({"bot_wake": "mention", "actor": "owner"}),
+    );
+    assert_eq!(st, 400, "{v}");
+    let (st, v) = call(
+        &srv,
+        "POST",
+        &format!("/api/chats/{direct_id}/members"),
+        &tok_a,
+        json!({"member": "bot:b"}),
+    );
+    assert_eq!(st, 403, "{v}");
+    let (st, v) = call(
+        &srv,
+        "DELETE",
+        &format!("/api/chats/{direct_id}/members/owner"),
+        &tok_a,
+        json!({}),
+    );
+    assert_eq!(st, 403, "{v}");
+
+    // Unrelated bot:b cannot read, rename, or archive bot:a's chats/threads, even with
+    // ?as=owner / ?as=bot:a (ignored -> 404) or forged body actor (rejected -> 400).
+    for path in [
+        format!("/api/chats/{direct_id}"),
+        format!("/api/chats/{owner_th_id}"),
+        format!("/api/chats/{owner_th_id}?as=owner"),
+        format!("/api/chats/{owner_th_id}?as=bot:a"),
+    ] {
+        let (st, v) = call(&srv, "PATCH", &path, &tok_b, json!({"title": "spoofed"}));
+        assert_eq!(st, 404, "bot:b PATCH {path}: {v}");
+    }
+    let (st, v) = call(
+        &srv,
+        "PATCH",
+        &format!("/api/chats/{owner_th_id}"),
+        &tok_b,
+        json!({"title": "spoofed", "actor": "owner"}),
+    );
+    assert_eq!(st, 400, "{v}");
+    let get_b = ureq::get(&format!("{}/api/chats/{owner_th_id}", srv.url))
+        .set("Authorization", &format!("Bearer {tok_b}"))
+        .call();
+    assert!(matches!(get_b, Err(ureq::Error::Status(404, _))));
+
+    // Task run tokens:
+    // 1. Task run owned by bot:b cannot touch bot:a's chats (404), even with ?as=bot:a
+    //    (ignored -> 404) or forged actor (rejected -> 400).
+    srv.ok(&["task", "add", "--title", "b task", "--owner", "bot:b"]);
+    c.execute(
+        "INSERT INTO runs(task_id, agent, mode, claim, started_at, log_path)
+         VALUES(1,'x','fresh','c','2026-12-19T00:00:00Z','/dev/null')",
+        [],
+    )
+    .unwrap();
+    let run_b = c.last_insert_rowid();
+    let task_tok_b = axe::iam::mint_run(&c, run_b, Some(1), axe::remote::epoch()).unwrap();
+    let (st, v) = call(
+        &srv,
+        "PATCH",
+        &format!("/api/chats/{owner_th_id}?as=bot:a"),
+        &task_tok_b,
+        json!({"title": "task-b spoof"}),
+    );
+    assert_eq!(st, 404, "{v}");
+    let (st, v) = call(
+        &srv,
+        "PATCH",
+        &format!("/api/chats/{owner_th_id}"),
+        &task_tok_b,
+        json!({"title": "task-b spoof", "actor": "owner"}),
+    );
+    assert_eq!(st, 400, "{v}");
+
+    // 2. Unowned task run (no bot owner) gets 403 Forbidden (even with ?as=owner)
+    //    and 400 on forged actor.
+    c.execute(
+        "INSERT INTO tasks(title, state, owner, created_at, updated_at)
+         VALUES('unowned', 'in_progress', NULL, '2026-12-19T00:00:00Z', '2026-12-19T00:00:00Z')",
+        [],
+    )
+    .unwrap();
+    let unowned_task = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO runs(task_id, agent, mode, claim, started_at, log_path)
+         VALUES(?1,'x','fresh','c2','2026-12-19T00:00:00Z','/dev/null')",
+        [unowned_task],
+    )
+    .unwrap();
+    let unowned_run = c.last_insert_rowid();
+    let unowned_tok =
+        axe::iam::mint_run(&c, unowned_run, Some(unowned_task), axe::remote::epoch()).unwrap();
+    let (st, v) = call(
+        &srv,
+        "PATCH",
+        &format!("/api/chats/{owner_th_id}?as=owner"),
+        &unowned_tok,
+        json!({"title": "unowned spoof"}),
+    );
+    assert_eq!(st, 403, "{v}");
+    let (st, v) = call(
+        &srv,
+        "PATCH",
+        &format!("/api/chats/{owner_th_id}"),
+        &unowned_tok,
+        json!({"title": "unowned spoof", "actor": "bot:a"}),
+    );
+    assert_eq!(st, 400, "{v}");
+
+    // Existing owner behavior unchanged: owner can still edit policy and title.
+    let (st, v) = send(
+        &srv,
+        "PATCH",
+        &format!("/api/chats/{owner_th_id}"),
+        json!({"title": "Owner Final", "bot_wake": "mention"}),
+    );
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["title"], "Owner Final");
+    assert_eq!(v["policy"]["bot_wake"], "mention");
 }

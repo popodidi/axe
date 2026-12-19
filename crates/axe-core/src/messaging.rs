@@ -880,13 +880,71 @@ fn visible(conn: &Connection, who: &str, id: i64) -> Result<Chat> {
     load(conn, who, id)
 }
 
-/// Whether `who` may manage chat `c` (title, policy, members, archive): the
+/// Whether `who` may manage chat `c` (policy, members, and any edit): the
 /// owner, or a member with role `owner`.
 fn check_manage(c: &Chat, who: &str) -> Result<()> {
     if is_owner(who)
         || c.members
             .iter()
             .any(|m| m.principal == who && m.role == "owner")
+    {
+        return Ok(());
+    }
+    Err(Forbidden(format!("{who} may not manage chat {}", c.id)).into())
+}
+
+/// Whether `members` (active members, `left_at IS NULL`) is the exact
+/// two-party conversation between `owner` and non-observer bot `who`.
+fn is_owner_bot_pair(members: &[Member], who: &str) -> bool {
+    if bot_name(who).is_none() || members.len() != 2 {
+        return false;
+    }
+    let has_owner = members.iter().any(|m| is_owner(&m.principal));
+    let has_bot = members
+        .iter()
+        .any(|m| m.principal == who && m.role != "observer");
+    has_owner && has_bot
+}
+
+/// Whether `c` is bot `who`'s own direct conversation with `owner`, or a
+/// `thread` rooted in that direct conversation (with `who` an active
+/// non-observer member of both).
+fn is_own_owner_chat(conn: &Connection, c: &Chat, who: &str) -> Result<bool> {
+    if !is_owner_bot_pair(&c.members, who) {
+        return Ok(false);
+    }
+    match c.kind.as_str() {
+        DIRECT => Ok(true),
+        THREAD => {
+            let Some(parent_id) = c.parent_chat_id else {
+                return Ok(false);
+            };
+            let parent_kind: Option<String> = conn
+                .query_row("SELECT kind FROM chats WHERE id=?1", [parent_id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if parent_kind.as_deref() != Some(DIRECT) {
+                return Ok(false);
+            }
+            let parent_members = members(conn, parent_id)?;
+            Ok(is_owner_bot_pair(&parent_members, who))
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Whether `who` may apply `e` to chat `c`: full managers ([`check_manage`])
+/// may edit any field; an authenticated bot in its own owner direct chat (or a
+/// thread rooted there) may rename (`title`) and archive/unarchive (`archived`),
+/// without changing `bot_wake`.
+fn check_set(conn: &Connection, c: &Chat, who: &str, e: &ChatEdit) -> Result<()> {
+    if check_manage(c, who).is_ok() {
+        return Ok(());
+    }
+    if e.bot_wake.is_none()
+        && (e.title.is_some() || e.archived.is_some())
+        && is_own_owner_chat(conn, c, who)?
     {
         return Ok(());
     }
@@ -1249,7 +1307,7 @@ pub fn set(
 ) -> Result<Chat> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let c = visible(&tx, who, id)?;
-    check_manage(&c, who)?;
+    check_set(&tx, &c, who, e)?;
     let was_archived = c.archived_at.is_some();
     if let Some(t) = &e.title {
         let trimmed = t.trim();

@@ -93,7 +93,7 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 | `axe chat file 7 812` | Download a message's attachment (`812/2` for the second) |
 | `axe chat list` / `axe chat show 7` | Your chats (you see all of them; a bot only its own) with status (`idle`, `queued`, `working`, `archived`) and unread count; one chat with its members |
 | `axe chat members 7 add bot:ops` / `axe chat members 7 rm bot:ops` | Change members (a chat keeps at most two) |
-| `axe chat set 7 --title Ops --bot-wake all` / `axe chat archive 7` | Rename, change who wakes, archive (`--undo` unarchives; history is kept) |
+| `axe chat set 7 --title Ops --bot-wake all` / `axe chat archive 7` | Rename, change who wakes, archive (`--undo` unarchives; history is kept); a bot may rename and archive/unarchive its own owner direct chat and its threads |
 | `axe chat prune` | List threads nobody wrote in (opened, no message, no bot context); `--apply` deletes them (owner only), `--json` |
 
 ## Client
@@ -144,7 +144,11 @@ whom a message woke. Your messages are never limited or held back.
 
 Membership is the permission: a bot reads and writes only its own chats,
 and adds another bot only when that bot lets it reach it (`axe bot access
-allow`). Both bots of a chat must reach each other (they wake each other):
+allow`). In its own direct chat with you and threads rooted there, a bot may
+also rename (`axe chat set <id> --title ...`) and archive or unarchive
+(`axe chat archive <id>`, `--undo`) regardless of who opened the chat or
+thread; changing `bot_wake` policy, changing members, and managing bot-to-bot
+or other bots' chats remain restricted. Both bots of a chat must reach each other (they wake each other):
 creating one or adding a member otherwise answers 403 with
 `missing_perm: bot.reach`, `principal` and `blocked_by` naming the pair, and
 the `axe bot access allow` that fixes it. Each bot run's instructions are built for its context: the full
