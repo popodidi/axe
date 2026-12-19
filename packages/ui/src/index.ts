@@ -78,3 +78,35 @@ export {
   type DocRailTab,
   type DocHistoryEntry,
 } from "./components/doc-page-layout";
+export {
+  formatLog,
+  logSize,
+  MAX_LOG_BYTES,
+  MAX_LOG_LINES,
+  type LogBlock,
+  type LogLine,
+  type LogPage,
+} from "./lib/run-log";
+export {
+  clock,
+  count,
+  duration,
+  epochMs,
+  fullTime,
+  runtimeOf,
+  size,
+  usageTotals,
+  type ModelUsage,
+  type RunFile,
+  type RunMeta,
+  type Runtime,
+} from "./lib/run-meta";
+export {
+  antigravity as parseAntigravityTranscript,
+  buildTranscript,
+  claude as parseClaudeTranscript,
+  codex as parseCodexTranscript,
+  opencode as parseOpencodeTranscript,
+  pi as parsePiTranscript,
+  type TranscriptEntry,
+} from "./lib/transcript";

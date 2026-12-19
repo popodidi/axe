@@ -961,6 +961,33 @@ export class ClientBridge {
     return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").TaskEvent[]) : [] } : r;
   }
 
+  async listTaskRuns(taskId: number, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").TaskRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/runs?task=${taskId}&limit=200`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").TaskRun[]) : [] } : r;
+  }
+
+  getRunLog(
+    runId: number,
+    q?: import("@axe-os/api-types").RunLogQuery,
+    signal?: AbortSignal,
+  ): Promise<Result<import("@axe-os/api-types").RunLogReply>> {
+    const params = new URLSearchParams();
+    if (q?.after !== undefined) params.set("after", String(q.after));
+    if (q?.before !== undefined) params.set("before", String(q.before));
+    if (q?.generation) params.set("generation", q.generation);
+    const qs = params.toString();
+    return this.request<import("@axe-os/api-types").RunLogReply>(
+      "GET",
+      `/api/runs/${runId}/log${qs ? `?${qs}` : ""}`,
+      undefined,
+      signal,
+    );
+  }
+
+  getRunMeta(runId: number, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").RunMeta>> {
+    return this.request<import("@axe-os/api-types").RunMeta>("GET", `/api/runs/${runId}/meta`, undefined, signal);
+  }
+
   async listTasks(opts?: { state?: string }, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").TaskSummary[]>> {
     const r = await this.request<{ tasks?: unknown } | unknown[]>("GET", "/api/tasks?all=1&fields=list", undefined, signal);
     if (!r.ok) return r;

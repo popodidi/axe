@@ -114,6 +114,30 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
       return { kind: "task.detail", taskId: spec.taskId, status: "loading", task: null, error: null };
     case "task.events":
       return { kind: "task.events", taskId: spec.taskId, status: "loading", events: [], error: null };
+    case "task.runs":
+      return { kind: "task.runs", taskId: spec.taskId, status: "loading", runs: [], error: null };
+    case "run.meta":
+      return { kind: "run.meta", runId: spec.runId, status: "loading", meta: null, error: null };
+    case "run.log":
+      return {
+        kind: "run.log",
+        runId: spec.runId,
+        status: "loading",
+        run: null,
+        lines: [],
+        pageStart: null,
+        pageEnd: null,
+        pageSize: 0,
+        generation: null,
+        beginning: false,
+        full: false,
+        finished: false,
+        loadingMore: false,
+        pruned: false,
+        unavailable: null,
+        retryable: false,
+        error: null,
+      };
     case "tasks.list":
       return { kind: "tasks.list", ...(spec.state ? { state: spec.state } : {}), status: "loading", tasks: [], error: null };
     case "tunnels.list":

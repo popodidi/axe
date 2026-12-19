@@ -210,7 +210,11 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     the left `Contents` rail on wide panes and a collapsible `Contents`
     disclosure on narrow panes, plus `Info | Comments` and version history),
     `axe.blob` (image fit/actual and text previews over `axe-blob://`), and
-    `axe.task` (`Spec | Events | Artifacts | Runs`) are read-only; `axe.chat`
+    `axe.task` (`Spec | Artifacts | Events | Runs`, where **Runs** lists actual
+    runs with status, duration, and runtime/model and opens an in-pane Control
+    Plane-style trace viewer with collapsible tool calls, filters, bounded older
+    history pagination, raw-event inspection, and a run details rail) are
+    read-only; `axe.chat`
     wraps the existing chat surface with sending preserved. `axe.browser` hosts
     ordinary websites and `tunnel:` POCs in Main-managed isolated
     `WebContentsView`s (`persist:axe-browser-<profile>`, zero hub/privileged

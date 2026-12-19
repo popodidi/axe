@@ -7,15 +7,16 @@
  * pane header). Single title/status hierarchy — never duplicates title in the
  * pane header or status badge in the body.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Alert, formatTaskStateLabel, fullDate, PaneSection, Skeleton, StatusIcon, Tabs } from "@axe-os/ui";
-import type { TaskDetailSnapshot, TaskEventsSnapshot } from "@axe-os/data-hub";
+import type { TaskDetailSnapshot, TaskEventsSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
+import { TaskRunsSection } from "./task-run-trace";
 import styles from "./task-preset.module.css";
 
 type TaskTab = "spec" | "artifacts" | "events" | "runs";
@@ -46,14 +47,46 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
 
   const [taskSnap, setTaskSnap] = useState<TaskDetailSnapshot | null>(null);
   const [eventsSnap, setEventsSnap] = useState<TaskEventsSnapshot | null>(null);
+  const [runsSnap, setRunsSnap] = useState<TaskRunsSnapshot | null>(null);
+
+  const [selectedRunId, setSelectedRunIdState] = useState<number | null>(() => {
+    const saved = host.getState<{ selectedRunId?: unknown; selectedRunTaskId?: unknown }>();
+    if (
+      saved &&
+      saved.selectedRunTaskId === taskId &&
+      typeof saved.selectedRunId === "number" &&
+      Number.isSafeInteger(saved.selectedRunId) &&
+      saved.selectedRunId > 0
+    ) {
+      return saved.selectedRunId;
+    }
+    return null;
+  });
+
+  const setSelectedRunId = useCallback(
+    (next: number | null) => {
+      setSelectedRunIdState(next);
+      host.setState({ selectedRunId: next, selectedRunTaskId: taskId });
+    },
+    [host, taskId],
+  );
+
+  // Reset selected run only if this pane is rebound to a different taskId.
+  const [prevTaskId, setPrevTaskId] = useState(taskId);
+  if (prevTaskId !== taskId) {
+    setPrevTaskId(taskId);
+    setSelectedRunIdState(null);
+  }
 
   useEffect(() => {
     if (!taskId || taskId <= 0) return;
     const unsubTask = host.hub.subscribe({ kind: "task.detail", taskId }, (s) => setTaskSnap(s));
     const unsubEvents = host.hub.subscribe({ kind: "task.events", taskId }, (s) => setEventsSnap(s));
+    const unsubRuns = host.hub.subscribe({ kind: "task.runs", taskId }, (s) => setRunsSnap(s));
     return () => {
       unsubTask();
       unsubEvents();
+      unsubRuns();
     };
   }, [host, taskId]);
 
@@ -83,11 +116,31 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
     });
   };
 
-  const openHref = (href: string | undefined) => {
-    if (!href) return;
-    if (links) void links.openLink(href, { originPaneId: pane.paneId });
-    else void api.openExternal(href);
-  };
+  const openHref = useCallback(
+    (href: string | undefined) => {
+      if (!href) return;
+      if (links) void links.openLink(href, { originPaneId: pane.paneId });
+      else void api.openExternal(href);
+    },
+    [api, links, pane.paneId],
+  );
+
+  const mdComponents = useMemo<Components>(
+    () => ({
+      a: ({ href, children }) => (
+        <a
+          href={href}
+          onClick={(e) => {
+            e.preventDefault();
+            openHref(href);
+          }}
+        >
+          {children}
+        </a>
+      ),
+    }),
+    [openHref],
+  );
 
   if (!taskSnap || taskSnap.status === "loading" || taskSnap.status === "idle") {
     return (
@@ -107,22 +160,8 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   }
 
   const artifacts = events.filter((e) => e.kind === "artifact" && e.body);
-  const runs = events.filter((e) => e.kind === "run_start" || e.kind === "run_end");
+  const runsCount = runsSnap && runsSnap.status === "ready" ? runsSnap.runs.length : task.runs;
   const statusLabel = formatTaskStateLabel(task.state);
-
-  const mdComponents: Components = {
-    a: ({ href, children }) => (
-      <a
-        href={href}
-        onClick={(e) => {
-          e.preventDefault();
-          openHref(href);
-        }}
-      >
-        {children}
-      </a>
-    ),
-  };
 
   return (
     <div className={styles.root} data-testid={`task-preset-${pane.paneId}`}>
@@ -190,7 +229,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           "Spec",
           `Artifacts (${artifacts.length})`,
           `Events (${events.length})`,
-          `Runs (${runs.length})`,
+          `Runs (${runsCount})`,
         ]}
         value={
           tab === "spec"
@@ -199,7 +238,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
               ? `Artifacts (${artifacts.length})`
               : tab === "events"
                 ? `Events (${events.length})`
-                : `Runs (${runs.length})`
+                : `Runs (${runsCount})`
         }
         onChange={(next) => {
           if (next === "Spec") setTab("spec");
@@ -261,21 +300,14 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
       )}
 
       {tab === "runs" && (
-        <PaneSection title={`Runs (${runs.length})`}>
-          {runs.length === 0 ? (
-            <p className={styles.empty}>No run events recorded.</p>
-          ) : (
-            <ol className={styles.list}>
-              {runs.map((ev) => (
-                <li key={ev.id} className={styles.activityRow}>
-                  <span className={styles.metaText}>{fullDate(ev.at)}</span>
-                  <span className={styles.actor}>{ev.kind}</span>
-                  <span className={styles.rowBody}>{ev.body || "—"}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </PaneSection>
+        <TaskRunsSection
+          runsSnap={runsSnap}
+          events={events}
+          selectedRunId={selectedRunId}
+          onSelectRun={setSelectedRunId}
+          host={host}
+          mdComponents={mdComponents}
+        />
       )}
     </div>
   );

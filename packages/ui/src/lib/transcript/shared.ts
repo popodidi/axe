@@ -57,7 +57,7 @@ export function replay(
   const map = new Map<string, TranscriptEntry>();
   let v: Obj = {};
   const b: Builder = {
-    line: lines[0],
+    line: lines[0] ?? { start: 0, end: 0, text: "", fragment: false },
     put(key, value, ended = false) {
       const old = map.get(key);
       map.set(key, {

@@ -78,6 +78,9 @@ export const AXE_TASK_MANIFEST: ComponentManifest = {
   requestedCapabilities: [
     { view: "task.detail", access: "read" },
     { view: "task.events", access: "read" },
+    { view: "task.runs", access: "read" },
+    { view: "run.log", access: "read" },
+    { view: "run.meta", access: "read" },
   ],
   bindingsSchema: {
     type: "object",

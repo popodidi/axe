@@ -320,7 +320,137 @@ if (state === "canvas") {
   api.taskEvents.set(4101, [
     { id: 1, task_id: 4101, at: "2026-12-18T08:05:00Z", actor: "bot:cos", session: null, kind: "note", from_value: null, to_value: null, body: "Started synthetic verification." },
     { id: 2, task_id: 4101, at: "2026-12-18T08:08:00Z", actor: "bot:cos", session: null, kind: "artifact", from_value: null, to_value: null, body: `doc:guides/release-checklist.md` },
+    {
+      id: 4,
+      task_id: 4101,
+      at: "2026-12-18T08:06:00Z",
+      actor: "dispatcher",
+      session: null,
+      kind: "run_start",
+      from_value: null,
+      to_value: null,
+      body: JSON.stringify({ agent: "claude-1", harness: "claude-code", use: "claude-code:claude-sonnet-4-6:medium", log: "/tmp/synthetic/4101-2.log" }),
+    },
   ]);
+  const run4101Done = {
+    id: 501,
+    task_id: 4101,
+    agent: "claude-1",
+    mode: "fresh",
+    session_id: "sess-syn-501",
+    claim: "dispatch:syn-501",
+    started_at: "2026-12-18T08:01:00Z",
+    ended_at: "2026-12-18T08:03:20Z",
+    exit_code: null,
+    end_reason: "drain",
+    log_path: "/tmp/synthetic/4101-1.log",
+    last_activity_at: "2026-12-18T08:03:18Z",
+    current_activity: "Interrupted by rollout drain",
+    live: false,
+  };
+  const run4101Latest = {
+    id: 502,
+    task_id: 4101,
+    agent: "claude-1",
+    mode: "resume",
+    session_id: "sess-syn-501",
+    claim: "dispatch:syn-502",
+    started_at: "2026-12-18T08:06:00Z",
+    ended_at: "2026-12-18T08:09:42Z",
+    exit_code: 0,
+    end_reason: "exit",
+    log_path: "/tmp/synthetic/4101-2.log",
+    last_activity_at: "2026-12-18T08:09:40Z",
+    current_activity: "Verified synthetic release checklist",
+    live: false,
+  };
+  api.taskRuns.set(4101, [run4101Latest, run4101Done]);
+  const traceInit = JSON.stringify({ type: "system", subtype: "init", model: "claude-sonnet-4-6", claude_code_version: "1.0.5" });
+  const traceOlder = [
+    { start: 0, end: 120, text: traceInit, fragment: false, at: Date.parse("2026-12-18T08:06:01Z") },
+    {
+      start: 120,
+      end: 260,
+      text: JSON.stringify({ type: "user", message: { content: "Verify the synthetic release checklist and confirm all gates pass." } }),
+      fragment: false,
+      at: Date.parse("2026-12-18T08:06:02Z"),
+    },
+  ];
+  const traceTail = [
+    {
+      start: 260,
+      end: 520,
+      text: JSON.stringify({
+        type: "assistant",
+        message: {
+          id: "syn-msg-1",
+          content: [
+            { type: "thinking", thinking: "Reviewing the synthetic checklist before running tests.", signature: "SYNTHETIC_REDACTED_SIGNATURE" },
+            { type: "text", text: "Running the synthetic verification suite for task **#4101**." },
+            { type: "tool_use", id: "syn-tool-1", name: "Bash", input: { command: "npm test -w desktop" } },
+          ],
+        },
+      }),
+      fragment: false,
+      at: Date.parse("2026-12-18T08:06:15Z"),
+    },
+    {
+      start: 520,
+      end: 700,
+      text: JSON.stringify({
+        type: "user",
+        message: { content: [{ type: "tool_result", tool_use_id: "syn-tool-1", content: "All 42 synthetic checks passed.", is_error: false }] },
+      }),
+      fragment: false,
+      at: Date.parse("2026-12-18T08:06:42Z"),
+    },
+    {
+      start: 700,
+      end: 900,
+      text: JSON.stringify({
+        type: "assistant",
+        message: { id: "syn-msg-2", content: [{ type: "text", text: "All verification checks are green and ready for merge." }] },
+      }),
+      fragment: false,
+      at: Date.parse("2026-12-18T08:09:38Z"),
+    },
+  ];
+  api.runLogs.set(502, (q) => {
+    if (q?.before === 260) {
+      return {
+        ok: true,
+        value: {
+          run: run4101Latest,
+          page: { generation: "g-syn", start: 0, end: 260, size: 900, lines: traceOlder },
+          log_complete: true,
+        },
+      };
+    }
+    return {
+      ok: true,
+      value: {
+        run: run4101Latest,
+        page: { generation: "g-syn", start: 260, end: 900, size: 900, lines: traceTail },
+        log_complete: true,
+      },
+    };
+  });
+  api.runMetas.set(502, {
+    run: { id: 502, dispatcher: "node-synthetic-1" },
+    start: { runtime: "claude-1", harness: "claude-code", use: "claude-code:claude-sonnet-4-6:medium", rule: "rule:synthetic", worktree: "/tmp/synthetic/task-4101" },
+    usage: { status: "ok", turns: 3, models: [{ model: "claude-sonnet-4-6", input: 1450, output: 420, cache_read: 800, cache_write: 0, cost: 0.05 }] },
+    files: {
+      first_line: traceInit,
+      times: true,
+      prompt: { text: "Verify the synthetic release checklist.", bytes: 39, source: "run" },
+      system_prompt: { text: "# Synthetic Run Instructions\nVerify carefully.", bytes: 46, source: "run" },
+    },
+  });
+  api.runLogs.set(501, {
+    run: run4101Done,
+    pruned: true,
+    unavailable: "Log pruned by retention",
+  });
   api.tasks.set(4102, {
     id: 4102,
     title: "Review staging alert thresholds",

@@ -61,6 +61,12 @@ export function viewKey(spec: ViewSpec): string {
       return `task.detail:${spec.taskId}`;
     case "task.events":
       return `task.events:${spec.taskId}`;
+    case "task.runs":
+      return `task.runs:${spec.taskId}`;
+    case "run.log":
+      return `run.log:${spec.runId}`;
+    case "run.meta":
+      return `run.meta:${spec.runId}`;
     case "tasks.list":
       return `tasks.list:${spec.state ?? ""}`;
     case "tunnels.list":
@@ -322,6 +328,9 @@ export function computePatch(
     case "blob.meta":
     case "task.detail":
     case "task.events":
+    case "task.runs":
+    case "run.log":
+    case "run.meta":
     case "tasks.list":
     case "tunnels.list":
     case "tunnels.detail":

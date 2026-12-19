@@ -191,7 +191,7 @@ describe("TaskPreset summary layout and status labels", () => {
     expect(screen.getByText("axe-desktop")).toBeTruthy();
 
     // Switching tabs keeps summary visible above tabs
-    for (const tabLabel of ["Artifacts (1)", "Events (2)", "Runs (1)"]) {
+    for (const tabLabel of ["Artifacts (1)", "Events (2)", "Runs (3)"]) {
       fireEvent.click(screen.getByRole("tab", { name: tabLabel }));
       const nextPane = store.getState().panes[paneId]!;
       rerender(

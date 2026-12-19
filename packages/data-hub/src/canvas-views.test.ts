@@ -134,4 +134,255 @@ describe("AxeDataHub canvas primitive views", () => {
     expect(getDoc).toHaveBeenCalledTimes(3);
     sub3.unsubscribe();
   });
+
+  it("streams live run.log updates via shared hub, refreshes run.meta on completion, and cleans up timers on unsubscribe", async () => {
+    const clock = fakeClock();
+    let poll = 0;
+    let metaCalls = 0;
+    const baseRun = {
+      id: 701,
+      task_id: 42,
+      agent: "claude-1",
+      mode: "fresh",
+      session_id: "sess-701",
+      claim: "dispatch:701",
+      started_at: "2026-12-19T00:00:00Z",
+      ended_at: null as string | null,
+      exit_code: null as number | null,
+      end_reason: null as string | null,
+      log_path: "/tmp/701.log",
+      last_activity_at: "2026-12-19T00:00:01Z",
+      current_activity: "Running tests",
+      live: true,
+    };
+
+    const getRunLog = vi.fn(async (_runId: number, q?: { after?: number; before?: number; generation?: string }) => {
+      poll++;
+      if (poll === 1) {
+        return {
+          ok: true as const,
+          value: {
+            run: { ...baseRun },
+            page: {
+              generation: "g1",
+              start: 100,
+              end: 150,
+              size: 150,
+              lines: [{ start: 100, end: 150, text: '{"type":"assistant","message":{"content":[{"type":"text","text":"Step 1"}]}}', fragment: false, at: 1000 }],
+            },
+            log_complete: false,
+          },
+        };
+      }
+      expect(q).toEqual({ after: 150, generation: "g1" });
+      return {
+        ok: true as const,
+        value: {
+          run: { ...baseRun, ended_at: "2026-12-19T00:01:00Z", exit_code: 0, end_reason: "exit", live: false },
+          page: {
+            generation: "g1",
+            start: 150,
+            end: 210,
+            size: 210,
+            lines: [{ start: 150, end: 210, text: '{"type":"assistant","message":{"content":[{"type":"text","text":"Step 2"}]}}', fragment: false, at: 2000 }],
+          },
+          log_complete: true,
+        },
+      };
+    });
+
+    const getRunMeta = vi.fn(async () => {
+      metaCalls++;
+      return {
+        ok: true as const,
+        value: {
+          run: { id: 701 },
+          usage: metaCalls > 1 ? { status: "ok", turns: 2, models: [{ model: "claude-sonnet", input: 100, output: 50, cache_read: 0, cache_write: 0, cost: 0.01 }] } : null,
+        },
+      };
+    });
+
+    const hub = new AxeDataHub({
+      transport: makeTransport({ getRunLog, getRunMeta }),
+      clock,
+      coalesceMs: 0,
+      lingerMs: 1000,
+    });
+
+    let latestLines = 0;
+    let finished = false;
+    const subLog = hub.subscribe({ kind: "run.log", runId: 701 }, (s) => {
+      latestLines = s.lines.length;
+      finished = s.finished;
+    });
+    const subMeta = hub.subscribe({ kind: "run.meta", runId: 701 }, () => {});
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(getRunLog).toHaveBeenCalledTimes(1);
+    expect(getRunMeta).toHaveBeenCalledTimes(1);
+    expect(latestLines).toBe(1);
+    expect(finished).toBe(false);
+
+    // Advance 1s to trigger the live follow poll.
+    clock.advance(1000);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(getRunLog).toHaveBeenCalledTimes(2);
+    expect(latestLines).toBe(2);
+    expect(finished).toBe(true);
+    // Run transitioned live -> ended, so run.meta refreshed automatically.
+    expect(getRunMeta).toHaveBeenCalledTimes(2);
+
+    // Further clock ticks do not poll finished runs.
+    clock.advance(5000);
+    await Promise.resolve();
+    expect(getRunLog).toHaveBeenCalledTimes(2);
+
+    subLog.unsubscribe();
+    subMeta.unsubscribe();
+    hub.dispose();
+  });
+
+  it("supports loadOlderRunLog pagination, bounded window resetRunLog, pruned/unavailable/403 states, and profile reset isolation", async () => {
+    const clock = fakeClock();
+    const endedRun = {
+      id: 702,
+      task_id: 42,
+      agent: "codex-1",
+      mode: "resume",
+      session_id: "sess-702",
+      claim: "dispatch:702",
+      started_at: "2026-12-19T00:00:00Z",
+      ended_at: "2026-12-19T00:02:00Z",
+      exit_code: 0,
+      end_reason: "exit",
+      log_path: "/tmp/702.log",
+      last_activity_at: null,
+      current_activity: null,
+      live: false,
+    };
+
+    const getRunLog = vi.fn(async (runId: number, q?: { after?: number; before?: number; generation?: string }) => {
+      if (runId === 703) {
+        return { ok: true as const, value: { run: { ...endedRun, id: 703 }, pruned: true, unavailable: "Log pruned by retention" } };
+      }
+      if (runId === 704) {
+        return { ok: false as const, status: 403, error: "missing_perm" };
+      }
+      if (q?.before === 100) {
+        return {
+          ok: true as const,
+          value: {
+            run: endedRun,
+            page: {
+              generation: "g1",
+              start: 0,
+              end: 100,
+              size: 200,
+              lines: [{ start: 0, end: 100, text: '{"type":"user","message":{"content":"older"}}', fragment: false, at: 500 }],
+            },
+            log_complete: true,
+          },
+        };
+      }
+      return {
+        ok: true as const,
+        value: {
+          run: endedRun,
+          page: {
+            generation: "g1",
+            start: 100,
+            end: 200,
+            size: 200,
+            lines: [{ start: 100, end: 200, text: '{"type":"assistant","message":{"content":[{"type":"text","text":"newer"}]}}', fragment: false, at: 1500 }],
+          },
+          log_complete: true,
+        },
+      };
+    });
+
+    const listTaskRuns = vi.fn(async (taskId: number) => ({
+      ok: true as const,
+      value: [{ ...endedRun, task_id: taskId }],
+    }));
+
+    const hub = new AxeDataHub({
+      transport: makeTransport({ getRunLog, listTaskRuns }),
+      clock,
+      coalesceMs: 0,
+      lingerMs: 1000,
+    });
+
+    let latest702: import("./types").RunLogSnapshot | null = null;
+    const sub702 = hub.subscribe({ kind: "run.log", runId: 702 }, (s) => {
+      latest702 = s;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(latest702!.lines).toHaveLength(1);
+    expect(latest702!.beginning).toBe(false);
+
+    // Load older history prepends and marks beginning=true.
+    const olderRes = await hub.action({ type: "loadOlderRunLog", runId: 702 });
+    expect(olderRes.ok).toBe(true);
+    expect(latest702!.lines).toHaveLength(2);
+    expect(latest702!.lines[0].start).toBe(0);
+    expect(latest702!.beginning).toBe(true);
+
+    // Reset clears and fetches fresh tail.
+    const resetRes = await hub.action({ type: "resetRunLog", runId: 702 });
+    expect(resetRes.ok).toBe(true);
+    expect(latest702!.lines).toHaveLength(1);
+    expect(latest702!.lines[0].start).toBe(100);
+
+    // Pruned log state is preserved honestly and does not poll.
+    let prunedSnap: { pruned: boolean; unavailable: string | null } = { pruned: false, unavailable: null };
+    const sub703 = hub.subscribe({ kind: "run.log", runId: 703 }, (s) => {
+      prunedSnap = { pruned: s.pruned, unavailable: s.unavailable };
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(prunedSnap).toEqual({ pruned: true, unavailable: "Log pruned by retention" });
+
+    // 403 permission failure stops immediately without retry loop.
+    let errSnap: string | null = null;
+    const sub704 = hub.subscribe({ kind: "run.log", runId: 704 }, (s) => {
+      errSnap = s.error;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(errSnap).toContain("Access denied (HTTP 403)");
+    const callsAfter403 = getRunLog.mock.calls.length;
+    clock.advance(5000);
+    await Promise.resolve();
+    expect(getRunLog.mock.calls.length).toBe(callsAfter403);
+
+    // task.runs refreshes on topics_changed(["tasks"]) and clears on profile reset.
+    let taskRunsCount = 0;
+    const subRuns = hub.subscribe({ kind: "task.runs", taskId: 42 }, (s) => {
+      taskRunsCount = s.runs.length;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(taskRunsCount).toBe(1);
+    hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["tasks"] });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listTaskRuns).toHaveBeenCalledTimes(2);
+
+    // Profile switch reset clears all run logs and task runs cleanly.
+    hub.setConnected(false);
+    hub.reset();
+    expect(latest702!.lines).toHaveLength(0);
+    expect(taskRunsCount).toBe(0);
+
+    sub702.unsubscribe();
+    sub703.unsubscribe();
+    sub704.unsubscribe();
+    subRuns.unsubscribe();
+    hub.dispose();
+  });
 });

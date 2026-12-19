@@ -671,3 +671,55 @@ test("task pane places compact summary and awaiting-owner notice above tabs acro
   });
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test("canvas task pane Runs tab shows readable run summaries and Control Plane-style detailed trace with pagination and details", async ({ page }) => {
+  await openCanvasLab(page);
+  await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
+
+  // Open synthetic Task 4101 from chat into the canvas.
+  await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click();
+  const taskPane = page.locator('[data-testid^="task-preset-"]').first();
+  await expect(taskPane).toBeVisible();
+
+  // Switch to Runs tab: shows actual runs (2), not flat lifecycle event JSON.
+  await taskPane.getByRole("tab", { name: /^Runs \(2\)$/ }).click();
+  await expect(taskPane.getByTestId("task-runs-list")).toBeVisible();
+  await expect(taskPane.getByTestId("task-run-row-502")).toContainText("Completed");
+  await expect(taskPane.getByTestId("task-run-row-501")).toContainText("Ended · drain");
+
+  // Open run #502 detailed trace in-place.
+  await taskPane.getByTestId("task-run-row-502").click();
+  const trace = taskPane.getByTestId("task-run-trace-502");
+  await expect(trace).toBeVisible();
+  await expect(trace).toContainText("Running the synthetic verification suite");
+  await expect(trace).toContainText("Bash");
+  // Signature must never appear in the conversation view.
+  await expect(trace).not.toContainText("SYNTHETIC_REDACTED_SIGNATURE");
+
+  // Expand tool call to inspect output.
+  await trace.getByText("Bash").click();
+  await expect(trace).toContainText("All 42 synthetic checks passed.");
+
+  // Load older history via shared DataHub action.
+  await trace.getByRole("button", { name: "Load older history" }).click();
+  await expect(trace).toContainText("Verify the synthetic release checklist and confirm all gates pass.");
+  await expect(trace).toContainText("Beginning of log");
+
+  // Toggle Details panel -> shows runtime/model/usage/prompts.
+  await trace.getByRole("button", { name: "Details" }).click();
+  const details = trace.getByLabel("Run details");
+  await expect(details).toBeVisible();
+  await expect(details).toContainText("claude-sonnet-4-6");
+  await expect(details).toContainText("$0.05");
+
+  // Toggle Inspect raw events and back.
+  await trace.getByRole("button", { name: "Inspect raw events" }).click();
+  await expect(trace).toContainText("Raw event · offset 260");
+  await trace.getByRole("button", { name: "Show conversation" }).click();
+
+  // Navigate back to runs list and open pruned run #501.
+  await trace.getByRole("button", { name: "Back to runs" }).click();
+  await expect(taskPane.getByTestId("task-runs-list")).toBeVisible();
+  await taskPane.getByTestId("task-run-row-501").click();
+  await expect(taskPane.getByTestId("task-run-trace-501")).toContainText("Log pruned:");
+});

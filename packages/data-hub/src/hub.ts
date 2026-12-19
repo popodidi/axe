@@ -25,11 +25,16 @@ import {
   type NodeSummary,
   type ResolvedRef,
   type Result,
+  type RunLogLine,
+  type RunLogPage,
+  type RunLogQuery,
+  type RunLogReply,
   type RuntimesView,
   type SearchFacet,
   type SearchItem,
   type SearchKind,
   type SttView,
+  type TaskRun,
 } from "@axe-os/api-types";
 import { viewKey } from "./diff";
 import type {
@@ -52,6 +57,8 @@ import type {
   NodesListSnapshot,
   NodeSttSnapshot,
   RefsBatchSnapshot,
+  RunLogSnapshot,
+  RunMetaSnapshot,
   RuntimesListSnapshot,
   SearchResourcesSnapshot,
   StatsAttentionSnapshot,
@@ -60,6 +67,7 @@ import type {
   StatsHistorySnapshot,
   TaskDetailSnapshot,
   TaskEventsSnapshot,
+  TaskRunsSnapshot,
   TasksListSnapshot,
   TouchScope,
   TunnelsDetailSnapshot,
@@ -255,6 +263,8 @@ type CanvasResourceSpec = Extract<
   | { kind: "blob.meta" }
   | { kind: "task.detail" }
   | { kind: "task.events" }
+  | { kind: "task.runs" }
+  | { kind: "run.meta" }
   | { kind: "tasks.list" }
   | { kind: "tunnels.list" }
   | { kind: "tunnels.detail" }
@@ -285,6 +295,8 @@ function isCanvasResourceSpec(spec: { kind: string }): spec is CanvasResourceSpe
     case "blob.meta":
     case "task.detail":
     case "task.events":
+    case "task.runs":
+    case "run.meta":
     case "tasks.list":
     case "tunnels.list":
     case "tunnels.detail":
@@ -299,6 +311,39 @@ function isCanvasResourceSpec(spec: { kind: string }): spec is CanvasResourceSpe
 }
 
 const MAX_UNOBSERVED_CANVAS_VIEWS = 60;
+const MAX_UNOBSERVED_RUN_LOGS = 20;
+const MAX_RUN_LOG_LINES = 4000;
+const MAX_RUN_LOG_BYTES = 2 * 1024 * 1024;
+const RUN_LOG_POLL_MS = 1000;
+
+type RunLogSlice = {
+  runId: number;
+  status: ViewStatus;
+  run: TaskRun | null;
+  lines: RunLogLine[];
+  page: RunLogPage | null;
+  beginning: boolean;
+  full: boolean;
+  finished: boolean;
+  loadingMore: boolean;
+  pruned: boolean;
+  unavailable: string | null;
+  retryable: boolean;
+  error: string | null;
+  failures: number;
+  stopped: boolean;
+  rev: number;
+  inFlight: InFlight | null;
+  pollTimer: unknown;
+  refCount: number;
+  lastUnobservedAt: number | null;
+};
+
+function runLogBytes(lines: RunLogLine[]): number {
+  let n = 0;
+  for (const l of lines) n += l.text.length * 2;
+  return n;
+}
 
 type SubscriptionRecord = {
   id: number;
@@ -405,6 +450,7 @@ export class AxeDataHub {
   private chatThreads = new Map<string, ThreadSlice>();
   private resourceSearches = new Map<string, ResourceSearchSlice>();
   private canvasViews = new Map<string, CanvasViewSlice>();
+  private runLogs = new Map<number, RunLogSlice>();
 
   // Active subscriptions
   private subs = new Map<number, SubscriptionRecord>();
@@ -764,6 +810,15 @@ export class AxeDataHub {
     }
     this.canvasViews = nextCanvasViews;
 
+    const nextRunLogs = new Map<number, RunLogSlice>();
+    for (const [runId, slice] of this.runLogs) {
+      this.clearRunLogTimer(slice);
+      if (slice.refCount > 0) {
+        nextRunLogs.set(runId, this.makeEmptyRunLogSlice(runId, slice.refCount));
+      }
+    }
+    this.runLogs = nextRunLogs;
+
     // Re-seed refCounts for subscribed refs.batch views
     for (const sub of this.subs.values()) {
       if (sub.spec.kind === "refs.batch") {
@@ -920,7 +975,7 @@ export class AxeDataHub {
       return;
     }
     if (scope === "tasks") {
-      this.refreshCanvasViews((s) => s.kind === "task.detail" || s.kind === "task.events" || s.kind === "tasks.list", force);
+      this.refreshCanvasViews((s) => s.kind === "task.detail" || s.kind === "task.events" || s.kind === "task.runs" || s.kind === "tasks.list", force);
       return;
     }
     if (scope === "tunnels") {
@@ -973,6 +1028,17 @@ export class AxeDataHub {
     if (scope.kind === "stats") {
       const m = scope.metric;
       this.refreshCanvasViews((s) => (m ? s.kind === `stats.${m}` : s.kind.startsWith("stats.")), force);
+      return;
+    }
+    if (scope.kind === "run.log") {
+      const slice = this.runLogs.get(scope.runId);
+      if (slice && slice.refCount > 0) {
+        if (force) {
+          slice.stopped = false;
+          slice.failures = 0;
+        }
+        void this.fetchRunLog(scope.runId, "next");
+      }
       return;
     }
     if (isCanvasResourceSpec(scope)) {
@@ -1043,6 +1109,11 @@ export class AxeDataHub {
     for (const slice of this.canvasViews.values()) {
       if (slice.refCount > 0) {
         void this.fetchCanvasView(slice.spec, force);
+      }
+    }
+    for (const slice of this.runLogs.values()) {
+      if (slice.refCount > 0 && !slice.finished && !slice.full && !slice.stopped) {
+        void this.fetchRunLog(slice.runId, "next");
       }
     }
   }
@@ -1383,6 +1454,12 @@ export class AxeDataHub {
       }
       case "loadMessagesUntil": {
         return (await this.loadMessagesUntil(a.chatId, a.targetId, a.limit ?? DEFAULT_HISTORY_LIMIT)) as HubActionResult<A>;
+      }
+      case "loadOlderRunLog": {
+        return (await this.loadOlderRunLog(a.runId)) as HubActionResult<A>;
+      }
+      case "resetRunLog": {
+        return (await this.resetRunLog(a.runId)) as HubActionResult<A>;
       }
       case "loadMoreChats": {
         return (await this.loadMoreChats(a.q, a.limit ?? DEFAULT_SEARCH_LIMIT, a.chatKind ?? null)) as HubActionResult<A>;
@@ -2722,6 +2799,12 @@ export class AxeDataHub {
         slice.lastUnobservedAt = null;
         return;
       }
+      case "run.log": {
+        const slice = this.ensureRunLogSlice(spec.runId);
+        slice.refCount++;
+        slice.lastUnobservedAt = null;
+        return;
+      }
       default: {
         if (isCanvasResourceSpec(spec)) {
           const slice = this.ensureCanvasViewSlice(spec);
@@ -2827,6 +2910,22 @@ export class AxeDataHub {
         }
         return;
       }
+      case "run.log": {
+        const slice = this.runLogs.get(spec.runId);
+        if (slice) {
+          slice.refCount = Math.max(0, slice.refCount - 1);
+          if (slice.refCount === 0) {
+            this.clearRunLogTimer(slice);
+            if (slice.inFlight) {
+              slice.inFlight.controller.abort();
+              slice.inFlight = null;
+            }
+            slice.lastUnobservedAt = now;
+            this.schedulePrune();
+          }
+        }
+        return;
+      }
       default: {
         if (isCanvasResourceSpec(spec)) {
           const slice = this.canvasViews.get(viewKey(spec));
@@ -2878,6 +2977,17 @@ export class AxeDataHub {
       case "node.stt":
         void this.fetchNodeStt(spec.node, force);
         return;
+      case "run.log": {
+        const slice = this.ensureRunLogSlice(spec.runId);
+        if (force) {
+          slice.stopped = false;
+          slice.failures = 0;
+        }
+        if (!slice.finished && !slice.full && !slice.stopped) {
+          void this.fetchRunLog(spec.runId, "next");
+        }
+        return;
+      }
       default:
         if (isCanvasResourceSpec(spec)) {
           void this.fetchCanvasView(spec, force);
@@ -3089,6 +3199,31 @@ export class AxeDataHub {
       }
       if (unobservedCanvas.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedCanvas.length > 0) {
+      hasUnobservedRemaining = true;
+    }
+
+    // 7. Run log slices
+    const unobservedRunLogs: RunLogSlice[] = [];
+    for (const slice of this.runLogs.values()) {
+      if (slice.refCount > 0) continue;
+      if (slice.lastUnobservedAt !== null && now - slice.lastUnobservedAt >= this.lingerMs) {
+        this.clearRunLogTimer(slice);
+        slice.inFlight?.controller.abort();
+        this.runLogs.delete(slice.runId);
+      } else {
+        unobservedRunLogs.push(slice);
+      }
+    }
+    if (unobservedRunLogs.length > MAX_UNOBSERVED_RUN_LOGS) {
+      unobservedRunLogs.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
+      const excess = unobservedRunLogs.length - MAX_UNOBSERVED_RUN_LOGS;
+      for (let i = 0; i < excess; i++) {
+        this.clearRunLogTimer(unobservedRunLogs[i]);
+        unobservedRunLogs[i].inFlight?.controller.abort();
+        this.runLogs.delete(unobservedRunLogs[i].runId);
+      }
+      if (unobservedRunLogs.length > excess) hasUnobservedRemaining = true;
+    } else if (unobservedRunLogs.length > 0) {
       hasUnobservedRemaining = true;
     }
 
@@ -3340,6 +3475,51 @@ export class AxeDataHub {
           taskId: spec.taskId,
           status: slice?.status ?? "idle",
           events: (slice?.data as TaskEventsSnapshot["events"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "task.runs": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: TaskRunsSnapshot = {
+          kind: "task.runs",
+          taskId: spec.taskId,
+          status: slice?.status ?? "idle",
+          runs: (slice?.data as TaskRunsSnapshot["runs"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "run.meta": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: RunMetaSnapshot = {
+          kind: "run.meta",
+          runId: spec.runId,
+          status: slice?.status ?? "idle",
+          meta: (slice?.data as RunMetaSnapshot["meta"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "run.log": {
+        const slice = this.runLogs.get(spec.runId);
+        const snap: RunLogSnapshot = {
+          kind: "run.log",
+          runId: spec.runId,
+          status: slice?.status ?? "idle",
+          run: slice?.run ?? null,
+          lines: slice ? slice.lines : [],
+          pageStart: slice?.page ? slice.page.start : null,
+          pageEnd: slice?.page ? slice.page.end : null,
+          pageSize: slice?.page ? slice.page.size : 0,
+          generation: slice?.page ? slice.page.generation : null,
+          beginning: slice?.beginning ?? false,
+          full: slice?.full ?? false,
+          finished: slice?.finished ?? false,
+          loadingMore: slice?.loadingMore ?? false,
+          pruned: slice?.pruned ?? false,
+          unavailable: slice?.unavailable ?? null,
+          retryable: slice?.retryable ?? false,
           error: slice?.error ?? null,
         };
         return snap;
@@ -3779,6 +3959,8 @@ export class AxeDataHub {
         return this.freshMs.blobs;
       case "task.detail":
       case "task.events":
+      case "task.runs":
+      case "run.meta":
       case "tasks.list":
         return this.freshMs.tasks;
       case "tunnels.list":
@@ -3825,6 +4007,10 @@ export class AxeDataHub {
           return this.transport.getTask ? this.transport.getTask(spec.taskId, signal) : null;
         case "task.events":
           return this.transport.getTaskEvents ? this.transport.getTaskEvents(spec.taskId, signal) : null;
+        case "task.runs":
+          return this.transport.listTaskRuns ? this.transport.listTaskRuns(spec.taskId, signal) : null;
+        case "run.meta":
+          return this.transport.getRunMeta ? this.transport.getRunMeta(spec.runId, signal) : null;
         case "tasks.list":
           return this.transport.listTasks ? this.transport.listTasks({ state: spec.state }, signal) : null;
         case "tunnels.list":
@@ -3950,6 +4136,13 @@ export class AxeDataHub {
         s.inFlight = null;
       }
     }
+    for (const s of this.runLogs.values()) {
+      this.clearRunLogTimer(s);
+      if (s.inFlight) {
+        s.inFlight.controller.abort();
+        s.inFlight = null;
+      }
+    }
     for (const c of this.refControllers) c.abort();
     this.refControllers.clear();
     this.refInFlight.clear();
@@ -3967,6 +4160,296 @@ export class AxeDataHub {
       this.clock.clearTimeout(this.pruneTimer);
       this.pruneTimer = null;
     }
+    for (const s of this.runLogs.values()) {
+      this.clearRunLogTimer(s);
+    }
+  }
+
+  // ---- Run log bounded streaming & pagination -----------------------------
+
+  private makeEmptyRunLogSlice(runId: number, refCount = 0): RunLogSlice {
+    return {
+      runId,
+      status: "idle",
+      run: null,
+      lines: [],
+      page: null,
+      beginning: false,
+      full: false,
+      finished: false,
+      loadingMore: false,
+      pruned: false,
+      unavailable: null,
+      retryable: false,
+      error: null,
+      failures: 0,
+      stopped: false,
+      rev: 0,
+      inFlight: null,
+      pollTimer: null,
+      refCount,
+      lastUnobservedAt: null,
+    };
+  }
+
+  private ensureRunLogSlice(runId: number): RunLogSlice {
+    let slice = this.runLogs.get(runId);
+    if (!slice) {
+      slice = this.makeEmptyRunLogSlice(runId);
+      this.runLogs.set(runId, slice);
+    }
+    return slice;
+  }
+
+  private clearRunLogTimer(slice: RunLogSlice): void {
+    if (slice.pollTimer !== null) {
+      this.clock.clearTimeout(slice.pollTimer);
+      slice.pollTimer = null;
+    }
+  }
+
+  private notifyRunLog(runId: number): void {
+    for (const sub of this.subs.values()) {
+      if (sub.spec.kind === "run.log" && sub.spec.runId === runId) {
+        this.emitSub(sub);
+      }
+    }
+  }
+
+  private scheduleRunLogPoll(slice: RunLogSlice): void {
+    this.clearRunLogTimer(slice);
+    if (this.disposed || !this.connected || slice.refCount <= 0) return;
+    if (slice.finished || slice.stopped || slice.full) return;
+    const delay = slice.failures > 0 ? RUN_LOG_POLL_MS * 2 ** (slice.failures - 1) : RUN_LOG_POLL_MS;
+    slice.pollTimer = this.clock.setTimeout(() => {
+      slice.pollTimer = null;
+      if (this.disposed || !this.connected || slice.refCount <= 0) return;
+      void this.fetchRunLog(slice.runId, "next");
+    }, delay);
+  }
+
+  private async fetchRunLog(
+    runId: number,
+    direction: "next" | "older",
+  ): Promise<Result<{ loaded: number; beginning: boolean; full: boolean }>> {
+    if (this.disposed) return { ok: false, status: 499, error: "hub disposed" };
+    if (!this.connected) return { ok: false, status: 503, error: "disconnected" };
+    const slice = this.ensureRunLogSlice(runId);
+    if (slice.inFlight) {
+      return { ok: true, value: { loaded: 0, beginning: slice.beginning, full: slice.full } };
+    }
+    if (direction === "next" && slice.page && (slice.finished || slice.full || slice.stopped)) {
+      return { ok: true, value: { loaded: 0, beginning: slice.beginning, full: slice.full } };
+    }
+    if (direction === "older" && (!slice.page || slice.beginning)) {
+      return { ok: true, value: { loaded: 0, beginning: true, full: slice.full } };
+    }
+    if (!this.transport.getRunLog) {
+      slice.status = "error";
+      slice.error = "Transport does not support run.log";
+      slice.stopped = true;
+      slice.rev++;
+      this.notifyRunLog(runId);
+      return { ok: false, status: 501, error: slice.error };
+    }
+
+    this.clearRunLogTimer(slice);
+    const q: RunLogQuery = {};
+    if (slice.page) {
+      if (direction === "older") q.before = slice.page.start;
+      else q.after = slice.page.end;
+      q.generation = slice.page.generation;
+    }
+
+    if (direction === "older") {
+      slice.loadingMore = true;
+    } else if (slice.status === "idle") {
+      slice.status = "loading";
+    }
+    slice.rev++;
+    this.notifyRunLog(runId);
+
+    const controller = new AbortController();
+    const epoch = this.epoch;
+    let out: Result<{ loaded: number; beginning: boolean; full: boolean }> = {
+      ok: true,
+      value: { loaded: 0, beginning: slice.beginning, full: slice.full },
+    };
+
+    const promise = (async () => {
+      try {
+        const res = await this.transport.getRunLog!(runId, q, controller.signal);
+        if (this.disposed || this.epoch !== epoch || controller.signal.aborted) {
+          out = { ok: false, status: 499, error: "aborted" };
+          return;
+        }
+        if (!res.ok) {
+          const transient = res.status === 408 || res.status === 429 || res.status >= 500 || res.status === 0;
+          if (!transient) {
+            slice.stopped = true;
+            slice.status = "error";
+            slice.error =
+              res.status === 404 && res.error.startsWith("no route for ")
+                ? "API does not support run logs. Upgrade the axe server, then Retry."
+                : res.status === 404
+                  ? "Run not found. Check the run ID and API address, then Retry."
+                  : res.status === 401 || res.status === 403
+                    ? `Access denied (HTTP ${res.status}): ${res.error || "insufficient permissions"}`
+                    : `Log request failed (HTTP ${res.status}): ${res.error || "request failed"}`;
+            slice.rev++;
+            this.notifyRunLog(runId);
+            out = { ok: false, status: res.status, error: slice.error };
+            return;
+          }
+          slice.failures++;
+          slice.stopped = slice.failures > 3;
+          slice.status = slice.page ? "ready" : "error";
+          slice.error = slice.stopped
+            ? `Connection failed after 3 retries (${res.error || `HTTP ${res.status}`}). Retry when connected.`
+            : `Connection interrupted (${res.error || `HTTP ${res.status}`}). Retrying ${slice.failures}/3…`;
+          slice.rev++;
+          this.notifyRunLog(runId);
+          out = { ok: false, status: res.status, error: slice.error };
+          return;
+        }
+
+        const reply: RunLogReply = res.value;
+        const wasLive = slice.run !== null && !slice.run.ended_at;
+        slice.failures = 0;
+        slice.error = null;
+        slice.run = reply.run;
+        slice.status = "ready";
+
+        if (!reply.page) {
+          slice.pruned = !!reply.pruned;
+          slice.unavailable = reply.unavailable || "Log unavailable";
+          slice.retryable = !!reply.retryable;
+          slice.stopped = !reply.retryable;
+          slice.rev++;
+          this.notifyRunLog(runId);
+          out = { ok: true, value: { loaded: 0, beginning: slice.beginning, full: slice.full } };
+          return;
+        }
+
+        const p = reply.page;
+        slice.pruned = false;
+        slice.unavailable = null;
+        slice.retryable = false;
+
+        // If generation rotated (file replaced), reset the window to the new page.
+        const generationChanged = slice.page !== null && slice.page.generation !== p.generation;
+        const baseLines = generationChanged ? [] : slice.lines;
+        const combined = !p.lines.length
+          ? baseLines
+          : direction === "older"
+            ? [...p.lines, ...baseLines]
+            : [...baseLines, ...p.lines];
+
+        if (combined.length > MAX_RUN_LOG_LINES || runLogBytes(combined) > MAX_RUN_LOG_BYTES) {
+          if (direction === "next") {
+            slice.full = true;
+          } else {
+            // Explicitly move to the older window; no hidden eviction while following.
+            slice.lines = p.lines;
+            slice.page = p;
+            slice.full = true;
+          }
+        } else {
+          slice.lines = combined;
+          slice.page = {
+            ...p,
+            start: generationChanged
+              ? p.start
+              : direction === "older"
+                ? p.start
+                : (slice.page?.start ?? p.start),
+            end: generationChanged
+              ? p.end
+              : direction === "older"
+                ? (slice.page?.end ?? p.end)
+                : p.end,
+          };
+        }
+
+        const activePage = slice.page;
+        slice.finished = (reply.log_complete ?? !!reply.run.ended_at) && (activePage ? activePage.end >= p.size : true);
+        slice.beginning = activePage ? activePage.start === 0 : true;
+        slice.rev++;
+        this.notifyRunLog(runId);
+
+        // When a live run finishes, refresh its metadata so usage/cost/outcome appear.
+        if (wasLive && reply.run.ended_at) {
+          const metaKey = viewKey({ kind: "run.meta", runId });
+          const metaSlice = this.canvasViews.get(metaKey);
+          if (metaSlice && metaSlice.refCount > 0) {
+            void this.fetchCanvasView({ kind: "run.meta", runId }, true);
+          }
+        }
+
+        out = { ok: true, value: { loaded: p.lines.length, beginning: slice.beginning, full: slice.full } };
+      } catch (err) {
+        if (this.disposed || this.epoch !== epoch || controller.signal.aborted) {
+          out = { ok: false, status: 499, error: "aborted" };
+          return;
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        slice.failures++;
+        slice.stopped = slice.failures > 3;
+        slice.status = slice.page ? "ready" : "error";
+        slice.error = slice.stopped
+          ? `Connection failed after 3 retries (${msg}). Retry when connected.`
+          : `Connection interrupted (${msg}). Retrying ${slice.failures}/3…`;
+        slice.rev++;
+        this.notifyRunLog(runId);
+        out = { ok: false, status: 0, error: slice.error };
+      } finally {
+        if (slice.inFlight?.controller === controller) {
+          slice.inFlight = null;
+        }
+        if (direction === "older" && slice.loadingMore) {
+          slice.loadingMore = false;
+          slice.rev++;
+          this.notifyRunLog(runId);
+        }
+        if (!this.disposed && this.epoch === epoch && slice.refCount > 0 && !slice.finished && !slice.stopped && !slice.full) {
+          this.scheduleRunLogPoll(slice);
+        }
+      }
+    })();
+
+    slice.inFlight = { controller, promise, epoch, startSeq: this.liveSeq };
+    await promise;
+    return out;
+  }
+
+  private async loadOlderRunLog(runId: number): Promise<Result<{ loaded: number; beginning: boolean; full: boolean }>> {
+    return this.fetchRunLog(runId, "older");
+  }
+
+  private async resetRunLog(runId: number): Promise<Result<null>> {
+    const slice = this.ensureRunLogSlice(runId);
+    this.clearRunLogTimer(slice);
+    if (slice.inFlight) {
+      slice.inFlight.controller.abort();
+      slice.inFlight = null;
+    }
+    slice.lines = [];
+    slice.page = null;
+    slice.beginning = false;
+    slice.full = false;
+    slice.finished = false;
+    slice.loadingMore = false;
+    slice.pruned = false;
+    slice.unavailable = null;
+    slice.retryable = false;
+    slice.error = null;
+    slice.failures = 0;
+    slice.stopped = false;
+    slice.status = "loading";
+    slice.rev++;
+    this.notifyRunLog(runId);
+    const res = await this.fetchRunLog(runId, "next");
+    return res.ok ? { ok: true, value: null } : res;
   }
 }
 
@@ -3997,6 +4480,7 @@ function touchKey(scope: TouchScope): string {
     return `chat.threads:${threadsKey(scope.parentChatId, scope.q ?? "", scope.archived ?? false, scope.limit ?? DEFAULT_SEARCH_LIMIT)}`;
   }
   if (scope.kind === "stats") return `stats:${scope.metric ?? "all"}`;
+  if (scope.kind === "run.log") return `run.log:${scope.runId}`;
   if (isCanvasResourceSpec(scope)) return viewKey(scope);
   return `chats.search:${scope.limit ?? DEFAULT_SEARCH_LIMIT}:${scope.chatKind ?? ""}:${scope.q.trim()}`;
 }

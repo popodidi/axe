@@ -789,6 +789,12 @@ export const validate = {
         return [{ kind: "task.detail", taskId: id(r.taskId, "taskId") }] as const;
       case "task.events":
         return [{ kind: "task.events", taskId: id(r.taskId, "taskId") }] as const;
+      case "task.runs":
+        return [{ kind: "task.runs", taskId: id(r.taskId, "taskId") }] as const;
+      case "run.log":
+        return [{ kind: "run.log", runId: id(r.runId, "runId") }] as const;
+      case "run.meta":
+        return [{ kind: "run.meta", runId: id(r.runId, "runId") }] as const;
       case "tasks.list": {
         const state = r.state === undefined ? undefined : text(r.state, "state", 32);
         return [{ kind: "tasks.list", ...(state ? { state } : {}) }] as const;
@@ -988,6 +994,12 @@ export const validate = {
         parsedScope = { kind: "task.detail", taskId: id(r.taskId, "taskId") };
       } else if (r.kind === "task.events") {
         parsedScope = { kind: "task.events", taskId: id(r.taskId, "taskId") };
+      } else if (r.kind === "task.runs") {
+        parsedScope = { kind: "task.runs", taskId: id(r.taskId, "taskId") };
+      } else if (r.kind === "run.log") {
+        parsedScope = { kind: "run.log", runId: id(r.runId, "runId") };
+      } else if (r.kind === "run.meta") {
+        parsedScope = { kind: "run.meta", runId: id(r.runId, "runId") };
       } else if (r.kind === "tasks.list") {
         const state = r.state === undefined ? undefined : text(r.state, "state", 32);
         parsedScope = { kind: "tasks.list", ...(state ? { state } : {}) };
@@ -1047,6 +1059,12 @@ export const validate = {
         const limit = optId(r.limit, "limit");
         if (limit !== undefined && limit > 500) throw new InvalidPayload("limit: at most 500");
         return [{ type: "loadMessagesUntil", chatId, targetId, ...(limit !== undefined ? { limit } : {}) }] as const;
+      }
+      case "loadOlderRunLog": {
+        return [{ type: "loadOlderRunLog", runId: id(r.runId, "runId") }] as const;
+      }
+      case "resetRunLog": {
+        return [{ type: "resetRunLog", runId: id(r.runId, "runId") }] as const;
       }
       case "loadMoreChats": {
         const q = text(r.q, "q", 200);

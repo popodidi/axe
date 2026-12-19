@@ -23,6 +23,10 @@ import type {
   NodeSummary,
   ResolvedRef,
   Result,
+  RunLogLine,
+  RunLogQuery,
+  RunLogReply,
+  RunMeta,
   RuntimesView,
   SearchFacet,
   SearchItem,
@@ -34,6 +38,7 @@ import type {
   SttView,
   Task,
   TaskEvent,
+  TaskRun,
   TaskSummary,
   Tunnel,
   TunnelDetail,
@@ -80,6 +85,9 @@ export type AxeTransport = {
   getBlobMeta?(sha256: string, signal?: AbortSignal): Promise<Result<BlobMeta>>;
   getTask?(taskId: number, signal?: AbortSignal): Promise<Result<Task>>;
   getTaskEvents?(taskId: number, signal?: AbortSignal): Promise<Result<TaskEvent[]>>;
+  listTaskRuns?(taskId: number, signal?: AbortSignal): Promise<Result<TaskRun[]>>;
+  getRunLog?(runId: number, q?: RunLogQuery, signal?: AbortSignal): Promise<Result<RunLogReply>>;
+  getRunMeta?(runId: number, signal?: AbortSignal): Promise<Result<RunMeta>>;
   listTasks?(opts?: { state?: string }, signal?: AbortSignal): Promise<Result<TaskSummary[]>>;
   listTunnels?(signal?: AbortSignal): Promise<Result<Tunnel[]>>;
   getTunnel?(tunnelId: string, signal?: AbortSignal): Promise<Result<TunnelDetail>>;
@@ -118,6 +126,9 @@ export type ViewSpec =
   | { kind: "blob.meta"; sha256: string }
   | { kind: "task.detail"; taskId: number }
   | { kind: "task.events"; taskId: number }
+  | { kind: "task.runs"; taskId: number }
+  | { kind: "run.log"; runId: number }
+  | { kind: "run.meta"; runId: number }
   | { kind: "tasks.list"; state?: string }
   | { kind: "tunnels.list" }
   | { kind: "tunnels.detail"; tunnelId: string }
@@ -276,6 +287,42 @@ export type TaskEventsSnapshot = {
   error: string | null;
 };
 
+export type TaskRunsSnapshot = {
+  kind: "task.runs";
+  taskId: number;
+  status: ViewStatus;
+  runs: TaskRun[];
+  error: string | null;
+};
+
+export type RunMetaSnapshot = {
+  kind: "run.meta";
+  runId: number;
+  status: ViewStatus;
+  meta: RunMeta | null;
+  error: string | null;
+};
+
+export type RunLogSnapshot = {
+  kind: "run.log";
+  runId: number;
+  status: ViewStatus;
+  run: TaskRun | null;
+  lines: RunLogLine[];
+  pageStart: number | null;
+  pageEnd: number | null;
+  pageSize: number;
+  generation: string | null;
+  beginning: boolean;
+  full: boolean;
+  finished: boolean;
+  loadingMore: boolean;
+  pruned: boolean;
+  unavailable: string | null;
+  retryable: boolean;
+  error: string | null;
+};
+
 export type TasksListSnapshot = {
   kind: "tasks.list";
   state?: string;
@@ -355,6 +402,9 @@ export type ViewSnapshot =
   | BlobMetaSnapshot
   | TaskDetailSnapshot
   | TaskEventsSnapshot
+  | TaskRunsSnapshot
+  | RunLogSnapshot
+  | RunMetaSnapshot
   | TasksListSnapshot
   | TunnelsListSnapshot
   | TunnelsDetailSnapshot
@@ -398,7 +448,13 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                                 ? TaskDetailSnapshot
                                 : S extends { kind: "task.events" }
                                   ? TaskEventsSnapshot
-                                  : S extends { kind: "tasks.list" }
+                                  : S extends { kind: "task.runs" }
+                                    ? TaskRunsSnapshot
+                                    : S extends { kind: "run.log" }
+                                      ? RunLogSnapshot
+                                      : S extends { kind: "run.meta" }
+                                        ? RunMetaSnapshot
+                                        : S extends { kind: "tasks.list" }
                                     ? TasksListSnapshot
                                     : S extends { kind: "tunnels.list" }
                                       ? TunnelsListSnapshot
@@ -524,6 +580,9 @@ export type TouchScope =
   | { kind: "blob.meta"; sha256: string }
   | { kind: "task.detail"; taskId: number }
   | { kind: "task.events"; taskId: number }
+  | { kind: "task.runs"; taskId: number }
+  | { kind: "run.log"; runId: number }
+  | { kind: "run.meta"; runId: number }
   | { kind: "tasks.list"; state?: string }
   | { kind: "tunnels.detail"; tunnelId: string }
   | { kind: "stats"; metric?: "cost" | "history" | "attention" | "flow" };
@@ -538,6 +597,8 @@ export type HubAction =
   | { type: "markRead"; chatId: number; seq: number }
   | { type: "loadOlderMessages"; chatId: number; limit?: number }
   | { type: "loadMessagesUntil"; chatId: number; targetId: number; limit?: number }
+  | { type: "loadOlderRunLog"; runId: number }
+  | { type: "resetRunLog"; runId: number }
   | { type: "loadMoreChats"; q: string; chatKind?: ChatSearchKind; limit?: number }
   | { type: "loadMoreThreads"; parentChatId: number; q?: string; archived?: boolean; limit?: number }
   | { type: "loadMoreResources"; q: string; kinds?: SearchKind[]; scope?: string; limit?: number }
@@ -570,6 +631,10 @@ export type HubActionResult<A extends HubAction = HubAction> =
                 ? Result<{ loaded: number; hasMore: boolean }>
                 : A extends { type: "loadMessagesUntil" }
                   ? Result<{ found: boolean }>
+                  : A extends { type: "loadOlderRunLog" }
+                    ? Result<{ loaded: number; beginning: boolean; full: boolean }>
+                    : A extends { type: "resetRunLog" }
+                      ? Result<null>
                   : A extends { type: "loadMoreChats" | "loadMoreThreads" }
                     ? Result<{ loaded: number; next: string | null }>
                     : A extends { type: "loadMoreResources" }

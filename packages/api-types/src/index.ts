@@ -487,6 +487,86 @@ export type Task = WireTask;
 export type TaskSummary = WireTaskSummary;
 export type TaskEvent = WireEvent;
 export type TaskRun = WireRun;
+export type RunLogLine = {
+  start: number;
+  end: number;
+  text: string;
+  fragment: boolean;
+  at?: number;
+};
+export type RunLogPage = {
+  generation: string;
+  start: number;
+  end: number;
+  size: number;
+  lines: RunLogLine[];
+};
+export type RunLogQuery = {
+  after?: number;
+  before?: number;
+  generation?: string;
+};
+export type RunLogReply = {
+  run: TaskRun;
+  page?: RunLogPage;
+  unavailable?: string;
+  retryable?: boolean;
+  pruned?: boolean;
+  log_complete?: boolean;
+};
+export type RunFile = {
+  text?: string;
+  truncated?: boolean;
+  bytes?: number;
+  source?: "run" | "current";
+  unavailable?: string;
+};
+export type RunModelUsage = {
+  model: string;
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  cost: number;
+};
+export type RunMeta = {
+  run?: Record<string, unknown>;
+  task?: {
+    id: number;
+    title: string;
+    state: string;
+    status?: string;
+    owner?: string | null;
+    labels?: string[];
+    repos?: string[] | null;
+  };
+  bot?: {
+    name: string;
+    state: string;
+    agent: string;
+    labels?: string[];
+    repos?: string[] | null;
+  };
+  start?: Record<string, unknown> | null;
+  end?: Record<string, unknown> | null;
+  outcome?: { from?: string; to?: string; note?: string; at?: string } | null;
+  task_state?: string | null;
+  wakes?: Record<string, number>;
+  usage?: {
+    status: string;
+    reason?: string | null;
+    turns?: number | null;
+    context_tokens?: number | null;
+    models: RunModelUsage[];
+  } | null;
+  files?: {
+    prompt?: RunFile;
+    system_prompt?: RunFile;
+    first_line?: string | null;
+    times?: boolean;
+    unavailable?: string;
+  };
+};
 export type Deps = WireDeps;
 export type DepRef = WireDepRef;
 export type Tunnel = WireTunnel;

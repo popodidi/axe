@@ -1,0 +1,543 @@
+/* Runs list & Control Plane-style detailed trace viewer inside the canvas
+   `axe.task` pane. Uses Quiet design tokens exclusively and container-aware
+   responsive layout for narrow and wide canvas splits in dark and light themes. */
+
+.runsWrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  container-type: inline-size;
+}
+
+.runList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.runRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  padding: var(--space-snug) var(--space-1);
+  border-radius: var(--radius-md);
+  border: var(--border-subtle);
+  background: var(--surface-1);
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: background var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+}
+
+.runRow:hover {
+  background: var(--surface-2);
+}
+
+.runRow:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.runTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.runId {
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.runState {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-half);
+  padding: var(--pill-padding);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.runState[data-run-state="running"] {
+  color: var(--state-in-progress-fg);
+  background: var(--state-in-progress-bg);
+}
+
+.runState[data-run-state="completed"] {
+  color: var(--state-done-fg);
+  background: var(--state-done-bg);
+}
+
+.runState[data-run-state="unknown"] {
+  color: var(--state-blocked-fg);
+  background: var(--state-blocked-bg);
+}
+
+.runState[data-run-state="failed"] {
+  color: var(--state-escalated-fg);
+  background: var(--state-escalated-bg);
+}
+
+.runElapsed {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.runMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half) var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.runMetaItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-quarter);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.runMetaMuted {
+  color: var(--text-tertiary);
+}
+
+.runActivity {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openHint {
+  margin-left: auto;
+  color: var(--link);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+/* ---- Detailed Trace View ---- */
+
+.traceRoot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.traceHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding-bottom: var(--space-1);
+  border-bottom: var(--border-subtle);
+  min-width: 0;
+}
+
+.traceTitle {
+  margin: 0;
+  font-size: var(--text-h3);
+  line-height: var(--lh-h3);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.connection {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.filterGroup {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-quarter);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half);
+  margin-left: auto;
+}
+
+.traceBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.traceScroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  padding-right: var(--space-half);
+}
+
+.detailsPanel {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  padding: var(--space-snug);
+  border-radius: var(--radius-md);
+  border: var(--border-subtle);
+  background: var(--surface-nav);
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+/* On wide task panes (>= 680px), place the details rail beside the trace. */
+@container (min-width: 42.5rem) {
+  .traceBody[data-details="true"] {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  .traceBody[data-details="true"] .traceScroll {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .traceBody[data-details="true"] .detailsPanel {
+    flex: 0 0 calc(var(--space-8) * 3 + var(--space-4));
+    max-width: 44%;
+  }
+}
+
+.note {
+  margin: var(--space-1) 0;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.empty {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+
+.historyBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+}
+
+/* ---- Transcript Records (aligned with Control Plane run-log.module.css) ---- */
+
+.record {
+  display: grid;
+  grid-template-columns: var(--space-7) minmax(0, 1fr);
+  column-gap: var(--space-snug);
+  padding: var(--inset-padding);
+  margin-top: var(--inset-gap);
+  min-width: 0;
+  border-radius: var(--radius-md);
+}
+
+@container (max-width: 26rem) {
+  .record {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-quarter);
+  }
+}
+
+.time {
+  padding-top: var(--space-quarter);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.content {
+  min-width: 0;
+}
+
+.record h3,
+.record h4 {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+  margin: 0 0 var(--space-quarter);
+  overflow-wrap: anywhere;
+}
+
+.record h4 {
+  font-weight: var(--weight-medium);
+  margin-top: var(--space-1);
+}
+
+.record summary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-snug);
+  cursor: pointer;
+  color: var(--text-secondary);
+  min-height: var(--control-min-height);
+  line-height: var(--lh-body);
+  min-width: 0;
+}
+
+.record[data-kind="message"] {
+  padding-block: var(--space-1);
+}
+
+.record[data-role="user"] {
+  background: var(--surface-2);
+}
+
+.role {
+  letter-spacing: var(--tracking-label);
+}
+
+.record[data-role="assistant"] .role {
+  color: var(--text-primary);
+}
+
+.markdown {
+  font-size: var(--text-label);
+  line-height: var(--lh-body);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.markdown p {
+  margin: 0 0 var(--space-half);
+}
+
+.markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.markdown a {
+  color: var(--link);
+  text-underline-offset: 0.16em;
+}
+
+.codeBlock {
+  margin: var(--space-half) 0 0;
+  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  border: var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  white-space: pre;
+  overflow: auto;
+  max-height: calc(var(--space-8) * 3);
+  color: var(--text-primary);
+}
+
+.toolName {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.toolArgs {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.toolStatus {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.record[data-kind="thinking"] summary {
+  font-style: italic;
+  color: var(--text-tertiary);
+}
+
+.system {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-snug);
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  padding-top: var(--space-quarter);
+}
+
+.systemLabel {
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.systemBody {
+  min-width: 0;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.record[data-error="true"] {
+  background: var(--status-danger-bg);
+}
+
+.record[data-error="true"] h3,
+.record[data-error="true"] .toolStatus,
+.record[data-error="true"] .systemLabel {
+  color: var(--status-danger);
+}
+
+.record[data-error="true"] .codeBlock {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Details Panel ---- */
+
+.group {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.groupLabel {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: minmax(var(--space-7), max-content) minmax(0, 1fr);
+  gap: var(--space-half) var(--space-snug);
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.fact {
+  display: contents;
+}
+
+.facts dt {
+  color: var(--text-tertiary);
+}
+
+.facts dd {
+  margin: 0;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.missing {
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+
+.prompt {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.prompt summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-half);
+  cursor: pointer;
+  font-size: var(--text-caption);
+  color: var(--text-primary);
+}
+
+.promptTitle {
+  font-weight: var(--weight-medium);
+}
+
+.promptSize {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+
+.promptView {
+  display: inline-flex;
+  gap: var(--space-quarter);
+}
+
+.promptRendered {
+  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  border: var(--border-subtle);
+  max-height: calc(var(--space-8) * 3);
+  overflow: auto;
+}
