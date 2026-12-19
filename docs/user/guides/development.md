@@ -85,17 +85,19 @@ or publishing any release assets (rolling `edge` / `sha-*` builds in
   evidence to code, lockfiles, workflow, and profiling config hashes, and
   reuses a verified pre-tag run only when every binding and job conclusion
   matches within 24 hours (failing closed to a full inline gate otherwise).
-- **Stage 1 checks**: unchanged `.github/workflows/ci.yml` (`full: true`),
-  existing Rust and TypeScript model-based tests with a reproducible fresh
-  candidate seed (`PROPTEST_RNG_SEED` and `AXE_MBT_SEED`, including
-  `crates/axe/tests/node_isolation.rs`), real Electron end-to-end checks
-  (`desktop` `test:electron` under `xvfb`), a native `macos-15` arm64 Rust and
+- **Behavioral checks**: unchanged `.github/workflows/ci.yml` (`full: true`),
+  Rust and TypeScript model-based tests with a reproducible fresh candidate
+  seed (`PROPTEST_RNG_SEED` and `AXE_MBT_SEED`), covering `axe-core`
+  (`iam_mbt`, `bot_contexts_mbt`, `chat_mbt`, `task_lifecycle_mbt`,
+  `services_routines_mbt`, `tunnel_mbt`), `axe-node` (`self_upgrade_mbt`),
+  `axe` (`crates/axe/tests/node_isolation.rs`), `@axe-os/ui`, `@axe-os/data-hub`,
+  `web`, and `desktop`; real Electron end-to-end checks (`desktop`
+  `test:electron` under `xvfb`), a native `macos-15` arm64 Rust and
   `test:macos` capability probe, and self-contained synthetic real-clock
   profiling (`web/perf/adapter.mjs`, `desktop/perf/adapter.mjs`,
   `scripts/perf_gate.py`).
-- **Remaining Stage 2 gaps**: additional Rust behavioral model-based suites
-  (task lifecycle/deps/abort, services/routines, self-upgrade/rollback,
-  tunnels) and rendered Electron full-layer MBT are tracked separately and
-  reported as `not_yet_implemented` in `release-gate-evidence.json`. Hardware
-  GPU presentation and native macOS `powermetrics` metrics remain reported as
-  `unavailable` on hosted VMs.
+- **Explicitly deferred coverage**: rendered Electron full-layer MBT,
+  doc store/comments Rust MBT, and sealed forms Rust MBT remain explicitly
+  listed under `deferred_not_yet_implemented` in `release-gate-evidence.json`.
+  Hardware GPU presentation and native macOS `powermetrics` metrics remain
+  reported as `unavailable` on hosted VMs.

@@ -181,7 +181,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "Running Rust MBT with seed=$AXE_MBT_SEED"
-          cargo test --locked -p axe-core --test iam_mbt --test bot_contexts_mbt --test chat_mbt
+          cargo test --locked -p axe-core --test iam_mbt --test bot_contexts_mbt --test chat_mbt --test task_lifecycle_mbt --test services_routines_mbt --test tunnel_mbt
+          cargo test --locked -p axe-node --test self_upgrade_mbt
           cargo test --locked -p axe-os --test node_isolation model_based_nodes_run_only_their_work_and_bots_change_only_theirs
       - name: TypeScript unit MBT suites with fresh candidate seed
         run: |

@@ -79,20 +79,22 @@ REQUIRED_API_JOB_PREFIXES = (
 )
 
 STAGE1_COVERAGE = {
-    "stage": "stage1",
+    "stage": "stage2_rust_mbt",
     "available": [
         "ci_full_unchanged (rust fmt/clippy/test/tunnel_e2e/ts_bindings/install, docs, form-page, web, desktop)",
-        "mbt_fresh_seed (axe-core proptest iam/bot_contexts/chat, axe node_isolation, @axe-os/ui, @axe-os/data-hub, web, desktop)",
+        "mbt_fresh_seed (axe-core proptest iam/bot_contexts/chat/task_lifecycle/services_routines/tunnel, axe-node proptest self_upgrade, axe node_isolation, @axe-os/ui, @axe-os/data-hub, web, desktop)",
+        "rust_mbt_task_lifecycle_deps_abort (crates/axe-core/tests/task_lifecycle_mbt.rs)",
+        "rust_mbt_services_routines_schedules (crates/axe-core/tests/services_routines_mbt.rs)",
+        "rust_mbt_self_upgrade_rollback (crates/axe-node/tests/self_upgrade_mbt.rs)",
+        "rust_mbt_tunnels (crates/axe-core/tests/tunnel_mbt.rs)",
         "electron_e2e (desktop test:electron under xvfb on ubuntu-latest)",
         "macos_probe (macos-15 arm64 native Rust tests + desktop test:macos capability probe)",
         "perf_gate (web/perf + desktop/perf real-clock synthetic --gate-mode with perf_gate.py baseline verdict)",
     ],
-    "not_yet_implemented_stage2_p4": [
-        "rust_mbt_task_lifecycle_deps_abort",
-        "rust_mbt_services_routines_schedules",
-        "rust_mbt_self_upgrade_rollback",
-        "rust_mbt_tunnels",
+    "deferred_not_yet_implemented": [
         "rendered_electron_full_layer_mbt",
+        "rust_mbt_doc_store_comments",
+        "rust_mbt_sealed_forms",
     ],
     "hardware_unavailable_on_hosted_runners": [
         "hardware_gpu_presentation (Metal 120Hz ProMotion / physical display compositor)",
