@@ -44,22 +44,22 @@
   flex-direction: column;
 }
 /* One compact row (48px, a standard palette input), empty or typed in:
-   fixed box and line, never shrunk by the list. Filter discoverability
-   hints and the active-filter badge share this row without adding height. */
+   fixed box and line, never shrunk by the list. An active filter pill sits
+   inline before the caret so Backspace at position 0 removes it atomically. */
 .searchRow {
   display: flex;
   flex: none;
   align-items: center;
   gap: var(--space-1);
   height: var(--cmdk-input-height);
-  padding-right: var(--space-12px);
+  padding: 0 var(--space-12px) 0 var(--space-2);
   border-bottom: var(--border-subtle);
 }
 .input {
   flex: 1 1 auto;
   min-width: 0;
   height: var(--cmdk-input-height);
-  padding: var(--space-6px) var(--space-1) 0 var(--space-2);
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--text-primary);
@@ -67,36 +67,15 @@
   font-size: var(--text-h3);
   line-height: var(--lh-h3);
 }
-.searchAffordance {
+.input:focus {
+  outline: none;
+}
+.activeFilter {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
   gap: var(--space-4px);
-  padding-top: var(--space-6px);
-}
-.filterHint {
-  display: inline-flex;
-  align-items: center;
-  height: var(--chip-height);
-  padding: 0 var(--space-6px);
-  border: var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
-}
-.filterHint:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-.activeFilter {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-4px);
-  height: var(--chip-height);
+  height: var(--cmdk-pill-height);
   padding: 0 var(--space-4px) 0 var(--space-6px);
   border: var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -104,11 +83,19 @@
   color: var(--text-primary);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
 }
 .activeFilterIcon {
   display: inline-flex;
   align-items: center;
   color: var(--text-secondary);
+}
+.activeFilterIcon .glyph,
+.filterChipIcon .glyph,
+.moreItemIcon .glyph {
+  width: var(--cmdk-filter-glyph);
+  height: var(--cmdk-filter-glyph);
 }
 .clearFilter {
   display: inline-flex;
@@ -125,9 +112,152 @@
   line-height: 1;
   cursor: pointer;
 }
-.clearFilter:hover {
+.clearFilter:hover,
+.clearFilter:focus-visible {
   background: var(--surface-hover);
   color: var(--text-primary);
+  outline: none;
+}
+/* One quiet single-line filter suggestion strip below the search input. */
+.filterBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4px);
+  height: var(--cmdk-filter-bar-height);
+  padding: 0 var(--space-12px);
+  border-bottom: var(--border-subtle);
+  container-type: inline-size;
+  overflow: hidden;
+}
+.filterChip {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-4px);
+  height: var(--chip-height);
+  padding: 0 var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+.filterChip:hover,
+.filterChip:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  outline: none;
+}
+.filterChip[aria-pressed="true"],
+.filterChip[data-active="true"] {
+  border: var(--border-subtle);
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.filterChipIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-tertiary);
+}
+.filterChip:hover .filterChipIcon,
+.filterChip[aria-pressed="true"] .filterChipIcon,
+.filterChip[data-active="true"] .filterChipIcon {
+  color: var(--text-primary);
+}
+.moreChevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-tertiary);
+}
+.moreChevron svg {
+  width: var(--cmdk-filter-glyph);
+  height: var(--cmdk-filter-glyph);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@container (max-width: 22rem) {
+  .filterChip {
+    padding: 0 var(--space-6px);
+  }
+  .filterChipIcon {
+    display: none;
+  }
+}
+.moreMenu {
+  position: fixed;
+  top: var(--cmdk-more-top, 0);
+  left: var(--cmdk-more-left, 0);
+  z-index: var(--z-dialog);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2px);
+  min-width: var(--cmdk-more-min-width);
+  padding: var(--space-4px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-hud);
+}
+.moreItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12px);
+  width: 100%;
+  padding: var(--space-6px) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-label);
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+}
+.moreItem:hover,
+.moreItem:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+.moreItem[aria-checked="true"] {
+  background: var(--surface-selected);
+  font-weight: var(--weight-semibold);
+}
+.moreItemMain {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.moreItemIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+}
+.moreItemSide {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+}
+.moreItemPrefix {
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+.moreItemCheck {
+  color: var(--text-primary);
+  font-size: var(--text-caption);
 }
 .list {
   max-height: var(--cmdk-list-height);

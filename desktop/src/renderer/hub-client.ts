@@ -459,49 +459,57 @@ export function useHubRefs(refs: string[]): Map<string, ResolvedRef | null | und
  * debounce, keeping the previous query's list visible until the new query's
  * first page arrives, and paginating via `loadMoreChats`.
  */
-export function useHubChatSearch(query: string, debounceMs = 200, limit = DEFAULT_SEARCH_LIMIT, chatKind?: ChatSearchKind) {
+export function useHubChatSearch(query: string, debounceMs = 200, limit = DEFAULT_SEARCH_LIMIT, chatKind?: ChatSearchKind, enabled = true) {
   const api = useAxe();
   const trimmed = query.trim();
   const requestedKind = chatKind ?? null;
   const [debounced, setDebounced] = useState<{ q: string; chatKind: ChatSearchKind | null }>({ q: trimmed, chatKind: requestedKind });
 
   useEffect(() => {
-    if (!trimmed) return;
+    if (!enabled || !trimmed) return;
     const t = setTimeout(() => setDebounced({ q: trimmed, chatKind: requestedKind }), debounceMs);
     return () => clearTimeout(t);
-  }, [trimmed, requestedKind, debounceMs]);
+  }, [enabled, trimmed, requestedKind, debounceMs]);
 
   const activeQ = trimmed === "" ? "" : debounced.q;
   const activeKind = trimmed === "" ? requestedKind : debounced.chatKind;
-  const spec = useMemo<ViewSpec>(
-    () => (activeKind ? { kind: "chats.search", q: activeQ, chatKind: activeKind, limit } : { kind: "chats.search", q: activeQ, limit }),
-    [activeQ, activeKind, limit],
+  const spec = useMemo<ViewSpec | null>(
+    () =>
+      enabled
+        ? activeKind
+          ? { kind: "chats.search", q: activeQ, chatKind: activeKind, limit }
+          : { kind: "chats.search", q: activeQ, limit }
+        : null,
+    [enabled, activeQ, activeKind, limit],
   );
-  const snap = useHubView(spec) as ChatsSearchSnapshot;
+  const snap = useHubView(spec) as ChatsSearchSnapshot | null;
 
   // Keep the last settled snapshot visible while a new query is debouncing or loading.
   const [settled, setSettled] = useState<ChatsSearchSnapshot | null>(null);
-  const currentReady = snap.status === "ready" || snap.status === "error";
-  if (currentReady && settled !== snap) {
+  if (!enabled && settled !== null) {
+    setSettled(null);
+  }
+  const currentReady = snap !== null && (snap.status === "ready" || snap.status === "error");
+  if (enabled && currentReady && settled !== snap) {
     setSettled(snap);
   }
-  const shown = currentReady ? snap : (settled ?? snap);
+  const shown = enabled ? (currentReady ? snap : (settled ?? snap)) : null;
 
   const more = useCallback(() => {
-    if (trimmed !== activeQ || requestedKind !== activeKind) return;
-    if (snap.status !== "ready" || !snap.next || snap.loadingMore) return;
+    if (!enabled || trimmed !== activeQ || requestedKind !== activeKind) return;
+    if (!snap || snap.status !== "ready" || !snap.next || snap.loadingMore) return;
     void api.hubAction({ type: "loadMoreChats", q: activeQ, ...(activeKind ? { chatKind: activeKind } : {}), limit });
-  }, [api, trimmed, activeQ, requestedKind, activeKind, snap.status, snap.next, snap.loadingMore, limit]);
+  }, [api, enabled, trimmed, activeQ, requestedKind, activeKind, snap, limit]);
 
   return {
-    q: shown.q,
-    chatKind: shown.chatKind,
-    chats: shown.chats,
-    next: shown.next,
-    loaded: shown.status === "ready" || shown.status === "error",
-    loading: !currentReady || trimmed !== activeQ || requestedKind !== activeKind,
-    loadingMore: shown.loadingMore,
-    error: shown.error,
+    q: shown?.q ?? activeQ,
+    chatKind: shown?.chatKind ?? activeKind,
+    chats: shown?.chats ?? [],
+    next: shown?.next ?? null,
+    loaded: shown ? shown.status === "ready" || shown.status === "error" : false,
+    loading: enabled && (!currentReady || trimmed !== activeQ || requestedKind !== activeKind),
+    loadingMore: shown?.loadingMore ?? false,
+    error: shown?.error ?? null,
     more,
   };
 }
@@ -600,10 +608,10 @@ export function useHubResourceSearch(opts: {
   }, [enabled, trimmed, kindsKey, debounceMs]);
 
   const activeQ = trimmed === "" ? "" : debounced.q;
+  const activeKindsKey = trimmed === "" ? kindsKey : debounced.kindsKey;
   const activeKinds = useMemo<SearchKind[] | undefined>(() => {
-    const k = trimmed === "" ? kindsKey : debounced.kindsKey;
-    return k ? (k.split(",") as SearchKind[]) : undefined;
-  }, [trimmed, kindsKey, debounced.kindsKey]);
+    return activeKindsKey ? (activeKindsKey.split(",") as SearchKind[]) : undefined;
+  }, [activeKindsKey]);
 
   const spec = useMemo<ViewSpec | null>(() => {
     if (!enabled) return null;
@@ -618,16 +626,18 @@ export function useHubResourceSearch(opts: {
   }, [enabled, allowEmpty, activeQ, activeKinds, scope, limit]);
 
   const snap = useHubView(spec) as SearchResourcesSnapshot | null;
-  const [settled, setSettled] = useState<SearchResourcesSnapshot | null>(null);
+  const [settled, setSettled] = useState<{ kindsKey: string; snap: SearchResourcesSnapshot } | null>(null);
 
   if (!enabled && settled !== null) {
     setSettled(null);
   }
   const currentReady = snap !== null && (snap.status === "ready" || snap.status === "error");
-  if (enabled && currentReady && settled !== snap) {
-    setSettled(snap);
+  if (enabled && currentReady && (settled?.snap !== snap || settled?.kindsKey !== activeKindsKey)) {
+    setSettled({ kindsKey: activeKindsKey, snap });
   }
-  const shown = enabled ? (currentReady ? snap : (settled ?? snap)) : null;
+  const shownEntry = enabled ? (currentReady ? { kindsKey: activeKindsKey, snap } : settled ?? (snap ? { kindsKey: activeKindsKey, snap } : null)) : null;
+  const shown = shownEntry?.snap ?? null;
+  const shownKindsKey = shownEntry?.kindsKey ?? activeKindsKey;
 
   const hasMore = useMemo(() => {
     if (!shown || shown.status !== "ready" || shown.unsupported) return false;
@@ -636,7 +646,7 @@ export function useHubResourceSearch(opts: {
   }, [shown]);
 
   const more = useCallback(() => {
-    if (!enabled || trimmed !== activeQ || kindsKey !== debounced.kindsKey) return;
+    if (!enabled || trimmed !== activeQ || kindsKey !== activeKindsKey) return;
     if (!snap || snap.status !== "ready" || snap.unsupported || snap.loadingMore) return;
     const canMore = !!snap.nextCursor || Object.values(snap.facets).some((f) => f.has_more && !!f.next_cursor);
     if (!canMore) return;
@@ -647,17 +657,18 @@ export function useHubResourceSearch(opts: {
       ...(scope ? { scope } : {}),
       ...(limit !== undefined ? { limit } : {}),
     });
-  }, [api, enabled, trimmed, activeQ, kindsKey, debounced.kindsKey, snap, activeKinds, scope, limit]);
+  }, [api, enabled, trimmed, activeQ, kindsKey, activeKindsKey, snap, activeKinds, scope, limit]);
 
   return {
     q: shown?.q ?? activeQ,
+    kindsKey: shownKindsKey,
     items: (shown?.items ?? []) as SearchItem[],
     facets: (shown?.facets ?? {}) as Record<string, SearchFacet>,
     hasMore,
     loadingMore: shown?.loadingMore ?? false,
     unsupported: shown?.unsupported ?? false,
     loaded: shown ? shown.status === "ready" || shown.status === "error" : false,
-    loading: enabled && (!currentReady || trimmed !== activeQ || kindsKey !== debounced.kindsKey),
+    loading: enabled && (!currentReady || trimmed !== activeQ || kindsKey !== activeKindsKey),
     error: shown?.error ?? null,
     more,
   };

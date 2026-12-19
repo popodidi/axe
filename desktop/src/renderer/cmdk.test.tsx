@@ -272,26 +272,32 @@ describe("⌘K search", () => {
 });
 
 describe("⌘K query grammar and title cleanup", () => {
-  it("parses bare, attached, spaced, and case-insensitive bot:/thread: prefixes without misparsing colons", () => {
-    expect(parseCmdkQuery("")).toEqual({ filter: null, chatKind: undefined, term: "" });
-    expect(parseCmdkQuery("ops")).toEqual({ filter: null, chatKind: undefined, term: "ops" });
-    expect(parseCmdkQuery("bot:")).toEqual({ filter: "bot", chatKind: "direct", term: "" });
-    expect(parseCmdkQuery("BOT:   ")).toEqual({ filter: "bot", chatKind: "direct", term: "" });
-    expect(parseCmdkQuery("bot:alex")).toEqual({ filter: "bot", chatKind: "direct", term: "alex" });
-    expect(parseCmdkQuery("bot: alex")).toEqual({ filter: "bot", chatKind: "direct", term: "alex" });
-    expect(parseCmdkQuery("Bot:  Alex  ")).toEqual({ filter: "bot", chatKind: "direct", term: "Alex" });
-    expect(parseCmdkQuery("thread:")).toEqual({ filter: "thread", chatKind: "thread", term: "" });
-    expect(parseCmdkQuery("THREAD:canvas")).toEqual({ filter: "thread", chatKind: "thread", term: "canvas" });
-    expect(parseCmdkQuery("thread: canvas plan")).toEqual({ filter: "thread", chatKind: "thread", term: "canvas plan" });
+  it("parses bare, attached, spaced, plural, and case-insensitive prefixes without misparsing colons", () => {
+    expect(parseCmdkQuery("")).toEqual({ filter: null, chatKind: undefined, resourceKind: undefined, term: "" });
+    expect(parseCmdkQuery("ops")).toEqual({ filter: null, chatKind: undefined, resourceKind: undefined, term: "ops" });
+    expect(parseCmdkQuery("bot:")).toEqual({ filter: "bot", chatKind: "direct", resourceKind: undefined, term: "" });
+    expect(parseCmdkQuery("bots:")).toEqual({ filter: "bot", chatKind: "direct", resourceKind: undefined, term: "" });
+    expect(parseCmdkQuery("BOT:   ")).toEqual({ filter: "bot", chatKind: "direct", resourceKind: undefined, term: "" });
+    expect(parseCmdkQuery("bot:alex")).toEqual({ filter: "bot", chatKind: "direct", resourceKind: undefined, term: "alex" });
+    expect(parseCmdkQuery("bot: alex")).toEqual({ filter: "bot", chatKind: "direct", resourceKind: undefined, term: "alex" });
+    expect(parseCmdkQuery("Bot:  Alex  ")).toEqual({ filter: "bot", chatKind: "direct", resourceKind: undefined, term: "Alex" });
+    expect(parseCmdkQuery("thread:")).toEqual({ filter: "thread", chatKind: "thread", resourceKind: undefined, term: "" });
+    expect(parseCmdkQuery("threads:canvas")).toEqual({ filter: "thread", chatKind: "thread", resourceKind: undefined, term: "canvas" });
+    expect(parseCmdkQuery("THREAD:canvas")).toEqual({ filter: "thread", chatKind: "thread", resourceKind: undefined, term: "canvas" });
+    expect(parseCmdkQuery("thread: canvas plan")).toEqual({ filter: "thread", chatKind: "thread", resourceKind: undefined, term: "canvas plan" });
+    expect(parseCmdkQuery("task:3927")).toEqual({ filter: "task", chatKind: undefined, resourceKind: "task", term: "3927" });
+    expect(parseCmdkQuery("tasks: rollout")).toEqual({ filter: "task", chatKind: undefined, resourceKind: "task", term: "rollout" });
+    expect(parseCmdkQuery("docs: guide")).toEqual({ filter: "doc", chatKind: undefined, resourceKind: "doc", term: "guide" });
+    expect(parseCmdkQuery("blobs: trace")).toEqual({ filter: "blob", chatKind: undefined, resourceKind: "blob", term: "trace" });
     // Ordinary colons, URLs, and unknown prefixes remain literal unprefixed search.
-    expect(parseCmdkQuery("https://axe.example.com/d/spec")).toEqual({ filter: null, chatKind: undefined, term: "https://axe.example.com/d/spec" });
-    expect(parseCmdkQuery("error: timeout")).toEqual({ filter: null, chatKind: undefined, term: "error: timeout" });
-    expect(parseCmdkQuery("task:3927")).toEqual({ filter: null, chatKind: undefined, term: "task:3927" });
-    expect(parseCmdkQuery("foo bot:alex")).toEqual({ filter: null, chatKind: undefined, term: "foo bot:alex" });
+    expect(parseCmdkQuery("https://axe.example.com/d/spec")).toEqual({ filter: null, chatKind: undefined, resourceKind: undefined, term: "https://axe.example.com/d/spec" });
+    expect(parseCmdkQuery("error: timeout")).toEqual({ filter: null, chatKind: undefined, resourceKind: undefined, term: "error: timeout" });
+    expect(parseCmdkQuery("unknown:3927")).toEqual({ filter: null, chatKind: undefined, resourceKind: undefined, term: "unknown:3927" });
+    expect(parseCmdkQuery("foo bot:alex")).toEqual({ filter: null, chatKind: undefined, resourceKind: undefined, term: "foo bot:alex" });
     // Repeated and combined prefixes apply only the leading scope and preserve the remainder literally.
-    expect(parseCmdkQuery("bot: bot:alex")).toEqual({ filter: "bot", chatKind: "direct", term: "bot:alex" });
-    expect(parseCmdkQuery("bot: thread:canvas")).toEqual({ filter: "bot", chatKind: "direct", term: "thread:canvas" });
-    expect(parseCmdkQuery("thread: bot:alex")).toEqual({ filter: "thread", chatKind: "thread", term: "bot:alex" });
+    expect(parseCmdkQuery("bot: bot:alex")).toEqual({ filter: "bot", chatKind: "direct", resourceKind: undefined, term: "bot:alex" });
+    expect(parseCmdkQuery("bot: thread:canvas")).toEqual({ filter: "bot", chatKind: "direct", resourceKind: undefined, term: "thread:canvas" });
+    expect(parseCmdkQuery("thread: bot:alex")).toEqual({ filter: "thread", chatKind: "thread", resourceKind: undefined, term: "bot:alex" });
   });
 
   it("cleans markdown syntax from auto-derived display titles while preserving explicit titles", () => {
@@ -359,8 +365,8 @@ describe("⌘K bot: and thread: filters", () => {
     expect(document.getElementById("cmdk-c1")?.hasAttribute("data-unread")).toBe(true);
     expect(document.getElementById("cmdk-c3")?.getAttribute("data-kind")).toBe("readonly");
 
-    // Clicking the discoverability chip `bot:` activates the bot filter immediately without debounce.
-    fireEvent.click(screen.getByRole("button", { name: "bot:" }));
+    // Clicking the discoverability chip `Bots` activates the bot filter immediately without debounce.
+    fireEvent.click(screen.getByRole("button", { name: "Bots" }));
     await flush();
     expect(screen.getByTestId("cmdk-active-filter").textContent).toContain("Bots");
     expect(labels()).toEqual(["alex", "ops", "alex-fresh", "alex ↔ ops"]);

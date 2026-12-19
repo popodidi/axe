@@ -73,7 +73,7 @@ test("⌘K: a click outside the panel closes it, focus back where it was; a clic
   await expect(page.getByTestId("cmdk")).toHaveCount(0);
 });
 
-test("⌘K: a compact 48px search row, its text centred and midway between the panel's top and the first row", async ({ page }) => {
+test("⌘K: a compact 48px search row with a quiet single-line filter strip below it", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Message", { exact: true }).focus();
   await page.keyboard.press(`${mod}+K`);
@@ -82,24 +82,32 @@ test("⌘K: a compact 48px search row, its text centred and midway between the p
   await page.getByTestId("cmdk").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
   const g = await page.getByRole("combobox").evaluate((input) => {
     const panel = input.closest('[data-testid="cmdk-panel"]')!.getBoundingClientRect();
-    const row = document.querySelector('[role="option"]')!.getBoundingClientRect();
+    const filterBar = document.querySelector('[data-testid="cmdk-filter-bar"]')!.getBoundingClientRect();
+    const chips = Array.from(document.querySelectorAll('[data-testid="cmdk-filter-bar"] button')).map((b) => b.getBoundingClientRect());
     const r = input.getBoundingClientRect();
     const cs = getComputedStyle(input);
     const top = r.top + parseFloat(cs.paddingTop);
     // Chromium centres an input's line in its content box.
     const text = (top + r.bottom - parseFloat(cs.paddingBottom)) / 2;
-    return { text, mid: (panel.top + row.top) / 2, centre: (r.top + r.bottom) / 2, height: r.height, width: panel.width };
+    return {
+      text,
+      centre: (r.top + r.bottom) / 2,
+      height: r.height,
+      width: panel.width,
+      filterBarHeight: filterBar.height,
+      chipTops: chips.map((c) => Math.round(c.top)),
+    };
   });
-  // Task 3827: compact, like a standard command palette input.
+  // Task 3827: compact 48px search input, centered vertically.
   expect(g.height).toBe(48);
-  // Centred in its row (the 6px top padding that balances the list's own
-  // top padding moves it at most 3px down) and midway to the first row.
   expect(Math.abs(g.text - g.centre)).toBeLessThanOrEqual(3);
-  expect(Math.abs(g.text - g.mid)).toBeLessThanOrEqual(1);
   expect(g.width).toBe(600);
+  // Task 4040: one quiet single-line filter strip (no wrapped chip rows).
+  expect(g.filterBarHeight).toBeLessThanOrEqual(40);
+  expect(new Set(g.chipTops).size).toBe(1);
 });
 
-test("⌘K: bot: and thread: filters, distinct type glyphs, and narrow-width layout", async ({ page }) => {
+test("⌘K: discoverable filters, atomic pills with Backspace, More menu, and narrow-width layout", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 700 });
   await page.goto("/?state=many");
   await page.getByLabel("Message", { exact: true }).focus();
@@ -117,16 +125,43 @@ test("⌘K: bot: and thread: filters, distinct type glyphs, and narrow-width lay
   expect(icons.botMonogram).toBeTruthy();
   expect(icons.hasBotSvg).toBe(false);
   expect(icons.threadSvg).toBeTruthy();
-  // Narrow width: panel fits inside viewport without horizontal overflow.
+  // Narrow width: panel fits inside viewport and filter bar stays one single row without horizontal overflow.
   const box = (await page.getByTestId("cmdk-panel").boundingBox())!;
   expect(box.width).toBeLessThanOrEqual(390);
-  // Filter to threads: only thread rows appear, and active filter pill is visible.
-  await page.getByRole("combobox").fill("thread: #240");
+  const narrowBar = await page.getByTestId("cmdk-filter-bar").evaluate((bar) => {
+    const chips = Array.from(bar.querySelectorAll("button")).map((b) => b.getBoundingClientRect());
+    return {
+      overflow: bar.scrollWidth > bar.clientWidth + 1,
+      rows: new Set(chips.map((c) => Math.round(c.top))).size,
+    };
+  });
+  expect(narrowBar.overflow).toBe(false);
+  expect(narrowBar.rows).toBe(1);
+  // Open More menu: Docs and Blobs are visible and Escape closes only the More menu.
+  await page.getByTestId("cmdk-filter-more").click();
+  await expect(page.getByTestId("cmdk-more-menu")).toBeVisible();
+  await expect(page.getByRole("menuitemradio", { name: /Docs/ })).toBeVisible();
+  await expect(page.getByRole("menuitemradio", { name: /Blobs/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("cmdk-more-menu")).toHaveCount(0);
+  await expect(page.getByTestId("cmdk-panel")).toBeVisible();
+  // Filter to threads: commits Threads pill with independent free-text query.
+  const combobox = page.getByRole("combobox");
+  await combobox.fill("thread: #240");
   await expect(page.getByTestId("cmdk-active-filter")).toContainText("Threads");
+  await expect(combobox).toHaveValue("#240");
   await expect(options).toHaveCount(1);
   await expect(options.first()).toHaveAttribute("data-kind", "thread");
+  // Backspace at caret 0 removes the filter pill in one press while preserving `#240`.
+  await combobox.evaluate((el: HTMLInputElement) => {
+    el.focus();
+    el.setSelectionRange(0, 0);
+  });
+  await page.keyboard.press("Backspace");
+  await expect(page.getByTestId("cmdk-active-filter")).toHaveCount(0);
+  await expect(combobox).toHaveValue("#240");
   // Filter to bots: only bot/readonly rows appear, no threads.
-  await page.getByRole("combobox").fill("bot: cos");
+  await combobox.fill("bot: cos");
   await expect(page.getByTestId("cmdk-active-filter")).toContainText("Bots");
   await expect(options.first()).toHaveAttribute("data-kind", "bot");
   const kinds = await options.evaluateAll((els) => els.map((e) => e.getAttribute("data-kind")));

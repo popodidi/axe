@@ -194,6 +194,10 @@
   --cmdk-radius: 20px;
   --cmdk-top: 16vh;
   --cmdk-input-height: 48px;
+  --cmdk-filter-bar-height: 36px;
+  --cmdk-pill-height: 24px;
+  --cmdk-filter-glyph: 12px;
+  --cmdk-more-min-width: 176px;
   --cmdk-list-height: 420px;
   --cmdk-icon-well: 22px;
   --cmdk-icon-glyph: 13px;

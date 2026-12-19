@@ -276,18 +276,25 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   companion stays as it is underneath, and blocking app dialogs stay above it.
   - Type any text to search bots, threads, chats, tasks, docs, and blobs
     together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
-    metadata-only search, including identifier lookups like `task:3927`,
-    `#3927`, `doc:path`, or `blob:<sha>`), or start a query with a chat scope
-    prefix (case-insensitive):
-    - `bot:` lists bot/direct chats (including bots with no chat yet);
-      `bot:alex` or `bot: alex` narrows by bot name.
-    - `thread:` lists threads; `thread:canvas` or `thread: canvas` searches
-      thread titles and parent-bot context.
-  - Only a single leading `bot:` or `thread:` prefix restricts results to chats;
-    URLs (`https://…`), colons inside ordinary text (`error: timeout`), and
-    resource identifier lookups (`task:3927`) keep searching without dropping
-    terms, and repeated or combined prefixes (such as `bot: thread:foo`) apply
-    the first scope and search the remainder literally.
+    metadata-only search, including `#<id>` task lookups), or pick a filter from
+    the quiet filter row below the input (**Bots**, **Threads**, **Tasks**, plus
+    **More** for **Docs** and **Blobs**) or type a leading prefix
+    (case-insensitive, singular or plural):
+    - `bot:` / `bots:` lists bot/direct chats (including bots with no chat yet).
+    - `thread:` / `threads:` lists threads and searches thread titles and
+      parent-bot context.
+    - `task:` / `tasks:` lists tasks (including `#<id>` lookup).
+    - `doc:` / `docs:` lists docs.
+    - `blob:` / `blobs:` lists blobs.
+  - Selecting a suggestion or typing a recognized prefix at filter position
+    commits an atomic filter pill ahead of an independent free-text query;
+    selecting another filter replaces the active pill. Press **Backspace** at
+    the start of the query (or click **×**) to remove the filter pill in one
+    press while keeping your query text intact. URLs (`https://…`), colons
+    inside ordinary text (`error: timeout`), mid-query tokens, and unknown
+    prefixes stay searchable literal text, and combined prefixes (such as
+    `bot: thread:foo`) apply only the first scope while keeping the remainder
+    literally.
   - Filters and global resources paginate through the server
     (`GET /api/chats?kind=direct|thread` and `GET /api/search?cursor=…`; older
     servers without `/api/search` keep chat search working and note the missing

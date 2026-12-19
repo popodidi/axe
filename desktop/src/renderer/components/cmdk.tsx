@@ -4,24 +4,20 @@
  * it), read-only bot-to-bot chats after; last activity (newest first)
  * orders within a rank.
  *
- * Small documented query grammar (`parseCmdkQuery`):
- * - `bot:` / `bot:alex` / `bot: alex` restricts to bot/direct chats (including
- *   unchatted bots).
- * - `thread:` / `thread:canvas` / `thread: canvas` restricts to threads
- *   (matching thread title, parent bot or parent chat title).
- * - Prefixes are case-insensitive and only recognized at the start of the
- *   query. Ordinary text (including URLs like `https://...`, `error: 500`, or
- *   unsupported prefixes like `task:3927`) is searched literally as unprefixed
- *   text. Repeated or combined prefixes (e.g. `bot: thread:foo`) apply the
- *   first scope and keep the remainder literally as the search term without
- *   silently dropping tokens.
+ * Shared filter registry (`cmdk-filters.ts`):
+ * - Primary suggestions: Bots (`bot:`/`bots:`), Threads (`thread:`/`threads:`),
+ *   Tasks (`task:`/`tasks:`).
+ * - Additional searchable kinds in keyboard-accessible More: Docs
+ *   (`doc:`/`docs:`), Blobs (`blob:`/`blobs:`).
+ * - Selecting a suggestion or typing a recognized prefix at filter position
+ *   commits an atomic filter pill plus an independent free-text query.
+ *   Backspace at caret position 0 removes the pill in one press while
+ *   preserving the query.
  *
- * The list is the server's (`GET /api/chats?q=&kind=&cursor=&limit=`): the
- * first page on open (or on bare `bot:` / `thread:`), the next as the list
- * nears its end, and a new search ~200 ms after typing stops (stale replies
- * dropped). For backward compatibility with older servers that ignore `kind`,
- * `cmdkItems` also enforces the active filter client-side and auto-pages while
- * the viewport is unfilled.
+ * All queries go through Main's `AxeDataHub` (`chats.search` and
+ * `search.resources`): the first page on open (or on an empty filter pill),
+ * the next as the list nears its end, and a new search ~200 ms after typing
+ * stops (stale replies dropped).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -32,37 +28,44 @@ import {
   type Chat,
   type ChatSearchKind,
   type SearchItem,
-  type SearchKind,
 } from "../../shared/api-types";
 import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import { chatTitle } from "./chat-surface";
+import {
+  CMDK_FILTER_MAP,
+  CMDK_FILTERS,
+  matchLeadingCmdkPrefix,
+  MORE_CMDK_FILTERS,
+  parseCmdkQuery,
+  parseResourceSearchQuery,
+  PRIMARY_CMDK_FILTERS,
+  type CmdkFilter,
+  type CmdkFilterDef,
+  type CmdkResourceKind,
+  type ParsedCmdkQuery,
+} from "./cmdk-filters";
 import styles from "./cmdk.module.css";
 
-/** Supported ⌘K scope filters. */
-export type CmdkFilter = "bot" | "thread";
-
-/** Parsed ⌘K query: optional single leading scope prefix + remaining search term. */
-export type ParsedCmdkQuery = {
-  filter: CmdkFilter | null;
-  chatKind: ChatSearchKind | undefined;
-  term: string;
+export {
+  CMDK_FILTER_MAP,
+  CMDK_FILTERS,
+  matchLeadingCmdkPrefix,
+  MORE_CMDK_FILTERS,
+  parseCmdkQuery,
+  parseResourceSearchQuery,
+  PRIMARY_CMDK_FILTERS,
+  type CmdkFilter,
+  type CmdkFilterDef,
+  type CmdkResourceKind,
+  type ParsedCmdkQuery,
 };
 
-const PREFIX_RE = /^\s*(bot|thread):(?:\s*(.*))?$/is;
-
-/** Parses a ⌘K input string into an optional leading `bot:`/`thread:` filter
- * and trimmed search term. Colons in ordinary text, URLs, or unknown prefixes
- * are never treated as operators, and repeated/combined prefixes preserve the
- * remainder literally as the search term. */
-export function parseCmdkQuery(raw: string): ParsedCmdkQuery {
-  const m = PREFIX_RE.exec(raw);
-  if (!m) return { filter: null, chatKind: undefined, term: raw.trim() };
-  const filter = m[1].toLowerCase() as CmdkFilter;
-  const term = (m[2] ?? "").trim();
-  return { filter, chatKind: filter === "bot" ? "direct" : "thread", term };
-}
+/** Options forwarded when picking a ⌘K result (e.g. Cmd-click / Cmd-Enter). */
+export type CmdkPickOptions = {
+  newTab?: boolean;
+};
 
 /** Strips inline/prefix markdown syntax from display titles without mutating
  * stored content, while preserving plain/explicit titles (including snake_case
@@ -124,32 +127,8 @@ export type CmdkItem = {
   at: string | null;
 };
 
-const RESOURCE_KINDS: SearchKind[] = ["task", "doc", "blob"];
-const RESOURCE_PREFIX_RE = /^(task|doc|blob):(?:\s*(.*))?$/is;
-const HASH_TASK_RE = /^#(\d+)$/;
-
-/** Parses an unprefixed ⌘K search term for global resource lookup (`GET /api/search`),
- * supporting both plain text and identifier lookups (`task:3927`, `#3927`, `doc:path`, `blob:sha`). */
-export function parseResourceSearchQuery(term: string): {
-  q: string;
-  kinds: SearchKind[];
-  exactPrefix: "task" | "doc" | "blob" | null;
-} {
-  const trimmed = term.trim();
-  const m = RESOURCE_PREFIX_RE.exec(trimmed);
-  if (m) {
-    const kind = m[1].toLowerCase() as "task" | "doc" | "blob";
-    return { q: (m[2] ?? "").trim(), kinds: [kind], exactPrefix: kind };
-  }
-  const h = HASH_TASK_RE.exec(trimmed);
-  if (h) {
-    return { q: h[1], kinds: ["task"], exactPrefix: "task" };
-  }
-  return { q: trimmed, kinds: RESOURCE_KINDS, exactPrefix: null };
-}
-
 /** Converts deduplicated `search.resources` items (`task`, `doc`, `blob`) into ⌘K rows. */
-export function cmdkResourceItems(items: SearchItem[], query = "", exactPrefix: "task" | "doc" | "blob" | null = null): CmdkItem[] {
+export function cmdkResourceItems(items: SearchItem[], query = "", exactPrefix: CmdkResourceKind | null = null): CmdkItem[] {
   const out: CmdkItem[] = [];
   const seen = new Set<string>();
   const qNorm = query.trim().toLowerCase();
@@ -253,6 +232,7 @@ const activity = (c: Chat) => ({ state: botState(c.status), unread: c.unread, at
  * among the writable. When `filter` is set, enforces the type client-side as
  * defense-in-depth for older servers without `?kind=`. */
 export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = [], filter: CmdkFilter | null = null): CmdkItem[] {
+  if (filter !== null && filter !== "bot" && filter !== "thread") return [];
   const out: CmdkItem[] = [];
   for (const c of chats) {
     if (c.archived_at) continue;
@@ -388,8 +368,8 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
  * hosted in Main's data hub: the first page at once when the term is empty
  * (including bare `bot:` / `thread:`), else after `CMDK_DEBOUNCE_MS` of no
  * typing; `more()` loads the next. */
-export function useChatPages(query: string, chatKind?: ChatSearchKind) {
-  return useHubChatSearch(query, CMDK_DEBOUNCE_MS, CMDK_PAGE, chatKind);
+export function useChatPages(query: string, chatKind?: ChatSearchKind, enabled = true) {
+  return useHubChatSearch(query, CMDK_DEBOUNCE_MS, CMDK_PAGE, chatKind, enabled);
 }
 
 /** The panel follows its content's height: set it in px (so it can ease),
@@ -438,46 +418,68 @@ export function Cmdk({
   activeDriver?: { bot: string } | null;
   splitIntent?: { position: "right" | "bottom" } | null;
   onTakeOver?: () => void;
-  onPick: (i: CmdkItem) => void;
+  onPick: (i: CmdkItem, opts?: CmdkPickOptions) => void;
   onClose: () => void;
 }) {
+  const [activeFilter, setActiveFilter] = useState<CmdkFilter | null>(null);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
+  const [moreOpen, setMoreOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const composingRef = useRef(false);
+  const preComposeQRef = useRef("");
   const { panel, content } = useFitHeight();
-  const parsed = useMemo(() => parseCmdkQuery(q), [q]);
-  const pages = useChatPages(parsed.term, parsed.chatKind);
-  const resourceEnabled = parsed.filter === null && parsed.term.length > 0;
-  const resQuery = useMemo(() => parseResourceSearchQuery(parsed.term), [parsed.term]);
+
+  const activeFilterDef = activeFilter ? CMDK_FILTER_MAP[activeFilter] : null;
+  const isResourceFilter = activeFilterDef?.source === "resource";
+  const chatEnabled = !isResourceFilter;
+  const pages = useChatPages(q, activeFilterDef?.chatKind, chatEnabled);
+  const resQuery = useMemo(
+    () => parseResourceSearchQuery(q, activeFilterDef?.resourceKind ?? null),
+    [q, activeFilterDef?.resourceKind],
+  );
+  const resourceEnabled = isResourceFilter || (activeFilter === null && q.trim().length > 0);
+  const requestedResourceKindsKey = resQuery.kinds.join(",");
   const resources = useHubResourceSearch({
     enabled: resourceEnabled,
     q: resQuery.q,
     kinds: resQuery.kinds,
     debounceMs: CMDK_DEBOUNCE_MS,
-    allowEmpty: resQuery.exactPrefix !== null,
+    allowEmpty: isResourceFilter || resQuery.exactPrefix !== null,
   });
-  const settledFilter = filterFromChatKind(pages.chatKind);
-  const done = pages.loaded && pages.next === null && pages.error === null;
+
+  const settledChatFilter = chatEnabled ? filterFromChatKind(pages.chatKind) : null;
+  const chatDone = chatEnabled && pages.loaded && pages.next === null && pages.error === null;
+  const resourceKindsMatch = resources.kindsKey === requestedResourceKindsKey;
   const resourceQueryMatches =
     resourceEnabled &&
     resources.loaded &&
     !resources.error &&
     !resources.unsupported &&
+    resourceKindsMatch &&
     resources.q.trim().toLowerCase() === resQuery.q.trim().toLowerCase();
+
   const shown = useMemo(() => {
+    if (isResourceFilter) {
+      if (!resourceQueryMatches) return [];
+      return cmdkResourceItems(resources.items, resQuery.q, resQuery.exactPrefix).filter((item) => item.kind === activeFilter);
+    }
     // Bots with no chat come after the last page, matched as the server
     // matches a bot member (excluded when filtering to threads).
     const term = pages.q.toLowerCase();
-    const bots = done && settledFilter !== "thread" ? fresh.filter((b) => b.name.toLowerCase().includes(term)) : [];
-    const items = cmdkItems(pages.chats, me, bots, settledFilter);
-    if (resourceQueryMatches && settledFilter === null) {
+    const bots = chatDone && settledChatFilter !== "thread" ? fresh.filter((b) => b.name.toLowerCase().includes(term)) : [];
+    const items = cmdkItems(pages.chats, me, bots, settledChatFilter);
+    if (activeFilter === null && resourceQueryMatches && settledChatFilter === null) {
       items.push(...cmdkResourceItems(resources.items, resQuery.q, resQuery.exactPrefix));
       items.sort((a, b) => a.rank - b.rank);
     }
     // Preserve global RC takeover action only in unfiltered search so it is
-    // never misclassified as a bot or thread result.
-    if (settledFilter === null && activeDriver && onTakeOver) {
+    // never misclassified as a bot, thread, or resource result.
+    if (activeFilter === null && settledChatFilter === null && activeDriver && onTakeOver) {
       const label = `Take over from ${activeDriver.bot}`;
       if (!term || label.toLowerCase().includes(term)) {
         items.unshift({
@@ -499,12 +501,14 @@ export function Cmdk({
     }
     return items;
   }, [
+    isResourceFilter,
+    activeFilter,
     pages.chats,
     pages.q,
-    settledFilter,
+    settledChatFilter,
     me,
     fresh,
-    done,
+    chatDone,
     activeDriver,
     onTakeOver,
     resourceQueryMatches,
@@ -512,12 +516,14 @@ export function Cmdk({
     resQuery.q,
     resQuery.exactPrefix,
   ]);
+
   const { more: moreChats } = pages;
   const { more: moreResources } = resources;
   const more = useCallback(() => {
-    moreChats();
+    if (chatEnabled) moreChats();
     if (resourceEnabled) moreResources();
-  }, [moreChats, moreResources, resourceEnabled]);
+  }, [chatEnabled, moreChats, moreResources, resourceEnabled]);
+
   /** Loads the next page when the list's end is in (or near) view: on
    * scroll, and after a page that does not fill the list. */
   const nearEnd = useCallback(() => {
@@ -525,6 +531,7 @@ export function Cmdk({
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_END_PX) more();
   }, [more]);
   useEffect(nearEnd, [nearEnd, shown.length]);
+
   useLayoutEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     input.current?.focus();
@@ -532,72 +539,165 @@ export function Cmdk({
       if (prev?.isConnected) prev.focus();
     };
   }, []);
+
+  const updateMorePos = useCallback(() => {
+    const btn = moreBtnRef.current;
+    const host = scrimRef.current;
+    if (!btn || !host) return;
+    const rect = btn.getBoundingClientRect();
+    const menuWidth = 184;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 800;
+    const left = Math.max(8, Math.min(rect.left, vw - menuWidth - 8));
+    host.style.setProperty("--cmdk-more-top", `${rect.bottom + 4}px`);
+    host.style.setProperty("--cmdk-more-left", `${left}px`);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!moreOpen) return;
+    updateMorePos();
+    const onResize = () => updateMorePos();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [moreOpen, updateMorePos]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (moreMenuRef.current?.contains(target) || moreBtnRef.current?.contains(target)) return;
+      setMoreOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [moreOpen]);
+
+  const focusMoreItem = useCallback((index: number) => {
+    requestAnimationFrame(() => {
+      const items = moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]');
+      if (!items || items.length === 0) return;
+      const clamped = ((index % items.length) + items.length) % items.length;
+      items[clamped]?.focus();
+    });
+  }, []);
+
+  const openMoreMenu = useCallback(
+    (focusFirst = false) => {
+      updateMorePos();
+      setMoreOpen(true);
+      if (focusFirst) {
+        const activeIdx = MORE_CMDK_FILTERS.findIndex((f) => f.id === activeFilter);
+        focusMoreItem(activeIdx >= 0 ? activeIdx : 0);
+      }
+    },
+    [activeFilter, focusMoreItem, updateMorePos],
+  );
+
   const activeIndex = shown.length > 0 ? Math.min(sel, shown.length - 1) : -1;
   const active = activeIndex >= 0 ? shown[activeIndex] : undefined;
   useEffect(() => {
     if (active) document.getElementById(`cmdk-${active.id}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
-  const pick = (i: CmdkItem | undefined) => {
+
+  const pick = (i: CmdkItem | undefined, opts?: CmdkPickOptions) => {
     if (!i) return;
     if (i.action === "take_over") {
       onTakeOver?.();
       onClose();
       return;
     }
-    onPick(i);
+    onPick(i, opts);
   };
-  const applyPrefix = (prefix: "bot:" | "thread:") => {
-    setQ(prefix);
+
+  /** Commits a leading registered prefix (e.g. `bot:`, `tasks:`) into a filter
+   * pill while keeping the independent free-text remainder intact. */
+  const commitInput = useCallback(
+    (nextRaw: string, prevRaw: string) => {
+      const matched = matchLeadingCmdkPrefix(nextRaw);
+      if (matched && (activeFilter === null || matchLeadingCmdkPrefix(prevRaw) === null)) {
+        setActiveFilter(matched.filter);
+        setQ(matched.rest);
+        setSel(0);
+        setMoreOpen(false);
+        return;
+      }
+      setQ(nextRaw);
+      setSel(0);
+    },
+    [activeFilter],
+  );
+
+  const selectFilter = useCallback((id: CmdkFilter) => {
+    setActiveFilter((prev) => (prev === id ? null : id));
     setSel(0);
+    setMoreOpen(false);
     input.current?.focus();
-  };
-  const clearFilter = () => {
-    setQ(parsed.term);
+  }, []);
+
+  const clearFilter = useCallback(() => {
+    setActiveFilter(null);
     setSel(0);
+    setMoreOpen(false);
     input.current?.focus();
-  };
+  }, []);
+
   const allResourcesDenied =
     resourceEnabled &&
     resources.loaded &&
+    resourceKindsMatch &&
     !resources.unsupported &&
     !resources.error &&
     Object.keys(resources.facets).length > 0 &&
     Object.values(resources.facets).every((f) => f.status === "denied");
-  const allLoaded = pages.loaded && (!resourceEnabled || resources.loaded);
-  const anyLoading = !pages.loaded || pages.loading || (resourceEnabled && (!resources.loaded || resources.loading));
+  const allLoaded = (!chatEnabled || pages.loaded) && (!resourceEnabled || (resources.loaded && resourceKindsMatch));
+  const anyLoading =
+    (chatEnabled && (!pages.loaded || pages.loading)) ||
+    (resourceEnabled && (!resources.loaded || resources.loading || !resourceKindsMatch));
+
   const emptyMessage = useMemo(() => {
-    if (settledFilter === "bot") {
-      return pages.q ? `No bots matching “${pages.q}”` : "No bots found";
-    }
-    if (settledFilter === "thread") {
-      return pages.q ? `No threads matching “${pages.q}”` : "No threads found";
-    }
     if (resourceEnabled && resources.unsupported) {
       return "No matches · Tasks, docs, and blobs search requires a newer server";
     }
     if (allResourcesDenied) {
       return "No accessible matches";
     }
+    if (activeFilterDef) {
+      const settledQ = isResourceFilter ? resources.q.trim() : pages.q.trim();
+      return activeFilterDef.emptyMessage(settledQ);
+    }
     return "No matches";
-  }, [settledFilter, pages.q, resourceEnabled, resources.unsupported, allResourcesDenied]);
+  }, [activeFilterDef, isResourceFilter, pages.q, resources.q, resourceEnabled, resources.unsupported, allResourcesDenied]);
+
   const dialogLabel = splitIntent
     ? splitIntent.position === "right"
       ? "Split right: global search"
       : "Split down: global search"
     : "Global search";
+  const moreFilterActive = activeFilterDef?.tier === "more";
+
   return (
     <div
+      ref={scrimRef}
       className={styles.scrim}
       data-axe-layer=""
       data-hud-layer=""
       data-scrim=""
       data-testid="cmdk"
       onMouseDown={(e) => {
-        // A press on the scrim, not one that started in the panel: focus
-        // stays put until the close gives it back.
+        // A press on the scrim, not one that started in the panel or More menu:
+        // focus stays put until the close gives it back.
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
+        setMoreOpen(false);
         onClose();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && moreOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setMoreOpen(false);
+          moreBtnRef.current?.focus();
+        }
       }}
     >
       <div
@@ -611,6 +711,23 @@ export function Cmdk({
       >
         <div ref={content} className={styles.content}>
           <div className={styles.searchRow}>
+            {activeFilterDef && (
+              <span className={styles.activeFilter} data-testid="cmdk-active-filter" data-filter={activeFilterDef.id}>
+                <span className={styles.activeFilterIcon} aria-hidden="true">
+                  <KindGlyph kind={activeFilterDef.id} />
+                </span>
+                <span>{activeFilterDef.label}</span>
+                <button
+                  type="button"
+                  className={styles.clearFilter}
+                  aria-label={`Remove ${activeFilterDef.label} filter`}
+                  title={`Remove ${activeFilterDef.label} filter`}
+                  onClick={clearFilter}
+                >
+                  ×
+                </button>
+              </span>
+            )}
             <input
               ref={input}
               className={styles.input}
@@ -618,13 +735,34 @@ export function Cmdk({
               aria-expanded="true"
               aria-controls="cmdk-list"
               aria-activedescendant={active ? `cmdk-${active.id}` : undefined}
-              placeholder="Search chats, tasks, docs, and blobs…"
+              placeholder={activeFilterDef ? activeFilterDef.placeholder : "Search chats, tasks, docs, and blobs…"}
               value={q}
+              onCompositionStart={() => {
+                composingRef.current = true;
+                preComposeQRef.current = q;
+              }}
+              onCompositionEnd={(e) => {
+                composingRef.current = false;
+                commitInput(e.currentTarget.value, preComposeQRef.current);
+              }}
               onChange={(e) => {
-                setQ(e.target.value);
-                setSel(0);
+                if (composingRef.current) {
+                  setQ(e.target.value);
+                  setSel(0);
+                  return;
+                }
+                commitInput(e.target.value, q);
               }}
               onKeyDown={(e) => {
+                if (e.key === "Backspace" && !e.nativeEvent.isComposing && !composingRef.current && activeFilter !== null) {
+                  const el = e.currentTarget;
+                  if (el.selectionStart === 0 && el.selectionEnd === 0) {
+                    e.preventDefault();
+                    setActiveFilter(null);
+                    setSel(0);
+                    return;
+                  }
+                }
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
                   setSel((s) => Math.min(Math.min(s, Math.max(0, shown.length - 1)) + 1, Math.max(0, shown.length - 1)));
@@ -633,58 +771,75 @@ export function Cmdk({
                   e.preventDefault();
                   setSel((s) => Math.max(Math.min(s, Math.max(0, shown.length - 1)) - 1, 0));
                 } else if (e.key === "Enter") {
+                  if (e.nativeEvent.isComposing || composingRef.current) return;
                   e.preventDefault();
-                  pick(active);
+                  pick(active, { newTab: e.metaKey || e.ctrlKey });
                 }
               }}
             />
-            <div className={styles.searchAffordance}>
-              {parsed.filter ? (
-                <span className={styles.activeFilter} data-testid="cmdk-active-filter" data-filter={parsed.filter}>
-                  <span className={styles.activeFilterIcon} aria-hidden="true">
-                    <KindGlyph kind={parsed.filter} />
+          </div>
+          <div className={styles.filterBar} role="group" aria-label="Search filters" data-testid="cmdk-filter-bar">
+            {PRIMARY_CMDK_FILTERS.map((def) => {
+              const pressed = activeFilter === def.id;
+              return (
+                <button
+                  key={def.id}
+                  type="button"
+                  className={styles.filterChip}
+                  aria-pressed={pressed}
+                  data-filter-suggestion={def.id}
+                  title={`Filter to ${def.label.toLowerCase()} (${def.prefix})`}
+                  onClick={() => selectFilter(def.id)}
+                >
+                  <span className={styles.filterChipIcon} aria-hidden="true">
+                    <KindGlyph kind={def.id} />
                   </span>
-                  <span>{parsed.filter === "bot" ? "Bots" : "Threads"}</span>
-                  <button type="button" className={styles.clearFilter} aria-label="Clear filter" onClick={clearFilter}>
-                    ×
-                  </button>
-                </span>
-              ) : (
-                q.trim() === "" && (
-                  <>
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      className={styles.filterHint}
-                      title="Filter to bots (bot:)"
-                      onClick={() => applyPrefix("bot:")}
-                    >
-                      bot:
-                    </button>
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      className={styles.filterHint}
-                      title="Filter to threads (thread:)"
-                      onClick={() => applyPrefix("thread:")}
-                    >
-                      thread:
-                    </button>
-                  </>
-                )
-              )}
-            </div>
+                  <span>{def.label}</span>
+                </button>
+              );
+            })}
+            <button
+              ref={moreBtnRef}
+              type="button"
+              className={styles.filterChip}
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              aria-controls="cmdk-more-menu"
+              data-active={moreFilterActive ? "true" : undefined}
+              data-testid="cmdk-filter-more"
+              title="More search filters (doc:, blob:)"
+              onClick={() => {
+                if (moreOpen) {
+                  setMoreOpen(false);
+                } else {
+                  openMoreMenu(false);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  openMoreMenu(true);
+                }
+              }}
+            >
+              <span>More</span>
+              <span className={styles.moreChevron} aria-hidden="true">
+                <svg viewBox="0 0 16 16">
+                  <path d="M4.5 6.25 8 9.75l3.5-3.5" />
+                </svg>
+              </span>
+            </button>
           </div>
           <ul id="cmdk-list" ref={list} role="listbox" className={styles.list} aria-label="Results" aria-busy={anyLoading} onScroll={nearEnd}>
-            {!allLoaded && pages.error === null && shown.length === 0 && (
+            {!allLoaded && (!chatEnabled || pages.error === null) && (!resourceEnabled || resources.error === null) && shown.length === 0 && (
               <li className={styles.empty} role="status">
                 <span>Loading…</span>
               </li>
             )}
-            {allLoaded && pages.error === null && (!resourceEnabled || resources.error === null) && shown.length === 0 && (
+            {allLoaded && (!chatEnabled || pages.error === null) && (!resourceEnabled || resources.error === null) && shown.length === 0 && (
               <li className={styles.empty} data-testid="cmdk-empty">
                 <span>{emptyMessage}</span>
-                {parsed.filter && (
+                {activeFilter && (
                   <button type="button" className={styles.emptyAction} onClick={clearFilter}>
                     Clear filter
                   </button>
@@ -704,7 +859,7 @@ export function Cmdk({
                 className={styles.item}
                 title={`${i.label} · ${i.hint}`}
                 onMouseEnter={() => setSel(n)}
-                onClick={() => pick(i)}
+                onClick={(e) => pick(i, { newTab: e.metaKey || e.ctrlKey })}
               >
                 <span className={styles.main}>
                   {i.kind === "bot" ? (
@@ -740,12 +895,12 @@ export function Cmdk({
                 </span>
               </li>
             ))}
-            {(pages.loadingMore || (resourceEnabled && resources.loadingMore)) && (
+            {((chatEnabled && pages.loadingMore) || (resourceEnabled && resources.loadingMore)) && (
               <li className={styles.empty} role="status">
                 <span>Loading more…</span>
               </li>
             )}
-            {pages.error !== null && <li className={styles.empty}>Could not load chats: {pages.error}</li>}
+            {chatEnabled && pages.error !== null && <li className={styles.empty}>Could not load chats: {pages.error}</li>}
             {resourceEnabled && resources.error !== null && (
               <li className={styles.empty} data-testid="cmdk-resource-error">
                 Could not search resources: {resources.error}
@@ -754,6 +909,65 @@ export function Cmdk({
           </ul>
         </div>
       </div>
+      {moreOpen && (
+        <div
+          id="cmdk-more-menu"
+          ref={moreMenuRef}
+          role="menu"
+          aria-label="More search filters"
+          className={styles.moreMenu}
+          data-testid="cmdk-more-menu"
+          onKeyDown={(e) => {
+            const items = Array.from(moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? []);
+            const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              focusMoreItem(idx + 1);
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              focusMoreItem(idx - 1);
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              focusMoreItem(0);
+            } else if (e.key === "End") {
+              e.preventDefault();
+              focusMoreItem(items.length - 1);
+            } else if (e.key === "Tab") {
+              setMoreOpen(false);
+            }
+          }}
+        >
+          {MORE_CMDK_FILTERS.map((def) => {
+            const checked = activeFilter === def.id;
+            return (
+              <button
+                key={def.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={checked}
+                className={styles.moreItem}
+                data-filter-suggestion={def.id}
+                onClick={() => selectFilter(def.id)}
+              >
+                <span className={styles.moreItemMain}>
+                  <span className={styles.moreItemIcon} aria-hidden="true">
+                    <KindGlyph kind={def.id} />
+                  </span>
+                  <span>{def.label}</span>
+                </span>
+                <span className={styles.moreItemSide}>
+                  <span className={styles.moreItemPrefix}>{def.prefix}</span>
+                  {checked && (
+                    <span className={styles.moreItemCheck} aria-hidden="true">
+                      ✓
+                    </span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

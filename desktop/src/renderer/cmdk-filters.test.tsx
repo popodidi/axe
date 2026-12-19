@@ -1,0 +1,366 @@
+// @vitest-environment jsdom
+/**
+ * Task 4040: Discoverable ⌘K search filters (Bots, Threads, Tasks + More: Docs, Blobs),
+ * atomic filter pills, plural aliases, caret-position Backspace removal, paste/IME/unknown
+ * prefix preservation, keyboard More menu, and Enter/Cmd-Enter/click/Cmd-click routing.
+ */
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { botOf, chatOf, MockApi, withMockHub } from "../test/mock-api";
+import { AxeContext } from "./api";
+import { CMDK_DEBOUNCE_MS, Cmdk, type CmdkItem, type CmdkPickOptions } from "./components/cmdk";
+
+const SEEDED_BLOB_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00";
+
+function seedApi() {
+  const api = new MockApi(new Map(), false);
+  api.chats = [
+    chatOf(1, ["owner", "bot:alex"], { updated_at: "2026-12-18T12:00:00Z" }),
+    chatOf(2, ["owner", "bot:ops"], { updated_at: "2026-12-18T11:00:00Z" }),
+    chatOf(3, ["owner", "bot:alex"], {
+      kind: "thread",
+      title: "Canvas rollout checklist",
+      parent_chat_id: 1,
+      root_message_id: 9,
+      last_message: 10,
+      updated_at: "2026-12-18T12:05:00Z",
+    }),
+  ];
+  api.searchCatalog = [
+    {
+      ref: "task:501",
+      kind: "task",
+      id: "501",
+      title: "Quantum telemetry rollout",
+      subtitle: "#501 · in_progress",
+      path_or_id: "501",
+      owner: "bot:cos",
+      archived: false,
+      updated_at: "2026-12-18T12:00:00Z",
+    },
+    {
+      ref: "task:502",
+      kind: "task",
+      id: "502",
+      title: "Archive old snapshots",
+      subtitle: "#502 · pending",
+      path_or_id: "502",
+      owner: "bot:ops",
+      archived: false,
+      updated_at: "2026-12-18T11:45:00Z",
+    },
+    {
+      ref: "doc:guides/quantum-manual.md",
+      kind: "doc",
+      id: "guides/quantum-manual.md",
+      title: "Quantum Manual",
+      subtitle: "",
+      path_or_id: "guides/quantum-manual.md",
+      owner: "",
+      archived: false,
+      updated_at: "2026-12-18T11:30:00Z",
+    },
+    {
+      ref: `blob:${SEEDED_BLOB_SHA}`,
+      kind: "blob",
+      id: SEEDED_BLOB_SHA,
+      title: "quantum-trace.log",
+      subtitle: "text/plain · 18 KB",
+      path_or_id: SEEDED_BLOB_SHA,
+      owner: "",
+      archived: false,
+      updated_at: "2026-12-18T11:00:00Z",
+    },
+  ];
+  return api;
+}
+
+const flush = () => act(async () => {});
+const optionKinds = () => screen.queryAllByRole("option").map((o) => o.getAttribute("data-kind"));
+const optionLabels = () => screen.queryAllByRole("option").map((o) => o.querySelector("[data-label]")?.textContent ?? "");
+
+function setCaret(input: HTMLInputElement, start: number, end = start) {
+  input.focus();
+  input.setSelectionRange(start, end);
+}
+
+describe("⌘K discoverable filters and atomic filter pills", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("renders compact primary suggestions (Bots, Threads, Tasks) plus keyboard-accessible More (Docs, Blobs)", async () => {
+    const api = seedApi();
+    const onClose = vi.fn();
+    render(
+      <AxeContext.Provider value={withMockHub(api)}>
+        <Cmdk me="owner" fresh={[botOf("newbie")]} onPick={() => {}} onClose={onClose} />
+      </AxeContext.Provider>,
+    );
+    await flush();
+
+    const filterBar = screen.getByTestId("cmdk-filter-bar");
+    expect(filterBar.querySelectorAll("[data-filter-suggestion]")).toHaveLength(3);
+    const botsBtn = screen.getByRole("button", { name: "Bots" });
+    const threadsBtn = screen.getByRole("button", { name: "Threads" });
+    const tasksBtn = screen.getByRole("button", { name: "Tasks" });
+    const moreBtn = screen.getByTestId("cmdk-filter-more");
+    expect(botsBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(threadsBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(tasksBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(moreBtn.getAttribute("aria-expanded")).toBe("false");
+
+    // Keyboard open More menu via ArrowDown -> shows Docs & Blobs.
+    fireEvent.keyDown(moreBtn, { key: "ArrowDown" });
+    expect(moreBtn.getAttribute("aria-expanded")).toBe("true");
+    const menu = screen.getByTestId("cmdk-more-menu");
+    const menuItems = menu.querySelectorAll('[role="menuitemradio"]');
+    expect(menuItems).toHaveLength(2);
+    expect(menu.textContent).toContain("Docs");
+    expect(menu.textContent).toContain("Blobs");
+
+    // Escape closes ONLY the More menu, not ⌘K.
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByTestId("cmdk-more-menu")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Open More and select Docs -> commits Docs pill and fetches only docs.
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Docs/ }));
+    await flush();
+    expect(screen.queryByTestId("cmdk-more-menu")).toBeNull();
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("doc");
+    expect(screen.getByTestId("cmdk-active-filter").textContent).toContain("Docs");
+    expect(moreBtn.getAttribute("data-active")).toBe("true");
+    expect(optionKinds()).toEqual(["doc"]);
+    expect(optionLabels()).toEqual(["Quantum Manual"]);
+
+    // Selecting Blobs from More replaces Docs pill (single active filter).
+    fireEvent.click(moreBtn);
+    expect(screen.getByRole("menuitemradio", { name: /Docs/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Blobs/ }));
+    await flush();
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("blob");
+    expect(optionKinds()).toEqual(["blob"]);
+    expect(optionLabels()).toEqual(["quantum-trace.log"]);
+  });
+
+  it("commits pills for singular and plural prefixes (including task:/tasks:) and replaces active filter cleanly", async () => {
+    const api = seedApi();
+    render(
+      <AxeContext.Provider value={withMockHub(api)}>
+        <Cmdk me="owner" fresh={[]} onPick={() => {}} onClose={() => {}} />
+      </AxeContext.Provider>,
+    );
+    await flush();
+
+    const box = screen.getByRole("combobox") as HTMLInputElement;
+
+    // Plural alias `tasks:` commits Tasks pill with empty query and lists tasks immediately.
+    fireEvent.change(box, { target: { value: "tasks:" } });
+    await flush();
+    expect(box.value).toBe("");
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("task");
+    expect(screen.getByTestId("cmdk-active-filter").textContent).toContain("Tasks");
+    expect(screen.getByRole("button", { name: "Tasks" }).getAttribute("aria-pressed")).toBe("true");
+    expect(optionKinds()).toEqual(["task", "task"]);
+    expect(optionLabels()).toEqual(["Quantum telemetry rollout", "Archive old snapshots"]);
+
+    // Free-text query narrows within Tasks pill.
+    fireEvent.change(box, { target: { value: "quantum" } });
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+    expect(optionKinds()).toEqual(["task"]);
+    expect(optionLabels()).toEqual(["Quantum telemetry rollout"]);
+
+    // Clicking Docs via More replaces Tasks pill while preserving the query "quantum".
+    fireEvent.click(screen.getByTestId("cmdk-filter-more"));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Docs/ }));
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("doc");
+    expect(box.value).toBe("quantum");
+    expect(optionKinds()).toEqual(["doc"]);
+    expect(optionLabels()).toEqual(["Quantum Manual"]);
+
+    // Clicking Bots replaces Docs pill and preserves query.
+    fireEvent.click(screen.getByRole("button", { name: "Bots" }));
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("bot");
+    expect(box.value).toBe("quantum");
+    expect(screen.getByTestId("cmdk-empty").textContent).toContain("No bots matching");
+  });
+
+  it("removes preceding filter pill atomically with Backspace only at caret 0 without selection", async () => {
+    const api = seedApi();
+    render(
+      <AxeContext.Provider value={withMockHub(api)}>
+        <Cmdk me="owner" fresh={[]} onPick={() => {}} onClose={() => {}} />
+      </AxeContext.Provider>,
+    );
+    await flush();
+
+    const box = screen.getByRole("combobox") as HTMLInputElement;
+
+    // Commit Tasks pill with empty query -> Backspace at caret 0 removes pill in one press.
+    fireEvent.change(box, { target: { value: "task:" } });
+    await flush();
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("task");
+    setCaret(box, 0, 0);
+    fireEvent.keyDown(box, { key: "Backspace" });
+    expect(screen.queryByTestId("cmdk-active-filter")).toBeNull();
+    expect(box.value).toBe("");
+
+    // Commit Tasks pill + non-empty query "quantum".
+    fireEvent.change(box, { target: { value: "tasks: quantum" } });
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("task");
+    expect(box.value).toBe("quantum");
+
+    // Caret at end (pos 7): Backspace does NOT remove the pill.
+    setCaret(box, 7, 7);
+    const endBackspace = fireEvent.keyDown(box, { key: "Backspace" });
+    expect(endBackspace).toBe(true); // not prevented
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("task");
+
+    // Caret in middle (pos 3): Backspace does NOT remove the pill.
+    setCaret(box, 3, 3);
+    const midBackspace = fireEvent.keyDown(box, { key: "Backspace" });
+    expect(midBackspace).toBe(true);
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("task");
+
+    // Non-collapsed selection (0..7): Backspace does NOT remove the pill.
+    setCaret(box, 0, 7);
+    const selBackspace = fireEvent.keyDown(box, { key: "Backspace" });
+    expect(selBackspace).toBe(true);
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("task");
+
+    // Caret at start (0..0): Backspace removes pill in one press and preserves "quantum".
+    setCaret(box, 0, 0);
+    fireEvent.keyDown(box, { key: "Backspace" });
+    expect(screen.queryByTestId("cmdk-active-filter")).toBeNull();
+    expect(box.value).toBe("quantum");
+
+    // Accessible remove button (`×`) also removes pill and preserves query.
+    fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("task");
+    fireEvent.click(screen.getByRole("button", { name: "Remove Tasks filter" }));
+    expect(screen.queryByTestId("cmdk-active-filter")).toBeNull();
+    expect(box.value).toBe("quantum");
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("preserves paste, IME composition, URLs, mid-query tokens, and unknown prefixes as literal text", async () => {
+    const api = seedApi();
+    render(
+      <AxeContext.Provider value={withMockHub(api)}>
+        <Cmdk me="owner" fresh={[]} onPick={() => {}} onClose={() => {}} />
+      </AxeContext.Provider>,
+    );
+    await flush();
+
+    const box = screen.getByRole("combobox") as HTMLInputElement;
+
+    // URL and unknown prefixes never become pills.
+    fireEvent.change(box, { target: { value: "https://axe.example.com/d/spec" } });
+    expect(screen.queryByTestId("cmdk-active-filter")).toBeNull();
+    expect(box.value).toBe("https://axe.example.com/d/spec");
+
+    fireEvent.change(box, { target: { value: "unknown:123" } });
+    expect(screen.queryByTestId("cmdk-active-filter")).toBeNull();
+    expect(box.value).toBe("unknown:123");
+
+    // Mid-query token never becomes a pill.
+    fireEvent.change(box, { target: { value: "find task:501" } });
+    expect(screen.queryByTestId("cmdk-active-filter")).toBeNull();
+    expect(box.value).toBe("find task:501");
+
+    // Pasting combined prefixes commits only the leading filter and preserves remainder literally even on further edits.
+    fireEvent.change(box, { target: { value: "bot: thread:canvas" } });
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("bot");
+    expect(box.value).toBe("thread:canvas");
+    fireEvent.change(box, { target: { value: "thread:canvas plan" } });
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("bot");
+    expect(box.value).toBe("thread:canvas plan");
+
+    // Clear filter and reset.
+    fireEvent.click(screen.getByRole("button", { name: "Remove Bots filter" }));
+    fireEvent.change(box, { target: { value: "" } });
+
+    // IME composition does not commit mid-composition, then commits cleanly on compositionEnd.
+    fireEvent.compositionStart(box);
+    fireEvent.change(box, { target: { value: "tasks:" } });
+    expect(screen.queryByTestId("cmdk-active-filter")).toBeNull();
+    expect(box.value).toBe("tasks:");
+    fireEvent.compositionEnd(box, { currentTarget: { value: "tasks:" } });
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("task");
+    expect(box.value).toBe("");
+
+    // Backspace during IME composition does not remove the pill.
+    fireEvent.compositionStart(box);
+    setCaret(box, 0, 0);
+    fireEvent.keyDown(box, { key: "Backspace" });
+    expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("task");
+    fireEvent.compositionEnd(box, { currentTarget: { value: "" } });
+  });
+
+  it("forwards Enter, Cmd-Enter, click, and Cmd-click modifier intent and never bypasses DataHub with fetch", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const api = seedApi();
+    const picks: Array<{ item: CmdkItem; opts?: CmdkPickOptions }> = [];
+    render(
+      <AxeContext.Provider value={withMockHub(api)}>
+        <Cmdk me="owner" fresh={[]} onPick={(item, opts) => picks.push({ item, opts })} onClose={() => {}} />
+      </AxeContext.Provider>,
+    );
+    await flush();
+
+    const box = screen.getByRole("combobox");
+    // Plain Enter on first item (thread).
+    fireEvent.keyDown(box, { key: "Enter" });
+    // Cmd-Enter on first item.
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+
+    // Filter to Tasks and click / Cmd-click.
+    fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
+    await flush();
+    const taskOpt = screen.getAllByRole("option")[0];
+    fireEvent.click(taskOpt);
+    fireEvent.click(taskOpt, { metaKey: true });
+
+    expect(picks).toHaveLength(4);
+    expect(picks[0]).toMatchObject({ item: { kind: "thread", thread: 3 }, opts: { newTab: false } });
+    expect(picks[1]).toMatchObject({ item: { kind: "thread", thread: 3 }, opts: { newTab: true } });
+    expect(picks[2]).toMatchObject({ item: { kind: "task", resource: { ref: "task:501" } }, opts: { newTab: false } });
+    expect(picks[3]).toMatchObject({ item: { kind: "task", resource: { ref: "task:501" } }, opts: { newTab: true } });
+    // Zero direct renderer network calls.
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows filter-specific empty states and offers Clear filter recovery", async () => {
+    const api = seedApi();
+    render(
+      <AxeContext.Provider value={withMockHub(api)}>
+        <Cmdk me="owner" fresh={[]} onPick={() => {}} onClose={() => {}} />
+      </AxeContext.Provider>,
+    );
+    await flush();
+
+    const box = screen.getByRole("combobox") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "tasks: nonexistent-xyz" } });
+    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
+    await flush();
+    const empty = screen.getByTestId("cmdk-empty");
+    expect(empty.textContent).toContain("No tasks matching “nonexistent-xyz”");
+    fireEvent.click(empty.querySelector("button")!);
+    expect(screen.queryByTestId("cmdk-active-filter")).toBeNull();
+    expect(box.value).toBe("nonexistent-xyz");
+  });
+});
