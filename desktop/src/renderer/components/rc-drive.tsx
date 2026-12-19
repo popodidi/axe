@@ -104,10 +104,18 @@ export function useRcDrive(): { drive: RcDriveView; flashTarget: "companion" | "
   return { drive, flashTarget, flashedPaneIds };
 }
 
-/** 1.5 px inset info-blue frame around the whole window while a bot drives
- * (35% opacity when paused; hidden for Watching, Taken over, and owner CLI). */
+/** Full-window info-blue frame around the whole window while a bot watches
+ * (cool border with subtle glow) or drives (crisp inset ring; 35% opacity when
+ * paused; hidden for Taken over and owner CLI). */
 export function RcDriveFrame({ drive, flash }: { drive: RcDriveView; flash: boolean }) {
-  const state = drive.driver?.state === "driving" ? "driving" : drive.driver?.state === "paused" ? "paused" : "idle";
+  const state =
+    drive.driver?.state === "driving"
+      ? "driving"
+      : drive.driver?.state === "paused"
+        ? "paused"
+        : drive.watcher
+          ? "watching"
+          : "idle";
   return (
     <div
       className={styles.frame}

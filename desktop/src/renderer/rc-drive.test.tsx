@@ -63,7 +63,7 @@ describe("Desktop remote-control UI", () => {
     const { user, hud } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
 
-    // Watching: neutral pill, no active frame.
+    // Watching: neutral pill and whole-window watching frame.
     act(() =>
       api.setRcDrive({
         ...EMPTY_RC_DRIVE,
@@ -75,7 +75,7 @@ describe("Desktop remote-control UI", () => {
     expect(watchingPill.textContent).toContain("cos · Watching");
     expect(watchingPill.getAttribute("title")).toContain("cos can see this window (read only)");
     expect(watchingPill.getAttribute("aria-label")).toContain("cos can see this window (read only)");
-    expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe("idle");
+    expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe("watching");
 
     // Driving: active frame, compact driving pill with detail in tooltip/aria-label, attribution bar with Undo.
     act(() =>
@@ -164,6 +164,84 @@ describe("Desktop remote-control UI", () => {
     );
     expect(screen.getByTestId("rc-attribution").textContent).toContain("cos switched theme to light");
     expect(screen.getByTestId("rc-undo-one")).toBeTruthy();
+    expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe("idle");
+  });
+
+  it("handles Watching frame precedence, transitions, Stop/⌘. cleanup, and owner CLI semantics", async () => {
+    const api = new MockApi();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+
+    const frame = () => screen.getByTestId("rc-drive-frame");
+    const watcher = { run: 10, bot: "cos", state: "watching" as const, reason: "", since: "2026-12-19T00:00:00Z", changes: 0 };
+    const driving = { run: 11, bot: "ops", state: "driving" as const, reason: "", since: "2026-12-19T00:00:01Z", changes: 1 };
+    const paused = { ...driving, state: "paused" as const };
+
+    // Idle at rest.
+    expect(frame().getAttribute("data-state")).toBe("idle");
+    expect(screen.queryByTestId("rc-drive-pill")).toBeNull();
+
+    // Watching activates frame + neutral pill; Stop button calls rcTakeOver.
+    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, watcher }));
+    expect(frame().getAttribute("data-state")).toBe("watching");
+    expect(screen.getByTestId("rc-drive-pill").getAttribute("data-tone")).toBe("watching");
+    await user.click(screen.getByTestId("rc-stop"));
+    expect(api.calls.some((c) => c.method === "rcTakeOver")).toBe(true);
+
+    // ⌘. also works while watching.
+    api.calls.length = 0;
+    await user.keyboard("{Control>}.{/Control}");
+    expect(api.calls.some((c) => c.method === "rcTakeOver")).toBe(true);
+
+    // Driving takes precedence over Watching when both are present.
+    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, driver: driving, watcher }));
+    expect(frame().getAttribute("data-state")).toBe("driving");
+    expect(screen.getByTestId("rc-drive-pill").getAttribute("data-tone")).toBe("driving");
+
+    // Paused takes precedence over Watching when both are present.
+    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, driver: paused, watcher }));
+    expect(frame().getAttribute("data-state")).toBe("paused");
+    expect(screen.getByTestId("rc-drive-pill").getAttribute("data-tone")).toBe("paused");
+
+    // Driver ends while watcher remains -> transitions cleanly back to Watching.
+    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, watcher }));
+    expect(frame().getAttribute("data-state")).toBe("watching");
+    expect(screen.getByTestId("rc-drive-pill").getAttribute("data-tone")).toBe("watching");
+
+    // Last watcher departs / run ends / disconnect / expiry -> idle, no stale frame or pill.
+    act(() => api.setRcDrive(EMPTY_RC_DRIVE));
+    expect(frame().getAttribute("data-state")).toBe("idle");
+    expect(screen.queryByTestId("rc-drive-pill")).toBeNull();
+
+    // Taken over clears the frame even while the 10 s taken_over pill is visible.
+    act(() =>
+      api.setRcDrive({
+        ...EMPTY_RC_DRIVE,
+        takenOver: { bot: "cos", run: 10, changes: 0, canUndoAll: false, until: Date.now() + 10_000 },
+      }),
+    );
+    expect(frame().getAttribute("data-state")).toBe("idle");
+    expect(screen.getByTestId("rc-drive-pill").getAttribute("data-tone")).toBe("taken_over");
+
+    // Owner CLI writes never activate the watching/driving frame or bot pill.
+    act(() =>
+      api.setRcDrive({
+        ...EMPTY_RC_DRIVE,
+        lastChange: {
+          id: 21,
+          actor: "owner",
+          isOwner: true,
+          summary: "docked the companion",
+          paths: ["companion.form"],
+          at: "2026-12-19T00:00:02Z",
+          canUndo: true,
+          target: "companion",
+        },
+      }),
+    );
+    expect(frame().getAttribute("data-state")).toBe("idle");
+    expect(screen.queryByTestId("rc-drive-pill")).toBeNull();
+    expect(screen.getByTestId("rc-attribution").textContent).toContain("You (CLI) docked the companion");
   });
 
   it("manages Remote Control On/Off, revocable allowed bots, and muted bots in Settings", async () => {

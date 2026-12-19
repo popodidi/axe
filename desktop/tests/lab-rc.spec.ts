@@ -198,3 +198,127 @@ test("RC pill preserves title-bar drag region and Take over / Undo interactions"
   expect(methods).toContain("rcTakeOver");
   expect(methods).toContain("rcUndo");
 });
+
+const WATCHING_STATE: RcDriveView = {
+  ...EMPTY_RC_DRIVE,
+  watcher: { run: 9, bot: "cos", state: "watching", reason: "", since: "2026-12-19T00:00:00Z", changes: 0 },
+};
+
+const PAUSED_STATE: RcDriveView = {
+  ...DRIVING_STATE,
+  driver: { ...DRIVING_STATE.driver!, state: "paused" },
+};
+
+for (const scheme of ["dark", "light"] as const) {
+  test(`RC whole-window frame distinguishes Watching, Driving, Paused, and Idle without intercepting input (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.goto("/");
+    await page.getByTestId("hud-card").waitFor();
+
+    const frame = page.getByTestId("rc-drive-frame");
+    const inspectFrame = () =>
+      frame.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return {
+          state: el.getAttribute("data-state"),
+          opacity: parseFloat(cs.opacity),
+          boxShadow: cs.boxShadow,
+          borderRadius: cs.borderRadius,
+          pointerEvents: cs.pointerEvents,
+          animationName: cs.animationName,
+          rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+          scrollOverflow: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+
+    // Idle: hidden, full-window, click-through.
+    await setDrive(page, EMPTY_RC_DRIVE);
+    await expect(frame).toHaveAttribute("data-state", "idle");
+    await settled(page);
+    const idle = await inspectFrame();
+    expect(idle.state).toBe("idle");
+    expect(idle.opacity).toBe(0);
+    expect(idle.pointerEvents).toBe("none");
+    expect(idle.rect).toEqual({ x: 0, y: 0, width: 1280, height: 860 });
+    expect(idle.borderRadius).toBe("12px");
+    expect(idle.scrollOverflow).toBe(false);
+
+    // Watching: visible steady whole-window border + subtle glow, click-through, Stop button works.
+    await setDrive(page, WATCHING_STATE);
+    await expect(frame).toHaveAttribute("data-state", "watching");
+    await settled(page);
+    const watching = await inspectFrame();
+    expect(watching.state).toBe("watching");
+    expect(watching.opacity).toBe(1);
+    expect(watching.pointerEvents).toBe("none");
+    expect(watching.animationName).toBe("none");
+    expect(watching.rect).toEqual({ x: 0, y: 0, width: 1280, height: 860 });
+    expect(watching.borderRadius).toBe("12px");
+    expect(watching.scrollOverflow).toBe(false);
+    // Stop button and title-bar drag region remain unobstructed.
+    const watchRegions = await page.evaluate(() => ({
+      bar: getComputedStyle(document.querySelector('[data-testid="title-bar"]')!).getPropertyValue("-webkit-app-region"),
+      pill: getComputedStyle(document.querySelector('[data-testid="rc-drive-pill"]')!).getPropertyValue("-webkit-app-region"),
+      hitCenter: document.elementFromPoint(640, 430)?.getAttribute("data-testid") !== "rc-drive-frame",
+    }));
+    expect(watchRegions).toEqual({ bar: "drag", pill: "no-drag", hitCenter: true });
+    await page.getByTestId("rc-stop").click();
+    const methods = await page.evaluate(() => (window as unknown as LabWindow).lab.api.calls.map((c) => c.method));
+    expect(methods).toContain("rcTakeOver");
+
+    // Driving: crisp inset ring, distinct box-shadow from Watching.
+    await setDrive(page, DRIVING_STATE);
+    await expect(frame).toHaveAttribute("data-state", "driving");
+    await settled(page);
+    const driving = await inspectFrame();
+    expect(driving.state).toBe("driving");
+    expect(driving.opacity).toBe(1);
+    expect(driving.boxShadow).not.toBe(watching.boxShadow);
+    expect(driving.scrollOverflow).toBe(false);
+
+    // Paused: dimmed driving ring.
+    await setDrive(page, PAUSED_STATE);
+    await expect(frame).toHaveAttribute("data-state", "paused");
+    await settled(page);
+    const paused = await inspectFrame();
+    expect(paused.state).toBe("paused");
+    expect(paused.opacity).toBeCloseTo(0.35, 2);
+    expect(paused.boxShadow).toBe(driving.boxShadow);
+
+    // Cleanup back to Idle leaves no stale frame.
+    await setDrive(page, EMPTY_RC_DRIVE);
+    await expect(frame).toHaveAttribute("data-state", "idle");
+    await settled(page);
+    const afterEnd = await inspectFrame();
+    expect(afterEnd.state).toBe("idle");
+    expect(afterEnd.opacity).toBe(0);
+  });
+}
+
+test("RC frame respects prefers-reduced-motion: reduce with immediate steady state", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 560, height: 820 });
+  await page.goto("/");
+  await page.getByTestId("hud-card").waitFor();
+
+  await setDrive(page, WATCHING_STATE);
+  const frameStyle = await page.getByTestId("rc-drive-frame").evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      state: el.getAttribute("data-state"),
+      opacity: parseFloat(cs.opacity),
+      transitionProperty: cs.transitionProperty,
+      transitionDuration: cs.transitionDuration,
+      animationName: cs.animationName,
+    };
+  });
+  expect(frameStyle).toEqual({
+    state: "watching",
+    opacity: 1,
+    transitionProperty: "none",
+    transitionDuration: "0s",
+    animationName: "none",
+  });
+});

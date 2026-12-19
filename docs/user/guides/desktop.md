@@ -725,9 +725,10 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   consecutive refusals mute that bot's prompts until re-enabled in Settings.
   `private` reads (`companion.messages`) stay owner-only and `data` entries are
   never bot-writable.
-- **Driving indicator, pause, takeover and undo:** a reading bot shows a
+- **Watching/driving indicator, pause, takeover and undo:** a reading/watching
+  bot shows a steady whole-window cool border with a subtle inner glow and a
   compact neutral `<bot> · Watching` pill (**Stop**, full detail in tooltip)
-  centered in the title bar; a writing bot shows an inset info-blue window
+  centered in the title bar; a writing bot shows a crisp inset info-blue window
   frame, a compact `<bot> · Driving` pill with `⌘.` and **Take over** (full
   detail in tooltip) centered across the window, a one-shot touched flash
   (disabled under reduced motion), and an app-centered attribution line with

@@ -1,8 +1,8 @@
 @value stripCompact from "../styles/breakpoints.module.css";
 
-/* Agent driving indicator (axe-desktop-shell.md §5): full-window info-blue
-   frame, chrome strip pill, touched flash, attribution line, and consent
-   dialog. Uses Quiet tokens only; no pulsing, breathing, or spinning. */
+/* Agent watching/driving indicator (axe-desktop-shell.md §5): full-window
+   info-blue frame, chrome strip pill, touched flash, attribution line, and
+   consent dialog. Uses Quiet tokens only; no pulsing, breathing, or spinning. */
 
 .frame {
   position: fixed;
@@ -12,7 +12,13 @@
   box-shadow: var(--drive-ring);
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--duration-disclosure) var(--ease-standard);
+  transition:
+    opacity var(--duration-disclosure) var(--ease-standard),
+    box-shadow var(--duration-disclosure) var(--ease-standard);
+}
+.frame[data-state="watching"] {
+  box-shadow: var(--watch-ring);
+  opacity: 1;
 }
 .frame[data-state="driving"] {
   opacity: 1;

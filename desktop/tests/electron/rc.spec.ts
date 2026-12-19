@@ -419,8 +419,9 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await expect(watchingPill).toHaveAttribute("data-tone", "watching");
     await expect(watchingPill).toContainText("cos · Watching");
     await expect(watchingPill).toHaveAttribute("title", /cos can see this window \(read only\)/);
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "watching");
 
-    // Finish run2 -> Watching pill disappears immediately (R7 = B), no taken_over banner!
+    // Finish run2 -> Watching pill and frame disappear immediately (R7 = B), no taken_over banner!
     const fin2 = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
       op: "bot_finish",
       operation_id: "rc-e2e-2-fin",
@@ -430,6 +431,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     });
     expect(fin2.status).toBe(200);
     await expect(page.getByTestId("rc-drive-pill")).toBeHidden({ timeout: 5_000 });
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
 
     // Run3: backgrounded waiting CLI while run is alive, then bot_finish terminates the run ->
     // modal closes immediately and CLI fails cleanly without extending permission!

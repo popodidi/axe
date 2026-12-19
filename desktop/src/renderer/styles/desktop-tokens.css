@@ -142,9 +142,13 @@
   --shadow-companion: 0 24px 64px #00000094, 0 2px 12px #0000005c;
   /* Docked, it no longer floats over work: a lighter shadow. */
   --shadow-docked: 0 8px 24px #00000059, 0 1px 3px #00000047;
-  /* The agent-driving indicator (axe-desktop-shell.md §5): the window frame,
+  /* The agent watching/driving indicator (axe-desktop-shell.md §5): the window
+     frame (cool border + subtle glow while watching; crisp ring while driving),
      chrome pill drop, paused dim, and touched flash, in the info color. */
   --drive-ring: inset 0 0 0 1.5px var(--status-info);
+  --watch-ring:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 68%, transparent),
+    inset 0 0 14px 1px color-mix(in srgb, var(--status-info) 22%, transparent);
   --drive-flash: 0 0 0 2px var(--status-info);
   --drive-pill-drop: 4px;
   --drive-flash-duration: 900ms;
@@ -284,6 +288,9 @@
 
 :root[data-theme="light"] {
   --workspace-edge: 0 0 0 1px #0000000f;
+  --watch-ring:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 65%, transparent),
+    inset 0 0 12px 1px color-mix(in srgb, var(--status-info) 16%, transparent);
   --canvas-bg: var(--surface-2);
   --canvas-pane-bg: #fbfbfb;
   --canvas-pane-bg-focused: var(--surface-overlay);
@@ -334,6 +341,7 @@
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root {
+    --watch-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 85%, transparent);
     --pill-selected-bg: #2b2b2d;
     --pill-selected-border: 1.5px solid var(--border-control);
     --pill-selected-highlight: inset 0 0 0 0 transparent;
@@ -343,6 +351,7 @@
     --settings-nav-selected-border: 1px solid var(--border-control-color);
   }
   :root[data-theme="light"] {
+    --watch-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 85%, transparent);
     --pill-selected-bg: #ffffff;
     --pill-selected-border: 1.5px solid var(--border-control);
     --pill-selected-highlight: inset 0 0 0 0 transparent;
