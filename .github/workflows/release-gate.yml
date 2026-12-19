@@ -56,6 +56,11 @@ on:
         type: string
         required: false
         default: ""
+      calibration_probe_only:
+        description: Non-publishing hosted variance calibration probe (never clears release publication)
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -351,21 +356,31 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/perf-verdicts"
+          cal_flag=()
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.calibration_probe_only }}" != "true" ]; then
+            cal_flag=(--require-hosted-calibration)
+          fi
           node web/perf/adapter.mjs run \
             --gate-mode \
             --out "$RUNNER_TEMP/perf-web" \
             --seed "${{ needs.candidate-meta.outputs.mbt_seed }}" \
-            --baseline web/perf/baseline.ubuntu-xvfb.json
+            --baseline web/perf/baseline.ubuntu-xvfb.json \
+            "${cal_flag[@]}"
           cp "$RUNNER_TEMP/perf-web/verdict.json" "$RUNNER_TEMP/perf-verdicts/web-verdict.json"
       - name: Run desktop real-clock synthetic perf gate under xvfb
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/perf-verdicts"
+          cal_flag=()
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.calibration_probe_only }}" != "true" ]; then
+            cal_flag=(--require-hosted-calibration)
+          fi
           xvfb-run -a node desktop/perf/adapter.mjs run \
             --gate-mode \
             --out "$RUNNER_TEMP/perf-desktop" \
             --seed "${{ needs.candidate-meta.outputs.mbt_seed }}" \
-            --baseline desktop/perf/baseline.ubuntu-xvfb.json
+            --baseline desktop/perf/baseline.ubuntu-xvfb.json \
+            "${cal_flag[@]}"
           cp "$RUNNER_TEMP/perf-desktop/verdict.json" "$RUNNER_TEMP/perf-verdicts/desktop-verdict.json"
       - name: Delete raw profiling directories before exit
         if: always()
@@ -428,6 +443,9 @@ jobs:
               --desktop-verdict "$RUNNER_TEMP/gate-inputs/perf-verdicts/desktop-verdict.json"
               --macos-capability "$RUNNER_TEMP/gate-inputs/macos-capability.json"
             )
+          fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.calibration_probe_only }}" = "true" ]; then
+            extra+=(--calibration-probe-only)
           fi
           python3 scripts/release_gate_evidence.py build-evidence \
             --identity "$RUNNER_TEMP/gate-inputs/candidate-identity.json" \

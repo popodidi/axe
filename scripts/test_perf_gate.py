@@ -316,6 +316,33 @@ class TestPerfGateCompare(unittest.TestCase):
             out = json.loads(v_path.read_text(encoding="utf-8"))
             self.assertEqual(out["verdict"], "pass")
 
+    def test_provisional_local_single_run_baseline_blocks_hosted_release(self) -> None:
+        # Local single-run baseline cannot clear --require-hosted-calibration
+        b = _make_baseline()
+        b["provenance"]["sample_runs"] = 1
+        b["provenance"]["calibration_status"] = "provisional_uncalibrated_hosted"
+        b["provenance"]["calibration_environment"] = "local-linux-dev"
+        v = perf_gate.compare_against_baseline(_make_manifest(), b, require_hosted_calibration=True)
+        self.assertEqual(v["verdict"], "blocked_invalid")
+        self.assertEqual(v["exit_code"], 3)
+        self.assertFalse(v["validity_checks"]["hosted_calibration_valid"])
+
+        # Same baseline with multi-run github-hosted-ubuntu-latest calibration clears hosted release
+        b["provenance"]["sample_runs"] = 3
+        b["provenance"]["calibration_status"] = "calibrated_hosted"
+        b["provenance"]["calibration_environment"] = "github-hosted-ubuntu-latest"
+        v_ok = perf_gate.compare_against_baseline(_make_manifest(), b, require_hosted_calibration=True)
+        self.assertEqual(v_ok["verdict"], "pass")
+        self.assertTrue(v_ok["validity_checks"]["hosted_calibration_valid"])
+
+    def test_committed_provisional_baselines_fail_closed_for_hosted_release(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        for rel in ("web/perf/baseline.ubuntu-xvfb.json", "desktop/perf/baseline.ubuntu-xvfb.json"):
+            baseline = json.loads((repo_root / rel).read_text(encoding="utf-8"))
+            cal = perf_gate.evaluate_hosted_calibration(baseline)
+            self.assertFalse(cal["hosted_calibration_valid"], f"{rel} must not claim hosted calibration")
+            self.assertEqual(cal["calibration_status"], "provisional_uncalibrated_hosted")
+
 
 if __name__ == "__main__":
     unittest.main()

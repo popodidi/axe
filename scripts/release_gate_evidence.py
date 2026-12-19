@@ -191,7 +191,7 @@ def _validate_perf_verdict(name: str, verdict: Any, expected_sha: str) -> list[s
             f"perf verdict {name!r} target_commit={prov.get('target_commit')!r} != candidate_sha {expected_sha!r}"
         )
     vc = verdict.get("validity_checks") if isinstance(verdict.get("validity_checks"), dict) else {}
-    for flag in ("manifest_valid", "budget_ok", "synthetic_ok", "overhead_ok"):
+    for flag in ("manifest_valid", "budget_ok", "synthetic_ok", "overhead_ok", "hosted_calibration_valid"):
         if vc.get(flag) is not True:
             errors.append(f"perf verdict {name!r} validity_checks.{flag} is not true")
     em = verdict.get("environment_match") if isinstance(verdict.get("environment_match"), dict) else {}
@@ -252,11 +252,15 @@ def build_evidence(
     desktop_verdict: dict[str, Any] | None,
     macos_capability: dict[str, Any] | None,
     reused_from: dict[str, Any] | None = None,
+    calibration_probe_only: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     errors: list[str] = []
     candidate_sha = str(identity["candidate_sha"])
     if github_sha != candidate_sha:
         errors.append(f"github_sha ({github_sha}) != candidate_sha ({candidate_sha})")
+
+    if calibration_probe_only:
+        errors.append("calibration_probe_only run cannot clear release publication")
 
     if reused_from is not None:
         # When safely reusing verified pre-tag evidence, carry forward the validated
@@ -298,6 +302,7 @@ def build_evidence(
         "mbt_seed": int(identity["mbt_seed"]),
         "jobs": {k: str(jobs.get(k, "missing")) for k in REQUIRED_GATE_JOBS},
         "reused_from": reused_from,
+        "calibration_probe_only": bool(calibration_probe_only),
         "perf_verdicts": {
             "web": _sanitize_perf_summary(web_verdict) if isinstance(web_verdict, dict) else None,
             "desktop": _sanitize_perf_summary(desktop_verdict) if isinstance(desktop_verdict, dict) else None,
@@ -331,6 +336,8 @@ def validate_evidence(
         errors.append("evidence.sanitized must be true")
     if evidence.get("overall_verdict") != "pass":
         errors.append(f"evidence.overall_verdict={evidence.get('overall_verdict')!r} != 'pass'")
+    if evidence.get("calibration_probe_only") is True:
+        errors.append("evidence is from a calibration_probe_only run and cannot clear release publication")
 
     expected_sha = str(expected_identity["candidate_sha"])
     if evidence.get("candidate_sha") != expected_sha:
@@ -607,6 +614,7 @@ def _cmd_build_evidence(args: argparse.Namespace) -> int:
         desktop_verdict=desktop_verdict,
         macos_capability=macos_cap,
         reused_from=reused_from,
+        calibration_probe_only=bool(args.calibration_probe_only),
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
@@ -701,6 +709,7 @@ def main(argv: list[str] | None = None) -> int:
     p_be.add_argument("--desktop-verdict", type=Path, default=None)
     p_be.add_argument("--macos-capability", type=Path, default=None)
     p_be.add_argument("--reused-evidence", type=Path, default=None)
+    p_be.add_argument("--calibration-probe-only", action="store_true")
     p_be.add_argument("--out", type=Path, required=True)
     p_be.set_defaults(func=_cmd_build_evidence)
 

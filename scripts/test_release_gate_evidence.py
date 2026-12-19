@@ -30,7 +30,14 @@ def _make_identity(sha: str = SHA_A) -> dict:
     }
 
 
-def _make_perf_verdict(sha: str = SHA_A, *, verdict: str = "pass", exit_code: int = 0, sanitized: bool = True) -> dict:
+def _make_perf_verdict(
+    sha: str = SHA_A,
+    *,
+    verdict: str = "pass",
+    exit_code: int = 0,
+    sanitized: bool = True,
+    hosted_calibration_valid: bool = True,
+) -> dict:
     return {
         "schema_version": "0.2.0",
         "verdict": verdict,
@@ -43,6 +50,7 @@ def _make_perf_verdict(sha: str = SHA_A, *, verdict: str = "pass", exit_code: in
             "budget_ok": True,
             "synthetic_ok": True,
             "overhead_ok": True,
+            "hosted_calibration_valid": hosted_calibration_valid,
             "errors": [],
         },
         "summary": {"blocking_passed": 4},
@@ -177,6 +185,42 @@ class ReleaseGateEvidenceTests(unittest.TestCase):
             macos_capability=_make_macos_cap(SHA_A, os_name="Linux 6.8"),
         )
         self.assertTrue(any("not a native macOS" in e for e in errs3))
+
+        # Provisional/uncalibrated perf baseline must fail closed even if verdict=="pass"
+        ev_prov, errs4 = rge.build_evidence(
+            identity=_make_identity(SHA_A),
+            github_sha=SHA_A,
+            run_id=10,
+            run_attempt=1,
+            event_name="workflow_dispatch",
+            workflow_ref="ref",
+            dispatch_token="t1",
+            jobs={k: "success" for k in rge.REQUIRED_GATE_JOBS},
+            web_verdict=_make_perf_verdict(SHA_A, hosted_calibration_valid=False),
+            desktop_verdict=_make_perf_verdict(SHA_A),
+            macos_capability=_make_macos_cap(SHA_A),
+        )
+        self.assertEqual(ev_prov["overall_verdict"], "fail")
+        self.assertTrue(any("hosted_calibration_valid" in e for e in errs4))
+
+        # calibration_probe_only must fail closed and never clear release
+        ev_probe, errs5 = rge.build_evidence(
+            identity=_make_identity(SHA_A),
+            github_sha=SHA_A,
+            run_id=10,
+            run_attempt=1,
+            event_name="workflow_dispatch",
+            workflow_ref="ref",
+            dispatch_token="t1",
+            jobs={k: "success" for k in rge.REQUIRED_GATE_JOBS},
+            web_verdict=_make_perf_verdict(SHA_A),
+            desktop_verdict=_make_perf_verdict(SHA_A),
+            macos_capability=_make_macos_cap(SHA_A),
+            calibration_probe_only=True,
+        )
+        self.assertEqual(ev_probe["overall_verdict"], "fail")
+        self.assertTrue(ev_probe["calibration_probe_only"])
+        self.assertTrue(any("calibration_probe_only" in e for e in errs5))
 
     def test_validate_evidence_strict_bindings(self) -> None:
         ev = _make_passing_evidence(SHA_A, run_id=1001, run_attempt=2, token="tok-abc")

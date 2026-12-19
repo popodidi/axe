@@ -348,11 +348,46 @@ def validate_baseline(baseline: Any) -> list[str]:
     return errors
 
 
+def evaluate_hosted_calibration(baseline: dict[str, Any]) -> dict[str, Any]:
+    """Check whether baseline.json carries measured multi-run hosted-runner calibration."""
+    prov = baseline.get("provenance") if isinstance(baseline.get("provenance"), dict) else {}
+    cal_status = str(prov.get("calibration_status", "unspecified"))
+    cal_env = str(prov.get("calibration_environment", "unspecified"))
+    sample_runs = prov.get("sample_runs")
+    min_req = prov.get("min_required_calibration_runs", 3)
+    if not isinstance(min_req, int) or min_req < 3:
+        min_req = 3
+
+    errors: list[str] = []
+    if cal_status != "calibrated_hosted":
+        errors.append(
+            f"baseline provenance.calibration_status={cal_status!r} (must be 'calibrated_hosted' to clear hosted release)"
+        )
+    if cal_env != "github-hosted-ubuntu-latest":
+        errors.append(
+            f"baseline provenance.calibration_environment={cal_env!r} "
+            "(must be 'github-hosted-ubuntu-latest' to clear hosted release)"
+        )
+    if not isinstance(sample_runs, int) or sample_runs < min_req:
+        errors.append(
+            f"baseline provenance.sample_runs={sample_runs!r} < required minimum {min_req} hosted calibration runs"
+        )
+    return {
+        "calibration_status": cal_status,
+        "calibration_environment": cal_env,
+        "sample_runs": sample_runs if isinstance(sample_runs, int) else 0,
+        "min_required_calibration_runs": min_req,
+        "hosted_calibration_valid": len(errors) == 0,
+        "errors": errors,
+    }
+
+
 def compare_against_baseline(
     manifest: Any,
     baseline: Any,
     *,
     cycles_idle: dict[str, Any] | None = None,
+    require_hosted_calibration: bool = False,
 ) -> dict[str, Any]:
     """Compare candidate manifest against baseline and produce a sanitized verdict.json dict."""
     now = dt.datetime.now(dt.timezone.utc).isoformat()
@@ -379,8 +414,18 @@ def compare_against_baseline(
                 "budget_ok": False,
                 "synthetic_ok": False,
                 "overhead_ok": False,
+                "hosted_calibration_valid": False,
+                "require_hosted_calibration": require_hosted_calibration,
                 "discovery_overhead_pct": None,
                 "max_discovery_overhead_pct": 15.0,
+                "errors": validity_errors,
+            },
+            "calibration_check": {
+                "calibration_status": "invalid",
+                "calibration_environment": "invalid",
+                "sample_runs": 0,
+                "min_required_calibration_runs": 3,
+                "hosted_calibration_valid": False,
                 "errors": validity_errors,
             },
             "comparisons": [],
@@ -449,6 +494,12 @@ def compare_against_baseline(
         )
     if env_mismatches:
         validity_errors.extend(env_mismatches)
+
+    # Hosted-runner calibration guard (fail closed on provisional/local/single-run baselines when required)
+    cal_check = evaluate_hosted_calibration(baseline)
+    hosted_cal_valid = bool(cal_check["hosted_calibration_valid"])
+    if require_hosted_calibration and not hosted_cal_valid:
+        validity_errors.extend(cal_check["errors"])
 
     # Small-sample p99 violation check on candidate metrics/findings
     findings = manifest.get("findings") if isinstance(manifest.get("findings"), list) else []
@@ -726,10 +777,13 @@ def compare_against_baseline(
             "budget_ok": budget_ok,
             "synthetic_ok": synthetic_ok,
             "overhead_ok": overhead_ok,
+            "hosted_calibration_valid": hosted_cal_valid,
+            "require_hosted_calibration": require_hosted_calibration,
             "discovery_overhead_pct": disc_overhead,
             "max_discovery_overhead_pct": max_overhead_pct,
             "errors": validity_errors,
         },
+        "calibration_check": cal_check,
         "comparisons": comparisons,
         "summary": {
             "blocking_passed": blocking_passed,
@@ -902,7 +956,12 @@ def _cmd_compare(args: argparse.Namespace) -> int:
             _emit_verdict(verdict, args.out)
             return EXIT_CODES["blocked_invalid"]
 
-    verdict = compare_against_baseline(manifest, baseline, cycles_idle=cycles_idle)
+    verdict = compare_against_baseline(
+        manifest,
+        baseline,
+        cycles_idle=cycles_idle,
+        require_hosted_calibration=bool(args.require_hosted_calibration),
+    )
     _emit_verdict(verdict, args.out)
     return int(verdict["exit_code"])
 
@@ -950,6 +1009,11 @@ def main(argv: list[str] | None = None) -> int:
     p_cmp.add_argument("--baseline", required=True, type=Path, help="Path to baseline.json")
     p_cmp.add_argument("--cycles-idle", type=Path, default=None, help="Optional cycles-and-idle.json path")
     p_cmp.add_argument("--out", type=Path, default=None, help="Optional path to write verdict.json")
+    p_cmp.add_argument(
+        "--require-hosted-calibration",
+        action="store_true",
+        help="Fail closed (blocked_invalid) unless baseline has multi-run github-hosted-ubuntu-latest calibration",
+    )
     p_cmp.set_defaults(func=_cmd_compare)
 
     p_sum = sub.add_parser("summarize", help="Summarize observations.jsonl into summary.json for gate mode")
