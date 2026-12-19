@@ -1,0 +1,92 @@
+{
+  "schema_version": "0.2.0",
+  "baseline_id": "axe-desktop-linux-xvfb-provisional-v1",
+  "adapter_id": "axe-desktop-electron",
+  "host_profile": {
+    "os": "linux-x64",
+    "gpu_backend_class": "software",
+    "window_visibility": "xvfb-virtual-display"
+  },
+  "provenance": {
+    "target_repo": "popodidi/axe",
+    "target_commit": "0278e615708b5d6c1795892f3c3bd21c9867567d",
+    "calibrated_at": "2026-12-19T08:42:06Z",
+    "sample_runs": 1,
+    "min_required_calibration_runs": 3,
+    "calibration_status": "provisional_uncalibrated_hosted",
+    "calibration_environment": "local-linux-dev",
+    "calibration_note": "PROVISIONAL single-run local Linux xvfb measurement after MessageView memoization fix (input_delay_ms 0.3ms vs ~80ms pre-fix; single 64.1ms renderer_loaf_ms occurred across combined typing+WS and chat-switch/scroll window in desktop/perf/adapter.mjs:626-760). Fails closed under --require-hosted-calibration until >=3 GitHub-hosted ubuntu-latest calibration probe runs establish measured hosted variance."
+  },
+  "policy": {
+    "max_discovery_overhead_pct": 15.0,
+    "min_repeatability_ratio": 0.6,
+    "min_repeatability_attempts": 3,
+    "allow_synthetic_candidate": false
+  },
+  "metrics": {
+    "main_loop_drift_ms": {
+      "status": "blocking",
+      "unit": "ms",
+      "baseline_median": 1.5,
+      "abs_delta_threshold": 15.0,
+      "rel_delta_pct": 50.0,
+      "noise_floor": 20.0,
+      "min_sample_n": 3
+    },
+    "ipc_local_batch_ms": {
+      "status": "blocking",
+      "unit": "ms",
+      "baseline_median": 1.5,
+      "abs_delta_threshold": 15.0,
+      "rel_delta_pct": 50.0,
+      "noise_floor": 20.0,
+      "min_sample_n": 3
+    },
+    "input_delay_ms": {
+      "status": "blocking",
+      "unit": "ms",
+      "baseline_median": 0.5,
+      "abs_delta_threshold": 25.0,
+      "rel_delta_pct": 50.0,
+      "noise_floor": 30.0,
+      "min_sample_n": 1
+    },
+    "renderer_loaf_ms": {
+      "status": "blocking",
+      "unit": "ms",
+      "baseline_median": 50.0,
+      "abs_delta_threshold": 40.0,
+      "rel_delta_pct": 25.0,
+      "noise_floor": 90.0,
+      "min_sample_n": 1
+    },
+    "idle_cpu_pct": {
+      "status": "blocking",
+      "unit": "pct_of_1_core",
+      "baseline_median": 5.0,
+      "abs_delta_threshold": 3.0,
+      "rel_delta_pct": 50.0,
+      "noise_floor": 8.0,
+      "min_sample_n": 1
+    },
+    "post_gc_heap_slope_kb": {
+      "status": "blocking",
+      "unit": "kb_per_cycle",
+      "baseline_median": 55.0,
+      "abs_delta_threshold": 150.0,
+      "rel_delta_pct": 50.0,
+      "noise_floor": 200.0,
+      "min_sample_n": 8
+    },
+    "hardware_gpu_presentation": {
+      "status": "unavailable",
+      "unit": "ms",
+      "reason": "Software xvfb renderer on Linux cannot measure hardware GPU / ProMotion presentation"
+    },
+    "macos_native_metrics": {
+      "status": "unavailable",
+      "unit": "ms",
+      "reason": "Linux xvfb runner cannot measure macOS AppKit / ProMotion / powermetrics idle wakeups"
+    }
+  }
+}

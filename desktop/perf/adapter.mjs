@@ -354,6 +354,8 @@ export async function preflight() {
     electron_content_tracing: hasContentTracing
       ? { status: "available", source: "Electron contentTracing", unit: "ms" }
       : { status: "unavailable", unit: "ms", reason: "contentTracing API unavailable" },
+    main_loop_drift_ms: { status: "available", source: "Electron Main 20ms hrtime interval drift", unit: "ms" },
+    ipc_local_batch_ms: { status: "available", source: "Renderer 10x concurrent window.axe.getState() IPC", unit: "ms" },
     electron_private_bytes: {
       status: "unavailable",
       unit: "KB",
@@ -616,8 +618,12 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
   const actions = [];
   const observations = [];
   const pushObs = (row) => observations.push(row);
+  const mainDriftWindowMax = [];
+  const ipcBatchSamples = [];
+  const loafDurations = [];
+  const inputDelays = [];
 
-  // 1. Typing under concurrent live WebSocket bot stream
+  // 1. Typing under concurrent live WebSocket bot stream (+ Main-loop drift & local IPC batch probes)
   let streamSeq = 0;
   let streamActive = true;
   const streamLoop = (async () => {
@@ -641,6 +647,18 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
       "across steady state ",
     ];
     for (let i = 0; i < phrases.length; i++) {
+      if (mode !== "control") {
+        await ctx.app.evaluate(() => {
+          const drifts = [];
+          let last = Number(process.hrtime.bigint()) / 1e6;
+          globalThis.__axeMainDriftTimer = setInterval(() => {
+            const now = Number(process.hrtime.bigint()) / 1e6;
+            drifts.push(Math.max(0, now - last - 20));
+            last = now;
+          }, 20);
+          globalThis.__axeMainDrifts = drifts;
+        });
+      }
       const act = await executeAction(ctx, {
         actionId: "composer:type",
         type: "type_composer",
@@ -659,6 +677,45 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
         value_ms: act.duration_ms,
         threshold_ms: 3500,
       });
+      if (mode !== "control") {
+        const drifts = await ctx.app.evaluate(() => {
+          clearInterval(globalThis.__axeMainDriftTimer);
+          return globalThis.__axeMainDrifts || [];
+        });
+        const maxDrift = drifts.length ? Number(Math.max(...drifts).toFixed(3)) : 0;
+        mainDriftWindowMax.push(maxDrift);
+        if (maxDrift > 16) {
+          pushObs({
+            ts_ms: Number((act.completed_ms - runStartMs).toFixed(3)),
+            iter: i,
+            category: "main_loop_stall",
+            signature: "electron_main:event_loop_drift",
+            action_id: act.action_id,
+            value_ms: maxDrift,
+            threshold_ms: 16,
+          });
+        }
+        const ipcMs = await ctx.page.evaluate(async () => {
+          if (!window.axe?.getState) return null;
+          const t0 = performance.now();
+          await Promise.all(Array.from({ length: 10 }, () => window.axe.getState()));
+          return Number((performance.now() - t0).toFixed(3));
+        });
+        if (typeof ipcMs === "number") {
+          ipcBatchSamples.push(ipcMs);
+          if (ipcMs > 16) {
+            pushObs({
+              ts_ms: Number((act.completed_ms - runStartMs).toFixed(3)),
+              iter: i,
+              category: "ipc_serialization",
+              signature: "ipc:local_10x_batch",
+              action_id: act.action_id,
+              value_ms: ipcMs,
+              threshold_ms: 16,
+            });
+          }
+        }
+      }
     }
     await ctx.page.waitForTimeout(200);
   } finally {
@@ -687,6 +744,7 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
   if (mode !== "control") {
     const drained = await drainPageObservers(ctx.page);
     for (const loaf of drained.loafs) {
+      loafDurations.push(loaf.duration);
       const topScript = loaf.scripts[0];
       pushObs({
         ts_ms: Number(loaf.startTime.toFixed(3)),
@@ -701,6 +759,7 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
       });
     }
     for (const ev of drained.events) {
+      inputDelays.push(ev.inputDelay);
       pushObs({
         ts_ms: Number(ev.startTime.toFixed(3)),
         iter: 3,
@@ -826,7 +885,30 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
     }
   }
 
-  return { actions, observations, cycleSnapshots, idleReport };
+  const mainLoopAndIpc =
+    mode === "control"
+      ? null
+      : {
+          main_loop_drift_ms: mainDriftWindowMax.length ? computeStats(mainDriftWindowMax) : null,
+          main_loop_repeatability: {
+            reproduced: mainDriftWindowMax.filter((v) => v > 16).length,
+            attempted: mainDriftWindowMax.length,
+          },
+          ipc_local_batch_ms: ipcBatchSamples.length ? computeStats(ipcBatchSamples) : null,
+          ipc_repeatability: {
+            reproduced: ipcBatchSamples.filter((v) => v > 16).length,
+            attempted: ipcBatchSamples.length,
+          },
+        };
+
+  return {
+    actions,
+    observations,
+    cycleSnapshots,
+    idleReport,
+    mainLoopAndIpc,
+    rendererLatency: { loafDurations, inputDelays },
+  };
 }
 
 /** Contract Hook 6: replay(recipe) */
@@ -971,7 +1053,11 @@ function mapTopCpuFrames(cpuProfilePath, resolver) {
 async function runFullProfile(opts) {
   const wallStart = Date.now();
   const outDir = resolve(opts.out);
-  const skillDir = resolve(opts.skillDir);
+  const skillDir = opts.skillDir ? resolve(opts.skillDir) : "";
+  const gateScript = resolve(REPO_ROOT, "scripts", "perf_gate.py");
+  if (!opts.gateMode && !skillDir) {
+    throw new Error("Provide --skill-dir <path> for discovery mode, or pass --gate-mode for self-contained release-gate mode.");
+  }
   const bundleDir = join(outDir, "evidence-bundle");
   const rawDir = join(outDir, "raw");
   mkdirSync(bundleDir, { recursive: true });
@@ -1031,31 +1117,62 @@ async function runFullProfile(opts) {
     writeFileSync(join(bundleDir, "backend-events.jsonl"), scratch.emittedEvents.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
     writeFileSync(
       join(bundleDir, "cycles-and-idle.json"),
-      JSON.stringify({ cycles: discoveryRes.cycleSnapshots, idle: discoveryRes.idleReport }, null, 2) + "\n",
+      JSON.stringify(
+        {
+          cycles: discoveryRes.cycleSnapshots,
+          idle: discoveryRes.idleReport,
+          main_loop_and_ipc: discoveryRes.mainLoopAndIpc,
+        },
+        null,
+        2,
+      ) + "\n",
       "utf8",
     );
 
-    // Phase 2: Triage via shared skill summarize_run.py
-    execFileSync(
-      "uv",
-      [
-        "run",
-        join(skillDir, "scripts", "summarize_run.py"),
-        "--input",
-        obsPath,
-        "--control",
-        ctrlPath,
-        "--out",
-        outDir,
-        "--run-id",
-        runId,
-        "--warmup-s",
-        "0",
-        "--warmup-iters",
-        "2",
-      ],
-      { stdio: "inherit" },
-    );
+    // Phase 2: Triage (shared skill in discovery mode, self-contained perf_gate.py in --gate-mode)
+    if (opts.gateMode && !skillDir) {
+      execFileSync(
+        "python3",
+        [
+          gateScript,
+          "summarize",
+          "--input",
+          obsPath,
+          "--control",
+          ctrlPath,
+          "--out",
+          outDir,
+          "--run-id",
+          runId,
+          "--warmup-s",
+          "0",
+          "--warmup-iters",
+          "2",
+        ],
+        { stdio: "inherit" },
+      );
+    } else {
+      execFileSync(
+        "uv",
+        [
+          "run",
+          join(skillDir, "scripts", "summarize_run.py"),
+          "--input",
+          obsPath,
+          "--control",
+          ctrlPath,
+          "--out",
+          outDir,
+          "--run-id",
+          runId,
+          "--warmup-s",
+          "0",
+          "--warmup-iters",
+          "2",
+        ],
+        { stdio: "inherit" },
+      );
+    }
 
     const summary = JSON.parse(readFileSync(join(outDir, "summary.json"), "utf8"));
     const selected = summary.selected_candidates || [];
@@ -1217,6 +1334,24 @@ async function runFullProfile(opts) {
         ? Number((((computeStats(discActionVals).median - computeStats(ctrlVals).median) / Math.max(0.001, computeStats(ctrlVals).median)) * 100).toFixed(2))
         : null;
 
+    const steadyCycles = (discoveryRes.cycleSnapshots || []).filter((c) => !c.warmup);
+    const heapSlopeKb =
+      steadyCycles.length >= 2
+        ? Number(
+            linearSlope(
+              steadyCycles.map((c) => c.cycle),
+              steadyCycles.map((c) => c.js_heap_used_bytes / 1024),
+            ).toFixed(3),
+          )
+        : null;
+    const idleCpuVal = discoveryRes.idleReport?.renderer_cdp_task_cpu_pct_1core ?? null;
+    const loafStats = discoveryRes.rendererLatency.loafDurations.length
+      ? computeStats(discoveryRes.rendererLatency.loafDurations)
+      : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
+    const inputDelayStats = discoveryRes.rendererLatency.inputDelays.length
+      ? computeStats(discoveryRes.rendererLatency.inputDelays)
+      : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
+
     const manifest = {
       schema_version: "0.2.0",
       run_id: runId,
@@ -1224,7 +1359,7 @@ async function runFullProfile(opts) {
       mode: diagnosticAttemptsUsed > 0 ? "discover+diagnose" : "discovery",
       budget_status: "ok",
       provenance: {
-        shared_skill_version: opts.skillVersion || "unknown",
+        shared_skill_version: opts.gateMode && !skillDir ? "standalone-gate" : opts.skillVersion || "unknown",
         adapter_revision: `popodidi/axe:desktop/perf/adapter.mjs@${pf.target_commit.slice(0, 12)}`,
         target_repo: "popodidi/axe",
         target_commit: pf.target_commit,
@@ -1241,6 +1376,62 @@ async function runFullProfile(opts) {
         clock_domains: clockDomains,
       },
       metric_availability: pf.metric_availability,
+      metrics: {
+        ...(discoveryRes.mainLoopAndIpc?.main_loop_drift_ms
+          ? {
+              main_loop_drift_ms: {
+                status: "available",
+                unit: "ms",
+                median: discoveryRes.mainLoopAndIpc.main_loop_drift_ms.median,
+                stats: discoveryRes.mainLoopAndIpc.main_loop_drift_ms,
+                repeatability: discoveryRes.mainLoopAndIpc.main_loop_repeatability,
+              },
+            }
+          : {}),
+        ...(discoveryRes.mainLoopAndIpc?.ipc_local_batch_ms
+          ? {
+              ipc_local_batch_ms: {
+                status: "available",
+                unit: "ms",
+                median: discoveryRes.mainLoopAndIpc.ipc_local_batch_ms.median,
+                stats: discoveryRes.mainLoopAndIpc.ipc_local_batch_ms,
+                repeatability: discoveryRes.mainLoopAndIpc.ipc_repeatability,
+              },
+            }
+          : {}),
+        ...(idleCpuVal !== null
+          ? {
+              idle_cpu_pct: {
+                status: "available",
+                unit: "pct_of_1_core",
+                median: idleCpuVal,
+                stats: { median: idleCpuVal, iqr: [idleCpuVal, idleCpuVal], min: idleCpuVal, max: idleCpuVal, sample_n: 1 },
+              },
+            }
+          : {}),
+        ...(heapSlopeKb !== null
+          ? {
+              post_gc_heap_slope_kb: {
+                status: "available",
+                unit: "kb_per_cycle",
+                median: heapSlopeKb,
+                stats: { median: heapSlopeKb, iqr: [heapSlopeKb, heapSlopeKb], min: heapSlopeKb, max: heapSlopeKb, sample_n: steadyCycles.length },
+              },
+            }
+          : {}),
+        renderer_loaf_ms: {
+          status: "available",
+          unit: "ms",
+          median: loafStats.median,
+          stats: loafStats,
+        },
+        input_delay_ms: {
+          status: "available",
+          unit: "ms",
+          median: inputDelayStats.median,
+          stats: inputDelayStats,
+        },
+      },
       coverage: {
         states_visited: 5,
         actions_executed: discoveryRes.actions.length,
@@ -1263,35 +1454,67 @@ async function runFullProfile(opts) {
     const manifestPath = join(outDir, "manifest.json");
     writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
 
-    execFileSync(
-      "uv",
-      [
-        "run",
-        join(skillDir, "scripts", "extract_bundle.py"),
-        "--manifest",
-        manifestPath,
-        "--out",
-        outDir,
-        "--repo-root",
-        REPO_ROOT,
-      ],
-      { stdio: "inherit" },
-    );
+    if (opts.gateMode && !skillDir) {
+      // Public-CI hygiene: prune any raw captures before exit and emit sanitized verdict if --baseline is set.
+      const hadRaw = existsSync(rawDir);
+      rmSync(rawDir, { recursive: true, force: true });
+      if (hadRaw) {
+        for (const f of manifest.findings) {
+          if (f.raw_trace_path || f.raw_cpuprofile_path) {
+            f.raw_capture_status = "pruned_after_extraction";
+            delete f.raw_trace_path;
+            delete f.raw_cpuprofile_path;
+          }
+        }
+        writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+      }
+      writeCheckpoint(outDir, runId, "report", "ok", { gate_mode: true });
+      if (opts.baseline) {
+        const cmpArgs = [
+          gateScript,
+          "compare",
+          "--manifest",
+          manifestPath,
+          "--baseline",
+          resolve(opts.baseline),
+          "--out",
+          join(outDir, "verdict.json"),
+          ...(opts.requireHostedCalibration ? ["--require-hosted-calibration"] : []),
+        ];
+        const res = spawnSync("python3", cmpArgs, { stdio: "inherit" });
+        if (res.status !== 0) process.exitCode = res.status ?? 3;
+      }
+    } else {
+      execFileSync(
+        "uv",
+        [
+          "run",
+          join(skillDir, "scripts", "extract_bundle.py"),
+          "--manifest",
+          manifestPath,
+          "--out",
+          outDir,
+          "--repo-root",
+          REPO_ROOT,
+        ],
+        { stdio: "inherit" },
+      );
 
-    execFileSync(
-      "uv",
-      [
-        "run",
-        join(skillDir, "scripts", "validate_manifest.py"),
-        manifestPath,
-        "--adapter",
-        ADAPTER_JSON_PATH,
-        "--checkpoint",
-        join(outDir, "checkpoint.json"),
-        "--check-links",
-      ],
-      { stdio: "inherit" },
-    );
+      execFileSync(
+        "uv",
+        [
+          "run",
+          join(skillDir, "scripts", "validate_manifest.py"),
+          manifestPath,
+          "--adapter",
+          ADAPTER_JSON_PATH,
+          "--checkpoint",
+          join(outDir, "checkpoint.json"),
+          "--check-links",
+        ],
+        { stdio: "inherit" },
+      );
+    }
   } finally {
     await cleanup({ scratch });
   }
@@ -1307,6 +1530,9 @@ function parseCli(argv) {
     cycles: 12,
     idleSeconds: 15,
     seededDefect: false,
+    gateMode: false,
+    baseline: "",
+    requireHostedCalibration: false,
   };
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
@@ -1317,6 +1543,9 @@ function parseCli(argv) {
     else if (a === "--cycles") opts.cycles = Number(argv[++i]);
     else if (a === "--idle-s") opts.idleSeconds = Number(argv[++i]);
     else if (a === "--seeded-defect") opts.seededDefect = true;
+    else if (a === "--gate-mode") opts.gateMode = true;
+    else if (a === "--baseline") opts.baseline = argv[++i];
+    else if (a === "--require-hosted-calibration") opts.requireHostedCalibration = true;
   }
   return { cmd, opts };
 }

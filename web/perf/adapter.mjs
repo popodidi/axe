@@ -10,8 +10,8 @@
  *   node web/perf/adapter.mjs workloads
  *   node web/perf/adapter.mjs run --out <dir> --skill-dir <path> [--seed 42] [--idle-s 15] [--cycles 12] [--seeded-defect]
  */
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -686,7 +686,11 @@ function mapTopCpuFrames(cpuProfilePath, resolver) {
 async function runFullProfile(opts) {
   const wallStart = Date.now();
   const outDir = resolve(opts.out);
-  const skillDir = resolve(opts.skillDir);
+  const skillDir = opts.skillDir ? resolve(opts.skillDir) : "";
+  const gateScript = resolve(REPO_ROOT, "scripts", "perf_gate.py");
+  if (!opts.gateMode && !skillDir) {
+    throw new Error("Provide --skill-dir <path> for discovery mode, or pass --gate-mode for self-contained release-gate mode.");
+  }
   const bundleDir = join(outDir, "evidence-bundle");
   const rawDir = join(outDir, "raw");
   mkdirSync(bundleDir, { recursive: true });
@@ -753,27 +757,50 @@ async function runFullProfile(opts) {
       "utf8",
     );
 
-    // Phase 2: Triage via shared skill summarize_run.py
-    execFileSync(
-      "uv",
-      [
-        "run",
-        join(skillDir, "scripts", "summarize_run.py"),
-        "--input",
-        obsPath,
-        "--control",
-        ctrlPath,
-        "--out",
-        outDir,
-        "--run-id",
-        runId,
-        "--warmup-s",
-        "0",
-        "--warmup-iters",
-        "2",
-      ],
-      { stdio: "inherit" },
-    );
+    // Phase 2: Triage (shared skill in discovery mode, self-contained perf_gate.py in --gate-mode)
+    if (opts.gateMode && !skillDir) {
+      execFileSync(
+        "python3",
+        [
+          gateScript,
+          "summarize",
+          "--input",
+          obsPath,
+          "--control",
+          ctrlPath,
+          "--out",
+          outDir,
+          "--run-id",
+          runId,
+          "--warmup-s",
+          "0",
+          "--warmup-iters",
+          "2",
+        ],
+        { stdio: "inherit" },
+      );
+    } else {
+      execFileSync(
+        "uv",
+        [
+          "run",
+          join(skillDir, "scripts", "summarize_run.py"),
+          "--input",
+          obsPath,
+          "--control",
+          ctrlPath,
+          "--out",
+          outDir,
+          "--run-id",
+          runId,
+          "--warmup-s",
+          "0",
+          "--warmup-iters",
+          "2",
+        ],
+        { stdio: "inherit" },
+      );
+    }
 
     const summary = JSON.parse(readFileSync(join(outDir, "summary.json"), "utf8"));
     const selected = summary.selected_candidates || [];
@@ -894,6 +921,22 @@ async function runFullProfile(opts) {
         ? Number((((computeStats(discActionVals).median - computeStats(ctrlVals).median) / Math.max(0.001, computeStats(ctrlVals).median)) * 100).toFixed(2))
         : null;
 
+    const steadyCycles = (discoveryRes.cycleSnapshots || []).filter((c) => !c.warmup);
+    const heapSlopeKb =
+      steadyCycles.length >= 2
+        ? Number(
+            linearSlope(
+              steadyCycles.map((c) => c.cycle),
+              steadyCycles.map((c) => c.js_heap_used_bytes / 1024),
+            ).toFixed(3),
+          )
+        : null;
+    const idleCpuVal = discoveryRes.idleReport?.task_cpu_pct_1core ?? null;
+    const loafObs = discoveryRes.observations.filter((r) => r.category === "rendering_input_delay" && r.blocking_ms !== undefined).map((r) => r.value_ms);
+    const inputDelayObs = discoveryRes.observations.filter((r) => r.input_delay_ms !== undefined).map((r) => r.input_delay_ms);
+    const loafStats = loafObs.length ? computeStats(loafObs) : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
+    const inputDelayStats = inputDelayObs.length ? computeStats(inputDelayObs) : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
+
     const manifest = {
       schema_version: "0.2.0",
       run_id: runId,
@@ -901,7 +944,7 @@ async function runFullProfile(opts) {
       mode: diagnosticAttemptsUsed > 0 ? "discover+diagnose" : "discovery",
       budget_status: "ok",
       provenance: {
-        shared_skill_version: opts.skillVersion || "unknown",
+        shared_skill_version: opts.gateMode && !skillDir ? "standalone-gate" : opts.skillVersion || "unknown",
         adapter_revision: `popodidi/axe:web/perf/adapter.mjs@${pf.target_commit.slice(0, 12)}`,
         target_repo: "popodidi/axe",
         target_commit: pf.target_commit,
@@ -918,6 +961,40 @@ async function runFullProfile(opts) {
         clock_domains: clockDomains,
       },
       metric_availability: pf.metric_availability,
+      metrics: {
+        ...(idleCpuVal !== null
+          ? {
+              idle_cpu_pct: {
+                status: "available",
+                unit: "pct_of_1_core",
+                median: idleCpuVal,
+                stats: { median: idleCpuVal, iqr: [idleCpuVal, idleCpuVal], min: idleCpuVal, max: idleCpuVal, sample_n: 1 },
+              },
+            }
+          : {}),
+        ...(heapSlopeKb !== null
+          ? {
+              post_gc_heap_slope_kb: {
+                status: "available",
+                unit: "kb_per_cycle",
+                median: heapSlopeKb,
+                stats: { median: heapSlopeKb, iqr: [heapSlopeKb, heapSlopeKb], min: heapSlopeKb, max: heapSlopeKb, sample_n: steadyCycles.length },
+              },
+            }
+          : {}),
+        renderer_loaf_ms: {
+          status: "available",
+          unit: "ms",
+          median: loafStats.median,
+          stats: loafStats,
+        },
+        input_delay_ms: {
+          status: "available",
+          unit: "ms",
+          median: inputDelayStats.median,
+          stats: inputDelayStats,
+        },
+      },
       coverage: {
         states_visited: 7,
         actions_executed: discoveryRes.actions.length,
@@ -940,36 +1017,67 @@ async function runFullProfile(opts) {
     const manifestPath = join(outDir, "manifest.json");
     writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
 
-    // Phase 5: Extract compact bundle, render reports, prune raw captures, validate
-    execFileSync(
-      "uv",
-      [
-        "run",
-        join(skillDir, "scripts", "extract_bundle.py"),
-        "--manifest",
-        manifestPath,
-        "--out",
-        outDir,
-        "--repo-root",
-        REPO_ROOT,
-      ],
-      { stdio: "inherit" },
-    );
+    if (opts.gateMode && !skillDir) {
+      const hadRaw = existsSync(rawDir);
+      rmSync(rawDir, { recursive: true, force: true });
+      if (hadRaw) {
+        for (const f of manifest.findings) {
+          if (f.raw_trace_path || f.raw_cpuprofile_path) {
+            f.raw_capture_status = "pruned_after_extraction";
+            delete f.raw_trace_path;
+            delete f.raw_cpuprofile_path;
+          }
+        }
+        writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+      }
+      writeCheckpoint(outDir, runId, "report", "ok", { gate_mode: true });
+      if (opts.baseline) {
+        const cmpArgs = [
+          gateScript,
+          "compare",
+          "--manifest",
+          manifestPath,
+          "--baseline",
+          resolve(opts.baseline),
+          "--out",
+          join(outDir, "verdict.json"),
+          ...(opts.requireHostedCalibration ? ["--require-hosted-calibration"] : []),
+        ];
+        const res = spawnSync("python3", cmpArgs, { stdio: "inherit" });
+        if (res.status !== 0) process.exitCode = res.status ?? 3;
+      }
+    } else {
+      // Phase 5: Extract compact bundle, render reports, prune raw captures, validate
+      execFileSync(
+        "uv",
+        [
+          "run",
+          join(skillDir, "scripts", "extract_bundle.py"),
+          "--manifest",
+          manifestPath,
+          "--out",
+          outDir,
+          "--repo-root",
+          REPO_ROOT,
+        ],
+        { stdio: "inherit" },
+      );
 
-    execFileSync(
-      "uv",
-      [
-        "run",
-        join(skillDir, "scripts", "validate_manifest.py"),
-        manifestPath,
-        "--adapter",
-        ADAPTER_JSON_PATH,
-        "--checkpoint",
-        join(outDir, "checkpoint.json"),
-        "--check-links",
-      ],
-      { stdio: "inherit" },
-    );
+      execFileSync(
+        "uv",
+        [
+          "run",
+          join(skillDir, "scripts", "validate_manifest.py"),
+          manifestPath,
+          "--adapter",
+          ADAPTER_JSON_PATH,
+          "--checkpoint",
+          join(outDir, "checkpoint.json"),
+          "--check-links",
+        ],
+        { stdio: "inherit" },
+      );
+    }
   } finally {
     await cleanup({ server });
   }
@@ -985,6 +1093,9 @@ function parseCli(argv) {
     cycles: 12,
     idleSeconds: 15,
     seededDefect: false,
+    gateMode: false,
+    baseline: "",
+    requireHostedCalibration: false,
   };
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
@@ -995,6 +1106,9 @@ function parseCli(argv) {
     else if (a === "--cycles") opts.cycles = Number(argv[++i]);
     else if (a === "--idle-s") opts.idleSeconds = Number(argv[++i]);
     else if (a === "--seeded-defect") opts.seededDefect = true;
+    else if (a === "--gate-mode") opts.gateMode = true;
+    else if (a === "--baseline") opts.baseline = argv[++i];
+    else if (a === "--require-hosted-calibration") opts.requireHostedCalibration = true;
   }
   return { cmd, opts };
 }

@@ -36,12 +36,14 @@ export const COMMAND = "npm -w axe-desktop test";
 
 afterEach(async () => {
   cleanup();
+  delete document.documentElement.dataset.theme;
   await act(() => new Promise((r) => setTimeout(r, 0)));
 });
 
 export function mountApp(api: MockApi, mic: FakeMic = new FakeMic()) {
   cleanup();
   document.body.innerHTML = "";
+  delete document.documentElement.dataset.theme;
   const hud = createHud();
   const user = userEvent.setup({ delay: null });
   const view = render(<App api={api} hud={hud} recorder={mic} />);

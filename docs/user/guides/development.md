@@ -72,3 +72,30 @@ A build's `artifact` is `$AXE_ARTIFACT` when set at build time (a release
 build sets `v<tag>`: `.github/workflows/release.yml` and the `Dockerfile`'s
 `AXE_ARTIFACT` argument), else `sha-<commit>`, else `v<version>` when no commit
 is known (`crates/axe-core/build.rs`).
+
+## Tagged release gate
+
+Tagged `v*` releases (`.github/workflows/release.yml`) run the reusable
+Stage 1 candidate gate (`.github/workflows/release-gate.yml`) before building
+or publishing any release assets (rolling `edge` / `sha-*` builds in
+`.github/workflows/image.yml` remain unchanged):
+
+- **Candidate identity & safe reuse** (`scripts/release_gate_evidence.py`):
+  explicitly checks out and verifies the requested 40-hex candidate SHA, binds
+  evidence to code, lockfiles, workflow, and profiling config hashes, and
+  reuses a verified pre-tag run only when every binding and job conclusion
+  matches within 24 hours (failing closed to a full inline gate otherwise).
+- **Stage 1 checks**: unchanged `.github/workflows/ci.yml` (`full: true`),
+  existing Rust and TypeScript model-based tests with a reproducible fresh
+  candidate seed (`PROPTEST_RNG_SEED` and `AXE_MBT_SEED`, including
+  `crates/axe/tests/node_isolation.rs`), real Electron end-to-end checks
+  (`desktop` `test:electron` under `xvfb`), a native `macos-15` arm64 Rust and
+  `test:macos` capability probe, and self-contained synthetic real-clock
+  profiling (`web/perf/adapter.mjs`, `desktop/perf/adapter.mjs`,
+  `scripts/perf_gate.py`).
+- **Remaining Stage 2 gaps**: additional Rust behavioral model-based suites
+  (task lifecycle/deps/abort, services/routines, self-upgrade/rollback,
+  tunnels) and rendered Electron full-layer MBT are tracked separately and
+  reported as `not_yet_implemented` in `release-gate-evidence.json`. Hardware
+  GPU presentation and native macOS `powermetrics` metrics remain reported as
+  `unavailable` on hosted VMs.
