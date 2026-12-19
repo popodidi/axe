@@ -1,16 +1,16 @@
 /**
  * Bundled `axe.task` preset (`canvas.component.v1`, Tier 1, read-only per D5).
  *
- * Directly reuses the shared control-plane `side-pane.tsx` presentation
- * primitives from `@axe-os/ui` (`Facts`, `Chips`, `PaneSection`, `Tabs`,
- * `Alert`, `Skeleton`, `fullDate`; `StateBadge` renders once in the seamless
+ * Directly reuses the shared control-plane presentation primitives from
+ * `@axe-os/ui` (`PaneSection`, `Tabs`, `Alert`, `Skeleton`, `StatusIcon`,
+ * `fullDate`, `formatTaskStateLabel`; `StateBadge` renders once in the seamless
  * pane header). Single title/status hierarchy — never duplicates title in the
  * pane header or status badge in the body.
  */
 import { useEffect, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Alert, Chips, Facts, fullDate, PaneSection, Skeleton, Tabs } from "@axe-os/ui";
+import { Alert, formatTaskStateLabel, fullDate, PaneSection, Skeleton, StatusIcon, Tabs } from "@axe-os/ui";
 import type { TaskDetailSnapshot, TaskEventsSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useAxe } from "../../api";
@@ -25,6 +25,7 @@ function headerTone(state: string): "neutral" | "info" | "warning" | "danger" {
     case "escalated":
       return "danger";
     case "blocked":
+    case "waiting":
       return "warning";
     case "in_progress":
       return "info";
@@ -71,7 +72,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
       host.setTitle(idLabel, { text: "Error", tone: "danger" });
     } else if (task) {
       host.setReadiness("ready");
-      host.setTitle(`#${task.id}`, { text: task.state, tone: headerTone(task.state) });
+      host.setTitle(`#${task.id}`, { text: formatTaskStateLabel(task.state), tone: headerTone(task.state) });
     }
   }, [host, taskId, taskSnap, task]);
 
@@ -107,6 +108,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
 
   const artifacts = events.filter((e) => e.kind === "artifact" && e.body);
   const runs = events.filter((e) => e.kind === "run_start" || e.kind === "run_end");
+  const statusLabel = formatTaskStateLabel(task.state);
 
   const mdComponents: Components = {
     a: ({ href, children }) => (
@@ -125,6 +127,62 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   return (
     <div className={styles.root} data-testid={`task-preset-${pane.paneId}`}>
       <h2 className={styles.title}>{task.title}</h2>
+
+      <div className={styles.summary} data-testid={`task-summary-${pane.paneId}`}>
+        {task.state === "escalated" && (
+          <div
+            className={styles.callout}
+            role="note"
+            aria-label={`Status: ${statusLabel}. Awaiting owner action`}
+          >
+            <span className={styles.calloutIcon} aria-hidden="true">
+              <StatusIcon state="escalated" />
+            </span>
+            <span className={styles.calloutText}>
+              Awaiting owner action — read-only here. Resolve or approve in Chat or via CLI.
+            </span>
+          </div>
+        )}
+
+        <dl className={styles.meta} aria-label="Task metadata">
+          <div className={styles.metaRow}>
+            <div className={styles.metaItem}>
+              <dt className={styles.metaLabel}>Owner</dt>
+              <dd className={styles.metaValue}>{task.owner || "—"}</dd>
+            </div>
+            {task.repos && task.repos.length > 0 && (
+              <div className={styles.metaItem}>
+                <dt className={styles.metaLabel}>Repos</dt>
+                <dd className={`${styles.metaValue} ${styles.metaMono}`}>{task.repos.join(", ")}</dd>
+              </div>
+            )}
+            <div className={styles.metaItem}>
+              <dt className={styles.metaLabel}>Runs</dt>
+              <dd className={styles.metaValue}>{String(task.runs)}</dd>
+            </div>
+            <div className={styles.metaItem}>
+              <dt className={styles.metaLabel}>Updated</dt>
+              <dd className={styles.metaValue}>{fullDate(task.updated_at)}</dd>
+            </div>
+          </div>
+          <div className={styles.metaLabelsRow}>
+            <dt className={styles.metaLabel}>Labels</dt>
+            <dd className={styles.metaLabelsValue}>
+              {task.labels.length > 0 ? (
+                <span className={styles.labelChips}>
+                  {task.labels.map((label) => (
+                    <span key={label} className={styles.labelChip}>
+                      {label}
+                    </span>
+                  ))}
+                </span>
+              ) : (
+                <span className={styles.metaEmpty}>—</span>
+              )}
+            </dd>
+          </div>
+        </dl>
+      </div>
 
       <Tabs
         aria-label="Task sections"
@@ -151,36 +209,18 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
         }}
       />
 
-      {task.state === "escalated" && (
-        <div className={styles.callout} role="note">
-          Awaiting owner gate — read-only in Canvas v1. Use Side Chat or Portal to resolve or approve.
-        </div>
-      )}
-
       {tab === "spec" && (
-        <>
-          <Facts
-            className={styles.facts}
-            items={[
-              { label: "Owner", value: task.owner || "—" },
-              task.repos && task.repos.length > 0 ? { label: "Repos", value: task.repos.join(", "), mono: true } : null,
-              { label: "Runs", value: String(task.runs) },
-              { label: "Updated", value: fullDate(task.updated_at) },
-              { label: "Labels", value: <Chips items={task.labels} />, wide: true },
-            ]}
-          />
-          <PaneSection title="Specification">
-            {task.detail ? (
-              <div className={styles.spec}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
-                  {task.detail}
-                </ReactMarkdown>
-              </div>
-            ) : (
-              <p className={styles.empty}>No specification body.</p>
-            )}
-          </PaneSection>
-        </>
+        <PaneSection title="Specification">
+          {task.detail ? (
+            <div className={styles.spec}>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={mdComponents}>
+                {task.detail}
+              </ReactMarkdown>
+            </div>
+          ) : (
+            <p className={styles.empty}>No specification body.</p>
+          )}
+        </PaneSection>
       )}
 
       {tab === "artifacts" && (

@@ -93,8 +93,9 @@ test("full-area chat transitions to side preserving draft, opens >=5 links alter
   await expect(taskHeader).toContainText("#4101");
   await expect(taskHeader).not.toContainText("Verify canary rollout");
   await expect(taskPane.getByRole("heading", { level: 2, name: "Verify canary rollout" })).toBeVisible();
-  await expect(taskHeader).toContainText("in_progress");
-  await expect(taskPane.getByText(/^in_progress$/i)).toHaveCount(1);
+  await expect(taskHeader).toContainText("In progress");
+  await expect(taskPane.getByText(/^In progress$/)).toHaveCount(1);
+  await expect(taskPane.getByText("in_progress")).toHaveCount(0);
   const dirsAfter3 = await page.locator('[data-testid^="canvas-split-"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-direction")));
   expect(dirsAfter3).toContain("vertical");
 
@@ -621,4 +622,52 @@ test("task specification Markdown lists keep markers inside content bounds with 
   await assertTaskSpecGeometry("dark", true);
   await assertTaskSpecGeometry("light", false);
   await assertTaskSpecGeometry("dark", false);
+});
+
+test("task pane places compact summary and awaiting-owner notice above tabs across all tabs without narrow overflow", async ({ page }) => {
+  await openCanvasLab(page);
+
+  await page.getByTestId("hud").getByRole("link", { name: "Task 4102" }).click();
+  const paneId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
+  const pane = page.getByTestId(`canvas-pane-${paneId}`);
+  const header = page.getByTestId(`pane-header-${paneId}`);
+
+  await expect(header).toContainText("Escalated");
+  await expect(header).not.toContainText("escalated");
+
+  const title = pane.getByRole("heading", { level: 2 });
+  const summary = pane.getByTestId(`task-summary-${paneId}`);
+  const note = pane.getByRole("note", { name: /Status: Escalated/i });
+  const meta = pane.getByLabel("Task metadata");
+  const tablist = pane.getByRole("tablist", { name: "Task sections" });
+
+  await expect(note).toBeVisible();
+  await expect(note).not.toContainText(/portal/i);
+  await expect(meta).toBeVisible();
+
+  const [titleBox, summaryBox, tablistBox, metaBox] = await Promise.all([
+    title.boundingBox(),
+    summary.boundingBox(),
+    tablist.boundingBox(),
+    meta.boundingBox(),
+  ]);
+  expect(titleBox!.y + titleBox!.height).toBeLessThanOrEqual(summaryBox!.y + 1);
+  expect(summaryBox!.y + summaryBox!.height).toBeLessThanOrEqual(tablistBox!.y + 1);
+  expect(metaBox!.height).toBeLessThan(90);
+
+  // Summary persists across every tab without duplicating metadata.
+  for (const tabName of [/^Artifacts/, /^Events/, /^Runs/, /^Spec$/]) {
+    await pane.getByRole("tab", { name: tabName }).click();
+    await expect(summary).toBeVisible();
+    await expect(pane.getByLabel("Task metadata")).toHaveCount(1);
+  }
+
+  // Narrow pane wraps cleanly with zero horizontal overflow.
+  await page.setViewportSize({ width: 760, height: 820 });
+  await expect(summary).toBeVisible();
+  const overflow = await pane.evaluate((el) => {
+    const body = el.querySelector('[data-testid^="task-preset-"]') as HTMLElement | null;
+    return body ? body.scrollWidth - body.clientWidth : 0;
+  });
+  expect(overflow).toBeLessThanOrEqual(0);
 });
