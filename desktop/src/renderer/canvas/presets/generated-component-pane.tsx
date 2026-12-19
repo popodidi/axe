@@ -8,7 +8,7 @@
  * remounting, and renders a calm recovery view if the sandbox process crashes
  * or fails to load.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import type { ComponentBounds, ComponentPaneState } from "../../../shared/component-sandbox";
 import { useAxe } from "../../api";
@@ -33,6 +33,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
   const viewportRef = useRef<HTMLDivElement>(null);
   const lastBoundsRef = useRef<ComponentBounds | null>(null);
   const mountedRef = useRef(false);
+  const wasVisibleRef = useRef(host.visible);
 
   const measureBounds = useCallback((): ComponentBounds => {
     const el = viewportRef.current;
@@ -156,22 +157,45 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
   }, [api, pane.paneId, manifest?.id, manifest?.version, mountSeq]);
 
   // Keep native `WebContentsView` bounds synced on resize/scroll/layout changes.
-  useEffect(() => {
+  // Hide synchronously before paint; defer hidden -> visible re-attach until after paint.
+  useLayoutEffect(() => {
     if (!api.componentSetBounds) return;
+    const prevVisible = wasVisibleRef.current;
+    wasVisibleRef.current = shouldShowNative;
+
+    if (!shouldShowNative) {
+      const zero: ComponentBounds = { x: 0, y: 0, width: 0, height: 0 };
+      lastBoundsRef.current = zero;
+      api.componentSetBounds(pane.paneId, zero, false);
+      return;
+    }
+
     const sync = () => {
       const b = measureBounds();
       if (!boundsEqual(lastBoundsRef.current, b)) {
         lastBoundsRef.current = b;
       }
-      api.componentSetBounds?.(pane.paneId, b, shouldShowNative);
+      api.componentSetBounds?.(pane.paneId, b, true);
     };
-    sync();
+
+    let raf1 = 0;
+    let raf2 = 0;
+    if (!prevVisible) {
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => sync());
+      });
+    } else {
+      sync();
+    }
+
     const el = viewportRef.current;
     const ro = el && typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
     if (el && ro) ro.observe(el);
     window.addEventListener("resize", sync);
     const id = window.setInterval(sync, 250);
     return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
       ro?.disconnect();
       window.removeEventListener("resize", sync);
       window.clearInterval(id);

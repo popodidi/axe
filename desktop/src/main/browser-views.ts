@@ -695,6 +695,16 @@ export class BrowserViewManager {
     }
   }
 
+  /** Defense-in-depth: hide & detach any view that does not belong to the active tab. */
+  hideInactivePanes(activeTabPaneIds: ReadonlySet<string>): void {
+    for (const [paneId, managed] of this.views.entries()) {
+      if (!activeTabPaneIds.has(paneId) && (managed.visible || managed.attached)) {
+        managed.visible = false;
+        this.syncViewVisibility(managed);
+      }
+    }
+  }
+
   /** Returns visible & attached browser views for composite RC screenshot capture. */
   getVisibleViews(): { paneId: string; bounds: BrowserBounds; capturePage: () => Promise<NativeImage> }[] {
     const out: { paneId: string; bounds: BrowserBounds; capturePage: () => Promise<NativeImage> }[] = [];
@@ -1157,7 +1167,10 @@ export class BrowserViewManager {
       managed.view.setBounds(managed.bounds);
       managed.view.setVisible?.(true);
     } else {
+      const wc = managed.view.webContents;
+      const wasFocused = managed.attached && !wc.isDestroyed() && !!wc.isFocused?.();
       managed.view.setVisible?.(false);
+      managed.view.setBounds(EMPTY_BOUNDS);
       if (managed.attached && this.host) {
         try {
           this.host.removeChildView(managed.view);
@@ -1165,6 +1178,9 @@ export class BrowserViewManager {
           // Ignore if host destroyed.
         }
         managed.attached = false;
+      }
+      if (wasFocused) {
+        this.deps.onFocusedViewDestroyed?.();
       }
     }
 

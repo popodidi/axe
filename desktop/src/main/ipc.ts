@@ -200,14 +200,21 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       d.workspaces.set(P.activator.state.activeId ?? "none", clean);
       if (d.browserViews || d.componentViews) {
         const active = new Set<string>();
+        let activeTabPanes: Set<string> | null = null;
         if (clean && typeof clean === "object" && !Array.isArray(clean)) {
-          const obj = clean as { panes?: unknown; tabs?: unknown };
+          const obj = clean as { panes?: unknown; tabs?: unknown; activeTabId?: unknown };
           if (Array.isArray(obj.tabs)) {
+            activeTabPanes = new Set<string>();
             for (const tab of obj.tabs) {
               if (tab && typeof tab === "object" && !Array.isArray(tab)) {
-                const tp = (tab as { panes?: unknown }).panes;
+                const tabObj = tab as { id?: unknown; panes?: unknown };
+                const tp = tabObj.panes;
                 if (tp && typeof tp === "object" && !Array.isArray(tp)) {
-                  for (const id of Object.keys(tp as Record<string, unknown>)) active.add(id);
+                  const isActiveTab = typeof obj.activeTabId === "string" && tabObj.id === obj.activeTabId;
+                  for (const id of Object.keys(tp as Record<string, unknown>)) {
+                    active.add(id);
+                    if (isActiveTab) activeTabPanes.add(id);
+                  }
                 }
               }
             }
@@ -217,6 +224,10 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
         }
         d.browserViews?.reconcilePanes(active);
         d.componentViews?.reconcilePanes(active);
+        if (activeTabPanes) {
+          d.browserViews?.hideInactivePanes(activeTabPanes);
+          d.componentViews?.hideInactivePanes(activeTabPanes);
+        }
       }
     } catch {
       // Invalid workspace state is dropped.

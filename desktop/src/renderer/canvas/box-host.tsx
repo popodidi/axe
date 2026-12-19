@@ -8,7 +8,7 @@
  * - Bounds persisted UI state (`getState`/`setState`) to <= 16 KiB JSON.
  * - Routes `openResource` through central `dispatchAppLink` anchored at `paneId`.
  */
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import type {
   CanvasBoxHost,
@@ -74,8 +74,9 @@ export function useCanvasBoxHost({
   const resizeListenersRef = useRef(new Set<(rect: { width: number; height: number }) => void>());
   const hubSubsRef = useRef(new Set<{ spec: ViewSpec; listener: () => void; unsub: () => void }>());
 
-  // Sync reactive host state and notify listeners on changes.
-  useEffect(() => {
+  // Sync reactive host state and notify listeners synchronously before paint so
+  // native child WebContentsViews detach immediately when switching away from a tab.
+  useLayoutEffect(() => {
     const prev = stateRef.current;
     const configChanged = prev.configRev !== pane.configRev || prev.config !== pane.config || prev.bindings !== pane.bindings;
     const visChanged = prev.visible !== visible;

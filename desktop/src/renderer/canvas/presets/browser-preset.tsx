@@ -7,7 +7,7 @@
  * profile's `persist:axe-browser-<profile>` session partition (zero hub/privileged
  * IPC in the external web page).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { TunnelsDetailSnapshot } from "@axe-os/data-hub";
 import { StateBadge, type Tone } from "@axe-os/ui";
 import {
@@ -121,6 +121,7 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
   const viewportRef = useRef<HTMLDivElement>(null);
   const lastBoundsRef = useRef<BrowserBounds | null>(null);
   const mountedRef = useRef(false);
+  const wasVisibleRef = useRef(host.visible);
 
   useEffect(() => {
     zoomFactorRef.current = zoomFactor;
@@ -310,15 +311,40 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
   }, [api, bindings, pane.paneId]);
 
   // Push bounds & visibility updates to Main whenever layout changes.
-  useEffect(() => {
+  // Hide synchronously before paint (`useLayoutEffect`) so an inactive tab's native
+  // `WebContentsView` can never linger over the newly selected tab; when transitioning
+  // hidden -> visible, wait for the active tab's DOM frame to paint before re-attaching
+  // the native view so it never flashes over the previous tab's compositor frame.
+  useLayoutEffect(() => {
     if (!api.browserSetBounds) return;
+    const prevVisible = wasVisibleRef.current;
+    wasVisibleRef.current = shouldShowNative;
+
+    if (!shouldShowNative) {
+      const zero: BrowserBounds = { x: 0, y: 0, width: 0, height: 0 };
+      lastBoundsRef.current = zero;
+      api.browserSetBounds(pane.paneId, zero, false);
+      return;
+    }
+
     const sync = (force = false) => {
       const next = measureBounds();
       if (!force && boundsEqual(lastBoundsRef.current, next)) return;
       lastBoundsRef.current = next;
-      api.browserSetBounds?.(pane.paneId, next, shouldShowNative);
+      api.browserSetBounds?.(pane.paneId, next, true);
     };
-    sync(true);
+
+    let raf1 = 0;
+    let raf2 = 0;
+    if (!prevVisible) {
+      // Wait for Chromium to commit and paint the active tab before attaching the native view.
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => sync(true));
+      });
+    } else {
+      sync(true);
+      raf1 = requestAnimationFrame(() => sync(false));
+    }
 
     const el = viewportRef.current;
     const ro = typeof ResizeObserver !== "undefined" && el ? new ResizeObserver(() => sync(false)) : null;
@@ -326,9 +352,9 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
     const onWin = () => sync(false);
     window.addEventListener("resize", onWin);
     window.addEventListener("axe:canvas-bounds", onWin);
-    const raf = requestAnimationFrame(() => sync(false));
     return () => {
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
       ro?.disconnect();
       window.removeEventListener("resize", onWin);
       window.removeEventListener("axe:canvas-bounds", onWin);

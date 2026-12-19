@@ -35,6 +35,13 @@ function startFixtureServer(): Promise<{ server: Server; url: string }> {
 <body style="margin:0;padding:24px;background:#1d2433;color:#f4f7ff;font-family:system-ui,sans-serif">
   <h1>Synthetic Browser Pane</h1>
   <p>Load count: ${fixtureLoadCount}</p>
+  <script>
+    window.__clicks = 0;
+    window.__keys = 0;
+    document.addEventListener("pointerdown", () => { window.__clicks++; });
+    document.addEventListener("click", () => { window.__clicks++; });
+    document.addEventListener("keydown", () => { window.__keys++; });
+  </script>
 </body>
 </html>`);
     });
@@ -50,6 +57,13 @@ function startFixtureServer(): Promise<{ server: Server; url: string }> {
 async function saveShot(app: ElectronApplication, page: Page, name: string) {
   if (!galleryDir) return;
   mkdirSync(galleryDir, { recursive: true });
+  // Ensure the renderer compositor has painted the latest React commit before capturing.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
   const captured = await app.evaluate(async ({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
     const mainImg = await win.webContents.capturePage();
@@ -111,6 +125,47 @@ async function attachedChildViewCount(app: ElectronApplication): Promise<number>
         webContents?: { id: number };
       }[]
     ).filter((c) => c.webContents && c.webContents.id !== win.webContents.id && c.getBounds().width > 0).length;
+  });
+}
+
+async function totalChildViewCount(app: ElectronApplication): Promise<number> {
+  return app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    return (
+      win.contentView.children as unknown as {
+        webContents?: { id: number };
+      }[]
+    ).filter((c) => c.webContents && c.webContents.id !== win.webContents.id).length;
+  });
+}
+
+async function firstChildViewBounds(
+  app: ElectronApplication,
+): Promise<{ x: number; y: number; width: number; height: number } | null> {
+  return app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const child = (
+      win.contentView.children as unknown as {
+        getBounds(): { x: number; y: number; width: number; height: number };
+        webContents?: { id: number };
+      }[]
+    ).find((c) => c.webContents && c.webContents.id !== win.webContents.id && c.getBounds().width > 0);
+    return child ? child.getBounds() : null;
+  });
+}
+
+async function childViewInputCounts(app: ElectronApplication): Promise<{ clicks: number; keys: number; focused: boolean }> {
+  return app.evaluate(async ({ webContents, BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const browserWc = webContents
+      .getAllWebContents()
+      .find((wc) => wc.id !== win.webContents.id && wc.getURL().startsWith("http://127.0.0.1:"));
+    if (!browserWc) return { clicks: -1, keys: -1, focused: false };
+    const counts = (await browserWc.executeJavaScript("({ clicks: window.__clicks || 0, keys: window.__keys || 0 })")) as {
+      clicks: number;
+      keys: number;
+    };
+    return { ...counts, focused: browserWc.isFocused() };
   });
 }
 
@@ -207,8 +262,32 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await expect.poll(() => attachedChildViewCount(app), { timeout: 10_000 }).toBe(1);
     await expect.poll(() => fixtureLoadCount, { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
     const loadsAfterTab1 = fixtureLoadCount;
+    const browserBounds = await firstChildViewBounds(app);
+    expect(browserBounds).not.toBeNull();
+    const browserCenter = {
+      x: Math.round(browserBounds!.x + browserBounds!.width / 2),
+      y: Math.round(browserBounds!.y + browserBounds!.height / 2),
+    };
 
-    // 3. Press native Cmd/Ctrl-T -> creates & selects blank Tab 2, hides Tab 1's native WebContentsView without destroying/reloading it!
+    // Focus the active browser child view and send real Electron input events to it,
+    // proving it receives focus & input while Tab 1 is active.
+    await app.evaluate(({ webContents, BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      const browserWc = webContents
+        .getAllWebContents()
+        .find((wc) => wc.id !== win.webContents.id && wc.getURL().startsWith("http://127.0.0.1:"));
+      if (!browserWc) throw new Error("browser webContents not found");
+      browserWc.focus();
+      browserWc.sendInputEvent({ type: "mouseDown", x: 20, y: 20, button: "left", clickCount: 1 });
+      browserWc.sendInputEvent({ type: "mouseUp", x: 20, y: 20, button: "left", clickCount: 1 });
+      browserWc.sendInputEvent({ type: "keyDown", keyCode: "A" });
+      browserWc.sendInputEvent({ type: "keyUp", keyCode: "A" });
+    });
+    await expect.poll(async () => (await childViewInputCounts(app)).clicks, { timeout: 5_000 }).toBeGreaterThan(0);
+    await expect.poll(async () => (await childViewInputCounts(app)).keys, { timeout: 5_000 }).toBeGreaterThan(0);
+
+    // 3. Press native Cmd/Ctrl-T -> creates & selects blank Tab 2, detaches Tab 1's native WebContentsView
+    //    without destroying/reloading it, and restores focus to the main window!
     await app.evaluate(({ BrowserWindow }, mods) => {
       const w = BrowserWindow.getAllWindows()[0];
       w.webContents.sendInputEvent({ type: "keyDown", keyCode: "T", modifiers: mods });
@@ -218,14 +297,65 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(2);
     await expect(page.getByTestId("canvas-empty")).toBeVisible({ timeout: 5_000 });
     await expect.poll(() => attachedChildViewCount(app), { timeout: 5_000 }).toBe(0);
+    await expect.poll(() => totalChildViewCount(app), { timeout: 5_000 }).toBe(0);
 
     // Open beta.md in Tab 2 so both tabs are populated.
     await page.getByRole("button", { name: /Release Checklist|notes\/beta\.md/ }).first().click();
     await expect(page.locator('[data-testid="canvas-workspace"] [data-component-id="axe.doc"]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-testid="canvas-workspace"]')).toContainText("Release Checklist");
+
+    // Real Electron inactive native-view isolation check on Tab 2:
+    // - zero child views attached to BrowserWindow.contentView
+    // - hidden browser WebContentsView is not focused and cannot receive pointer or key input
+    //   when clicking/typing at its former coordinates over Tab 2's document!
+    const countsBeforeInactiveClick = await childViewInputCounts(app);
+    expect(countsBeforeInactiveClick.focused).toBe(false);
+    await page.mouse.click(browserCenter.x, browserCenter.y);
+    await page.keyboard.press("KeyA");
+    await page.waitForTimeout(150);
+    const countsAfterInactiveClick = await childViewInputCounts(app);
+    expect(countsAfterInactiveClick.clicks).toBe(countsBeforeInactiveClick.clicks);
+    expect(countsAfterInactiveClick.keys).toBe(countsBeforeInactiveClick.keys);
+    expect(countsAfterInactiveClick.focused).toBe(false);
+    expect(await totalChildViewCount(app)).toBe(0);
+
+    // Rapid tab switches (Tab 1 -> Tab 2 -> Tab 1 -> Tab 2) must settle cleanly with zero
+    // lingering native child view over Tab 2 and zero reload of Tab 1's browser page.
+    const tab1Btn = page.locator('[role="tab"][data-tab-id]').first();
+    const tab2Btn = page.locator('[role="tab"][data-tab-id]').nth(1);
+    await tab1Btn.click();
+    await tab2Btn.click();
+    await tab1Btn.click();
+    await tab2Btn.click();
+    await expect(tab2Btn).toHaveAttribute("aria-selected", "true");
+    await expect.poll(() => totalChildViewCount(app), { timeout: 5_000 }).toBe(0);
+    await page.waitForTimeout(200);
+    expect(await totalChildViewCount(app)).toBe(0);
+    await page.mouse.click(browserCenter.x, browserCenter.y);
+    const countsAfterRapid = await childViewInputCounts(app);
+    expect(countsAfterRapid.clicks).toBe(countsBeforeInactiveClick.clicks);
+    expect(countsAfterRapid.focused).toBe(false);
+    expect(fixtureLoadCount).toBe(loadsAfterTab1);
+    // Pixel-level confirmation on Tab 2: the former browser region is light document surface,
+    // NOT the dark #1d2433 native browser view.
+    const tab2PixelRgb = await app.evaluate(
+      async ({ BrowserWindow }, pt) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        const img = await win.webContents.capturePage({ x: pt.x, y: pt.y, width: 1, height: 1 });
+        const bmp = img.toBitmap();
+        return { b: bmp[0] ?? 0, g: bmp[1] ?? 0, r: bmp[2] ?? 0 };
+      },
+      browserCenter,
+    );
+    expect(tab2PixelRgb.r).toBeGreaterThan(200);
+    expect(tab2PixelRgb.g).toBeGreaterThan(200);
+    expect(tab2PixelRgb.b).toBeGreaterThan(200);
+    await saveShot(app, page, "01b-light-tab2-doc-isolated");
 
     // Switch back to Tab 1 -> browser WebContentsView re-attaches WITHOUT reloading!
-    const tab1Btn = page.locator('[role="tab"][data-tab-id]').first();
     await tab1Btn.click();
+    await expect(tab1Btn).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('[data-testid="canvas-workspace"] [data-component-id="axe.browser"]')).toBeVisible({ timeout: 5_000 });
     await expect.poll(() => attachedChildViewCount(app), { timeout: 5_000 }).toBe(1);
     expect(fixtureLoadCount).toBe(loadsAfterTab1);
 
@@ -296,6 +426,11 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await expect(page.getByTestId("cmdk")).toBeVisible();
     await page.locator('[role="option"]', { hasText: "cos" }).first().click({ modifiers: [PRIMARY_MOD] });
     await expect.poll(() => page.locator('[role="tab"][data-tab-id]').count(), { timeout: 5_000 }).toBe(tabCountBefore + 1);
+    await expect(page.getByRole("button", { name: "Switch chat (current: ops)" })).toBeVisible();
+    // Wait for the new chat tab's messages to finish loading (not stuck at "Loading...") and verify main chat stays on `ops`.
+    const newChatPane = page.locator('[data-testid="canvas-workspace"] [data-component-id="axe.chat"]');
+    await expect(newChatPane).toBeVisible({ timeout: 10_000 });
+    await expect(newChatPane).toContainText("Architecture Overview", { timeout: 15_000 });
     await expect(page.getByRole("button", { name: "Switch chat (current: ops)" })).toBeVisible();
     await saveShot(app, page, "10-cmdk-new-tab-chat");
 
