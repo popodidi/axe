@@ -229,3 +229,266 @@ fn bots_add_and_remove_only_their_own_rules() {
     assert_eq!(left.as_array().unwrap().len(), 1, "{left}");
     assert_eq!(left[0]["id"], theirs, "{left}");
 }
+
+/// A PATCH as `who` with its own key: (status, body).
+fn patch_as(s: &Server, who: &str, path: &str, body: Value) -> (u16, Value) {
+    let r = ureq::request("PATCH", &format!("{}{path}", s.url))
+        .set("Authorization", &format!("Bearer {}", key_for(&s.db, who)))
+        .send_json(body);
+    match r {
+        Ok(r) => (r.status(), r.into_json().unwrap_or(Value::Null)),
+        Err(ureq::Error::Status(c, r)) => (c, r.into_json().unwrap_or(Value::Null)),
+        Err(e) => panic!("{path}: {e}"),
+    }
+}
+
+#[test]
+fn bots_manage_own_model_effort_and_owner_created_own_area_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    seed_bot(&s.db, "x");
+    seed_bot(&s.db, "y");
+    report(
+        &s,
+        json!([
+            rt("claude-1", "claude-code", "ok"),
+            rt("antigravity-1", "antigravity", "limited"),
+            rt("codex-1", "codex", "disabled"),
+        ]),
+    );
+
+    // Owner seeds a bot=x rule and an owner=bot:x,goal=g rule.
+    let owner_bot_rule = rule_id(&s.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "bot=x",
+        "--use",
+        "claude-code:sonnet:low",
+    ]));
+    let owner_task_rule = rule_id(&s.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "owner=bot:x",
+        "--match",
+        "goal=g1",
+        "--use",
+        "claude-code",
+    ]));
+    // Owner also adds a shared rule and a bot=y rule (outside bot:x's area).
+    let shared_rule = rule_id(&s.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "label=shared",
+        "--use",
+        "claude-code",
+    ]));
+    let other_bot_rule = rule_id(&s.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "bot=y",
+        "--use",
+        "claude-code:sonnet",
+    ]));
+
+    // bot:x can add its own bot=x model/effort rule on an enabled runtime.
+    let (ok, out) = as_(
+        &s,
+        "bot:x",
+        &[
+            "rule",
+            "add",
+            "--match",
+            "bot=x",
+            "--use",
+            "claude-code:opus:high",
+        ],
+    );
+    assert!(ok, "{out}");
+    let self_rule = rule_id(&out);
+
+    // Explain and routing view reflect bot:x's self rule without duplicating it in bot_rules.
+    let explain = s.ok(&["rule", "explain", "--bot", "x"]);
+    assert!(
+        explain.contains(&format!("rule: rule:{self_rule} (bot=x) owned by bot:x")),
+        "{explain}"
+    );
+    let routing = s.get("/api/routing");
+    let bot_x = routing["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["name"] == "x")
+        .unwrap();
+    assert_eq!(bot_x["with"]["model"], "opus", "{bot_x}");
+    assert_eq!(bot_x["with"]["effort"], "high", "{bot_x}");
+    assert!(
+        routing["bot_rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["id"] != self_rule),
+        "bare bot=x rule must not be duplicated in bot_rules: {routing}"
+    );
+
+    // Disabled or unknown runtime on bot=x is refused with 403.
+    for u in ["codex:gpt-5", "opencode:openrouter/x"] {
+        let (st, v) = add_as(&s, "bot:x", json!({"bot": "x"}), &[u]);
+        assert_eq!(st, 403, "{u}: {v}");
+    }
+    // bot=y, bot=x+repo=axe, and bot=x+owner=bot:x are refused on add.
+    for m in [
+        json!({"bot": "y"}),
+        json!({"bot": "x", "repo": "axe"}),
+        json!({"bot": "x", "owner": "bot:x"}),
+    ] {
+        let (st, v) = add_as(&s, "bot:x", m.clone(), &["claude-code:opus"]);
+        assert_eq!(st, 403, "{m}: {v}");
+    }
+
+    // bot:x can remove owner-created rules confined to its own area.
+    let (ok, out) = as_(&s, "bot:x", &["rule", "rm", &owner_bot_rule.to_string()]);
+    assert!(ok, "{out}");
+    let (ok, out) = as_(&s, "bot:x", &["rule", "rm", &owner_task_rule.to_string()]);
+    assert!(ok, "{out}");
+
+    // Audit log records server-derived actor bot:x for removals.
+    let log = s.ok(&["rule", "log", "--json"]);
+    let events: Vec<Value> = serde_json::from_str(&log).unwrap();
+    for removed_id in [owner_bot_rule, owner_task_rule] {
+        assert!(
+            events.iter().any(|e| {
+                e["rule_id"] == removed_id && e["kind"] == "removed" && e["actor"] == "bot:x"
+            }),
+            "missing bot:x removal event for {removed_id}: {events:?}"
+        );
+    }
+
+    // bot:x still cannot remove shared or other-bot rules.
+    for id in [shared_rule, other_bot_rule] {
+        let (st, v) = post_as(&s, "bot:x", &format!("/api/rules/{id}/remove"), json!({}));
+        assert_eq!(st, 403, "bot:x rm {id}: {v}");
+    }
+    // bot:y cannot remove bot:x's self rule.
+    let (st, v) = post_as(
+        &s,
+        "bot:y",
+        &format!("/api/rules/{self_rule}/remove"),
+        json!({}),
+    );
+    assert_eq!(st, 403, "bot:y rm {self_rule}: {v}");
+
+    // Owner can still remove bot:x's self rule.
+    s.ok(&["rule", "rm", &self_rule.to_string()]);
+}
+
+#[test]
+fn bots_set_own_backup_runtime_on_enabled_node_runtimes_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    seed_bot(&s.db, "x");
+    seed_bot(&s.db, "y");
+
+    // Before the node reports, setting a backup fails closed with 403.
+    let (st, v) = patch_as(
+        &s,
+        "bot:x",
+        "/api/bots/x",
+        json!({"backup": "claude", "why": "before report"}),
+    );
+    assert_eq!(st, 403, "before report: {v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("has not reported"),
+        "{v}"
+    );
+
+    // Report runtimes: claude-1 (ok), antigravity-1 (limited/enabled), codex-1 (disabled).
+    report(
+        &s,
+        json!([
+            rt("claude-1", "claude-code", "ok"),
+            rt("antigravity-1", "antigravity", "limited"),
+            rt("codex-1", "codex", "disabled"),
+        ]),
+    );
+
+    // Disabled or unknown runtime is refused with 403.
+    for bad in ["codex-1", "codex", "no-such-rt"] {
+        let (st, v) = patch_as(
+            &s,
+            "bot:x",
+            "/api/bots/x",
+            json!({"backup": bad, "why": "try bad"}),
+        );
+        assert_eq!(st, 403, "backup {bad}: {v}");
+    }
+
+    // Enabled runtime succeeds, and bot_events records server-derived actor bot:x.
+    let (ok, out) = as_(
+        &s,
+        "bot:x",
+        &[
+            "bot",
+            "set",
+            "x",
+            "--backup",
+            "antigravity-1",
+            "--why",
+            "fallback when claude limited",
+        ],
+    );
+    assert!(ok, "{out}");
+    let bot_x = s.get("/api/bots/x");
+    assert_eq!(bot_x["backup"], "antigravity-1", "{bot_x}");
+
+    // Clearing backup with `none` succeeds.
+    let (ok, out) = as_(
+        &s,
+        "bot:x",
+        &[
+            "bot",
+            "set",
+            "x",
+            "--backup",
+            "none",
+            "--why",
+            "clear backup",
+        ],
+    );
+    assert!(ok, "{out}");
+    let bot_x = s.get("/api/bots/x");
+    assert!(bot_x["backup"].is_null(), "{bot_x}");
+
+    // Audit log records backup events with actor bot:x.
+    let log = s.get("/api/bots/x/events");
+    let evs = log.as_array().unwrap();
+    let backup_evs: Vec<&Value> = evs.iter().filter(|e| e["kind"] == "backup").collect();
+    assert_eq!(backup_evs.len(), 2, "{backup_evs:?}");
+    assert!(
+        backup_evs.iter().all(|e| e["actor"] == "bot:x"),
+        "{backup_evs:?}"
+    );
+
+    // Setting backup on another bot is still 403.
+    let (st, v) = patch_as(
+        &s,
+        "bot:x",
+        "/api/bots/y",
+        json!({"backup": "antigravity-1", "why": "cross bot"}),
+    );
+    assert_eq!(st, 403, "cross-bot backup: {v}");
+
+    // Primary runtime, repos, labels, and node remain 403 for bot:x.
+    for body in [
+        json!({"agent": "antigravity-1", "why": "primary"}),
+        json!({"repos": [], "why": "repos"}),
+        json!({"add_labels": ["ops"], "why": "labels"}),
+        json!({"node": "d1", "why": "node"}),
+    ] {
+        let (st, v) = patch_as(&s, "bot:x", "/api/bots/x", body.clone());
+        assert_eq!(st, 403, "{body}: {v}");
+    }
+}

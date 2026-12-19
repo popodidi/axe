@@ -158,6 +158,15 @@ pub trait Host: Send + Sync + 'static {
     fn chat_sink(&self) -> Box<dyn axe_core::messaging::EventSink + '_>;
     /// Checks whether `agent` is an enabled bot runtime on `node`.
     fn bot_runtime_ok(&self, node: &str, agent: &str) -> Result<(), ServiceError>;
+    /// Checks whether bot `owner` may set its own backup runtime to `agent` on
+    /// `node`: `node` must have reported its runtimes and the resolved runtime
+    /// must be enabled (neither pending nor disabled). 403 otherwise.
+    fn bot_backup_runtime_ok(
+        &self,
+        owner: &str,
+        node: &str,
+        agent: &str,
+    ) -> Result<(), ServiceError>;
     /// Current wake-hold status for `bot` (`GET /api/bots`, `GET /api/bots/{name}`).
     fn bot_wake_hold(&self, bot: &axe_core::bot::Bot) -> Value;
     /// Edits bot `name` (`core::Axe::bot_edit`).
@@ -660,7 +669,7 @@ fn work_denial(
         });
     Ok(match work {
         Work::NewRule(rule) => {
-            // Only a rule for the caller's own work; the runtimes it uses
+            // Only a rule for the caller's own area; the runtimes it uses
             // are checked by the handler (`Host::rule_runtimes_ok`).
             let Some(o) = me else {
                 return Ok(Some(NotYours {
@@ -680,7 +689,7 @@ fn work_denial(
                     target: "rules".into(),
                     why: format!(
                         "{who} may not add this rule: {why}; a rule of any other shape \
-                         (the default, bot=, goal=, another owner) is the owner's: ask the owner"
+                         (the default, goal=, another bot or owner) is the owner's: ask the owner"
                     ),
                 })
         }
@@ -691,14 +700,18 @@ fn work_denial(
             let Ok(r) = axe_core::rule::get(conn, n) else {
                 return Ok(None);
             };
+            let in_area = me
+                .as_deref()
+                .is_some_and(|m| axe_core::rule::in_bot_area(m, &r.matcher));
             let owner = r.owner.unwrap_or_else(|| "human".into());
-            let mine = me.as_deref() == Some(owner.as_str());
-            if mine || (owner.starts_with("bot:") && iam::check(conn, ctx, "bot.control", &owner)?)
+            if in_area
+                || (owner.starts_with("bot:") && iam::check(conn, ctx, "bot.control", &owner)?)
             {
                 return Ok(None);
             }
             let why = format!(
-                "{who} may not {action} rule {n}: rule {n} is {owner}'s; {}",
+                "{who} may not {action} rule {n}: rule {n} ({}) is outside its own area ({owner}'s); {}",
+                r.matcher,
                 ask_hint(&owner)
             );
             Some(NotYours {

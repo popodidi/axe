@@ -1020,7 +1020,6 @@ fn bots_and_task_runs_cannot_change_security_config() {
         ),
         ("POST", "/api/tokens", json!({"principal": "bot:x"})),
         ("PATCH", "/api/bots/x", json!({"agent": "q2", "why": "w"})),
-        ("PATCH", "/api/bots/x", json!({"backup": "q2", "why": "w"})),
         ("PATCH", "/api/bots/x", json!({"repos": [], "why": "w"})),
         (
             "PATCH",
@@ -1033,6 +1032,7 @@ fn bots_and_task_runs_cannot_change_security_config() {
             json!({"identity": "I2", "remove_labels": ["a"], "why": "w"}),
         ),
         ("PATCH", "/api/bots/y", json!({"agent": "q2", "why": "w"})),
+        ("PATCH", "/api/bots/y", json!({"backup": "q2", "why": "w"})),
         (
             "PUT",
             "/api/bots/x/channels/telegram",

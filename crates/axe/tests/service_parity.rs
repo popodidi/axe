@@ -231,6 +231,9 @@ impl Host for Db {
     fn bot_runtime_ok(&self, _: &str, _: &str) -> Result<(), ServiceError> {
         Ok(())
     }
+    fn bot_backup_runtime_ok(&self, _: &str, _: &str, _: &str) -> Result<(), ServiceError> {
+        Ok(())
+    }
     fn bot_wake_hold(&self, _: &axe_core::bot::Bot) -> Value {
         Value::Null
     }

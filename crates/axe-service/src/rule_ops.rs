@@ -27,7 +27,7 @@ pub static LIST: Op = Op {
 pub static ADD: Op = Op {
     id: "rule.add",
     kind: OpKind::Write,
-    summary: "Add a rule (`{\"rule\": {\"match\", \"use\", \"priority\"}}`); a bot's is its own",
+    summary: "Add a rule (`{\"rule\": {\"match\", \"use\", \"priority\"}}`); a bot's is confined to its own area",
     http: Route {
         method: "POST",
         path: "/api/rules",
@@ -45,7 +45,7 @@ pub static ADD: Op = Op {
 pub static RM: Op = Op {
     id: "rule.rm",
     kind: OpKind::Destructive,
-    summary: "Remove a rule (a bot: only its own)",
+    summary: "Remove a rule (a bot: any rule confined to its own area)",
     http: Route {
         method: "DELETE",
         path: "/api/rules/{id}",

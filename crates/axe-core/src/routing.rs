@@ -292,13 +292,13 @@ impl Routing {
                 .filter(|r| keep(r))
                 .max_by_key(|r| (r.priority, r.id))
         };
-        // A bot's rule always names `owner=` (`rule::check_bot_rule`), so
-        // these shapes are the owner's; bot rules are listed on their own.
+        // Default and label-only rules are the owner's; a bare `bot=<name>`
+        // rule may be owner- or bot-created and populates `BotRoute.with`
+        // directly (not duplicated under `bot_rules`).
         let ours = |r: &Rule| r.owner.is_none();
         let only_label =
             |r: &Rule| ours(r) && r.matcher.specificity() == 1 && r.matcher.label.is_some();
-        let only_bot =
-            |r: &Rule| ours(r) && r.matcher.specificity() == 1 && r.matcher.bot.is_some();
+        let only_bot = |r: &Rule| r.matcher.specificity() == 1 && r.matcher.bot.is_some();
         let default = |r: &Rule| ours(r) && r.matcher.specificity() == 0;
         let mut tasks = vec![TaskRoute {
             label: None,
@@ -336,6 +336,7 @@ impl Routing {
             .count();
         let bot_rules = rules
             .iter()
+            .filter(|r| !only_bot(r))
             .filter_map(|r| {
                 Some(BotRule {
                     id: r.id,
@@ -781,5 +782,26 @@ mod tests {
         stale.stale = true;
         assert!(stale.recovery_candidates("cos", false).is_empty());
         assert!(stale.recovery_candidates("cos", true).is_empty());
+    }
+
+    #[test]
+    fn bot_owned_self_rule_populates_bot_route_without_duplicating_bot_rules() {
+        let v = view(&[("claude-1", "claude", "ok"), ("codex-1", "codex", "ok")]);
+        let mut self_rule = rule(1, &["bot=cos"], "claude-code:sonnet:low");
+        self_rule.owner = Some("bot:cos".into());
+        let mut task_rule = rule(2, &["owner=bot:cos", "label=ops"], "codex");
+        task_rule.owner = Some("bot:cos".into());
+        let r = Routing::build(&v, &[bot("cos", "claude-1", None)], &[self_rule, task_rule]);
+        let cos = r.bot("cos").unwrap();
+        let with = cos
+            .with
+            .as_ref()
+            .expect("bot-owned bot=cos sets BotRoute.with");
+        assert_eq!(with.model.as_deref(), Some("sonnet"));
+        assert_eq!(with.effort.as_deref(), Some("low"));
+        // Only the task-work rule appears under bot_rules; bare bot=cos is not duplicated.
+        assert_eq!(r.bot_rules.len(), 1, "{:?}", r.bot_rules);
+        assert_eq!(r.bot_rules[0].id, 2);
+        assert_eq!(r.other_rules, 0);
     }
 }

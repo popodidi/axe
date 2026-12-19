@@ -67,21 +67,27 @@ names the fix: drop `agents`/`strategy` and pick with `axe rule add`.
 
 **Rule owners.** Every rule has an owner (`rules.owner`, `rule.rs`): the
 human owner's (every rule from before schema v49, and any the owner adds)
-or a bot's. A bot, or a task run of a task it owns, adds a rule for its
-own work only: its match must include `owner=bot:<itself>` and may add
-`label`, `workload` or `repo` (`rule::check_bot_rule`), and each `--use`
-entry needs a runtime in its node's last report that serves it and is
-neither disabled nor still being added (`bot_rule_runtimes_ok` in
-`crates/axe-server/src/server.rs`); anything else is a 403 naming what to
-ask the owner. It removes only its own rules; the owner removes any.
-Runtimes, logins, a bot's primary and backup and the default rule stay
+or a bot's. A bot, or a task run of a task it owns, adds a rule confined to its
+own area only: either bare `bot=<itself>` (its own model/effort rule) or
+`owner=bot:<itself>` plus optional `label`, `workload` or `repo`
+(`rule::check_bot_rule`), and each `--use` entry needs a runtime in its node's
+last report that serves it and is neither disabled nor still being added
+(`bot_rule_runtimes_ok` in `crates/axe-server/src/server.rs`); anything else is
+a 403 naming what to ask the owner. It may also remove any rule confined to its
+own area (`rule::in_bot_area`: `bot=<itself>` without `owner=`, or
+`owner=bot:<itself>` without `bot=`), including owner-created ones; the owner
+adds and removes any rule. A bot may set its own backup runtime
+(`axe bot set <self> --backup <rt|none>`) to an enabled runtime its node
+reports (or clear it with `none`), while runtimes, logins, a bot's primary
+runtime, repos, labels, node placement, shared rules and the default rule stay
 the owner's. Ownership does not change selection: a bot rule competes by
 specificity, then priority, then age like any other, so
 `owner=bot:x,label=writing` (two keys) beats the owner's `label=writing`
 for x's writing tasks, the owner's rule still decides every other bot's,
 and an owner rule with more keys (or as many and a higher priority, or
 newer) wins over the bot's. `axe rule list` and `explain` and
-Telegram's `/runtimes` › Routing show each rule's owner.
+Telegram's `/runtimes` › Routing show each rule's owner (a bare `bot=<name>`
+rule populates the bot's own line in Routing).
 
 **Session continuity.** Every later run resumes the first run's session with
 the agent's `resume_cmd`. A failed resume with no axe change

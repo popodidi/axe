@@ -7,10 +7,12 @@
 //!
 //! A rule has an owner (`rules.owner`): none is the human owner's (every
 //! rule from before v49, and any the owner adds); `bot:<name>` is a rule a
-//! bot added for its own work ([`check_bot_rule`]). A bot adds and removes
-//! only its own; the owner removes any. Ownership changes nothing in
-//! selection: a bot rule competes with the owner's by specificity, then
-//! priority, then age, like any other.
+//! bot added for its own area ([`check_bot_rule`]). A bot adds rules for its
+//! own area (`bot=<name>` or `owner=bot:<name>`) and removes any rule confined
+//! to its own area ([`in_bot_area`], including owner-created ones); the owner
+//! adds and removes any. Ownership changes nothing in selection: a bot rule
+//! competes with the owner's by specificity, then priority, then age, like any
+//! other.
 use crate::db::{self, Actor};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
@@ -49,32 +51,66 @@ pub(crate) fn migrate_owner(tx: &Transaction) -> Result<()> {
 /// The match keys a bot's own rule may set besides `owner=bot:<itself>`.
 pub const BOT_RULE_KEYS: [&str; 3] = ["label", "workload", "repo"];
 
-/// Why bot `owner` (`bot:<name>`) may not hold rule `r`: its match must
-/// name `owner=<owner>` and may add only [`BOT_RULE_KEYS`] (so a bot rule
-/// never reaches another principal's work, a bot's own runs, or every
-/// task as the default rule does). `None`: it may.
+/// Whether match `m` is confined strictly to bot `owner` (`bot:<name>`)'s own
+/// area: either its own bot runs (`bot=<name>`, no `owner=`) or its own task
+/// work (`owner=bot:<name>`, no `bot=`). Setting both together is vacuous and
+/// rejected; `--default`, bare `label=`/`repo=`/`workload=`/`goal=`, and rules
+/// naming another bot are outside its area.
+pub fn in_bot_area(owner: &str, m: &Match) -> bool {
+    let Some(bot_name) = owner.strip_prefix("bot:").filter(|n| !n.is_empty()) else {
+        return false;
+    };
+    let own_bot = m.bot.as_deref() == Some(bot_name) && m.owner.is_none();
+    let own_work = m.owner.as_deref() == Some(owner) && m.bot.is_none();
+    own_bot || own_work
+}
+
+/// Why bot `owner` (`bot:<name>`) may not add rule `r`: its match must name
+/// either bare `bot=<name>` (its own model/effort rule) or `owner=<owner>` plus
+/// only [`BOT_RULE_KEYS`] (so a bot rule never reaches another principal's
+/// work, another bot, or every task as the default rule does). `None`: it may.
 pub fn check_bot_rule(owner: &str, r: &NewRule) -> Option<String> {
     let m = &r.matcher;
-    if m.owner.as_deref() != Some(owner) {
-        return Some(format!(
-            "a bot's rule must match its own work: add --match owner={owner} (got match {})",
-            m
-        ));
+    let bot_name = owner.strip_prefix("bot:").filter(|n| !n.is_empty());
+    if let Some(name) = bot_name {
+        if m.bot.as_deref() == Some(name) && m.owner.is_none() {
+            let other: Vec<&str> = m
+                .keys()
+                .iter()
+                .filter(|(k, v)| v.is_some() && *k != "bot")
+                .map(|(k, _)| *k)
+                .collect();
+            if !other.is_empty() {
+                return Some(format!(
+                    "a bot's own model/effort rule matches only bot={name}: not {}",
+                    other.join(", ")
+                ));
+            }
+            return None;
+        }
     }
-    let other: Vec<&str> = m
-        .keys()
-        .iter()
-        .filter(|(k, v)| v.is_some() && *k != "owner" && !BOT_RULE_KEYS.contains(k))
-        .map(|(k, _)| *k)
-        .collect();
-    if !other.is_empty() {
-        return Some(format!(
-            "a bot's rule matches owner={owner} plus only {}: not {}",
-            BOT_RULE_KEYS.join(", "),
-            other.join(", ")
-        ));
+    if m.owner.as_deref() == Some(owner) && m.bot.is_none() {
+        let other: Vec<&str> = m
+            .keys()
+            .iter()
+            .filter(|(k, v)| v.is_some() && *k != "owner" && !BOT_RULE_KEYS.contains(k))
+            .map(|(k, _)| *k)
+            .collect();
+        if !other.is_empty() {
+            return Some(format!(
+                "a bot's rule matches owner={owner} plus only {}: not {}",
+                BOT_RULE_KEYS.join(", "),
+                other.join(", ")
+            ));
+        }
+        return None;
     }
-    None
+    let self_bot = bot_name
+        .map(|n| format!(" or --match bot={n}"))
+        .unwrap_or_default();
+    Some(format!(
+        "a bot's rule must match its own area: add --match owner={owner}{self_bot} (got match {m})"
+    ))
 }
 
 /// What a rule matches. Every set key must hold; none set is the default rule.
@@ -641,8 +677,9 @@ pub fn remove(conn: &mut Connection, actor: &Actor, id: i64) -> Result<Rule> {
     remove_owned(conn, actor, id, None)
 }
 
-/// [`remove`] by bot `by` (`bot:<name>`): only a rule it owns. `None`: the
-/// owner, who removes any rule.
+/// [`remove`] by bot `by` (`bot:<name>`): any rule confined to its own area
+/// ([`in_bot_area`], including owner-created ones). `None`: the owner, who
+/// removes any rule.
 pub fn remove_owned(
     conn: &mut Connection,
     actor: &Actor,
@@ -652,10 +689,11 @@ pub fn remove_owned(
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let old = get(&tx, id)?;
     if let Some(by) = by {
-        if old.owner.as_deref() != Some(by) {
+        if !in_bot_area(by, &old.matcher) {
             return Err(db::Forbidden(format!(
-                "{by} may not remove rule {id}: it is {}'s (a bot removes only its own rules)",
-                old.owner_name()
+                "{by} may not remove rule {id}: match {} is outside {by}'s own area (a bot removes only rules confined to bot={} or owner={by})",
+                old.matcher,
+                by.strip_prefix("bot:").unwrap_or(by)
             ))
             .into());
         }
@@ -1071,5 +1109,114 @@ mod tests {
         let rules = list(&c).unwrap();
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].uses[0].harness, "codex");
+    }
+
+    #[test]
+    fn bot_area_and_check_bot_rule_matrix() {
+        let m = |pairs: &[&str]| new(pairs, &["claude-code"], 0);
+        // Allowed on add and in_bot_area.
+        for ok in [
+            m(&["bot=x"]),
+            m(&["owner=bot:x"]),
+            m(&["owner=bot:x", "label=web"]),
+            m(&["owner=bot:x", "workload=feature", "repo=axe"]),
+        ] {
+            assert!(
+                in_bot_area("bot:x", &ok.matcher),
+                "in_bot_area: {}",
+                ok.matcher
+            );
+            assert!(
+                check_bot_rule("bot:x", &ok).is_none(),
+                "check_bot_rule: {} -> {:?}",
+                ok.matcher,
+                check_bot_rule("bot:x", &ok)
+            );
+        }
+        // Confined to own area (removable by bot) but not allowed on add.
+        for rm_only in [m(&["bot=x", "repo=axe"]), m(&["owner=bot:x", "goal=g1"])] {
+            assert!(
+                in_bot_area("bot:x", &rm_only.matcher),
+                "in_bot_area: {}",
+                rm_only.matcher
+            );
+            assert!(
+                check_bot_rule("bot:x", &rm_only).is_some(),
+                "check_bot_rule should refuse: {}",
+                rm_only.matcher
+            );
+        }
+        // Outside own area (refused on both add and rm).
+        for bad in [
+            m(&[]),
+            m(&["label=web"]),
+            m(&["repo=axe"]),
+            m(&["workload=feature"]),
+            m(&["goal=g1"]),
+            m(&["bot=y"]),
+            m(&["owner=bot:y"]),
+            m(&["owner=bot:y", "label=web"]),
+            m(&["bot=x", "owner=bot:x"]),
+            m(&["bot=x", "owner=bot:y"]),
+            m(&["bot=y", "owner=bot:x"]),
+        ] {
+            assert!(
+                !in_bot_area("bot:x", &bad.matcher),
+                "should be outside bot:x area: {}",
+                bad.matcher
+            );
+            assert!(
+                check_bot_rule("bot:x", &bad).is_some(),
+                "check_bot_rule should refuse: {}",
+                bad.matcher
+            );
+        }
+        // Non-bot owner string always fails closed.
+        assert!(!in_bot_area("human", &m(&["bot=x"]).matcher));
+        assert!(!in_bot_area("bot:", &m(&["bot=x"]).matcher));
+    }
+
+    #[test]
+    fn remove_owned_allows_own_area_including_owner_created() {
+        let mut c = conn();
+        let owner = Actor::new("human");
+        let bot_x = Actor::new("bot:x");
+        // Owner-created rules in bot:x's area.
+        let r_bot = add(&mut c, &owner, &new(&["bot=x"], &["claude-code:sonnet"], 0)).unwrap();
+        let r_work = add(
+            &mut c,
+            &owner,
+            &new(&["owner=bot:x", "goal=g1"], &["codex"], 0),
+        )
+        .unwrap();
+        // Owner-created rules outside bot:x's area.
+        let r_label = add(&mut c, &owner, &new(&["label=web"], &["codex"], 0)).unwrap();
+        let r_def = add(&mut c, &owner, &new(&[], &["codex"], 0)).unwrap();
+        let r_other = add(&mut c, &owner, &new(&["bot=y"], &["codex"], 0)).unwrap();
+        // Bot-created rule in bot:x's area.
+        let r_self = add_owned(
+            &mut c,
+            &bot_x,
+            &new(&["bot=x"], &["claude-code:opus:high"], 0),
+            Some("bot:x"),
+        )
+        .unwrap();
+
+        // bot:x removes owner-created rules in its own area.
+        remove_owned(&mut c, &bot_x, r_bot.id, Some("bot:x")).unwrap();
+        remove_owned(&mut c, &bot_x, r_work.id, Some("bot:x")).unwrap();
+        // bot:x is refused on shared, default, and other-bot rules.
+        for id in [r_label.id, r_def.id, r_other.id] {
+            let err = remove_owned(&mut c, &bot_x, id, Some("bot:x")).unwrap_err();
+            assert!(
+                err.downcast_ref::<db::Forbidden>().is_some(),
+                "expected Forbidden for rule {id}: {err:#}"
+            );
+        }
+        // bot:y cannot remove bot:x's rule.
+        let err = remove_owned(&mut c, &Actor::new("bot:y"), r_self.id, Some("bot:y")).unwrap_err();
+        assert!(err.downcast_ref::<db::Forbidden>().is_some());
+        // Owner can remove bot:x's rule.
+        remove_owned(&mut c, &owner, r_self.id, None).unwrap();
     }
 }

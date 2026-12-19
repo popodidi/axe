@@ -63,7 +63,7 @@
         "readOnlyHint": false,
         "title": "rule.add"
       },
-      "description": "Add a rule (`{\"rule\": {\"match\", \"use\", \"priority\"}}`); a bot's is its own",
+      "description": "Add a rule (`{\"rule\": {\"match\", \"use\", \"priority\"}}`); a bot's is confined to its own area",
       "inputSchema": {
         "additionalProperties": true,
         "properties": {},
@@ -83,7 +83,7 @@
         "readOnlyHint": false,
         "title": "rule.rm"
       },
-      "description": "Remove a rule (a bot: only its own)",
+      "description": "Remove a rule (a bot: any rule confined to its own area)",
       "inputSchema": {
         "additionalProperties": true,
         "properties": {

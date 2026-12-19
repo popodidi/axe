@@ -765,6 +765,70 @@ fn bot_rule_runtimes_ok(st: &State, owner: &str, rule: &crate::rule::NewRule) ->
     Ok(())
 }
 
+/// Whether bot `owner` may set its own backup runtime to `name` on `node`:
+/// `node` must have reported its runtimes since the server started, and the
+/// resolved runtime must be enabled (neither pending nor disabled). Unlike
+/// [`bot_runtime_ok`], never falls back to server `[agents.*]` config or allows
+/// disabled runtimes. 403 otherwise.
+fn bot_backup_runtime_ok(st: &State, owner: &str, node: &str, name: &str) -> Result<()> {
+    let view = crate::runtime::view(&st.node_admission(node));
+    let shown = node_shown(node);
+    if view["report_age_seconds"].is_null() {
+        return Err(HttpError(
+            403,
+            format!(
+                "{owner} may not set backup to {name:?}: {shown} has not reported its runtimes \
+                 since the server started; a bot's backup uses only enabled runtimes its node \
+                 reports (`axe runtimes list --node ID`), and adding or enabling one is the \
+                 owner's: ask the owner"
+            ),
+        )
+        .into());
+    }
+    let list = view["runtimes"].as_array().cloned().unwrap_or_default();
+    let enabled: Vec<serde_json::Value> = list
+        .iter()
+        .filter(|r| r["pending"] != true && r["state"] != "disabled")
+        .cloned()
+        .collect();
+    if let Some(r) = crate::runtime::resolve_listed(&list, name) {
+        if r["state"] != "disabled" {
+            return Ok(());
+        }
+        let rname = r["name"].as_str().unwrap_or(name);
+        return Err(HttpError(
+            403,
+            format!(
+                "{owner} may not set backup to {name:?}: runtime {rname} on {shown} is disabled; \
+                 a bot's backup uses only enabled runtimes its node has ({}), and enabling one is \
+                 the owner's: ask the owner",
+                runtime_names(&enabled)
+            ),
+        )
+        .into());
+    }
+    let why = if list
+        .iter()
+        .any(|r| r["pending"] == true && (r["name"] == name || r["agent"] == name))
+    {
+        format!("runtime {name:?} on {shown} is still being added")
+    } else {
+        format!(
+            "no enabled runtime of {shown} matches {name:?}; it has {}",
+            runtime_names(&enabled)
+        )
+    };
+    Err(HttpError(
+        403,
+        format!(
+            "{owner} may not set backup to {name:?}: {why}; a bot's backup uses only enabled \
+             runtimes its node has (`axe runtimes list --node ID`), and adding or enabling one \
+             is the owner's: ask the owner"
+        ),
+    )
+    .into())
+}
+
 /// A bot on node `node` may run on `name`: a runtime that node reports,
 /// or an `[agents.*]` entry the server config can check
 /// ([`Config::validate_bot_agent`]). The server never reads a node's
@@ -1167,6 +1231,15 @@ impl axe_service::Host for State {
 
     fn bot_runtime_ok(&self, node: &str, agent: &str) -> Result<(), axe_service::ServiceError> {
         bot_runtime_ok(self, node, agent).map_err(service_error)
+    }
+
+    fn bot_backup_runtime_ok(
+        &self,
+        owner: &str,
+        node: &str,
+        agent: &str,
+    ) -> Result<(), axe_service::ServiceError> {
+        bot_backup_runtime_ok(self, owner, node, agent).map_err(service_error)
     }
 
     fn bot_wake_hold(&self, bot: &bot::Bot) -> serde_json::Value {

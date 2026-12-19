@@ -183,13 +183,15 @@ own rules only: `POST /api/rules` and `DELETE /api/rules/<id>` (and its
 legacy alias `POST /api/rules/<id>/remove`) are [owned work](#owned-work), and `axe rule add|rm` of any other rule is refused; their
 reads (`GET /api/runtimes`, `/api/admission`, `/api/rules`, `/api/routing`,
 `/api/runtime-config`, `/api/repos`, `/api/setup`) need only `stats.read`.
-On top of the route table (`security_denial` in
-`crates/axe-server/src/server/access.rs`), a bot or task run may not:
+On top of the route table (`check_bot_exec_fields` in
+`crates/axe-service/src/bot_ops.rs` and `security_gate` in
+`crates/axe-service/src/host.rs`), a bot or task run may not:
 
-- change a bot's runtime, backup runtime, repos, labels or node (`agent`,
-  `backup`, `repos`, `add_labels`, `remove_labels`, `node` on `PATCH
-  /api/bots/<name>`), its own included; its identity, conduct, notes,
-  rotation and other settings stay its own to change;
+- change a bot's primary runtime, repos, labels or node (`agent`, `repos`,
+  `add_labels`, `remove_labels`, `node` on `PATCH /api/bots/<name>`), its own
+  included; its own `backup` runtime (to an enabled runtime its node reports,
+  or `none`), identity, conduct, notes, rotation and other settings stay its
+  own to change (another bot's `backup` stays refused);
 - change a bot's channels (`/api/bots/<name>/channels/...`);
 - ask for a [sealed form](../concepts/sealed-forms.md) for anything but its
   own bot's or task's secrets (a task run: its own task, or its task owner
@@ -238,7 +240,9 @@ A bot uses only its own node's runtimes. Its primary and backup
 and a bot's own rule (`axe rule add` by a bot) are checked against the
 runtimes that node last reported; a miss is refused with the node and what
 it has (`unknown runtime "claude-1": node b has only codex-2 (codex)`;
-`bot_runtime_ok` and `bot_rule_runtimes_ok` in `server.rs`). When a run is
+`bot_runtime_ok`, `bot_backup_runtime_ok`, and `bot_rule_runtimes_ok` in
+`server.rs`, with bot-initiated `backup` and rule writes requiring a reported,
+enabled runtime). When a run is
 resolved, `axe rule explain --bot NAME` (or `--task ID`; `GET
 /api/runtime-config`: `node`, `on_node`) prints the node, its runtimes and
 each entry it cannot serve, and a node that cannot run a pick says so with

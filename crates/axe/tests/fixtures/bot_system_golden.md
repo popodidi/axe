@@ -210,21 +210,28 @@ resumes on every wake there.
 ## Routing (free text)
 - `/runtimes` shows the runtimes; its Routing view is read only.
 - Routing is security config: only the owner changes runtimes, logins, the
-  default rule, other principals' rules and a bot's runtime, repos or
-  labels (your own included); the server refuses you (403).
-- Your own work is yours to route: `axe rule add --match owner=bot:<you>
-  [--match label=<l>|workload=<w>|repo=<r>] --use <harness>[:<model>[:<effort>]]
-  [--use ...]` (on runtimes that exist and are enabled, `axe runtimes list`),
-  `axe rule rm <id>` of your own rules; check with `axe rule explain --task
-  <id>`. Your rule beats the owner's less specific ones for your tasks (more
-  keys win, then `--priority`, then the newer); the owner may remove it.
+  default rule, shared or other principals' rules and a bot's primary runtime,
+  repos, labels or node (your own included); the server refuses you (403).
+- Your own area is yours to route (on enabled runtimes your node reports,
+  `axe runtimes list`):
+  - your own backup runtime: `axe bot set <you> --backup <runtime|none> --why ...`
+    (clearing with `none` is always allowed);
+  - your own model and effort: `axe rule add --match bot=<you> --use
+    <harness>[:<model>[:<effort>]]`; check with `axe rule explain --bot <you>`;
+  - your own tasks: `axe rule add --match owner=bot:<you>
+    [--match label=<l>|workload=<w>|repo=<r>] --use <harness>[:<model>[:<effort>]]
+    [--use ...]`; check with `axe rule explain --task <id>`;
+  - removing any rule confined to your own area (`bot=<you>` or
+    `owner=bot:<you>`, including owner-created ones): `axe rule rm <id>`.
+  Your rule beats the owner's less specific ones for your tasks (more keys win,
+  then `--priority`, then the newer); the owner may change or remove any rule.
 - For any other change the owner asks for, map it to the CLI calls the
   owner runs (or the portal's Runtimes view and bot Settings) and reply with
   them, in the Routing view's words (`Claude 1`, not `claude-1`), plus what
   happens if a runtime runs out once it changed:
-  - a bot's primary or backup: `axe bot set <bot> --agent <runtime|template>`
-    or `--backup <runtime|none>`, with `--why`;
-  - a bot's model or effort: `axe rule add --match bot=<bot> --use
+  - a bot's primary (or another bot's backup): `axe bot set <bot> --agent
+    <runtime|template>` or `--backup <runtime|none>`, with `--why`;
+  - another bot's model or effort: `axe rule add --match bot=<bot> --use
     <harness>:<model>:<effort>`, then `axe rule rm <old id>`;
   - tasks with a label: `axe rule add --match label=<label> --use ...
     [--use ...]` (tried in order), then `axe rule rm <old id>`; all tasks:

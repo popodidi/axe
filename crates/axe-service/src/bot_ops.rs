@@ -16,15 +16,9 @@ const MAX_RUNS_LIMIT: i64 = 500;
 const PORTAL_CLIENT: &str = "axe_control_plane";
 
 /// Bot fields that change what a bot executes or with what: only the owner
-/// sets them (`bot.set` security check).
-pub const EXEC_BOT_FIELDS: [&str; 6] = [
-    "agent",
-    "backup",
-    "repos",
-    "add_labels",
-    "remove_labels",
-    "node",
-];
+/// sets them (`bot.set` security check). A bot may change its own `backup`
+/// runtime to an enabled runtime on its node (or `none`).
+pub const EXEC_BOT_FIELDS: [&str; 5] = ["agent", "repos", "add_labels", "remove_labels", "node"];
 
 fn bot_resource(req: &Request) -> String {
     format!("bot:{}", req.param("name"))
@@ -58,7 +52,7 @@ fn check_bot_exec_fields(
         return Ok(None);
     }
     let why = format!(
-        "{who} may not change bot {name}'s {}: a bot's runtime, repos and labels are security settings; {owner_sets}",
+        "{who} may not change bot {name}'s {}: a bot's primary runtime, repos, labels and node are security settings; {owner_sets}",
         fields.join(", ")
     );
     Ok(Some((why, format!("bot:{name}"))))
@@ -1490,6 +1484,18 @@ fn set(c: &Call) -> Result<Reply, ServiceError> {
     }
     let name = c.req.param("name");
     let b: Body = c.req.json()?;
+    if let Some(owner) = c.caller.acts_as(&c.host.conn(true))? {
+        if let Some(backup) = b
+            .edit
+            .backup
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "none")
+        {
+            let node = node_bind::bot_node(&c.host.conn(true), name)?;
+            c.host.bot_backup_runtime_ok(&owner, &node, backup)?;
+        }
+    }
     let actor = c.caller.writer(b.who.actor, b.who.session);
     if let Some(notes) = &b.notes {
         let updated = bot::set_notes_at(
