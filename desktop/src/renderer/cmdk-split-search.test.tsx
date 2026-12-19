@@ -440,10 +440,10 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
       second: { type: "leaf", paneId: pane2 },
     });
 
-    // 4. Ordinary ⌘K open next -> autoSplitCount is 1 (odd), so it splits DOWN (ordinary right -> manual right -> ordinary down)!
+    // 4. Ordinary ⌘K open next (for a resource) -> autoSplitCount is 1 (odd), so it splits DOWN (ordinary right -> manual right -> ordinary down)!
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
-    await eventually(() => expect(document.getElementById("cmdk-c2")).toBeTruthy());
-    await app.user.click(document.getElementById("cmdk-c2")!);
+    await app.user.type(await screen.findByRole("combobox"), "task:501");
+    await app.user.click(await screen.findByRole("option", { name: /Quantum telemetry rollout/ }));
     await eventually(() => expect(Object.keys(app.workspace.getState().panes)).toHaveLength(4));
     const pane4 = app.workspace.getState().focusedPaneId!;
     expect(app.workspace.getState().autoSplitCount).toBe(2);

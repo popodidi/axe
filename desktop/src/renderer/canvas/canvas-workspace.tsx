@@ -32,7 +32,7 @@ import { useAxe } from "../api";
 import { DotCanvas, reducedMotion as systemReducedMotion } from "../components/dot-canvas";
 import { HudContext, type Form, type HudStore } from "../hud-store";
 import { beginResizeDrag, endResizeDrag, isResizeDragging, onResizeDragEnd, onWorkspaceWidthDelta } from "../resize-drag";
-import { useWorkspace, useWorkspaceStore } from "../workspace-store";
+import { useWorkspace, useWorkspaceStore, type WorkspaceTab } from "../workspace-store";
 import { useCanvasBoxHost } from "./box-host";
 import {
   computeEnteringStartRect,
@@ -44,8 +44,14 @@ import {
   type GutterLayout,
   type Rect,
 } from "./canvas-layout";
+import { CanvasTabRail } from "./canvas-tab-rail";
 import { LinkDispatchProvider, useLinkDispatch } from "./link-context";
-import { closeActiveCanvasPane, hasBlockingModal } from "./close-active-pane";
+import {
+  closeActiveCanvasPane,
+  confirmTabCloseIfDirty,
+  createCanvasTabCommand,
+  hasBlockingModal,
+} from "./close-active-pane";
 import {
   CloseIcon,
   MoreIcon,
@@ -496,30 +502,31 @@ function PaneBox({
   );
 }
 
-export function CanvasWorkspace({
-  theme = "dark",
-  reducedMotion = false,
+function CanvasTabSurface({
+  tab,
+  active,
+  theme,
+  reducedMotion,
   flashedPaneIds,
-  loading = false,
-  profileId = null,
+  loading,
+  hudForm,
+  hudStore,
+  instantNextRef,
 }: {
-  theme?: "dark" | "light";
-  reducedMotion?: boolean;
+  tab: WorkspaceTab;
+  active: boolean;
+  theme: "dark" | "light";
+  reducedMotion: boolean;
   flashedPaneIds?: ReadonlySet<string>;
-  loading?: boolean;
-  profileId?: string | null;
+  loading: boolean;
+  hudForm: Form | null;
+  hudStore: HudStore | null;
+  instantNextRef: React.MutableRefObject<boolean>;
 }) {
-  const api = useAxe();
-  const links = useLinkDispatch();
   const store = useWorkspaceStore();
-  const hudStore = useContext(HudContext);
-  const hudForm = useOptionalHudForm(hudStore);
-  const root = useWorkspace((s) => s.root);
-  const panes = useWorkspace((s) => s.panes);
-  const focusedPaneId = useWorkspace((s) => s.focusedPaneId);
-  const zoomedPaneId = useWorkspace((s) => s.zoomedPaneId);
   const titles = useWorkspace((s) => s.titles);
   const registry = useWorkspace((s) => s.registry);
+  const { root, panes, focusedPaneId, zoomedPaneId } = tab;
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -537,7 +544,6 @@ export function CanvasWorkspace({
   const prevTreeSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const canvasSizeRef = useRef<{ width: number; height: number }>({ width: 1200, height: 800 });
   const draggingSplitRef = useRef<string | null>(null);
-  const instantNextRef = useRef(false);
   const animRafRef = useRef(0);
 
   const gutterPx = readTokenPx("--canvas-gutter", 7);
@@ -553,6 +559,7 @@ export function CanvasWorkspace({
   });
 
   useEffect(() => {
+    if (!active) return;
     const el = canvasRef.current;
     if (!hasRoot || !el || typeof ResizeObserver === "undefined") return;
     const applySize = (width: number, height: number) => {
@@ -582,9 +589,10 @@ export function CanvasWorkspace({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [hasRoot]);
+  }, [hasRoot, active]);
 
   useEffect(() => {
+    if (!active) return;
     const el = treeRef.current;
     if (!hasRoot || !el || typeof ResizeObserver === "undefined") return;
     const applySize = (width: number, height: number) => {
@@ -611,7 +619,7 @@ export function CanvasWorkspace({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [hasRoot]);
+  }, [hasRoot, active]);
 
   // Cancel any in-flight animation on unmount.
   useEffect(() => {
@@ -750,120 +758,6 @@ export function CanvasWorkspace({
     return computePixelLayout(root, effectiveTreeW, effectiveTreeH, gutterPx);
   }, [root, paneIds.length, effectiveTreeW, effectiveTreeH, layoutMode, activePaneId, gutterPx]);
 
-  // Coordinate Main-managed browser view events (focus sync & safe new-window routing).
-  useEffect(() => {
-    if (!api.onBrowserEvent) return;
-    return api.onBrowserEvent((ev) => {
-      if (ev.type === "focus") {
-        store.getState().focusPane(ev.paneId);
-      } else if (ev.type === "new_window") {
-        void links?.openLink(ev.url, { originPaneId: ev.paneId });
-      }
-    });
-  }, [api, links, store]);
-
-  // Canonical close-active-pane command from Main (native menu, Cmd/Ctrl-W, or focused child view).
-  useEffect(() => {
-    if (!api.onCloseActivePane) return;
-    return api.onCloseActivePane((cmd) => {
-      closeActiveCanvasPane({
-        cmd,
-        store,
-        activeProfileId: profileId,
-        loading,
-        hudForm,
-      });
-    });
-  }, [api, store, profileId, loading, hudForm]);
-
-  // Keyboard shortcuts for canvas split, focus, resize, zoom, close.
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
-      if (hasBlockingModal()) return;
-      const s = store.getState();
-      if (!s.root) return;
-
-      // Avoid hijacking text inputs unless it's a canvas-specific chord with Alt/Shift.
-      const target = e.target as HTMLElement | null;
-      const inEditable =
-        target instanceof HTMLElement &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
-
-      const key = e.key.toLowerCase();
-
-      // ⌘⇧Z: toggle canvas-only pane zoom
-      if (e.shiftKey && !e.altKey && key === "z" && !inEditable) {
-        e.preventDefault();
-        s.toggleZoom();
-        return;
-      }
-
-      // ⌘D / ⌘⇧D: open global ⌘K search anchored to the focused pane (does not advance autoSplitCount)
-      if (!e.altKey && key === "d" && !inEditable) {
-        const anchorId =
-          (s.focusedPaneId && s.panes[s.focusedPaneId] ? s.focusedPaneId : null) ??
-          (s.lastActivePaneId && s.panes[s.lastActivePaneId] ? s.lastActivePaneId : null);
-        if (anchorId && hudStore) {
-          e.preventDefault();
-          hudStore.getState().openCmdkForSplit(anchorId, e.shiftKey ? "bottom" : "right");
-        }
-        return;
-      }
-
-      // ⌘W / Ctrl+W fallback when running outside Electron Main (e.g. browser lab).
-      // In Electron, Main intercepts `before-input-event` with `preventDefault()` so this does not double-fire.
-      if (!e.shiftKey && !e.altKey && key === "w") {
-        const closed = closeActiveCanvasPane({
-          cmd: { source: "shortcut", profileId },
-          store,
-          activeProfileId: profileId,
-          loading,
-          hudForm,
-        });
-        if (closed || !inEditable) {
-          e.preventDefault();
-        }
-        return;
-      }
-
-      // ⌘[ / ⌘]: cycle focused pane
-      if (!e.shiftKey && !e.altKey && (e.key === "[" || e.key === "]") && !inEditable) {
-        e.preventDefault();
-        s.focusCycle(e.key === "]" ? 1 : -1);
-        return;
-      }
-
-      // ⌘⌥Arrow: directional focus
-      if (
-        e.altKey &&
-        !e.shiftKey &&
-        (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")
-      ) {
-        e.preventDefault();
-        const map = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" } as const;
-        s.focusDirection(map[e.key]);
-        return;
-      }
-
-      // ⌘⌃Arrow: keyboard resize in 5% steps (0ms direct step)
-      if (
-        e.metaKey &&
-        e.ctrlKey &&
-        !e.altKey &&
-        (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")
-      ) {
-        e.preventDefault();
-        instantNextRef.current = true;
-        const map = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" } as const;
-        s.resizeFocusedStep(map[e.key]);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [store, hudStore, profileId, loading, hudForm]);
-
   const startResize = useCallback(
     (gutter: GutterLayout, e: PointerEvent<HTMLDivElement>) => {
       const treeEl = treeRef.current;
@@ -935,7 +829,7 @@ export function CanvasWorkspace({
 
   // Single-boundary frame & clip motion driver.
   useLayoutEffect(() => {
-    if (!root || paneIds.length === 0 || effectiveTreeW <= 0 || effectiveTreeH <= 0) return;
+    if (!active || !root || paneIds.length === 0 || effectiveTreeW <= 0 || effectiveTreeH <= 0) return;
 
     if (animRafRef.current) {
       cancelAnimationFrame(animRafRef.current);
@@ -1073,7 +967,7 @@ export function CanvasWorkspace({
     };
 
     animRafRef.current = requestAnimationFrame(step);
-  }, [root, paneIds, targetLayout, effectiveTreeW, effectiveTreeH, gutterPx, reducedMotion, layoutMode]);
+  }, [active, root, paneIds, targetLayout, effectiveTreeW, effectiveTreeH, gutterPx, reducedMotion, layoutMode, instantNextRef]);
 
   const handleDropOnPane = useCallback(
     (targetPaneId: string) => {
@@ -1086,126 +980,384 @@ export function CanvasWorkspace({
   );
 
   if (!root || paneIds.length === 0) {
-    const showEmptyHint = !loading && hudForm !== "full" && hudStore !== null;
+    const showEmptyHint = active && !loading && hudForm !== "full" && hudStore !== null;
     return (
-      <div className={styles.emptyCanvas} data-testid="canvas-empty">
-        <DotCanvas />
-        {showEmptyHint && (
-          <div className={styles.emptyHintLayer}>
-            <button
-              type="button"
-              className={styles.emptyHint}
-              aria-label="Open global search"
-              data-testid="canvas-empty-hint"
-              onClick={() => hudStore.getState().setCmdk(true)}
-            >
-              <kbd className={styles.emptyHintKey} aria-hidden="true">
-                ⌘K
-              </kbd>
-            </button>
-          </div>
-        )}
+      <div
+        role="tabpanel"
+        id={`canvas-tabpanel-${tab.id}`}
+        aria-labelledby={`canvas-tab-${tab.id}`}
+        className={styles.tabPanel}
+        data-testid={`canvas-tab-panel-${tab.id}`}
+        data-tab-id={tab.id}
+        data-active={active ? "" : undefined}
+        hidden={!active}
+        inert={!active}
+      >
+        <div className={styles.emptyCanvas} data-testid={active ? "canvas-empty" : undefined}>
+          {active && <DotCanvas />}
+          {showEmptyHint && (
+            <div className={styles.emptyHintLayer}>
+              <button
+                type="button"
+                className={styles.emptyHint}
+                aria-label="Open global search"
+                data-testid="canvas-empty-hint"
+                onClick={() => hudStore.getState().setCmdk(true)}
+              >
+                <kbd className={styles.emptyHintKey} aria-hidden="true">
+                  ⌘K
+                </kbd>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     );
   }
 
   return (
     <div
-      ref={canvasRef}
-      className={styles.canvas}
-      data-testid="canvas-workspace"
-      data-layout-mode={layoutMode}
-      data-pane-count={paneIds.length}
-      onDragEnd={() => setDraggedPaneId(null)}
+      role="tabpanel"
+      id={`canvas-tabpanel-${tab.id}`}
+      aria-labelledby={`canvas-tab-${tab.id}`}
+      className={styles.tabPanel}
+      data-testid={`canvas-tab-panel-${tab.id}`}
+      data-tab-id={tab.id}
+      data-active={active ? "" : undefined}
+      hidden={!active}
+      inert={!active}
     >
-      {layoutMode === "narrow" && (
-        <div
-          className={styles.switcher}
-          role="tablist"
-          aria-label="Open canvas panes"
-          data-testid="canvas-narrow-switcher"
-        >
+      <div
+        ref={canvasRef}
+        className={styles.canvas}
+        data-testid={active ? "canvas-workspace" : undefined}
+        data-layout-mode={layoutMode}
+        data-pane-count={paneIds.length}
+        onDragEnd={() => setDraggedPaneId(null)}
+      >
+        {layoutMode === "narrow" && (
+          <div
+            className={styles.switcher}
+            role="tablist"
+            aria-label="Open canvas panes"
+            data-testid={active ? "canvas-narrow-switcher" : undefined}
+          >
+            {paneIds.map((id) => {
+              const p = panes[id];
+              if (!p) return null;
+              const title = titles[id]?.title ?? defaultTitle(p);
+              const selected = id === activePaneId;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  className={styles.pill}
+                  data-testid={`canvas-switcher-pill-${id}`}
+                  onClick={() => store.getState().focusPane(id)}
+                >
+                  <span>{KIND_LABEL[p.componentId] ?? p.componentId}</span>
+                  <span>{title}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <div ref={treeRef} className={styles.tree}>
           {paneIds.map((id) => {
-            const p = panes[id];
-            if (!p) return null;
-            const title = titles[id]?.title ?? defaultTitle(p);
-            const selected = id === activePaneId;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                className={styles.pill}
-                data-testid={`canvas-switcher-pill-${id}`}
-                onClick={() => store.getState().focusPane(id)}
-              >
-                <span>{KIND_LABEL[p.componentId] ?? p.componentId}</span>
-                <span>{title}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-      <div ref={treeRef} className={styles.tree}>
-        {paneIds.map((id) => {
-          const pane = panes[id];
-          if (!pane) return null;
-          const visible = layoutMode === "split" || id === activePaneId;
-          const zoomed = layoutMode === "zoomed" && id === activePaneId;
-          const focused = layoutMode === "split" ? focusedPaneId === id : id === activePaneId;
-          return (
-            <div
-              key={id}
-              ref={(el) => {
-                if (el) slotRefs.current.set(id, el);
-                else slotRefs.current.delete(id);
-              }}
-              className={styles.paneSlot}
-              data-hidden={visible ? undefined : ""}
-            >
-              <PaneBox
-                pane={pane}
-                theme={theme}
-                reducedMotion={reducedMotion}
-                focused={focused}
-                visible={visible}
-                zoomed={zoomed}
-                rcTouched={flashedPaneIds?.has(id)}
-                onDragStartPane={setDraggedPaneId}
-                onDropOnPane={handleDropOnPane}
-                draggedPaneId={draggedPaneId}
-              />
-            </div>
-          );
-        })}
-        {layoutMode === "split" &&
-          targetLayout.gutters.map((g) => {
-            const dragging = draggingSplitId === g.id;
+            const pane = panes[id];
+            if (!pane) return null;
+            const visible = active && (layoutMode === "split" || id === activePaneId);
+            const zoomed = layoutMode === "zoomed" && id === activePaneId;
+            const focused = active && (layoutMode === "split" ? focusedPaneId === id : id === activePaneId);
             return (
               <div
-                key={g.id}
+                key={id}
                 ref={(el) => {
-                  if (el) gutterRefs.current.set(g.id, el);
-                  else gutterRefs.current.delete(g.id);
+                  if (el) slotRefs.current.set(id, el);
+                  else slotRefs.current.delete(id);
                 }}
-                role="separator"
-                aria-orientation={g.direction === "horizontal" ? "vertical" : "horizontal"}
-                aria-valuenow={Math.round(g.ratio * 100)}
-                aria-valuemin={15}
-                aria-valuemax={85}
-                aria-label="Resize split"
-                className={styles.gutter}
-                data-testid={`canvas-split-${g.id}`}
-                data-direction={g.direction}
-                data-dragging={dragging ? "" : undefined}
-                onPointerDown={(e) => startResize(g, e)}
-                onDoubleClick={() => store.getState().resizeSplit(g.id, DEFAULT_SPLIT_RATIO)}
+                className={styles.paneSlot}
+                data-hidden={visible ? undefined : ""}
               >
-                {dragging && <span className={styles.ratioPill}>{Math.round(g.ratio * 100)}%</span>}
+                <PaneBox
+                  pane={pane}
+                  theme={theme}
+                  reducedMotion={reducedMotion}
+                  focused={focused}
+                  visible={visible}
+                  zoomed={zoomed}
+                  rcTouched={flashedPaneIds?.has(id)}
+                  onDragStartPane={setDraggedPaneId}
+                  onDropOnPane={handleDropOnPane}
+                  draggedPaneId={draggedPaneId}
+                />
               </div>
             );
           })}
+          {layoutMode === "split" &&
+            targetLayout.gutters.map((g) => {
+              const dragging = draggingSplitId === g.id;
+              return (
+                <div
+                  key={g.id}
+                  ref={(el) => {
+                    if (el) gutterRefs.current.set(g.id, el);
+                    else gutterRefs.current.delete(g.id);
+                  }}
+                  role="separator"
+                  aria-orientation={g.direction === "horizontal" ? "vertical" : "horizontal"}
+                  aria-valuenow={Math.round(g.ratio * 100)}
+                  aria-valuemin={15}
+                  aria-valuemax={85}
+                  aria-label="Resize split"
+                  className={styles.gutter}
+                  data-testid={`canvas-split-${g.id}`}
+                  data-direction={g.direction}
+                  data-dragging={dragging ? "" : undefined}
+                  onPointerDown={(e) => startResize(g, e)}
+                  onDoubleClick={() => store.getState().resizeSplit(g.id, DEFAULT_SPLIT_RATIO)}
+                >
+                  {dragging && <span className={styles.ratioPill}>{Math.round(g.ratio * 100)}%</span>}
+                </div>
+              );
+            })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function CanvasWorkspace({
+  theme = "dark",
+  reducedMotion = false,
+  flashedPaneIds,
+  loading = false,
+  profileId = null,
+}: {
+  theme?: "dark" | "light";
+  reducedMotion?: boolean;
+  flashedPaneIds?: ReadonlySet<string>;
+  loading?: boolean;
+  profileId?: string | null;
+}) {
+  const api = useAxe();
+  const links = useLinkDispatch();
+  const store = useWorkspaceStore();
+  const hudStore = useContext(HudContext);
+  const hudForm = useOptionalHudForm(hudStore);
+  const tabs = useWorkspace((s) => s.tabs);
+  const activeTabId = useWorkspace((s) => s.activeTabId);
+  const tabRail = useWorkspace((s) => s.tabRail);
+  const titles = useWorkspace((s) => s.titles);
+  const instantNextRef = useRef(false);
+
+  // Notify native child views to resync bounds whenever tab selection or rail geometry changes.
+  useLayoutEffect(() => {
+    notifyCanvasBounds();
+  }, [activeTabId, tabRail.placement, tabRail.collapsed]);
+
+  // Coordinate Main-managed browser view events (focus sync & safe new-window routing).
+  useEffect(() => {
+    if (!api.onBrowserEvent) return;
+    return api.onBrowserEvent((ev) => {
+      if (ev.type === "focus") {
+        // Focus sync stays strictly scoped to the active tab.
+        if (ev.paneId in store.getState().panes) {
+          store.getState().focusPane(ev.paneId);
+        }
+      } else if (ev.type === "new_window") {
+        void links?.openLink(ev.url, { originPaneId: ev.paneId });
+      }
+    });
+  }, [api, links, store]);
+
+  // Canonical close-active-pane/tab command from Main (native menu, Cmd/Ctrl-W, or focused child view).
+  useEffect(() => {
+    if (!api.onCloseActivePane) return;
+    return api.onCloseActivePane((cmd) => {
+      closeActiveCanvasPane({
+        cmd,
+        store,
+        activeProfileId: profileId,
+        loading,
+        hudForm,
+      });
+    });
+  }, [api, store, profileId, loading, hudForm]);
+
+  // Canonical new-tab command from Main (native File -> New Tab, Cmd/Ctrl-T, or focused child view).
+  useEffect(() => {
+    if (!api.onNewTab) return;
+    return api.onNewTab((cmd) => {
+      createCanvasTabCommand({
+        cmd,
+        store,
+        hudStore,
+        activeProfileId: profileId,
+        loading,
+      });
+    });
+  }, [api, store, hudStore, profileId, loading]);
+
+  // Keyboard shortcuts for canvas tab creation, split, focus, resize, zoom, close.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      if (hasBlockingModal()) return;
+      const s = store.getState();
+
+      // Avoid hijacking text inputs unless it's a canvas-specific chord with Alt/Shift or Cmd-T.
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+
+      const key = e.key.toLowerCase();
+
+      // ⌘T / Ctrl+T fallback when running outside Electron Main (e.g. browser lab).
+      // In Electron, Main intercepts `before-input-event` with `preventDefault()` so this does not double-fire.
+      if (!e.shiftKey && !e.altKey && key === "t") {
+        const created = createCanvasTabCommand({
+          cmd: { source: "shortcut", profileId },
+          store,
+          hudStore,
+          activeProfileId: profileId,
+          loading,
+        });
+        if (created) e.preventDefault();
+        return;
+      }
+
+      // ⌘W / Ctrl+W fallback when running outside Electron Main (e.g. browser lab).
+      if (!e.shiftKey && !e.altKey && key === "w") {
+        const closed = closeActiveCanvasPane({
+          cmd: { source: "shortcut", profileId },
+          store,
+          activeProfileId: profileId,
+          loading,
+          hudForm,
+        });
+        if (closed || !inEditable) {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (!s.root) return;
+
+      // ⌘⇧Z: toggle canvas-only pane zoom
+      if (e.shiftKey && !e.altKey && key === "z" && !inEditable) {
+        e.preventDefault();
+        s.toggleZoom();
+        return;
+      }
+
+      // ⌘D / ⌘⇧D: open global ⌘K search anchored to the focused pane (does not advance autoSplitCount)
+      if (!e.altKey && key === "d" && !inEditable) {
+        const anchorId =
+          (s.focusedPaneId && s.panes[s.focusedPaneId] ? s.focusedPaneId : null) ??
+          (s.lastActivePaneId && s.panes[s.lastActivePaneId] ? s.lastActivePaneId : null);
+        if (anchorId && hudStore) {
+          e.preventDefault();
+          hudStore.getState().openCmdkForSplit(anchorId, e.shiftKey ? "bottom" : "right");
+        }
+        return;
+      }
+
+      // ⌘[ / ⌘]: cycle focused pane
+      if (!e.shiftKey && !e.altKey && (e.key === "[" || e.key === "]") && !inEditable) {
+        e.preventDefault();
+        s.focusCycle(e.key === "]" ? 1 : -1);
+        return;
+      }
+
+      // ⌘⌥Arrow: directional focus
+      if (
+        e.altKey &&
+        !e.shiftKey &&
+        (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")
+      ) {
+        e.preventDefault();
+        const map = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" } as const;
+        s.focusDirection(map[e.key]);
+        return;
+      }
+
+      // ⌘⌃Arrow: keyboard resize in 5% steps (0ms direct step)
+      if (
+        e.metaKey &&
+        e.ctrlKey &&
+        !e.altKey &&
+        (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")
+      ) {
+        e.preventDefault();
+        instantNextRef.current = true;
+        const map = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" } as const;
+        s.resizeFocusedStep(map[e.key]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [store, hudStore, profileId, loading, hudForm]);
+
+  const handleCloseTab = useCallback(
+    (tabId: string) => {
+      if (!confirmTabCloseIfDirty(tabId)) return;
+      store.getState().closeTab(tabId);
+    },
+    [store],
+  );
+
+  const handleCreateTab = useCallback(() => {
+    store.getState().createTab({ activate: true });
+    if (hudStore && hudStore.getState().form === "full") {
+      hudStore.getState().setForm("side");
+    }
+  }, [store, hudStore]);
+
+  const isVertical = tabRail.placement === "left" || tabRail.placement === "right";
+
+  return (
+    <div
+      className={styles.workspaceShell}
+      data-testid="canvas-workspace-shell"
+      data-rail-placement={tabRail.placement}
+      data-rail-collapsed={isVertical && tabRail.collapsed ? "" : undefined}
+      onTransitionEnd={(e) => {
+        if (e.propertyName === "width") notifyCanvasBounds();
+      }}
+    >
+      <CanvasTabRail
+        tabs={tabs}
+        activeTabId={activeTabId}
+        titles={titles}
+        placement={tabRail.placement}
+        collapsed={tabRail.collapsed}
+        onSelectTab={(id) => store.getState().selectTab(id)}
+        onCreateTab={handleCreateTab}
+        onCloseTab={handleCloseTab}
+        onRenameTab={(id, title) => store.getState().renameTab(id, title)}
+        onSetPlacement={(p) => store.getState().setTabRailPlacement(p)}
+        onToggleCollapsed={() => store.getState().toggleTabRailCollapsed()}
+      />
+      <div className={styles.tabViewport}>
+        {tabs.map((tab) => (
+          <CanvasTabSurface
+            key={tab.id}
+            tab={tab}
+            active={tab.id === activeTabId}
+            theme={theme}
+            reducedMotion={reducedMotion}
+            flashedPaneIds={flashedPaneIds}
+            loading={loading}
+            hudForm={hudForm}
+            hudStore={hudStore}
+            instantNextRef={instantNextRef}
+          />
+        ))}
       </div>
     </div>
   );

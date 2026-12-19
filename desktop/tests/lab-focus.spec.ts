@@ -26,9 +26,9 @@ async function openCmdk(page: Page, from: From) {
 }
 
 /** Picks the row named `name` (a regex on its accessible name). */
-async function pick(page: Page, name: RegExp, by: By, query: string) {
+async function pick(page: Page, name: RegExp, by: By, query: string, newTab = false) {
   const row = page.getByRole("option", { name });
-  if (by === "click") return row.click();
+  if (by === "click") return row.click(newTab ? { modifiers: [mod] } : undefined);
   // Keys only: a pointer resting over the list would select the row under it.
   await page.mouse.move(0, 0);
   const input = page.getByRole("combobox");
@@ -40,39 +40,46 @@ async function pick(page: Page, name: RegExp, by: By, query: string) {
   const id = await row.getAttribute("id");
   for (let n = 0; n < 10 && (await row.getAttribute("aria-selected")) !== "true"; n++) await input.press("ArrowDown");
   await expect(page.locator('[role="combobox"]')).toHaveAttribute("aria-activedescendant", id!);
-  await input.press("Enter");
+  await input.press(newTab ? `${mod}+Enter` : "Enter");
 }
 
 for (const by of ["enter", "click"] as const) {
-  test(`⌘K by ${by}: opens picked chats and read-only chats in axe.chat canvas panes`, async ({ page }) => {
+  test(`⌘K by ${by}: plain pick navigates main chat preserving form; ${mod}+${by} opens axe.chat in a new canvas tab`, async ({ page }) => {
     await page.goto("/");
     await expect(page.locator('[data-placeholder="/ for commands · @ to reference"][data-composer-context="cos"]')).toBeVisible();
 
-    // ops: opens in an axe.chat canvas pane even while its messages are still loading.
-    await page.evaluate(() => (window as unknown as { lab: { api: { holding: Set<string> } } }).lab.api.holding.add("listMessages"));
-    await openCmdk(page, "message");
+    // Plain pick of ops navigates the main chat surface without creating a canvas pane and preserves the current form.
+    const initialForm = await page.getByTestId("hud").getAttribute("data-form");
+    await openCmdk(page, "composer");
     await pick(page, /^ops Bot/, by, "ops");
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
-    await expect(page.locator('[data-component-id="axe.chat"]').last().locator('[data-placeholder="/ for commands · @ to reference"][data-composer-context="ops"]')).toBeVisible();
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", initialForm!);
+    await expect(page.locator('[data-testid="hud"] [data-placeholder="/ for commands · @ to reference"][data-composer-context="ops"]')).toBeVisible();
+    await expect(page.locator('[data-component-id="axe.chat"]')).toHaveCount(0);
+
+    // Cmd/Ctrl + pick of cos opens cos in a NEW canvas tab with axe.chat, revealing canvas via side mode
+    // while keeping the main chat on ops!
+    await page.evaluate(() => (window as unknown as { lab: { api: { holding: Set<string> } } }).lab.api.holding.add("listMessages"));
+    await openCmdk(page, "switcher");
+    await pick(page, /^cos Bot/, by, "cos", true);
+    await expect(page.getByTestId("cmdk")).toHaveCount(0);
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
+    await expect(page.locator('[data-testid="hud"] [data-placeholder="/ for commands · @ to reference"][data-composer-context="ops"]')).toBeVisible();
+    await expect(page.locator('[data-component-id="axe.chat"]').last().locator('[data-placeholder="/ for commands · @ to reference"][data-composer-context="cos"]')).toBeVisible();
     await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { holding: Set<string>; release(): void } } }).lab.api;
       api.holding.delete("listMessages");
       api.release();
     });
 
-    // cos: opens a second axe.chat canvas pane via alternating splits.
+    // Cmd/Ctrl + pick of Read-only chat opens another new canvas tab with axe.chat and no composer.
     await openCmdk(page, "switcher");
-    await pick(page, /^cos Bot/, by, "cos");
-    await expect(page.locator('[data-component-id="axe.chat"]')).toHaveCount(2);
-
-    // Read-only chat opens in an axe.chat canvas pane with no composer.
-    await openCmdk(page, "switcher");
-    await pick(page, /Read-only/, by, "cos");
+    await pick(page, /Read-only/, by, "cos", true);
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
-    await expect(page.locator('[data-component-id="axe.chat"]')).toHaveCount(3);
+    await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(3);
   });
 
-  test(`⌘K by ${by}: a chat the HUD does not list yet renders in its axe.chat canvas pane once it arrives`, async ({ page }) => {
+  test(`⌘K by ${by}: a chat the HUD does not list yet renders in its new canvas tab once it arrives`, async ({ page }) => {
     await page.goto("/");
     await expect(page.locator('[data-placeholder="/ for commands · @ to reference"][data-composer-context="cos"]')).toBeVisible();
     // A chat made elsewhere: the server has it, the HUD's list not yet.
@@ -84,7 +91,7 @@ for (const by of ["enter", "click"] as const) {
       api.messages.set(9, []);
     });
     await openCmdk(page, "nothing");
-    await pick(page, /^tn Bot/, by, "tn");
+    await pick(page, /^tn Bot/, by, "tn", true);
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
     await expect(page.locator('[data-component-id="axe.chat"]')).toBeVisible();
     await page.evaluate(() => {
@@ -94,10 +101,15 @@ for (const by of ["enter", "click"] as const) {
     await expect(page.locator('[data-component-id="axe.chat"] [data-placeholder="/ for commands · @ to reference"][data-composer-context="tn"]')).toBeVisible();
   });
 
-  test(`⌘K by ${by}: a picked thread opens its axe.chat canvas pane with the thread pane visible`, async ({ page }) => {
+  test(`⌘K by ${by}: plain thread pick opens thread in main chat; ${mod}+${by} opens thread in a new canvas tab`, async ({ page }) => {
     await page.goto("/?state=history");
     await openCmdk(page, "message");
     await pick(page, /^Hello, I am cos/, by, "Hello");
+    await expect(page.locator('[data-testid="hud"] [data-pane="thread"]')).toBeVisible();
+    await expect(page.locator('[data-component-id="axe.chat"]')).toHaveCount(0);
+
+    await openCmdk(page, "message");
+    await pick(page, /^Hello, I am cos/, by, "Hello", true);
     await expect(page.locator('[data-component-id="axe.chat"] [data-pane="thread"]')).toBeVisible();
   });
 }

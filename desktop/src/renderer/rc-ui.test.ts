@@ -4,7 +4,7 @@
  * saved with the profile as Settings and the drag save them, and a read
  * answers only the paths it was asked for.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
 import type { ProfilePatch } from "../shared/profiles";
 import { applyRc } from "./rc-ui";
@@ -198,5 +198,164 @@ describe("applyRc", () => {
       ws,
     );
     expect(forged).toMatchObject({ ok: false, error: { status: 403, code: "rc_denied" } });
+  });
+
+  it("supports workspace tab lifecycle, four-edge rail placement/collapse, active-tab targeting, batch undo, and inactive-tab screenshot occlusion", async () => {
+    const store = createHud({ form: "side" });
+    const ws = createWorkspaceStore();
+    const api = { updateProfile: vi.fn(async () => ({ ok: true as const, value: {} as never })) };
+
+    // Open a doc in tab 1 (active tab default).
+    const open1 = await applyRc(
+      { op: "act", name: "workspace.pane.open", args: { component: "axe.doc", bindings: { path: "docs/a.md" } } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(open1.ok).toBe(true);
+    const tab1Id = ws.getState().activeTabId;
+    const pane1Id = (open1 as { value: { paneId: string } }).value.paneId;
+
+    // Create a second tab via RC, open a task in it, and verify tab identity in workspace.layout readback.
+    const createRes = await applyRc(
+      { op: "act", name: "workspace.tab.create", args: { title: "Sprint Board", activate: true } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(createRes.ok).toBe(true);
+    const tab2Id = (createRes as { value: { tabId: string } }).value.tabId;
+    expect(tab2Id).not.toBe(tab1Id);
+
+    const open2 = await applyRc(
+      { op: "act", name: "workspace.pane.open", args: { component: "axe.task", bindings: { taskId: 42 } } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(open2.ok).toBe(true);
+    const pane2Id = (open2 as { value: { paneId: string } }).value.paneId;
+
+    // Set rail placement & collapse via RC `apply`.
+    const setRail = await applyRc(
+      { op: "apply", patch: { "workspace.tabRail.placement": "left", "workspace.tabRail.collapsed": true } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(setRail).toEqual({
+      ok: true,
+      value: { "workspace.tabRail.placement": "left", "workspace.tabRail.collapsed": true },
+    });
+
+    // Layout readback reflects both tabs, activeTabId, tabRail, and active tab's panes.
+    const readRes = await applyRc(
+      { op: "read", paths: ["workspace.layout", "workspace.tabRail.placement", "workspace.tabRail.collapsed"] },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(readRes.ok).toBe(true);
+    const layout = (readRes as { value: Record<string, unknown> }).value["workspace.layout"] as Record<string, unknown>;
+    expect(layout.activeTabId).toBe(tab2Id);
+    expect(layout.tabRail).toEqual({ placement: "left", collapsed: true });
+    expect((layout.tabs as { tabId: string }[]).map((t) => t.tabId)).toEqual([tab1Id, tab2Id]);
+    expect(layout.paneIds).toEqual([pane2Id]);
+
+    // Scoped screenshot for pane in inactive tab returns 409 rc_occluded (respects tab boundaries).
+    const prevDoc = globalThis.document;
+    // Provide minimal document stub so measureScreenshotTarget reaches tab check in node env.
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: { querySelector: () => null },
+    });
+    try {
+      const occluded = await applyRc(
+        { op: "screenshot_measure", target: `pane:${pane1Id}`, waitReady: false, timeoutMs: 500 },
+        store,
+        api,
+        "p1",
+        undefined,
+        ws,
+      );
+      expect(occluded).toMatchObject({ ok: false, error: { status: 409, code: "rc_occluded" } });
+    } finally {
+      Object.defineProperty(globalThis, "document", { configurable: true, value: prevDoc });
+    }
+
+    // Batch tab.create + pane.open + tabRail.set returns single undoWorkspace that restores prior state cleanly.
+    const batch = await applyRc(
+      {
+        op: "act",
+        name: "workspace.batch",
+        args: {
+          atomic: true,
+          ops: [
+            { op: "tab.create", title: "Batch Tab", activate: true },
+            { op: "pane.open", component: "axe.doc", bindings: { path: "docs/b.md" } },
+            { op: "tabRail.set", placement: "right", collapsed: false },
+          ],
+        },
+      },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(batch.ok).toBe(true);
+    expect(ws.getState().tabs).toHaveLength(3);
+    expect(ws.getState().tabRail).toEqual({ placement: "right", collapsed: false });
+
+    const undoSnapshot = (batch as { undoWorkspace?: unknown }).undoWorkspace;
+    expect(undoSnapshot).toBeDefined();
+    const restored = await applyRc({ op: "restore_workspace", snapshot: undoSnapshot }, store, api, "p1", undefined, ws);
+    expect(restored.ok).toBe(true);
+    expect(ws.getState().tabs).toHaveLength(2);
+    expect(ws.getState().activeTabId).toBe(tab2Id);
+    expect(ws.getState().tabRail).toEqual({ placement: "left", collapsed: true });
+    expect(ws.getState().tabs.find((t) => t.id === tab1Id)?.panes[pane1Id]).toBeDefined();
+
+    // Rename & select & close tab via RC.
+    const renamed = await applyRc(
+      { op: "act", name: "workspace.tab.rename", args: { tabId: tab1Id, title: "Docs Hub" } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(renamed).toMatchObject({ ok: true, value: { tabId: tab1Id, title: "Docs Hub" } });
+
+    const selected = await applyRc(
+      { op: "act", name: "workspace.tab.select", args: { tabId: tab1Id } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(selected).toMatchObject({ ok: true, value: { activeTabId: tab1Id } });
+
+    const closed = await applyRc(
+      { op: "act", name: "workspace.tab.close", args: { tabId: tab2Id } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(closed).toMatchObject({ ok: true, value: { closedTabId: tab2Id, activeTabId: tab1Id } });
+    expect(ws.getState().tabs).toHaveLength(1);
   });
 });

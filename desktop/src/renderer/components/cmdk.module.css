@@ -451,3 +451,19 @@
   background: var(--surface-hover);
   color: var(--text-primary);
 }
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-12px);
+  border-top: var(--border-subtle);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.kbd {
+  font-family: var(--font-sans);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}

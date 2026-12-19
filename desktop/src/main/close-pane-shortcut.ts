@@ -28,3 +28,18 @@ export function isClosePaneShortcut(
   const primary = platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
   return primary && input.key.toLowerCase() === "w";
 }
+
+/**
+ * Matches the primary new-tab chord (`Cmd+T` on macOS, `Ctrl+T` elsewhere)
+ * on `keyDown`, excluding modified chords (`Shift+Cmd+T`, `Alt+Cmd+T`,
+ * `Ctrl+Cmd+T`, and on macOS `Ctrl+T`).
+ */
+export function isNewTabShortcut(
+  input: BeforeInputLike,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (input.type !== "keyDown") return false;
+  if (input.shift || input.alt) return false;
+  const primary = platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
+  return primary && input.key.toLowerCase() === "t";
+}

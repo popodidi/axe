@@ -12,7 +12,7 @@ import { AxeDataHub } from "@axe-os/data-hub";
 import { CANVAS_COMPONENT_SCHEMA_VERSION } from "../shared/canvas/contract";
 import { BrowserViewManager, type BrowserViewLike, type BrowserWebContentsLike } from "./browser-views";
 import { ComponentViewManager, type ComponentViewLike, type ComponentWebContentsLike, type MessagePortLike } from "./component-views";
-import { isClosePaneShortcut } from "./close-pane-shortcut";
+import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 
 function makeBrowserView(focused = false) {
   const emitter = new EventEmitter();
@@ -240,5 +240,49 @@ describe("child WebContentsView close-pane interception", () => {
     expect(onFocusedViewDestroyed).toHaveBeenCalledTimes(1);
     expect(mgr.getFocusedPaneId()).toBeNull();
     hub.dispose();
+  });
+
+  it("matches Cmd+T on darwin and Ctrl+T on linux/win32 while rejecting modified chords", () => {
+    expect(isNewTabShortcut({ type: "keyDown", key: "t", meta: true, control: false, shift: false, alt: false }, "darwin")).toBe(true);
+    expect(isNewTabShortcut({ type: "keyDown", key: "T", meta: true, control: false, shift: false, alt: false }, "darwin")).toBe(true);
+    expect(isNewTabShortcut({ type: "keyDown", key: "t", meta: false, control: true, shift: false, alt: false }, "darwin")).toBe(false);
+    expect(isNewTabShortcut({ type: "keyDown", key: "t", meta: false, control: true, shift: false, alt: false }, "linux")).toBe(true);
+    expect(isNewTabShortcut({ type: "keyDown", key: "t", meta: true, control: false, shift: false, alt: false }, "linux")).toBe(false);
+    expect(isNewTabShortcut({ type: "keyDown", key: "t", meta: true, control: false, shift: true, alt: false }, "darwin")).toBe(false);
+    expect(isNewTabShortcut({ type: "keyDown", key: "t", meta: true, control: false, shift: false, alt: true }, "darwin")).toBe(false);
+    expect(isNewTabShortcut({ type: "keyUp", key: "t", meta: true, control: false, shift: false, alt: false }, "darwin")).toBe(false);
+  });
+
+  it("intercepts Cmd/Ctrl-T in focused BrowserViewManager child views without double-handling", async () => {
+    const fake = makeBrowserView(true);
+    const onNewTab = vi.fn();
+    const mgr = new BrowserViewManager({
+      getActiveProfileId: () => "prof-1",
+      getServerUrl: () => "http://127.0.0.1:8790",
+      requestTunnelAuthHandoff: vi.fn(),
+      emit: vi.fn(),
+      onNewTab,
+      createView: () => fake.view,
+      configurePartition: vi.fn(),
+    });
+    mgr.attachWindow({ addChildView: vi.fn(), removeChildView: vi.fn() });
+    await mgr.mount("pane-browser", {
+      url: "https://example.com",
+      bounds: { x: 0, y: 0, width: 600, height: 400 },
+      visible: true,
+    });
+
+    const tChord: BeforeInputLike =
+      process.platform === "darwin"
+        ? { type: "keyDown", key: "t", meta: true, control: false, shift: false, alt: false }
+        : { type: "keyDown", key: "t", meta: false, control: true, shift: false, alt: false };
+    const ev = { preventDefault: vi.fn() };
+    fake.emitter.emit("before-input-event", ev, { ...tChord, isAutoRepeat: false });
+    expect(ev.preventDefault).toHaveBeenCalledTimes(1);
+    expect(onNewTab).toHaveBeenCalledTimes(1);
+
+    // Auto-repeat is prevented but does not dispatch duplicate new tabs.
+    fake.emitter.emit("before-input-event", ev, { ...tChord, isAutoRepeat: true });
+    expect(onNewTab).toHaveBeenCalledTimes(1);
   });
 });

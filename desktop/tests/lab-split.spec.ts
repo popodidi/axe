@@ -130,7 +130,7 @@ test("empty canvas ⌘K hint opens search (Click, Enter, Space), fills first pan
   const hint = page.getByRole("button", { name: "Open global search" });
   await expect(hint).toBeVisible();
   await expect(hint).toHaveText("⌘K");
-  const [wsBox, hintBox] = await Promise.all([page.getByTestId("workspace").boundingBox(), hint.boundingBox()]);
+  const [wsBox, hintBox] = await Promise.all([page.getByTestId("canvas-empty").boundingBox(), hint.boundingBox()]);
   expect(wsBox && hintBox).toBeTruthy();
   expect(Math.abs(hintBox!.x + hintBox!.width / 2 - (wsBox!.x + wsBox!.width / 2))).toBeLessThan(3);
   expect(Math.abs(hintBox!.y + hintBox!.height / 2 - (wsBox!.y + wsBox!.height / 2))).toBeLessThan(3);
@@ -157,7 +157,7 @@ test("empty canvas ⌘K hint opens search (Click, Enter, Space), fills first pan
   await expect(page.getByTestId("canvas-empty-hint")).toHaveCount(0);
 
   // Close last pane -> hint reappears.
-  await page.getByRole("button", { name: /^Close /i }).click();
+  await page.getByTestId("canvas-workspace").getByRole("button", { name: /^Close /i }).click();
   await expect(page.getByRole("button", { name: "Open global search" })).toBeVisible();
 });
 
@@ -210,9 +210,10 @@ test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact 
   expect(b3After!.x).toBeGreaterThan(b1After!.x + b1After!.width - 1);
   expect(b2After!.x).toBeGreaterThan(b3After!.x + b3After!.width - 1);
 
-  // 4. Ordinary ⌘K open -> autoSplitCount is 1 (odd), so next ordinary open splits DOWN below pane3!
+  // 4. Ordinary ⌘K open -> autoSplitCount is 1 (odd), so next ordinary resource open splits DOWN below pane3!
   await page.keyboard.press(`${mod}+K`);
-  await page.getByRole("option").first().click();
+  await page.getByRole("combobox").fill("nebula-playbook");
+  await page.getByRole("option", { name: /Nebula Playbook/ }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "4");
   await page.waitForTimeout(350);
   const pane4 = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);

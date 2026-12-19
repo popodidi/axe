@@ -629,7 +629,6 @@ export function Cmdk({
   useEffect(() => {
     if (active) document.getElementById(`cmdk-${active.id}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
-
   const pick = (i: CmdkItem | undefined, opts?: CmdkPickOptions) => {
     if (!i) return;
     if (i.action === "take_over") {
@@ -637,7 +636,7 @@ export function Cmdk({
       onClose();
       return;
     }
-    onPick(i, opts);
+    onPick(i, { newTab: !splitIntent && Boolean(opts?.newTab) });
   };
 
   /** Commits a leading registered prefix (e.g. `bot:`, `tasks:`) into a filter
@@ -939,6 +938,29 @@ export function Cmdk({
               </li>
             )}
           </ul>
+          {active && (
+            <div className={styles.footer} data-testid="cmdk-footer" aria-live="off">
+              {splitIntent ? (
+                <span>
+                  <kbd className={styles.kbd}>↵</kbd> Split {splitIntent.position === "right" ? "right" : "down"}
+                </span>
+              ) : active.action ? (
+                <span>
+                  <kbd className={styles.kbd}>↵</kbd> Run command
+                </span>
+              ) : (
+                <>
+                  <span>
+                    <kbd className={styles.kbd}>↵</kbd>{" "}
+                    {active.resource ? "Open in canvas" : "Open in chat"}
+                  </span>
+                  <span>
+                    <kbd className={styles.kbd}>⌘↵</kbd> New canvas tab
+                  </span>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
       {moreOpen && (

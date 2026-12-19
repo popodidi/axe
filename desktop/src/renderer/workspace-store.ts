@@ -1,10 +1,17 @@
 /**
  * Per-profile Canvas Workspace store (Zustand).
  *
- * Owns the recursive binary split-tree, mounted `canvas.component.v1` pane
- * instances (all validated through one `ComponentRegistry`), focus/zoom state,
- * automatic link-split alternation counter (`right -> bottom -> right -> bottom`),
- * and serialization/hydration for Main's `WorkspaceStore`.
+ * Owns workspace tabs (each tab owns its own recursive binary split-tree,
+ * mounted `canvas.component.v1` pane instances validated through one
+ * `ComponentRegistry`, focus/zoom state, and automatic link-split alternation
+ * counter), four-edge tab rail placement/collapse state, and
+ * serialization/hydration (with lossless v1 -> v2 migration) for Main's
+ * `WorkspaceStore`.
+ *
+ * Top-level `root`, `panes`, `focusedPaneId`, `lastActivePaneId`,
+ * `zoomedPaneId`, and `autoSplitCount` always mirror the active tab so all
+ * existing single-canvas callers and RC pane operations target the active tab
+ * seamlessly.
  *
  * Transient state (`readiness`, `titles`) is never persisted.
  */
@@ -38,7 +45,32 @@ import {
   type SplitPosition,
 } from "../shared/canvas/split-tree";
 
-export type PersistedWorkspace = {
+export type TabRailPlacement = "top" | "left" | "right" | "bottom";
+
+export type TabRailConfig = {
+  placement: TabRailPlacement;
+  collapsed: boolean;
+};
+
+export const DEFAULT_TAB_RAIL: TabRailConfig = {
+  placement: "top",
+  collapsed: false,
+};
+
+export type WorkspaceTab = {
+  id: string;
+  /** Optional user-defined title; null derives a readable label from the tab's content. */
+  title: string | null;
+  root: LayoutNode | null;
+  panes: Record<string, PaneInstance>;
+  focusedPaneId: string | null;
+  lastActivePaneId: string | null;
+  zoomedPaneId: string | null;
+  /** Counts ONLY successful automatic link splits within this tab (even -> right, odd -> bottom). */
+  autoSplitCount: number;
+};
+
+export type PersistedWorkspaceV1 = {
   version: 1;
   root: LayoutNode | null;
   panes: Record<string, PaneInstance>;
@@ -46,6 +78,14 @@ export type PersistedWorkspace = {
   lastActivePaneId: string | null;
   zoomedPaneId: string | null;
   autoSplitCount: number;
+  storeManifests?: ComponentManifest[];
+};
+
+export type PersistedWorkspace = {
+  version: 2;
+  tabs: WorkspaceTab[];
+  activeTabId: string;
+  tabRail: TabRailConfig;
   storeManifests?: ComponentManifest[];
 };
 
@@ -61,19 +101,49 @@ export type PaneTitle = {
 
 export type WorkspaceState = {
   readonly registry: ComponentRegistry;
+  tabs: WorkspaceTab[];
+  activeTabId: string;
+  tabRail: TabRailConfig;
+
+  /** Active tab mirrors (always in sync with the active entry in `tabs`). */
   root: LayoutNode | null;
   panes: Record<string, PaneInstance>;
   focusedPaneId: string | null;
   lastActivePaneId: string | null;
   zoomedPaneId: string | null;
-  /** Counts ONLY successful automatic link splits (even -> right, odd -> bottom). */
+  /** Counts ONLY successful automatic link splits in the active tab (even -> right, odd -> bottom). */
   autoSplitCount: number;
-  /** Transient per-pane readiness (never persisted). */
+
+  /** Transient per-pane readiness across all tabs (never persisted). */
   readiness: Record<string, PaneReadiness>;
-  /** Transient per-pane title/badge (never persisted). */
+  /** Transient per-pane title/badge across all tabs (never persisted). */
   titles: Record<string, PaneTitle>;
 
-  /** Opens a component via automatic link-split rules (fill if empty, else right/bottom alternating). */
+  /** Creates a fresh blank canvas workspace tab (selected by default). */
+  createTab(opts?: { title?: string | null; activate?: boolean }): WorkspaceTab;
+  /** Switches to an existing tab by ID without remounting/reloading surviving tabs. */
+  selectTab(tabId: string): boolean;
+  /** Closes a tab (defaults to active tab), selects a neighbor, or retains a blank tab if last. */
+  closeTab(tabId?: string | null): boolean;
+  /** Sets a custom tab title, or clears to auto-derived when null/empty. */
+  renameTab(tabId: string, title: string | null): boolean;
+  /** Sets the tab rail edge (`top` | `left` | `right` | `bottom`). */
+  setTabRailPlacement(placement: TabRailPlacement): void;
+  /** Sets the collapsed state for left/right vertical rails. */
+  setTabRailCollapsed(collapsed: boolean): void;
+  /** Toggles the collapsed state for left/right vertical rails. */
+  toggleTabRailCollapsed(): void;
+
+  /** Creates and activates a new workspace tab containing a single validated component pane. */
+  openPaneInNewTab(input: {
+    componentId: string;
+    bindings: Record<string, unknown>;
+    config?: Record<string, unknown>;
+    title?: string | null;
+    manifestRef?: string;
+  }): ContractResult<{ tab: WorkspaceTab; pane: PaneInstance }>;
+
+  /** Opens a component via automatic link-split rules in the active tab (fill if empty, else right/bottom alternating). */
   openAutoSplitPane(input: {
     componentId: string;
     bindings: Record<string, unknown>;
@@ -81,7 +151,7 @@ export type WorkspaceState = {
     originPaneId?: string | null;
   }): ContractResult<{ pane: PaneInstance; position: "fill" | "right" | "bottom"; anchorPaneId: string | null }>;
 
-  /** Manual split (`⌘D` / `⌘⇧D` / header button / RC): does NOT advance `autoSplitCount`. */
+  /** Manual split (`⌘D` / `⌘⇧D` / header button / RC) in the active tab: does NOT advance `autoSplitCount`. */
   splitPaneManual(input: {
     targetPaneId?: string | null;
     position: SplitPosition | "replace";
@@ -125,11 +195,65 @@ export type WorkspaceState = {
 };
 
 let seqCounter = 1;
-function nextId(prefix: string, taken: Record<string, unknown> = {}): string {
+function nextId(prefix: string, taken: Set<string> = new Set()): string {
   while (true) {
     const id = `${prefix}_${seqCounter++}`;
-    if (!(id in taken)) return id;
+    if (!taken.has(id)) return id;
   }
+}
+
+function takenPaneIds(tabs: WorkspaceTab[]): Set<string> {
+  const ids = new Set<string>();
+  for (const t of tabs) {
+    for (const id of Object.keys(t.panes)) ids.add(id);
+  }
+  return ids;
+}
+
+function takenTabIds(tabs: WorkspaceTab[]): Set<string> {
+  return new Set(tabs.map((t) => t.id));
+}
+
+function makeEmptyTab(id: string, title: string | null = null): WorkspaceTab {
+  return {
+    id,
+    title,
+    root: null,
+    panes: {},
+    focusedPaneId: null,
+    lastActivePaneId: null,
+    zoomedPaneId: null,
+    autoSplitCount: 0,
+  };
+}
+
+function mirrorActiveTab(tab: WorkspaceTab) {
+  return {
+    root: tab.root,
+    panes: tab.panes,
+    focusedPaneId: tab.focusedPaneId,
+    lastActivePaneId: tab.lastActivePaneId,
+    zoomedPaneId: tab.zoomedPaneId,
+    autoSplitCount: tab.autoSplitCount,
+  };
+}
+
+function getActiveTab(tabs: WorkspaceTab[], activeTabId: string): WorkspaceTab {
+  return tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+}
+
+function replaceTab(tabs: WorkspaceTab[], updated: WorkspaceTab): WorkspaceTab[] {
+  return tabs.map((t) => (t.id === updated.id ? updated : t));
+}
+
+function isValidPlacement(v: unknown): v is TabRailPlacement {
+  return v === "top" || v === "left" || v === "right" || v === "bottom";
+}
+
+function normalizeTabTitle(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().slice(0, 120);
+  return trimmed ? trimmed : null;
 }
 
 function isValidLayoutNode(node: unknown, validPanes: Set<string>): node is LayoutNode {
@@ -151,62 +275,280 @@ function isValidLayoutNode(node: unknown, validPanes: Set<string>): node is Layo
   return false;
 }
 
+function hydrateTabFields(
+  registry: ComponentRegistry,
+  raw: Record<string, unknown>,
+  tabId: string,
+  title: string | null,
+  usedPaneIds: Set<string>,
+): WorkspaceTab {
+  const cleanPanes: Record<string, PaneInstance> = {};
+  if (raw.panes && typeof raw.panes === "object") {
+    for (const [id, item] of Object.entries(raw.panes as Record<string, unknown>)) {
+      if (usedPaneIds.has(id)) continue;
+      if (!item || typeof item !== "object") continue;
+      const p = item as Record<string, unknown>;
+      if (typeof p.componentId !== "string") continue;
+      const checked = registry.createInstance(
+        id,
+        p.componentId,
+        (p.bindings && typeof p.bindings === "object" ? p.bindings : {}) as Record<string, unknown>,
+        (p.config && typeof p.config === "object" ? p.config : {}) as Record<string, unknown>,
+        typeof p.manifestRef === "string" ? p.manifestRef : undefined,
+      );
+      if (!checked.ok) continue;
+      const uiState = boundPaneUiState(p.uiState);
+      cleanPanes[id] = {
+        ...checked.value,
+        configRev: typeof p.configRev === "number" && Number.isSafeInteger(p.configRev) && p.configRev >= 1 ? p.configRev : 1,
+        ...(uiState ? { uiState } : {}),
+      };
+    }
+  }
+  const validIds = new Set(Object.keys(cleanPanes));
+  let root: LayoutNode | null = isValidLayoutNode(raw.root, validIds) ? raw.root : null;
+  const treeIds = new Set(collectPaneIds(root));
+  for (const id of Object.keys(cleanPanes)) {
+    if (!treeIds.has(id)) delete cleanPanes[id];
+  }
+  if (treeIds.size === 0) root = null;
+  for (const id of treeIds) usedPaneIds.add(id);
+
+  const focusedPaneId =
+    typeof raw.focusedPaneId === "string" && treeIds.has(raw.focusedPaneId)
+      ? raw.focusedPaneId
+      : (collectPaneIds(root)[0] ?? null);
+  const lastActivePaneId =
+    typeof raw.lastActivePaneId === "string" && treeIds.has(raw.lastActivePaneId)
+      ? raw.lastActivePaneId
+      : focusedPaneId;
+  const zoomedPaneId =
+    typeof raw.zoomedPaneId === "string" && treeIds.has(raw.zoomedPaneId) ? raw.zoomedPaneId : null;
+  const autoSplitCount =
+    typeof raw.autoSplitCount === "number" && Number.isSafeInteger(raw.autoSplitCount) && raw.autoSplitCount >= 0
+      ? raw.autoSplitCount
+      : 0;
+
+  return {
+    id: tabId,
+    title,
+    root,
+    panes: cleanPanes,
+    focusedPaneId,
+    lastActivePaneId,
+    zoomedPaneId,
+    autoSplitCount,
+  };
+}
+
 export function createWorkspaceStore(registry: ComponentRegistry = createDefaultRegistry()) {
+  const initialTab = makeEmptyTab("tab_1");
   return createStore<WorkspaceState>()((set, get) => ({
     registry,
-    root: null,
-    panes: {},
-    focusedPaneId: null,
-    lastActivePaneId: null,
-    zoomedPaneId: null,
-    autoSplitCount: 0,
+    tabs: [initialTab],
+    activeTabId: initialTab.id,
+    tabRail: { ...DEFAULT_TAB_RAIL },
+    ...mirrorActiveTab(initialTab),
     readiness: {},
     titles: {},
 
+    createTab(opts = {}) {
+      const s = get();
+      const id = nextId("tab", takenTabIds(s.tabs));
+      const tab = makeEmptyTab(id, normalizeTabTitle(opts.title));
+      const nextTabs = [...s.tabs, tab];
+      const activate = opts.activate !== false;
+      if (activate) {
+        set({
+          tabs: nextTabs,
+          activeTabId: tab.id,
+          ...mirrorActiveTab(tab),
+        });
+      } else {
+        set({ tabs: nextTabs });
+      }
+      return tab;
+    },
+
+    selectTab(tabId) {
+      const s = get();
+      const target = s.tabs.find((t) => t.id === tabId);
+      if (!target) return false;
+      if (s.activeTabId === target.id) return true;
+      set({
+        activeTabId: target.id,
+        ...mirrorActiveTab(target),
+      });
+      return true;
+    },
+
+    closeTab(tabId) {
+      const s = get();
+      const targetId = tabId ?? s.activeTabId;
+      const idx = s.tabs.findIndex((t) => t.id === targetId);
+      if (idx < 0) return false;
+      const closing = s.tabs[idx];
+
+      // Clean up transient readiness/titles for panes in the closing tab.
+      const nextReadiness = { ...s.readiness };
+      const nextTitles = { ...s.titles };
+      for (const pid of Object.keys(closing.panes)) {
+        delete nextReadiness[pid];
+        delete nextTitles[pid];
+      }
+
+      if (s.tabs.length === 1) {
+        // Last tab removed: retain a fresh blank usable canvas tab.
+        if (!closing.root && Object.keys(closing.panes).length === 0 && closing.title === null) {
+          return false;
+        }
+        const freshId = nextId("tab", takenTabIds(s.tabs));
+        const fresh = makeEmptyTab(freshId);
+        set({
+          tabs: [fresh],
+          activeTabId: fresh.id,
+          ...mirrorActiveTab(fresh),
+          readiness: nextReadiness,
+          titles: nextTitles,
+        });
+        return true;
+      }
+
+      const nextTabs = s.tabs.filter((t) => t.id !== targetId);
+      let nextActiveId = s.activeTabId;
+      if (s.activeTabId === targetId) {
+        // Select neighbor: prefer previous tab when closing the last tab, else next tab at same index.
+        const neighbor = nextTabs[Math.min(idx, nextTabs.length - 1)] ?? nextTabs[0];
+        nextActiveId = neighbor.id;
+      }
+      const nextActive = getActiveTab(nextTabs, nextActiveId);
+      set({
+        tabs: nextTabs,
+        activeTabId: nextActive.id,
+        ...mirrorActiveTab(nextActive),
+        readiness: nextReadiness,
+        titles: nextTitles,
+      });
+      return true;
+    },
+
+    renameTab(tabId, title) {
+      const s = get();
+      const target = s.tabs.find((t) => t.id === tabId);
+      if (!target) return false;
+      const nextTitle = normalizeTabTitle(title);
+      if (target.title === nextTitle) return true;
+      const updated: WorkspaceTab = { ...target, title: nextTitle };
+      set({ tabs: replaceTab(s.tabs, updated) });
+      return true;
+    },
+
+    setTabRailPlacement(placement) {
+      if (!isValidPlacement(placement)) return;
+      set((s) => (s.tabRail.placement === placement ? s : { tabRail: { ...s.tabRail, placement } }));
+    },
+
+    setTabRailCollapsed(collapsed) {
+      const next = Boolean(collapsed);
+      set((s) => (s.tabRail.collapsed === next ? s : { tabRail: { ...s.tabRail, collapsed: next } }));
+    },
+
+    toggleTabRailCollapsed() {
+      set((s) => ({ tabRail: { ...s.tabRail, collapsed: !s.tabRail.collapsed } }));
+    },
+
+    openPaneInNewTab({ componentId, bindings, config = {}, title = null, manifestRef }) {
+      const s = get();
+      const paneId = nextId("pane", takenPaneIds(s.tabs));
+      const created = s.registry.createInstance(paneId, componentId, bindings, config, manifestRef);
+      if (!created.ok) return created;
+
+      const pane = created.value;
+      const tabId = nextId("tab", takenTabIds(s.tabs));
+      const tab: WorkspaceTab = {
+        id: tabId,
+        title: normalizeTabTitle(title),
+        root: { type: "leaf", paneId },
+        panes: { [paneId]: pane },
+        focusedPaneId: paneId,
+        lastActivePaneId: paneId,
+        zoomedPaneId: null,
+        autoSplitCount: 0,
+      };
+      set({
+        tabs: [...s.tabs, tab],
+        activeTabId: tab.id,
+        ...mirrorActiveTab(tab),
+      });
+      return { ok: true, value: { tab, pane } };
+    },
+
     openAutoSplitPane({ componentId, bindings, config = {}, originPaneId }) {
       const s = get();
-      const paneId = nextId("pane", s.panes);
+      const active = getActiveTab(s.tabs, s.activeTabId);
+      const paneId = nextId("pane", takenPaneIds(s.tabs));
       const created = s.registry.createInstance(paneId, componentId, bindings, config);
       if (!created.ok) return created;
 
       const pane = created.value;
-      if (!s.root) {
-        set({
+      if (!active.root) {
+        const updated: WorkspaceTab = {
+          ...active,
           root: { type: "leaf", paneId },
-          panes: { ...s.panes, [paneId]: pane },
+          panes: { ...active.panes, [paneId]: pane },
           focusedPaneId: paneId,
           lastActivePaneId: paneId,
           zoomedPaneId: null,
+        };
+        set({
+          tabs: replaceTab(s.tabs, updated),
+          ...mirrorActiveTab(updated),
         });
         return { ok: true, value: { pane, position: "fill", anchorPaneId: null } };
       }
 
-      const ids = collectPaneIds(s.root);
+      const ids = collectPaneIds(active.root);
       const anchor =
-        (originPaneId && hasPane(s.root, originPaneId) ? originPaneId : null) ??
-        (s.focusedPaneId && hasPane(s.root, s.focusedPaneId) ? s.focusedPaneId : null) ??
-        (s.lastActivePaneId && hasPane(s.root, s.lastActivePaneId) ? s.lastActivePaneId : null) ??
+        (originPaneId && hasPane(active.root, originPaneId) ? originPaneId : null) ??
+        (active.focusedPaneId && hasPane(active.root, active.focusedPaneId) ? active.focusedPaneId : null) ??
+        (active.lastActivePaneId && hasPane(active.root, active.lastActivePaneId) ? active.lastActivePaneId : null) ??
         ids[0];
 
-      const position: "right" | "bottom" = s.autoSplitCount % 2 === 0 ? "right" : "bottom";
+      const position: "right" | "bottom" = active.autoSplitCount % 2 === 0 ? "right" : "bottom";
       const splitId = nextId("split");
-      const nextRoot = splitLeaf(s.root, anchor, paneId, position, splitId, DEFAULT_SPLIT_RATIO);
+      const nextRoot = splitLeaf(active.root, anchor, paneId, position, splitId, DEFAULT_SPLIT_RATIO);
 
-      set({
+      const updated: WorkspaceTab = {
+        ...active,
         root: nextRoot,
-        panes: { ...s.panes, [paneId]: pane },
+        panes: { ...active.panes, [paneId]: pane },
         focusedPaneId: paneId,
         lastActivePaneId: paneId,
         // Opening a link while zoomed restores the split layout so the new pane is visible.
         zoomedPaneId: null,
-        autoSplitCount: s.autoSplitCount + 1,
+        autoSplitCount: active.autoSplitCount + 1,
+      };
+      set({
+        tabs: replaceTab(s.tabs, updated),
+        ...mirrorActiveTab(updated),
       });
       return { ok: true, value: { pane, position, anchorPaneId: anchor } };
     },
 
-    splitPaneManual({ targetPaneId, position, componentId, bindings, config = {}, ratio = DEFAULT_SPLIT_RATIO, focus = true, manifestRef, requireAnchor = false }) {
+    splitPaneManual({
+      targetPaneId,
+      position,
+      componentId,
+      bindings,
+      config = {},
+      ratio = DEFAULT_SPLIT_RATIO,
+      focus = true,
+      manifestRef,
+      requireAnchor = false,
+    }) {
       const s = get();
-      if (requireAnchor && (!s.root || !targetPaneId || !hasPane(s.root, targetPaneId))) {
+      const active = getActiveTab(s.tabs, s.activeTabId);
+      if (requireAnchor && (!active.root || !targetPaneId || !hasPane(active.root, targetPaneId))) {
         return {
           ok: false,
           error: {
@@ -216,69 +558,101 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
           },
         };
       }
-      if (position === "replace" && targetPaneId && s.root && hasPane(s.root, targetPaneId)) {
+      if (position === "replace" && targetPaneId && active.root && hasPane(active.root, targetPaneId)) {
         const created = s.registry.createInstance(targetPaneId, componentId, bindings, config, manifestRef);
         if (!created.ok) return created;
         const pane = created.value;
-        set({
-          panes: { ...s.panes, [targetPaneId]: pane },
+        const updated: WorkspaceTab = {
+          ...active,
+          panes: { ...active.panes, [targetPaneId]: pane },
           ...(focus ? { focusedPaneId: targetPaneId, lastActivePaneId: targetPaneId } : {}),
+        };
+        set({
+          tabs: replaceTab(s.tabs, updated),
+          ...mirrorActiveTab(updated),
         });
         return { ok: true, value: { pane } };
       }
-      const paneId = nextId("pane", s.panes);
+      const paneId = nextId("pane", takenPaneIds(s.tabs));
       const created = s.registry.createInstance(paneId, componentId, bindings, config, manifestRef);
       if (!created.ok) return created;
 
       const pane = created.value;
-      if (!s.root) {
-        set({
+      if (!active.root) {
+        const updated: WorkspaceTab = {
+          ...active,
           root: { type: "leaf", paneId },
-          panes: { ...s.panes, [paneId]: pane },
+          panes: { ...active.panes, [paneId]: pane },
           focusedPaneId: paneId,
           lastActivePaneId: paneId,
           zoomedPaneId: null,
+        };
+        set({
+          tabs: replaceTab(s.tabs, updated),
+          ...mirrorActiveTab(updated),
         });
         return { ok: true, value: { pane } };
       }
 
-      const ids = collectPaneIds(s.root);
+      const ids = collectPaneIds(active.root);
       const anchor =
-        (targetPaneId && hasPane(s.root, targetPaneId) ? targetPaneId : null) ??
-        (s.focusedPaneId && hasPane(s.root, s.focusedPaneId) ? s.focusedPaneId : null) ??
+        (targetPaneId && hasPane(active.root, targetPaneId) ? targetPaneId : null) ??
+        (active.focusedPaneId && hasPane(active.root, active.focusedPaneId) ? active.focusedPaneId : null) ??
         ids[0];
 
       const effectivePos: SplitPosition = position === "replace" ? "right" : position;
       const splitId = nextId("split");
-      const nextRoot = splitLeaf(s.root, anchor, paneId, effectivePos, splitId, ratio);
-      set({
+      const nextRoot = splitLeaf(active.root, anchor, paneId, effectivePos, splitId, ratio);
+      const updated: WorkspaceTab = {
+        ...active,
         root: nextRoot,
-        panes: { ...s.panes, [paneId]: pane },
+        panes: { ...active.panes, [paneId]: pane },
         ...(focus ? { focusedPaneId: paneId, lastActivePaneId: paneId } : {}),
         zoomedPaneId: null,
+      };
+      set({
+        tabs: replaceTab(s.tabs, updated),
+        ...mirrorActiveTab(updated),
       });
       return { ok: true, value: { pane } };
     },
 
     configurePane(paneId, input) {
       const s = get();
-      const current = s.panes[paneId];
-      if (!current) {
+      const ownerTab = s.tabs.find((t) => paneId in t.panes);
+      if (!ownerTab) {
         return { ok: false, error: { status: 404, code: "rc_not_found", message: `pane ${paneId} not found` } };
       }
+      const current = ownerTab.panes[paneId];
       const res = s.registry.configureInstance(current, input);
       if (!res.ok) return res;
-      set({ panes: { ...s.panes, [paneId]: res.value.instance } });
+      const updated: WorkspaceTab = {
+        ...ownerTab,
+        panes: { ...ownerTab.panes, [paneId]: res.value.instance },
+      };
+      const nextTabs = replaceTab(s.tabs, updated);
+      set({
+        tabs: nextTabs,
+        ...(ownerTab.id === s.activeTabId ? mirrorActiveTab(updated) : {}),
+      });
       return res;
     },
 
     setPaneUiState(paneId, next) {
       const s = get();
-      const current = s.panes[paneId];
-      if (!current) return false;
+      const ownerTab = s.tabs.find((t) => paneId in t.panes);
+      if (!ownerTab) return false;
+      const current = ownerTab.panes[paneId];
       const bounded = boundPaneUiState(next);
       if (!bounded) return false;
-      set({ panes: { ...s.panes, [paneId]: { ...current, uiState: bounded } } });
+      const updated: WorkspaceTab = {
+        ...ownerTab,
+        panes: { ...ownerTab.panes, [paneId]: { ...current, uiState: bounded } },
+      };
+      set({
+        tabs: replaceTab(s.tabs, updated),
+        ...(ownerTab.id === s.activeTabId ? mirrorActiveTab(updated) : {}),
+      });
       return true;
     },
 
@@ -300,13 +674,16 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
 
     closePane(paneId) {
       const s = get();
-      const target = paneId ?? s.focusedPaneId;
-      if (!target || !s.root || !hasPane(s.root, target)) return false;
+      const active = getActiveTab(s.tabs, s.activeTabId);
+      const target = paneId ?? active.focusedPaneId;
+      if (!target) return false;
+      const ownerTab = paneId ? s.tabs.find((t) => hasPane(t.root, target)) : active;
+      if (!ownerTab || !ownerTab.root || !hasPane(ownerTab.root, target)) return false;
 
-      const beforeIds = collectPaneIds(s.root);
+      const beforeIds = collectPaneIds(ownerTab.root);
       const idx = beforeIds.indexOf(target);
-      const nextRoot = removeLeaf(s.root, target);
-      const nextPanes = { ...s.panes };
+      const nextRoot = removeLeaf(ownerTab.root, target);
+      const nextPanes = { ...ownerTab.panes };
       delete nextPanes[target];
       const nextReadiness = { ...s.readiness };
       delete nextReadiness[target];
@@ -314,99 +691,162 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
       delete nextTitles[target];
 
       const afterIds = collectPaneIds(nextRoot);
-      let nextFocused = s.focusedPaneId === target ? null : s.focusedPaneId;
+      let nextFocused = ownerTab.focusedPaneId === target ? null : ownerTab.focusedPaneId;
       if (nextFocused && !hasPane(nextRoot, nextFocused)) nextFocused = null;
       if (!nextFocused && afterIds.length > 0) {
         nextFocused = afterIds[Math.min(idx, afterIds.length - 1)] ?? afterIds[0];
       }
 
       const nextLastActive =
-        s.lastActivePaneId && s.lastActivePaneId !== target && hasPane(nextRoot, s.lastActivePaneId)
-          ? s.lastActivePaneId
+        ownerTab.lastActivePaneId && ownerTab.lastActivePaneId !== target && hasPane(nextRoot, ownerTab.lastActivePaneId)
+          ? ownerTab.lastActivePaneId
           : nextFocused;
-      const nextZoomed = s.zoomedPaneId === target || (s.zoomedPaneId && !hasPane(nextRoot, s.zoomedPaneId)) ? null : s.zoomedPaneId;
+      const nextZoomed =
+        ownerTab.zoomedPaneId === target || (ownerTab.zoomedPaneId && !hasPane(nextRoot, ownerTab.zoomedPaneId))
+          ? null
+          : ownerTab.zoomedPaneId;
 
-      set({
+      const updated: WorkspaceTab = {
+        ...ownerTab,
         root: nextRoot,
         panes: nextPanes,
-        readiness: nextReadiness,
-        titles: nextTitles,
         focusedPaneId: nextFocused,
         lastActivePaneId: nextLastActive,
         zoomedPaneId: nextZoomed,
+      };
+      set({
+        tabs: replaceTab(s.tabs, updated),
+        ...(ownerTab.id === s.activeTabId ? mirrorActiveTab(updated) : {}),
+        readiness: nextReadiness,
+        titles: nextTitles,
       });
       return true;
     },
 
     focusPane(paneId) {
       const s = get();
+      const active = getActiveTab(s.tabs, s.activeTabId);
       if (paneId === null) {
-        set({ focusedPaneId: null });
+        if (active.focusedPaneId === null) return;
+        const updated: WorkspaceTab = { ...active, focusedPaneId: null };
+        set({ tabs: replaceTab(s.tabs, updated), focusedPaneId: null });
         return;
       }
-      if (!hasPane(s.root, paneId)) return;
-      set({ focusedPaneId: paneId, lastActivePaneId: paneId });
+      if (!hasPane(active.root, paneId)) return;
+      if (active.focusedPaneId === paneId && active.lastActivePaneId === paneId) return;
+      const updated: WorkspaceTab = { ...active, focusedPaneId: paneId, lastActivePaneId: paneId };
+      set({
+        tabs: replaceTab(s.tabs, updated),
+        focusedPaneId: paneId,
+        lastActivePaneId: paneId,
+      });
     },
 
     focusDirection(dir) {
       const s = get();
-      if (!s.root) return null;
-      const from = s.focusedPaneId ?? s.lastActivePaneId ?? collectPaneIds(s.root)[0];
+      const active = getActiveTab(s.tabs, s.activeTabId);
+      if (!active.root) return null;
+      const from = active.focusedPaneId ?? active.lastActivePaneId ?? collectPaneIds(active.root)[0];
       if (!from) return null;
-      const neighbor = findDirectionalNeighbor(s.root, from, dir);
+      const neighbor = findDirectionalNeighbor(active.root, from, dir);
       if (!neighbor) return null;
-      set({ focusedPaneId: neighbor, lastActivePaneId: neighbor });
+      const updated: WorkspaceTab = { ...active, focusedPaneId: neighbor, lastActivePaneId: neighbor };
+      set({
+        tabs: replaceTab(s.tabs, updated),
+        focusedPaneId: neighbor,
+        lastActivePaneId: neighbor,
+      });
       return neighbor;
     },
 
     focusCycle(delta) {
       const s = get();
-      const ids = collectPaneIds(s.root);
+      const active = getActiveTab(s.tabs, s.activeTabId);
+      const ids = collectPaneIds(active.root);
       if (ids.length === 0) return null;
-      const cur = s.focusedPaneId ? ids.indexOf(s.focusedPaneId) : -1;
+      const cur = active.focusedPaneId ? ids.indexOf(active.focusedPaneId) : -1;
       const next = cur < 0 ? ids[0] : ids[(cur + delta + ids.length) % ids.length];
-      set({ focusedPaneId: next, lastActivePaneId: next });
+      const updated: WorkspaceTab = { ...active, focusedPaneId: next, lastActivePaneId: next };
+      set({
+        tabs: replaceTab(s.tabs, updated),
+        focusedPaneId: next,
+        lastActivePaneId: next,
+      });
       return next;
     },
 
     resizeSplit(splitId, ratio) {
-      set((s) => ({ root: resizeTreeSplit(s.root, splitId, ratio) }));
+      set((s) => {
+        const active = getActiveTab(s.tabs, s.activeTabId);
+        const nextRoot = resizeTreeSplit(active.root, splitId, ratio);
+        if (nextRoot === active.root) return s;
+        const updated: WorkspaceTab = { ...active, root: nextRoot };
+        return {
+          tabs: replaceTab(s.tabs, updated),
+          root: nextRoot,
+        };
+      });
     },
 
     resizeFocusedStep(dir) {
       const s = get();
-      if (!s.root || !s.focusedPaneId) return;
+      const active = getActiveTab(s.tabs, s.activeTabId);
+      if (!active.root || !active.focusedPaneId) return;
       const axis = dir === "left" || dir === "right" ? "horizontal" : "vertical";
-      const enc = findEnclosingSplit(s.root, s.focusedPaneId, axis);
+      const enc = findEnclosingSplit(active.root, active.focusedPaneId, axis);
       if (!enc) return;
       const sign = dir === "right" || dir === "down" ? 1 : -1;
       const delta = enc.inFirst ? sign * RESIZE_STEP : -sign * RESIZE_STEP;
-      set({ root: resizeTreeSplit(s.root, enc.splitId, enc.ratio + delta) });
+      const nextRoot = resizeTreeSplit(active.root, enc.splitId, enc.ratio + delta);
+      const updated: WorkspaceTab = { ...active, root: nextRoot };
+      set({
+        tabs: replaceTab(s.tabs, updated),
+        root: nextRoot,
+      });
     },
 
     swapPanes(paneA, paneB) {
-      set((s) => ({ root: swapLeaves(s.root, paneA, paneB) }));
+      set((s) => {
+        const active = getActiveTab(s.tabs, s.activeTabId);
+        const nextRoot = swapLeaves(active.root, paneA, paneB);
+        if (nextRoot === active.root) return s;
+        const updated: WorkspaceTab = { ...active, root: nextRoot };
+        return {
+          tabs: replaceTab(s.tabs, updated),
+          root: nextRoot,
+        };
+      });
     },
 
     toggleZoom(paneId) {
       const s = get();
-      const target = paneId ?? s.focusedPaneId;
-      if (!target || !hasPane(s.root, target)) return;
-      if (s.zoomedPaneId === target) {
-        set({ zoomedPaneId: null });
-      } else {
-        set({ zoomedPaneId: target, focusedPaneId: target, lastActivePaneId: target });
-      }
+      const active = getActiveTab(s.tabs, s.activeTabId);
+      const target = paneId ?? active.focusedPaneId;
+      if (!target || !hasPane(active.root, target)) return;
+      const updated: WorkspaceTab =
+        active.zoomedPaneId === target
+          ? { ...active, zoomedPaneId: null }
+          : { ...active, zoomedPaneId: target, focusedPaneId: target, lastActivePaneId: target };
+      set({
+        tabs: replaceTab(s.tabs, updated),
+        ...mirrorActiveTab(updated),
+      });
     },
 
     setZoom(paneId) {
       const s = get();
+      const active = getActiveTab(s.tabs, s.activeTabId);
       if (paneId === null) {
-        set({ zoomedPaneId: null });
+        const updated: WorkspaceTab = { ...active, zoomedPaneId: null };
+        set({ tabs: replaceTab(s.tabs, updated), zoomedPaneId: null });
         return;
       }
-      if (!hasPane(s.root, paneId)) return;
-      set({ zoomedPaneId: paneId, focusedPaneId: paneId, lastActivePaneId: paneId });
+      if (!hasPane(active.root, paneId)) return;
+      const updated: WorkspaceTab = { ...active, zoomedPaneId: paneId, focusedPaneId: paneId, lastActivePaneId: paneId };
+      set({
+        tabs: replaceTab(s.tabs, updated),
+        ...mirrorActiveTab(updated),
+      });
     },
 
     serialize(): PersistedWorkspace {
@@ -416,13 +856,10 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         .filter((r) => r.manifest.source === "store")
         .map((r) => r.manifest);
       return {
-        version: 1,
-        root: s.root,
-        panes: s.panes,
-        focusedPaneId: s.focusedPaneId,
-        lastActivePaneId: s.lastActivePaneId,
-        zoomedPaneId: s.zoomedPaneId,
-        autoSplitCount: s.autoSplitCount,
+        version: 2,
+        tabs: s.tabs,
+        activeTabId: s.activeTabId,
+        tabRail: s.tabRail,
         ...(storeManifests.length > 0 ? { storeManifests } : {}),
       };
     },
@@ -434,69 +871,82 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         return;
       }
       const r = raw as Record<string, unknown>;
-      if (r.version !== 1 || !r.panes || typeof r.panes !== "object") {
-        s.reset();
-        return;
-      }
       if (Array.isArray(r.storeManifests)) {
         for (const m of r.storeManifests) {
           s.registry.registerStore(m);
         }
       }
-      const cleanPanes: Record<string, PaneInstance> = {};
-      for (const [id, item] of Object.entries(r.panes as Record<string, unknown>)) {
-        if (!item || typeof item !== "object") continue;
-        const p = item as Record<string, unknown>;
-        if (typeof p.componentId !== "string") continue;
-        const checked = s.registry.createInstance(
-          id,
-          p.componentId,
-          (p.bindings && typeof p.bindings === "object" ? p.bindings : {}) as Record<string, unknown>,
-          (p.config && typeof p.config === "object" ? p.config : {}) as Record<string, unknown>,
-          typeof p.manifestRef === "string" ? p.manifestRef : undefined,
-        );
-        if (!checked.ok) continue;
-        const uiState = boundPaneUiState(p.uiState);
-        cleanPanes[id] = {
-          ...checked.value,
-          configRev: typeof p.configRev === "number" && Number.isSafeInteger(p.configRev) && p.configRev >= 1 ? p.configRev : 1,
-          ...(uiState ? { uiState } : {}),
-        };
-      }
-      const validIds = new Set(Object.keys(cleanPanes));
-      let root: LayoutNode | null = isValidLayoutNode(r.root, validIds) ? r.root : null;
-      // Prune panes not referenced by the hydrated tree.
-      const treeIds = new Set(collectPaneIds(root));
-      for (const id of Object.keys(cleanPanes)) {
-        if (!treeIds.has(id)) delete cleanPanes[id];
-      }
-      if (treeIds.size === 0) root = null;
 
-      const focusedPaneId = typeof r.focusedPaneId === "string" && treeIds.has(r.focusedPaneId) ? r.focusedPaneId : collectPaneIds(root)[0] ?? null;
-      const lastActivePaneId = typeof r.lastActivePaneId === "string" && treeIds.has(r.lastActivePaneId) ? r.lastActivePaneId : focusedPaneId;
-      const zoomedPaneId = typeof r.zoomedPaneId === "string" && treeIds.has(r.zoomedPaneId) ? r.zoomedPaneId : null;
-      const autoSplitCount = typeof r.autoSplitCount === "number" && Number.isSafeInteger(r.autoSplitCount) && r.autoSplitCount >= 0 ? r.autoSplitCount : 0;
+      // Lossless migration from v1 single-canvas persisted workspace -> initial tab_1.
+      if (r.version === 1) {
+        if (!r.panes || typeof r.panes !== "object") {
+          s.reset();
+          return;
+        }
+        const usedPaneIds = new Set<string>();
+        const tab = hydrateTabFields(s.registry, r, "tab_1", null, usedPaneIds);
+        set({
+          tabs: [tab],
+          activeTabId: tab.id,
+          tabRail: { ...DEFAULT_TAB_RAIL },
+          ...mirrorActiveTab(tab),
+          readiness: {},
+          titles: {},
+        });
+        return;
+      }
 
+      if (r.version !== 2 || !Array.isArray(r.tabs)) {
+        s.reset();
+        return;
+      }
+
+      const usedTabIds = new Set<string>();
+      const usedPaneIds = new Set<string>();
+      const cleanTabs: WorkspaceTab[] = [];
+
+      for (const rawTab of r.tabs) {
+        if (!rawTab || typeof rawTab !== "object") continue;
+        const t = rawTab as Record<string, unknown>;
+        const candidateId = typeof t.id === "string" && t.id.trim() ? t.id.trim() : nextId("tab", usedTabIds);
+        const tabId = usedTabIds.has(candidateId) ? nextId("tab", usedTabIds) : candidateId;
+        usedTabIds.add(tabId);
+        cleanTabs.push(hydrateTabFields(s.registry, t, tabId, normalizeTabTitle(t.title), usedPaneIds));
+      }
+
+      if (cleanTabs.length === 0) {
+        cleanTabs.push(makeEmptyTab("tab_1"));
+      }
+
+      const activeTabId =
+        typeof r.activeTabId === "string" && cleanTabs.some((t) => t.id === r.activeTabId)
+          ? r.activeTabId
+          : cleanTabs[0].id;
+
+      const rawRail = r.tabRail && typeof r.tabRail === "object" ? (r.tabRail as Record<string, unknown>) : {};
+      const tabRail: TabRailConfig = {
+        placement: isValidPlacement(rawRail.placement) ? rawRail.placement : DEFAULT_TAB_RAIL.placement,
+        collapsed: typeof rawRail.collapsed === "boolean" ? rawRail.collapsed : DEFAULT_TAB_RAIL.collapsed,
+      };
+
+      const active = getActiveTab(cleanTabs, activeTabId);
       set({
-        root,
-        panes: cleanPanes,
-        focusedPaneId,
-        lastActivePaneId,
-        zoomedPaneId,
-        autoSplitCount,
+        tabs: cleanTabs,
+        activeTabId: active.id,
+        tabRail,
+        ...mirrorActiveTab(active),
         readiness: {},
         titles: {},
       });
     },
 
     reset() {
+      const fresh = makeEmptyTab("tab_1");
       set({
-        root: null,
-        panes: {},
-        focusedPaneId: null,
-        lastActivePaneId: null,
-        zoomedPaneId: null,
-        autoSplitCount: 0,
+        tabs: [fresh],
+        activeTabId: fresh.id,
+        tabRail: { ...DEFAULT_TAB_RAIL },
+        ...mirrorActiveTab(fresh),
         readiness: {},
         titles: {},
       });

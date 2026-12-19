@@ -31,10 +31,10 @@ import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
-import { BLOB_SCHEME, CH, type CloseActivePaneCommand, type SettingsSection } from "../shared/ipc";
+import { BLOB_SCHEME, CH, type CloseActivePaneCommand, type NewTabCommand, type SettingsSection } from "../shared/ipc";
 import { APP_DISPLAY_NAME, resolveUserDataPath } from "./app-identity";
 import { AppMenu, updateDialogSpec } from "./app-menu";
-import { isClosePaneShortcut } from "./close-pane-shortcut";
+import { isClosePaneShortcut, isNewTabShortcut } from "./close-pane-shortcut";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { bridgeTransport } from "./hub/bridge-transport";
@@ -124,6 +124,7 @@ let appMenu: AppMenu | null = null;
 let tray: AppTray | null = null;
 let localStt: LocalStt | undefined;
 let onCloseActivePaneShortcut: (() => void) | null = null;
+let onNewTabShortcut: (() => void) | null = null;
 /** Set once Desktop is really quitting: closing the window then closes it. */
 let quitting = false;
 
@@ -217,6 +218,11 @@ function createWindow() {
     if (isClosePaneShortcut(input)) {
       e.preventDefault();
       if (!input.isAutoRepeat) onCloseActivePaneShortcut?.();
+      return;
+    }
+    if (isNewTabShortcut(input)) {
+      e.preventDefault();
+      if (!input.isAutoRepeat) onNewTabShortcut?.();
       return;
     }
     const zoomAction = matchBrowserZoomShortcut(input, process.platform === "darwin");
@@ -440,6 +446,15 @@ app.whenReady().then(async () => {
     } satisfies CloseActivePaneCommand);
   };
   onCloseActivePaneShortcut = () => dispatchCloseActivePane("shortcut");
+  const dispatchNewTab = (source: NewTabCommand["source"]) => {
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    const activeProfileId = activator.state.activeId ?? store.activeId ?? null;
+    send(CH.newTab, {
+      source,
+      profileId: activeProfileId,
+    } satisfies NewTabCommand);
+  };
+  onNewTabShortcut = () => dispatchNewTab("shortcut");
   const focusMainIfActive = () => {
     if (win && !win.isDestroyed() && win.isFocused()) {
       win.webContents.focus();
@@ -454,6 +469,7 @@ app.whenReady().then(async () => {
   if (process.platform === "darwin" || process.env.AXE_DESKTOP_APP_MENU === "1") {
     appMenu = new AppMenu({
       checkUpdates: checkUpdatesFromMenu,
+      newTab: (source = "menu") => dispatchNewTab(source),
       closeActivePane: (source = "menu") => dispatchCloseActivePane(source),
       closeWindow: () => {
         const focused = BrowserWindow.getFocusedWindow() ?? win;
@@ -644,6 +660,7 @@ app.whenReady().then(async () => {
     revokeControlPlaneSession: (cookieHeader, serverUrl) => bridge.endBrowserSession(cookieHeader, serverUrl),
     emit: (event) => send(CH.browserEvent, event),
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
+    onNewTab: () => dispatchNewTab("child-view"),
     onFocusedViewDestroyed: focusMainIfActive,
   });
   componentViews = new ComponentViewManager({
@@ -665,6 +682,7 @@ app.whenReady().then(async () => {
     preloadPath: join(import.meta.dirname, "../preload/component-sandbox.cjs"),
     emit: (event) => send(CH.componentEvent, event),
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
+    onNewTab: () => dispatchNewTab("child-view"),
     onFocusedViewDestroyed: focusMainIfActive,
   });
   if (hooks) {

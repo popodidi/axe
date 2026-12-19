@@ -199,11 +199,22 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       const [clean] = validate.workspaceState(state);
       d.workspaces.set(P.activator.state.activeId ?? "none", clean);
       if (d.browserViews || d.componentViews) {
-        const panes =
-          clean && typeof clean === "object" && !Array.isArray(clean) && typeof (clean as { panes?: unknown }).panes === "object" && (clean as { panes?: unknown }).panes !== null
-            ? Object.keys((clean as { panes: Record<string, unknown> }).panes)
-            : [];
-        const active = new Set(panes);
+        const active = new Set<string>();
+        if (clean && typeof clean === "object" && !Array.isArray(clean)) {
+          const obj = clean as { panes?: unknown; tabs?: unknown };
+          if (Array.isArray(obj.tabs)) {
+            for (const tab of obj.tabs) {
+              if (tab && typeof tab === "object" && !Array.isArray(tab)) {
+                const tp = (tab as { panes?: unknown }).panes;
+                if (tp && typeof tp === "object" && !Array.isArray(tp)) {
+                  for (const id of Object.keys(tp as Record<string, unknown>)) active.add(id);
+                }
+              }
+            }
+          } else if (obj.panes && typeof obj.panes === "object" && !Array.isArray(obj.panes)) {
+            for (const id of Object.keys(obj.panes as Record<string, unknown>)) active.add(id);
+          }
+        }
         d.browserViews?.reconcilePanes(active);
         d.componentViews?.reconcilePanes(active);
       }

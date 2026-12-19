@@ -97,6 +97,12 @@ describe("RcHost", () => {
       "workspace.pane.resize",
       "workspace.pane.split",
       "workspace.screenshot",
+      "workspace.tab.close",
+      "workspace.tab.create",
+      "workspace.tab.rename",
+      "workspace.tab.select",
+      "workspace.tabRail.collapsed",
+      "workspace.tabRail.placement",
       "workspace.zoom",
     ]);
     expect(body.state).toEqual({

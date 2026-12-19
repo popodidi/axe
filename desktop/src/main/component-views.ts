@@ -41,7 +41,7 @@ import {
   type SandboxToHostMessage,
 } from "../shared/component-sandbox";
 import type { Result } from "../shared/ipc";
-import { isClosePaneShortcut, type BeforeInputLike } from "./close-pane-shortcut";
+import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { WEB_PREFERENCES } from "./security";
 
 export interface MessagePortLike {
@@ -86,6 +86,8 @@ export interface ComponentViewManagerDeps {
   emit: (event: ComponentEvent) => void;
   /** Dispatched when the user presses Cmd/Ctrl-W while a generated component view is focused. */
   onCloseActivePane?: (paneId: string) => void;
+  /** Dispatched when the user presses Cmd/Ctrl-T while a generated component view is focused. */
+  onNewTab?: () => void;
   /** Called after destroying a focused child view so Main can restore host window focus. */
   onFocusedViewDestroyed?: () => void;
   createView?: (partition: string, preloadPath: string) => ComponentViewLike;
@@ -855,10 +857,18 @@ export class ComponentViewManager {
     wc.on("before-input-event", (e: unknown, input: unknown) => {
       if (!input || typeof input !== "object") return;
       const inp = input as BeforeInputLike;
-      if (!isClosePaneShortcut(inp)) return;
-      (e as { preventDefault(): void }).preventDefault();
-      if (!inp.isAutoRepeat) {
-        this.deps.onCloseActivePane?.(paneId);
+      if (isClosePaneShortcut(inp)) {
+        (e as { preventDefault(): void }).preventDefault();
+        if (!inp.isAutoRepeat) {
+          this.deps.onCloseActivePane?.(paneId);
+        }
+        return;
+      }
+      if (isNewTabShortcut(inp)) {
+        (e as { preventDefault(): void }).preventDefault();
+        if (!inp.isAutoRepeat) {
+          this.deps.onNewTab?.();
+        }
       }
     });
   }

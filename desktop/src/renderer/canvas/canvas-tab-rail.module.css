@@ -1,0 +1,425 @@
+/* Four-edge canvas workspace tab rail:
+   - Top/bottom: compact horizontal strip with scrollable tabs and trailing controls.
+   - Left/right: vertical rail that collapses smoothly into a compact icon rail
+     with tooltips, selected/focus indicators, and an explicit expand affordance.
+   - Quiet design: neutral surfaces, no focus rings (hover fill on keyboard focus),
+     tabular counts, interruptible transitions, and instant reduced motion. */
+.rail {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  background: var(--canvas-tab-rail-bg);
+  user-select: none;
+  min-width: 0;
+  min-height: 0;
+  z-index: 4;
+}
+
+.rail[data-placement="top"] {
+  flex-direction: row;
+  height: var(--canvas-tab-rail-height);
+  padding: 0 var(--space-1);
+  gap: var(--space-half);
+  border-bottom: var(--canvas-tab-rail-border);
+}
+
+.rail[data-placement="bottom"] {
+  flex-direction: row;
+  height: var(--canvas-tab-rail-height);
+  padding: 0 var(--space-1);
+  gap: var(--space-half);
+  border-top: var(--canvas-tab-rail-border);
+}
+
+.rail[data-placement="left"],
+.rail[data-placement="right"] {
+  flex-direction: column;
+  align-items: stretch;
+  width: var(--canvas-tab-rail-width);
+  padding: var(--space-1);
+  gap: var(--space-half);
+  transition: width var(--duration-layout) var(--ease-layout);
+}
+
+.rail[data-placement="left"] {
+  border-right: var(--canvas-tab-rail-border);
+}
+
+.rail[data-placement="right"] {
+  border-left: var(--canvas-tab-rail-border);
+}
+
+.rail[data-collapsed] {
+  width: var(--canvas-tab-rail-collapsed-width);
+  padding: var(--space-1) var(--space-half);
+  align-items: center;
+}
+
+.railHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-half);
+  flex: 0 0 auto;
+}
+
+.rail[data-collapsed] .railHeader {
+  justify-content: center;
+}
+
+.railTitle {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+  padding-left: var(--space-half);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tabList {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  gap: var(--space-quarter);
+  scrollbar-width: thin;
+}
+
+.rail[data-placement="top"] .tabList,
+.rail[data-placement="bottom"] .tabList {
+  flex-direction: row;
+  align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.rail[data-placement="left"] .tabList,
+.rail[data-placement="right"] .tabList {
+  flex-direction: column;
+  align-items: stretch;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.rail[data-collapsed] .tabList {
+  align-items: center;
+}
+
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-half);
+  height: var(--canvas-tab-height);
+  padding: 0 var(--space-half) 0 var(--space-1);
+  border: 0;
+  border-radius: var(--canvas-tab-radius);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  cursor: pointer;
+  flex: 0 0 auto;
+  min-width: 0;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover);
+}
+
+.rail[data-placement="top"] .tab,
+.rail[data-placement="bottom"] .tab {
+  min-width: var(--canvas-tab-min-width);
+  max-width: var(--canvas-tab-max-width);
+}
+
+.rail[data-placement="left"] .tab,
+.rail[data-placement="right"] .tab {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.rail[data-collapsed] .tab {
+  width: var(--canvas-tab-height);
+  min-width: var(--canvas-tab-height);
+  max-width: var(--canvas-tab-height);
+  padding: 0;
+  justify-content: center;
+}
+
+.tab:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.tab:focus-visible {
+  outline: none;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.tab[aria-selected="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.tab[aria-selected="true"]:focus-visible {
+  background: var(--surface-selected);
+  box-shadow: var(--canvas-action-focus-edge);
+}
+
+/* Subtle edge indicator on collapsed vertical icon rail so active tab stays unmistakable. */
+.rail[data-collapsed] .tab[aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  top: var(--space-half);
+  bottom: var(--space-half);
+  width: var(--canvas-tab-indicator-size);
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+}
+
+.rail[data-placement="left"][data-collapsed] .tab[aria-selected="true"]::before {
+  left: 0;
+}
+
+.rail[data-placement="right"][data-collapsed] .tab[aria-selected="true"]::before {
+  right: 0;
+}
+
+.tabIcon {
+  width: var(--canvas-tab-icon-size);
+  height: var(--canvas-tab-icon-size);
+  flex: 0 0 auto;
+  display: block;
+  opacity: 0.78;
+}
+
+.tab[aria-selected="true"] .tabIcon {
+  opacity: 1;
+}
+
+.tabLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.tabCount {
+  flex: 0 0 auto;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.renameInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--canvas-tab-close-size);
+  padding: 0 var(--space-quarter);
+  border: var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  outline: none;
+}
+
+.tabClose {
+  display: inline-grid;
+  place-items: center;
+  width: var(--canvas-tab-close-size);
+  height: var(--canvas-tab-close-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex: 0 0 auto;
+  opacity: 0;
+  transition:
+    opacity var(--transition-hover),
+    background-color var(--transition-hover),
+    color var(--transition-hover);
+}
+
+.tab:hover .tabClose,
+.tab:focus-within .tabClose,
+.tab[aria-selected="true"] .tabClose {
+  opacity: 0.72;
+}
+
+.tabClose:hover,
+.tabClose:focus-visible {
+  opacity: 1;
+  outline: none;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-quarter);
+  flex: 0 0 auto;
+}
+
+.rail[data-placement="left"] .controls,
+.rail[data-placement="right"] .controls {
+  justify-content: space-between;
+  padding-top: var(--space-quarter);
+  border-top: var(--canvas-tab-rail-border);
+}
+
+.rail[data-collapsed] .controls {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+.ctrlBtn {
+  display: inline-grid;
+  place-items: center;
+  width: var(--canvas-action-size);
+  height: var(--canvas-action-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover),
+    transform var(--transition-hover);
+}
+
+.ctrlBtn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.ctrlBtn:active {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  transform: scale(var(--press-scale));
+}
+
+.ctrlBtn:focus-visible {
+  outline: none;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.ctrlBtn[aria-expanded="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+.ctrlIcon {
+  width: var(--canvas-tab-icon-size);
+  height: var(--canvas-tab-icon-size);
+  display: block;
+}
+
+.menuAnchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu {
+  position: absolute;
+  z-index: 30;
+  width: var(--canvas-tab-popover-width);
+  padding: var(--space-half);
+  border-radius: var(--radius-md);
+  background: var(--surface-overlay);
+  border: var(--border-subtle);
+  box-shadow: var(--shadow-overlay);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-quarter);
+}
+
+.rail[data-placement="top"] .menu {
+  top: calc(100% + var(--space-half));
+  right: 0;
+}
+
+.rail[data-placement="bottom"] .menu {
+  bottom: calc(100% + var(--space-half));
+  right: 0;
+}
+
+.rail[data-placement="left"] .menu {
+  bottom: 0;
+  left: calc(100% + var(--space-half));
+}
+
+.rail[data-placement="right"] .menu {
+  bottom: 0;
+  right: calc(100% + var(--space-half));
+}
+
+.menuHeading {
+  padding: var(--space-quarter) var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  width: 100%;
+  min-height: var(--canvas-tab-height);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  cursor: pointer;
+  text-align: left;
+}
+
+.menuItem:hover,
+.menuItem:focus-visible {
+  outline: none;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.menuItem[aria-checked="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail,
+  .tab,
+  .tabClose,
+  .ctrlBtn {
+    transition: none;
+  }
+
+  .ctrlBtn:active {
+    transform: none;
+  }
+}

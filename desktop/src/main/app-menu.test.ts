@@ -110,38 +110,44 @@ describe("appMenuTemplate", () => {
     ]);
 
     const fileSubmenu = tpl[1].submenu as MenuItemConstructorOptions[];
-    expect(fileSubmenu.map((i) => i.id ?? i.type)).toEqual(["close-active-pane", "separator", "close-window"]);
+    expect(fileSubmenu.map((i) => i.id ?? i.type)).toEqual(["new-tab", "close-active-pane", "separator", "close-window"]);
     expect(fileSubmenu[0]).toMatchObject({
+      id: "new-tab",
+      label: "New Tab",
+      accelerator: "CommandOrControl+T",
+    });
+    expect(fileSubmenu[0].role).toBeUndefined();
+    expect(fileSubmenu[1]).toMatchObject({
       id: "close-active-pane",
       label: "Close Pane",
       accelerator: "CommandOrControl+W",
     });
-    expect(fileSubmenu[0].role).toBeUndefined();
-    expect(fileSubmenu[2]).toMatchObject({
+    expect(fileSubmenu[1].role).toBeUndefined();
+    expect(fileSubmenu[3]).toMatchObject({
       id: "close-window",
       label: "Close Window",
       accelerator: "Shift+CommandOrControl+W",
     });
-    expect(fileSubmenu[2].role).toBeUndefined();
+    expect(fileSubmenu[3].role).toBeUndefined();
 
     (appSubmenu[1].click as () => void)();
     expect(checkUpdates).toHaveBeenCalledTimes(1);
 
-    (fileSubmenu[0].click as (i: unknown, w: unknown, e: { triggeredByAccelerator?: boolean }) => void)(
+    (fileSubmenu[1].click as (i: unknown, w: unknown, e: { triggeredByAccelerator?: boolean }) => void)(
       null,
       undefined,
       { triggeredByAccelerator: false },
     );
     expect(closeActivePane).toHaveBeenLastCalledWith("menu");
 
-    (fileSubmenu[0].click as (i: unknown, w: unknown, e: { triggeredByAccelerator?: boolean }) => void)(
+    (fileSubmenu[1].click as (i: unknown, w: unknown, e: { triggeredByAccelerator?: boolean }) => void)(
       null,
       undefined,
       { triggeredByAccelerator: true },
     );
     expect(closeActivePane).toHaveBeenLastCalledWith("shortcut");
 
-    (fileSubmenu[2].click as () => void)();
+    (fileSubmenu[3].click as () => void)();
     expect(closeWindow).toHaveBeenCalledTimes(1);
   });
 

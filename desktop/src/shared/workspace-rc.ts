@@ -35,6 +35,86 @@ export const WORKSPACE_ZOOM = defineRc({
   schema: { type: ["string", "null"] },
 });
 
+export const WORKSPACE_TAB_RAIL_PLACEMENT = defineRc({
+  name: "workspace.tabRail.placement",
+  kind: "write",
+  scope: "view",
+  summary: "Canvas tab rail edge placement (top, left, right, or bottom)",
+  schema: { enum: ["top", "left", "right", "bottom"] },
+});
+
+export const WORKSPACE_TAB_RAIL_COLLAPSED = defineRc({
+  name: "workspace.tabRail.collapsed",
+  kind: "write",
+  scope: "view",
+  summary: "Whether left/right vertical canvas tab rails are collapsed into a compact icon rail",
+  schema: { type: "boolean" },
+});
+
+export const WORKSPACE_TAB_CREATE = defineRc({
+  name: "workspace.tab.create",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Create a fresh blank canvas workspace tab",
+  schema: {
+    type: "object",
+    properties: {
+      title: { type: "string", minLength: 1, maxLength: 120 },
+      activate: { type: "boolean" },
+    },
+    additionalProperties: false,
+  },
+});
+
+export const WORKSPACE_TAB_SELECT = defineRc({
+  name: "workspace.tab.select",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Select an existing canvas workspace tab by tabId",
+  schema: {
+    type: "object",
+    properties: {
+      tabId: { type: "string", minLength: 1, maxLength: 64 },
+    },
+    required: ["tabId"],
+    additionalProperties: false,
+  },
+});
+
+export const WORKSPACE_TAB_CLOSE = defineRc({
+  name: "workspace.tab.close",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Close a canvas workspace tab (UI view only; never deletes underlying resources)",
+  schema: {
+    type: "object",
+    properties: {
+      tabId: { type: "string", minLength: 1, maxLength: 64 },
+    },
+    additionalProperties: false,
+  },
+});
+
+export const WORKSPACE_TAB_RENAME = defineRc({
+  name: "workspace.tab.rename",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Rename a canvas workspace tab (or pass null to reset to auto-derived title)",
+  schema: {
+    type: "object",
+    properties: {
+      tabId: { type: "string", minLength: 1, maxLength: 64 },
+      title: { type: ["string", "null"], maxLength: 120 },
+    },
+    required: ["tabId", "title"],
+    additionalProperties: false,
+  },
+});
+
 export const WORKSPACE_PANE_OPEN = defineRc({
   name: "workspace.pane.open",
   action: true,
@@ -229,6 +309,11 @@ export const WORKSPACE_BATCH = defineRc({
                 "pane.close",
                 "focus",
                 "zoom",
+                "tab.create",
+                "tab.select",
+                "tab.close",
+                "tab.rename",
+                "tabRail.set",
               ],
             },
           },

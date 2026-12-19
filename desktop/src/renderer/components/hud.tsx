@@ -232,15 +232,15 @@ export function Hud({
 
   /** Opens (or finds) the owner's chat with `name` and shows it, composer focused. */
   const openBot = useCallback(
-    async (name: string) => {
+    async (name: string, opts?: { preserveForm?: boolean }) => {
       setPairing(name);
       setPairError(null);
       try {
         const c = await unwrap(api.hubAction({ type: "pairChat", bot: name }));
         const s = store.getState();
-        s.open();
+        if (!opts?.preserveForm) s.open();
         s.setChat(c.id);
-        s.focusComposer(c.id);
+        if (!opts?.preserveForm || s.form !== "pill") s.focusComposer(c.id);
       } catch (e) {
         setPairError(`Could not open a chat with ${name}: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
@@ -796,17 +796,38 @@ export function Hud({
           onPick={(i, pickOpts) => {
             const s = store.getState();
             const intent = s.cmdkIntent;
+            const openInNewTab = !intent && !!pickOpts?.newTab;
             s.setCmdk(false);
+
+            const isChatDestination = !i.url && !i.resource && !i.action;
+            // Owner routing amendment (chat3 #1443):
+            // 1. Explicit split-picker (`intent`) always splits the target pane (including chat).
+            // 2. Cmd-Enter / Cmd-click (`openInNewTab`) creates & activates a NEW canvas workspace
+            //    tab containing the resource (including `axe.chat` for chat/thread/bot), preserving
+            //    prior tabs and main-chat selection (revealing canvas via side mode only if needed).
+            // 3. Plain Cmd-K chat/thread/bot selection navigates the existing main chat surface
+            //    in its current companion form (HUD pill / side / full-area) without creating a
+            //    canvas pane/tab and while preserving drafts.
+            if (isChatDestination && !intent && !openInNewTab) {
+              if (i.bot !== null) {
+                void openBot(i.bot, { preserveForm: true });
+                return;
+              }
+              s.setChat(i.chat);
+              if (i.thread !== null) s.openThread(i.thread);
+              if (!i.readonly && s.form !== "pill") s.focusComposer(i.thread ?? i.chat);
+              return;
+            }
+
             if (links) {
               const opts: AppLinkOptions = {};
-              if (pickOpts?.newTab) {
-                opts.newTab = true;
-              }
               if (intent) {
                 opts.splitPlacement = {
                   anchorPaneId: intent.anchorPaneId,
                   position: intent.position,
                 };
+              } else if (openInNewTab) {
+                opts.newTab = true;
               }
               let target: string;
               if (i.url) {
@@ -837,12 +858,9 @@ export function Hud({
               void api.openPortal(i.resource.ref);
               return;
             }
-            s.open();
-            if (i.bot !== null) return void openBot(i.bot);
             s.setChat(i.chat);
             if (i.thread !== null) s.openThread(i.thread);
-            // Read-only items have no composer: focus goes back where it was.
-            if (!i.readonly) s.focusComposer(i.thread ?? i.chat);
+            if (!i.readonly && s.form !== "pill") s.focusComposer(i.thread ?? i.chat);
           }}
         />
       )}

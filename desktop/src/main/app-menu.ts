@@ -24,6 +24,7 @@ export type AppMenuModel = {
 
 export type AppMenuActions = {
   checkUpdates(): void;
+  newTab?(source?: "menu" | "shortcut"): void;
   closeActivePane?(source?: "menu" | "shortcut"): void;
   closeWindow?(): void;
 };
@@ -73,6 +74,14 @@ export function appMenuTemplate(m: AppMenuModel, act: AppMenuActions): MenuItemC
       id: "file",
       label: "File",
       submenu: [
+        {
+          id: "new-tab",
+          label: "New Tab",
+          accelerator: "CommandOrControl+T",
+          click: (_item, _win, event) => {
+            act.newTab?.(event?.triggeredByAccelerator ? "shortcut" : "menu");
+          },
+        },
         {
           id: "close-active-pane",
           label: "Close Pane",

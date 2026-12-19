@@ -162,22 +162,21 @@ class CmdkPick extends Cmd {
   async apply(m: Model, r: Real) {
     const b = unchatted(m)[this.i % unchatted(m).length];
     const opt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === b.name && o.textContent?.includes("Start a chat"))!;
-    const hadCurrent = m.current !== null;
     await r.app.user.click(opt);
     m.pairs++;
     m.cmdk = false;
     if (m.failNext) {
       m.failNext = false;
-      // Unified canvas routing reports failure through link-router without changing the companion picker.
+      m.error = true;
       m.focused = false;
       cov.fault("pair_failed", true);
       return;
     }
     m.error = false;
     if (!m.chatted.includes(b.name)) m.chatted.push(b.name);
-    // In State (d) with no chat yet, Hud auto-selects the first paired chat; otherwise ⌘K opens it in a canvas pane.
-    if (!hadCurrent) m.current = b.name;
-    m.focused = false;
+    // Owner routing amendment (chat3 #1443): plain ⌘K bot pick pairs and navigates the main chat surface.
+    m.current = b.name;
+    m.focused = true;
   }
   toString = () => `cmdk_pick_new(${this.i})`;
 }
@@ -193,8 +192,9 @@ class CmdkPickChat extends Cmd {
     const opt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === name && !o.textContent?.includes("Start a chat"))!;
     await r.app.user.click(opt);
     m.cmdk = false;
-    // Unified canvas routing opens the picked chat in an axe.chat canvas pane without changing the companion's current chat.
-    m.focused = false;
+    // Owner routing amendment (chat3 #1443): plain ⌘K chat pick navigates the main chat surface.
+    m.current = name;
+    m.focused = true;
   }
   toString = () => `cmdk_pick_chat(${this.i})`;
 }

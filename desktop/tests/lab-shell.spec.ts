@@ -34,7 +34,9 @@ test("the frame: a chrome strip, the workspace inset as a card with the canvas i
   const ws = await rect(page, '[data-testid="workspace"]');
   expect(ws).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
   expect(await page.getByTestId("workspace").evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("12px");
-  expect(await rect(page, '[data-testid="dot-canvas"]')).toEqual(ws);
+  const rail = await rect(page, '[data-testid="canvas-tab-rail"]');
+  expect(rail).toEqual({ x: ws.x, y: ws.y, w: ws.w, h: 36 });
+  expect(await rect(page, '[data-testid="dot-canvas"]')).toEqual({ x: ws.x, y: ws.y + rail.h, w: ws.w, h: ws.h - rail.h });
   for (const name of ["Search (⌘K)", "Open Portal", "Side chat right (⌘B)"]) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   await expect(page.getByTestId("chrome-theme")).toBeVisible();
   await expect(page.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);

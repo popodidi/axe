@@ -218,6 +218,8 @@ export type AxeApi = {
   onOpenSettings(cb: (section: SettingsSection) => void): () => void;
   /** Canonical close-active-pane command from Main (native File -> Close Pane, Cmd/Ctrl-W, or focused child view). */
   onCloseActivePane?(cb: (cmd: CloseActivePaneCommand) => void): () => void;
+  /** Canonical new-tab command from Main (native File -> New Tab, Cmd/Ctrl-T, or focused child view). */
+  onNewTab?(cb: (cmd: NewTabCommand) => void): () => void;
 
   // Remote control: Main's RcHost asks the window to read or apply a
   // validated request (main/rc/rc-host.ts), pushes drive/consent state,
@@ -257,6 +259,13 @@ export type CloseActivePaneCommand = {
   profileId: string | null;
   /** Pane ID when dispatched from a focused child WebContentsView (browser or generated component). */
   targetPaneId?: string;
+};
+
+/** Canonical new-tab command dispatched from Main to the renderer. */
+export type NewTabCommand = {
+  source: "menu" | "shortcut" | "child-view";
+  /** Active profile at dispatch time (prevents cross-profile creation during switch). */
+  profileId: string | null;
 };
 
 /** A delivery subscriber change: Desktop on or off; Telegram's bot and delay. */
@@ -360,6 +369,7 @@ export const CH = {
   openChat: "axe:open-chat",
   openSettings: "axe:open-settings",
   closeActivePane: "axe:close-active-pane",
+  newTab: "axe:new-tab",
   rcCall: "axe:rc-call",
   rcReply: "axe:rc-reply",
   rcState: "axe:rc-state",

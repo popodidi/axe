@@ -113,10 +113,17 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   canonical canvas split/pane router without sending the message, deleting the
   pill, or losing your draft; missing or denied refs show dashed and do nothing
   on click. Inline message references, message image and file attachment cards,
-  uploaded composer attachments, app/Markdown links, and **⌘K** chat/thread/bot
+  uploaded composer attachments, app/Markdown links, and **⌘K** task/doc/blob
   resource results all share this same canvas routing (transitioning Full-area
   chat to Side chat while keeping explicit **Download** / **Open in Portal ↗**
-  escape actions and **⌘K** shell commands distinct).
+  escape actions and **⌘K** shell commands distinct). In **⌘K**, plain
+  **Enter** or click on a chat, thread, or bot navigates the main chat surface
+  while preserving your current companion form (Pill, Side, or Full) and drafts;
+  **⌘↵** or **⌘-click** on any openable result (including a chat, thread, or
+  bot) creates and activates a new canvas workspace tab containing that resource
+  without disturbing prior tabs or main-chat selection. Explicit split-picker
+  invocations (**⌘D**, **⌘⇧D**, or pane split buttons) retain their target pane
+  and direction and can split a chat pane directly.
 - Hover a message for its actions. **Reply** answers it in the same chat:
   the composer shows **Replying to** the sender with the message's first
   line (**×** or **Esc** cancels), and the sent message carries a one-line
@@ -263,17 +270,28 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     counter, **⌘⌥←/→/↑/↓** or **⌘[** / **⌘]** for focus, **⌘⌃←/→/↑/↓** for
     5% keyboard resize, **⌘⇧Z** for non-destructive **canvas-only** pane zoom
     (keeping Side Chat visible; opening a link or split result restores the split
-    layout), and **⌘W** (or **File → Close Pane**) to close the active canvas
-    pane without closing or hiding Axe (also when a browser or generated
+    layout), **⌘T** (or **File → New Tab** / **+**) to create and select a fresh
+    blank canvas workspace tab (revealing the canvas alongside chat if Full-area
+    chat hid it), and **⌘W** (or **File → Close Pane**) to close the active
+    canvas pane — or, when the active tab is empty, close that empty tab and
+    select a neighbor while retaining a blank usable canvas when the last tab is
+    removed — without closing or hiding Axe (also when a browser or generated
     component view is focused, while respecting open modals and focused text
-    inputs; UI view only, preserving underlying resources). Closing the last
-    pane leaves the empty canvas open rather than closing the window; use
-    **⌘⇧W** (**File → Close Window**) or the window close button to hide/close
-    the window, and **⌘Q** to quit. When the canvas
+    inputs; UI view only, preserving underlying resources). Each canvas tab owns
+    its own independent split-pane tree, focus, zoom, and preserved component
+    state (inactive native browser and generated views hide without reloading).
+    The tab rail defaults to the **top** edge and can be placed on any of the
+    four edges (**top**, **left**, **right**, **bottom**), persisted per
+    profile; **left** and **right** rails collapse into a compact icon rail with
+    tooltips and an expand control, and tabs can be renamed inline (double-click
+    or **F2**) or closed explicitly with unsaved-work guards. Use **⌘⇧W**
+    (**File → Close Window**) or the window close button to hide/close the
+    window, and **⌘Q** to quit. When the active tab canvas
     is empty (including after closing the last pane, and outside Full-area chat),
     a quiet centered **⌘K** button opens global search so the first selected
     resource fills the canvas. Narrow windows switch to a focused reading pane
-    with top switcher pills. Layout, component configs, and bounded pane UI state
+    with top switcher pills. Tabs, rail placement/collapse, layouts, component
+    configs, and bounded pane UI state
     persist per profile.
 - **Companion:** the chat, one surface in three forms that glide into each other
   (`desktop/src/renderer/hud-store.ts`, `companion-motion.ts`):
@@ -655,19 +673,25 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `rc.leases` | read-only | active per-run bot leases (`view`) |
 | `search.open` (action) | none | opens ⌘K search (`view`) |
 | `ui.toast` (action) | `text` (≤ 200 chars) | shows a short status toast (`view`) |
-| `workspace.layout` | read-only | canvas split tree, pane summaries (browser URL query/fragment redacted), focus, zoom, and readiness (`view`) |
-| `workspace.focus` | `paneId` or `null` | focused canvas pane (`view`) |
-| `workspace.zoom` | `paneId` or `null` | canvas-only zoomed pane (`view`) |
-| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset or store-hosted `canvas.component.v1` generated component (`view`) |
-| `workspace.pane.split` (action) | `position`, `component`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in a chosen direction (`view`) |
-| `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split (`view`) |
-| `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes (`view`) |
+| `workspace.layout` | read-only | workspace tabs (`tabs`, `activeTabId`, `tabRail`) plus active tab split tree, pane summaries (browser URL query/fragment redacted), focus, zoom, and readiness (`view`) |
+| `workspace.focus` | `paneId` or `null` | focused canvas pane in the active tab (`view`) |
+| `workspace.zoom` | `paneId` or `null` | canvas-only zoomed pane in the active tab (`view`) |
+| `workspace.tabRail.placement` | `top`, `left`, `right`, `bottom` | canvas tab rail edge placement, persisted per profile (`view`) |
+| `workspace.tabRail.collapsed` | `true` \| `false` | collapsed icon-rail state for left/right vertical tab rails (`view`) |
+| `workspace.tab.create` (action) | optional `title`, `activate` | creates a fresh blank canvas workspace tab (`view`) |
+| `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
+| `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
+| `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
+| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset or store-hosted `canvas.component.v1` generated component in the active tab (`view`) |
+| `workspace.pane.split` (action) | `position`, `component`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
+| `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
+| `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |
 | `workspace.pane.navigate` (action) | `paneId` + resource binding or browser `action` | navigates a pane or browser history (`view`) |
 | `workspace.pane.configure` (action) | `paneId`, `mode` (`patch`\|`replace`), optional `ifConfigRev`, `config`, `bindings`, `manifest`, `version` | live-updates config/bindings or remounts on version/manifest change with rollback on invalid config (`view`) |
 | `workspace.pane.inspect` (action) | `paneId` | read-only inspection of manifest metadata, `configRev`, authorized capabilities, and readiness (`view`) |
 | `workspace.pane.close` (action) | `paneId` | closes the pane UI view only (never deletes server resources) (`view`) |
-| `workspace.batch` (action) | `ops` (1–8 workspace ops, `$0`..`$7` back-references), `atomic` | applies a bounded batch atomically as a single Undo entry (`view`) |
-| `workspace.screenshot` (action) | `target` (`app`\|`canvas`\|`companion`\|`pane:<id>`), `format`, `scale`, `maxWidth`, `maxHeight`, `waitReady` | captures a composite screenshot (main + child views) to a private `axe blob` with sealed-form masking; requires a separate explicit `screenshot` grant (`view`, `screenshot`) |
+| `workspace.batch` (action) | `ops` (1–8 workspace pane/tab/rail ops, `$0`..`$7` back-references), `atomic` | applies a bounded batch atomically as a single Undo entry (`view`) |
+| `workspace.screenshot` (action) | `target` (`app`\|`canvas`\|`companion`\|`pane:<id>`), `format`, `scale`, `maxWidth`, `maxHeight`, `waitReady` | captures a composite screenshot (main + child views) of the active visible tab to a private `axe blob` with sealed-form masking (returns `rc_occluded` for panes in inactive tabs); requires a separate explicit `screenshot` grant (`view`, `screenshot`) |
 
 - With several Macs connected, name one: `axe rc show --client NAME` (its
   name or id from `axe rc list`, or `$AXE_RC_CLIENT`).

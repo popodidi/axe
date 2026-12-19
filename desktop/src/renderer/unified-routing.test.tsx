@@ -299,34 +299,45 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     await app.user.click(comp);
     await app.user.type(comp, "Unsent companion draft");
 
-    // 1. Open Cmd-K and pick a bot chat -> opens axe.chat canvas pane, transitions full -> side, preserves draft.
+    // 1. Plain Cmd-K pick of a bot chat navigates the main chat surface, preserves full form and draft, and creates NO canvas pane/tab.
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
     const opsOpt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "ops")!;
     await app.user.click(opsOpt);
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.chat"]')).toBeTruthy());
-    expect(app.hud.getState().form).toBe("side");
-    expect(composerValue(comp)).toBe("Unsent companion draft");
+    await eventually(() => expect(app.hud.getState().chatId).toBe(2));
+    expect(app.hud.getState().form).toBe("full");
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(0);
+    expect(app.workspace.getState().tabs).toHaveLength(1);
 
-    // 2. Open Cmd-K and pick a thread -> opens axe.chat canvas pane with threadId.
+    // 2. Plain Cmd-K pick of a thread navigates the main chat surface without creating a canvas pane/tab.
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
     const threadOpt = screen.getAllByRole("option").find((o) => o.textContent?.includes("Release thread"))!;
     await app.user.click(threadOpt);
     await eventually(() => {
-      const chatPanes = Object.values(app.workspace.getState().panes).filter((p) => p.componentId === "axe.chat");
-      expect(chatPanes.some((p) => p.bindings.chatId === 1 && p.bindings.threadId === 10)).toBe(true);
+      expect(app.hud.getState().chatId).toBe(1);
+      expect(app.hud.getState().threadId).toBe(10);
     });
+    expect(app.hud.getState().form).toBe("full");
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(0);
+    // Original chat 1 draft is still preserved when returning to chat 1.
+    await eventually(() => expect(composerValue(comp)).toBe("Unsent companion draft"));
 
-    // 3. Open Cmd-K and pick an unchatted bot -> pairs via DataHub and opens axe.chat canvas pane.
+    // 3. Cmd-click on an unchatted bot in Cmd-K pairs via DataHub and opens axe.chat in a NEW canvas tab,
+    //    revealing canvas via side mode while preserving main chat selection.
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
     const novaOpt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "nova")!;
-    await app.user.click(novaOpt);
+    fireEvent.click(novaOpt, { metaKey: true });
     await eventually(() => expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "nova")).toBe(true));
+    await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(2));
+    expect(Object.values(app.workspace.getState().panes).some((p) => p.componentId === "axe.chat")).toBe(true);
+    expect(app.hud.getState().form).toBe("side");
+    expect(app.hud.getState().chatId).toBe(1);
 
-    // 4. Shell command (`Take over`) in Cmd-K executes rcTakeOver() and does NOT open a canvas pane.
+    // 4. Shell command (`Take over`) in Cmd-K executes rcTakeOver() and does NOT open a canvas pane or tab (even with Cmd held).
     const paneCountBeforeCmd = Object.keys(app.workspace.getState().panes).length;
+    const tabCountBeforeCmd = app.workspace.getState().tabs.length;
     api.setRcDrive({
       leases: [],
       driver: { run: 1, bot: "cos", state: "driving", reason: "test", since: "2026-12-18T12:00:00Z", changes: 0 },
@@ -338,9 +349,10 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
     const takeOverOpt = await screen.findByRole("option", { name: /Take over from cos/ });
-    await app.user.click(takeOverOpt);
+    fireEvent.click(takeOverOpt, { metaKey: true });
     await eventually(() => expect(api.calls.some((c) => c.method === "rcTakeOver")).toBe(true));
     expect(Object.keys(app.workspace.getState().panes)).toHaveLength(paneCountBeforeCmd);
+    expect(app.workspace.getState().tabs).toHaveLength(tabCountBeforeCmd);
   });
 
   it("composer pasted-text attachment opens in axe.blob canvas pane while preserving Show in text field", async () => {

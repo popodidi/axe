@@ -73,7 +73,8 @@ export type AppLinkOptions = {
    *  Overrides placement only without advancing `autoSplitCount`, and fails honestly if
    *  `anchorPaneId` is no longer present in the workspace tree. */
   splitPlacement?: SplitPlacementOverride;
-  /** Optional new workspace tab intent (e.g. from `⌘Enter` / `⌘Click` in `⌘K`). */
+  /** When true, creates and activates a new canvas workspace tab containing the opened resource
+   *  (preserving prior tabs and main-chat selection). Ignored when `splitPlacement` is set. */
   newTab?: boolean;
   explicitExternal?: boolean;
   download?: boolean;
@@ -87,7 +88,7 @@ export type AppLinkOptions = {
 
 export type DispatchOutcome =
   | { ok: true; action: "anchor"; hash: string }
-  | { ok: true; action: "pane"; paneId: string; position: "fill" | "right" | "bottom" | "reuse" }
+  | { ok: true; action: "pane"; paneId: string; position: "fill" | "right" | "bottom" | "reuse"; tabId?: string }
   | { ok: true; action: "external"; url: string }
   | { ok: true; action: "portal"; ref: string }
   | { ok: true; action: "browser_hook"; url: string }
@@ -257,7 +258,7 @@ function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
   return null;
 }
 
-/** Opens a pane either via a strict one-shot manual split override or normal alternating auto-split. */
+/** Opens a pane via strict manual split override, new workspace tab, or normal alternating auto-split. */
 function openPaneWithPlacement(
   workspace: WorkspaceStoreApi,
   input: {
@@ -265,8 +266,9 @@ function openPaneWithPlacement(
     bindings: Record<string, unknown>;
     originPaneId?: string | null;
     splitPlacement?: SplitPlacementOverride;
+    newTab?: boolean;
   },
-): { ok: true; paneId: string; position: "fill" | "right" | "bottom" } | { ok: false; message: string } {
+): { ok: true; paneId: string; position: "fill" | "right" | "bottom"; tabId?: string } | { ok: false; message: string } {
   const ws = workspace.getState();
   if (input.splitPlacement) {
     const res = ws.splitPaneManual({
@@ -277,7 +279,15 @@ function openPaneWithPlacement(
       requireAnchor: true,
     });
     if (!res.ok) return { ok: false, message: res.error.message };
-    return { ok: true, paneId: res.value.pane.paneId, position: input.splitPlacement.position };
+    return { ok: true, paneId: res.value.pane.paneId, position: input.splitPlacement.position, tabId: workspace.getState().activeTabId };
+  }
+  if (input.newTab) {
+    const res = ws.openPaneInNewTab({
+      componentId: input.componentId,
+      bindings: input.bindings,
+    });
+    if (!res.ok) return { ok: false, message: res.error.message };
+    return { ok: true, paneId: res.value.pane.paneId, position: "fill", tabId: res.value.tab.id };
   }
   const res = ws.openAutoSplitPane({
     componentId: input.componentId,
@@ -285,7 +295,7 @@ function openPaneWithPlacement(
     originPaneId: input.originPaneId,
   });
   if (!res.ok) return { ok: false, message: res.error.message };
-  return { ok: true, paneId: res.value.pane.paneId, position: res.value.position };
+  return { ok: true, paneId: res.value.pane.paneId, position: res.value.position, tabId: workspace.getState().activeTabId };
 }
 
 /** Switches Full-Area Chat (`form: "full"`) to Side Chat (`form: "side"`) while preserving chat/draft/scroll. */
@@ -463,12 +473,13 @@ export async function dispatchAppLink(
       bindings: { chatId: paired.value.id },
       originPaneId: opts.originPaneId,
       splitPlacement: opts.splitPlacement,
+      newTab: opts.newTab,
     });
     if (!opened.ok) {
       return { ok: false, reason: "open_failed", message: opened.message };
     }
     revealCanvasFromFullChat(ctx.hud);
-    return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position };
+    return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
   }
 
   if (parsed.kind === "preset") {
@@ -490,12 +501,13 @@ export async function dispatchAppLink(
       bindings,
       originPaneId: opts.originPaneId,
       splitPlacement: opts.splitPlacement,
+      newTab: opts.newTab,
     });
     if (!opened.ok) {
       return { ok: false, reason: "open_failed", message: opened.message };
     }
     revealCanvasFromFullChat(ctx.hud);
-    return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position };
+    return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
   }
 
   if (parsed.kind === "portal_ref") {
@@ -512,9 +524,9 @@ export async function dispatchAppLink(
     return { ok: true, action: "portal", ref: parsed.ref };
   }
 
-  // Ordinary http(s) URL: open in bundled `axe.browser` preset via alternating canvas splits.
+  // Ordinary http(s) URL: open in bundled `axe.browser` preset via alternating canvas splits (or new tab).
   if (parsed.url.startsWith("http:") || parsed.url.startsWith("https:")) {
-    if (ctx.browserResolver && !opts.splitPlacement) {
+    if (ctx.browserResolver && !opts.splitPlacement && !opts.newTab) {
       const handled = await ctx.browserResolver(parsed.url, {
         originPaneId: opts.originPaneId,
         workspace: ctx.workspace,
@@ -530,12 +542,13 @@ export async function dispatchAppLink(
       bindings: { url: parsed.url },
       originPaneId: opts.originPaneId,
       splitPlacement: opts.splitPlacement,
+      newTab: opts.newTab,
     });
     if (!opened.ok) {
       return { ok: false, reason: "open_failed", message: opened.message };
     }
     revealCanvasFromFullChat(ctx.hud);
-    return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position };
+    return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
   }
 
   // Non-HTTP safe schemes (e.g. `mailto:`) open via OS handler without advancing split alternation.

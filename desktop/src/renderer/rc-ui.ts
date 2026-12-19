@@ -14,7 +14,7 @@ import type { CompanionSide } from "../shared/profiles";
 import { rcError, type RcUiCall, type RcUiReply } from "../shared/rc";
 import { collectPaneIds, findEnclosingSplit, hasPane, type SplitPosition } from "../shared/canvas/split-tree";
 import { clampWidth, type Form, type HudStore } from "./hud-store";
-import type { WorkspaceStoreApi } from "./workspace-store";
+import type { TabRailPlacement, WorkspaceStoreApi } from "./workspace-store";
 
 function redactBrowserUrl(raw: unknown): unknown {
   if (typeof raw !== "string") return raw;
@@ -47,6 +47,17 @@ function summarizeWorkspaceLayout(ws: WorkspaceStoreApi): Record<string, unknown
     };
   }
   return {
+    activeTabId: s.activeTabId,
+    tabRail: s.tabRail,
+    tabs: s.tabs.map((tab) => ({
+      tabId: tab.id,
+      title: tab.title,
+      active: tab.id === s.activeTabId,
+      paneCount: collectPaneIds(tab.root).length,
+      paneIds: collectPaneIds(tab.root),
+      focusedPaneId: tab.focusedPaneId,
+      zoomedPaneId: tab.zoomedPaneId,
+    })),
     root: s.root,
     paneIds: collectPaneIds(s.root),
     panes,
@@ -68,6 +79,8 @@ function read(store: HudStore, paths: string[], workspace?: WorkspaceStoreApi): 
     all["workspace.layout"] = summarizeWorkspaceLayout(workspace);
     all["workspace.focus"] = ws.focusedPaneId;
     all["workspace.zoom"] = ws.zoomedPaneId;
+    all["workspace.tabRail.placement"] = ws.tabRail.placement;
+    all["workspace.tabRail.collapsed"] = ws.tabRail.collapsed;
   }
   return Object.fromEntries(paths.filter((p) => p in all).map((p) => [p, all[p]]));
 }
@@ -383,6 +396,61 @@ async function runWorkspaceOp(
       return { ok: true, value: { zoomedPaneId: paneId }, touchedPaneIds: paneId ? [paneId] : [] };
     }
 
+    case "tab.create": {
+      const title = typeof args.title === "string" ? args.title : null;
+      const activate = typeof args.activate === "boolean" ? args.activate : true;
+      const tab = ws.getState().createTab({ title, activate });
+      return {
+        ok: true,
+        value: { tabId: tab.id, title: tab.title, active: ws.getState().activeTabId === tab.id },
+        touchedPaneIds: [],
+        createdPaneId: tab.id,
+      };
+    }
+
+    case "tab.select": {
+      const tabId = resolveBackRef(args.tabId, createdIds);
+      if (!tabId || !ws.getState().selectTab(tabId)) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown tabId ${String(args.tabId)}`) };
+      }
+      return { ok: true, value: { activeTabId: tabId }, touchedPaneIds: [] };
+    }
+
+    case "tab.close": {
+      const tabId = args.tabId !== undefined ? resolveBackRef(args.tabId, createdIds) : ws.getState().activeTabId;
+      if (!tabId || !ws.getState().tabs.some((t) => t.id === tabId)) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown tabId ${String(args.tabId)}`) };
+      }
+      ws.getState().closeTab(tabId);
+      return { ok: true, value: { closedTabId: tabId, activeTabId: ws.getState().activeTabId }, touchedPaneIds: [] };
+    }
+
+    case "tab.rename": {
+      const tabId = resolveBackRef(args.tabId, createdIds);
+      const title = args.title === null ? null : typeof args.title === "string" ? args.title : null;
+      if (!tabId || !ws.getState().renameTab(tabId, title)) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown tabId ${String(args.tabId)}`) };
+      }
+      const updated = ws.getState().tabs.find((t) => t.id === tabId);
+      return { ok: true, value: { tabId, title: updated?.title ?? null }, touchedPaneIds: [] };
+    }
+
+    case "tabRail.set": {
+      if (args.placement !== undefined) {
+        if (args.placement !== "top" && args.placement !== "left" && args.placement !== "right" && args.placement !== "bottom") {
+          return { ok: false, error: rcError(400, "rc_invalid", `invalid tab rail placement ${String(args.placement)}`) };
+        }
+        ws.getState().setTabRailPlacement(args.placement);
+      }
+      if (args.collapsed !== undefined) {
+        if (typeof args.collapsed !== "boolean") {
+          return { ok: false, error: rcError(400, "rc_invalid", "collapsed must be a boolean") };
+        }
+        ws.getState().setTabRailCollapsed(args.collapsed);
+      }
+      return { ok: true, value: { tabRail: ws.getState().tabRail }, touchedPaneIds: [] };
+    }
+
     default:
       return { ok: false, error: rcError(400, "rc_invalid", `unknown workspace op ${op}`) };
   }
@@ -418,10 +486,17 @@ async function measureScreenshotTarget(
     el = document.querySelector('[data-testid="companion"], [data-testid="hud-card"], [data-testid="hud-pill"], [data-testid="chat-surface"]');
   } else if (target.startsWith("pane:")) {
     paneId = target.slice("pane:".length);
-    if (!workspace || !paneId || !workspace.getState().panes[paneId]) {
+    const wsState = workspace?.getState();
+    if (!workspace || !wsState || !paneId) {
       return { ok: false, error: rcError(400, "rc_invalid", `unknown or stale paneId ${paneId}`) };
     }
-    const wsState = workspace.getState();
+    if (!wsState.panes[paneId]) {
+      const inInactiveTab = wsState.tabs.some((t) => t.id !== wsState.activeTabId && paneId! in t.panes);
+      if (inInactiveTab) {
+        return { ok: false, error: rcError(409, "rc_occluded", `pane ${paneId} is in an inactive tab`) };
+      }
+      return { ok: false, error: rcError(400, "rc_invalid", `unknown or stale paneId ${paneId}`) };
+    }
     if (isModalOccluding || hud.form === "full") {
       return { ok: false, error: rcError(409, "rc_occluded", `pane ${paneId} is occluded by a modal or overlay`) };
     }
@@ -539,6 +614,12 @@ export async function applyRc(
         }
         workspace.getState().setZoom(pid);
       }
+      if (p["workspace.tabRail.placement"] !== undefined && workspace) {
+        workspace.getState().setTabRailPlacement(p["workspace.tabRail.placement"] as TabRailPlacement);
+      }
+      if (p["workspace.tabRail.collapsed"] !== undefined && workspace) {
+        workspace.getState().setTabRailCollapsed(Boolean(p["workspace.tabRail.collapsed"]));
+      }
       if (Object.keys(saved).length && profile) {
         const r = await api.updateProfile(profile, saved);
         if (!r.ok) return { ok: false, error: rcError(409, "rc_unavailable", `saving the profile failed: ${r.error}`) };
@@ -548,7 +629,14 @@ export async function applyRc(
     case "restore_workspace": {
       if (!workspace) return { ok: false, error: rcError(409, "rc_unavailable", "no workspace store in this window") };
       workspace.getState().hydrate(call.snapshot);
-      return { ok: true, value: read(store, ["workspace.layout", "workspace.focus", "workspace.zoom"], workspace) };
+      return {
+        ok: true,
+        value: read(
+          store,
+          ["workspace.layout", "workspace.focus", "workspace.zoom", "workspace.tabRail.placement", "workspace.tabRail.collapsed"],
+          workspace,
+        ),
+      };
     }
     case "screenshot_measure":
       return measureScreenshotTarget(call.target, call.waitReady, call.timeoutMs, store, workspace);
@@ -629,7 +717,7 @@ export async function applyRc(
           touchedPaneIds: [...touched],
         };
       }
-      if (call.name.startsWith("workspace.pane.")) {
+      if (call.name.startsWith("workspace.pane.") || call.name.startsWith("workspace.tab.")) {
         const op = call.name.slice("workspace.".length);
         const preSnapshot = workspace.getState().serialize();
         const r = await runWorkspaceOp(op, call.args, workspace, api);
@@ -666,6 +754,9 @@ export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefine
     const offWorkspace = workspace?.subscribe((cur, prev) => {
       const patch: Record<string, unknown> = {};
       if (
+        cur.tabs !== prev.tabs ||
+        cur.activeTabId !== prev.activeTabId ||
+        cur.tabRail !== prev.tabRail ||
         cur.root !== prev.root ||
         cur.panes !== prev.panes ||
         cur.readiness !== prev.readiness ||
@@ -676,6 +767,8 @@ export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefine
       }
       if (cur.focusedPaneId !== prev.focusedPaneId) patch["workspace.focus"] = cur.focusedPaneId;
       if (cur.zoomedPaneId !== prev.zoomedPaneId) patch["workspace.zoom"] = cur.zoomedPaneId;
+      if (cur.tabRail.placement !== prev.tabRail.placement) patch["workspace.tabRail.placement"] = cur.tabRail.placement;
+      if (cur.tabRail.collapsed !== prev.tabRail.collapsed) patch["workspace.tabRail.collapsed"] = cur.tabRail.collapsed;
       if (Object.keys(patch).length) api.rcState(patch);
     });
     return () => {

@@ -264,6 +264,9 @@ function Shell() {
     const unsub = workspace.subscribe((cur, prev) => {
       if (!hydrated) return;
       if (
+        cur.tabs !== prev.tabs ||
+        cur.activeTabId !== prev.activeTabId ||
+        cur.tabRail !== prev.tabRail ||
         cur.root !== prev.root ||
         cur.panes !== prev.panes ||
         cur.focusedPaneId !== prev.focusedPaneId ||
@@ -301,11 +304,13 @@ function Shell() {
   // covers the canvas. Only attach the DOM observer while a browser pane is mounted
   // so chat-heavy views incur zero MutationObserver overhead.
   const hasNativeChildPane = useWorkspace((s) =>
-    Object.values(s.panes).some((p) => {
-      if (p.componentId === "axe.browser") return true;
-      const reg = s.registry.get(p.componentId);
-      return reg?.manifest.source === "store";
-    }),
+    s.tabs.some((tab) =>
+      Object.values(tab.panes).some((p) => {
+        if (p.componentId === "axe.browser") return true;
+        const reg = s.registry.get(p.componentId);
+        return reg?.manifest.source === "store";
+      }),
+    ),
   );
   const [domOverlayOpen, setDomOverlayOpen] = useState(false);
   useEffect(() => {

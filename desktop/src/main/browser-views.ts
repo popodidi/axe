@@ -45,7 +45,7 @@ import {
   type ControlPlaneSessionCookie,
 } from "../shared/browser";
 import type { Result } from "../shared/ipc";
-import { isClosePaneShortcut, type BeforeInputLike } from "./close-pane-shortcut";
+import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { WEB_PREFERENCES } from "./security";
 
 export interface BrowserWebContentsLike {
@@ -117,6 +117,8 @@ export interface BrowserViewManagerDeps {
   emit: (event: BrowserEvent) => void;
   /** Dispatched when the user presses Cmd/Ctrl-W while a browser child view is focused. */
   onCloseActivePane?: (paneId: string) => void;
+  /** Dispatched when the user presses Cmd/Ctrl-T while a browser child view is focused. */
+  onNewTab?: () => void;
   /** Called after destroying a focused child view so Main can restore host window focus. */
   onFocusedViewDestroyed?: () => void;
   /** Injectable factory for unit tests; defaults to real Electron `WebContentsView`. */
@@ -1113,6 +1115,13 @@ export class BrowserViewManager {
         (e as { preventDefault(): void }).preventDefault();
         if (!inp.isAutoRepeat) {
           this.deps.onCloseActivePane?.(paneId);
+        }
+        return;
+      }
+      if (isNewTabShortcut(inp)) {
+        (e as { preventDefault(): void }).preventDefault();
+        if (!inp.isAutoRepeat) {
+          this.deps.onNewTab?.();
         }
         return;
       }

@@ -1,3 +1,52 @@
+/* Canvas workspace shell with four-edge tab rail + active/mounted tab layers. */
+.workspaceShell {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--canvas-bg);
+}
+
+.workspaceShell[data-rail-placement="top"] {
+  flex-direction: column;
+}
+
+.workspaceShell[data-rail-placement="bottom"] {
+  flex-direction: column-reverse;
+}
+
+.workspaceShell[data-rail-placement="left"] {
+  flex-direction: row;
+}
+
+.workspaceShell[data-rail-placement="right"] {
+  flex-direction: row-reverse;
+}
+
+.tabViewport {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tabPanel {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tabPanel[hidden] {
+  display: none;
+}
+
 /* Canvas split-tree inside [data-testid="workspace"]:
    - Recessed gutter (--canvas-bg) with even --canvas-inset / --canvas-gutter spacing.
    - Concentric --canvas-pane-radius corners, subtle upper inner light + faint inset

@@ -184,9 +184,10 @@ class Pick extends Cmd {
     const opt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === label)!;
     await r.app.user.click(opt);
     m.cmdk = false;
-    // Unified canvas routing: ⌘K resource pick opens an axe.chat canvas pane
-    // and transitions full -> side without changing the companion's active chat.
-    if (m.form === "full") Object.assign(m, { form: "side", lastExpanded: "side" });
+    // Owner routing amendment (chat3 #1443): plain ⌘K chat selection navigates the
+    // existing main chat surface while preserving the current companion form.
+    m.chat = this.chat;
+    m.thread = false;
   }
   toString = () => `pick(${this.chat})`;
 }
