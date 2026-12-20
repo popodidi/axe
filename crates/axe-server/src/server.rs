@@ -753,7 +753,15 @@ fn rule_runtimes(
     if owner.is_none() && rule.uses.iter().all(|u| crate::harness::known(&u.harness)) {
         return Ok(vec![]);
     }
-    let node = if let Some(o) = owner.or(rule.matcher.owner.as_deref()) {
+    let node = if let Some(n) = &rule.matcher.node {
+        // A node= rule is checked on that node; a bot's only on one of its
+        // allowed nodes (OD-1).
+        let n = node_bind::parse_placement(n)?;
+        if let Some(o) = owner {
+            node_bind::check_allowed(&node_bind::owner_nodes(&st.conn(), Some(o))?, &n)?;
+        }
+        n
+    } else if let Some(o) = owner.or(rule.matcher.owner.as_deref()) {
         node_bind::owner_node(&st.conn(), Some(o))?
     } else if let Some(bot) = &rule.matcher.bot {
         node_bind::bot_node(&st.conn(), bot)?
@@ -1070,28 +1078,109 @@ fn runtime_config_view(
     bot: Option<&str>,
 ) -> Result<serde_json::Value> {
     use crate::runtime_config::{Layers, Limits, RuntimeConfig};
+    // Stage 1 (store doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md
+    // §2.4): the candidate nodes in order, each one's state.
+    let stage1 = {
+        let conn = st.conn();
+        let rules = crate::rule::list(&conn)?;
+        let nodes = axe_core::placement::nodes(&conn)?;
+        match (task, bot) {
+            (Some(id), None) => axe_core::placement::for_task(&conn, id, &rules, &nodes)?,
+            (None, Some(b)) => axe_core::placement::for_bot(&conn, b, &rules, &nodes)?,
+            _ => bail!("give exactly one of task or bot"),
+        }
+    };
+    let live = node_link::connected(st);
+    let said = st.node.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let now = remote::epoch();
+    let mut chosen: Option<String> = None;
+    let mut candidates = Vec::new();
+    for cand in &stage1.candidates {
+        let id = node_link::for_work(st, cand);
+        let lifecycle = id
+            .as_deref()
+            .and_then(|i| node_bind::state(&st.conn(), i).ok().flatten());
+        let connected = id.as_deref().is_some_and(|i| live.iter().any(|l| l == i));
+        let mode = id.as_deref().and_then(|i| said.get(i)).map(|n| {
+            if n["push_dispatch"] == true {
+                "push"
+            } else {
+                "pull"
+            }
+        });
+        let state = match (connected, lifecycle.as_deref()) {
+            (_, Some("removed")) => "removed",
+            (false, _) => "offline",
+            (true, Some("draining")) => "draining",
+            (true, _) => "live",
+        };
+        // Stage 2's health on it, by its last runtime report.
+        let layers = {
+            let conn = st.conn();
+            match (task, bot) {
+                (Some(t), _) => Layers::of_task_on(&conn, t, Some(cand))?,
+                (_, Some(b)) => Layers::of_bot_on(&conn, b, Some(cand))?,
+                _ => unreachable!(),
+            }
+        };
+        let c = RuntimeConfig::resolve(
+            &layers,
+            Limits {
+                max_runs: 1,
+                max_resumes: None,
+            },
+        );
+        let view = crate::runtime::view(&st.node_admission(cand));
+        let pins: Vec<&str> = c
+            .runtime
+            .iter()
+            .chain(c.backup.iter())
+            .map(String::as_str)
+            .collect();
+        let uses = c.rule_uses.clone().unwrap_or_else(|| c.uses.clone());
+        let healthy = view["runtimes"]
+            .as_array()
+            .and_then(|list| crate::runtime::can_run(list, &pins, &uses, now));
+        // Draining nodes still run bot wakes (a soft drain).
+        let takes = state == "live" || (state == "draining" && bot.is_some());
+        if chosen.is_none() && takes && healthy != Some(false) {
+            chosen = Some(cand.clone());
+        }
+        candidates.push(json!({"node": cand, "state": state, "mode": mode, "healthy": healthy}));
+    }
     let (layers, limits, node) = {
         let conn = st.conn();
+        // Stage 2 on the node Stage 1 picks now (else its first candidate).
+        let node = chosen
+            .clone()
+            .or_else(|| stage1.candidates.first().cloned())
+            .unwrap_or_else(|| node_bind::UNBOUND.to_string());
         match (task, bot) {
             (Some(id), None) => {
                 let task = db::get_task(&conn, id)?;
                 (
-                    Layers::of_task(&conn, id)?,
+                    Layers::of_task_on(&conn, id, Some(&node))?,
                     Limits::of(&st.cfg, &task.labels, task.owner.as_deref()),
-                    node_bind::task_node(&conn, id)?,
+                    node,
                 )
             }
             (None, Some(b)) => (
-                Layers::of_bot(&conn, b)?,
+                Layers::of_bot_on(&conn, b, Some(&node))?,
                 Limits::of(&st.cfg, &[], None),
-                node_bind::bot_node(&conn, b)?,
+                node,
             ),
             _ => bail!("give exactly one of task or bot"),
         }
     };
     let config = RuntimeConfig::resolve(&layers, limits);
     let on_node = runtimes_on_node(st, &node, &config);
-    Ok(json!({"layers": layers, "config": config, "node": node, "on_node": on_node}))
+    let mut stage1 = serde_json::to_value(&stage1)?;
+    stage1["candidates"] = json!(candidates);
+    stage1["chosen"] = json!(chosen);
+    Ok(
+        json!({"layers": layers, "config": config, "node": node, "on_node": on_node,
+        "stage1": stage1}),
+    )
 }
 
 /// The service layer's view of this server ([`axe_service::Host`]).

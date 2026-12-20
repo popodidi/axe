@@ -172,6 +172,7 @@ impl Rig {
                     api_token: false,
                 };
                 let d = Declare {
+                    node: None,
                     owner: Some("bot:ops".into()),
                     caller_bot: None,
                     label: vec![],

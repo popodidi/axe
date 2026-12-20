@@ -495,6 +495,13 @@ pub fn format_show(t: &Task) -> String {
     if let Some(at) = &t.not_before {
         s.push_str(&format!("\nnot_before: {at}"));
     }
+    let bare = |n: &str| n.strip_prefix("node:").unwrap_or(n).to_string();
+    if let Some(n) = &t.requested_node {
+        s.push_str(&format!("\nrequested_node: {}", bare(n)));
+    }
+    if let Some(n) = &t.pinned_node {
+        s.push_str(&format!("\npinned_node: {}", bare(n)));
+    }
     if !t.deps.blocked_by.is_empty() || !t.deps.blocks.is_empty() {
         s.push('\n');
         s.push_str(&format_deps(t));

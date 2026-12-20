@@ -1028,6 +1028,7 @@ mod tests {
 
     fn svc(name: &str, command: &str, restart: &str) -> Service {
         Service {
+            node: None,
             bot: "b".into(),
             home: "b".into(),
             owner: None,

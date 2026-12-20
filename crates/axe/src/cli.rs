@@ -590,6 +590,10 @@ pub(crate) enum TaskCmd {
         /// (`--project`: an old name, kept as an alias)
         #[arg(long, value_delimiter = ',', alias = "project")]
         label: Vec<String>,
+        /// The node it runs on (one of its owner's allowed nodes; `axe bot
+        /// show`). Omitted: the first allowed node that is live and has room
+        #[arg(long, value_name = "ID")]
+        node: Option<String>,
     },
     /// List tasks (done hidden unless --all or --state done)
     ///
@@ -684,6 +688,19 @@ pub(crate) enum TaskCmd {
         /// Clear the task's legacy agent/runtime pin (refused for live node claims)
         #[arg(long)]
         no_agent: bool,
+        /// The node it runs on, before its first run (one of its owner's
+        /// allowed nodes; `none` clears it). A started task is pinned to the
+        /// node it first ran on: see --unpin-node
+        #[arg(long, value_name = "ID")]
+        node: Option<String>,
+        /// Leave its pinned node (with --reset-session): its session and
+        /// worktree there are abandoned and its next run starts fresh on
+        /// the first allowed node that fits (or --node)
+        #[arg(long, requires = "reset_session")]
+        unpin_node: bool,
+        /// With --unpin-node: drop its session
+        #[arg(long, requires = "unpin_node")]
+        reset_session: bool,
     },
     /// Mark the task done, optionally with a note: `set --state done` with
     /// the same server-side checks
@@ -3898,7 +3915,8 @@ enum RuleCmd {
     /// exists and is enabled
     Add {
         /// KEY=VALUE, repeatable; keys: workload, repo, goal, label, bot (a
-        /// bot's runs), owner
+        /// bot's runs), owner, and for --use rules node (a node id) and
+        /// node-label (KEY or KEY=VALUE of the node the run is placed on)
         #[arg(
             long = "match",
             value_name = "KEY=VALUE",
@@ -3911,10 +3929,15 @@ enum RuleCmd {
         #[arg(
             long = "use",
             value_name = "TARGET[:MODEL[:EFFORT]]",
-            required = true,
+            required_unless_present = "on",
             help = format!("TARGET is a harness or an exact runtime name from `axe runtimes list` (e.g. codex-2). {}", use_help())
         )]
         uses: Vec<String>,
+        /// Stage 1 node order (repeatable, first preferred): a node id,
+        /// label:KEY[=VALUE] or any, within each bot's allowed nodes. The
+        /// owner's alone
+        #[arg(long = "on", value_name = "NODE|label:KEY[=VALUE]|any")]
+        on: Vec<String>,
         /// Breaks ties between equally specific rules; higher wins
         #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
         priority: i64,
@@ -3926,8 +3949,11 @@ enum RuleCmd {
     },
     /// Remove a rule (a bot: any rule confined to its own area; the owner: any)
     Rm { id: i64 },
-    /// The runtime config a task or bot resolves to (default -> label
-    /// rule -> bot -> use layer -> task pin) and the pick from the last report
+    /// How a task or bot is placed: Stage 1, its candidate nodes in order
+    /// (allowed nodes, pinned or requested node, the winning --on rule, each
+    /// node's state), then Stage 2 on the chosen node, the runtime config it
+    /// resolves to (default -> label rule -> bot -> use layer -> task pin)
+    /// and the pick from the last report
     Explain {
         #[arg(long, conflicts_with = "bot", required_unless_present = "bot")]
         task: Option<i64>,
@@ -3953,6 +3979,7 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
             default: _,
             uses,
             priority,
+            on,
         } => {
             let mut matcher = crate::rule::Match::default();
             for m in &matches {
@@ -3965,6 +3992,7 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                     .map(|u| crate::rule::Use::rule_entry(u))
                     .collect(),
                 priority,
+                on,
             };
             let r: crate::rule::Rule = c.send(
                 rule_op::ADD.method(),
@@ -4004,6 +4032,10 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                     .map(|u| u.to_string())
                     .collect();
                 println!("{} {}", q.0, q.1);
+                print_stage1(&v["stage1"]);
+                if !v["stage1"].is_null() {
+                    println!("  stage 2 (runtime on the chosen node):");
+                }
                 if let Some(node) = v["node"].as_str() {
                     let id = node.strip_prefix("node:").unwrap_or(node);
                     match v["on_node"]["runtimes"].as_array() {
@@ -4098,15 +4130,95 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
     Ok(())
 }
 
-/// `#<id> priority <p> match <match> use <a>, <b> owner <owner|bot:x>`.
+/// `node:<id>` as people write it: the id.
+fn bare_node(n: &str) -> &str {
+    n.strip_prefix("node:").unwrap_or(n)
+}
+
+/// `axe rule explain`'s Stage 1 lines (nothing from a server before it).
+fn print_stage1(s: &Value) {
+    if s.is_null() {
+        return;
+    }
+    let list = |v: &Value| -> String {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(bare_node)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    println!("  stage 1 (node):");
+    println!("    allowed nodes: {}", list(&s["allowed"]));
+    if let Some(p) = s["pinned"].as_str() {
+        println!(
+            "    pinned node: {} (holds there, never moves by itself)",
+            bare_node(p)
+        );
+    }
+    if let Some(r) = s["requested"].as_str() {
+        println!("    requested node: {}", bare_node(r));
+    }
+    match s["rule"].as_str() {
+        Some(r) => println!(
+            "    on rule: {r}: --on {}",
+            list(&s["on"]).replace(", ", " --on ")
+        ),
+        None => println!("    on rule: none (allowed order)"),
+    }
+    let chain: Vec<String> = s["candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let mut tags = vec![c["state"].as_str().unwrap_or("?").to_string()];
+            if let Some(m) = c["mode"].as_str() {
+                tags.push(m.to_string());
+            }
+            if c["healthy"] == false {
+                tags.push("no healthy runtime".into());
+            }
+            format!(
+                "{} ({})",
+                bare_node(c["node"].as_str().unwrap_or("?")),
+                tags.join(", ")
+            )
+        })
+        .collect();
+    println!("    candidates: {}", chain.join(" -> "));
+    match s["chosen"].as_str() {
+        Some(n) => println!("    chosen: {}", bare_node(n)),
+        None if s["held"] == true => println!(
+            "    chosen: none: waiting for pinned node {}",
+            bare_node(s["pinned"].as_str().unwrap_or("?"))
+        ),
+        None => println!("    chosen: none: waiting for a candidate"),
+    }
+}
+
+/// `#<id> priority <p> match <match> [on <n>, <m>] use <a>, <b> owner <owner|bot:x>`.
 fn format_rule(r: &crate::rule::Rule) -> String {
     let uses: Vec<String> = r.uses.iter().map(ToString::to_string).collect();
+    let on = match r.on.is_empty() {
+        true => String::new(),
+        false => format!(
+            " on {}",
+            r.on.iter()
+                .map(|n| bare_node(n))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let uses = match uses.is_empty() {
+        true => "-".to_string(),
+        false => uses.join(", "),
+    };
     format!(
-        "#{} priority {} match {} use {} owner {}",
+        "#{} priority {} match {}{on} use {uses} owner {}",
         r.id,
         r.priority,
         r.matcher,
-        uses.join(", "),
         r.owner_name()
     )
 }
@@ -4722,6 +4834,11 @@ enum ServiceCmd {
         /// required elsewhere for a new service]
         #[arg(long)]
         owner: Option<String>,
+        /// The node it runs on: one of its owner's allowed nodes [default:
+        /// the one it has, else the bot's only node; required for a new
+        /// service of a bot allowed on several]. Services never float
+        #[arg(long, value_name = "ID")]
+        node: Option<String>,
     },
     /// Services with their state: a bot's own from a bot ($AXE_BOT), else
     /// every one; --all lists every one, the filters narrow it
@@ -4736,7 +4853,7 @@ enum ServiceCmd {
         /// Only long-running (daemon) or scheduled (cron) services
         #[arg(long, value_parser = PossibleValuesParser::new(crate::service::KINDS))]
         kind: Option<String>,
-        /// Only services on this node (their owner bot's)
+        /// Only services on this node (their own, else their owner bot's first)
         #[arg(long, value_name = "ID")]
         node: Option<String>,
         /// Every service, not only $AXE_BOT's
@@ -4852,6 +4969,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             label,
             unlabel,
             owner,
+            node,
         } => {
             valid(&name)?;
             let schedule = cron.map(|cron| crate::service::Schedule {
@@ -4886,6 +5004,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 owner,
                 label: label.clone(),
                 unlabel: unlabel.clone(),
+                node: node.clone(),
             };
             let s: Service = c.send(
                 op::SET.method(),
@@ -4929,7 +5048,10 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 Some(_) => bot_nodes(c)?,
                 None => bot_nodes(c).unwrap_or_default(),
             };
-            let node_of = |s: &Service| nodes.get(&s.bot).cloned().unwrap_or_else(|| "-".into());
+            let node_of = |s: &Service| match &s.node {
+                Some(n) => node_id(Some(n)),
+                None => nodes.get(&s.bot).cloned().unwrap_or_else(|| "-".into()),
+            };
             if let Some(n) = &node {
                 services.retain(|s| node_of(s) == *n);
             }
@@ -4954,7 +5076,10 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             println!("owner\t{}", s.owner().unwrap_or_else(|| "none".into()));
             if !s.bot.is_empty() {
                 let b: Option<Value> = c.get(&format!("/api/bots/{}", s.bot), &[]).ok();
-                let n = b.as_ref().and_then(|b| b["node"].as_str());
+                let n = s
+                    .node
+                    .as_deref()
+                    .or(b.as_ref().and_then(|b| b["node"].as_str()));
                 println!("node\t{}", node_id(n));
             }
             println!("command\t{}", s.spec.command);
@@ -5421,7 +5546,7 @@ enum BotCmd {
         /// Only bots working in this repo
         #[arg(long)]
         repo: Option<String>,
-        /// Only bots living on this node
+        /// Only bots allowed on this node
         #[arg(long, value_name = "ID")]
         node: Option<String>,
         #[arg(long)]
@@ -5524,8 +5649,19 @@ enum BotCmd {
         #[arg(long)]
         node: Option<String>,
         /// With --node: stop its live runs to move it
-        #[arg(long, requires = "node")]
+        #[arg(long)]
         stop: bool,
+        /// Allow it on another node too (repeatable, in order, after the
+        /// ones it has; after --node when both are given: `--node A
+        /// --allow-node B` is A then B). Its work runs only on its allowed
+        /// nodes, the first preferred unless an --on rule orders them. The
+        /// owner's alone
+        #[arg(long = "allow-node", value_name = "ID")]
+        allow_node: Vec<String>,
+        /// No longer allow it on a node (repeatable; one must stay). Runs
+        /// there must stop first (--stop)
+        #[arg(long = "disallow-node", value_name = "ID")]
+        disallow_node: Vec<String>,
         #[arg(long)]
         why: String,
     },
@@ -8191,7 +8327,10 @@ fn format_bot(b: &crate::bot::Bot) -> String {
         b.live_runs,
         b.max_concurrent_runs,
         b.home_context.as_deref().unwrap_or("-"),
-        b.node.as_deref().unwrap_or("-"),
+        match b.allowed_nodes.len() {
+            0 | 1 => b.node.clone().unwrap_or_else(|| "-".into()),
+            _ => format!("{} (allowed nodes: {})", b.node.as_deref().unwrap_or("-"), b.allowed_nodes.join(", ")),
+        },
         b.next_wake.as_deref().unwrap_or("-"),
         b.queued,
         b.last_run_end.as_deref().unwrap_or("-"),
@@ -8416,7 +8555,14 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 bots.retain(|b| b["archived"] != true);
             }
             if let Some(n) = &node {
-                bots.retain(|b| node_id(b["node"].as_str()) == *n);
+                bots.retain(|b| {
+                    node_id(b["node"].as_str()) == *n
+                        || b["allowed_nodes"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .any(|a| node_id(a.as_str()) == *n)
+                });
             }
             if *json {
                 return print_json(&bots);
@@ -8544,8 +8690,13 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             home_context,
             node,
             stop,
+            allow_node,
+            disallow_node,
             why,
         } => {
+            if *stop && node.is_none() && disallow_node.is_empty() {
+                anyhow::bail!("--stop goes with --node or --disallow-node");
+            }
             let read = |f: &Option<PathBuf>| f.as_ref().map(read_file).transpose();
             let repos = (*no_repos || !repo.is_empty()).then_some(repo);
             let retro_edit = (retro.is_some()
@@ -8562,18 +8713,27 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             });
             let notes = read(notes_file)?;
             let op = &axe_service::ops::bot::SET;
-            let b: Bot = c.send(
-                op.method(),
-                &op.url(&[name]),
-                json!({"identity":read(identity_file)?,"conduct":read(conduct_file)?,
-                    "notes":notes,"notes_rev":notes_rev,
-                    "nudge_after":nudge_after,"repos":repos,
-                    "add_labels":label,"remove_labels":unlabel,
-                    "retro":retro_edit,"owner_ref":owner_ref,"rotation":rotation_edit,
-                    "agent":agent,"backup":backup,"why":why,
-                    "max_concurrent_runs":max_concurrent_runs,"home_context":home_context,
-                    "node":node,"stop":stop}),
-            )?;
+            let mut body = json!({"identity":read(identity_file)?,"conduct":read(conduct_file)?,
+                "notes":notes,"notes_rev":notes_rev,
+                "nudge_after":nudge_after,"repos":repos,
+                "add_labels":label,"remove_labels":unlabel,
+                "retro":retro_edit,"owner_ref":owner_ref,"rotation":rotation_edit,
+                "agent":agent,"backup":backup,"why":why,
+                "max_concurrent_runs":max_concurrent_runs,"home_context":home_context,
+                "node":node,"stop":stop});
+            // Sent only when given: a runtime-only edit names no other key.
+            if !allow_node.is_empty() {
+                body["allow_nodes"] = json!(allow_node);
+            }
+            if !disallow_node.is_empty() {
+                body["disallow_nodes"] = json!(disallow_node);
+            }
+            let b: Bot = c.send(op.method(), &op.url(&[name]), body)?;
+            if (!allow_node.is_empty() || !disallow_node.is_empty()) && b.allowed_nodes.is_empty() {
+                anyhow::bail!(
+                    "the server did not set allowed nodes; it predates multi-node placement"
+                );
+            }
             // A server from before contexts ignores the fields.
             if max_concurrent_runs.is_some_and(|n| n != b.max_concurrent_runs) {
                 anyhow::bail!(
@@ -10491,6 +10651,7 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             repo,
             no_repos,
             label,
+            node,
         } => {
             let detail = detail_arg(detail.clone(), detail_file.clone())?.unwrap_or_default();
             let repos = (*no_repos || !repo.is_empty()).then_some(repo);
@@ -10506,6 +10667,7 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
                 repos: repos.cloned(),
                 labels: label.clone(),
                 uses: use_arg(uses, false)?,
+                node: node.clone(),
             };
             let v: Value = client().send(op::ADD.method(), &op::ADD.url(&[]), body(add)?)?;
             println!("{}", v["id"]);
@@ -10622,6 +10784,9 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             uses,
             no_use,
             no_agent,
+            node,
+            unpin_node,
+            reset_session,
         } => {
             let detail = detail_arg(detail.clone(), detail_file.clone())?;
             let repos = (*no_repos || !repo.is_empty()).then_some(repo);
@@ -10641,12 +10806,19 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
                 add_labels: label.clone(),
                 remove_labels: unlabel.clone(),
                 uses: use_arg(uses, *no_use)?,
+                node: node.clone(),
+                unpin_node: *unpin_node,
+                reset_session: *reset_session,
             };
-            let _: Value = client().send(
+            let v: Value = client().send(
                 op::SET.method(),
                 &op::SET.url(&[&id.to_string()]),
                 body(set)?,
             )?;
+            // A server from before multi-node placement ignores the fields.
+            if *unpin_node && v["task"].get("pinned_node").is_some() {
+                anyhow::bail!("the server kept the task pinned; it predates --unpin-node");
+            }
         }
         TaskCmd::Done { id, note } => {
             let _: Value = client().send(

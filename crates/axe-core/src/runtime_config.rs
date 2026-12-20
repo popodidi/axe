@@ -73,20 +73,32 @@ pub struct Layers {
 impl Layers {
     /// Task `id`'s stored layers: the rule matching it, its agent pin.
     pub fn of_task(conn: &Connection, id: i64) -> Result<Layers> {
-        let subject = crate::rule::task_subject(conn, id)?;
+        Self::of_task_on(conn, id, None)
+    }
+
+    /// [`Layers::of_task`] for a run on node `node` (`node:<id>`): Stage 2
+    /// rules may match it (`node=`, `node-label=`, [`on_node`]).
+    pub fn of_task_on(conn: &Connection, id: i64, node: Option<&str>) -> Result<Layers> {
+        let subject = on_node(conn, crate::rule::task_subject(conn, id)?, node)?;
         let rules = crate::rule::list(conn)?;
         Ok(Layers {
             rule: crate::rule::select(&rules, &subject).cloned(),
             bot: None,
             task_agent: crate::db::get_task(conn, id)?.agent,
             uses: task_uses(conn, id)?,
-        })
+        }
+        .node_rule())
     }
 
     /// Bot `name`'s stored layers: the rule naming it, its primary and
     /// backup.
     pub fn of_bot(conn: &Connection, name: &str) -> Result<Layers> {
-        let subject = crate::rule::bot_subject(conn, name)?;
+        Self::of_bot_on(conn, name, None)
+    }
+
+    /// [`Layers::of_bot`] for a run on node `node`.
+    pub fn of_bot_on(conn: &Connection, name: &str, node: Option<&str>) -> Result<Layers> {
+        let subject = on_node(conn, crate::rule::bot_subject(conn, name)?, node)?;
         let rules = crate::rule::list(conn)?;
         let b = crate::bot::get(conn, name)?;
         Ok(Layers {
@@ -99,8 +111,57 @@ impl Layers {
             }),
             task_agent: None,
             uses: crate::bot::next_wake_uses(conn, b.id, crate::remote::epoch())?,
-        })
+        }
+        .node_rule())
     }
+
+    /// A winning rule that names the node (`node=`, `node-label=`) is that
+    /// node's own runtime list (store doc
+    /// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §2.2,
+    /// Walkthrough A): it goes out as a use layer, so it lifts a bot's
+    /// primary and backup there, and an older node, whose rule match
+    /// refuses node keys, never parses it.
+    fn node_rule(mut self) -> Layers {
+        let Some(r) = self.rule.as_ref().filter(|r| r.matcher.names_node()) else {
+            return self;
+        };
+        let mut uses = self
+            .uses
+            .as_ref()
+            .map(|u| u.uses.clone())
+            .unwrap_or_default();
+        for u in &r.uses {
+            if !uses.contains(u) {
+                uses.push(u.clone());
+            }
+        }
+        let source = match &self.uses {
+            Some(u) => format!("{} > {}", u.source, r.key()),
+            None => r.key(),
+        };
+        self.uses = Some(UseLayer { source, uses });
+        self.rule = None;
+        self
+    }
+}
+
+/// `s` as matched on node `node` (its id and labels; `None`: unplaced, so
+/// no `node=` rule matches).
+fn on_node(
+    conn: &Connection,
+    mut s: crate::rule::Subject,
+    node: Option<&str>,
+) -> Result<crate::rule::Subject> {
+    if let Some(n) = node.filter(|n| crate::node_bind::dispatcher_of(n).is_some()) {
+        s.node_labels = crate::node_bind::dispatcher_of(n)
+            .map(|id| crate::node_bind::meta(conn, id).map(|m| m.labels))
+            .transpose()
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        s.node = Some(n.to_string());
+    }
+    Ok(s)
 }
 
 /// Task `id`'s use layer: its own `use` event, else the `use` of the
@@ -299,6 +360,7 @@ mod tests {
 
     fn rule(id: i64, uses: &str) -> Rule {
         Rule {
+            on: Vec::new(),
             id,
             matcher: Match {
                 label: Some("p".into()),
@@ -564,6 +626,7 @@ mod tests {
             &mut conn,
             &actor,
             &crate::rule::NewRule {
+                on: Vec::new(),
                 matcher: m,
                 uses: vec![
                     "claude-code:opus:medium".parse().unwrap(),

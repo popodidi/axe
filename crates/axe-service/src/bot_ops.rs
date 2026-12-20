@@ -17,13 +17,16 @@ const PORTAL_CLIENT: &str = "axe_control_plane";
 
 /// Only the owner sets repos, labels and placement. A bot may select its
 /// own backup or, with `bot.runtime`, either runtime on the granted bot.
-pub const EXEC_BOT_FIELDS: [&str; 6] = [
+pub const EXEC_BOT_FIELDS: [&str; 8] = [
     "agent",
     "backup",
     "repos",
     "add_labels",
     "remove_labels",
     "node",
+    // The allowed nodes (OD-1, G3): the owner's alone.
+    "allow_nodes",
+    "disallow_nodes",
 ];
 
 /// A cross-bot PATCH can use `bot.runtime` without `bot.control` only
@@ -89,7 +92,7 @@ fn check_bot_exec_fields(
         return Ok(None);
     }
     let why = format!(
-        "{} may not change bot {name}'s security settings ({}): only the owner can delegate runtime selection with bot.runtime or change repos, labels and node",
+        "{} may not change bot {name}'s security settings ({}): only the owner can delegate runtime selection with bot.runtime or change repos, labels and nodes",
         ctx.principal, fields.join(", ")
     );
     Ok(Some((why, target)))

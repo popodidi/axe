@@ -240,6 +240,9 @@ pub struct Add {
     /// specific input of the rule resolver.
     #[serde(rename = "use", default, skip_serializing_if = "Option::is_none")]
     pub uses: Option<Vec<String>>,
+    /// The node it must run on (`--node`): one of its owner's allowed nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 /// `axe task set`'s body: `None` keeps a field.
@@ -270,6 +273,16 @@ pub struct Set {
     /// `[]` clears it.
     #[serde(rename = "use", default, skip_serializing_if = "Option::is_none")]
     pub uses: Option<Vec<String>>,
+    /// The node it must run on before its first run (`--node`; `none`
+    /// clears).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    /// `--unpin-node --reset-session` (together): leave its pinned node with
+    /// a fresh session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpin_node: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reset_session: bool,
 }
 
 /// `axe task done`'s body.
@@ -477,6 +490,7 @@ fn add(c: &Call) -> Result<Reply, ServiceError> {
             repos: b.repos,
             labels: b.labels,
             uses: uses_of(b.uses.as_deref())?,
+            node: b.node,
         },
     )?;
     Reply::with(201, with_task(&conn, id, json!({ "id": id }))?)
@@ -513,6 +527,9 @@ fn set(c: &Call) -> Result<Reply, ServiceError> {
                 Some([]) => Some(Vec::new()),
                 u => uses_of(u)?,
             },
+            node: b.node,
+            unpin_node: b.unpin_node,
+            reset_session: b.reset_session,
         },
     )
 }

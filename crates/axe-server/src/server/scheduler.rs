@@ -13,9 +13,18 @@
 //! out as `cancel_run`. Nodes without the capability pull as before
 //! (OD-6 dual mode).
 //!
-//! Routing is today's: work goes to its owner bot's node
-//! (`node_link::for_work`), only when that node is a connected push node
-//! with a free slot by its last telemetry less the offers in flight.
+//! Routing is two-stage (Phase 2, §2): Stage 1 orders the work's candidate
+//! nodes (`axe_core::placement`: the owner bot's allowed nodes, the winning
+//! `--on` rule, a task's pinned or requested node). The scheduler walks them
+//! and offers the work to the first connected push node with a free slot by
+//! its last telemetry (less the offers in flight), taking work, and, when a
+//! later candidate is left to spill to, a healthy runtime for it by its last
+//! runtime report (Stage 2 on that node). A bot or fresh task spills over
+//! to the next candidate (OD-2); a started task has one candidate, its
+//! pinned node, and waits for it, escalated (`runtime`) once that node has
+//! been offline past `placement::pinned_offline` while its owner allows
+//! another (OD-3). A connected pull node among the candidates pulls the work
+//! itself: the walk stops there (OD-6 dual mode).
 //!
 //! The scheduler is one thread: a pass on each signal ([`Push::notify`]:
 //! a node registers, connects, sends telemetry or answers an offer; the
@@ -89,6 +98,8 @@ pub(super) struct Push {
     answers: Mutex<Vec<Answer>>,
     signal: (Mutex<bool>, Condvar),
     boot: Instant,
+    /// When the pinned-offline check (OD-3) last ran.
+    stranded_at: Mutex<Option<Instant>>,
 }
 
 impl Push {
@@ -98,6 +109,7 @@ impl Push {
             answers: Mutex::default(),
             signal: (Mutex::new(false), Condvar::new()),
             boot: Instant::now(),
+            stranded_at: Mutex::new(None),
         }
     }
 
@@ -236,6 +248,7 @@ pub(super) fn pass(st: &Arc<State>) -> Result<()> {
     for f in &fenced {
         cancel(st, &f.node, "bot", f.run, "fenced");
     }
+    escalate_stranded(st, now)?;
     let nodes = push_nodes(st);
     if nodes.is_empty() {
         return Ok(());
@@ -245,35 +258,143 @@ pub(super) fn pass(st: &Arc<State>) -> Result<()> {
     Ok(())
 }
 
-/// Offers each ready unit of work to its node, while that node has room.
-fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
-    let ready = reading(|| lease::ready(&st.conn(), remote::epoch_ms()))?;
-    for r in ready {
-        let Some(node) = node_link::for_work(st, &r.binding) else {
+/// How often the pinned-offline check (OD-3) runs.
+const STRANDED_EVERY: Duration = Duration::from_secs(5);
+
+/// OD-3: escalates (`runtime`) each pending task whose pinned node has been
+/// offline past `placement::pinned_offline`, naming the way out
+/// (`axe task set <id> --unpin-node --reset-session`). Only when its owner
+/// allows another node (`placement::stranded`): a bot on one node waits
+/// for it as before.
+fn escalate_stranded(st: &Arc<State>, now: i64) -> Result<()> {
+    {
+        let mut at = st
+            .push
+            .stranded_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if at.is_some_and(|a| a.elapsed() < STRANDED_EVERY) {
+            return Ok(());
+        }
+        *at = Some(Instant::now());
+    }
+    // The server's own restart is no node going offline.
+    if st.push.in_grace() {
+        return Ok(());
+    }
+    let live = node_link::connected(st);
+    let after = axe_core::placement::pinned_offline();
+    let stranded = reading(|| axe_core::placement::stranded(&st.conn(), &live, now, after))?;
+    for s in stranded {
+        let id = node_bind::dispatcher_of(&s.node)
+            .unwrap_or(&s.node)
+            .to_string();
+        let blocked = format!(
+            "pinned node {id} offline for over {}: task {} keeps its session and worktree there and never moves by itself",
+            axe_core::board::age(after),
+            s.task
+        );
+        let resolver = format!(
+            "owner: bring node {id} back, or move the task with `axe task set {} --unpin-node --reset-session` (abandons its session and worktree on {id})",
+            s.task
+        );
+        let resume = format!("node {id} reconnects, or the task is unpinned");
+        let actor = axe_core::db::Actor::new("server");
+        match axe_core::db::escalate(
+            &mut st.conn(),
+            &actor,
+            s.task,
+            &blocked,
+            &resolver,
+            &resume,
+            "runtime",
+        ) {
+            Ok(_) => {
+                axe_core::info!("axe server: task {} escalated: {blocked}", s.task);
+                st.changes.bump(&axe_core::topic::Topics::all());
+            }
+            Err(e) => axe_core::warn!("axe server: escalate task {}: {e:#}", s.task),
+        }
+    }
+    Ok(())
+}
+
+/// Whether node `node` has room for one more `kind` offer by its last
+/// telemetry, less the offers in flight.
+fn has_room(st: &State, node: &str, task: bool, kind: &str) -> bool {
+    let entries = st.push.entries();
+    let Some(e) = entries.get(node) else {
+        return false;
+    };
+    let Some(t) = &e.telemetry else {
+        return false;
+    };
+    let out = e.offers.iter().filter(|(k, _)| k == kind).count() as i64;
+    match task {
+        true => t.tasks && t.tasks_free - out > 0,
+        false => t.bots && t.bots_free.is_none_or(|f| f - out > 0),
+    }
+}
+
+/// Stage 2 on node `node` (`node:<id>`): whether work `r` has a healthy
+/// runtime there by the node's last runtime report. `true` when the node
+/// has not reported or lists none of them (it says what it lacks when it
+/// runs).
+fn healthy_on(st: &State, node: &str, r: &lease::Ready, now: i64) -> bool {
+    use axe_core::runtime_config::{Layers, Limits, RuntimeConfig};
+    let view = axe_core::runtime::view(&st.node_admission(node));
+    let Some(list) = view["runtimes"].as_array() else {
+        return true;
+    };
+    let layers = reading(|| {
+        let conn = st.conn();
+        match r.kind == lease::TASK {
+            true => Layers::of_task_on(&conn, r.subject.parse().unwrap_or_default(), Some(node)),
+            false => Layers::of_bot_on(&conn, &r.subject, Some(node)),
+        }
+    });
+    let Ok(layers) = layers else {
+        return true;
+    };
+    let c = RuntimeConfig::resolve(
+        &layers,
+        Limits {
+            max_runs: 1,
+            max_resumes: None,
+        },
+    );
+    let pins: Vec<&str> = c
+        .runtime
+        .iter()
+        .chain(c.backup.iter())
+        .map(String::as_str)
+        .collect();
+    let uses = c.rule_uses.clone().unwrap_or_else(|| c.uses.clone());
+    axe_core::runtime::can_run(list, &pins, &uses, now).unwrap_or(true)
+}
+
+/// Stage 1's walk for work `r`: the first candidate node to offer it to
+/// (a connected push node with room, taking work, with a healthy runtime
+/// unless it is the last candidate). `None`: it waits (no candidate fits,
+/// or a connected pull node among them pulls it).
+fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Result<Option<String>> {
+    let task = r.kind == lease::TASK;
+    let live = node_link::connected(st);
+    let n = r.stage1.candidates.len();
+    for (i, cand) in r.stage1.candidates.iter().enumerate() {
+        let Some(node) = node_link::for_work(st, cand) else {
             continue;
         };
         if !nodes.contains(&node) {
+            if live.contains(&node) {
+                // A pull node: it lists and claims the work itself.
+                return Ok(None);
+            }
             continue;
         }
-        let task = r.kind == lease::TASK;
-        {
-            let entries = st.push.entries();
-            let Some(e) = entries.get(&node) else {
-                continue;
-            };
-            let Some(t) = &e.telemetry else {
-                continue;
-            };
-            let out = e.offers.iter().filter(|(k, _)| k == r.kind).count() as i64;
-            let room = match task {
-                true => t.tasks && t.tasks_free - out > 0,
-                false => t.bots && t.bots_free.is_none_or(|f| f - out > 0),
-            };
-            if !room {
-                continue;
-            }
+        if !has_room(st, &node, task, r.kind) {
+            continue;
         }
-        let conn = st.conn();
         let scope = node_bind::Scope {
             node: node_bind::of_dispatcher(&node),
             enforce: true,
@@ -282,16 +403,36 @@ fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
                 actor: "dispatcher".into(),
             },
         };
-        let takes = match task {
-            true => scope.claims(&conn)?,
-            false => scope.claims_bots(&conn)?,
-        };
-        let Some(generation) = remote::generation(&conn, &node)? else {
-            continue;
-        };
+        let takes = reading(|| match task {
+            true => scope.claims(&st.conn()),
+            false => scope.claims_bots(&st.conn()),
+        })?;
         if !takes {
             continue;
         }
+        // The last candidate gets the work as before: its node holds or
+        // releases it on its own runtimes (single-node parity).
+        if i + 1 < n && !healthy_on(st, &scope.node, r, now) {
+            continue;
+        }
+        return Ok(Some(node));
+    }
+    Ok(None)
+}
+
+/// Offers each ready unit of work to the first of its candidate nodes that
+/// fits ([`place`]).
+fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
+    let ready = reading(|| lease::ready(&st.conn(), remote::epoch_ms()))?;
+    for r in ready {
+        let Some(node) = place(st, nodes, &r, now)? else {
+            continue;
+        };
+        let task = r.kind == lease::TASK;
+        let conn = st.conn();
+        let Some(generation) = remote::generation(&conn, &node)? else {
+            continue;
+        };
         let Some(fence) = lease::offer(
             &conn,
             r.kind,

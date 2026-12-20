@@ -1932,6 +1932,7 @@ impl Config {
         };
         round_robin(Some(self.defaults.strategy), "[defaults]")?;
         let mut out = vec![crate::rule::NewRule {
+            on: Vec::new(),
             matcher: crate::rule::Match::default(),
             uses: uses(&self.defaults.agents)?,
             priority: 0,
@@ -1940,6 +1941,7 @@ impl Config {
             round_robin(r.strategy, &format!("rule[{i}] ({})", r.matcher.key()))?;
             let Some(agents) = &r.agents else { continue };
             out.push(crate::rule::NewRule {
+                on: Vec::new(),
                 matcher: crate::rule::Match {
                     label: r.matcher.label.clone(),
                     owner: r.matcher.owner.clone(),

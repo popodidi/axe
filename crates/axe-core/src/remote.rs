@@ -428,7 +428,7 @@ pub fn operation_to(
         "bot_ready" => {
             let mut ready = Vec::new();
             for name in crate::bot::ready_ms(&tx, epoch_ms())? {
-                if scope.lists(&node_bind::bot_node(&tx, &name)?) {
+                if scope.lists(&node_bind::allowed(&tx, &name)?) {
                     ready.push(name);
                 }
             }
@@ -439,7 +439,7 @@ pub fn operation_to(
         "bot_claim"
             if !scope.allows(
                 &tx,
-                &node_bind::bot_node(&tx, field(b, "bot")?)?,
+                &node_bind::allowed(&tx, field(b, "bot")?)?,
                 &format!("bot:{}", field(b, "bot")?),
                 "bot_claim",
             )? =>
@@ -577,7 +577,7 @@ pub fn operation_to(
                 if crate::lease::get(&tx, crate::lease::TASK, &r.id.to_string())?.is_some() {
                     continue;
                 }
-                if scope.lists(&node_bind::owner_node(&tx, r.owner.as_deref())?) {
+                if scope.lists(&node_bind::task_nodes(&tx, r.id)?) {
                     ready.push(r);
                 }
             }
@@ -610,6 +610,9 @@ pub fn operation_to(
                 },
                 false => db::Claim::None,
             };
+            if let db::Claim::Claimed(t) = &result {
+                node_bind::pin_task(&tx, t.id, &scope.node)?;
+            }
             if matches!(result, db::Claim::Claimed(_)) {
                 tx.execute(
                     "INSERT INTO dispatch_claims VALUES(?1,?2,?3)",
@@ -645,10 +648,14 @@ pub fn operation_to(
                 // An oldest pick in audit mode: recorded, not refused.
                 scope.allows(
                     &tx,
-                    &node_bind::task_node(&tx, t.id)?,
+                    &node_bind::task_nodes(&tx, t.id)?,
                     &format!("task:{}", t.id),
                     "claim",
                 )?;
+            }
+            if let db::Claim::Claimed(t) = &result {
+                // Run 1 pins it to the node that claimed it (OD-2).
+                node_bind::pin_task(&tx, t.id, &scope.node)?;
             }
             if matches!(result, db::Claim::Claimed(_)) {
                 tx.execute(
@@ -667,9 +674,18 @@ pub fn operation_to(
         }
         // The stored runtime config layers of a task or a bot
         // (`runtime_config`); the node resolves and applies health.
+        // Stage 2 on the asking node (`node=` / `node-label=` rules).
         "runtime_layers" => match b["bot"].as_str() {
-            Some(bot) => json!(crate::runtime_config::Layers::of_bot(&tx, bot)?),
-            None => json!(crate::runtime_config::Layers::of_task(&tx, task()?)?),
+            Some(bot) => json!(crate::runtime_config::Layers::of_bot_on(
+                &tx,
+                bot,
+                Some(&scope.node)
+            )?),
+            None => json!(crate::runtime_config::Layers::of_task_on(
+                &tx,
+                task()?,
+                Some(&scope.node)
+            )?),
         },
         // The cost controls of the routine that created the task (`routine.rs`).
         "routine_profile" => json!(crate::routine::profile(&tx, task()?)?),

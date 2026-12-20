@@ -3031,45 +3031,16 @@ pub fn wake_hold(
         "" => crate::harness::DEFAULT_AGENT,
         p => p,
     };
-    let mut candidates: Vec<(&Value, Option<&crate::provider::Provider>)> = Vec::new();
-    if let Some(rt) = resolve_listed(list, primary) {
-        candidates.push((rt, None));
-    }
-    if let Some(rt) = backup.and_then(|b| resolve_listed(list, b)) {
-        candidates.push((rt, None));
-    }
-    for u in rule_uses {
-        let provider = u.provider();
-        for r in list
-            .iter()
-            .filter(|r| r["pending"] != true && listed_serves(r, u))
-        {
-            candidates.push((r, provider));
-        }
-    }
+    let mut pins = vec![primary];
+    pins.extend(backup);
+    let candidates = candidates(list, &pins, rule_uses);
     if candidates.is_empty() {
         return None;
     }
-    fn provider_state<'a>(r: &'a Value, p: &crate::provider::Provider) -> Option<&'a str> {
-        r["providers"]
-            .as_array()?
-            .iter()
-            .find(|k| k["id"] == p.id)
-            .and_then(|k| k["state"].as_str())
-    }
-    let rt_healthy = |r: &Value| -> bool {
-        if r["healthy"] == true {
-            return true;
-        }
-        (r["state"] == LIMITED || r["state"] == DEGRADED)
-            && r["out_of_credit"] != true
-            && r["until"].as_i64().is_some_and(|u| u <= now)
-    };
-    let candidate_healthy = |r: &Value, p: Option<&crate::provider::Provider>| -> bool {
-        rt_healthy(r)
-            && p.is_none_or(|p| matches!(provider_state(r, p), None | Some("ok" | "unchecked")))
-    };
-    if candidates.iter().any(|(r, p)| candidate_healthy(r, *p)) {
+    if candidates
+        .iter()
+        .any(|(r, p)| candidate_healthy(r, *p, now))
+    {
         return None;
     }
     let earliest_until = candidates
@@ -3100,6 +3071,63 @@ pub fn wake_hold(
         });
     }
     None
+}
+
+type Candidate<'a> = (&'a Value, Option<&'static crate::provider::Provider>);
+
+/// The listed runtimes a run may use: each of `pins` (a runtime or agent
+/// name, [`resolve_listed`]), then each runtime serving one of `uses`.
+fn candidates<'a>(
+    list: &'a [Value],
+    pins: &[&str],
+    uses: &[crate::rule::Use],
+) -> Vec<Candidate<'a>> {
+    let mut out: Vec<Candidate<'a>> = Vec::new();
+    for p in pins {
+        if let Some(rt) = resolve_listed(list, p) {
+            out.push((rt, None));
+        }
+    }
+    for u in uses {
+        let provider = u.provider();
+        for r in list
+            .iter()
+            .filter(|r| r["pending"] != true && listed_serves(r, u))
+        {
+            out.push((r, provider));
+        }
+    }
+    out
+}
+
+fn provider_state<'a>(r: &'a Value, p: &crate::provider::Provider) -> Option<&'a str> {
+    r["providers"]
+        .as_array()?
+        .iter()
+        .find(|k| k["id"] == p.id)
+        .and_then(|k| k["state"].as_str())
+}
+
+fn candidate_healthy(r: &Value, p: Option<&crate::provider::Provider>, now: i64) -> bool {
+    let rt_healthy = r["healthy"] == true
+        || ((r["state"] == LIMITED || r["state"] == DEGRADED)
+            && r["out_of_credit"] != true
+            && r["until"].as_i64().is_some_and(|u| u <= now));
+    rt_healthy && p.is_none_or(|p| matches!(provider_state(r, p), None | Some("ok" | "unchecked")))
+}
+
+/// Stage 2's health check on one node (store doc
+/// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §2.1): whether
+/// a run pinned to `pins` (a bot's primary and backup, a task's agent) or
+/// walking `uses` has a healthy runtime in `list` (a [`view`]'s runtimes)
+/// at `now`. `None`: none of them is listed there (the node says what it
+/// lacks when it runs).
+pub fn can_run(list: &[Value], pins: &[&str], uses: &[crate::rule::Use], now: i64) -> Option<bool> {
+    let c = candidates(list, pins, uses);
+    if c.is_empty() {
+        return None;
+    }
+    Some(c.iter().any(|(r, p)| candidate_healthy(r, *p, now)))
 }
 
 /// Report-side equivalent of [`Runtime::serves`].
