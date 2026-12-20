@@ -21,6 +21,13 @@ import { remarkMathSafe } from "./math";
 import { MermaidDiagram } from "./mermaid-diagram";
 import { Prose } from "./prose";
 
+// rehype-highlight registers every common grammar each time a processor
+// attaches it, and react-markdown builds its processor on every render:
+// about 0.6 ms per message, most of a chat message's render. One
+// transformer, made once, serves every render.
+const highlight = rehypeHighlight();
+const rehypeHighlightOnce = () => highlight;
+
 // A store blob embed by sha: `![alt](blob:<sha256>)`.
 const BLOB_EMBED = /^blob:[0-9a-f]{64}$/i;
 
@@ -165,7 +172,7 @@ export function Markdown({
             // Sanitize first: callouts and math work on the sanitized tree.
             [rehypeSanitize, allow ? sanitizeSchema(allow) : DEFAULT_SCHEMA],
             rehypeCallouts,
-            rehypeHighlight,
+            rehypeHighlightOnce,
             ...(headingIds === undefined
               ? []
               : [[rehypeHeadingIds, { prefix: headingIds }] as [typeof rehypeHeadingIds, object]]),
