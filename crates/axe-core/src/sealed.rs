@@ -1113,6 +1113,20 @@ pub fn launch_env(dir: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The secret names in secrets folder `dir` (its field files), sorted:
+/// what a run's prompt lists, never the values.
+pub fn secret_names(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| is_field_file(n))
+        .collect();
+    names.sort();
+    names
+}
+
 fn is_field_file(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 32

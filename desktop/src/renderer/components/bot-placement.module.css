@@ -1,0 +1,18 @@
+/* BotPlacement (bot-placement.tsx): the status line's node chain, caption size. */
+.placement {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-4px);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.on {
+  color: var(--text-tertiary);
+}
+
+.chain {
+  flex-wrap: nowrap;
+  font-size: var(--text-label);
+  line-height: var(--lh-caption);
+}

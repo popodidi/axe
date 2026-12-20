@@ -29,6 +29,8 @@ import {
   useToast,
 } from "../ui";
 import { StateBadge } from "./side-pane";
+import { useFleet } from "./nodes";
+import { BotPlacement } from "./placement";
 import styles from "./bot-settings.module.css";
 
 const enc = encodeURIComponent;
@@ -55,7 +57,7 @@ export function BotSettings({
   return (
     <>
       <TelegramCard base={base} bot={bot.name} revision={revision} now={now} />
-      <PlacementCard key={`placement ${bot.name}`} base={base} bot={bot} />
+      <PlacementCard key={`placement ${bot.name}`} base={base} bot={bot} revision={revision} />
       <RuntimeCard key={bot.name} base={base} bot={bot} onOpenRuntimes={onOpenRuntimes} />
       <ArchiveCard key={`archive ${bot.name}`} base={base} bot={bot} />
     </>
@@ -672,7 +674,11 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
           />
         </div>
         <p className={styles.note}>
-          {node ? `It lives on node ${node} and uses only that node's runtimes. ` : ""}
+          {(bot.allowed_nodes?.length ?? 0) > 1
+            ? `The list shows node ${node}'s runtimes, the first allowed node. `
+            : node
+              ? `It lives on node ${node} and uses only that node's runtimes. `
+              : ""}
           Changing the runtime starts a fresh session; notes and history stay. Manage logins in{" "}
           <Button variant="link" onClick={onOpenRuntimes}>
             Runtimes
@@ -710,13 +716,44 @@ function runtimeOn(agent: string, v: RuntimesView | null | undefined) {
 }
 
 /**
- * Placement (multi-node phase 3, task 3644; decision F: one bot, one
- * pinned node): move the bot to another node with `PATCH /api/bots/<name>`
- * `{node, stop, why}`. Before the move it shows what follows: the runtime
- * check on the target (the server refuses a target without the runtime), the
- * session reset and fresh workspace, and its services and tunnels moving.
+ * Placement. A bot the owner allows on several nodes (`allowed_nodes`, store
+ * doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §6.2, task
+ * 4143) is shown read-only: its allowed nodes in order, the nodes its next
+ * wake tries and the one it runs on now (no controls).
+ * A bot on one node keeps the move below (single-node parity).
  */
-function PlacementCard({ base, bot }: { base: string; bot: Bot }) {
+function PlacementCard({ base, bot, revision }: { base: string; bot: Bot; revision: number }) {
+  const allowed = bot.allowed_nodes?.length ? bot.allowed_nodes : [];
+  return allowed.length > 1 ? (
+    <AllowedNodesCard base={base} bot={bot} allowed={allowed} revision={revision} />
+  ) : (
+    <MoveCard base={base} bot={bot} />
+  );
+}
+
+/** A multi-node bot's placement, display only (`BotPlacement`). */
+function AllowedNodesCard({ base, bot, allowed, revision }: { base: string; bot: Bot; allowed: string[]; revision: number }) {
+  const { nodes } = useFleet(base, true, revision);
+  return (
+    <Panel aria-label="Placement" className={styles.card}>
+      <PanelHead label="Placement" meta={`${allowed.length} allowed nodes`} />
+      <BotPlacement base={base} bot={bot.name} allowed={allowed} revision={revision} nodes={nodes} />
+      <p className={styles.note}>
+        Each wake goes to the first node in this order that is live with a ready runtime. Its session starts fresh
+        when a wake lands on another node than the last one; notes and history stay.
+      </p>
+    </Panel>
+  );
+}
+
+/**
+ * Move a one-node bot (multi-node phase 3, task 3644; decision F): to another
+ * node with `PATCH /api/bots/<name>` `{node, stop, why}`. Before the move it
+ * shows what follows: the runtime check on the target (the server refuses a
+ * target without the runtime), the session reset and fresh workspace, and its
+ * services and tunnels moving.
+ */
+function MoveCard({ base, bot }: { base: string; bot: Bot }) {
   const current = botNodeId(bot.node);
   const [nodes, setNodes] = useState<NodeView[] | null>(null);
   const [target, setTarget] = useState(current ?? "");

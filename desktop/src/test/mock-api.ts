@@ -15,7 +15,7 @@ import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from ".
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
-import type { AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
+import type { AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, PlacementOf, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
@@ -95,6 +95,8 @@ export class MockApi implements AxeApi {
   keysSent: string[] = [];
   /** The enrolled nodes (`GET /api/nodes`): one connected node by default. */
   nodes: NodeSummary[] = [{ name: "mac", state: "active", connected: true }];
+  /** `GET /api/runtime-config` replies by `bot:<name>` / `task:<id>` (their `stage1` is the placement); none: no stage1. */
+  placements = new Map<string, unknown>();
   /** The node's runtimes: one signed in by default. */
   runtimes: RuntimeReport[] = [runtimeOf("claude", "claude-1", true)];
   /** Harnesses whose CLI the node lacks; `installing` ones were asked for. */
@@ -865,6 +867,12 @@ export class MockApi implements AxeApi {
       this.probeFails = false;
       return { ok: true, value: { state: "submitted", error: null } };
     });
+  }
+  getPlacement(of: PlacementOf) {
+    return this.reply("getPlacement", [of], (): Result<unknown> => ({
+      ok: true,
+      value: this.placements.get("task" in of ? `task:${of.task}` : `bot:${of.bot}`) ?? { layers: [] },
+    }));
   }
   getForm(form: string) {
     return this.reply("getForm", [form], (): Result<FormState> => {

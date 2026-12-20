@@ -2,8 +2,9 @@
 // Settings' cross-node sections (multi-node phase 3, task 3644; store doc
 // harvis/docs/decisions/axe-multi-node-ux.md): Runtimes grouped by node
 // (task 3724, replacing the nodes x harnesses matrix) and Rules
-// (each selection rule's match, what it selects, the bot and node it runs
-// on and whether that node has a ready runtime for it).
+// (each selection rule's match, the nodes it orders (`--on`, task 4143),
+// what it selects, the bot and nodes it runs on and whether a node has a
+// ready runtime for it). Read-only.
 import { useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
@@ -13,11 +14,13 @@ import {
   matchText,
   nodeStatus,
   nodeTitle,
+  onText,
   ready,
   ruleBot,
   ruleCheck,
+  ruleNode,
+  titleOf,
   useText,
-  type NodeView,
   type Rule,
   type RuleCheck,
 } from "../../lib/nodes";
@@ -153,9 +156,11 @@ function Check({ check }: { check: RuleCheck }) {
 
 /**
  * Settings → Rules: the selection rules (`GET /api/rules`) by priority, what
- * each matches and selects, the bot and node its runs land on (execution
- * stays on the owning bot's pinned node), and whether that node has a ready
- * runtime for it. Rules change with `axe rule add` and `axe rule rm`.
+ * each matches, the nodes it tries in order (Stage 1, `--on`) and the
+ * runtimes it selects (Stage 2), the bot and nodes its runs land on, and
+ * whether one of them has a ready runtime for it (store doc
+ * harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §2.2, §6.2).
+ * Display only.
  */
 export function Rules({
   base,
@@ -168,7 +173,7 @@ export function Rules({
   revision: number;
   fleet: Fleet;
   views: Record<string, RuntimesView | undefined>;
-  botNodes: Map<string, string> | null;
+  botNodes: Map<string, string[]> | null;
 }) {
   const live = useLive(
     (signal) => getJson<unknown>(`${base}/api/rules`, { signal }).then((v) => (Array.isArray(v) ? (v as Rule[]) : [])),
@@ -199,9 +204,8 @@ export function Rules({
         meta={live.value ? `${rules.length} rule${rules.length === 1 ? "" : "s"}` : undefined}
       />
       <p className={styles.lede}>
-        Which tool, model and effort runs work. Execution always stays on the owning bot&apos;s pinned node, so each rule
-        is checked against that node&apos;s runtimes. Change rules with <code>axe rule add</code> and{" "}
-        <code>axe rule rm</code>.
+        Which nodes work tries first (On nodes) and which tool, model and effort runs it there (Selects). Work only
+        runs on its bot&apos;s allowed nodes, so each rule is checked against those nodes&apos; runtimes.
       </p>
       {live.error && !live.value ? (
         <Alert>Could not load rules: {live.error}</Alert>
@@ -216,41 +220,62 @@ export function Rules({
               <tr>
                 <Th numeric>Priority</Th>
                 <Th>Match</Th>
+                <Th>On nodes</Th>
                 <Th>Selects</Th>
-                <Th>Target bot / node</Th>
+                <Th>Target bot / nodes</Th>
                 <Th>Runtime check</Th>
               </tr>
             </thead>
             <tbody>
               {rules.map((r) => {
                 const bot = ruleBot(r);
-                const nodeName = bot ? botNodes?.get(bot) : undefined;
-                // null: any bot's node; undefined: its bot has no node.
-                const node: NodeView | null | undefined = !bot ? null : nodeName ? nodes.find((n) => n.name === nodeName) : undefined;
-                const check =
-                  node === null
+                const title = (id: string) => titleOf(id, nodes);
+                const on = onText(r.on, title);
+                // A `node=` rule runs on that node; a bot's rule on its allowed nodes.
+                const pinned = ruleNode(r);
+                const names = pinned ? [pinned] : bot ? (botNodes?.get(bot) ?? []) : [];
+                const targets = names.map((n) => nodes.find((x) => x.name === n));
+                const checks = targets.map((n) => ruleCheck(r, n, n ? views[n.name] : undefined));
+                const check: RuleCheck = !r.use.length
+                  ? { tone: "neutral", text: "Orders nodes only" }
+                  : !bot && !pinned
                     ? anyCheck(r)
-                    : !botNodes
-                      ? { tone: "neutral" as const, text: "Checking…" }
-                      : ruleCheck(r, node, node ? views[node.name] : undefined);
+                    : !botNodes && !pinned
+                      ? { tone: "neutral", text: "Checking…" }
+                      : (checks.find((c) => c.tone === "ok") ?? checks[0] ?? ruleCheck(r, undefined, undefined));
                 return (
                   <tr key={r.id} data-rule={r.id}>
                     <Td numeric>{r.priority}</Td>
                     <Td mono className={styles.wrap}>
-                      {matchText(r)}
+                      {matchText(r, title)}
                       {r.owner && <div className={styles.sub}>{r.owner}&apos;s rule</div>}
                     </Td>
+                    <Td mono className={styles.wrap} data-label="On nodes">
+                      {on.length ? (
+                        <ol className={styles.onList} aria-label={`Rule ${r.id} nodes in order`}>
+                          {on.map((t, i) => (
+                            <li key={`${i} ${t}`}>{t}</li>
+                          ))}
+                        </ol>
+                      ) : (
+                        <span className={styles.sub}>–</span>
+                      )}
+                    </Td>
                     <Td mono className={styles.wrap}>
-                      {r.use.map(useText).join(" → ")}
+                      {r.use.length ? r.use.map(useText).join(" → ") : <span className={styles.sub}>–</span>}
                     </Td>
                     <Td>
-                      {bot ? (
+                      {bot || pinned ? (
                         <span className={styles.target}>
-                          <span className={styles.mono}>{bot}</span>
-                          {nodeName ? <NodeChip name={nodeName} /> : <span className={styles.sub}>no node</span>}
+                          {bot && <span className={styles.mono}>{bot}</span>}
+                          {names.length ? (
+                            names.map((n) => <NodeChip key={n} name={n} title={title(n)} />)
+                          ) : (
+                            <span className={styles.sub}>no node</span>
+                          )}
                         </span>
                       ) : (
-                        <span className={styles.sub}>Any bot&apos;s pinned node</span>
+                        <span className={styles.sub}>Any bot&apos;s nodes</span>
                       )}
                     </Td>
                     <Td>

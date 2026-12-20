@@ -1,0 +1,62 @@
+/* Read-only two-stage placement (placement.tsx): a task's Node fact and a
+   bot's allowed nodes, candidate chain and the node it runs on now. */
+.task {
+  display: grid;
+  gap: var(--space-half);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-half) var(--space-1);
+  min-width: 0;
+}
+
+.value {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.how,
+.source {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+}
+
+.source {
+  display: block;
+  margin-top: var(--space-quarter);
+}
+
+.facts {
+  display: grid;
+  gap: var(--space-snug);
+  margin: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.fact {
+  display: grid;
+  gap: var(--space-quarter);
+  min-width: 0;
+}
+
+.fact dt {
+  color: var(--text-secondary);
+}
+
+.fact dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.contexts {
+  display: grid;
+  gap: var(--space-quarter);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

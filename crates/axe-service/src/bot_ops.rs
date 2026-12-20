@@ -1786,7 +1786,12 @@ fn wake(c: &Call) -> Result<Reply, ServiceError> {
     let (id, due_at) = bot::request_wake(&mut c.host.conn(false), &actor, name, &b.wake, now)?;
     c.host
         .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
-    Reply::with(201, json!({"wake": id, "due_at": due_at}))
+    let mut reply = json!({"wake": id, "due_at": due_at});
+    if let Some(n) = &b.wake.node {
+        // Its stored form (`node:<id>`): a client sees the server took it.
+        reply["node"] = json!(axe_core::node_bind::parse(n)?);
+    }
+    Reply::with(201, reply)
 }
 
 fn wake_set(c: &Call) -> Result<Reply, ServiceError> {

@@ -36,7 +36,10 @@ fn config(dir: &Path) -> std::path::PathBuf {
     let bot = dir.join("bot.sh");
     std::fs::write(
         &bot,
-        format!("#!/bin/sh\necho x >> {}/bot-runs\n", dir.display()),
+        format!(
+            "#!/bin/sh\necho \"node=$AXE_NODE\" >> {}/bot-runs\n",
+            dir.display()
+        ),
     )
     .unwrap();
     let cfg = dir.join("config.toml");
@@ -441,6 +444,12 @@ fn a_real_node_runs_pushed_work() {
     wait("the bot ran", 60, || ran.exists());
     wait("the bot run finished", 60, || bot_run(&srv, 1).0);
     assert_ne!(bot_run(&srv, 1).1.as_deref(), Some("fenced"));
+    // The run knows its node (`$AXE_NODE`, Phase 3).
+    let line = std::fs::read_to_string(&ran).unwrap();
+    assert!(
+        line.starts_with("node=") && line.trim().len() > "node=".len(),
+        "{line}"
+    );
 }
 
 /// A node that hears nothing from the server for the self-fence time kills
@@ -629,4 +638,138 @@ fn work_spills_over_its_allowed_nodes_and_a_pinned_task_holds() {
     n2.telemetry(1, 0);
     let offer = n2.next("dispatch_task");
     assert_eq!(offer["work"]["id"], id, "{offer}");
+}
+
+/// Claims, starts and finishes the bot run `n` was just offered (`offer`)
+/// with harness session `session`; returns the claim reply.
+fn run_offered(srv: &Server, n: &mut Node, offer: &Value, session: &str) -> Value {
+    let fence = offer["fence_token"].as_i64().unwrap();
+    n.answer(offer, "accepted");
+    let claimed = n
+        .op(
+            srv,
+            "bot_claim",
+            json!({"bot":"b1","context":offer["work"]["context"],"claim":uuid::Uuid::new_v4().to_string(),
+                "agent":"botrun","fence":fence}),
+        )
+        .unwrap();
+    let run = claimed["run"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{claimed}"));
+    n.op(
+        srv,
+        "bot_started",
+        json!({"run":run,"mode":claimed["mode"],"session_id":session,"log":"/unused",
+            "event":{},"fence":fence}),
+    )
+    .unwrap();
+    n.op(
+        srv,
+        "bot_finish",
+        json!({"run":run,"code":0,"reason":"exit","session_id":session,"fence":fence}),
+    )
+    .unwrap();
+    claimed
+}
+
+/// The node of bot `b1`'s background context's stored session.
+fn session_node(srv: &Server) -> Option<String> {
+    let c = rusqlite::Connection::open(&srv.db).unwrap();
+    c.busy_timeout(Duration::from_secs(10)).unwrap();
+    c.query_row(
+        "SELECT session_node FROM bot_contexts WHERE context_key='background'",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+/// Phase 3 (store doc §4.3): a context whose next run lands on another node
+/// starts a fresh session there and is told which node it left
+/// (`prev_node`); back on the same node it resumes. A wake asking for a node
+/// (`axe bot wake --node`) runs only there and waits while it is full; a
+/// node outside the bot's allowed nodes is refused. `axe task list --node`
+/// lists the tasks pinned to, else requested on, a node.
+#[test]
+fn a_context_moving_node_starts_fresh_and_a_wake_node_holds() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[("AXE_REATTACH_GRACE_SECONDS", "0")]);
+    let mut n1 = Node::connect_as(&srv, "n1");
+    add_bot(&srv, t.path());
+    let mut n2 = Node::connect_as(&srv, "n2");
+    srv.ok(&[
+        "bot",
+        "set",
+        "b1",
+        "--allow-node",
+        "n2",
+        "--why",
+        "two nodes",
+    ]);
+    // First run on n1.
+    n2.telemetry(0, 0);
+    n1.telemetry(0, 1);
+    srv.ok(&["bot", "wake", "b1", "--now", "--note", "one"]);
+    let offer = n1.next("dispatch_bot");
+    let first = run_offered(&srv, &mut n1, &offer, "s1");
+    assert_eq!(first["node"], "node:n1", "{first}");
+    assert!(first.get("prev_node").is_none(), "{first}");
+    wait("n1 saved its session", 10, || {
+        session_node(&srv).as_deref() == Some("node:n1")
+    });
+    // n1 full: the context moves to n2 and starts fresh, told it left n1.
+    n1.telemetry(0, 0);
+    n2.telemetry(0, 1);
+    srv.ok(&["bot", "wake", "b1", "--now", "--note", "two"]);
+    let offer = n2.next("dispatch_bot");
+    let moved = run_offered(&srv, &mut n2, &offer, "s2");
+    assert_eq!(moved["mode"], "fresh", "{moved}");
+    assert!(moved["session"].is_null(), "{moved}");
+    assert_eq!(moved["node"], "node:n2", "{moved}");
+    assert_eq!(moved["prev_node"], "node:n1", "{moved}");
+    wait("n2 saved its session", 10, || {
+        session_node(&srv).as_deref() == Some("node:n2")
+    });
+    let contexts = srv.ok(&["bot", "contexts", "b1"]);
+    assert!(contexts.contains("node=n2"), "{contexts}");
+    // Again on n2: it resumes there, with no switch.
+    srv.ok(&["bot", "wake", "b1", "--now", "--note", "three"]);
+    let offer = n2.next("dispatch_bot");
+    let stayed = run_offered(&srv, &mut n2, &offer, "s2");
+    assert_eq!(stayed["mode"], "resume", "{stayed}");
+    assert_eq!(stayed["session"]["session_id"], "s2", "{stayed}");
+    assert!(stayed.get("prev_node").is_none(), "{stayed}");
+    // A wake for n1 waits while n1 is full; n2 never gets it.
+    let refused = srv.run(&[
+        "bot", "wake", "b1", "--now", "--note", "far", "--node", "n3",
+    ]);
+    assert!(!refused.status.success(), "n3 is not allowed");
+    srv.ok(&[
+        "bot", "wake", "b1", "--now", "--note", "here", "--node", "n1",
+    ]);
+    n2.telemetry(0, 1);
+    let got = n2.gets("dispatch_bot", 3);
+    assert!(got.is_none(), "a wake for n1 never goes to n2: {got:?}");
+    n1.telemetry(0, 1);
+    let offer = n1.next("dispatch_bot");
+    let back = run_offered(&srv, &mut n1, &offer, "s3");
+    assert_eq!(back["prev_node"], "node:n2", "{back}");
+    assert!(
+        back["wakes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["body"] == "here"),
+        "{back}"
+    );
+    // `axe task list --node`: requested (or pinned) there.
+    srv.ok(&["bot", "pause", "b1"]);
+    srv.ok(&[
+        "task", "add", "--owner", "bot:b1", "--title", "on-two", "--node", "n2",
+    ]);
+    srv.ok(&["task", "add", "--owner", "bot:b1", "--title", "anywhere"]);
+    let two = srv.ok(&["task", "list", "--node", "n2"]);
+    assert!(two.contains("on-two") && !two.contains("anywhere"), "{two}");
+    let one = srv.ok(&["task", "list", "--node", "node:n1"]);
+    assert!(!one.contains("on-two"), "{one}");
 }

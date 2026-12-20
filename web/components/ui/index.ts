@@ -48,6 +48,8 @@ export {
   MermaidDiagram,
   Callout,
   MathFormula,
+  NodeChain,
+  type ChainNode,
 } from "@axe-os/ui";
 export { StatusPill } from "./status-pill";
 export { TocRail, TocFold, useHeadings, useScrollSpy } from "./toc";

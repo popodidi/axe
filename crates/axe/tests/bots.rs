@@ -2013,6 +2013,7 @@ fn pre_tool_hook_denies_the_batch_with_an_owner_message_once() {
         context: Some("telegram:42".into()),
         client: None,
         client_version: None,
+        node: None,
     };
     bot::request_wake(&mut conn, &human, "b", &wake, T0 + 6).unwrap();
     assert_eq!(take(&mut conn, "pre-tool", T0 + 6).1, None);
@@ -3988,5 +3989,41 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
     assert!(
         kinds.contains(&"archive") && kinds.contains(&"unarchive"),
         "{kinds:?}"
+    );
+}
+
+/// The prompt's node lines (store doc
+/// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §4.3): none for
+/// a bot on one node (its prompt is as before); the execution node and the
+/// secret names there for a bot allowed on several; a switch notice naming
+/// the node it left.
+#[test]
+fn node_lines_name_the_node_its_secrets_and_a_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
+    bot::create(&mut conn, &Actor::new("human"), &new_bot("b"), T0).unwrap();
+    bot::add_wake(&mut conn, &Actor::new("human"), "b", T0, "go", None, T0).unwrap();
+    let mut c = claim(&mut conn, "b", T0 + 10).unwrap();
+    let secrets = ["api_key".to_string(), "token".to_string()];
+    c.bot.allowed_nodes = vec!["node:mac".into()];
+    assert_eq!(bot::node_lines(&c, "node:mac", &secrets), None);
+    c.bot.allowed_nodes = vec!["node:mac".into(), "node:vm".into()];
+    let lines = bot::node_lines(&c, "node:mac", &secrets).unwrap();
+    assert_eq!(
+        lines,
+        "Execution node: mac ($AXE_NODE). Secrets here ($AXE_SECRETS_DIR): api_key, token."
+    );
+    c.prev_node = Some("node:vm".into());
+    let lines = bot::node_lines(&c, "node:mac", &[]).unwrap();
+    assert!(
+        lines.starts_with(
+            "Node switch: this context's last run was on node vm; this run is on mac."
+        ),
+        "{lines}"
+    );
+    assert!(lines.contains("secrets from vm are not here"), "{lines}");
+    assert!(
+        lines.ends_with("Secrets here ($AXE_SECRETS_DIR): none."),
+        "{lines}"
     );
 }

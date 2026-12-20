@@ -58,6 +58,9 @@ export type WindowState = {
   trafficLightsInset: boolean;
 };
 
+/** Whose placement to read: a bot's next wake or a task. */
+export type PlacementOf = { bot: string } | { task: number };
+
 export type AxeApi = {
   getState(): Promise<ConnState>;
   onState(cb: (s: ConnState) => void): () => void;
@@ -118,6 +121,9 @@ export type AxeApi = {
   submitForm(form: string, sealed: string): Promise<Result<FormSubmitted>>;
   /** `GET /api/forms/<form>`: its state, or `null` once the server forgot it. */
   getForm(form: string): Promise<Result<FormState>>;
+  /** `GET /api/runtime-config?bot=|?task=`: the reply whose `stage1` is the
+   * two-stage placement (decode with `stage1From` from `@axe-os/ui`). */
+  getPlacement(of: PlacementOf): Promise<Result<unknown>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>>;
   /** `replyTo`: a message of the same chat this one quotes (`reply_to`). */
   sendMessage(m: { chatId: number; text: string; refs?: string[]; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }): Promise<Result<ChatMessage>>;
@@ -331,6 +337,7 @@ export const CH = {
   loginRuntime: "axe:login-runtime",
   submitForm: "axe:submit-form",
   getForm: "axe:get-form",
+  getPlacement: "axe:get-placement",
   listMessages: "axe:list-messages",
   sendMessage: "axe:send-message",
   editMessage: "axe:edit-message",
@@ -576,6 +583,16 @@ export const validate = {
   },
   markRead(chatId: unknown, seq: unknown) {
     return [id(chatId, "chatId"), id(seq, "seq")] as const;
+  },
+  placement(of: unknown): [PlacementOf] {
+    const r = record(of, "placement");
+    const keys = Object.keys(r);
+    if (keys.length !== 1) throw new InvalidPayload("placement: one of bot or task");
+    if (keys[0] === "task") return [{ task: id(r.task, "task") }];
+    if (keys[0] !== "bot") throw new InvalidPayload("placement: one of bot or task");
+    const b = text(r.bot, "bot", 40);
+    if (botNameProblem(b)) throw new InvalidPayload("bot: a bot name");
+    return [{ bot: b }];
   },
   pairChat(bot: unknown) {
     const b = text(bot, "bot", 80);

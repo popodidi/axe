@@ -603,7 +603,7 @@ pub fn summary(b: &Bot) -> Value {
         "next_wake": b.next_wake, "queued": b.queued, "last_run_end": b.last_run_end,
         "heartbeat_seconds": b.heartbeat_seconds, "archived": b.archived,
         "archived_at": b.archived_at, "labels": b.labels, "repos": b.repos,
-        "node": b.node,
+        "node": b.node, "allowed_nodes": b.allowed_nodes,
     })
 }
 
@@ -1760,6 +1760,11 @@ pub struct WakeRequest {
     /// after it (`via axe_control_plane 0.13.0`); ignored without a client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_version: Option<String>,
+    /// The node the run taking it runs on (`axe bot wake --node`): one of
+    /// the bot's allowed nodes; none: any (store doc
+    /// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §2.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 /// Parses `w` and schedules its wake ([`add_wake`]); returns its id and due
@@ -1797,6 +1802,23 @@ pub fn request_wake(
         )),
         None => None,
     };
+    // A wake's node narrows Stage 1 to it, within the bot's allowed nodes
+    // (G3); only the owner or the bot itself picks it (OD-1).
+    let node = match w.node.as_deref() {
+        Some(n) => {
+            if actor.name.starts_with("bot:") && actor.name != format!("bot:{name}") {
+                return Err(crate::db::Forbidden(format!(
+                    "only the owner or bot {name} itself picks the node of its wake"
+                ))
+                .into());
+            }
+            Some(crate::node_bind::check_allowed(
+                &crate::node_bind::allowed(conn, name)?,
+                n,
+            )?)
+        }
+        None => None,
+    };
     add_wake_from(
         conn,
         actor,
@@ -1807,6 +1829,7 @@ pub fn request_wake(
         w.uses.as_deref(),
         w.context.as_deref(),
         client.as_ref().map(|(c, v)| (c.as_str(), v.as_str())),
+        node.as_deref(),
         now,
     )
 }
@@ -1885,7 +1908,9 @@ pub fn add_wake_in(
     context: Option<&str>,
     now: i64,
 ) -> Result<(i64, String)> {
-    add_wake_from(conn, actor, name, due, note, key, uses, context, None, now)
+    add_wake_from(
+        conn, actor, name, due, note, key, uses, context, None, None, now,
+    )
 }
 
 /// [`add_wake_in`] from client interface `client` and its build version
@@ -1901,6 +1926,7 @@ fn add_wake_from(
     uses: Option<&[String]>,
     context: Option<&str>,
     client: Option<(&str, &str)>,
+    node: Option<&str>,
     now: i64,
 ) -> Result<(i64, String)> {
     if note.trim().is_empty() {
@@ -1955,6 +1981,10 @@ fn add_wake_from(
         if !v.is_empty() {
             body["client_version"] = json!(v);
         }
+    }
+    if let Some(n) = node {
+        tx.execute("UPDATE bot_wakes SET node=?2 WHERE id=?1", params![id, n])?;
+        body["node"] = json!(n);
     }
     event(&tx, b.id, actor, "wake", &body.to_string())?;
     tx.commit()?;
@@ -2707,6 +2737,16 @@ pub struct Claimed {
     /// it on each of the run's operations. `None` for a pulled run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fence: Option<i64>,
+    /// The node (`node:<id>`) the run was claimed for (`$AXE_NODE`); none
+    /// from servers before v61.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    /// The node the context's previous run ran on, when it is another one
+    /// (`$AXE_NODE_PREV`): the prompt says its scratch files and secrets are
+    /// not here (store doc
+    /// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §4.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_node: Option<String>,
 }
 
 /// Whether bot `bot_id` has an active Telegram channel.
@@ -2814,6 +2854,9 @@ pub fn claim_context_ms(
                  WHERE b.name=?2 AND (?3 IS NULL OR c.context_key=?3) AND {READY}
                    AND NOT EXISTS (SELECT 1 FROM work_leases l WHERE l.work_kind='bot_context'
                      AND l.work_id=CAST(c.id AS TEXT) AND l.node_id!=?4)
+                   AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.context_id=c.id
+                     AND w.run_id IS NULL AND julianday(w.due_at)<=julianday(?1)
+                     AND (w.node IS NULL OR w.node='node:' || ?4))
                  ORDER BY {READY_ORDER} LIMIT 1"
             ),
             params![ts_ms(now_ms), name, context, dispatcher],
@@ -2827,14 +2870,18 @@ pub fn claim_context_ms(
     if let Some(a) = agent {
         b.agent = a.to_string();
     }
-    // A context whose session ran on another node starts fresh here: the
-    // harness session files stay on that node (store doc
+    // A context whose session ran on another node (`session_node`) starts
+    // fresh here: the harness session files stay on that node (store doc
     // harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §4.3; this
-    // run's session replaces it on finish).
+    // run's session and node replace it on finish). A session saved by a
+    // binary before v61 has no `session_node`: the run that saved it names
+    // its node.
     let elsewhere: bool = tx.query_row(
-        "SELECT COALESCE((SELECT r.dispatcher != ?2 FROM bot_runs r JOIN bot_contexts c
-           ON c.id=r.context_id AND r.session_id=c.session_id
-          WHERE c.id=?1 ORDER BY r.id DESC LIMIT 1), 0)",
+        "SELECT COALESCE(
+           (SELECT session_node != 'node:' || ?2 FROM bot_contexts WHERE id=?1),
+           (SELECT r.dispatcher != ?2 FROM bot_runs r JOIN bot_contexts c
+              ON c.id=r.context_id AND r.session_id=c.session_id
+             WHERE c.id=?1 ORDER BY r.id DESC LIMIT 1), 0)",
         params![ctx, dispatcher],
         |r| r.get(0),
     )?;
@@ -2882,10 +2929,12 @@ pub fn claim_context_ms(
     )?;
     crate::subscription::attach_ride(tx, bot_id, run, now)?;
     crate::subscription::refresh_batches(tx, bot_id, now)?;
+    // A wake for another node waits for a run there (`axe bot wake --node`).
     tx.execute(
         "UPDATE bot_wakes SET run_id=?1, delivered_via='prompt'
-         WHERE context_id=?2 AND run_id IS NULL AND julianday(due_at)<=julianday(?3)",
-        params![run, ctx, ts_ms(now_ms)],
+         WHERE context_id=?2 AND run_id IS NULL AND julianday(due_at)<=julianday(?3)
+           AND (node IS NULL OR node='node:' || ?4)",
+        params![run, ctx, ts_ms(now_ms), dispatcher],
     )?;
     crate::messaging::advance_reads(tx, run)?;
     Ok(Some(claimed_run(tx, run)?))
@@ -2979,6 +3028,7 @@ pub fn claimed_run(conn: &Connection, run: i64) -> Result<Claimed> {
         ),
         None => (None, Vec::new()),
     };
+    let (node, prev_node) = run_nodes(conn, run)?;
     Ok(Claimed {
         run,
         bot: b,
@@ -2995,7 +3045,25 @@ pub fn claimed_run(conn: &Connection, run: i64) -> Result<Claimed> {
         chat_bots,
         rc_clients: Vec::new(),
         fence: run_fence(conn, run)?,
+        node,
+        prev_node,
     })
+}
+
+/// The node of bot run `run` and, when it differs, the node of its
+/// context's run before it (`Claimed::node`, `Claimed::prev_node`).
+fn run_nodes(conn: &Connection, run: i64) -> Result<(Option<String>, Option<String>)> {
+    let (node, prev): (String, Option<String>) = conn.query_row(
+        "SELECT r.dispatcher, (SELECT p.dispatcher FROM bot_runs p
+           WHERE p.context_id=r.context_id AND p.id<r.id ORDER BY p.id DESC LIMIT 1)
+         FROM bot_runs r WHERE r.id=?1",
+        [run],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let prev = prev
+        .filter(|p| *p != node)
+        .map(|p| crate::node_bind::of_dispatcher(&p));
+    Ok((Some(crate::node_bind::of_dispatcher(&node)), prev))
 }
 
 /// The fence of the lease bot run `run` works under: its context's, held
@@ -3204,9 +3272,11 @@ pub fn finish(
             conn.execute(
                 &format!(
                     "UPDATE bot_contexts SET session_agent=?1, session_id=?2,
-                       resume_count={resumes} WHERE id=?3"
+                       resume_count={resumes},
+                       session_node=(SELECT 'node:' || dispatcher FROM bot_runs WHERE id=?4)
+                     WHERE id=?3"
                 ),
-                params![agent, sid, ctx],
+                params![agent, sid, ctx, run],
             )?;
         }
         Ok(())
@@ -3591,6 +3661,8 @@ pub fn inbox(
     let ids: Vec<i64> = tx
         .prepare(&format!(
             "SELECT id FROM bot_wakes WHERE context_id=?1 AND run_id IS NULL{due}{held}
+               AND (node IS NULL OR node=(SELECT 'node:' || dispatcher FROM bot_runs
+                    WHERE id={run}))
              ORDER BY julianday(due_at), id"
         ))?
         .query_map(params![ctx, ts(now)], |r| r.get(0))?
@@ -3903,6 +3975,39 @@ pub fn shown_wakes<'a>(wakes: &[&'a Wake]) -> (Vec<&'a Wake>, Option<String>) {
         }
     });
     (shown, summary)
+}
+
+/// The prompt's node lines (store doc
+/// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §4.3): on a
+/// node switch, a notice that the previous node's scratch files and secrets
+/// are not here; for a bot allowed on several nodes (or after a switch), the
+/// node it runs on and the secret names in `$AXE_SECRETS_DIR` there
+/// (`secrets`). `node` is the run's node ([`Claimed::node`], else the
+/// node's own). None for a bot on one node: its prompt is as before.
+pub fn node_lines(c: &Claimed, node: &str, secrets: &[String]) -> Option<String> {
+    let short = |n: &str| n.strip_prefix("node:").unwrap_or(n).to_string();
+    if c.prev_node.is_none() && c.bot.allowed_nodes.len() < 2 {
+        return None;
+    }
+    let mut s = String::new();
+    if let Some(prev) = &c.prev_node {
+        s.push_str(&format!(
+            "Node switch: this context's last run was on node {}; this run is on {}.              Scratch files in your run folder and secrets from {} are not here;              durable state is in axe (notes, docs, tasks, chats) and pushed branches.\n",
+            short(prev),
+            short(node),
+            short(prev)
+        ));
+    }
+    let names = if secrets.is_empty() {
+        "none".to_string()
+    } else {
+        secrets.join(", ")
+    };
+    s.push_str(&format!(
+        "Execution node: {} ($AXE_NODE). Secrets here ($AXE_SECRETS_DIR): {names}.",
+        short(node)
+    ));
+    Some(s)
 }
 
 /// The user prompt of a run: its wakes only.

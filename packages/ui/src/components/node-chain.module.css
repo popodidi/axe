@@ -1,0 +1,85 @@
+/* NodeChain (node-chain.tsx): a read-only node order, inline or numbered. */
+.chain,
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-quarter) var(--space-half);
+}
+
+.chain > .node + .node::before {
+  content: "→" / "";
+  margin-right: var(--space-half);
+  color: var(--text-tertiary);
+}
+
+.list {
+  display: grid;
+  gap: var(--space-quarter);
+  counter-reset: node;
+}
+
+.list > .node {
+  counter-increment: node;
+}
+
+.list > .node::before {
+  content: counter(node) ".";
+  display: inline-block;
+  min-width: var(--space-3);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.node {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.title {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.state {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+}
+
+.node[data-state="offline"] .state,
+.node[data-state="draining"] .state {
+  color: var(--state-blocked-fg);
+}
+
+.node[data-state="removed"] .title {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+
+.node[aria-current] .title {
+  font-weight: var(--weight-semibold);
+}
+
+.now {
+  padding: 0 var(--space-half);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-primary);
+  background: var(--surface-selected);
+}
+
+.none {
+  color: var(--text-tertiary);
+}

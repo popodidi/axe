@@ -2337,10 +2337,13 @@ impl Dispatcher {
         env.push(("AXE_SECRETS_DIR", secrets.display().to_string()));
         let secret_env = crate::sealed::launch_env(&secrets);
         env.extend(secret_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
+        // The node it runs on (store doc
+        // harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §4.3).
+        env.push(("AXE_NODE", self.store.journal.lock().unwrap().id.clone()));
         // Its own temp folder, never the node's shared /tmp.
         let tmp = crate::run_workspace::scratch_dir(&cwd)?;
         env.extend(crate::run_workspace::scratch_env(&tmp));
-        let mut remove = vec!["AXE_WORKTREE"];
+        let mut remove = vec!["AXE_WORKTREE", "AXE_NODE_PREV"];
         remove.extend(unset);
         let mut command = agent_proc::command(&argv, &cwd, &remove, &env, log)?;
         let logged_cmd = agent_proc::logged_cmd(&argv, &prompt_path);

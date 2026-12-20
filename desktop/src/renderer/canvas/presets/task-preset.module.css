@@ -346,3 +346,19 @@
   color: var(--text-secondary);
   font-size: var(--text-label);
 }
+
+.metaHow {
+  font-weight: var(--weight-regular);
+  color: var(--text-secondary);
+}
+
+.metaWait {
+  display: inline-block;
+  margin-left: var(--space-4px);
+  padding: 0 var(--space-4px);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--state-blocked-fg);
+  background: var(--state-blocked-bg);
+}

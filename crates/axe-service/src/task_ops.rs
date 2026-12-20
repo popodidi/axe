@@ -392,12 +392,19 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
     let mut labels = db::label_filter(q("label"))?;
     // `project` is the deprecated name of `label`.
     labels.extend(db::label_filter(q("project"))?);
+    // `node`: an id or `node:<id>`, matched against the pinned, else
+    // requested, node.
+    let node = q("node")
+        .map(axe_core::node_bind::parse)
+        .transpose()
+        .map_err(|e| ServiceError::bad_request(format!("{e:#}")))?;
     let filter = Filter {
         state,
         include_done: c.req.flag("all"),
         labels: &labels,
         owner: q("owner"),
         repo: q("repo"),
+        node: node.as_deref(),
     };
     // `fields` picks the portal's shapes (task 3549); without it the full
     // array the CLI and scripts read.
@@ -413,7 +420,8 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
                 && state.is_none()
                 && labels.is_empty()
                 && filter.owner.is_none()
-                && filter.repo.is_none();
+                && filter.repo.is_none()
+                && filter.node.is_none();
             if fields != Some("list") || !whole {
                 return Err(ServiceError::bad_request(
                     "since needs fields=list and all=1 with no other filter",

@@ -29,6 +29,7 @@ the workflow: axe has no pipelines.
 | `axe node` | Claim ready tasks and run their agent sessions (`--once` for one pass) |
 | `axe task list` / `axe task show ID` / `axe task log ID` | Follow work; `--state escalated` is what waits on you |
 | `axe task list --label web --label ops --owner bot:ops --repo axe` | Only tasks with every label (repeat `--label`), that owner and that repo |
+| `axe task list --node mac` | Only tasks pinned to that node, else asked to run on it (`--node` before the first run) |
 | `axe task note ID TEXT` / `axe task artifact ID URL` | Record evidence |
 | `axe task escalate ID --blocked … --resolver … --resume … --class …` | Hold for a human, with a block note |
 | `axe task approve ID --sha SHA --scope SCOPE` | Your decision: resume a held task |

@@ -100,6 +100,8 @@ export type BotSummary = {
   state: string;
   archived: boolean;
   live_run: number | null;
+  /** Its owner-approved nodes in order (`node:<id>`, v60); absent from older servers. */
+  allowed_nodes?: string[];
 };
 
 /** The well-formed bots of a `GET /api/bots` reply. */
@@ -115,6 +117,9 @@ export function botsFrom(v: unknown): BotSummary[] {
       state: typeof r.state === "string" ? r.state : "",
       archived: r.archived === true,
       live_run: typeof r.live_run === "number" ? r.live_run : null,
+      ...(Array.isArray(r.allowed_nodes)
+        ? { allowed_nodes: r.allowed_nodes.filter((x): x is string => typeof x === "string") }
+        : {}),
     });
   }
   return out;
@@ -281,7 +286,8 @@ export function isVoice(a: Attachment): boolean {
 // ---- onboarding: nodes, runtimes and their logins ------------------------
 
 /** An enrolled node as `GET /api/nodes` lists it (the fields Desktop reads). */
-export type NodeSummary = { name: string; state: string; connected: boolean };
+/** `host`: its host name from its last register, when the server holds one. */
+export type NodeSummary = { name: string; state: string; connected: boolean; host?: string };
 
 /** The well-formed, not removed nodes of a `GET /api/nodes` reply. */
 export function nodesFrom(v: unknown): NodeSummary[] {
@@ -291,7 +297,7 @@ export function nodesFrom(v: unknown): NodeSummary[] {
     if (!isObject(n) || typeof n.name !== "string") continue;
     const state = typeof n.state === "string" ? n.state : "";
     if (state === "removed") continue;
-    out.push({ name: n.name, state, connected: n.connected === true });
+    out.push({ name: n.name, state, connected: n.connected === true, ...(typeof n.host === "string" && n.host ? { host: n.host } : {}) });
   }
   return out;
 }

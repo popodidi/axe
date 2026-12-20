@@ -45,3 +45,19 @@ td.wrap {
   overflow-wrap: anywhere;
 }
 
+
+/* A rule's `--on` targets in order: `mac → label:remote`. */
+.onList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-half);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.onList > li + li::before {
+  content: "→" / "";
+  margin-right: var(--space-half);
+  color: var(--text-tertiary);
+}

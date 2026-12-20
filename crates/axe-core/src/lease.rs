@@ -467,7 +467,7 @@ pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
             out.push(Ready {
                 kind: BOT,
                 work: ctx.to_string(),
-                stage1: stage1.clone(),
+                stage1: crate::placement::for_context(conn, stage1.clone(), ctx, now_ms)?,
                 subject: name.clone(),
                 body: json!({"bot": name, "context": key}),
             });

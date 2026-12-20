@@ -82,6 +82,14 @@ pub struct BotContext {
     /// `Background`, `Bot chat with hlab-admin`.
     #[serde(default)]
     pub label: String,
+    /// The node (`node:<id>`) of its stored session (v61); none before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub session_node: Option<String>,
+    /// Derived: the node of its latest run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub last_node: Option<String>,
 }
 
 /// Context `key` of bot `bot` (its name) named for people: `Background`,
@@ -248,7 +256,10 @@ pub fn list(conn: &Connection, name: &str) -> Result<Vec<BotContext>> {
             "SELECT c.id, c.context_key, c.channel, c.tg_chat_id, c.session_agent, c.session_id,
                c.resume_count, c.live_run_id, c.failures, c.last_run_at, c.created_at,
                (SELECT COUNT(*) FROM bot_wakes w WHERE w.context_id=c.id AND w.run_id IS NULL),
-               (SELECT MIN(due_at) FROM bot_wakes w WHERE w.context_id=c.id AND w.run_id IS NULL)
+               (SELECT MIN(due_at) FROM bot_wakes w WHERE w.context_id=c.id AND w.run_id IS NULL),
+               c.session_node,
+               (SELECT 'node:' || r.dispatcher FROM bot_runs r WHERE r.context_id=c.id
+                 ORDER BY r.id DESC LIMIT 1)
              FROM bot_contexts c WHERE c.bot_id=?1
              ORDER BY c.last_run_at IS NULL, c.last_run_at DESC, c.id",
         )?
@@ -269,6 +280,8 @@ pub fn list(conn: &Connection, name: &str) -> Result<Vec<BotContext>> {
                 next_wake: r.get(12)?,
                 home: false,
                 label: String::new(),
+                session_node: r.get(13)?,
+                last_node: r.get(14)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -471,6 +484,30 @@ fn backfill(tx: &Transaction) -> Result<()> {
             "UPDATE bot_wakes SET context_id=?2 WHERE bot_id=?1 AND context_id IS NULL",
             params![bot, home_id],
         )?;
+    }
+    Ok(())
+}
+
+/// v61 (store doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md
+/// §4.3, Phase 3): `bot_contexts.session_node`, the node (`node:<id>`) the
+/// context's last session ran on, backfilled from the run that saved it;
+/// and `bot_wakes.node`, the node a wake asked for (`axe bot wake --node`).
+/// Additive: a binary from before v61 ignores both (it rotates sessions by
+/// `bot_runs.dispatcher` and runs wakes on any allowed node).
+pub fn migrate_session_node(tx: &Transaction) -> Result<()> {
+    if !crate::db::has_column(tx, "bot_contexts", "session_node")? {
+        tx.execute_batch("ALTER TABLE bot_contexts ADD COLUMN session_node TEXT")?;
+        tx.execute(
+            "UPDATE bot_contexts SET session_node=(SELECT 'node:' || r.dispatcher
+               FROM bot_runs r WHERE r.context_id=bot_contexts.id
+                 AND r.session_id=bot_contexts.session_id
+               ORDER BY r.id DESC LIMIT 1)
+             WHERE session_id IS NOT NULL",
+            [],
+        )?;
+    }
+    if !crate::db::has_column(tx, "bot_wakes", "node")? {
+        tx.execute_batch("ALTER TABLE bot_wakes ADD COLUMN node TEXT")?;
     }
     Ok(())
 }

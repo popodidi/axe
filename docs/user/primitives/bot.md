@@ -43,6 +43,8 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot reset NAME` | Operator only: clear its agent sessions so the next runs start fresh |
 | `axe bot set NAME --node ID --why …` | Move it to another node; its tasks, wakes and services run only there. Refused when the new node lacks its runtime or backup (pass `--agent`/`--backup` with the move) and while it runs unless `--stop`. Its sessions reset, its tunnels close and a wake tells it it moved. Every bot lives on one node: `axe bot add` puts it on the only node, and with several nodes needs `--node ID`. The owner's alone ([Node binding](../reference/api.md#node-binding)) |
 | `axe bot set NAME --allow-node ID --why …` / `--disallow-node ID` | Allow it on another node too, after the ones it has (or no longer; one must stay). Its work runs only on its allowed nodes: a wake goes to the first that is live with room and a healthy runtime (the order an `--on` rule gives, else this one), and a started task stays on the node it first ran on. The owner's alone ([Two-stage routing](../concepts/architecture.md)) |
+| `axe bot wake NAME --now --note TEXT --node ID` | Run that wake on one of its allowed nodes only: it waits while that node is offline or full, and other wakes of the context run where Stage 1 puts them. The owner's or the bot's own (another bot gets 403); a node outside its allowed nodes is refused |
+| `axe bot contexts NAME` | Its contexts: session, live run, queued wakes and `node=` (the node of its latest run) |
 | `axe bot set NAME --max-concurrent-runs 2 --home-context telegram:42 --why …` | How many contexts may run at once (default 3), and the chat a background run messages you in |
 | `axe bot archive NAME` (`--transfer-to bot:OTHER`) / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
 | `axe bot access show NAME` / `axe bot access allow NAME bot:OTHER --why …` / `axe bot access deny NAME bot:OTHER` | Who may wake or message it: `local_bots` (every local bot, the `bot add` default), an allowlist of bots, or `owner_only` (`--owner-only`, or `deny NAME local_bots`); `agent` lets task runs in. See [Bot access](../reference/api.md#bot-access) |
@@ -161,6 +163,16 @@ Notes are shared, so a rewrite gives the revision it read
 conflicts. A bot upgraded from before contexts keeps its session in the
 context of the Telegram chat its owner wrote in last (its home context),
 else `background`. See `crates/axe-core/src/bot_context.rs`.
+
+A bot allowed on several nodes keeps one session per context, on the node
+that ran it last (`session_node`). A run on that node resumes it; a run on
+another node starts fresh, replaces it when it ends, and its prompt opens
+with a notice naming the node it left: run-folder scratch files and secrets
+from there are not here (durable state is in axe and pushed branches). Every
+run has `$AXE_NODE` (the node it runs on) and, after such a switch,
+`$AXE_NODE_PREV`; for a bot on several nodes the prompt also names the node
+and the secret names in `$AXE_SECRETS_DIR` there (`bot::node_lines`). A bot
+on one node gets the prompt it always had.
 
 Every run and every wake belongs to exactly one context.
 `GET /api/bots/<name>/contexts` lists them, each with a `label` for people

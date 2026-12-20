@@ -277,7 +277,7 @@ for (const theme of ["dark", "light"])
     await expect(rules.locator('tr[data-rule="1"]')).toContainText("claude-code:opus:high");
     await expect(rules.locator('tr[data-rule="1"]')).toContainText("Ready on cloud");
     await expect(rules.locator('tr[data-rule="3"]')).toContainText("Ready on macbook-pro");
-    await expect(rules.locator('tr[data-rule="4"]')).toContainText("Any bot's pinned node");
+    await expect(rules.locator('tr[data-rule="4"]')).toContainText("Any bot's nodes");
     await expect(rules.locator('tr[data-rule="4"]')).toContainText("ready on 2 of 4");
     await page.screenshot({ path: info.outputPath(`settings-runtimes-${theme}.png`), fullPage: true });
     // A row's login acts on its node.

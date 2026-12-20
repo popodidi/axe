@@ -18,7 +18,7 @@ describe("preload", () => {
     expect(Object.keys(api).sort()).toEqual(
       ["blobUrl", "browserAction", "browserDestroy", "browserMount", "browserNavigate", "browserSetBounds", "browserSetOccluded", "browserSetZoom", "componentDestroy", "componentLoadManifest", "componentMount", "componentSetBounds", "componentSetOccluded", "componentUpdateConfig", "componentUpdateEnv", "editMessage", "getDraft", "getState", "getUiState", "getWindowState", "getWorkspace", "hubAction", "hubResync", "hubSetPaused", "hubSubscribe", "hubTouch", "hubUnsubscribe", "listBots", "listChats", "listMessages", "markRead", "onBrowserEvent", "onChatEvent", "onComponentEvent", "onHubPatch", "onState", "onWindowState", "openExternal", "copyText", "openPortal", "resolveRefs", "openThread", "pageChats", "pairChat", "pressButton", "retry", "sendMessage", "setDraft", "setUiState", "setWorkspace", "uploadBlob", "transcribe", "cancelTranscribe",
        "getLocalStt", "onLocalStt", "installLocalStt", "cancelLocalStt", "removeLocalStt", "getNodeStt", "setNodeStt", "installNodeStt", "cancelNodeStt", "removeNodeStt",
-       "createBot", "listNodes", "getRuntimes", "addRuntime", "installRuntime", "loginRuntime", "submitForm", "getForm",
+       "createBot", "listNodes", "getRuntimes", "addRuntime", "installRuntime", "loginRuntime", "submitForm", "getForm", "getPlacement",
        "getProfiles", "onProfiles", "createProfile", "updateProfile", "deleteProfile", "switchProfile", "restartDaemons", "getPairing", "onPairing", "dismissPairing", "connectPairing", "testConnection", "detectLocalServer", "setAppSettings", "revealDir",
        "getCli", "installCli", "repairCli", "copyShellEnv", "copyPathLine",
        "getUpdates", "onUpdates", "checkUpdates", "downloadUpdate", "installUpdate",
