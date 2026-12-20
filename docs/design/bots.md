@@ -104,12 +104,14 @@ degradation: a Codex run log has no Claude `result` usage, so
 context-size rotation (below) does not retire Codex sessions; Codex
 compacts natively. Agents of no known harness without `bot_args` cannot run bots.
 
-A bot is long running, so selection rules (made for disposable tasks) do
-not pick its runtime (owner, 2026-11-27): it has one sticky primary, its
-`agent`, and an optional backup (`Bot::backup`, the latest `backup` event).
-The backup runs it only while the primary is unhealthy, in a fresh session,
-and it returns to the primary, fresh again, once that is healthy; notes carry
-over (`Dispatcher::bot_pick`). A matching rule only sets the model and effort.
+A bot is long running, so it stays sticky on its primary runtime (`agent`),
+with an optional `--backup` override (`Bot::backup`, the latest `backup` event).
+When the primary is unhealthy, `Dispatcher::bot_pick` tries `--backup` first
+and then walks the matching `bot=<name>` rule's ordered `--use` entries
+(preferring the bot's last `session_agent` among healthy siblings, with no
+cross-harness spillover), returning to the primary in a fresh session once it
+is healthy; notes carry over. While the primary is healthy, a matching rule
+only sets its model and effort.
 `axe bot set <name> --agent <agent|runtime> --why W` switches the primary
 (refused during a live run): the session ends, so the next run starts fresh
 there, and notes, wakes and history stay (event `agent`). `--backup

@@ -112,15 +112,15 @@ never hide chat).
   edge, radius, shadow) glides its rect on the layout clock (275 ms); the
   content is laid out at once at the new rect and moved there with a
   transform and a clip from where the frame is, so the chat never reflows
-  mid-glide. The Pill and chat faces cross-fade (160 ms, the entering one
-  60 ms late). Reduced motion: 0 ms.
+  mid-glide. The chat face fades on show/hide (160 ms, entering 60 ms late).
+  Reduced motion: 0 ms.
 - Per profile (`profiles.json` `client`, `ProfilePatch`
   `companionSide`/`sideWidth`): the side from Settings → General, the width
   from dragging the side's inner edge.
 - Tokens: `src/renderer/styles/desktop-tokens.css` (`--frame`,
   `--workspace-radius`, `--side-*`, `--shadow-companion`/`--shadow-docked`,
   `--companion-*`, and `--drive-ring`/`--drive-flash` for the driving
-  indicator remote control will add in the chrome strip).
+  indicator remote control shows in the chrome strip).
 
 ## Remote control
 

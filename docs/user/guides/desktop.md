@@ -154,7 +154,7 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   keeps your scroll position steady without jumping to the end of the chat.
   Expansion stays open across incidental updates (such as late image loads,
   reactions, or edits) and resets when switching chats.
-- Attach files in the main chat, compact HUD, or thread composer by pasting,
+- Attach files in the main chat or thread composer by pasting,
   dragging and dropping, or clicking **+** (`desktop/src/renderer/components/composer.tsx`).
   Image attachments appear as pills with a local thumbnail: click the thumbnail
   or filename (or press **Enter**/**Space** while focused) to inspect a larger
@@ -166,7 +166,7 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Non-image attachments show their filename and remove button. Unsent
   attachments — including uploaded files, images, in-progress or failed uploads
   (with **Retry**), and pasted-text cards — stay attached to their chat or
-  thread across chat, thread, view (Full, Side, Pill, Canvas), and profile
+  thread across chat, thread, view (Full, Side, Hidden, Canvas), and profile
   switches without leaking between contexts, and are cleared only on successful
   send or explicit removal (`desktop/src/renderer/draft-store.ts`). Across an
   app refresh or restart, already-uploaded attachment references persist
@@ -327,7 +327,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 
 | Form | What it is | Get there |
 |---|---|---|
-| **Side** | the chat docked full height on the companion side; the workspace makes room (first-run default) | **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Side was last active (focuses composer); **⌘⇧B** (**Ctrl+Shift+B**) or **Side chat** from Full; clicking a link or ref from Full |
+| **Side** | the chat docked full height on the companion side; the workspace makes room (first-run default) | **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Side was last active (focuses composer); **⌘⇧B** (**Ctrl+Shift+B**) or **Side chat** from Full; opening a canvas pane or tab from Full (e.g., **⌘-clicking** a link or ref) |
 | **Full** | the padded rounded full-area chat inset below the title bar with an animated left chat sidebar | **⌘⇧B** (**Ctrl+Shift+B**) or **Full-area chat** from Side or Hidden; **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Full was last active |
 | **Hidden** | chat truly hidden with no floating HUD bar, canvas gutter, or hit region; preserves active chat, thread, unsent draft, attachments, scroll position, `lastExpanded`, and side width | **⌘B** (**Ctrl+B**) or **Hide chat** from Side or Full; legacy persisted `pill`/`focus`/`card` state migrates safely here |
 
@@ -360,7 +360,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   button on close. Docked, drag the side's inner edge (or focus it and use the
   arrow keys) to set its width from 320 to 560 px; the width is saved with the
   profile.
-- **Esc** closes only the topmost thing: an image, ⌘K, a voice recording,
+- **Esc** closes only the topmost thing: the Preview Modal, ⌘K, a voice recording,
   a pushed sidebar thread page, a narrow chat-list drawer, a local title
   popover, a reply quote, the thread, and then **Full** (returning to **Side**
   chat rather than hiding chat). Docked (**Side**) or **Hidden**, Esc never
@@ -717,7 +717,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
 | `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
-| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or splits right of the target/focused pane (`view`) |
+| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
 | `workspace.pane.split` (action) | `position`, `component`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |
