@@ -56,10 +56,17 @@ export type SlashCommandExecutionResult =
   | { outcome: "needs_input"; note: string }
   | { outcome: "unavailable"; error: string };
 
+/** Supported icon identifiers for active slash-command pills in the composer. */
+export type SlashCommandIcon = "thread" | "command";
+
 /** Descriptor for one slash command in the composer registry. */
 export interface SlashCommandDescriptor {
   /** Lowercase command token without leading `/` (e.g. `"thread"`). */
   readonly name: string;
+  /** Optional icon rendered inside the active leading command pill. */
+  readonly icon?: SlashCommandIcon;
+  /** Optional subtle inline placeholder shown after the pill while args are empty. */
+  readonly placeholder?: string;
   /** Short usage hint shown in the dropdown (e.g. `"/thread <message>"`). */
   readonly usage: string;
   /** Concise description shown in the dropdown. */
@@ -230,9 +237,25 @@ export function resolveSlashCommand(
   return { descriptor, parsed };
 }
 
+/**
+ * Returns the registered descriptor if `name` is both registered and currently
+ * available in `ctx`, or `null` otherwise.
+ */
+export function getAvailableSlashCommand(
+  registry: SlashCommandRegistry,
+  ctx: SlashCommandContext,
+  name: string,
+): SlashCommandDescriptor | null {
+  const descriptor = registry.get(name);
+  if (!descriptor) return null;
+  return descriptor.availability(ctx).available ? descriptor : null;
+}
+
 /** Built-in `/thread` command: atomically posts root message, opens thread, wakes bot only in thread. */
 export const THREAD_SLASH_COMMAND: SlashCommandDescriptor = {
   name: "thread",
+  icon: "thread",
+  placeholder: "Start a thread…",
   usage: "/thread <message>",
   description: "Send message and open a thread",
   keywords: ["new", "start", "topic"],

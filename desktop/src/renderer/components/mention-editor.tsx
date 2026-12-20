@@ -21,8 +21,8 @@ import {
 import { closeHistory, history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import type { Node as PMNode } from "prosemirror-model";
-import { EditorState, NodeSelection, TextSelection } from "prosemirror-state";
-import { EditorView, type NodeView } from "prosemirror-view";
+import { EditorState, NodeSelection, Plugin, TextSelection } from "prosemirror-state";
+import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import {
   forwardRef,
   useCallback,
@@ -66,9 +66,11 @@ import { SlashCommandPicker } from "./slash-command-picker";
 import {
   DEFAULT_SLASH_COMMANDS,
   detectSlashTrigger,
+  getAvailableSlashCommand,
   matchSlashCommands,
   type ActiveSlashTrigger,
   type SlashCommandContext,
+  type SlashCommandIcon,
   type SlashCommandMatch,
   type SlashCommandRegistry,
 } from "./slash-commands";
@@ -139,6 +141,37 @@ function createKindSvg(kind: string): SVGSVGElement {
   }
   return svg;
 }
+
+function createSlashIconSvg(icon: SlashCommandIcon = "command"): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.4");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", styles.slashPillIcon);
+
+  const add = (tag: string, attrs: Record<string, string>) => {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.appendChild(el);
+  };
+
+  if (icon === "thread") {
+    add("path", {
+      d: "M2.5 3.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7l-3 2.5v-2.5h-.5a1 1 0 0 1-1-1z",
+    });
+    add("path", { d: "M5.5 5.5h5M5.5 8h3" });
+  } else {
+    add("path", { d: "M9.8 3.2L6.2 12.8" });
+  }
+  return svg;
+}
+
+const LEADING_TYPED_SLASH_RE = /^\/([a-z][a-z0-9_-]*)([ \t])/i;
+const EXACT_TYPED_SLASH_RE = /^\/([a-z][a-z0-9_-]*)$/i;
 
 const CANVAS_MENTION_KINDS = new Set(["task", "doc", "blob", "bot", "chat"]);
 
@@ -264,6 +297,15 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       [slashContext, variant],
     );
 
+    const slashConfigRef = useRef({
+      registry: slashCommands,
+      context: resolvedSlashContext,
+    });
+    slashConfigRef.current = {
+      registry: slashCommands,
+      context: resolvedSlashContext,
+    };
+
     const slashMatches = useMemo<SlashCommandMatch[]>(
       () =>
         slashTrigger
@@ -387,8 +429,15 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         view.focus();
         return;
       }
-      const insertText = `/${match.descriptor.name} `;
-      const tr = view.state.tr.insertText(insertText, cur.from, cur.to);
+      const node = mentionSchema.nodes.slashCommand.create({
+        name: match.descriptor.name,
+      });
+      const firstParaEnd = 1 + (view.state.doc.firstChild?.content.size ?? 0);
+      const nextChar =
+        cur.to < firstParaEnd ? view.state.doc.textBetween(cur.to, cur.to + 1) : "";
+      const replaceTo = nextChar === " " || nextChar === "\t" ? cur.to + 1 : cur.to;
+      const tr = closeHistory(view.state.tr.replaceWith(cur.from, replaceTo, node));
+      tr.setSelection(TextSelection.create(tr.doc, cur.from + node.nodeSize));
       view.dispatch(tr.scrollIntoView());
       setSlashTrigger(null);
       setSlashDismissedAt(null);
@@ -476,11 +525,18 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         if (!selection.empty) return false;
         const { $from } = selection;
         const nodeBefore = $from.nodeBefore;
-        if (nodeBefore && nodeBefore.type.name === "mention") {
+        if (
+          nodeBefore &&
+          (nodeBefore.type.name === "mention" || nodeBefore.type.name === "slashCommand")
+        ) {
           if (dispatch) {
             const from = selection.from - nodeBefore.nodeSize;
             dispatch(closeHistory(state.tr.delete(from, selection.from)).scrollIntoView());
-            setAnnouncement(`Removed ${nodeBefore.attrs.kind} ${nodeBefore.attrs.id}`);
+            setAnnouncement(
+              nodeBefore.type.name === "slashCommand"
+                ? `Removed /${nodeBefore.attrs.name}`
+                : `Removed ${nodeBefore.attrs.kind} ${nodeBefore.attrs.id}`,
+            );
           }
           return true;
         }
@@ -492,16 +548,107 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         if (!selection.empty) return false;
         const { $from } = selection;
         const nodeAfter = $from.nodeAfter;
-        if (nodeAfter && nodeAfter.type.name === "mention") {
+        if (
+          nodeAfter &&
+          (nodeAfter.type.name === "mention" || nodeAfter.type.name === "slashCommand")
+        ) {
           if (dispatch) {
             const to = selection.from + nodeAfter.nodeSize;
             dispatch(closeHistory(state.tr.delete(selection.from, to)).scrollIntoView());
-            setAnnouncement(`Removed ${nodeAfter.attrs.kind} ${nodeAfter.attrs.id}`);
+            setAnnouncement(
+              nodeAfter.type.name === "slashCommand"
+                ? `Removed /${nodeAfter.attrs.name}`
+                : `Removed ${nodeAfter.attrs.kind} ${nodeAfter.attrs.id}`,
+            );
           }
           return true;
         }
         return false;
       };
+
+      const slashCommandPlugin = new Plugin({
+        appendTransaction(transactions, _oldState, newState) {
+          if (!transactions.some((tr) => tr.docChanged)) return null;
+          if (transactions.some((tr) => tr.getMeta("history$"))) return null;
+          if (viewRef.current?.composing) return null;
+
+          const { registry, context } = slashConfigRef.current;
+
+          // 1. Unwrap any slashCommand pill that is no longer at position 1 or is unavailable.
+          const misplaced: Array<{ from: number; to: number; name: string }> = [];
+          newState.doc.descendants((node, pos) => {
+            if (node.type.name === "slashCommand") {
+              const name = String(node.attrs.name);
+              const isLeading = pos === 1;
+              const available = isLeading && getAvailableSlashCommand(registry, context, name) !== null;
+              if (!available) {
+                misplaced.push({ from: pos, to: pos + node.nodeSize, name });
+              }
+            }
+          });
+          if (misplaced.length > 0) {
+            const tr = newState.tr;
+            for (let i = misplaced.length - 1; i >= 0; i--) {
+              const item = misplaced[i];
+              tr.replaceWith(item.from, item.to, mentionSchema.text(`/${item.name} `));
+            }
+            return tr;
+          }
+
+          // 2. Auto-pillify a newly completed leading `/command ` or `/command\n` token.
+          const firstPara = newState.doc.firstChild;
+          if (!firstPara || firstPara.type.name !== "paragraph") return null;
+          const firstChild = firstPara.firstChild;
+          if (!firstChild || !firstChild.isText || !firstChild.text) return null;
+
+          if (newState.doc.childCount > 1 && firstPara.childCount === 1) {
+            const exact = EXACT_TYPED_SLASH_RE.exec(firstChild.text);
+            if (exact) {
+              const name = exact[1].toLowerCase();
+              if (getAvailableSlashCommand(registry, context, name)) {
+                const node = mentionSchema.nodes.slashCommand.create({ name });
+                return newState.tr.replaceWith(1, 1 + firstChild.text.length, node);
+              }
+            }
+          }
+
+          const leading = LEADING_TYPED_SLASH_RE.exec(firstChild.text);
+          if (leading) {
+            const name = leading[1].toLowerCase();
+            if (getAvailableSlashCommand(registry, context, name)) {
+              const node = mentionSchema.nodes.slashCommand.create({ name });
+              return newState.tr.replaceWith(1, 1 + leading[0].length, node);
+            }
+          }
+
+          return null;
+        },
+        props: {
+          decorations(editorState) {
+            if (editorState.doc.childCount !== 1) return DecorationSet.empty;
+            const firstPara = editorState.doc.firstChild;
+            if (!firstPara || firstPara.childCount !== 1) return DecorationSet.empty;
+            const firstChild = firstPara.firstChild;
+            if (!firstChild || firstChild.type.name !== "slashCommand") return DecorationSet.empty;
+            const name = String(firstChild.attrs.name);
+            const descriptor = slashConfigRef.current.registry.get(name);
+            if (!descriptor?.placeholder) return DecorationSet.empty;
+            const placeholderText = descriptor.placeholder;
+            const widget = Decoration.widget(
+              1 + firstChild.nodeSize,
+              () => {
+                const span = document.createElement("span");
+                span.className = styles.slashPlaceholder;
+                span.setAttribute("data-placeholder", placeholderText);
+                span.setAttribute("aria-hidden", "true");
+                return span;
+              },
+              { side: 1, ignoreSelection: true },
+            );
+            return DecorationSet.create(editorState.doc, [widget]);
+          },
+        },
+      });
 
       const backspaceCommand = chainCommands(atomicBackspace, deleteSelection, joinBackward);
       const deleteCommand = chainCommands(atomicDelete, deleteSelection, joinForward);
@@ -510,6 +657,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         schema: mentionSchema,
         plugins: [
           history(),
+          slashCommandPlugin,
           keymap({
             "Mod-z": undo,
             "Mod-Shift-z": redo,
@@ -543,6 +691,29 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           "aria-placeholder": placeholder,
         },
         nodeViews: {
+          slashCommand(node: PMNode): NodeView {
+            const name = String(node.attrs.name);
+            const descriptor = slashConfigRef.current.registry.get(name);
+            const dom = document.createElement("span");
+            dom.className = styles.slashPill;
+            dom.setAttribute("contenteditable", "false");
+            dom.setAttribute("data-slash-command", name);
+            dom.setAttribute("aria-label", `/${name} command`);
+            if (descriptor?.description) {
+              dom.setAttribute("title", `/${name} — ${descriptor.description}`);
+            }
+
+            dom.appendChild(createSlashIconSvg(descriptor?.icon));
+            const labelEl = document.createElement("span");
+            labelEl.className = styles.slashPillText;
+            labelEl.textContent = `/${name}`;
+            dom.appendChild(labelEl);
+
+            return {
+              dom,
+              ignoreMutation: () => true,
+            };
+          },
           mention(node: PMNode, pmView: EditorView, getPos: () => number | undefined): NodeView {
             const kind = String(node.attrs.kind);
             const id = String(node.attrs.id);
@@ -682,7 +853,11 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           const tmpDoc = mentionSchema.nodes.doc.createAndFill(null, slice.content);
           if (tmpDoc) return serializeDoc(tmpDoc).text;
           return slice.content.textBetween(0, slice.content.size, "\n", (n) =>
-            n.type.name === "mention" ? `${n.attrs.kind}:${n.attrs.id}` : "",
+            n.type.name === "mention"
+              ? `${n.attrs.kind}:${n.attrs.id}`
+              : n.type.name === "slashCommand"
+                ? `/${n.attrs.name} `
+                : "",
           );
         },
         dispatchTransaction(tr) {
@@ -807,7 +982,10 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
                 }
                 return true;
               }
-              if (event.key === "Enter" || event.key === "Tab") {
+              if (
+                (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) ||
+                event.key === "Tab"
+              ) {
                 if (ps.slashItems.length > 0) {
                   event.preventDefault();
                   const chosen = ps.slashItems[Math.min(ps.slashActiveIndex, ps.slashItems.length - 1)];
@@ -1024,7 +1202,11 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           const view = viewRef.current;
           if (!view) return;
           const draft = decodeDraftWire(raw);
-          const doc = docFromCanonicalDraft(draft);
+          const { registry, context } = slashConfigRef.current;
+          const doc = docFromCanonicalDraft(draft, {
+            canPillifySlashCommand: (name) =>
+              getAvailableSlashCommand(registry, context, name) !== null,
+          });
           const next = EditorState.create({
             doc,
             schema: mentionSchema,
@@ -1053,14 +1235,23 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         ensureCommandPrefix(name: string) {
           const view = viewRef.current;
           if (!view) return;
-          const prefix = `/${name} `;
-          const cur = serializeDoc(view.state.doc).text;
-          if (cur.trim().toLowerCase() === `/${name.toLowerCase()}`) {
-            const firstBlock = view.state.doc.firstChild;
-            if (firstBlock) {
+          const normalized = name.toLowerCase();
+          const firstBlock = view.state.doc.firstChild;
+          const alreadyPill =
+            firstBlock?.firstChild?.type.name === "slashCommand" &&
+            String(firstBlock.firstChild.attrs.name) === normalized;
+          if (!alreadyPill) {
+            const cur = serializeDoc(view.state.doc).text;
+            if (cur.trim().toLowerCase() === `/${normalized}` && firstBlock) {
               const from = 1;
               const to = 1 + firstBlock.content.size;
-              view.dispatch(view.state.tr.insertText(prefix, from, to).scrollIntoView());
+              const { registry, context } = slashConfigRef.current;
+              if (getAvailableSlashCommand(registry, context, normalized)) {
+                const node = mentionSchema.nodes.slashCommand.create({ name: normalized });
+                view.dispatch(closeHistory(view.state.tr.replaceWith(from, to, node)).scrollIntoView());
+              } else {
+                view.dispatch(view.state.tr.insertText(`/${name} `, from, to).scrollIntoView());
+              }
             }
           }
           const end = view.state.doc.content.size;

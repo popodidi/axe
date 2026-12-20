@@ -11,6 +11,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AxeContext } from "./api";
 import { Composer } from "./components/composer";
 import {
+  docFromCanonicalDraft,
+  serializeDoc,
+} from "./components/mention-schema";
+import {
   COMPOSER_PLACEHOLDER,
   createSlashCommandRegistry,
   DEFAULT_SLASH_COMMANDS,
@@ -129,10 +133,11 @@ describe("slash-command registry & parser", () => {
       expect(opts[0]?.getAttribute("data-slash-option")).toBe("ping");
     });
 
-    // Tab selects `/ping ` without sending yet.
+    // Tab selects `/ping` -> renders a `/ping` pill without sending yet.
     fireEvent.keyDown(ed, { key: "Tab" });
     await eventually(() => expect(document.querySelector('[data-slash-picker="true"]')).toBeNull());
     expect(executed).not.toHaveBeenCalled();
+    expect(ed.querySelector('[data-slash-command="ping"]')).toBeTruthy();
     expect(composerValue(ed)).toBe("/ping ");
 
     // Typing args and pressing Enter executes the synthetic command (never calls sendMessage).
@@ -192,15 +197,20 @@ describe("composer /thread workflow, placeholder, and error recovery", () => {
     });
     await app.user.keyboard("{Enter}");
     await eventually(() => expect(document.querySelector('[data-slash-picker="true"]')).toBeNull());
+    expect(primaryComposer().querySelector('[data-slash-command="thread"]')).toBeTruthy();
+    expect(primaryComposer().querySelector('[data-slash-command="thread"] svg')).toBeTruthy();
+    expect(primaryComposer().querySelector('[data-slash-command="thread"]')?.textContent).toBe("/thread");
     expect(composerValue(primaryComposer())).toBe("/thread ");
     expect(startThreads(api)).toHaveLength(0);
     expect(sendMessages(api)).toHaveLength(0);
 
-    // Pressing Enter on bare `/thread ` prompts for a message and sends nothing empty.
+    // Pressing Enter on bare `/thread` pill prompts for a message, keeps focus & pill, and sends nothing empty.
     await app.user.keyboard("{Enter}");
     await eventually(() => {
       expect(screen.getByText(/Type a message after \/thread/)).toBeTruthy();
     });
+    expect(primaryComposer().querySelector('[data-slash-command="thread"]')).toBeTruthy();
+    expect(document.activeElement).toBe(primaryComposer());
     expect(startThreads(api)).toHaveLength(0);
 
     // Typing message with inline `@` mention and pressing Enter calls atomic `startThread` (never `sendMessage`),
@@ -221,6 +231,7 @@ describe("composer /thread workflow, placeholder, and error recovery", () => {
     });
     expect(startThreads(api)[0].text).toContain("Investigate");
     expect(startThreads(api)[0].text).toContain("task:412");
+    expect(startThreads(api)[0].text).not.toContain("/thread");
 
     // Primary composer cleared after confirmed send, and thread pane auto-opened!
     await eventually(() => expect(composerValue(primaryComposer())).toBe(""));
@@ -305,5 +316,128 @@ describe("composer /thread workflow, placeholder, and error recovery", () => {
     await eventually(() => expect(document.querySelector('[data-slash-picker="true"]')).toBeNull());
     expect(primaryComposer()).toBeTruthy();
     expect(composerValue(primaryComposer())).toBe("/");
+  });
+
+  it("pillifies typed /thread + space and /thread + newline, supports atomic Backspace and Undo/Redo, and never pillifies partial, mid-message, unknown, or unavailable commands", async () => {
+    const IS_MAC = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
+    const MOD_KEY = IS_MAC ? { metaKey: true } : { ctrlKey: true };
+    const api = new MockApi();
+    const app = mountApp(api);
+    await eventually(() => expect(primaryComposer()).toBeTruthy());
+
+    const ed = primaryComposer();
+    await app.user.click(ed);
+
+    // Partial typing `/thread` (no space yet) stays editable plain text with picker open.
+    await app.user.type(ed, "/thread");
+    expect(ed.querySelector('[data-slash-command="thread"]')).toBeNull();
+    await eventually(() => expect(document.querySelector('[data-slash-picker="true"]')).toBeTruthy());
+
+    // Typing space converts leading `/thread ` into the pill without losing subsequent characters.
+    await app.user.keyboard(" ");
+    await eventually(() => expect(ed.querySelector('[data-slash-command="thread"]')).toBeTruthy());
+    expect(document.querySelector('[data-slash-picker="true"]')).toBeNull();
+    expect(composerValue(ed)).toBe("/thread ");
+
+    // Backspace immediately after the pill removes it atomically in one step.
+    fireEvent.keyDown(ed, { key: "Backspace" });
+    expect(ed.querySelector('[data-slash-command="thread"]')).toBeNull();
+    expect(composerValue(ed)).toBe("");
+
+    // Undo restores the pill; Redo removes it again.
+    fireEvent.keyDown(ed, { key: "z", ...MOD_KEY });
+    expect(ed.querySelector('[data-slash-command="thread"]')).toBeTruthy();
+    expect(composerValue(ed)).toBe("/thread ");
+    fireEvent.keyDown(ed, { key: "z", ...MOD_KEY, shiftKey: true });
+    expect(ed.querySelector('[data-slash-command="thread"]')).toBeNull();
+    expect(composerValue(ed)).toBe("");
+
+    // Typing `/thread hello` converts `/thread ` to a pill without losing subsequent characters.
+    await app.user.type(ed, "/thread hello");
+    await eventually(() => expect(ed.querySelector('[data-slash-command="thread"]')).toBeTruthy());
+    expect(composerValue(ed)).toBe("/thread hello");
+    await app.user.keyboard("{Enter}");
+    await eventually(() => expect(startThreads(api)).toHaveLength(1));
+    expect(startThreads(api)[0]?.text).toBe("hello");
+    await eventually(() => expect(composerValue(ed)).toBe(""));
+
+    // Typing `/thread` followed by Shift+Enter (newline) converts `/thread` to a pill on line 1.
+    await app.user.type(ed, "/thread");
+    fireEvent.keyDown(ed, { key: "Enter", shiftKey: true });
+    await eventually(() => expect(ed.querySelector('[data-slash-command="thread"]')).toBeTruthy());
+    await app.user.keyboard("second line");
+    expect(composerValue(ed)).toBe("/thread\nsecond line");
+
+    // Clear and verify unknown commands, paths, comments, and mid-message `/thread ` never pillify.
+    await app.user.keyboard("{Enter}");
+    await eventually(() => expect(startThreads(api)).toHaveLength(2));
+    expect(startThreads(api)[1]?.text).toBe("second line");
+    await eventually(() => expect(composerValue(ed)).toBe(""));
+
+    for (const raw of ["/foo bar", "/usr/bin/env ", "// comment ", "say /thread later"]) {
+      await app.user.click(ed);
+      await app.user.type(ed, raw);
+      expect(ed.querySelector("[data-slash-command]")).toBeNull();
+      await app.user.keyboard("{Enter}");
+      await eventually(() => expect(composerValue(ed)).toBe(""));
+    }
+
+    // Inside an existing thread composer, typing `/thread ` never pillifies.
+    await eventually(() => expect(threadComposer()).toBeTruthy());
+    await app.user.click(threadComposer());
+    await app.user.type(threadComposer(), "/thread nested");
+    expect(threadComposer().querySelector("[data-slash-command]")).toBeNull();
+  });
+
+  it("restores /thread drafts as a pill across reload/draft hydration when available, and keeps plain text when unavailable", async () => {
+    const api = new MockApi();
+    // Seed a persisted draft starting with `/thread ` on chat 1 (direct chat).
+    await api.setDraft(1, "/thread Persisted thread draft");
+    const app = mountApp(api);
+    await eventually(() => expect(primaryComposer()).toBeTruthy());
+    await eventually(() =>
+      expect(primaryComposer().querySelector('[data-slash-command="thread"]')).toBeTruthy(),
+    );
+    expect(composerValue(primaryComposer())).toBe("/thread Persisted thread draft");
+
+    // Submitting the restored draft sends `startThread` without leaking `/thread`.
+    await app.user.click(primaryComposer());
+    await app.user.keyboard("{Enter}");
+    await eventually(() => expect(startThreads(api)).toHaveLength(1));
+    expect(startThreads(api)[0]?.text).toBe("Persisted thread draft");
+  });
+
+  it("round-trips /thread drafts with inline @ mentions and newlines losslessly through serializeDoc/docFromCanonicalDraft", () => {
+    const withMention = {
+      text: "/thread check task:412 please",
+      mentions: [{ offset: 14, length: 8, kind: "task" as const, id: "412" }],
+    };
+    const doc = docFromCanonicalDraft(withMention, {
+      canPillifySlashCommand: (name) => name === "thread",
+    });
+    expect(doc.firstChild?.firstChild?.type.name).toBe("slashCommand");
+    expect(doc.firstChild?.firstChild?.attrs.name).toBe("thread");
+    expect(serializeDoc(doc)).toEqual({
+      text: "/thread check task:412 please",
+      refs: ["task:412"],
+      mentions: [{ offset: 14, length: 8, kind: "task", id: "412" }],
+      mentionCount: 1,
+    });
+
+    // When unavailable, stays plain text and still preserves mention nodes.
+    const plainDoc = docFromCanonicalDraft(withMention, {
+      canPillifySlashCommand: () => false,
+    });
+    expect(plainDoc.firstChild?.firstChild?.isText).toBe(true);
+    expect(serializeDoc(plainDoc).text).toBe("/thread check task:412 please");
+    expect(serializeDoc(plainDoc).refs).toEqual(["task:412"]);
+
+    // Newline separator round-trips losslessly.
+    const multiline = { text: "/thread\nsecond line", mentions: [] };
+    const multiDoc = docFromCanonicalDraft(multiline, {
+      canPillifySlashCommand: (name) => name === "thread",
+    });
+    expect(multiDoc.firstChild?.firstChild?.type.name).toBe("slashCommand");
+    expect(serializeDoc(multiDoc).text).toBe("/thread\nsecond line");
   });
 });

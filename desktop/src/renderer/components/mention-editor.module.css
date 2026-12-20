@@ -98,6 +98,59 @@
   white-space: nowrap;
 }
 
+.slashPill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4px);
+  vertical-align: middle;
+  padding: 0 var(--space-1) 0 var(--space-6px);
+  margin: var(--space-2px) var(--space-6px) var(--space-2px) 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-selected);
+  border: var(--border-subtle);
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  line-height: calc(var(--lh-control) - var(--space-2px));
+  color: var(--text-primary);
+  user-select: none;
+  white-space: nowrap;
+  cursor: default;
+  transition:
+    background var(--transition-hover),
+    border-color var(--transition-hover);
+}
+
+.slashPill:hover {
+  background: var(--surface-3);
+  border-color: var(--border-control-color);
+}
+
+.slashPill:global(.ProseMirror-selectednode) {
+  background: var(--surface-3);
+  border-color: var(--border-control-color);
+}
+
+.slashPillIcon {
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--text-secondary);
+}
+
+.slashPillText {
+  white-space: nowrap;
+}
+
+.slashPlaceholder {
+  pointer-events: none;
+  user-select: none;
+  color: var(--text-tertiary);
+}
+
+.slashPlaceholder::before {
+  content: attr(data-placeholder);
+}
+
 .capNotice {
   font-size: var(--text-caption);
   color: var(--text-tertiary);
@@ -117,7 +170,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pill {
+  .pill,
+  .slashPill {
     transition: none;
   }
 }

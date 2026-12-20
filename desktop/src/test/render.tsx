@@ -63,7 +63,33 @@ export const eventually = (check: () => void) => waitFor(check, { timeout: 1500,
 export function composerValue(el: HTMLElement | null | undefined): string {
   if (!el) return "";
   const paras = [...el.querySelectorAll(":scope > p")];
-  if (paras.length > 0) return paras.map((p) => p.textContent ?? "").join("\n");
+  if (paras.length > 0) {
+    return paras
+      .map((p, paraIndex) => {
+        let out = "";
+        const nodes = [...p.childNodes];
+        const meaningful = nodes.filter(
+          (n) =>
+            !(
+              n instanceof HTMLElement &&
+              (n.tagName === "BR" || n.classList.contains("ProseMirror-separator"))
+            ),
+        );
+        for (let i = 0; i < nodes.length; i++) {
+          const child = nodes[i];
+          if (child instanceof HTMLElement && child.hasAttribute("data-slash-command")) {
+            const name = child.getAttribute("data-slash-command") ?? "";
+            const isOnlyBeforeNext =
+              paraIndex === 0 && meaningful.length === 1 && paras.length > 1;
+            out += isOnlyBeforeNext ? `/${name}` : `/${name} `;
+          } else {
+            out += child.textContent ?? "";
+          }
+        }
+        return out;
+      })
+      .join("\n");
+  }
   return el.textContent ?? "";
 }
 

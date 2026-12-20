@@ -38,18 +38,39 @@ test.describe("slash-command picker and /thread", () => {
 
     await shot(page, "02-slash-picker-light.png");
 
-    // Select `/thread` with Enter -> inserts `/thread `, keeps focus, sends nothing.
+    // Select `/thread` with Enter -> inserts `/thread` pill, keeps focus, sends nothing.
     await page.keyboard.press("Enter");
     await expect(picker).toHaveCount(0);
     await expect(primary).toBeFocused();
-    await expect(primary).toContainText("/thread");
+    const pill = primary.locator('[data-slash-command="thread"]');
+    await expect(pill).toBeVisible();
+    await expect(pill).toHaveText("/thread");
 
-    // Bare `/thread ` + Enter -> prompts for message, sends nothing empty.
+    await shot(page, "02b-thread-pill-empty-light.png");
+
+    // Bare `/thread` pill + Enter -> prompts for message, keeps pill & focus, sends nothing empty.
     await page.keyboard.press("Enter");
     await expect(page.getByText("Type a message after /thread")).toBeVisible();
+    await expect(pill).toBeVisible();
 
-    // Type message and send -> atomic startThread, clears primary composer, auto-opens thread pane!
-    await page.keyboard.type("Investigate deploy pipeline");
+    // Type message with inline `@` mention pill so both pills harmonize before sending.
+    await page.keyboard.type("Investigate deploy pipeline @task:ploy");
+    const mentionOpt = page.locator('[data-mention-picker="true"] [data-mention-option="task:412"]');
+    await expect(mentionOpt).toBeVisible();
+    await mentionOpt.click();
+    await expect(primary.locator('[data-mention-ref="task:412"]')).toBeVisible();
+
+    await shot(page, "02c-thread-pill-with-mention-light.png");
+
+    // Switch to Full-area chat to verify draft pill persistence and full-area alignment.
+    await page.keyboard.press("ControlOrMeta+Shift+Backslash");
+    await expect(primary.locator('[data-slash-command="thread"]')).toBeVisible();
+    await expect(primary.locator('[data-mention-ref="task:412"]')).toBeVisible();
+    await shot(page, "02d-thread-pill-full-light.png");
+
+    // Return to Side chat and send -> atomic startThread, clears primary composer, auto-opens thread pane!
+    await page.keyboard.press("ControlOrMeta+Shift+Backslash");
+    await primary.click();
     await page.keyboard.press("Enter");
 
     const threadPane = page.locator('[data-pane="thread"]');
@@ -71,7 +92,7 @@ test.describe("slash-command picker and /thread", () => {
     await shot(page, "04-in-thread-unavailable-light.png");
   });
 
-  test("dark mode renders for placeholder and slash dropdown", async ({ page }) => {
+  test("dark mode renders for placeholder, slash dropdown, and /thread pill", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/");
     const primary = page.locator('[data-pane="primary"] [data-composer="primary"]');
@@ -82,5 +103,20 @@ test.describe("slash-command picker and /thread", () => {
     await page.keyboard.type("/");
     await expect(page.locator('[data-slash-picker="true"]')).toBeVisible();
     await shot(page, "06-slash-picker-dark.png");
+
+    await page.keyboard.press("Enter");
+    await expect(primary.locator('[data-slash-command="thread"]')).toBeVisible();
+    await shot(page, "07-thread-pill-empty-dark.png");
+
+    await page.keyboard.type("Investigate deploy pipeline @task:ploy");
+    const mentionOpt = page.locator('[data-mention-picker="true"] [data-mention-option="task:412"]');
+    await expect(mentionOpt).toBeVisible();
+    await mentionOpt.click();
+    await expect(primary.locator('[data-mention-ref="task:412"]')).toBeVisible();
+    await shot(page, "08-thread-pill-with-mention-dark.png");
+
+    await page.keyboard.press("ControlOrMeta+Shift+Backslash");
+    await expect(primary.locator('[data-slash-command="thread"]')).toBeVisible();
+    await shot(page, "09-thread-pill-full-dark.png");
   });
 });
