@@ -435,7 +435,9 @@ fn replay_cache_expires_and_guards_old_resends() {
     assert_eq!(remote::expire_replays(&c, now, 2).unwrap(), 0);
     assert_eq!(rows(&c), kept);
     assert_eq!(first, remote::operation(&c, &q).unwrap());
-    // An hour on, every row is gone.
-    remote::expire_replays(&c, now + remote::REPLAY_SECS + 1, 100).unwrap();
+    // An hour on, every row is gone: an hour after the last row was written
+    // (rows carry the clock at write time, which can be past `now` on a
+    // slow runner).
+    remote::expire_replays(&c, remote::epoch() + remote::REPLAY_SECS + 1, 100).unwrap();
     assert_eq!(rows(&c), 0);
 }
