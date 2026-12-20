@@ -27,6 +27,11 @@ test("Inter and DM Mono load from the Portal, and the wordmark is text in Inter"
   expect(mark.size).toBe("18px");
   expect(parseFloat(mark.tracking)).toBeCloseTo(-1.26, 2);
   expect(parseFloat(mark.stroke)).toBeCloseTo(0.612, 2);
+  // The 11 px subtitle keeps even letter spacing where Chromium would hint
+  // its advances to whole pixels ("Co ntrol pla ne").
+  const subtitle = page.locator("#app-nav").getByText("Control plane");
+  expect(await subtitle.evaluate((el) => getComputedStyle(el).textRendering)).toBe("geometricprecision");
+  expect(await brand.evaluate((el) => getComputedStyle(el).textRendering)).toBe("auto");
   expect((await page.locator("body").evaluate(style)).family).toMatch(/^Inter,/);
   expect((await page.locator("#list-heading").evaluate(style)).family).toMatch(/^Inter,/);
   await page.evaluate(() => document.fonts.ready);
