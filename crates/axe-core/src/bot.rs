@@ -2607,6 +2607,10 @@ pub struct Claimed {
     /// Populated by the server from its in-memory relay list; never for tasks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rc_clients: Vec<RcClientSummary>,
+    /// The fence token of a pushed run's lease (`lease.rs`): the node names
+    /// it on each of the run's operations. `None` for a pulled run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fence: Option<i64>,
 }
 
 /// Whether bot `bot_id` has an active Telegram channel.
@@ -2712,9 +2716,11 @@ pub fn claim_context_ms(
             &format!(
                 "SELECT b.id, c.id FROM bot_contexts c JOIN bots b ON b.id=c.bot_id
                  WHERE b.name=?2 AND (?3 IS NULL OR c.context_key=?3) AND {READY}
+                   AND NOT EXISTS (SELECT 1 FROM work_leases l WHERE l.work_kind='bot_context'
+                     AND l.work_id=CAST(c.id AS TEXT) AND l.node_id!=?4)
                  ORDER BY {READY_ORDER} LIMIT 1"
             ),
-            params![ts_ms(now_ms), name, context],
+            params![ts_ms(now_ms), name, context, dispatcher],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
@@ -2880,7 +2886,22 @@ pub fn claimed_run(conn: &Connection, run: i64) -> Result<Claimed> {
         chat_title,
         chat_bots,
         rc_clients: Vec::new(),
+        fence: run_fence(conn, run)?,
     })
+}
+
+/// The fence of the lease bot run `run` works under: its context's, held
+/// by the run's node (`lease.rs`); `None` for a pulled run.
+fn run_fence(conn: &Connection, run: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT l.fence_token FROM bot_runs r JOIN work_leases l
+               ON l.work_kind='bot_context' AND l.work_id=CAST(r.context_id AS TEXT)
+              AND l.node_id=r.dispatcher WHERE r.id=?1",
+            [run],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// Ids of a bot run's owner bot, if the run belongs to this node generation.
@@ -3044,7 +3065,9 @@ pub fn finish(
         [run],
     )?;
     let ok = reason == "exit" && code == Some(0);
-    let interrupted = matches!(reason, "stop" | "pause" | "dispatcher_stopped");
+    // `fenced`: the server ended a run whose node stopped answering
+    // (`lease::sweep`), or the node killed it on losing the server.
+    let interrupted = matches!(reason, "stop" | "pause" | "dispatcher_stopped" | "fenced");
     let outage = reason == "api_error";
     // A run that ends on a node the bot moved away from keeps no session:
     // its harness files stay on that node (`moved`).
@@ -3118,7 +3141,7 @@ pub fn finish(
         conn.execute("UPDATE bot_contexts SET failures=0 WHERE id=?1", [ctx])?;
         failures = 0;
     } else if interrupted {
-        if reason == "dispatcher_stopped" {
+        if matches!(reason, "dispatcher_stopped" | "fenced") {
             returned = undeliver(conn, run)?;
         }
         save()?;

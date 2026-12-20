@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 58;
+const SCHEMA_VERSION: i64 = 59;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -541,6 +541,9 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     crate::messaging::migrate_client_version(tx)?;
     // v58: shared metadata-only substring search index (task 3932).
     tx.execute_batch(crate::search::SCHEMA)?;
+    // v59: work leases and fence tokens for pushed dispatch (store doc
+    // harvis/docs/decisions/axe-multi-node-affinity-dispatch.md, Phase 1).
+    tx.execute_batch(crate::lease::SCHEMA)?;
     Ok(())
 }
 
@@ -719,7 +722,9 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// binary (nodes fall back to the default model). v57 only adds
 /// `chat_messages.client_version` and `bot_wakes.client_version` (default
 /// empty, `messaging::migrate_client_version`), so a v57 database lowered
-/// to 56 still opens with that binary.
+/// to 56 still opens with that binary. v59 only adds `work_leases` and
+/// `work_fence` (`lease.rs`), so a v59 database lowered to 58 still opens
+/// with that binary (which neither reads nor writes them: its nodes pull).
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }
@@ -2905,7 +2910,10 @@ fn oldest_ready(tx: &Transaction, pick: Pick) -> Result<Option<(i64, i64)>> {
         .query_row(
             &format!(
                 "SELECT id, runs FROM tasks WHERE state = 'pending' AND (?1 IS NULL OR id = ?1)
-                   AND {NO_UNMET} AND {AWAKE} ORDER BY id LIMIT 1"
+                   AND {NO_UNMET} AND {AWAKE}
+                   AND (?1 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM work_leases l
+                     WHERE l.work_kind = 'task' AND l.work_id = CAST(tasks.id AS TEXT)))
+                   ORDER BY id LIMIT 1"
             ),
             params![task],
             |r| Ok((r.get(0)?, r.get(1)?)),

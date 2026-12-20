@@ -178,7 +178,7 @@ pub fn limit_malloc_arenas() {
 /// Names of the server's long-lived threads, the `thread` label of
 /// `axe_thread_cpu_seconds_total`. Other threads count as `other` while
 /// they live.
-pub const THREADS: [&str; 10] = [
+pub const THREADS: [&str; 11] = [
     // The server's async runtime: workers, its capped blocking pool, and
     // the threads of handlers that wait on another party (`axe-wait`).
     "axe-worker",
@@ -191,6 +191,8 @@ pub const THREADS: [&str; 10] = [
     "housekeeping",
     "forms",
     "doc-maintain",
+    // The push dispatch scheduler (`axe-server` `scheduler.rs`).
+    "scheduler",
 ];
 
 /// The `op` label of a node operation (`POST /api/dispatcher/operation`,

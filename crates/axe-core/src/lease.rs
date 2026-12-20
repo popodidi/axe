@@ -1,0 +1,527 @@
+//! Work leases and fencing for server-pushed dispatch (store doc
+//! harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §3-§5, Phase 1).
+//!
+//! A lease names the one node that may run a unit of work: a task, or a bot
+//! context. The primary key `(work_kind, work_id)` keeps at most one per
+//! unit (invariants I1, I2), and every lease carries a fence token drawn
+//! from one counter that only grows (I3): a node names its fence on every
+//! operation of the work, and an operation naming any other fence is
+//! refused with [`StaleFence`] (HTTP 409 `stale_fence`).
+//!
+//! Life of a lease:
+//!
+//! - **dispatching**: the server offered the work to a node ([`offer`]); it
+//!   lapses after [`DISPATCH_TTL`] unless the node takes it.
+//! - **running**: the node acknowledged it ([`ack`]) or claimed it with its
+//!   fence ([`take`]). A task lease then lasts as long as the node's claim
+//!   on the task: it never lapses into failover (a protected deploy must
+//!   not be cut off by a network blip). A bot-context lease with a live run
+//!   is renewed while the node's link answers ([`renew`]); past its expiry
+//!   the run is fenced ([`sweep`]): it ends `fenced`, its token is revoked
+//!   and its wakes go back to the queue for the next dispatch.
+//!
+//! Nodes that pull (no `push_dispatch`, store doc OD-6) take no lease; they
+//! only never take work another node holds a lease on.
+use anyhow::{bail, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// A task (`work_id` = task id).
+pub const TASK: &str = "task";
+/// A bot context (`work_id` = `bot_contexts.id`).
+pub const BOT: &str = "bot_context";
+
+/// Seconds an offered lease waits for the node to take it.
+pub const DISPATCH_TTL: i64 = 10;
+/// Seconds a running bot lease lasts without its node's link answering
+/// (store doc OD-5 option A); also how long an acknowledged lease waits for
+/// the node's claim.
+pub const RUN_TTL: i64 = 60;
+/// Seconds after the server starts before any running lease is expired:
+/// nodes reattach their runs after a server restart (store doc §4.2).
+pub const REATTACH_GRACE: i64 = 60;
+
+fn env_secs(var: &str, default: i64, min: i64) -> i64 {
+    std::env::var(var)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|v: &i64| *v >= min)
+        .unwrap_or(default)
+}
+
+/// [`RUN_TTL`]; `$AXE_LEASE_TTL_SECONDS` overrides it (tests and rehearsals only).
+pub fn run_ttl() -> i64 {
+    env_secs("AXE_LEASE_TTL_SECONDS", RUN_TTL, 1)
+}
+
+/// [`DISPATCH_TTL`]; `$AXE_DISPATCH_TTL_SECONDS` overrides it (tests only).
+pub fn dispatch_ttl() -> i64 {
+    env_secs("AXE_DISPATCH_TTL_SECONDS", DISPATCH_TTL, 1)
+}
+
+/// [`REATTACH_GRACE`]; `$AXE_REATTACH_GRACE_SECONDS` overrides it (tests only).
+pub fn reattach_grace() -> i64 {
+    env_secs("AXE_REATTACH_GRACE_SECONDS", REATTACH_GRACE, 0)
+}
+
+/// The tables (v59).
+pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS work_leases (
+  work_kind   TEXT    NOT NULL,
+  work_id     TEXT    NOT NULL,
+  node_id     TEXT    NOT NULL,
+  generation  TEXT    NOT NULL,
+  fence_token INTEGER NOT NULL,
+  state       TEXT    NOT NULL,
+  leased_at   INTEGER NOT NULL,
+  expires_at  INTEGER NOT NULL,
+  PRIMARY KEY (work_kind, work_id)
+);
+CREATE INDEX IF NOT EXISTS work_leases_node ON work_leases(node_id);
+CREATE TABLE IF NOT EXISTS work_fence (
+  id   INTEGER PRIMARY KEY CHECK (id = 1),
+  last INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO work_fence(id, last) VALUES (1, 0);
+";
+
+/// An operation named a fence that is not its work's active lease (HTTP 409).
+#[derive(Debug)]
+pub struct StaleFence {
+    pub kind: String,
+    pub work: String,
+    pub fence: i64,
+}
+impl std::fmt::Display for StaleFence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "stale_fence: {} {} fence {} is not its active lease",
+            self.kind, self.work, self.fence
+        )
+    }
+}
+impl std::error::Error for StaleFence {}
+
+/// One lease row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lease {
+    pub kind: String,
+    pub work: String,
+    pub node: String,
+    pub generation: String,
+    pub fence: i64,
+    pub state: String,
+    pub leased_at: i64,
+    pub expires_at: i64,
+}
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<Lease> {
+    Ok(Lease {
+        kind: r.get(0)?,
+        work: r.get(1)?,
+        node: r.get(2)?,
+        generation: r.get(3)?,
+        fence: r.get(4)?,
+        state: r.get(5)?,
+        leased_at: r.get(6)?,
+        expires_at: r.get(7)?,
+    })
+}
+
+const COLUMNS: &str =
+    "work_kind, work_id, node_id, generation, fence_token, state, leased_at, expires_at";
+
+/// The lease on `(kind, work)`, if any.
+pub fn get(conn: &Connection, kind: &str, work: &str) -> Result<Option<Lease>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM work_leases WHERE work_kind=?1 AND work_id=?2"),
+            params![kind, work],
+            row,
+        )
+        .optional()?)
+}
+
+/// Every lease, by kind and work.
+pub fn list(conn: &Connection) -> Result<Vec<Lease>> {
+    Ok(conn
+        .prepare(&format!(
+            "SELECT {COLUMNS} FROM work_leases ORDER BY work_kind, CAST(work_id AS INTEGER)"
+        ))?
+        .query_map([], row)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The next fence token: one more than any ever issued.
+fn next_fence(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "UPDATE work_fence SET last = last + 1 WHERE id = 1 RETURNING last",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+/// Offers `(kind, work)` to node `node` (registered as `generation`): a
+/// `dispatching` lease expiring `ttl` seconds after `now`. `None` when the
+/// work already has a lease (I1, I2, I4).
+pub fn offer(
+    conn: &Connection,
+    kind: &str,
+    work: &str,
+    node: &str,
+    generation: &str,
+    now: i64,
+    ttl: i64,
+) -> Result<Option<i64>> {
+    if get(conn, kind, work)?.is_some() {
+        return Ok(None);
+    }
+    let fence = next_fence(conn)?;
+    conn.execute(
+        &format!("INSERT INTO work_leases({COLUMNS}) VALUES (?1,?2,?3,?4,?5,'dispatching',?6,?7)"),
+        params![kind, work, node, generation, fence, now, now + ttl],
+    )?;
+    Ok(Some(fence))
+}
+
+/// The node acknowledged offer `fence`: the lease runs, expiring `ttl`
+/// seconds after `now` unless the node claims the work first. False when
+/// the lease moved on (or the claim already ran it).
+pub fn ack(
+    conn: &Connection,
+    kind: &str,
+    work: &str,
+    fence: i64,
+    now: i64,
+    ttl: i64,
+) -> Result<bool> {
+    Ok(conn.execute(
+        "UPDATE work_leases SET state='running', expires_at=?4
+          WHERE work_kind=?1 AND work_id=?2 AND fence_token=?3 AND state='dispatching'",
+        params![kind, work, fence, now + ttl],
+    )? == 1)
+}
+
+/// The node refused offer `fence`: the lease goes, so the work can be
+/// offered again (with a new fence). False when it was no longer offered.
+pub fn nack(conn: &Connection, kind: &str, work: &str, fence: i64) -> Result<bool> {
+    Ok(conn.execute(
+        "DELETE FROM work_leases WHERE work_kind=?1 AND work_id=?2 AND fence_token=?3
+          AND state='dispatching'",
+        params![kind, work, fence],
+    )? == 1)
+}
+
+/// Refuses `fence` unless it is the active lease of `(kind, work)` and node
+/// `node` holds it.
+pub fn check(conn: &Connection, kind: &str, work: &str, node: &str, fence: i64) -> Result<()> {
+    match get(conn, kind, work)? {
+        Some(l) if l.fence == fence && l.node == node => Ok(()),
+        _ => Err(StaleFence {
+            kind: kind.to_string(),
+            work: work.to_string(),
+            fence,
+        }
+        .into()),
+    }
+}
+
+/// Node `node` claims `(kind, work)` with `fence` ([`check`]): the lease
+/// runs from `now` for `ttl` seconds.
+pub fn take(
+    conn: &Connection,
+    kind: &str,
+    work: &str,
+    node: &str,
+    fence: i64,
+    now: i64,
+    ttl: i64,
+) -> Result<()> {
+    check(conn, kind, work, node, fence)?;
+    conn.execute(
+        "UPDATE work_leases SET state='running', expires_at=?3 WHERE work_kind=?1 AND work_id=?2",
+        params![kind, work, now + ttl],
+    )?;
+    Ok(())
+}
+
+/// Whether a node other than `node` holds a lease on `(kind, work)`.
+pub fn held_elsewhere(conn: &Connection, kind: &str, work: &str, node: &str) -> Result<bool> {
+    Ok(get(conn, kind, work)?.is_some_and(|l| l.node != node))
+}
+
+/// Drops node `node`'s lease on `(kind, work)`.
+pub fn release(conn: &Connection, kind: &str, work: &str, node: &str) -> Result<bool> {
+    Ok(conn.execute(
+        "DELETE FROM work_leases WHERE work_kind=?1 AND work_id=?2 AND node_id=?3",
+        params![kind, work, node],
+    )? == 1)
+}
+
+/// Drops every lease node `node` holds (reconciliation).
+pub fn release_node(conn: &Connection, node: &str) -> Result<usize> {
+    Ok(conn.execute("DELETE FROM work_leases WHERE node_id=?1", [node])?)
+}
+
+/// SQL: task lease `l` is backed by its node's claim on the task.
+const TASK_CLAIMED: &str = "EXISTS (SELECT 1 FROM tasks t JOIN dispatch_claims c
+    ON c.claim = t.claimed_by WHERE t.id = CAST(l.work_id AS INTEGER)
+    AND t.state = 'in_progress' AND c.dispatcher = l.node_id)";
+
+/// SQL: bot lease `l` is backed by a live run of its node in the context.
+const BOT_LIVE: &str = "EXISTS (SELECT 1 FROM bot_contexts x JOIN bot_runs r
+    ON r.id = x.live_run_id WHERE x.id = CAST(l.work_id AS INTEGER)
+    AND r.ended_at IS NULL AND r.dispatcher = l.node_id)";
+
+/// Drops task `task`'s lease once no claim of its node backs it (the run
+/// ended, the task was released, blocked or finished).
+pub fn settle_task(conn: &Connection, task: i64) -> Result<()> {
+    conn.execute(
+        &format!(
+            "DELETE FROM work_leases AS l WHERE l.work_kind='task' AND l.work_id=?1
+              AND l.state='running' AND NOT {TASK_CLAIMED}"
+        ),
+        [task.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Drops bot context `ctx`'s lease once no live run of its node backs it.
+pub fn settle_context(conn: &Connection, ctx: i64) -> Result<()> {
+    conn.execute(
+        &format!(
+            "DELETE FROM work_leases AS l WHERE l.work_kind='bot_context' AND l.work_id=?1
+              AND l.state='running' AND NOT {BOT_LIVE}"
+        ),
+        [ctx.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Node `node`'s link answered at `now`: each of its running bot leases
+/// with a live run lasts another `ttl` seconds. Returns how many.
+pub fn renew(conn: &Connection, node: &str, now: i64, ttl: i64) -> Result<usize> {
+    Ok(conn.execute(
+        &format!(
+            "UPDATE work_leases AS l SET expires_at=?2 WHERE l.node_id=?1
+              AND l.work_kind='bot_context' AND l.state='running' AND {BOT_LIVE}"
+        ),
+        params![node, now + ttl],
+    )?)
+}
+
+/// A bot run the server fenced: its lease expired while it ran.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fenced {
+    pub node: String,
+    pub run: i64,
+    pub bot: String,
+    pub fence: i64,
+}
+
+/// Expires what is due at `now`: offers nobody took, acknowledged leases
+/// never claimed, task leases whose claim ended, bot leases whose run
+/// ended. With `expire_runs` (the server's reattach grace is over) a bot
+/// lease past its expiry with a live run is fenced: the run ends `fenced`
+/// (its wakes return to the queue, `bot::finish`), its token is revoked and
+/// the lease goes. Task leases with a live claim never expire here.
+pub fn sweep(conn: &Connection, now: i64, expire_runs: bool) -> Result<Vec<Fenced>> {
+    conn.execute(
+        "DELETE FROM work_leases WHERE state='dispatching' AND expires_at <= ?1",
+        [now],
+    )?;
+    conn.execute(
+        &format!(
+            "DELETE FROM work_leases AS l WHERE l.work_kind='task' AND l.state='running'
+              AND l.expires_at <= ?1 AND NOT {TASK_CLAIMED}"
+        ),
+        [now],
+    )?;
+    conn.execute(
+        &format!(
+            "DELETE FROM work_leases AS l WHERE l.work_kind='bot_context' AND l.state='running'
+              AND l.expires_at <= ?1 AND NOT {BOT_LIVE}"
+        ),
+        [now],
+    )?;
+    let mut fenced = Vec::new();
+    if !expire_runs {
+        return Ok(fenced);
+    }
+    let due: Vec<(String, String, i64, i64, String)> = conn
+        .prepare(&format!(
+            "SELECT l.work_id, l.node_id, l.fence_token, x.live_run_id, b.name
+               FROM work_leases l JOIN bot_contexts x ON x.id = CAST(l.work_id AS INTEGER)
+               JOIN bots b ON b.id = x.bot_id
+              WHERE l.work_kind='bot_context' AND l.state='running' AND l.expires_at <= ?1
+                AND {BOT_LIVE}"
+        ))?
+        .query_map([now], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (work, node, fence, run, bot) in due {
+        let note = format!(
+            "fenced: node {node} did not answer for {} s; its wakes go to the next dispatch",
+            run_ttl()
+        );
+        crate::bot::finish(conn, run, None, "fenced", None, Some(&note), now)?;
+        crate::iam::revoke_run(conn, run, false, now)?;
+        conn.execute(
+            "DELETE FROM work_leases WHERE work_kind='bot_context' AND work_id=?1",
+            [&work],
+        )?;
+        crate::info!("axe: bot {bot} run {run} fenced (node {node}, fence {fence})");
+        fenced.push(Fenced {
+            node,
+            run,
+            bot,
+            fence,
+        });
+    }
+    Ok(fenced)
+}
+
+/// The lease a task run `run` works under: its task's.
+pub fn task_of_run(conn: &Connection, run: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row("SELECT task_id FROM runs WHERE id=?1", [run], |r| r.get(0))
+        .optional()?)
+}
+
+/// The context bot run `run` works in.
+pub fn context_of_run(conn: &Connection, run: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row("SELECT context_id FROM bot_runs WHERE id=?1", [run], |r| {
+            r.get::<_, Option<i64>>(0)
+        })
+        .optional()?
+        .flatten())
+}
+
+/// The id of bot `bot`'s context `key`.
+pub fn context_id(conn: &Connection, bot: &str, key: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT c.id FROM bot_contexts c JOIN bots b ON b.id=c.bot_id
+              WHERE b.name=?1 AND c.context_key=?2",
+            params![bot, key],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Work ready for a push: a task head or a ready bot context, with the
+/// node binding of its owner (`node_bind::owner_node`, `bot_node`) and the
+/// frame body the node gets.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ready {
+    pub kind: &'static str,
+    pub work: String,
+    /// `node:<id>`, `node:default` or `node:none`.
+    pub binding: String,
+    pub body: Value,
+}
+
+/// What is ready to push at `now_ms` and not leased: bot contexts first
+/// (interactive), each bot only up to its free `max_concurrent_runs`
+/// (live runs and its outstanding leases count), then one ready task per
+/// owner (`db::ready_heads`).
+pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
+    let mut out = Vec::new();
+    for name in crate::bot::ready_ms(conn, now_ms)? {
+        let (max, busy): (i64, i64) = conn.query_row(
+            "SELECT b.max_concurrent_runs,
+               (SELECT COUNT(*) FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM work_leases l WHERE l.work_kind='bot_context'
+                   AND l.work_id = CAST(r.context_id AS TEXT)))
+             + (SELECT COUNT(*) FROM work_leases l JOIN bot_contexts c
+                  ON l.work_kind='bot_context' AND l.work_id = CAST(c.id AS TEXT)
+                 WHERE c.bot_id=b.id)
+             FROM bots b WHERE b.name=?1",
+            [&name],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let mut free = max - busy;
+        if free <= 0 {
+            continue;
+        }
+        let binding = crate::node_bind::bot_node(conn, &name)?;
+        for key in crate::bot::ready_contexts_ms(conn, &name, now_ms)? {
+            if free <= 0 {
+                break;
+            }
+            let Some(ctx) = context_id(conn, &name, &key)? else {
+                continue;
+            };
+            if get(conn, BOT, &ctx.to_string())?.is_some() {
+                continue;
+            }
+            free -= 1;
+            out.push(Ready {
+                kind: BOT,
+                work: ctx.to_string(),
+                binding: binding.clone(),
+                body: json!({"bot": name, "context": key}),
+            });
+        }
+    }
+    for r in crate::db::ready_heads(conn)? {
+        if get(conn, TASK, &r.id.to_string())?.is_some() {
+            continue;
+        }
+        out.push(Ready {
+            kind: TASK,
+            work: r.id.to_string(),
+            binding: crate::node_bind::owner_node(conn, r.owner.as_deref())?,
+            body: json!(r),
+        });
+    }
+    Ok(out)
+}
+
+/// A node's open run as it reattaches after a reconnect (`reattach_runs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attached {
+    /// `task` or `bot`.
+    pub kind: String,
+    pub run: i64,
+    pub fence: i64,
+}
+
+/// Node `node` reattaches its open runs `runs` at `now`: a run whose lease
+/// is still its own at that fence goes on (a bot lease is renewed for
+/// `ttl`); the others are stale and the node must stop them. Returns the
+/// stale ones.
+pub fn reattach(
+    conn: &Connection,
+    node: &str,
+    runs: &[Attached],
+    now: i64,
+    ttl: i64,
+) -> Result<Vec<Attached>> {
+    let mut stale = Vec::new();
+    for a in runs {
+        let (kind, work) = match a.kind.as_str() {
+            "task" => (TASK, task_of_run(conn, a.run)?),
+            "bot" => (BOT, context_of_run(conn, a.run)?),
+            other => bail!("unknown run kind {other}"),
+        };
+        let ok = match work {
+            Some(w) => check(conn, kind, &w.to_string(), node, a.fence).is_ok(),
+            None => false,
+        };
+        if !ok {
+            stale.push(a.clone());
+        } else if kind == BOT {
+            conn.execute(
+                "UPDATE work_leases SET expires_at=MAX(expires_at, ?3)
+                  WHERE work_kind=?1 AND work_id=?2",
+                params![kind, work.unwrap_or_default().to_string(), now + ttl],
+            )?;
+        }
+    }
+    Ok(stale)
+}

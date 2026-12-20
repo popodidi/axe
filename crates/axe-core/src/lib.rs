@@ -33,6 +33,7 @@ pub mod hosts;
 pub mod housekeeping;
 pub mod iam;
 pub mod label;
+pub mod lease;
 pub mod log;
 pub mod log_format;
 pub mod messaging;

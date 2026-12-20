@@ -1,0 +1,448 @@
+//! Push dispatch and fencing (store doc
+//! harvis/docs/decisions/axe-multi-node-affinity-dispatch.md, Phase 1): a
+//! node that registers with `push_dispatch` is offered work over its link,
+//! each offer under a new fence (`axe_core::lease`), and every run operation
+//! naming an old fence is refused. Stand-in nodes on a raw WebSocket drive
+//! the frames; one test runs the real node end to end.
+mod common;
+
+use std::net::TcpStream;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use common::{Server, TOKEN};
+use serde_json::{json, Value};
+use tungstenite::client::IntoClientRequest;
+
+type Ws = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
+
+/// The config: agent `fixture` marks its task done, `botrun` (bots) exits.
+fn config(dir: &Path) -> std::path::PathBuf {
+    let worker = dir.join("worker.sh");
+    std::fs::write(
+        &worker,
+        "#!/bin/sh\n\"$AXE_BIN\" task set \"$AXE_TASK\" --state done --note finished\n",
+    )
+    .unwrap();
+    let extra = format!(
+        "[agents.fixture]\nharness = \"codex\"\nsession = \"preset\"\n\
+         cmd = [\"sh\", {w:?}, \"--session-id\", \"{{session_id}}\", \"{{prompt}}\"]\n\
+         resume_cmd = [\"sh\", {w:?}, \"--resume\", \"{{session_id}}\", \"{{prompt}}\"]\n",
+        w = worker.to_str().unwrap()
+    );
+    let ws = dir.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::create_dir_all(dir.join("p")).unwrap();
+    let bot = dir.join("bot.sh");
+    std::fs::write(
+        &bot,
+        format!("#!/bin/sh\necho x >> {}/bot-runs\n", dir.display()),
+    )
+    .unwrap();
+    let cfg = dir.join("config.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "workspace_root = {ws:?}\nlog_dir = {logs:?}\npoll_seconds = 1\n\
+             [pool]\ntotal = 2\n[defaults]\nagents = [\"fixture\"]\n\
+             [agents.botrun]\ncmd = [\"sh\", {bot:?}, \"{{prompt}}\"]\nbot_args = [\"--bot\"]\n{extra}",
+            ws = ws.to_str().unwrap(),
+            logs = dir.join("logs").to_str().unwrap(),
+            bot = bot.to_str().unwrap(),
+        ),
+    )
+    .unwrap();
+    cfg
+}
+
+fn start(dir: &Path, env: &[(&str, &str)]) -> Server {
+    let cfg = config(dir);
+    Server::start_with(dir, &cfg, Some(TOKEN), &[], env)
+}
+
+fn post(srv: &Server, path: &str, body: Value) -> Result<Value, (u16, String)> {
+    ureq::post(&format!("{}{path}", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(body)
+        .map(|r| r.into_json().unwrap())
+        .map_err(|e| match e {
+            ureq::Error::Status(code, r) => (code, r.into_string().unwrap()),
+            e => (0, e.to_string()),
+        })
+}
+
+/// A stand-in push node `n1`: its generation and link.
+struct Node {
+    generation: String,
+    ws: Ws,
+}
+
+impl Node {
+    fn connect(srv: &Server) -> Node {
+        let reg = post(
+            srv,
+            "/api/dispatcher/register",
+            json!({"id":"n1","generation":"","relay_ids":true,"push_dispatch":true}),
+        )
+        .unwrap();
+        assert_eq!(reg["push_dispatch"], true, "{reg}");
+        let generation = reg["generation"].as_str().unwrap().to_string();
+        Node::link(srv, generation)
+    }
+
+    /// Opens (or reopens) the link of generation `generation`.
+    fn link(srv: &Server, generation: String) -> Node {
+        let mut request = format!(
+            "ws://{}/api/dispatcher/connect?id=n1&generation={generation}",
+            srv.url.trim_start_matches("http://")
+        )
+        .into_client_request()
+        .unwrap();
+        request
+            .headers_mut()
+            .insert("Authorization", format!("Bearer {TOKEN}").parse().unwrap());
+        let (ws, _) = tungstenite::connect(request).unwrap();
+        if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
+            s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        }
+        Node { generation, ws }
+    }
+
+    fn send(&mut self, v: Value) {
+        self.ws
+            .send(tungstenite::Message::text(v.to_string()))
+            .unwrap();
+    }
+
+    fn telemetry(&mut self, tasks: i64, bots: i64) {
+        self.send(json!({"kind":"node_telemetry","telemetry":{
+            "tasks_free":tasks,"bots_free":bots,"tasks":tasks>0,"bots":bots>0}}));
+    }
+
+    /// The next frame of kind `kind`, answering every other query `ok`.
+    fn next(&mut self, kind: &str) -> Value {
+        loop {
+            let m = self.ws.read().unwrap();
+            if !m.is_text() {
+                continue;
+            }
+            let q: Value = serde_json::from_str(m.to_text().unwrap()).unwrap();
+            if q["kind"] == kind {
+                return q;
+            }
+            let mut reply = json!({"ok":true});
+            if let Some(rid) = q.get("rid") {
+                reply["rid"] = rid.clone();
+            }
+            if q["kind"] == "dispatch_task" || q["kind"] == "dispatch_bot" {
+                reply = json!({"rid":q["rid"],"status":"busy"});
+            }
+            self.send(reply);
+        }
+    }
+
+    fn answer(&mut self, q: &Value, status: &str) {
+        self.send(json!({"rid":q["rid"],"status":status}));
+    }
+
+    fn op(&self, srv: &Server, op: &str, body: Value) -> Result<Value, (u16, String)> {
+        post(
+            srv,
+            "/api/dispatcher/operation",
+            json!({"dispatcher":"n1","generation":self.generation,
+                "operation_id":uuid::Uuid::new_v4().to_string(),"op":op,"body":body}),
+        )
+    }
+}
+
+fn stale(r: Result<Value, (u16, String)>) {
+    match r {
+        Err((409, text)) => assert!(text.contains("stale_fence"), "{text}"),
+        other => panic!("expected a stale fence, got {other:?}"),
+    }
+}
+
+fn wait(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while !f() {
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn add_task(srv: &Server) {
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "pushed",
+    ]);
+}
+
+fn add_bot(srv: &Server, dir: &Path) {
+    let spec = dir.join("bot.json");
+    std::fs::write(
+        &spec,
+        json!({"name":"b1","project":"p","agent":"botrun","identity":"I",
+            "conduct":"C","notes":"","heartbeat":null,"nudge_after":null})
+        .to_string(),
+    )
+    .unwrap();
+    srv.ok(&["bot", "add", "--file", spec.to_str().unwrap()]);
+}
+
+/// Bot run `run`'s `(ended, stop_reason)` and how many of its bot's wakes
+/// wait undelivered, read from the server's database.
+fn bot_run(srv: &Server, run: i64) -> (bool, Option<String>, i64) {
+    let c = rusqlite::Connection::open(&srv.db).unwrap();
+    c.busy_timeout(Duration::from_secs(10)).unwrap();
+    c.query_row(
+        "SELECT ended_at IS NOT NULL, stop_reason, \
+         (SELECT COUNT(*) FROM bot_wakes w WHERE w.bot_id=r.bot_id AND w.run_id IS NULL) \
+         FROM bot_runs r WHERE id=?1",
+        [run],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .unwrap()
+}
+
+fn fenced(srv: &Server, run: i64) -> bool {
+    bot_run(srv, run).1.as_deref() == Some("fenced")
+}
+
+/// A refused offer is offered again under a higher fence; a claim or run
+/// operation naming the old fence is refused, the current one applies.
+#[test]
+fn a_nack_reoffers_under_a_new_fence_and_old_fences_are_refused() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let mut n = Node::connect(&srv);
+    n.telemetry(1, 0);
+    add_task(&srv);
+    let first = n.next("dispatch_task");
+    assert_eq!(first["work"]["id"], 1, "{first}");
+    let f1 = first["fence_token"].as_i64().unwrap();
+    n.answer(&first, "busy");
+    let second = n.next("dispatch_task");
+    let f2 = second["fence_token"].as_i64().unwrap();
+    assert!(f2 > f1, "{f1} then {f2}");
+    n.answer(&second, "accepted");
+    // A pull (no fence) leaves leased work alone.
+    assert_eq!(n.op(&srv, "ready", json!({})).unwrap(), json!([]));
+    let old = n
+        .op(&srv, "claim", json!({"task":1,"claim":"c1","fence":f1}))
+        .unwrap();
+    assert_eq!(old, json!("None"));
+    let claimed = n
+        .op(&srv, "claim", json!({"task":1,"claim":"c1","fence":f2}))
+        .unwrap();
+    assert!(claimed.get("Claimed").is_some(), "{claimed}");
+    stale(n.op(
+        &srv,
+        "prepare",
+        json!({"task":1,"claim":"c1","agent":"fixture","mode":"new","log":"/unused","fence":f1}),
+    ));
+    let run = n
+        .op(
+            &srv,
+            "prepare",
+            json!({"task":1,"claim":"c1","agent":"fixture","mode":"new","log":"/unused","fence":f2}),
+        )
+        .unwrap();
+    let run = run.as_i64().unwrap_or_else(|| run["run"].as_i64().unwrap());
+    stale(n.op(
+        &srv,
+        "activity",
+        json!({"run":run,"activity":"x","fence":f1}),
+    ));
+    n.op(
+        &srv,
+        "activity",
+        json!({"run":run,"activity":"x","fence":f2}),
+    )
+    .unwrap();
+}
+
+/// A partitioned node's bot run is fenced once its lease lapses: the run
+/// ends `fenced`, its wake is queued again, the late finish is refused,
+/// and on reconnect the node is told to cancel it and offered the context
+/// again under a higher fence.
+#[test]
+fn a_partitioned_bot_run_is_fenced_and_its_wake_redelivered() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(
+        t.path(),
+        &[
+            ("AXE_LEASE_TTL_SECONDS", "2"),
+            ("AXE_REATTACH_GRACE_SECONDS", "0"),
+        ],
+    );
+    let mut n = Node::connect(&srv);
+    n.telemetry(0, 1);
+    add_bot(&srv, t.path());
+    let offer = n.next("dispatch_bot");
+    let f1 = offer["fence_token"].as_i64().unwrap();
+    let context = offer["work"]["context"].as_str().unwrap().to_string();
+    n.answer(&offer, "accepted");
+    let claimed = n
+        .op(
+            &srv,
+            "bot_claim",
+            json!({"bot":"b1","context":context,"claim":"bc1","agent":"botrun","fence":f1}),
+        )
+        .unwrap();
+    let run = claimed["run"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{claimed}"));
+    assert_eq!(bot_run(&srv, run).2, 0);
+    // The partition: the link drops and nothing renews the lease.
+    let Node { generation, ws } = n;
+    drop(ws);
+    wait("the run is fenced", 30, || fenced(&srv, run));
+    assert!(bot_run(&srv, run).2 > 0, "the wake is queued again");
+    // The node comes back on the same generation; its late finish names
+    // the old fence.
+    let mut n = Node::link(&srv, generation);
+    stale(n.op(&srv, "bot_finish", json!({"run":run,"code":0,"fence":f1})));
+    n.send(json!({"kind":"reattach_runs","runs":[{"kind":"bot","run":run,"fence":f1}]}));
+    n.telemetry(0, 1);
+    let cancel = n.next("cancel_run");
+    assert_eq!(cancel["run"], run, "{cancel}");
+    let again = n.next("dispatch_bot");
+    assert_eq!(again["work"]["context"], context.as_str());
+    assert!(again["fence_token"].as_i64().unwrap() > f1, "{again}");
+}
+
+/// After a server restart, no lease is fenced inside the reattach grace,
+/// however long ago it lapsed; past the grace it is.
+#[test]
+fn a_restart_grace_keeps_lapsed_leases_until_it_ends() {
+    let t = tempfile::tempdir().unwrap();
+    let env = [
+        ("AXE_LEASE_TTL_SECONDS", "1"),
+        ("AXE_REATTACH_GRACE_SECONDS", "6"),
+    ];
+    let srv = start(t.path(), &env);
+    let mut n = Node::connect(&srv);
+    n.telemetry(0, 1);
+    add_bot(&srv, t.path());
+    let offer = n.next("dispatch_bot");
+    let f1 = offer["fence_token"].as_i64().unwrap();
+    let context = offer["work"]["context"].as_str().unwrap().to_string();
+    n.answer(&offer, "accepted");
+    let claimed = n
+        .op(
+            &srv,
+            "bot_claim",
+            json!({"bot":"b1","context":context,"claim":"bc1","agent":"botrun","fence":f1}),
+        )
+        .unwrap();
+    let run = claimed["run"].as_i64().unwrap();
+    drop(n);
+    drop(srv);
+    // Restart on the same folder: the lease has lapsed by the time it is up.
+    std::thread::sleep(Duration::from_secs(2));
+    let cfg = t.path().join("config.toml");
+    let srv = Server::start_with(t.path(), &cfg, Some(TOKEN), &[], &env);
+    let up = Instant::now();
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(up.elapsed() < Duration::from_secs(6));
+    assert!(!bot_run(&srv, run).0, "{:?}", bot_run(&srv, run));
+    wait("fenced after the grace", 30, || fenced(&srv, run));
+}
+
+/// The real node end to end: it registers for push, a task run carries
+/// its fence in `run_start`, and a bot wake completes.
+#[test]
+fn a_real_node_runs_pushed_work() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let cfg = config(dir);
+    let srv = Server::start_with(dir, &cfg, Some(TOKEN), &[], &[]);
+    add_task(&srv);
+    let _node = srv.dispatcher(&[], &[("AXE_BIN", common::BIN)]);
+    wait("the task is done", 60, || {
+        srv.get("/api/tasks/1")["state"] == "done"
+    });
+    let events = srv.get("/api/tasks/1/events");
+    let start = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "run_start")
+        .cloned()
+        .unwrap();
+    let body: Value = serde_json::from_str(start["body"].as_str().unwrap()).unwrap();
+    assert!(body["fence"].as_i64().is_some(), "{start}");
+    add_bot(&srv, dir);
+    let ran = dir.join("bot-runs");
+    wait("the bot ran", 60, || ran.exists());
+    wait("the bot run finished", 60, || bot_run(&srv, 1).0);
+    assert_ne!(bot_run(&srv, 1).1.as_deref(), Some("fenced"));
+}
+
+/// A node that hears nothing from the server for the self-fence time kills
+/// its pushed bot runs before the server's lease can lapse; the run ends
+/// `fenced` once the server is back.
+#[test]
+fn a_silent_server_makes_the_node_self_fence_its_bot_runs() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let cfg = config(dir);
+    // The bot records its pid, then outlives any test.
+    std::fs::write(
+        dir.join("bot.sh"),
+        format!(
+            "#!/bin/sh\necho $$ > {}/bot-pid\nexec sleep 300\n",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    let srv = Server::start_with(dir, &cfg, Some(TOKEN), &[], &[]);
+    let node = srv.dispatcher(
+        &[],
+        &[("AXE_BIN", common::BIN), ("AXE_SELF_FENCE_SECONDS", "2")],
+    );
+    add_bot(&srv, dir);
+    let pid_file = dir.join("bot-pid");
+    wait("the bot started", 60, || pid_file.exists());
+    let pid: i32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // Running, not a zombie its node has yet to reap (the node's loop waits
+    // on the stopped server).
+    let alive = || {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
+            s.rsplit(')')
+                .next()
+                .is_some_and(|r| !r.trim_start().starts_with('Z'))
+        })
+    };
+    assert!(alive());
+    let server = srv.child.id() as i32;
+    unsafe { libc::kill(server, libc::SIGSTOP) };
+    let killed = {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while alive() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        !alive()
+    };
+    unsafe { libc::kill(server, libc::SIGCONT) };
+    if !killed {
+        drop(srv);
+        unsafe { libc::kill(node.0.id() as i32, libc::SIGKILL) };
+        let out = node.wait();
+        panic!(
+            "the node did not self-fence its bot run: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    wait("the run ended fenced", 60, || fenced(&srv, 1));
+}

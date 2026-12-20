@@ -227,7 +227,7 @@ fn write_replace(path: &Path, body: &str) -> Result<()> {
 
 impl Dispatcher {
     /// True while the bot pool has a free slot. Task runs never count here.
-    fn bot_slot_free(&self) -> bool {
+    pub(super) fn bot_slot_free(&self) -> bool {
         self.cfg.pool_bots().is_none_or(|n| self.live_bots() < n)
     }
 
@@ -300,15 +300,7 @@ impl Dispatcher {
                     break;
                 };
                 let contexts = c.context.is_some();
-                let voices = voice_wakes(&c);
-                if !voices.is_empty() {
-                    self.prepare_bot(c, Some(pick.clone()), config.clone(), voices);
-                } else if let Err(e) = self.spawn_bot(&c, Some(&pick), &config) {
-                    self.store.request::<serde_json::Value>(
-                        "bot_finish",
-                        json!({"run":c.run,"code":null,"reason":"error","note":format!("{e:#}")}),
-                    )?;
-                }
+                self.start_claimed_bot(c, pick.clone(), config.clone())?;
                 // A server before contexts claims a bot once: no second run.
                 if !contexts || !self.bot_slot_free() {
                     break;
@@ -324,6 +316,26 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// Spawns claimed bot run `c` (after transcribing its voice inputs), or
+    /// finishes it with the error.
+    pub(super) fn start_claimed_bot(
+        &mut self,
+        c: Claimed,
+        pick: Pick,
+        config: RuntimeConfig,
+    ) -> Result<()> {
+        let voices = voice_wakes(&c);
+        if !voices.is_empty() {
+            self.prepare_bot(c, Some(pick), config, voices);
+        } else if let Err(e) = self.spawn_bot(&c, Some(&pick), &config) {
+            self.store.request::<serde_json::Value>(
+                "bot_finish",
+                json!({"run":c.run,"code":null,"reason":"error","note":format!("{e:#}")}),
+            )?;
+        }
+        Ok(())
+    }
+
     /// The runtime of bot `name`'s next run: its primary (the bot's agent)
     /// while healthy, else its backup ([`bot::Bot::backup`]) while healthy,
     /// else none (its wakes wait). A run on another runtime than its
@@ -333,7 +345,10 @@ impl Dispatcher {
     /// harness ([`crate::runtime_config`]).
     /// Also returns the resolved config, which says whether the bot's voice
     /// messages are transcribed and gives the run's bot arguments.
-    fn bot_pick(&self, name: &str) -> Result<(RuntimeConfig, std::result::Result<Pick, NoPick>)> {
+    pub(super) fn bot_pick(
+        &self,
+        name: &str,
+    ) -> Result<(RuntimeConfig, std::result::Result<Pick, NoPick>)> {
         // Bots run no task, so the config's task limits do not apply.
         let config = self.runtime_config(json!({"bot":name}), self.limits(&[], None))?;
         let pick = self.pick(&config, true);
@@ -803,6 +818,7 @@ impl Dispatcher {
                 return Ok(());
             }
         };
+        self.watch_bot(c.run, child.id());
         self.bots.push(BotRun {
             run_id: c.run,
             name: b.name.clone(),
@@ -828,10 +844,21 @@ impl Dispatcher {
         if self.live_bots() == 0 {
             return Ok(());
         }
-        let kills: Vec<(i64, String)> = self
-            .store
-            .request("bot_control", json!({}))
-            .unwrap_or_default();
+        // Under push dispatch stops and pauses arrive as `cancel_run`; the
+        // poll is a safety net every few seconds.
+        let mut kills: Vec<(i64, String)> = self.take_cancels();
+        let poll = !self.store.push.on()
+            || self
+                .bot_control_at
+                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(5));
+        if poll {
+            self.bot_control_at = Some(std::time::Instant::now());
+            kills.extend(
+                self.store
+                    .request::<Vec<(i64, String)>>("bot_control", json!({}))
+                    .unwrap_or_default(),
+            );
+        }
         // A run stopped or paused while its voice messages are transcribed
         // never spawns; its worker's result is dropped.
         let mut j = 0;
@@ -853,6 +880,15 @@ impl Dispatcher {
         while i < self.bots.len() {
             if let Some(status) = self.bots[i].child.try_wait()? {
                 let run = self.bots.swap_remove(i);
+                // Killed by the self-fence: the server lost it (`push.rs`).
+                if self.self_fenced(run.run_id) {
+                    let note = format!(
+                        "fenced: the node heard nothing from the server for {}s",
+                        crate::push::self_fence().as_secs()
+                    );
+                    self.finish_bot(run, None, "fenced", Some(note))?;
+                    continue;
+                }
                 self.finish_bot(run, status.code(), "exit", None)?;
                 continue;
             }
@@ -906,6 +942,7 @@ impl Dispatcher {
         note: Option<String>,
     ) -> Result<()> {
         kill_child(&mut run.child);
+        self.unwatch_bot(run.run_id);
         let len = std::fs::metadata(&run.log_path).map_or(0, |m| m.len());
         if len != run.log_len {
             crate::run_log::note_growth(&run.log_path, len);
