@@ -1604,6 +1604,170 @@ fn done_task_run_folders_go_after_retention() {
     assert!(runs.join("scratch").is_dir());
 }
 
+/// A clone of a fresh bare remote (so `origin/HEAD` is set) and the work
+/// tree that pushes to that remote: `(remote, clone, pusher)`.
+fn remote_clone(base: &Path, name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let remote = base.join(format!("{name}.git"));
+    let pusher = base.join(format!("{name}-pusher"));
+    let clone = base.join("workspace").join(name);
+    git(
+        base,
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            remote.to_str().unwrap(),
+        ],
+    );
+    git(
+        base,
+        &[
+            "clone",
+            "-q",
+            remote.to_str().unwrap(),
+            pusher.to_str().unwrap(),
+        ],
+    );
+    git(&pusher, &["checkout", "-q", "-b", "main"]);
+    fs::write(pusher.join("a.txt"), "1\n2\n3\n").unwrap();
+    fs::write(pusher.join("b.txt"), "x\n").unwrap();
+    git(&pusher, &["add", "."]);
+    git(&pusher, &["commit", "-q", "-m", "init"]);
+    git(&pusher, &["push", "-q", "origin", "main"]);
+    git(
+        base,
+        &[
+            "clone",
+            "-q",
+            remote.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    );
+    (remote, clone, pusher)
+}
+
+/// A squash-merged task branch whose remote branch is gone leaves its run
+/// folder; work that is not on the remote default branch keeps it.
+#[test]
+fn run_folders_with_merged_commits_go() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let workspace = tmp.join("workspace");
+    let (_, src, pusher) = remote_clone(&tmp, "src");
+    let (gone, other, _) = remote_clone(&tmp, "other");
+    let runs = workspace.join(".runs");
+    let folder = |id: u64| runs.join(format!("task-{id}"));
+    for id in (40..=44).chain([46]) {
+        run_folder(&folder(id), &[(&src, "src")]);
+    }
+    run_folder(&folder(45), &[(&other, "other")]);
+    let commit = |id: u64, file: &str, text: &str| {
+        let wt = folder(id).join("repos/src");
+        fs::write(wt.join(file), text).unwrap();
+        git(&wt, &["commit", "-q", "-am", "work"]);
+    };
+    // task-40: two commits, pushed to a task branch, squash-merged into main
+    // (followed by an unrelated commit), task branch deleted; attachments
+    // in .inbox.
+    commit(40, "a.txt", "1\nTWO\n3\n");
+    commit(40, "a.txt", "1\nTWO\n3\n4\n");
+    let wt = folder(40).join("repos/src");
+    git(&wt, &["push", "-q", "origin", "HEAD:refs/heads/task-40"]);
+    fs::write(pusher.join("a.txt"), "1\nTWO\n3\n4\n").unwrap();
+    git(&pusher, &["commit", "-q", "-am", "task 40 (squashed)"]);
+    fs::write(pusher.join("b.txt"), "y\n").unwrap();
+    git(&pusher, &["commit", "-q", "-am", "later"]);
+    // task-46: squash-merged, then main rewrote the same line.
+    commit(46, "b.txt", "z\n");
+    fs::write(pusher.join("b.txt"), "z\n").unwrap();
+    git(&pusher, &["commit", "-q", "-am", "task 46 (squashed)"]);
+    fs::write(pusher.join("b.txt"), "zz\n").unwrap();
+    git(&pusher, &["commit", "-q", "-am", "rewrite"]);
+    git(&pusher, &["push", "-q", "origin", "main", ":task-40"]);
+    let squash46 = git(&pusher, &["rev-parse", "HEAD~1"]);
+    // As if the task branch were deleted on merge and pruned here; the clone's
+    // origin/main is still the old one until housekeeping fetches.
+    git(&src, &["update-ref", "-d", "refs/remotes/origin/task-40"]);
+    fs::create_dir_all(folder(40).join(".inbox")).unwrap();
+    fs::write(folder(40).join(".inbox/7-photo.jpg"), "x").unwrap();
+    // task-41: a commit never merged anywhere.
+    commit(41, "b.txt", "mine\n");
+    // task-42: the same squash-merged change, then a further commit on top.
+    commit(42, "a.txt", "1\nTWO\n3\n4\n");
+    commit(42, "a.txt", "1\nTWO\n3\n4\n5\n");
+    // task-43: merged content, but a dirty tree.
+    commit(43, "a.txt", "1\nTWO\n3\n4\n");
+    fs::write(folder(43).join("repos/src/b.txt"), "dirty\n").unwrap();
+    // task-44: merged content, plus a scratch dir axe does not make.
+    commit(44, "a.txt", "1\nTWO\n3\n4\n");
+    fs::create_dir_all(folder(44).join("scratch")).unwrap();
+    // task-45: a commit, and the remote cannot be fetched.
+    let wt = folder(45).join("repos/other");
+    fs::write(wt.join("a.txt"), "gone\n").unwrap();
+    git(&wt, &["commit", "-q", "-am", "work"]);
+    fs::rename(&gone, tmp.join("moved.git")).unwrap();
+
+    let mut routes = HashMap::new();
+    for id in 40..=46 {
+        task(&mut routes, id, "done", OLD);
+    }
+    let url = serve(routes, 200).url;
+    let cfg = config(&workspace, "");
+    let check = |lines: &HashMap<PathBuf, (Value, String, String)>, gone: &str| {
+        let (_, decision, why) = &lines[&folder(40)];
+        assert_eq!(decision, gone, "{why}");
+        assert!(
+            why.contains("repos/src: 2 unpushed commits, content on origin/main")
+                && !why.contains("origin/main at"),
+            "{why}"
+        );
+        let (_, decision, why) = &lines[&folder(46)];
+        assert_eq!(decision, gone, "{why}");
+        let squashed = format!(
+            "repos/src: 1 unpushed commits, content on origin/main at {}",
+            &squash46[..12]
+        );
+        assert!(why.contains(&squashed), "{why}");
+        for (id, reason) in [
+            (
+                41,
+                "repos/src has 1 commits on no remote branch (not merged into origin/main)",
+            ),
+            (
+                42,
+                "repos/src has 2 commits on no remote branch (not merged into origin/main)",
+            ),
+            (43, "repos/src has 1 modified"),
+            (44, "scratch is not generated by axe"),
+            (
+                45,
+                "repos/other has 1 commits on no remote branch (fetch failed)",
+            ),
+        ] {
+            let (_, decision, why) = &lines[&folder(id)];
+            assert_eq!(decision, "retain", "task-{id}: {why}");
+            assert!(why.contains(reason), "task-{id}: {why}");
+        }
+    };
+
+    let tick = keeper(&cfg, &url, false, &tmp).tick(None, &AtomicBool::new(false));
+    assert!(tick.ok);
+    check(&kind_lines(&tick.lines, "run_folder"), "would_delete");
+    assert!(folder(40).exists());
+
+    let tick = keeper(&cfg, &url, true, &tmp).tick(None, &AtomicBool::new(false));
+    assert!(tick.ok, "{:?}", tick.lines);
+    check(&kind_lines(&tick.lines, "run_folder"), "deleted");
+    assert!(!folder(40).exists() && !folder(46).exists());
+    for id in 41..=45 {
+        assert!(folder(id).is_dir(), "task-{id}");
+    }
+    // The task branch, and so its commits, stay in the clone.
+    assert!(git(&src, &["branch", "--list", "task-40--work"]).contains("task-40--work"));
+}
+
 /// Rule C reaches the repo worktrees of run folders housekeeping retains.
 #[test]
 fn retained_run_folders_lose_ignored_build_output() {

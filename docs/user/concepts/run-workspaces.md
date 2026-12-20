@@ -47,10 +47,16 @@ worktree's Git directory; otherwise it changes nothing and fails with why.
 always on in every long-running `axe node`, removes a task's run
 folder after the task is done for the retention: each repo worktree (and any
 initialized submodules inside it) is checked for uncommitted files and unpushed
-commits, removed with `git worktree remove` (falling back to single `--force`
-only after re-checking when Git refuses a worktree containing submodules, while
-still respecting locked worktrees) and pruned, and only when the folder holds
-nothing but what axe generates (`housekeeping.rs`; `axe housekeeping
+commits (commits on no remote branch pass only when, after a fetch of
+`origin/HEAD`'s branch bounded to 60 s, merging them into it would change
+nothing, or into one of its newest 20 commits since the merge base that
+touch every path the branch changed: a squash- or rebase-merged task branch
+whose remote branch was deleted; the decision says `content on origin/main`
+or `content on origin/main at <commit>`), removed with `git worktree remove`
+(falling back to single `--force` only after re-checking when Git refuses a
+worktree containing submodules, while still respecting locked worktrees) and pruned, and only when the folder holds
+nothing but what axe generates (including `.inbox`, where `axe chat file` and
+`axe bot tg file` save attachments; `housekeeping.rs`; `axe housekeeping
 --dry-run` prints each decision). Bot run folders stay. Run logs and the
 runtimes' session transcripts go past `[housekeeping.logs]` `max_age`
 (default 30 days) or `max_size` (`retention.rs`). `[housekeeping]` and its
