@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 60;
+const SCHEMA_VERSION: i64 = 61;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -550,6 +550,9 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     // (same store doc, Phase 2; additive).
     crate::node_bind::migrate_allowed(tx)?;
     crate::rule::migrate_on_nodes(tx)?;
+    // v61: the node of each bot context's session and each wake's node
+    // (same store doc, Phase 3; additive).
+    crate::bot_context::migrate_session_node(tx)?;
     Ok(())
 }
 
@@ -737,6 +740,10 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// database lowered to 59 still opens with that binary (which runs every
 /// bot on `bots.node`, kept synced to the first allowed node, and ignores
 /// `--on`-only rules' empty `use` lists: see `rule::migrate_on_nodes`).
+/// v61 only adds the nullable `bot_contexts.session_node` and
+/// `bot_wakes.node` (`bot_context::migrate_session_node`), so a v61
+/// database lowered to 60 still opens with that binary (which rotates
+/// sessions by `bot_runs.dispatcher` and ignores a wake's node).
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }
@@ -2070,6 +2077,9 @@ pub struct Filter<'a> {
     pub owner: Option<&'a str>,
     /// A repo the task works in.
     pub repo: Option<&'a str>,
+    /// The node (`node:<id>`) it is pinned to, else requested on
+    /// (`axe task list --node`).
+    pub node: Option<&'a str>,
 }
 
 /// The [`Filter`] query over `cols` (each with the derived `status`), in id
@@ -2085,6 +2095,7 @@ fn list_sql(cols: &str) -> String {
            AND (?4 IS NULL OR owner = ?4)
            AND (?5 IS NULL OR EXISTS (SELECT 1 FROM json_each(COALESCE(repos, '[]'))
                 WHERE value = ?5))
+           AND (?7 IS NULL OR COALESCE(pinned_node, requested_node) = ?7)
            AND (?6 IS NULL
                 OR id IN (SELECT task_id FROM events WHERE id > ?6)
                 OR id IN (SELECT prereq_id FROM deps
@@ -2101,7 +2112,7 @@ fn summary_cols() -> String {
         "tasks.*",
         "tasks.id, tasks.title, '' AS detail, tasks.state, tasks.claimed_by, tasks.runs,
          tasks.created_at, tasks.updated_at, tasks.not_before, tasks.agent, tasks.owner,
-         tasks.repos, tasks.labels",
+         tasks.repos, tasks.labels, tasks.requested_node, tasks.pinned_node",
     )
 }
 
@@ -2117,7 +2128,8 @@ pub fn list_tasks(conn: &Connection, f: &Filter) -> Result<Vec<Task>> {
             serde_json::to_string(f.labels)?,
             f.owner,
             f.repo,
-            None::<i64>
+            None::<i64>,
+            f.node
         ],
     )
 }
@@ -2150,6 +2162,14 @@ pub struct TaskSummary {
     pub repos: Option<Vec<String>>,
     #[serde(default)]
     pub labels: Vec<String>,
+    /// [`Task::requested_node`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub requested_node: Option<String>,
+    /// [`Task::pinned_node`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pinned_node: Option<String>,
 }
 
 impl From<Task> for TaskSummary {
@@ -2170,6 +2190,8 @@ impl From<Task> for TaskSummary {
             owner: t.owner,
             repos: t.repos,
             labels: t.labels,
+            requested_node: t.requested_node,
+            pinned_node: t.pinned_node,
         }
     }
 }
@@ -2263,7 +2285,8 @@ pub fn write_task_list(
         serde_json::to_string(f.labels)?,
         f.owner,
         f.repo,
-        since
+        since,
+        f.node
     ])?;
     match shape {
         ListShape::Full => out.push(b'['),
@@ -2312,7 +2335,8 @@ pub fn search_task_ids(conn: &Connection, f: &Filter, q: &str) -> Result<Vec<i64
         serde_json::to_string(f.labels)?,
         f.owner,
         f.repo,
-        None::<i64>
+        None::<i64>,
+        f.node
     ])?;
     let mut ids = vec![];
     while let Some(r) = rows.next()? {

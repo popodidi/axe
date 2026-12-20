@@ -16,6 +16,17 @@
 //! - a notes write with a stale `notes_rev` always fails with
 //!   `NotesConflict` and changes nothing; a fresh one bumps the revision.
 //!
+//! Multi-node (store doc
+//! harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §4.3, Phase 3):
+//! the bot is allowed on two nodes and claims come from either. Also:
+//!
+//! - a wake asking for a node (`axe bot wake --node`) only ever reaches a
+//!   run on that node, and every claim delivers at least one wake;
+//! - a claim resumes exactly when the context holds a session saved by a run
+//!   on the claiming node (`session_node`); elsewhere it starts fresh;
+//! - a claim names its node, and the node of the context's previous run
+//!   when that was another (`prev_node`).
+//!
 //! `AXE_MBT_CASES` sets the number of sequences (default 1000).
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,15 +39,19 @@ const T0: i64 = 1_900_000_000;
 /// The contexts wakes go to: background and two Telegram chats.
 const CONTEXTS: [&str; 3] = ["background", "telegram:11", "telegram:22"];
 const CHATS: [i64; 3] = [0, 11, 22];
+/// The bot's two allowed nodes (dispatcher ids).
+const NODES: [&str; 2] = ["d0", "d1"];
 
 #[derive(Debug, Clone)]
 enum Action {
     /// A self-wake due now in context `CONTEXTS[i]`.
     Wake(usize),
+    /// A self-wake due now in context `CONTEXTS[i]` for node `NODES[n]`.
+    WakeOn(usize, usize),
     /// An owner message in chat `CHATS[i]` (i ≥ 1).
     Message(usize),
-    /// The node claims the bot's next ready context.
-    Claim,
+    /// Node `NODES[n]` claims the bot's next ready context.
+    Claim(usize),
     /// Live run `i` (mod live runs) takes its inbox through a hook.
     Take {
         run: usize,
@@ -63,8 +78,9 @@ enum Action {
 fn action() -> impl Strategy<Value = Action> {
     prop_oneof![
         3 => (0..3usize).prop_map(Action::Wake),
+        2 => (0..3usize, 0..2usize).prop_map(|(i, n)| Action::WakeOn(i, n)),
         3 => (1..3usize).prop_map(Action::Message),
-        4 => Just(Action::Claim),
+        4 => (0..2usize).prop_map(Action::Claim),
         3 => (0..4usize, 0..3usize).prop_map(|(run, hook)| Action::Take { run, hook }),
         3 => (0..4usize, 0..3u8).prop_map(|(run, how)| Action::Finish { run, how }),
         1 => (0..3usize).prop_map(Action::Stop),
@@ -88,6 +104,13 @@ struct Rig {
     notes_rev: i64,
     max: i64,
     claims: i64,
+    /// Live run -> its node; wake -> the node it asked for.
+    live_node: BTreeMap<i64, String>,
+    wake_node: BTreeMap<i64, String>,
+    /// Context -> the node of the run that saved its session, and the node
+    /// of its latest run.
+    saved_by: BTreeMap<String, String>,
+    last_node: BTreeMap<String, String>,
     _dir: tempfile::TempDir,
 }
 
@@ -103,6 +126,10 @@ impl Rig {
         bot::create(&mut conn, &who(), &nb, T0).unwrap();
         conn.execute("UPDATE bots SET max_concurrent_runs=?1", [max])
             .unwrap();
+        let tx = conn.transaction().unwrap();
+        let allowed: Vec<String> = NODES.iter().map(|n| format!("node:{n}")).collect();
+        axe_core::node_bind::set_allowed(&tx, "b", &allowed).unwrap();
+        tx.commit().unwrap();
         let mut rig = Rig {
             conn,
             now: T0,
@@ -113,6 +140,10 @@ impl Rig {
             notes_rev: 0,
             max,
             claims: 0,
+            live_node: BTreeMap::new(),
+            wake_node: BTreeMap::new(),
+            saved_by: BTreeMap::new(),
+            last_node: BTreeMap::new(),
             _dir: dir,
         };
         // Wakes `create` queued (the first run's).
@@ -145,6 +176,13 @@ impl Rig {
     /// belongs to the context and was not out already.
     fn delivered(&mut self, run: i64, ctx: &str, ids: &[(i64, Option<String>)]) {
         for (id, wctx) in ids {
+            if let Some(n) = self.wake_node.get(id) {
+                assert_eq!(
+                    Some(n),
+                    self.live_node.get(&run),
+                    "wake {id} for {n} delivered to run {run}"
+                );
+            }
             assert_eq!(
                 wctx.as_deref(),
                 Some(ctx),
@@ -182,8 +220,9 @@ impl Rig {
         }
     }
 
-    fn claim(&mut self) -> bool {
+    fn claim(&mut self, n: usize) -> bool {
         self.claims += 1;
+        let node = format!("node:{}", NODES[n]);
         let tx = self.conn.transaction().unwrap();
         let c = bot::claim_context_ms(
             &tx,
@@ -191,7 +230,7 @@ impl Rig {
             None,
             None,
             &format!("c{}", self.claims),
-            "d",
+            NODES[n],
             "g",
             self.now * 1000,
         )
@@ -205,11 +244,53 @@ impl Rig {
             !self.live.values().any(|x| *x == ctx),
             "context {ctx} claimed twice"
         );
+        assert!(!c.wakes.is_empty(), "run {} on {node} got no wake", c.run);
+        // Resumes exactly a session saved on this node.
+        let stored: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT session_id FROM bot_contexts WHERE context_key=?1",
+                [&ctx],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let resumable = stored.is_some() && self.saved_by.get(&ctx) == Some(&node);
+        assert_eq!(
+            c.session.is_some(),
+            resumable,
+            "claim on {node} of {ctx}: stored {stored:?}, saved by {:?}",
+            self.saved_by.get(&ctx)
+        );
+        assert_eq!(c.node.as_deref(), Some(node.as_str()));
+        let prev = self.last_node.get(&ctx).filter(|p| **p != node).cloned();
+        assert_eq!(c.prev_node, prev, "claim on {node} of {ctx}");
+        self.last_node.insert(ctx.clone(), node.clone());
+        self.live_node.insert(c.run, node);
         let ids: Vec<(i64, Option<String>)> =
             c.wakes.iter().map(|w| (w.id, w.context.clone())).collect();
         self.delivered(c.run, &ctx, &ids);
         self.live.insert(c.run, ctx);
         true
+    }
+
+    /// After run `run` ends: the node that saved its context's session, when
+    /// the run's session is the one stored now.
+    fn saved(&mut self, run: i64) {
+        let Some(ctx) = self.live.get(&run).cloned() else {
+            return;
+        };
+        let stored: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT session_id FROM bot_contexts WHERE context_key=?1",
+                [&ctx],
+                |r| r.get(0),
+            )
+            .unwrap();
+        if stored == Some(format!("s-{run}")) {
+            let node = self.live_node[&run].clone();
+            self.saved_by.insert(ctx, node);
+        }
     }
 
     fn finish(&mut self, run: i64, how: u8) {
@@ -220,7 +301,9 @@ impl Rig {
         };
         let sid = format!("s-{run}");
         bot::finish(&self.conn, run, code, reason, Some(&sid), None, self.now).unwrap();
+        self.saved(run);
         self.live.remove(&run);
+        self.live_node.remove(&run);
         self.returned(run);
     }
 
@@ -241,6 +324,20 @@ impl Rig {
                 .unwrap();
                 self.wakes.insert(id, CONTEXTS[*i].to_string());
             }
+            Action::WakeOn(i, n) => {
+                let w = bot::WakeRequest {
+                    now: true,
+                    note: "on".into(),
+                    context: Some(CONTEXTS[*i].into()),
+                    node: Some(NODES[*n].into()),
+                    ..Default::default()
+                };
+                let (id, _) =
+                    bot::request_wake(&mut self.conn, &Actor::new("bot:b"), "b", &w, self.now)
+                        .unwrap();
+                self.wakes.insert(id, CONTEXTS[*i].to_string());
+                self.wake_node.insert(id, format!("node:{}", NODES[*n]));
+            }
             Action::Message(i) => {
                 self.msg_id += 1;
                 let m = NewMessage {
@@ -257,8 +354,8 @@ impl Rig {
                 self.wakes
                     .insert(wake.unwrap(), format!("telegram:{}", CHATS[*i]));
             }
-            Action::Claim => {
-                self.claim();
+            Action::Claim(n) => {
+                self.claim(*n);
             }
             Action::Take { run, hook } => {
                 let Some((run, ctx)) = self.live_nth(*run) else {
@@ -341,7 +438,9 @@ impl Rig {
                 // The node kills every live run of a paused bot.
                 for run in self.live.keys().copied().collect::<Vec<_>>() {
                     bot::finish(&self.conn, run, None, "pause", None, None, self.now).unwrap();
+                    self.saved(run);
                     self.live.remove(&run);
+                    self.live_node.remove(&run);
                     self.returned(run);
                 }
             }
@@ -461,7 +560,8 @@ impl Rig {
         }
         self.now += 60;
         for _ in 0..64 {
-            if !self.claim() {
+            // Either node: wakes for one wait for a claim from it.
+            if !self.claim(0) && !self.claim(1) {
                 break;
             }
             for run in self.live.keys().copied().collect::<Vec<_>>() {

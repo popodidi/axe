@@ -610,6 +610,10 @@ pub(crate) enum TaskCmd {
         /// Tasks working in this repo
         #[arg(long)]
         repo: Option<String>,
+        /// Tasks pinned to this node (its first run's), else asked to run on
+        /// it (`--node` before the first run); an id from `axe node list`
+        #[arg(long, value_name = "ID")]
+        node: Option<String>,
         #[arg(long)]
         all: bool,
         #[arg(long)]
@@ -5706,6 +5710,10 @@ enum BotCmd {
         /// task add --use`; it lifts the bot's primary for that run
         #[arg(long = "use", value_name = "HARNESS[:MODEL[:EFFORT]]", help = use_help())]
         uses: Vec<String>,
+        /// The node the run that takes it runs on: one of the bot's allowed
+        /// nodes (default: Stage 1 picks, `axe rule explain --bot`)
+        #[arg(long, value_name = "ID")]
+        node: Option<String>,
         /// The context it runs in (default: inside a run of this bot, the
         /// run's own context, `$AXE_BOT_CONTEXT`; else background)
         #[command(flatten)]
@@ -8344,7 +8352,7 @@ fn format_bot(b: &crate::bot::Bot) -> String {
 /// One context of `axe bot contexts`.
 fn format_context(c: &crate::bot_context::BotContext) -> String {
     format!(
-        "{}{}\tsession={}\tlive_run={}\tqueued={}\tnext_wake={}\tlast_run={}\tfailures={}",
+        "{}{}\tsession={}\tlive_run={}\tqueued={}\tnext_wake={}\tlast_run={}\tfailures={}\tnode={}",
         c.context_key,
         if c.home { " (home)" } else { "" },
         c.session_id.as_deref().unwrap_or("-"),
@@ -8353,6 +8361,9 @@ fn format_context(c: &crate::bot_context::BotContext) -> String {
         c.next_wake.as_deref().unwrap_or("-"),
         c.last_run_at.as_deref().unwrap_or("-"),
         c.failures,
+        c.last_node
+            .as_deref()
+            .map_or("-", |n| n.strip_prefix("node:").unwrap_or(n)),
     )
 }
 
@@ -8839,6 +8850,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             key,
             goal,
             uses,
+            node,
             ctx,
         } => {
             let (Some(name), Some(note)) = (name, note) else {
@@ -8853,7 +8865,19 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             if let Some(u) = use_arg(uses, false)? {
                 body["use"] = json!(u);
             }
+            if let Some(n) = node {
+                body["node"] = json!(n);
+            }
             let v: Value = c.send("POST", &format!("/api/bots/{name}/wakes"), body)?;
+            if node.is_some() && v.get("node").is_none() {
+                // A server before v61 ignores the node: take the wake back.
+                let _ = c.send::<Value>(
+                    "DELETE",
+                    &format!("/api/bot-wakes/{}", v["wake"]),
+                    json!({}),
+                );
+                anyhow::bail!("the server predates `axe bot wake --node`; the wake was not kept");
+            }
             println!(
                 "wake {} due {}",
                 v["wake"],
@@ -10703,9 +10727,14 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             label,
             owner,
             repo,
+            node,
             all,
             json,
         } => {
+            let node = node
+                .as_deref()
+                .map(axe_core::node_bind::parse)
+                .transpose()?;
             let labels = label.join(",");
             let label = (!labels.is_empty()).then_some(labels);
             let mut q: Vec<(&str, &str)> = Vec::new();
@@ -10714,6 +10743,7 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
                 ("label", &label),
                 ("owner", owner),
                 ("repo", repo),
+                ("node", &node),
             ] {
                 if let Some(v) = v {
                     q.push((k, v));
@@ -10722,7 +10752,11 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             if *all {
                 q.push(("all", "1"));
             }
-            let tasks: Vec<db::Task> = client().get(&op::LIST.url(&[]), &q)?;
+            let mut tasks: Vec<db::Task> = client().get(&op::LIST.url(&[]), &q)?;
+            // A server before `node` ignores it: filter here too.
+            if let Some(n) = &node {
+                tasks.retain(|t| t.pinned_node.as_ref().or(t.requested_node.as_ref()) == Some(n));
+            }
             if *json {
                 print_json(&tasks)?;
             } else {

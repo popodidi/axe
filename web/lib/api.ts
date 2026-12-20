@@ -46,7 +46,15 @@ requested_node?: string,
  */
 pinned_node?: string, };
 
-export type TaskSummary = { id: number, title: string, state: string, agent: string | null, claimed_by: string | null, runs: number, created_at: string, updated_at: string, not_before: string | null, status: string, waiting_on: Array<number>, deps: Deps, owner: string | null, repos: Array<string> | null, labels: Array<string>, };
+export type TaskSummary = { id: number, title: string, state: string, agent: string | null, claimed_by: string | null, runs: number, created_at: string, updated_at: string, not_before: string | null, status: string, waiting_on: Array<number>, deps: Deps, owner: string | null, repos: Array<string> | null, labels: Array<string>, 
+/**
+ * [`Task::requested_node`].
+ */
+requested_node?: string, 
+/**
+ * [`Task::pinned_node`].
+ */
+pinned_node?: string, };
 
 export type TaskList = { cursor: number, full: boolean, tasks: Array<TaskSummary>, };
 
@@ -305,7 +313,15 @@ home: boolean, created_at: string,
  * Derived: its name for people ([`label`]), e.g. `Owner Telegram chat`,
  * `Background`, `Bot chat with hlab-admin`.
  */
-label: string, };
+label: string, 
+/**
+ * The node (`node:<id>`) of its stored session (v61); none before.
+ */
+session_node?: string, 
+/**
+ * Derived: the node of its latest run.
+ */
+last_node?: string, };
 
 export type BotEvent = { id: number, at: string, actor: string, session: string | null, kind: string, body: string, };
 

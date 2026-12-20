@@ -78,8 +78,11 @@ candidates takes the work itself. Stage 2 is runtime selection on that node
 (below): rules may match `node=ID` and `node-label=KEY[=VALUE]`, and a
 winning rule that names the node replaces the bot's primary and backup there
 (`Layers::node_rule` in `runtime_config.rs`). A bot context that lands on a
-node other than its session's starts a fresh session there (its session
-files stay on the other node). `--on` rules and allowed nodes are the
+node other than its session's (`bot_contexts.session_node`) starts a fresh
+session there (its session files stay on the other node), with
+`$AXE_NODE_PREV` and a prompt notice naming the node it left; every run has
+`$AXE_NODE`. A wake for one node (`axe bot wake --node`) narrows Stage 1 to
+it. `--on` rules and allowed nodes are the
 owner's (403 for a bot); a bot may add a `--match bot=<itself> --match
 node=ID --use ...` rule for one of its allowed nodes. `axe rule explain
 --task N | --bot NAME` prints both stages: allowed nodes, pinned or

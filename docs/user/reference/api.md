@@ -278,6 +278,16 @@ session, abandoning its session and worktree on the old node. A service
 runs on `--node ID` (`"node"` on `PUT /api/services/<name>`, `node` on the
 service) or, with none, its bot's first allowed node; a new service of a bot
 allowed on several nodes must name one (`service::node_of`).
+`GET /api/tasks?node=ID` (`axe task list --node ID`) lists the tasks pinned
+to a node, else requested on it. A wake may name one of the bot's allowed
+nodes (`"node"` on `POST /api/bots/<name>/wakes`, `axe bot wake --node ID`;
+the owner or the bot itself, 403 otherwise; the reply echoes `"node"`, which
+a server before v61 leaves out): that wake runs only there
+(`bot_wakes.node`, `placement::for_context`). A bot claim names its node and,
+when the context's previous run was on another, that one (`"node"`,
+`"prev_node"`; schema v61 `bot_contexts.session_node`), and `GET
+/api/bots/<name>/contexts` gives each context's `session_node` and
+`last_node`.
 
 A bot uses only its own node's runtimes. Its primary, backup
 (`bot add`, `bot set --agent/--backup`, and on a move the ones it keeps),

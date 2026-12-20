@@ -111,6 +111,32 @@ pub fn for_bot(conn: &Connection, bot: &str, rules: &[Rule], nodes: &[NodeInfo])
     Ok(ordered(&allowed, &subject, rules, nodes).1)
 }
 
+/// Stage 1 of bot context `ctx` at `now_ms`: the bot's ([`for_bot`]),
+/// narrowed to the node its due wakes ask for (`axe bot wake --node`) when
+/// every due wake names one (the earliest's); a wake for any node keeps
+/// the bot's order, and the wakes for another node wait for a run there.
+pub fn for_context(conn: &Connection, bot: Stage1, ctx: i64, now_ms: i64) -> Result<Stage1> {
+    let (any, node): (bool, Option<String>) = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_wakes WHERE context_id=?1 AND run_id IS NULL
+                 AND julianday(due_at)<=julianday(?2) AND node IS NULL),
+               (SELECT node FROM bot_wakes WHERE context_id=?1 AND run_id IS NULL
+                 AND julianday(due_at)<=julianday(?2) AND node IS NOT NULL
+               ORDER BY julianday(due_at), id LIMIT 1)",
+        params![ctx, crate::bot::ts_ms(now_ms)],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(match node {
+        Some(n) if !any => Stage1 {
+            candidates: node_bind::narrow(&bot.allowed, Some(n.clone())),
+            requested: Some(n),
+            rule: None,
+            on: Vec::new(),
+            ..bot
+        },
+        _ => bot,
+    })
+}
+
 /// The default time a task waits for its offline pinned node before it is
 /// escalated (OD-3): 15 minutes. `AXE_PINNED_OFFLINE_SECONDS` sets it (tests).
 pub const PINNED_OFFLINE: i64 = 15 * 60;

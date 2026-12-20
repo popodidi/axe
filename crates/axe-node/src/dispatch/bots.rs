@@ -673,7 +673,23 @@ impl Dispatcher {
         let session_id = resume.map(|s| s.session_id.clone()).or_else(|| {
             (session_mode == SessionMode::Preset).then(|| uuid::Uuid::new_v4().to_string())
         });
-        let prompt = bot::render_prompt(c, resume.is_some());
+        // The node it runs on (`$AXE_NODE`; a server before v61 names none:
+        // this node) and its secrets folder here.
+        let own_node = c.node.clone().unwrap_or_else(|| {
+            axe_core::node_bind::of_dispatcher(&self.store.journal.lock().unwrap().id)
+        });
+        let secrets = crate::sealed::secrets_dir(
+            &self.cfg.run_root(),
+            &crate::sealed::Target::Bot {
+                bot: b.home().to_string(),
+            },
+        )
+        .expect("a bot has a secrets folder");
+        let mut prompt = bot::render_prompt(c, resume.is_some());
+        let names = crate::sealed::secret_names(&secrets);
+        if let Some(lines) = bot::node_lines(c, &own_node, &names) {
+            prompt = format!("{lines}\n{prompt}");
+        }
         let prompt_path = dir.join(format!("{}.prompt.md", c.run));
         std::fs::write(&prompt_path, &prompt)
             .with_context(|| format!("write prompt {}", prompt_path.display()))?;
@@ -760,14 +776,14 @@ impl Dispatcher {
             }
         }
         // Sealed form values for this bot: the folder, and the env ones.
-        let secrets = crate::sealed::secrets_dir(
-            &self.cfg.run_root(),
-            &crate::sealed::Target::Bot {
-                bot: b.home().to_string(),
-            },
-        )
-        .expect("a bot has a secrets folder");
         env.push(("AXE_SECRETS_DIR", secrets.display().to_string()));
+        // The node it runs on and, after a switch, the one before (§4.3).
+        let bare = |n: &str| n.strip_prefix("node:").unwrap_or(n).to_string();
+        env.push(("AXE_NODE", bare(&own_node)));
+        match &c.prev_node {
+            Some(p) => env.push(("AXE_NODE_PREV", bare(p))),
+            None => unset.push("AXE_NODE_PREV"),
+        }
         let secret_env = crate::sealed::launch_env(&secrets);
         env.extend(secret_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
         // Its own temp folder, never the node's shared /tmp.
