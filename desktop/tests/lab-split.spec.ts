@@ -164,7 +164,7 @@ test("empty canvas ⌘K hint opens search (Click, Enter, Space), fills first pan
   await expect(page.getByTestId("canvas-empty-hint")).toBeVisible();
 });
 
-test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact unfocused anchor, default opens split right, explicit down works, narrow, and draft", async ({ page }) => {
+test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact unfocused anchor, default opens alternate BSP, explicit down works, narrow, and draft", async ({ page }) => {
   await openSeededLab(page);
   await page.setViewportSize({ width: 1640, height: 900 });
 
@@ -212,7 +212,7 @@ test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact 
   expect(b3After!.x).toBeGreaterThan(b1After!.x + b1After!.width - 1);
   expect(b2After!.x).toBeGreaterThan(b3After!.x + b3After!.width - 1);
 
-  // 4. Ordinary ⌘K open -> also splits RIGHT of focused pane3!
+  // 4. Ordinary ⌘K open -> alternates to BOTTOM of focused pane3 (whose parent split is horizontal)!
   await page.keyboard.press(`${mod}+K`);
   await page.getByRole("combobox").fill("nebula-playbook");
   await page.getByRole("option", { name: /Nebula Playbook/ }).click();
@@ -224,7 +224,7 @@ test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact 
     page.getByTestId(`canvas-pane-${pane4}`).boundingBox(),
     page.getByTestId(`canvas-pane-${pane2}`).boundingBox(),
   ]);
-  expect(b4Wide!.x).toBeGreaterThan(b3Wide!.x + b3Wide!.width - 1);
+  expect(b4Wide!.y).toBeGreaterThan(b3Wide!.y + b3Wide!.height - 1);
   expect(b2Wide!.x).toBeGreaterThan(b4Wide!.x + b4Wide!.width - 1);
 
   // 5. ⌘⇧D opens split-down for focused pane; Escape cancels cleanly with draft intact.

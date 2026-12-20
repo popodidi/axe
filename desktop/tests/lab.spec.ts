@@ -480,7 +480,7 @@ test("title bar: scrolled long chat and thread history never cuts the top drag s
   await settled(page);
 
   for (const [label, keys, form] of [
-    ["full+thread", [], "full"],
+    ["full+thread", [`${mod}+Shift+KeyB`], "full"],
     ["side", [`${mod}+Shift+KeyB`], "side"],
   ] as const) {
     if (keys.length) {
@@ -726,10 +726,10 @@ for (const scheme of ["dark", "light"] as const) {
     await page.waitForTimeout(400);
     await shot("6-hidden-empty-canvas");
     await page.getByTestId("chrome-chat-show").click();
-    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
     await setStatus(page, "idle");
     await expect(page.getByTestId("bot-status")).toContainText("Idle");
-    await shot("7-reopened-side-idle");
+    await shot("7-reopened-full-idle");
   });
 }
 

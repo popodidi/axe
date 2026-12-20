@@ -71,7 +71,7 @@ test("outer TitleBar owns Side, Full area and Collapse while thread header stays
   await expect(hud).toHaveAttribute("data-form", "full");
   await expect(page.locator('[data-pane="primary"]')).toBeHidden();
 
-  // Outer TitleBar owns Side/Full toggle in Full mode (no Hide button in Full mode); inner thread header has only Back + thread title.
+  // Outer TitleBar owns Side/Full toggle and Hide button in Full mode; inner thread header has only Back + thread title.
   const titleBar = page.getByTestId("title-bar");
   const back = thread.getByRole("button", { name: /^Back to cos/ });
   const heading = thread.getByRole("heading");
@@ -81,13 +81,13 @@ test("outer TitleBar owns Side, Full area and Collapse while thread header stays
   await expect(back).toBeVisible();
   await expect(heading).toBeVisible();
   await expect(layoutToggle).toBeVisible();
-  await expect(hideBtn).toHaveCount(0);
+  await expect(hideBtn).toBeVisible();
   await expect(showBtn).toHaveCount(0);
   await expect(thread.getByRole("button", { name: /Side chat|Full-area|Hide chat/ })).toHaveCount(0);
   await expectNoOverlap([back, heading]);
 
   // Every outer TitleBar layout control stays out of window drag regions.
-  for (const control of [layoutToggle]) {
+  for (const control of [layoutToggle, hideBtn]) {
     const region = await control.evaluate((el) => {
       const s = getComputedStyle(el) as CSSStyleDeclaration & { webkitAppRegion?: string; appRegion?: string };
       return s.webkitAppRegion || s.appRegion || "";
