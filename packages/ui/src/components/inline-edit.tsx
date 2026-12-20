@@ -39,6 +39,10 @@ export function InlineEdit({
   const picker = useRef<HTMLSpanElement>(null);
   const rest = useRef<HTMLButtonElement>(null);
   const done = useRef(false);
+  // The frame that returns focus after a close: a reopen (or unmount) drops
+  // it, so it cannot pull focus back after the user has moved on.
+  const refocusFrame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(refocusFrame.current), []);
   useEffect(() => {
     if (!editing) return;
     if (input.current) input.current.select();
@@ -46,13 +50,14 @@ export function InlineEdit({
   }, [editing]);
   const open = () => {
     if (disabled || saving !== null) return;
+    cancelAnimationFrame(refocusFrame.current);
     done.current = false;
     setDraft(value);
     setEditing(true);
   };
   const close = (refocus: boolean) => {
     setEditing(false);
-    if (refocus) requestAnimationFrame(() => rest.current?.focus());
+    if (refocus) refocusFrame.current = requestAnimationFrame(() => rest.current?.focus());
   };
   const commit = async (next: string, refocus: boolean) => {
     if (done.current) return;

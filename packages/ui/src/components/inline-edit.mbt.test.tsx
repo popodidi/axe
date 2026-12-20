@@ -10,7 +10,7 @@
  */
 import { act, fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
 import { COMMAND, deferred, eventually, finish, mount, timeoutFor, SEED } from "../test/dom";
 import { InlineEdit } from "./inline-edit";
@@ -247,4 +247,34 @@ describe("InlineEdit model", () => {
     },
     timeoutFor(config),
   );
+});
+
+describe("InlineEdit refocus", () => {
+  it("a reopen drops the pending refocus, so it cannot pull focus back after the user moves on", () => {
+    const frames: (FrameRequestCallback | null)[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+    const caf = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => void (frames[id - 1] = null));
+    try {
+      mount(
+        <div>
+          <InlineEdit value="atlas" label="Instance name" onCommit={async () => {}} />
+          <button type="button">Elsewhere</button>
+        </div>,
+      );
+      fireEvent.click(restButton()!);
+      // Esc returns focus to the button on the next frame...
+      fireEvent.keyDown(screen.getByRole("textbox", { name: "Instance name" }), { key: "Escape" });
+      // ...but the user reopens before it and then leaves for another control.
+      fireEvent.click(restButton()!);
+      act(() => screen.getByRole("textbox", { name: "Instance name" }).focus());
+      const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+      act(() => elsewhere.focus());
+      expect(restButton()).toBeTruthy();
+      act(() => frames.splice(0).forEach((f) => f?.(0)));
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      raf.mockRestore();
+      caf.mockRestore();
+    }
+  });
 });
