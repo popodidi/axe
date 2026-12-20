@@ -53,6 +53,7 @@ import { Cmdk } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
 import { Onboarding } from "./onboarding";
 import { PreviewModal } from "./preview-modal";
+import { RcDriveFrame } from "./rc-drive";
 import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
 import styles from "./hud.module.css";
 
@@ -111,6 +112,7 @@ export function Hud({
   nodeRunning = false,
   drive,
   flashCompanion = false,
+  flashWindow = false,
 }: {
   profileId?: string;
   theme?: "dark" | "light";
@@ -122,6 +124,7 @@ export function Hud({
   nodeRunning?: boolean;
   drive?: RcDriveView;
   flashCompanion?: boolean;
+  flashWindow?: boolean;
 } = {}) {
   const api = useAxe();
   const links = useLinkDispatch();
@@ -683,6 +686,8 @@ export function Hud({
         onCloseThread={closeThread}
         onChat={(id) => store.getState().setChat(id)}
         splitSurface={isFull}
+        drive={isFull ? drive : undefined}
+        flashWindow={isFull ? flashWindow : false}
       />
     );
   }
@@ -763,8 +768,10 @@ export function Hud({
             )}
             <div className={styles.main} data-chat={showsChat || undefined}>
               {body}
+              {isFull && !showsChat && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-main" primary />}
             </div>
           </div>
+          {docked && <RcDriveFrame drive={drive} flash={flashCompanion} surface="companion" />}
         </div>
         {docked && (
           <div

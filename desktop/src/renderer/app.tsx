@@ -102,6 +102,7 @@ function Frame({
   profileId = null,
   flashedPaneIds,
   canvasLoading = false,
+  rcFrame,
   children,
 }: {
   start?: React.ReactNode;
@@ -113,6 +114,7 @@ function Frame({
   profileId?: string | null;
   flashedPaneIds?: ReadonlySet<string>;
   canvasLoading?: boolean;
+  rcFrame?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const store = useHudStore();
@@ -171,6 +173,7 @@ function Frame({
       />
       <main ref={workspaceRef} className={shell.workspace} data-testid="workspace" aria-label="Workspace">
         {showCanvas ? <CanvasWorkspace theme={theme} profileId={profileId} flashedPaneIds={flashedPaneIds} loading={canvasLoading} /> : <DotCanvas />}
+        {rcFrame}
       </main>
       {banner && (
         <div ref={bannerStackRef} className={banners.stack}>
@@ -373,6 +376,7 @@ function Shell() {
       profileId={activeId ?? null}
       flashedPaneIds={flashedPaneIds}
       canvasLoading={workspaceLoading}
+      rcFrame={<RcDriveFrame drive={drive} flash={flashTarget === "window"} surface="workspace" primary={form !== "full" || !activeId} />}
       middle={
         <div className={banners.pills}>
           <RcDrivePill drive={drive} />
@@ -451,10 +455,10 @@ function Shell() {
           onRailWidth={(w) => void api.updateProfile(activeId, { railWidth: w })}
           drive={drive}
           flashCompanion={flashTarget === "companion"}
+          flashWindow={flashTarget === "window"}
         />
       )}
       <RcAttributionBar drive={drive} />
-      <RcDriveFrame drive={drive} flash={flashTarget === "window"} />
       <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} section={section} />
       {pair}
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">

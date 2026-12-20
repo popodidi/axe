@@ -48,6 +48,7 @@
 import { SlidePane, usePaneMotion } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, flagsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
+import type { RcDriveView } from "../../shared/rc";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
@@ -59,6 +60,7 @@ import { cleanDisplayTitle } from "./cmdk";
 import { Composer } from "./composer";
 import { COMPOSER_PLACEHOLDER } from "./slash-commands";
 import { MessageView, type Decision } from "./message-view";
+import { RcDriveFrame } from "./rc-drive";
 import styles from "./chat-surface.module.css";
 
 /** Whether the window has focus and shows: only then does reading mark
@@ -752,6 +754,10 @@ export type ChatSurfaceProps = {
   onChat: (id: number) => void;
   /** Expanded mode: render primary and thread panes as separate rounded cards with a gutter. */
   splitSurface?: boolean;
+  /** Remote-control drive state (framed on split full-area chat surfaces). */
+  drive?: RcDriveView;
+  /** One-shot window touched flash for split full-area chat surfaces. */
+  flashWindow?: boolean;
 };
 
 /** What the thread pane shows: a thread, or a draft on message `root`. */
@@ -776,6 +782,8 @@ export function ChatSurface({
   onCloseThread,
   onChat,
   splitSurface = false,
+  drive,
+  flashWindow = false,
 }: ChatSurfaceProps) {
   const api = useAxe();
   const [error, setError] = useState("");
@@ -1007,6 +1015,7 @@ export function ChatSurface({
             />
           )}
         </div>
+        {splitSurface && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-primary" primary />}
       </div>
       {open && <ThreadResizer width={threadWidth} onWidth={resize} />}
       {shown && (
@@ -1138,6 +1147,7 @@ export function ChatSurface({
               />
             )}
           </div>
+          {splitSurface && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-thread" />}
         </SlidePane>
       )}
     </section>

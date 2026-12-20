@@ -104,22 +104,37 @@ export function useRcDrive(): { drive: RcDriveView; flashTarget: "companion" | "
   return { drive, flashTarget, flashedPaneIds };
 }
 
-/** Full-window info-blue frame around the whole window while a bot watches
- * (cool border with subtle glow) or drives (crisp inset ring; 35% opacity when
- * paused; hidden for Taken over and owner CLI). */
-export function RcDriveFrame({ drive, flash }: { drive: RcDriveView; flash: boolean }) {
-  const state =
-    drive.driver?.state === "driving"
-      ? "driving"
-      : drive.driver?.state === "paused"
-        ? "paused"
-        : drive.watcher
-          ? "watching"
-          : "idle";
+export type RcFrameState = "idle" | "watching" | "driving" | "paused";
+export type RcFrameSurface = "workspace" | "companion" | "chat-primary" | "chat-thread" | "chat-main";
+
+export function rcDriveState(drive?: RcDriveView): RcFrameState {
+  if (!drive) return "idle";
+  if (drive.driver?.state === "driving") return "driving";
+  if (drive.driver?.state === "paused") return "paused";
+  if (drive.watcher) return "watching";
+  return "idle";
+}
+
+/** Surface-scoped blue frame hugging an inner rounded chat or canvas surface
+ * while a bot watches (blue border + soft inner light) or drives (crisp solid
+ * blue ring; 35% opacity when paused; hidden for Taken over and owner CLI). */
+export function RcDriveFrame({
+  drive,
+  flash = false,
+  surface = "workspace",
+  primary = false,
+}: {
+  drive?: RcDriveView;
+  flash?: boolean;
+  surface?: RcFrameSurface;
+  primary?: boolean;
+}) {
+  const state = rcDriveState(drive);
   return (
     <div
       className={styles.frame}
-      data-testid="rc-drive-frame"
+      data-testid={primary ? "rc-drive-frame" : undefined}
+      data-rc-frame={surface}
       data-state={state}
       data-flash={flash || undefined}
       aria-hidden="true"

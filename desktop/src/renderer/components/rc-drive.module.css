@@ -1,14 +1,15 @@
 @value stripCompact from "../styles/breakpoints.module.css";
 
-/* Agent watching/driving indicator (axe-desktop-shell.md §5): full-window
-   info-blue frame, chrome strip pill, touched flash, attribution line, and
-   consent dialog. Uses Quiet tokens only; no pulsing, breathing, or spinning. */
+/* Agent watching/driving indicator (axe-desktop-shell.md §5): inner rounded
+   content-surface blue frame, chrome strip pill, touched flash, attribution
+   line, and consent dialog. Uses Desktop/Quiet tokens only; no pulsing,
+   breathing, or spinning. */
 
 .frame {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: var(--z-sticky);
-  border-radius: var(--workspace-radius);
+  z-index: var(--drive-frame-z);
+  border-radius: inherit;
   box-shadow: var(--drive-ring);
   opacity: 0;
   pointer-events: none;
@@ -64,7 +65,7 @@
   width: var(--drive-dot-size);
   height: var(--drive-dot-size);
   border-radius: var(--radius-lg);
-  background: var(--status-info);
+  background: var(--rc-accent);
 }
 .dot[data-hollow] {
   border: var(--drive-dot-border);
@@ -108,7 +109,7 @@
 }
 .pillBtn[data-primary] {
   border-color: var(--drive-pill-border);
-  color: var(--status-info);
+  color: var(--rc-accent);
 }
 
 @media stripCompact {
@@ -158,7 +159,7 @@
   padding: 0 var(--space-4px);
   border: 0;
   background: transparent;
-  color: var(--status-info);
+  color: var(--rc-accent);
   font: inherit;
   font-weight: var(--weight-medium);
   cursor: pointer;

@@ -17,6 +17,7 @@
   min-height: 0;
 }
 .primary {
+  position: relative;
   flex: 1;
 }
 .surface[data-split] .primary,
@@ -47,6 +48,7 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
+  border-radius: inherit;
 }
 /* After SlidePane's own rules (one more class wins): narrow, the pane moves
    by transform, never by width. Narrow only: wide, a leaked `width: auto`
@@ -401,8 +403,8 @@
   }
   /* Its width (not flex-basis) so the shared motion can move the boundary. */
   .thread {
-    position: static;
-    /* A flex item stacks by z-index even when static: under the resizer. */
+    position: relative;
+    /* A flex item stacks by z-index even when relative with auto: under the resizer. */
     z-index: auto;
     flex: none;
     width: clamp(var(--thread-min), var(--thread-chosen, var(--thread-width)), min(var(--thread-max), calc(100% - var(--primary-min))));

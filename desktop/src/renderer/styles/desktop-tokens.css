@@ -146,22 +146,29 @@
   --shadow-companion: 0 24px 64px #00000094, 0 2px 12px #0000005c;
   /* Docked, it no longer floats over work: a lighter shadow. */
   --shadow-docked: 0 8px 24px #00000059, 0 1px 3px #00000047;
-  /* The agent watching/driving indicator (axe-desktop-shell.md §5): the window
-     frame (cool border + subtle glow while watching; crisp ring while driving),
-     chrome pill drop, paused dim, and touched flash, in the info color. */
-  --drive-ring: inset 0 0 0 1.5px var(--status-info);
+  /* The agent watching/driving indicator (axe-desktop-shell.md §5): inner
+     rounded content surface frame (cool blue border + soft blue inner light
+     while watching; sharper solid blue ring while driving), chrome pill drop,
+     paused dim, and touched flash. Dedicated light/dark blue tokens keep day
+     theme unmistakably blue rather than muted gray. */
+  --drive-frame-z: 10;
+  --rc-accent: #60a5fa;
+  --drive-ring:
+    inset 0 0 0 2.5px var(--rc-accent),
+    inset 0 0 12px 1px rgba(96, 165, 250, 0.28);
   --watch-ring:
-    inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 68%, transparent),
-    inset 0 0 14px 1px color-mix(in srgb, var(--status-info) 22%, transparent);
-  --drive-flash: 0 0 0 2px var(--status-info);
+    inset 0 0 0 1.5px rgba(96, 165, 250, 0.78),
+    inset 0 0 18px 2px rgba(96, 165, 250, 0.26),
+    inset 0 0 6px 0 rgba(125, 185, 255, 0.16);
+  --drive-flash: inset 0 0 0 3px var(--rc-accent);
   --drive-pill-drop: 4px;
   --drive-flash-duration: 900ms;
   --drive-paused-opacity: 0.35;
   --drive-dot-size: 7px;
-  --drive-dot-border: 1.5px solid var(--text-secondary);
+  --drive-dot-border: 1.5px solid var(--rc-accent);
   --drive-pill-height: 28px;
-  --drive-pill-bg: color-mix(in srgb, var(--status-info) 12%, var(--surface-overlay));
-  --drive-pill-border: color-mix(in srgb, var(--status-info) 35%, transparent);
+  --drive-pill-bg: color-mix(in srgb, var(--rc-accent) 14%, var(--surface-overlay));
+  --drive-pill-border: color-mix(in srgb, var(--rc-accent) 42%, transparent);
   --hud-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --hud-duration: 250ms;
   --hud-fade: 200ms;
@@ -306,9 +313,16 @@
 
 :root[data-theme="light"] {
   --workspace-edge: 0 0 0 1px #0000000f;
+  --rc-accent: #2563eb;
+  --drive-ring:
+    inset 0 0 0 2.5px var(--rc-accent),
+    inset 0 0 12px 1px rgba(37, 99, 235, 0.26);
   --watch-ring:
-    inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 65%, transparent),
-    inset 0 0 12px 1px color-mix(in srgb, var(--status-info) 16%, transparent);
+    inset 0 0 0 2px rgba(47, 124, 246, 0.8),
+    inset 0 0 18px 2px rgba(59, 130, 246, 0.24),
+    inset 0 0 6px 0 rgba(59, 130, 246, 0.16);
+  --drive-pill-bg: color-mix(in srgb, var(--rc-accent) 10%, var(--surface-overlay));
+  --drive-pill-border: color-mix(in srgb, var(--rc-accent) 40%, transparent);
   --canvas-bg: var(--surface-2);
   --canvas-pane-bg: #fbfbfb;
   --canvas-pane-bg-focused: var(--surface-overlay);
@@ -363,7 +377,9 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root {
     --preview-modal-blur: 0px;
-    --watch-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 85%, transparent);
+    --rc-accent: #93c5fd;
+    --watch-ring: inset 0 0 0 2px var(--rc-accent);
+    --drive-ring: inset 0 0 0 2.5px var(--rc-accent);
     --pill-selected-bg: #2b2b2d;
     --pill-selected-border: 1.5px solid var(--border-control);
     --pill-selected-highlight: inset 0 0 0 0 transparent;
@@ -373,7 +389,9 @@
     --settings-nav-selected-border: 1px solid var(--border-control-color);
   }
   :root[data-theme="light"] {
-    --watch-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 85%, transparent);
+    --rc-accent: #1d4ed8;
+    --watch-ring: inset 0 0 0 2px var(--rc-accent);
+    --drive-ring: inset 0 0 0 2.5px var(--rc-accent);
     --pill-selected-bg: #ffffff;
     --pill-selected-border: 1.5px solid var(--border-control);
     --pill-selected-highlight: inset 0 0 0 0 transparent;

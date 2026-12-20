@@ -184,6 +184,7 @@ describe("Desktop remote-control UI", () => {
     // Watching activates frame + neutral pill; Stop button calls rcTakeOver.
     act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, watcher }));
     expect(frame().getAttribute("data-state")).toBe("watching");
+    expect(document.querySelectorAll('[data-rc-frame][data-state="watching"]').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByTestId("rc-drive-pill").getAttribute("data-tone")).toBe("watching");
     await user.click(screen.getByTestId("rc-stop"));
     expect(api.calls.some((c) => c.method === "rcTakeOver")).toBe(true);

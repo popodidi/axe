@@ -188,6 +188,7 @@
   transform: translateX(0);
 }
 .stage[data-form="full"] .main:not([data-chat]) {
+  position: relative;
   border: var(--border-subtle);
   border-radius: var(--companion-radius-full);
   background: var(--surface-overlay);
