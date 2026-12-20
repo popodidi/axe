@@ -3066,13 +3066,17 @@ export class AxeDataHub {
       hasUnobservedRemaining = true;
     }
 
-    // Reclaim unreferenced messages from the normalized table
+    // Reclaim unreferenced messages from the normalized table. A chat whose
+    // load is in flight keeps its live updates: they guard against that
+    // load's older REST snapshot (mergeRestMessage).
     const liveMsgIds = new Set<number>();
+    const loading = new Set<number>();
     for (const s of this.messagesByChat.values()) {
       for (const id of s.ids) liveMsgIds.add(id);
+      if (s.inFlight) loading.add(s.chatId);
     }
-    for (const id of this.messages.keys()) {
-      if (!liveMsgIds.has(id)) this.messages.delete(id);
+    for (const [id, rec] of this.messages) {
+      if (!liveMsgIds.has(id) && !loading.has(rec.data.chat_id)) this.messages.delete(id);
     }
 
     // 2. Search slices

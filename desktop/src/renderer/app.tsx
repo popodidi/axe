@@ -247,10 +247,15 @@ function Shell() {
   const isNarrowFull = win.w < 760;
   const railVisible = form === "full" && (isNarrowFull ? narrowRailOpen : !railCollapsed);
   const preview = useHud((s) => s.preview);
+  // A switch away from an active profile drops that profile's chat, ⌘K and
+  // preview. The first activation (profiles loading, or the first run's
+  // profile) has nothing to drop, so ⌘K opened meanwhile stays open.
   const lastActive = useRef(activeId);
   useEffect(() => {
-    if (lastActive.current === activeId) return;
+    const before = lastActive.current;
+    if (before === activeId) return;
     lastActive.current = activeId;
+    if (!before) return;
     store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, cmdkIntent: null, preview: null });
   }, [activeId, store]);
 

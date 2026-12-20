@@ -11,6 +11,10 @@
  *   or `timeout` rolls back to the server's value and records the error.
  * - A reply for an older request (after a timeout, or out of order) is
  *   ignored.
+ * - `read` is one read of the server's value (each load, moved or not):
+ *   once no write is in flight it shows the server's value, so a write
+ *   another client undid while it was out still converges; in flight it
+ *   counts only when the value moved.
  */
 export type OptimisticState<V> = {
   /** The server's latest value (the source of truth). */
@@ -32,7 +36,8 @@ export type OptimisticEvent<V> =
   | { type: "settle"; seq: number; ok: true }
   | { type: "settle"; seq: number; ok: false; error: string }
   | { type: "timeout"; seq: number }
-  | { type: "server"; value: V };
+  | { type: "server"; value: V }
+  | { type: "read"; value: V };
 
 export const PENDING_DELAY_MS = 250;
 export const TIMEOUT_MS = 15000;
@@ -70,6 +75,11 @@ export function optimisticReducer<V>(
     case "server": {
       if (same(e.value, s.server) && s.inflight === null) return s;
       if (s.inflight !== null) return { ...s, server: e.value, moved: true };
+      return { ...s, server: e.value, override: null };
+    }
+    case "read": {
+      if (s.inflight !== null) return same(e.value, s.server) ? s : { ...s, server: e.value, moved: true };
+      if (s.override === null && same(e.value, s.server)) return s;
       return { ...s, server: e.value, override: null };
     }
   }

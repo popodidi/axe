@@ -187,6 +187,26 @@ describe("AxeDataHub", () => {
     ]);
   });
 
+  it("keeps a WS edit for a chat still loading when another slice's eviction prunes", async () => {
+    const clock = new FakeClock();
+    const restMsgs = deferred<Result<ChatMessage[]>>();
+    const transport = makeTransport({
+      listMessages: vi.fn((chatId: number) => (chatId === 3 ? restMsgs.promise : Promise.resolve({ ok: true as const, value: [] }))),
+    });
+    const hub = new AxeDataHub({ transport, clock, lingerMs: 30_000, coalesceMs: 0 });
+
+    hub.subscribe({ kind: "chat.messages", chatId: 3, limit: 100 }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 2, limit: 100 }, () => {}).unsubscribe();
+    hub.applyEvent({ type: "message_updated", chat_id: 3, message: makeMsg(103, 3, "edited") });
+    // Chat 2's slice lingers out and prunes while chat 3's load is in flight.
+    clock.advance(35_000);
+    restMsgs.resolve({ ok: true, value: [makeMsg(103, 3, "seed")] });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(hub.getMessages(3).map((m) => [m.id, m.text])).toEqual([[103, "edited"]]);
+  });
+
   it("drops late old-profile responses after atomic reset()", async () => {
     const oldReq = deferred<Result<Chat[]>>();
     const newReq = deferred<Result<Chat[]>>();

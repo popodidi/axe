@@ -116,7 +116,15 @@ class Esc extends Cmd {
   name = "esc";
   check = () => true;
   async apply(m: Model) {
+    // A control's tooltip opens at once on keyboard focus (focus returned
+    // to a thread's opener, by input modality) and Esc dismisses only it
+    // (@axe-os/ui Tooltip): every other layer and the form stay.
+    const tip = !m.preview && !m.cmdk && !!document.querySelector('[role="tooltip"]');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    if (tip) {
+      await eventually(() => expect(document.querySelector('[role="tooltip"]')).toBeNull());
+      return;
+    }
     if (m.preview) m.preview = false;
     else if (m.cmdk) m.cmdk = false;
     else if (m.recording) m.recording = false;
@@ -184,6 +192,8 @@ class Pick extends Cmd {
     m.cmdk = false;
     // Plain ⌘K chat selection navigates main chat and reveals chat if hidden.
     if (m.form === "hidden") m.form = m.lastExpanded;
+    // Leaving the chat drops a recording in progress (composer.tsx).
+    if (this.chat !== m.chat) m.recording = false;
     m.chat = this.chat;
     m.thread = false;
   }

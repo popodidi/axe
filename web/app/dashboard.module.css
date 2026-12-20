@@ -80,6 +80,11 @@
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
   color: var(--text-tertiary);
+  /* Inter is unhinted: where Chromium hints glyphs to whole-pixel advances
+     (no subpixel positioning, e.g. headless or Linux at 1x), this 11 px
+     caption reads "Co ntrol pla ne". Unhinted, fractional advances keep
+     the spacing even; WebKit and subpixel Chromium look the same. */
+  text-rendering: geometricPrecision;
 }
 
 .collapse {

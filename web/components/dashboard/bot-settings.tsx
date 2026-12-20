@@ -227,6 +227,7 @@ export function TelegramCard({
                 label="Ops bot"
                 hint="Sends the owner's alerts and cards"
                 checked={c.ops}
+                read={c}
                 onError={failed}
                 onChange={(v) => patch("ops", { ops: v }, v ? "Now the ops bot." : "No longer the ops bot.", true)}
               />
@@ -234,6 +235,7 @@ export function TelegramCard({
                 label="Activity line"
                 hint="The thinking line shows the run's current step"
                 checked={c.options.thinking_activity}
+                read={c}
                 onError={failed}
                 onChange={(v) =>
                   patch("activity", { options: { thinking_activity: v } }, `Activity line ${v ? "on" : "off"}.`, true)
@@ -267,9 +269,10 @@ export function TelegramCard({
                 disabled={busy}
                 onClick={() => {
                   setConfirm(false);
-                  setPair(null);
                   void act("disconnect", async () => {
                     await portalWrite(base, "DELETE", path);
+                    // A failed disconnect keeps the pairing link it had.
+                    setPair(null);
                     return "Disconnected.";
                   });
                 }}
@@ -345,6 +348,7 @@ function Toggle({
   label,
   hint,
   checked,
+  read,
   onChange,
   onError,
 }: {
@@ -352,11 +356,13 @@ function Toggle({
   hint: string;
   /** The server's value. */
   checked: boolean;
+  /** The record it was read from (a new one on every load). */
+  read: unknown;
   /** The write; rejects when it failed. */
   onChange: (v: boolean) => Promise<unknown>;
   onError: (message: string) => void;
 }) {
-  const opt = useOptimisticAction<boolean>({ value: checked, action: onChange, onError, errorText });
+  const opt = useOptimisticAction<boolean>({ value: checked, read, action: onChange, onError, errorText });
   return (
     <label className={styles.toggle}>
       <input
