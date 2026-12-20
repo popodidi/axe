@@ -378,11 +378,13 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
   const start = (harness: string, runtime: string, how: How) =>
     run(async () => {
       let name = runtime;
+      let readded = false;
       let r = await api.hubAction({ type: "loginRuntime", name, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}) });
       // The node dropped the unfinished runtime meanwhile ("the node reports
       // no runtime …"): add it again.
       if (!r.ok && (r.status === 404 || /no runtime/.test(r.error))) {
         name = (await unwrap(api.hubAction({ type: "addRuntime", harness }))).runtime;
+        readded = true;
         refresh();
         r = await api.hubAction({ type: "loginRuntime", name, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}) });
       }
@@ -396,7 +398,9 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
           bad = message(e);
         }
       }
-      const prior = view.runtimes.find((x) => x.name === name)?.last_failure?.at ?? null;
+      // A runtime added again has no failure yet: the view may still show
+      // the dropped one under the same name, whose failure is not this one's.
+      const prior = readded ? null : (view.runtimes.find((x) => x.name === name)?.last_failure?.at ?? null);
       setStage({ k: "signin", harness, runtime: name, how, login, form, bad, prior });
     });
 
