@@ -50,7 +50,7 @@ placed on that node, and its entries replace the bot's primary and backup
 there; the node itself is picked first, by `--on` rules (owner only):
 
 ```sh
-axe rule add --match bot=ops --on mac --on hlab
+axe rule add --match bot=ops --on mac --on vm
 axe rule add --match bot=ops --match node=mac --use claude-code:claude-opus-5-5:medium
 ```
 

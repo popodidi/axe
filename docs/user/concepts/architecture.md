@@ -62,7 +62,7 @@ picked in two stages (`crates/axe-core/src/placement.rs`, the scheduler in
 `axe-server` `server/scheduler.rs`). Stage 1 orders its candidate nodes:
 its owner bot's allowed nodes (`axe bot set --allow-node`, the ceiling no
 rule passes), ordered and narrowed by the winning `--on` rule (`axe rule add
---match bot=ops --on mac --on hlab`, `--on label:KEY[=VALUE]`, `--on any`;
+--match bot=ops --on mac --on vm`, `--on label:KEY[=VALUE]`, `--on any`;
 the most specific, then priority, then newest; a rule naming no bot applies
 to bots too), else in allowed order; a task with a requested node (`axe task
 add --node`) or a pinned one (stamped by its first run) has that one only.

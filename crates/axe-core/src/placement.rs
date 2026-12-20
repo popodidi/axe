@@ -218,10 +218,10 @@ mod tests {
     fn on_rules_order_and_narrow_within_the_allowed_nodes() {
         let nodes = [
             node("mac", &["local"]),
-            node("hlab", &["remote", "zone=eu"]),
+            node("vm", &["remote", "zone=eu"]),
             node("spare", &["remote"]),
         ];
-        let allowed: Vec<String> = ["node:hlab", "node:mac"].map(String::from).to_vec();
+        let allowed: Vec<String> = ["node:vm", "node:mac"].map(String::from).to_vec();
         let bot = rule::Subject {
             bot: Some("ops".into()),
             ..Default::default()
@@ -232,7 +232,7 @@ mod tests {
         // A bot rule orders by its targets, never past the allowed nodes.
         let rules = [rule(1, &["bot=ops"], &["mac", "label:remote"])];
         let (_, s) = ordered(&allowed, &bot, &rules, &nodes);
-        assert_eq!(s.candidates, ["node:mac", "node:hlab"]);
+        assert_eq!(s.candidates, ["node:mac", "node:vm"]);
         assert_eq!(s.rule.as_deref(), Some("rule:1 (bot=ops)"));
         // A default --on rule applies to bots too (Walkthrough A).
         let rules = [rule(2, &[], &["mac"])];
@@ -242,7 +242,7 @@ mod tests {
         let task = rule::Subject::default();
         let rules = [rule(3, &[], &["label:zone=eu", "any"])];
         let (_, s) = ordered(&allowed, &task, &rules, &nodes);
-        assert_eq!(s.candidates, ["node:hlab", "node:mac"]);
+        assert_eq!(s.candidates, ["node:vm", "node:mac"]);
         // Targets outside the allowed nodes leave the allowed order.
         let rules = [rule(4, &[], &["spare"])];
         let (why, s) = ordered(&allowed, &task, &rules, &nodes);
