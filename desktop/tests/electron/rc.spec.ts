@@ -101,7 +101,7 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
   test.info().annotations.push({ type: "axe rc set", description: set.out.trim() });
   await expect(shell).toHaveAttribute("data-form", "side");
   await expect(shell).toHaveAttribute("data-side", "left");
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
   await page.screenshot({ path: test.info().outputPath("rc-side-left.png") });
   // Saved with the profile, as Settings saves it.
   const profiles = await page.evaluate(() => (window as unknown as { axe: { getProfiles(): Promise<{ profiles: { client: { companionSide?: string; sideWidth?: number } }[] }> } }).axe.getProfiles());

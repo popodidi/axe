@@ -587,7 +587,13 @@ const options = [
   fc.constant(new OpenSignIn()),
   fc.constant(new Purge()),
   fc.constant(new Back()),
-  // Progress moves twice over: sequences reach a signed-in runtime often.
+  // Progress moves twice over: sequences reach a signed-in runtime often,
+  // and local-node failure + probe failure stay reachable on fresh seeds.
+  fc.constant(new NodeFails()),
+  fc.constant(new NodeFails()),
+  fc.constant(new ViewLogs()),
+  fc.constant(new ViewLogs()),
+  fc.constant(new ArmProbe()),
   fc.constant(new Type("valid")),
   fc.constantFrom<Value>("spaces", "prefix", "short").map((k) => new Type(k)),
   fc.constant(new Submit()),

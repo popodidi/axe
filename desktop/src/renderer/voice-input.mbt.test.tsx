@@ -188,8 +188,11 @@ class Fail extends Cmd {
 const commands = [
   fc.stringMatching(/^[a-z]{1,5} ?$/).map((t) => new Type(t)),
   fc.tuple(fc.constantFrom(300, 900, 1500, 4000), fc.constantFrom<"done" | "cancel" | "esc">("done", "done", "done", "cancel", "esc")).map(([ms, end]) => new Record(ms, end)),
+  // Extra completed recordings so downstream guards (sound, speech) and faults
+  // (silence, no_speech, engine_error) stay reliably covered on fresh seeds.
+  fc.constantFrom(900, 1500, 4000).map((ms) => new Record(ms, "done")),
   fc.constant(new Send()),
-  fc.constantFrom("ship it", "", "hello world").map((t) => new Heard(t)),
+  fc.constantFrom("ship it", "", "", "hello world").map((t) => new Heard(t)),
   fc.constantFrom(0, 0.5, 0.5).map((l) => new Level(l)),
   fc.boolean().map((on) => new Fail(on)),
 ];

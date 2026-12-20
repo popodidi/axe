@@ -436,7 +436,7 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
   }, [stage.k, stage.k === "method" ? stage.runtime : null, only?.method, only?.provider, busy, error]);
 
   const back = (
-    <Button variant="link" onClick={() => (setStage({ k: "pick" }), setError(null))}>
+    <Button variant="link" onClick={() => (refresh(), setStage({ k: "pick" }), setError(null))}>
       Back to runtimes
     </Button>
   );

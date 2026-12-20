@@ -315,10 +315,12 @@ jobs:
             exit 1
           fi
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: macos-capability-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/macos-capability.json
           retention-days: 1
+          if-no-files-found: ignore
 
   perf-gate:
     needs: candidate-meta

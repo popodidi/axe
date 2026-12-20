@@ -18,6 +18,9 @@ export default defineConfig({
   },
   preload: {
     build: {
+      // Sandboxed preloads (`sandbox: true`) can only `require("electron")`,
+      // never npm or workspace packages like `@axe-os/api-types`.
+      externalizeDeps: false,
       rollupOptions: {
         input: {
           index: resolve(import.meta.dirname, "src/preload/index.ts"),
