@@ -1,29 +1,41 @@
-// `node desktop/scripts/make_icons.mjs`: Axe Desktop's app icons in
-// desktop/build/, drawn from the Axe OS mark the Portal uses
-// (web/app/icon.svg: the "axe" wordmark, #181818 on #EDEDED). Each size is
-// rasterized from the vectors (anti-aliased by 16 subsamples per pixel
-// row, exact along x), never scaled down from a bigger bitmap.
+// `node desktop/scripts/make_icons.mjs`: every fixed Axe icon, drawn from
+// the Graphite brand sources (popodidi/axe task 4161).
 //
-// - icon.icns (macOS, 16-1024 px): Apple's app icon grid, an 824 px body
-//   in a 1024 px canvas (100 px on every side), a continuous-corner
-//   rounded square (a superellipse) with a soft drop shadow below it, so
-//   it sits evenly with the other Dock and ⌘Tab icons.
-// - icon.ico (Windows, 16-256 px) and icons/<n>x<n>.png (Linux, and the
-//   window icon on Linux and Windows, src/main/index.ts): the Portal's
-//   own rounded square with a small margin, no shadow.
+// Sources:
+// - desktop/brand/graphite-dark-dock.png: Dark Graphite on Apple's icon
+//   grid (the padded Dock art, its body inset with a soft shadow, 1024 px).
+// - desktop/brand/graphite-dark.png, graphite-light.png: the square Dark
+//   and Light Graphite art (1024 px).
+// - web/app/icon.svg: the double blade as a vector (the Portal's favicon;
+//   it follows the browser's colour scheme on its own).
 //
-// The body is a light top-to-bottom gradient around #EDEDED with a faint
-// dark hairline inside its edge, so it holds its shape on a light Dock and
-// reads as the same mark on a dark one. Tests: src/main/app-icon.test.ts
-// (the committed files are this script's output).
+// Outputs (paths from the repo root):
+// - desktop/build/icon.icns (macOS, 16-1024 px) from the Dock art.
+// - desktop/build/icon.ico (Windows, 16-256 px) and icons/<n>x<n>.png
+//   (Linux, and the window icon on Linux and Windows, src/main/index.ts)
+//   from the square Dark art.
+// - packages/ui/src/assets/axe-mark-{dark,light}.png: the in-app logo
+//   (AppMark, packages/ui/src/components/app-mark.tsx) per theme.
+// - web/app/favicon.ico and apple-icon.png: the flat dark tile drawn from
+//   the vector (anti-aliased by 16 subsamples per pixel row, exact along
+//   x), crisp at 16 px; the touch icon fills its square (iOS rounds it).
+//
+// The art is scaled down by area averaging (premultiplied alpha), never
+// scaled up. Tests: desktop/src/main/app-icon.test.ts (the committed
+// files are this script's output).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const MARK_SVG = join(HERE, "../../web/app/icon.svg");
-export const BUILD_DIR = join(HERE, "../build");
+export const ROOT = join(HERE, "../..");
+export const MARK_SVG = join(ROOT, "web/app/icon.svg");
+export const ART = {
+  dock: join(ROOT, "desktop/brand/graphite-dark-dock.png"),
+  dark: join(ROOT, "desktop/brand/graphite-dark.png"),
+  light: join(ROOT, "desktop/brand/graphite-light.png"),
+};
 
 /** The macOS icon's sizes in px (icns type, px). @type {[string, number][]} */
 export const ICNS_TYPES = [
@@ -41,13 +53,20 @@ export const ICNS_TYPES = [
 ];
 export const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
 export const PNG_SIZES = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
+export const FAVICON_SIZES = [16, 24, 32, 48, 64];
+export const APPLE_ICON_SIZE = 180;
+/** The in-app logo: 3x its largest use (the Portal's 32 px nav tile). */
+export const MARK_SIZE = 96;
+/** The flat tile (brand marks/favicon-dark.svg): blade on body, rx 112/512. */
+const TILE_BODY = [0x18, 0x18, 0x18];
+const TILE_BLADE = [0xed, 0xed, 0xed];
 
 // ---- The mark -------------------------------------------------------------
 
-/** The wordmark's outline from the SVG: polygons in its 512 px viewBox. */
+/** The double blade's outline from the SVG: polygons in its 512 px viewBox. */
 export function markPolygons(svg) {
   const d = /<path[^>]* d="([^"]+)"/.exec(svg)?.[1];
-  if (!d || !/viewBox="0 0 512 512"/.test(svg)) throw new Error("web/app/icon.svg: no 512 px viewBox with one path");
+  if (!d || !/viewBox="0 0 512 512"/.test(svg)) throw new Error("web/app/icon.svg: no 512 px viewBox with a path");
   const tokens = d.match(/[A-Za-z]|-?\d*\.?\d+/g) ?? [];
   const polys = [];
   let poly = null;
@@ -87,20 +106,7 @@ export function markPolygons(svg) {
   return polys;
 }
 
-/** A continuous-corner rounded square: the superellipse |x|^5 + |y|^5 = 1. */
-function squircle(cx, cy, half) {
-  const pts = [];
-  const n = 5;
-  for (let k = 0; k < 1440; k++) {
-    const t = (k / 1440) * 2 * Math.PI;
-    const c = Math.cos(t);
-    const s = Math.sin(t);
-    pts.push([cx + half * Math.sign(c) * Math.abs(c) ** (2 / n), cy + half * Math.sign(s) * Math.abs(s) ** (2 / n)]);
-  }
-  return pts;
-}
-
-/** A plain rounded square (the Portal's own shape, rx = 22% of its side). */
+/** A plain rounded square. */
 function roundedSquare(x0, y0, side, r) {
   const pts = [];
   const corners = [
@@ -160,92 +166,6 @@ export function rasterize(size, polys) {
   }
   for (let i = 0; i < out.length; i++) out[i] = Math.min(1, out[i]);
   return out;
-}
-
-/** A Gaussian blur (sigma in px) of a coverage map, shifted down by dy px. */
-function shadow(cov, size, sigma, dy) {
-  const r = Math.ceil(sigma * 3);
-  const kernel = Array.from({ length: 2 * r + 1 }, (_, k) => Math.exp(-((k - r) ** 2) / (2 * sigma * sigma)));
-  const sum = kernel.reduce((a, b) => a + b, 0);
-  const tmp = new Float32Array(size * size);
-  const out = new Float32Array(size * size);
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) {
-      let v = 0;
-      for (let k = -r; k <= r; k++) {
-        const xx = x + k;
-        if (xx >= 0 && xx < size) v += cov[y * size + xx] * kernel[k + r];
-      }
-      tmp[y * size + x] = v / sum;
-    }
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) {
-      let v = 0;
-      for (let k = -r; k <= r; k++) {
-        const yy = Math.round(y - dy) + k;
-        if (yy >= 0 && yy < size) v += tmp[yy * size + x] * kernel[k + r];
-      }
-      out[y * size + x] = v / sum;
-    }
-  return out;
-}
-
-const INK = [0x18, 0x18, 0x18];
-const TOP = [0xf5, 0xf5, 0xf5];
-const BOTTOM = [0xe5, 0xe5, 0xe5];
-
-/**
- * One icon as RGBA: `mac` is Apple's grid (824 px body of 1024, shadow);
- * otherwise the Portal's rounded square with a 1/32 margin.
- */
-export function iconPixels(size, glyph, mac) {
-  const k = size / 1024;
-  let body;
-  let inner;
-  let top;
-  let side;
-  // The hairline: 2 px at 1024, never under half a pixel.
-  const line = Math.max(2 * k, 0.5);
-  if (mac) {
-    side = 824 * k;
-    top = 100 * k;
-    body = rasterize(size, [squircle(size / 2, size / 2, side / 2)]);
-    inner = rasterize(size, [squircle(size / 2, size / 2, side / 2 - line)]);
-  } else {
-    side = (size * 30) / 32;
-    top = size / 32;
-    body = rasterize(size, [roundedSquare(top, top, side, side * 0.22)]);
-    inner = rasterize(size, [roundedSquare(top + line, top + line, side - 2 * line, side * 0.22 - line)]);
-  }
-  // The wordmark keeps its place and size relative to the body.
-  const s = side / 512;
-  const mark = rasterize(
-    size,
-    glyph.map((p) => p.map(([x, y]) => [top + x * s, top + y * s])),
-  );
-  const drop = mac ? shadow(body, size, 10 * k, 10 * k) : null;
-  const rgba = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    const t = Math.min(1, Math.max(0, (y + 0.5 - top) / side));
-    const fill = TOP.map((c, i) => c + (BOTTOM[i] - c) * t);
-    for (let x = 0; x < size; x++) {
-      const i = y * size + x;
-      // Premultiplied "over", bottom to top: shadow, body, hairline, mark.
-      let a = drop ? drop[i] * 0.3 : 0;
-      let c = [0, 0, 0];
-      const over = (col, alpha) => {
-        c = c.map((v, j) => (col[j] / 255) * alpha + v * (1 - alpha));
-        a = alpha + a * (1 - alpha);
-      };
-      over(fill, body[i]);
-      over([0, 0, 0], Math.max(0, body[i] - inner[i]) * 0.12);
-      over(INK, Math.min(mark[i], body[i]));
-      const o = i * 4;
-      if (a > 0) for (let j = 0; j < 3; j++) rgba[o + j] = Math.round((255 * c[j]) / a);
-      rgba[o + 3] = Math.round(255 * a);
-    }
-  }
-  return rgba;
 }
 
 // ---- Files ----------------------------------------------------------------
@@ -313,23 +233,134 @@ export function ico(entries) {
   return Buffer.concat([dir, ...entries.map(([, data]) => data)]);
 }
 
-/** Every icon file, by path relative to desktop/build/. */
-export function iconFiles(svg = readFileSync(MARK_SVG, "utf8")) {
+// ---- The art -------------------------------------------------------------
+
+/** An 8-bit RGBA, non-interlaced PNG's size and pixels. */
+export function decodePng(buf) {
+  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error("not a PNG");
+  let o = 8;
+  let w = 0;
+  let h = 0;
+  const idat = [];
+  while (o < buf.length) {
+    const n = buf.readUInt32BE(o);
+    const type = buf.toString("ascii", o + 4, o + 8);
+    const data = buf.subarray(o + 8, o + 8 + n);
+    if (type === "IHDR") {
+      w = data.readUInt32BE(0);
+      h = data.readUInt32BE(4);
+      if (data[8] !== 8 || data[9] !== 6 || data[12] !== 0) throw new Error("PNG: 8-bit RGBA, non-interlaced only");
+    } else if (type === "IDAT") idat.push(data);
+    o += n + 12;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = w * 4;
+  const px = new Uint8Array(stride * h);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)];
+    const src = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    const row = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= 4 ? px[row + x - 4] : 0;
+      const b = y > 0 ? px[row - stride + x] : 0;
+      const c = x >= 4 && y > 0 ? px[row - stride + x - 4] : 0;
+      let v = src[x];
+      if (f === 1) v += a;
+      else if (f === 2) v += b;
+      else if (f === 3) v += (a + b) >> 1;
+      else if (f === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      } else if (f !== 0) throw new Error(`PNG: filter ${f}`);
+      px[row + x] = v & 0xff;
+    }
+  }
+  return { w, h, px };
+}
+
+/** For each output pixel along one axis: the source pixels it covers, with weights. */
+function spans(from, to) {
+  const k = from / to;
+  return Array.from({ length: to }, (_, i) => {
+    const a = i * k;
+    const b = (i + 1) * k;
+    const out = [];
+    for (let s = Math.floor(a); s < Math.ceil(b); s++) out.push([s, (Math.min(b, s + 1) - Math.max(a, s)) / k]);
+    return out;
+  });
+}
+
+/** A square image scaled down to size x size by area averaging. */
+export function resample({ w, h, px }, size) {
+  if (w !== h || size > w) throw new Error(`art: ${w}x${h} cannot make ${size} px`);
+  if (size === w) return px;
+  const pre = new Float64Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const a = px[i * 4 + 3] / 255;
+    for (let j = 0; j < 3; j++) pre[i * 4 + j] = px[i * 4 + j] * a;
+    pre[i * 4 + 3] = a;
+  }
+  const cols = spans(w, size);
+  const tmp = new Float64Array(size * h * 4);
+  for (let y = 0; y < h; y++)
+    cols.forEach((span, x) => {
+      for (const [s, wt] of span) for (let j = 0; j < 4; j++) tmp[(y * size + x) * 4 + j] += pre[(y * w + s) * 4 + j] * wt;
+    });
+  const out = new Uint8Array(size * size * 4);
+  cols.forEach((span, y) => {
+    for (let x = 0; x < size; x++) {
+      const v = [0, 0, 0, 0];
+      for (const [s, wt] of span) for (let j = 0; j < 4; j++) v[j] += tmp[(s * size + x) * 4 + j] * wt;
+      const o = (y * size + x) * 4;
+      if (v[3] > 0) for (let j = 0; j < 3; j++) out[o + j] = Math.min(255, Math.round(v[j] / v[3]));
+      out[o + 3] = Math.round(v[3] * 255);
+    }
+  });
+  return out;
+}
+
+/** The flat tile: the blade on a rounded (or, for iOS, full) square body. */
+export function tilePixels(size, glyph, rounded) {
+  const body = rounded ? rasterize(size, [roundedSquare(0, 0, size, (size * 112) / 512)]) : null;
+  const s = size / 512;
+  const blade = rasterize(
+    size,
+    glyph.map((p) => p.map(([x, y]) => [x * s, y * s])),
+  );
+  const rgba = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) {
+    const a = body ? body[i] : 1;
+    const m = Math.min(blade[i], a);
+    // Blade over body; the colour is unpremultiplied by the body's alpha.
+    for (let j = 0; j < 3; j++) rgba[i * 4 + j] = a > 0 ? Math.round(TILE_BODY[j] + (TILE_BLADE[j] - TILE_BODY[j]) * (m / a)) : 0;
+    rgba[i * 4 + 3] = Math.round(255 * a);
+  }
+  return rgba;
+}
+
+/** Every icon file, by path from the repo root. */
+export function iconFiles(svg = readFileSync(MARK_SVG, "utf8"), art = ART) {
   const glyph = markPolygons(svg);
-  const mac = new Map();
-  const flat = new Map();
-  const macPng = (n) => mac.get(n) ?? mac.set(n, png(n, iconPixels(n, glyph, true))).get(n);
-  const flatPng = (n) => flat.get(n) ?? flat.set(n, png(n, iconPixels(n, glyph, false))).get(n);
+  const src = Object.fromEntries(Object.entries(art).map(([k, path]) => [k, decodePng(readFileSync(path))]));
+  const cache = new Map();
+  const artPng = (k, n) => cache.get(`${k}${n}`) ?? cache.set(`${k}${n}`, png(n, resample(src[k], n))).get(`${k}${n}`);
   const files = new Map();
-  files.set("icon.icns", icns(ICNS_TYPES.map(([type, n]) => [type, macPng(n)])));
-  files.set("icon.ico", ico(ICO_SIZES.map((n) => [n, flatPng(n)])));
-  for (const n of PNG_SIZES) files.set(`icons/${n}x${n}.png`, flatPng(n));
+  files.set("desktop/build/icon.icns", icns(ICNS_TYPES.map(([type, n]) => [type, artPng("dock", n)])));
+  files.set("desktop/build/icon.ico", ico(ICO_SIZES.map((n) => [n, artPng("dark", n)])));
+  for (const n of PNG_SIZES) files.set(`desktop/build/icons/${n}x${n}.png`, artPng("dark", n));
+  files.set("packages/ui/src/assets/axe-mark-dark.png", artPng("dark", MARK_SIZE));
+  files.set("packages/ui/src/assets/axe-mark-light.png", artPng("light", MARK_SIZE));
+  files.set("web/app/favicon.ico", ico(FAVICON_SIZES.map((n) => [n, png(n, tilePixels(n, glyph, true))])));
+  files.set("web/app/apple-icon.png", png(APPLE_ICON_SIZE, tilePixels(APPLE_ICON_SIZE, glyph, false)));
   return files;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const [name, data] of iconFiles()) {
-    const path = join(BUILD_DIR, name);
+    const path = join(ROOT, name);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, data);
     console.log(`${name}: ${data.length} bytes`);

@@ -9,7 +9,8 @@ root npm workspace (`package.json`, `package-lock.json`) or the
 dashboard-serving Rust code changed (`web.rs`, `tests/embed_ui.rs`). It sets
 `desktop` when `desktop/`, `packages/`, the root npm workspace, the API
 types Desktop reads (`web/lib/api.ts`, generated from the Rust types) or the
-mark its app icon is drawn from (`web/app/icon.svg`) changed; a change to the rest of `web/` or to Rust alone leaves it off, and a
+Portal icons its icon test checks (`web/app/icon.svg`, `favicon.ico`,
+`apple-icon.png`: desktop/scripts/make_icons.mjs) changed; a change to the rest of `web/` or to Rust alone leaves it off, and a
 change to `desktop/` alone leaves `ui` off. Changes to the build or to CI
 (`Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain*`, `.github/`,
 `scripts/ci_*`) set both. Any other event sets both: the release gate
@@ -22,7 +23,7 @@ import sys
 
 UI_RUST = {'crates/axe-server/src/web.rs', 'crates/axe/tests/embed_ui.rs'}
 UI_ROOT = {'package.json', 'package-lock.json'}
-DESKTOP_WEB = {'web/lib/api.ts', 'web/app/icon.svg'}
+DESKTOP_WEB = {'web/lib/api.ts', 'web/app/icon.svg', 'web/app/favicon.ico', 'web/app/apple-icon.png'}
 
 
 def git(*args):

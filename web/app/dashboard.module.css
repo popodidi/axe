@@ -59,6 +59,12 @@
   min-width: 0;
 }
 
+/* The Axe logo tile (AppMark: Dark or Light Graphite per theme). */
+.brandMark {
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
 .navGlyph {
   display: none;
 }
@@ -70,7 +76,7 @@
   white-space: nowrap;
 }
 
-/* Axe OS wordmark (text only, no symbol). */
+/* Axe OS wordmark (text; the logo tile sits before it). */
 .brandName {
   font-size: var(--text-h3);
   line-height: var(--lh-label);

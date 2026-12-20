@@ -49,7 +49,7 @@
 }
 .groupHead {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-1);
   padding: 0 var(--space-1) var(--space-4px);
@@ -57,6 +57,16 @@
   line-height: var(--lh-caption);
   font-weight: var(--weight-semibold);
   color: var(--text-secondary);
+}
+/* Axe (this Mac) with the Axe logo (AppMark: Dark or Light Graphite per theme). */
+.groupName {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4px);
+}
+.groupMark {
+  width: 1.5em;
+  height: 1.5em;
 }
 .groupHint {
   font-weight: var(--weight-regular);
