@@ -637,6 +637,34 @@ fn dispatch(host: &Db, who: &Caller, method: &str, target: &str, body: Value) ->
 }
 
 /// `method path` with `body` over HTTP with `key`: status and JSON.
+/// One owner read over HTTP and over dispatch, taken within one wall-clock
+/// second: some answers carry the current time (a goal's budget window ends
+/// now), so a pair that crossed a second boundary is taken again.
+fn owner_read_pair(
+    srv: &common::Server,
+    host: &Db,
+    owner: &Caller,
+    target: &str,
+) -> ((u16, Value), (u16, Value)) {
+    let second = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    for _ in 0..5 {
+        let at = second();
+        let pair = (
+            http(srv, common::TOKEN, "GET", target, Value::Null),
+            dispatch(host, owner, "GET", target, Value::Null),
+        );
+        if second() == at {
+            return pair;
+        }
+    }
+    panic!("GET {target}: five pairs each crossed a second boundary");
+}
+
 fn http(srv: &common::Server, key: &str, method: &str, target: &str, body: Value) -> (u16, Value) {
     let req = ureq::request(method, &format!("{}{target}", srv.url))
         .set("Authorization", &format!("Bearer {key}"));
@@ -724,8 +752,7 @@ fn reads_answer_the_same_over_http_and_dispatch() {
         "/api/tasks/x".into(),
         "/api/routines/9".into(),
     ] {
-        let over_http = http(&srv, common::TOKEN, "GET", &target, Value::Null);
-        let direct = dispatch(&host, &owner, "GET", &target, Value::Null);
+        let (over_http, direct) = owner_read_pair(&srv, &host, &owner, &target);
         assert_eq!(over_http, direct, "GET {target}");
     }
     // The canonical routine.tasks and its legacy alias are one answer, and
@@ -930,8 +957,7 @@ fn doc_blob_service_and_tunnel_parity() {
         "/api/tunnels".into(),
         format!("/api/tunnels/{tid}"),
     ] {
-        let over_http = http(&srv, common::TOKEN, "GET", &target, Value::Null);
-        let direct = dispatch(&host, &owner, "GET", &target, Value::Null);
+        let (over_http, direct) = owner_read_pair(&srv, &host, &owner, &target);
         assert_eq!(over_http, direct, "GET {target}");
     }
 
@@ -1032,8 +1058,7 @@ fn s4_bot_chat_ask_form_iam_admission_parity() {
         "/api/iam/bindings".into(),
         "/api/iam/audit-wakes".into(),
     ] {
-        let over_http = http(&srv, common::TOKEN, "GET", &target, Value::Null);
-        let direct = dispatch(&host, &owner, "GET", &target, Value::Null);
+        let (over_http, direct) = owner_read_pair(&srv, &host, &owner, &target);
         assert_eq!(over_http, direct, "GET {target}");
     }
 

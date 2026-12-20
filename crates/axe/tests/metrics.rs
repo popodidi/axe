@@ -247,16 +247,21 @@ fn over_the_connection_cap_answers_503_and_counts_it() {
     };
     assert!(reply.contains("\r\nRetry-After: 1\r\n"), "{reply}");
     // Free slots, then the scrape gets through and shows the rejection.
+    // Slots free as the server sees the closes, so a scrape can still meet
+    // the cap; each 503 it gets is one more counted rejection.
     held.truncate(200);
+    let mut rejected = 1;
     let deadline = Instant::now() + Duration::from_secs(10);
     let body = loop {
-        if let Ok(r) = ureq::get(&format!("{}/metrics", srv.url)).call() {
-            break r.into_string().unwrap();
+        match ureq::get(&format!("{}/metrics", srv.url)).call() {
+            Ok(r) => break r.into_string().unwrap(),
+            Err(ureq::Error::Status(503, _)) => rejected += 1,
+            Err(_) => {}
         }
         assert!(Instant::now() < deadline, "server never freed a slot");
         std::thread::sleep(Duration::from_millis(50));
     };
-    assert_eq!(gauge(&body, "axe_connections_rejected_total"), 1);
+    assert_eq!(gauge(&body, "axe_connections_rejected_total"), rejected);
     assert!(gauge(&body, "axe_connections") >= 201);
     drop(held);
 }
