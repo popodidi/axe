@@ -75,6 +75,9 @@ export const MODEL_READY = "The speech model is ready: click the microphone or h
 export const TOO_SHORT = "Too short to transcribe: hold for at least a second";
 export const NO_SOUND = "No sound from the microphone: check it in the voice options or in System Settings > Privacy & Security > Microphone";
 export const NO_SPEECH = "No speech heard: nothing was added";
+/** Single-line editor host is ~29px (21px line-height + 8px padding; ~32px with inline pills);
+ *  two lines is >= 48px. Observing past 38px avoids thrash and catches wrapped text cleanly. */
+const MULTILINE_HEIGHT_PX = 38;
 const now = () => Date.now();
 const bump = (run: { current: number }) => ++run.current;
 
@@ -289,8 +292,31 @@ export function Composer({
   const sourceId = useRef(newKey());
   const lastAppliedRev = useRef(0);
   const localKey = useRef<{ key: string; text: string; reply?: number; atts: string } | null>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [wrappedMultiline, setWrappedMultiline] = useState(false);
   const editor = useRef<MentionEditorHandle>(null);
   const picker = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const host = rowRef.current?.querySelector<HTMLElement>("[data-composer-host]");
+    if (!host) return;
+    const sync = (height: number) => {
+      const next = height > MULTILINE_HEIGHT_PX;
+      setWrappedMultiline((prev) => (prev === next ? prev : next));
+    };
+    sync(host.getBoundingClientRect().height);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+      sync(height);
+    });
+    ro.observe(host);
+    return () => ro.disconnect();
+  }, []);
+
+  const multiline = !voice && (text.includes("\n") || wrappedMultiline);
   /** Bumped on ephemeral draft-thread unmount so late upload completions cannot race. */
   const localGen = useRef(0);
   /** Per-attachment latest upload attempt token for ephemeral draft threads (`chatId === null`). */
@@ -826,7 +852,13 @@ export function Composer({
           }}
         />
       )}
-      <div className={styles.row} data-voice={voice?.phase}>
+      <div
+        ref={rowRef}
+        className={styles.row}
+        data-composer-row=""
+        data-multiline={multiline ? "true" : undefined}
+        data-voice={voice?.phase}
+      >
         {voice && <VoiceStrip voice={voice} now={now} onCancel={cancelVoice} onDone={() => void stopVoice()} />}
         {!voice && (
           <>

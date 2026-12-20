@@ -92,6 +92,7 @@
 .row[data-highlighted] {
   border: var(--pill-selected-border);
   background: var(--pill-selected-bg);
+  background-clip: padding-box;
   box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
   color: var(--text-primary);
   font-weight: var(--weight-semibold);

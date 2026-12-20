@@ -34,6 +34,29 @@ node's WebSocket without storing them (`run_log.rs`, `relay_log` in `server.rs`)
 A node that registers with `relay_ids` gets many relayed queries (log
 reads, tunnel opens) at once, each with a request id it echoes; an older
 node gets one at a time (`axe-server` `server/node_link.rs`).
+
+**Push dispatch and fencing.** A node that registers with `push_dispatch`
+(and `relay_ids`; `[node] push_dispatch`, on by default) no longer polls
+for work: the server's scheduler (`axe-server` `server/scheduler.rs`)
+offers each ready task or bot wake to the node it is placed on over the
+node's WebSocket (`dispatch_task`, `dispatch_bot`), and the node answers
+`accepted` or why not (`busy`, `draining`, ...) and reports its free slots
+(`node_telemetry`). Each offer takes a lease on the work under a new,
+ever-increasing fence (`work_leases`, `lease.rs`); the node names that
+fence on every operation of the run and on its run token, and any older
+fence is refused (409 `stale_fence`), so a unit of work never runs on two
+nodes at once. A bot run's lease lasts 60 s and is renewed while the
+node's link answers; when it lapses (the node is cut off), the server ends
+the run `fenced`, revokes its token and queues its wakes again, and tells
+the node to cancel it when the link is back (`cancel_run`). The node kills
+its pushed bot runs itself after 45 s with no word from the server
+(`axe-node` `push.rs`), before the lease can lapse. A task run's lease
+lasts as long as its claim. After a server restart, leases are not
+expired for 60 s while nodes reconnect and report their live runs
+(`reattach_runs`). A node without the capability (an older release, or
+`push_dispatch = false`) keeps polling, and the server keeps pushed work
+out of its polls. Placement is unchanged: work goes to the node it is
+bound to.
 Beside each log the node keeps when it saw each line, the run's user
 prompt and its system prompt or run instructions; the run page's details
 (`/api/runs/<id>/meta`, `/api/bot-runs/<id>/meta`) join them with the run's

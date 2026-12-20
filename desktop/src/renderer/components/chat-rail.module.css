@@ -305,6 +305,7 @@
   border: var(--pill-selected-border);
   border-radius: var(--chat-rail-radius);
   background: var(--pill-selected-bg);
+  background-clip: padding-box;
   box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
   opacity: 0;
   pointer-events: none;
@@ -359,6 +360,7 @@
 .primaryWrap[data-selected] {
   border: var(--pill-selected-border);
   background: var(--pill-selected-bg);
+  background-clip: padding-box;
   box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
 }
 .listStage[data-pill-managed] .primaryWrap[data-selected] {
@@ -636,6 +638,7 @@
 .threadItem[data-selected] {
   border: var(--pill-selected-border);
   background: var(--pill-selected-bg);
+  background-clip: padding-box;
   box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
@@ -751,6 +754,7 @@
 .roItem[data-selected] {
   border: var(--pill-selected-border);
   background: var(--pill-selected-bg);
+  background-clip: padding-box;
   box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
   color: var(--text-primary);
   font-weight: var(--weight-semibold);

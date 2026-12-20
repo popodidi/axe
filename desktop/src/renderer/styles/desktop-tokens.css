@@ -125,16 +125,17 @@
   --rail-mini-glyph: 12px;
   --rail-eye-glyph: 14px;
   --popover-thread-dot: 6px;
-  /* Scoped liquid-glass-like selected pill tokens (expressive list-selection
-     surfaces only: chat sidebar, ⌘K, local title switchers). Pure CSS
-     luminance gradient + top specular + rim + soft depth; zero backdrop blur. */
-  --pill-selected-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.125) 0%, rgba(255, 255, 255, 0.058) 100%);
-  --pill-selected-border: 1px solid rgba(255, 255, 255, 0.13);
-  --pill-selected-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  --pill-selected-shadow: 0 2px 8px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.28);
-  --pill-focus-border: 1px solid rgba(255, 255, 255, 0.15);
-  --pill-selected-focus-border: 1px solid rgba(255, 255, 255, 0.26);
-  --pill-ancestor-bg: rgba(255, 255, 255, 0.045);
+  /* Scoped Apple Liquid Glass selection pill tokens (expressive list-selection
+     surfaces only: chat sidebar, ⌘K, local title switchers). Pure CSS airy
+     translucent lensing gradient + single hairline specular rim (zero double
+     banding) + restrained contact depth; zero backdrop blur for 60fps motion. */
+  --pill-selected-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.088) 0%, rgba(255, 255, 255, 0.044) 55%, rgba(255, 255, 255, 0.056) 100%);
+  --pill-selected-border: 1px solid transparent;
+  --pill-selected-highlight: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 0.5px 0 rgba(255, 255, 255, 0.28), inset 0 -0.5px 0 rgba(255, 255, 255, 0.06);
+  --pill-selected-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 0.5px 1px rgba(0, 0, 0, 0.14);
+  --pill-focus-border: 1px solid rgba(255, 255, 255, 0.16);
+  --pill-selected-focus-border: 1px solid rgba(255, 255, 255, 0.28);
+  --pill-ancestor-bg: rgba(255, 255, 255, 0.036);
   /* Local title navigation & scoped thread popovers. */
   --popover-width-chat: 280px;
   --popover-width-thread: 308px;
@@ -220,6 +221,7 @@
   /* The composer dock: messages fade out under it instead of clipping. */
   --dock-fade: 28px;
   --shadow-composer: 0 4px 16px #00000047, 0 1px 2px #0000003d;
+  --shadow-composer-focus: var(--composer-focus-halo), 0 4px 18px #00000052, 0 1px 2px #0000003d;
   --attachment-thumb: 28px;
   --attachment-text-max: 264px;
   --attachment-icon: 16px;
@@ -229,11 +231,20 @@
   --send-rise: 10px;
   --arrive-rise: 4px;
   --send-duration: 220ms;
-  /* The composer sits inset from the enclosing panel with balanced side/bottom
-     padding and a concentric corner radius (panel radius - inset). */
-  --composer-inset: var(--space-12px);
-  --composer-inset-side: var(--space-1);
-  --composer-radius: calc(var(--companion-radius-side) - var(--composer-inset-side));
+  /* Option A floating HUD capsule composer: independent 24px single-line pill
+     that eases to 18px on multiline, with wide/narrow insets and restrained
+     neutral focus border + halo. */
+  --composer-radius-single: 24px;
+  --composer-radius-multi: 18px;
+  --composer-inset-wide: 14px;
+  --composer-inset-narrow: 10px;
+  --composer-inset: var(--composer-inset-wide);
+  --composer-optical-indent: 6px;
+  --composer-border-color: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --composer-border: 1px solid var(--composer-border-color);
+  --composer-border-hover: color-mix(in srgb, var(--text-primary) 19%, transparent);
+  --composer-border-focus: color-mix(in srgb, var(--text-primary) 26%, transparent);
+  --composer-focus-halo: 0 0 0 3px color-mix(in srgb, var(--text-primary) 6%, transparent);
   --composer-max-height: 132px;
   --message-radius: 12px;
   /* Long sent message preview cap: bounded to a fraction of the viewport so a
@@ -343,17 +354,22 @@
   --reply-bubble-bg: var(--surface-nav);
   --reply-bubble-hover: var(--surface-selected);
   --reply-bubble-border: 1px solid #0000000d;
+  --composer-border-color: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --composer-border-hover: color-mix(in srgb, var(--text-primary) 18%, transparent);
+  --composer-border-focus: color-mix(in srgb, var(--text-primary) 24%, transparent);
+  --composer-focus-halo: 0 0 0 3px color-mix(in srgb, var(--text-primary) 5%, transparent);
   --shadow-composer: 0 4px 16px #00000014, 0 1px 2px #0000000f;
+  --shadow-composer-focus: var(--composer-focus-halo), 0 4px 16px #00000018, 0 1px 2px #0000000f;
   --dot-color: #000000;
   --dot-alpha: 0.075;
   --dot-hover-alpha: 0.32;
-  --pill-selected-bg: linear-gradient(180deg, #ffffff 0%, #f7f7f9 100%);
-  --pill-selected-border: 1px solid rgba(0, 0, 0, 0.09);
-  --pill-selected-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.98);
-  --pill-selected-shadow: 0 2px 6px rgba(0, 0, 0, 0.075), 0 1px 2px rgba(0, 0, 0, 0.045);
-  --pill-focus-border: 1px solid rgba(0, 0, 0, 0.18);
-  --pill-selected-focus-border: 1px solid rgba(0, 0, 0, 0.28);
-  --pill-ancestor-bg: rgba(0, 0, 0, 0.04);
+  --pill-selected-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(235, 238, 244, 0.56) 100%);
+  --pill-selected-border: 1px solid transparent;
+  --pill-selected-highlight: inset 0 0 0 0.5px rgba(0, 0, 0, 0.105), inset 0 0.75px 0 rgba(255, 255, 255, 0.98), inset 0 -0.5px 0 rgba(0, 0, 0, 0.045);
+  --pill-selected-shadow: 0 1px 2px rgba(0, 0, 0, 0.055), 0 0.5px 1px rgba(0, 0, 0, 0.03);
+  --pill-focus-border: 1px solid rgba(0, 0, 0, 0.16);
+  --pill-selected-focus-border: 1px solid rgba(0, 0, 0, 0.26);
+  --pill-ancestor-bg: rgba(0, 0, 0, 0.035);
   --settings-nav-hover-bg: rgba(0, 0, 0, 0.035);
   --settings-nav-selected-bg: rgba(0, 0, 0, 0.065);
   --settings-nav-selected-border: 1px solid transparent;
@@ -381,24 +397,28 @@
     --watch-ring: inset 0 0 0 2px var(--rc-accent);
     --drive-ring: inset 0 0 0 2.5px var(--rc-accent);
     --pill-selected-bg: #2b2b2d;
-    --pill-selected-border: 1.5px solid var(--border-control);
+    --pill-selected-border: 1.5px solid var(--border-control-color);
     --pill-selected-highlight: inset 0 0 0 0 transparent;
     --pill-selected-shadow: none;
     --pill-ancestor-bg: var(--surface-2);
     --settings-nav-selected-bg: var(--surface-selected);
     --settings-nav-selected-border: 1px solid var(--border-control-color);
+    --composer-border-focus: var(--border-control-color);
+    --composer-focus-halo: 0 0 0 2px var(--border-control-color);
   }
   :root[data-theme="light"] {
     --rc-accent: #1d4ed8;
     --watch-ring: inset 0 0 0 2px var(--rc-accent);
     --drive-ring: inset 0 0 0 2.5px var(--rc-accent);
     --pill-selected-bg: #ffffff;
-    --pill-selected-border: 1.5px solid var(--border-control);
+    --pill-selected-border: 1.5px solid var(--border-control-color);
     --pill-selected-highlight: inset 0 0 0 0 transparent;
     --pill-selected-shadow: none;
     --pill-ancestor-bg: var(--surface-2);
     --settings-nav-selected-bg: var(--surface-selected);
     --settings-nav-selected-border: 1px solid var(--border-control-color);
+    --composer-border-focus: var(--border-control-color);
+    --composer-focus-halo: 0 0 0 2px var(--border-control-color);
   }
 }
 

@@ -286,6 +286,7 @@
 .item[aria-selected="true"] {
   border: var(--pill-selected-border);
   background: var(--pill-selected-bg);
+  background-clip: padding-box;
   box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
 }
 .item[data-readonly] {

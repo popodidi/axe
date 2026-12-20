@@ -67,7 +67,7 @@
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  margin-inline: var(--space-1);
+  margin-inline: var(--composer-optical-indent);
   padding: var(--space-4px) var(--space-4px) var(--space-4px) var(--space-12px);
   color: var(--text-secondary);
   font-size: var(--text-control);
@@ -103,7 +103,7 @@
   width: var(--icon-button);
   height: var(--icon-button);
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;

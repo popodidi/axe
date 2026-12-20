@@ -335,13 +335,16 @@ class TestPerfGateCompare(unittest.TestCase):
         self.assertEqual(v_ok["verdict"], "pass")
         self.assertTrue(v_ok["validity_checks"]["hosted_calibration_valid"])
 
-    def test_committed_provisional_baselines_fail_closed_for_hosted_release(self) -> None:
+    def test_committed_hosted_baselines_pass_calibration_check(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
         for rel in ("web/perf/baseline.ubuntu-xvfb.json", "desktop/perf/baseline.ubuntu-xvfb.json"):
             baseline = json.loads((repo_root / rel).read_text(encoding="utf-8"))
+            self.assertEqual(perf_gate.validate_baseline(baseline), [], f"{rel} schema invalid")
             cal = perf_gate.evaluate_hosted_calibration(baseline)
-            self.assertFalse(cal["hosted_calibration_valid"], f"{rel} must not claim hosted calibration")
-            self.assertEqual(cal["calibration_status"], "provisional_uncalibrated_hosted")
+            self.assertTrue(cal["hosted_calibration_valid"], f"{rel} failed hosted calibration: {cal['errors']}")
+            self.assertEqual(cal["calibration_status"], "calibrated_hosted")
+            self.assertEqual(cal["calibration_environment"], "github-hosted-ubuntu-latest")
+            self.assertGreaterEqual(cal["sample_runs"], 3)
 
 
 if __name__ == "__main__":

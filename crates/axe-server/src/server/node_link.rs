@@ -443,6 +443,8 @@ where
             sender,
         },
     );
+    // A push node gets work again once it tells its room (`scheduler.rs`).
+    st.push.notify();
     let result = if mux {
         multiplexed(st, ws, link, receiver, stop).await
     } else {
@@ -454,6 +456,8 @@ where
         .is_some_and(|s| s.connection == connection)
     {
         relay.remove(&link.id);
+        drop(relay);
+        st.push.disconnected(&link.id);
     }
     result
 }
@@ -502,9 +506,35 @@ where
     }
 }
 
+/// Whether `query` is a pushed dispatch (`scheduler.rs`): the node answers
+/// it once it claimed the work, which may take longer than a query, so its
+/// reply does not count toward the link's liveness; it lapses after the
+/// offer's lease ([`axe_core::lease::dispatch_ttl`]) instead.
+fn patient(query: &serde_json::Value) -> bool {
+    matches!(
+        query["kind"].as_str(),
+        Some("dispatch_task" | "dispatch_bot")
+    )
+}
+
+/// A frame the node sends unasked (no `rid`, store doc §3.4):
+/// `node_telemetry` (its room, at once on a change) and `reattach_runs`
+/// (its open runs after a reconnect). Anything else is an error.
+fn unasked(st: &Arc<State>, link: &Link, frame: &serde_json::Value) -> Result<()> {
+    match frame["kind"].as_str() {
+        Some("node_telemetry") => {
+            st.push.telemetry(&link.id, &frame["telemetry"]);
+            Ok(())
+        }
+        Some("reattach_runs") => db(|| super::scheduler::reattach(st, &link.id, frame)),
+        _ => bail!("a reply without its rid"),
+    }
+}
+
 /// Up to [`IN_FLIGHT`] queries out at once, each with its `rid`; a reply
 /// goes to the job its `rid` names. The oldest query unanswered for
-/// [`IDLE`] ends the link, as a late lockstep reply does.
+/// [`IDLE`] ends the link, as a late lockstep reply does (a pushed
+/// dispatch only lapses: [`patient`]).
 async fn multiplexed<S>(
     st: &Arc<State>,
     ws: WebSocketStream<S>,
@@ -518,14 +548,22 @@ where
     let (mut sink, mut stream) = ws.split();
     // rid -> (sent at, the job; `None` for a heartbeat).
     let mut pending: HashMap<u64, (Instant, Option<Job>)> = HashMap::new();
+    // Pushed dispatches out, by rid: when each lapses.
+    let mut offers: HashMap<u64, Instant> = HashMap::new();
+    let offer_ttl = Duration::from_secs(axe_core::lease::dispatch_ttl() as u64);
     let mut rid: u64 = 0;
     let mut sent = Instant::now();
     // The last lease renewal and aborts read; `None`: due now.
     let mut renewed: Option<Instant> = None;
     let mut read: Option<Instant> = None;
     loop {
-        let oldest = pending.values().map(|(at, _)| *at).min();
-        let deadline = oldest.unwrap_or(sent) + IDLE;
+        let oldest = pending
+            .iter()
+            .filter(|(rid, _)| !offers.contains_key(rid))
+            .map(|(_, (at, _))| *at)
+            .min();
+        let lapse = offers.values().min().copied();
+        let deadline = (oldest.unwrap_or(sent) + IDLE).min(lapse.unwrap_or(sent + IDLE));
         let job = tokio::select! {
             _ = stopped(&mut stop) => return Ok(()),
             next = receiver.recv(), if pending.len() < IN_FLIGHT => match next {
@@ -538,14 +576,27 @@ where
                     continue;
                 }
                 let mut response: serde_json::Value = serde_json::from_str(message.to_text()?)?;
-                let id = response
+                let Some(id) = response
                     .as_object_mut()
                     .and_then(|o| o.remove("rid"))
                     .and_then(|r| r.as_u64())
-                    .context("a reply without its rid")?;
+                else {
+                    unasked(st, link, &response)?;
+                    continue;
+                };
+                offers.remove(&id);
                 if let Some((_, job)) = pending.remove(&id) {
                     if renewed.is_none_or(|t| t.elapsed() >= REFRESH) {
                         db(|| remote::heartbeat(&st.conn(), &link.id, &link.generation))?;
+                        // Its running bot leases last while it answers (OD-5).
+                        db(|| {
+                            axe_core::lease::renew(
+                                &st.conn(),
+                                &link.id,
+                                remote::epoch(),
+                                axe_core::lease::run_ttl(),
+                            )
+                        })?;
                         renewed = Some(Instant::now());
                     }
                     if let Some(job) = job {
@@ -555,8 +606,21 @@ where
                 continue;
             },
             _ = tokio::time::sleep_until(deadline.into()) => {
-                if oldest.is_some() {
+                if oldest.is_some_and(|o| o + IDLE <= Instant::now()) {
                     bail!("the node did not answer in time");
+                }
+                // Dispatches the node never answered: refused by silence.
+                let now = Instant::now();
+                let lapsed: Vec<u64> =
+                    offers.iter().filter(|(_, at)| **at <= now).map(|(r, _)| *r).collect();
+                for r in &lapsed {
+                    offers.remove(r);
+                    if let Some((_, Some(job))) = pending.remove(r) {
+                        (job.reply)(json!({"status": "timeout"}));
+                    }
+                }
+                if !lapsed.is_empty() || oldest.is_some() {
+                    continue;
                 }
                 None
             },
@@ -580,6 +644,9 @@ where
             .await
             .context("sending to the node timed out")??;
         sent = Instant::now();
+        if patient(&query) {
+            offers.insert(rid, sent + offer_ttl);
+        }
         pending.insert(rid, (sent, job));
     }
 }

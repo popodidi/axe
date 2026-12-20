@@ -198,4 +198,66 @@ test.describe("Composer newline insertion and Backspace/Delete (real Chromium)",
     await page.keyboard.press("Backspace");
     expect(await paragraphTexts(thread)).toEqual(["thread athread b"]);
   });
+
+  test("floating capsule composer transitions 24px -> 18px on multiline with bottom-anchored circular controls", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+
+    const primaryRow = page.locator('[data-testid="hud"] [data-pane="primary"] [data-composer-row]');
+    const primary = page.locator('[data-testid="hud"] [data-pane="primary"] [data-composer="primary"]');
+    await expect(primaryRow).toBeVisible();
+
+    // Side chat (narrow) uses 10px inset and 24px single-line capsule.
+    await expect(primaryRow).not.toHaveAttribute("data-multiline", "true");
+    const sideSingle = await primaryRow.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      const plus = el.querySelector<HTMLElement>('button[aria-label="Attach files"]')!;
+      return {
+        borderRadius: cs.borderRadius,
+        alignItems: cs.alignItems,
+        minHeight: cs.minHeight,
+        plusRadius: getComputedStyle(plus).borderRadius,
+      };
+    });
+    expect(sideSingle.borderRadius).toBe("24px");
+    expect(sideSingle.alignItems).toBe("center");
+    expect(sideSingle.minHeight).toBe("48px");
+    expect(sideSingle.plusRadius).toBe("99px");
+    expect(await primaryRow.evaluate((el) => getComputedStyle(el.parentElement!).paddingBottom)).toBe("10px");
+
+    // Soft-wrapped long single paragraph triggers data-multiline="true" -> 18px + flex-end.
+    await primary.click();
+    await page.keyboard.type(
+      "This single paragraph is long enough to wrap onto multiple lines inside the narrow side chat composer without pressing Enter.",
+    );
+    await expect(primaryRow).toHaveAttribute("data-multiline", "true");
+    const sideMulti = await primaryRow.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { borderRadius: cs.borderRadius, alignItems: cs.alignItems };
+    });
+    expect(sideMulti.borderRadius).toBe("18px");
+    expect(sideMulti.alignItems).toBe("flex-end");
+
+    // Clearing back to single line restores 24px + center alignment.
+    await page.keyboard.press(`${MOD}+a`);
+    await page.keyboard.press("Backspace");
+    await expect(primaryRow).not.toHaveAttribute("data-multiline", "true");
+    expect(await primaryRow.evaluate((el) => getComputedStyle(el).borderRadius)).toBe("24px");
+
+    // Expand to Full-area: wide primary uses 14px inset, thread pane stays 10px.
+    await page.getByTestId("chrome-chat-layout").click();
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+    expect(await primaryRow.evaluate((el) => getComputedStyle(el.parentElement!).paddingBottom)).toBe("14px");
+
+    const msg = page.locator('[data-pane="primary"] [role="log"] article').first();
+    await msg.hover();
+    await msg.getByRole("button", { name: "Reply in thread" }).click();
+    const threadRow = page.locator('[data-pane="thread"] [data-composer-row]');
+    await expect(threadRow).toBeVisible();
+    expect(await threadRow.evaluate((el) => getComputedStyle(el.parentElement!).paddingBottom)).toBe("10px");
+    expect(await threadRow.evaluate((el) => getComputedStyle(el).borderRadius)).toBe("24px");
+  });
 });

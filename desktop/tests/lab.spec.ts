@@ -666,8 +666,8 @@ for (const scheme of ["dark", "light"] as const) {
     const thumb = page.getByTestId("attachment-thumb");
     await expect(thumb).toBeVisible();
     await expect.poll(() => thumb.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(64);
-    // The composer nests concentrically inside the companion panel (panel
-    // radius minus inset), with balanced side/bottom insets and no focus ring.
+    // Option A floating capsule: independent 24px single-line pill with
+    // balanced side/bottom insets and no focus ring.
     const shape = (sel: string) =>
       page.locator(sel).evaluate((el) => {
         const cs = getComputedStyle(el);
@@ -689,7 +689,7 @@ for (const scheme of ["dark", "light"] as const) {
     });
     expect(rowShape.padLeft).toBe(rowShape.padBottom);
     expect(rowShape.padRight).toBe(rowShape.padBottom);
-    expect(rowShape.radius).toBe(panelShape.radius - rowShape.padBottom);
+    expect(rowShape.radius).toBe(24);
     expect(rowShape.bg).toBe(panelShape.bg);
     expect(rowShape.border).toBe(panelShape.border);
     expect(rowShape.outline).toBe("none");

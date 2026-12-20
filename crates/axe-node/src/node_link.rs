@@ -25,6 +25,10 @@ pub struct Journal {
     /// Bot run logs, keyed by bot run id (a separate id space from task runs).
     #[serde(default)]
     pub bot_logs: BTreeMap<i64, LocalLog>,
+    /// Fences of pushed work (`push::fence_key`: `task:<id>`, `run:<id>`,
+    /// `bot_run:<id>`): each operation of that work names its fence.
+    #[serde(default)]
+    pub fences: BTreeMap<String, i64>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct LocalLog {
@@ -60,6 +64,8 @@ pub struct Store {
     /// Its speech-to-text models (`stt.rs`): reported on register and with
     /// admission, installed on the server's relayed jobs.
     pub stt: crate::stt::Stt,
+    /// Pushed dispatch (`push.rs`).
+    pub push: Arc<crate::push::Push>,
 }
 
 /// A server-side drain ([`Store::server_drain`]).
@@ -105,6 +111,13 @@ pub fn save(path: &Path, journal: &Journal) -> Result<()> {
     std::fs::File::open(path.parent().context("journal parent")?)?.sync_all()?;
     Ok(())
 }
+/// How often the control socket sends what the node loop queued: its read
+/// timeout.
+const OUTBOX_EVERY: Duration = Duration::from_millis(100);
+/// The link ends after this long without a frame from the server (which
+/// sends a heartbeat at least every 10 s).
+const SILENT: Duration = Duration::from_secs(20);
+
 /// The recovery command an operator runs after a node stopped mid-run.
 const RECONCILE: &str = "axe node --reconcile-note '<note>'";
 
@@ -274,12 +287,41 @@ impl Store {
             server_drain: Arc::default(),
             instance: uuid::Uuid::new_v4().to_string(),
             stt: crate::stt::Stt::new(crate::transcribe::default_dir()),
+            push: Arc::default(),
         })
+    }
+
+    /// The fence pushed work `key` runs under (`push::fence_key`).
+    pub fn fence(&self, key: &str) -> Option<i64> {
+        self.journal.lock().unwrap().fences.get(key).copied()
+    }
+
+    /// Records the fence of pushed work `key`.
+    pub fn set_fence(&self, key: String, fence: i64) -> Result<()> {
+        let mut j = self.journal.lock().unwrap();
+        j.fences.insert(key, fence);
+        save(&self.path, &j)
+    }
+
+    /// Forgets pushed work `key`'s fence: it ended.
+    pub fn drop_fence(&self, key: &str) -> Result<()> {
+        let mut j = self.journal.lock().unwrap();
+        if j.fences.remove(key).is_some() {
+            save(&self.path, &j)?;
+        }
+        Ok(())
     }
     pub fn request<T: serde::de::DeserializeOwned>(&self, op: &str, body: Value) -> Result<T> {
         let durable = journaled(op);
+        let mut body = body;
         let request = {
             let mut j = self.journal.lock().unwrap();
+            // Pushed work names its lease's fence (`push::fence_key`).
+            if body.get("fence").is_none() {
+                if let Some(f) = crate::push::fence_key(op, &body).and_then(|k| j.fences.get(&k)) {
+                    body["fence"] = json!(f);
+                }
+            }
             // `sent_at` stays the same on every resend: the server refuses a
             // resend too old for its replay cache (`remote::OperationExpired`).
             let v = json!({"dispatcher":j.id,"generation":j.generation,"operation_id":uuid::Uuid::new_v4().to_string(),"op":op,"body":body,"sent_at":epoch()});
@@ -299,6 +341,10 @@ impl Store {
                     let mut j = self.journal.lock().unwrap();
                     if durable {
                         j.pending = None;
+                    }
+                    let ended = ended_fence(op, &request["body"]);
+                    let dropped = ended.is_some_and(|k| j.fences.remove(&k).is_some());
+                    if durable || dropped {
                         save(&self.path, &j)?;
                     }
                     return Ok(serde_json::from_value(v)?);
@@ -310,10 +356,22 @@ impl Store {
                     // Refused at the protocol gate, before the server read
                     // it: nothing was applied, so nothing stays pending (a
                     // node paused on skew restarts or upgrades cleanly).
-                    if durable && crate::version::UpgradeRequired::of(&e).is_some() {
+                    let stale = crate::push::stale_fence(&e);
+                    if durable && (stale || crate::version::UpgradeRequired::of(&e).is_some()) {
                         let mut j = self.journal.lock().unwrap();
                         j.pending = None;
                         save(&self.path, &j)?;
+                    }
+                    // The work's lease moved on (the server fenced it): the
+                    // operation applies to nothing, as an empty answer.
+                    if stale {
+                        axe_core::warn!("axe node: {op}: {e}");
+                        if let Some(k) = ended_fence(op, &request["body"]) {
+                            self.drop_fence(&k)?;
+                        }
+                        return serde_json::from_value(Value::Null)
+                            .or_else(|_| serde_json::from_value(json!(false)))
+                            .map_err(|_| e);
                     }
                     if !crate::client::retryable(&e) {
                         return Err(e);
@@ -342,6 +400,18 @@ impl Store {
     }
 }
 
+/// The fence key whose work operation `op` ends: a run's at its finish, a
+/// task's claim when released, blocked or done by its pre-check (a task's
+/// claim after its run's finish is the node loop's to drop: it may retry).
+fn ended_fence(op: &str, body: &Value) -> Option<String> {
+    match op {
+        "finish" | "bot_finish" | "release" | "block" | "pre_check_done" => {
+            crate::push::fence_key(op, body)
+        }
+        _ => None,
+    }
+}
+
 /// The reply for a finished run whose log is gone from the node: log
 /// retention pruned it (`retention.rs`). Its usage stays in the server.
 fn pruned() -> Value {
@@ -366,6 +436,12 @@ impl Store {
         let node_jobs = Arc::clone(&self.runtime_jobs);
         let stt = self.stt.clone();
         let auto_upgrade = cfg.node.auto_upgrade.as_str();
+        let push = Arc::clone(&self.push);
+        let push_wanted = cfg.node.push_dispatch;
+        {
+            let (push, stop) = (Arc::clone(&self.push), Arc::clone(&self.stop));
+            std::thread::spawn(move || crate::push::watch(push, stop));
+        }
         // Tunnels: the node's own target policy, and how it dials back.
         let tunnel_policy = Arc::new(crate::tunnel::Policy::new(&cfg.tunnels.allow, &base));
         let tunnel_server = crate::tunnel::Server {
@@ -431,8 +507,19 @@ impl Store {
                             "instance": instance,
                             // Its speech-to-text models (`stt.rs`).
                             "stt": stt.report(),
+                            // It takes pushed work (`push.rs`, OD-6).
+                            "push_dispatch": push_wanted,
                         }),
                     )?;
+                    // A server without push dispatch says nothing: poll.
+                    let pushed = push_wanted && registered["push_dispatch"] == true;
+                    if push.on() != pushed {
+                        axe_core::info!(
+                            "axe node: dispatch mode {}",
+                            if pushed { "push" } else { "pull" }
+                        );
+                    }
+                    push.on.store(pushed, Ordering::SeqCst);
                     set_drain(&server_drain, ServerDrain::of(&registered));
                     // A server before per-node models says nothing.
                     if let Some(m) = registered.get("stt_model") {
@@ -493,13 +580,16 @@ impl Store {
                         Some(socket_config()),
                         3,
                     )?;
+                    // Short reads: between them the socket sends what the
+                    // node loop queued (`push.rs`); silence past `SILENT`
+                    // ends the link, as the old 20 s read timeout did.
                     match ws.get_mut() {
                         tungstenite::stream::MaybeTlsStream::Plain(s) => {
-                            s.set_read_timeout(Some(Duration::from_secs(20)))?;
+                            s.set_read_timeout(Some(OUTBOX_EVERY))?;
                             s.set_write_timeout(Some(Duration::from_secs(10)))?;
                         }
                         tungstenite::stream::MaybeTlsStream::Rustls(s) => {
-                            s.sock.set_read_timeout(Some(Duration::from_secs(20)))?;
+                            s.sock.set_read_timeout(Some(OUTBOX_EVERY))?;
                             s.sock.set_write_timeout(Some(Duration::from_secs(10)))?;
                         }
                         _ => bail!("unsupported dispatcher transport"),
@@ -508,7 +598,31 @@ impl Store {
                         let _ = ready_tx.send(Ok(()));
                         first = false;
                     }
+                    push.heard();
+                    push.reconnected();
+                    if push.on() {
+                        // Its open pushed runs, for the server to confirm or fence.
+                        let frame = {
+                            let j = journal.lock().unwrap();
+                            let open = |l: &BTreeMap<i64, LocalLog>| -> Vec<i64> {
+                                l.iter()
+                                    .filter(|(_, l)| !l.finished)
+                                    .map(|(r, _)| *r)
+                                    .collect()
+                            };
+                            crate::push::reattach_frame(
+                                &j.fences,
+                                &open(&j.logs),
+                                &open(&j.bot_logs),
+                            )
+                        };
+                        push.send(frame);
+                    }
+                    let mut last = std::time::Instant::now();
                     while !stop.load(Ordering::SeqCst) {
+                        for frame in push.take_outbox() {
+                            ws.send(tungstenite::Message::text(frame.to_string()))?;
+                        }
                         let message = match ws.read() {
                             Ok(m) => m,
                             // A child's exit (SIGCHLD: an agent, a service,
@@ -521,8 +635,22 @@ impl Store {
                             {
                                 continue
                             }
+                            // The short read timeout: send, then read again.
+                            Err(tungstenite::Error::Io(e))
+                                if matches!(
+                                    e.kind(),
+                                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                                ) =>
+                            {
+                                if last.elapsed() >= SILENT {
+                                    bail!("the server sent nothing for {}s", SILENT.as_secs());
+                                }
+                                continue;
+                            }
                             Err(e) => return Err(e.into()),
                         };
+                        last = std::time::Instant::now();
+                        push.heard();
                         if !message.is_text() {
                             continue;
                         }
@@ -537,7 +665,28 @@ impl Store {
                         // `log` reads a task run, `bot_log` a bot run: separate id spaces.
                         // `*_meta` returns the files recorded beside the log instead.
                         let kind = q["kind"].as_str().unwrap_or_default();
-                        let response = if matches!(kind, "log_meta" | "bot_log_meta") {
+                        // Pushed work: the node loop claims it and answers.
+                        if matches!(kind, "dispatch_task" | "dispatch_bot") && push.on() {
+                            push.inbox.lock().unwrap().push_back(crate::push::Dispatch {
+                                rid: q["rid"].clone(),
+                                kind: kind.to_string(),
+                                fence: q["fence_token"].as_i64().unwrap_or_default(),
+                                work: q["work"].clone(),
+                                link: push.link.load(Ordering::SeqCst),
+                            });
+                            continue;
+                        }
+                        let response = if matches!(kind, "dispatch_task" | "dispatch_bot") {
+                            json!({"status": "busy"})
+                        } else if kind == "cancel_run" {
+                            let run = q["run"].as_i64().unwrap_or_default();
+                            let reason = q["reason"].as_str().unwrap_or("stop").to_string();
+                            match q["run_kind"].as_str() {
+                                Some("bot") => push.cancels.lock().unwrap().push((run, reason)),
+                                _ => aborts.lock().unwrap().push(run),
+                            }
+                            json!({"ok": true})
+                        } else if matches!(kind, "log_meta" | "bot_log_meta") {
                             let path = {
                                 let j = journal.lock().unwrap();
                                 let logs = if kind == "bot_log_meta" {

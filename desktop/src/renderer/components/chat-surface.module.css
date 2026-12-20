@@ -1,4 +1,4 @@
-@value chatWide from "../styles/breakpoints.module.css";
+@value chatWide, narrow from "../styles/breakpoints.module.css";
 
 .surface {
   container-name: chat-surface;
@@ -40,6 +40,7 @@
   inset: 0;
   z-index: 3;
   background: var(--surface-overlay);
+  --composer-inset: var(--composer-inset-narrow);
 }
 .threadInner {
   display: flex;
@@ -313,7 +314,7 @@
   background: var(--surface-overlay);
 }
 .dock > [data-testid="bot-status"] {
-  margin: 0 var(--composer-inset);
+  margin: 0 calc(var(--composer-inset) + var(--composer-optical-indent));
 }
 /* Scrolled up: back to the latest, with a count of what arrived meanwhile. */
 .toEnd {
@@ -394,6 +395,12 @@
 /* After the shared button rules: the layout decides back vs close. */
 .close {
   display: none;
+}
+
+@container chat-surface narrow {
+  .primary {
+    --composer-inset: var(--composer-inset-narrow);
+  }
 }
 
 /* Wide: primary left, the thread right, side by side. */

@@ -9,9 +9,11 @@ name: build-desktop
 # calling run's `axe-macos-aarch64` binary (build-macos.yml), and its feed
 # points at the GitHub release `tag` of this repository. The files are
 # checked (version, sha512, the mounted .dmg's app and its `axe`, the
-# signature when signed) and uploaded as the artifact `axe-desktop-<channel>`
-# for the caller to publish. Called by release.yml (beta: v* tags and dry
-# runs) and image.yml (edge: the rolling `edge` prerelease and dry runs).
+# signature when signed), smoke-launched from the packaged .dmg with a clean
+# temporary profile to verify window.axe and the first screen render cleanly,
+# and uploaded as the artifact `axe-desktop-<channel>` for the caller to
+# publish. Called by release.yml (beta: v* tags and dry runs) and image.yml
+# (edge: the rolling `edge` prerelease and dry runs).
 #
 # Unsigned (the default): ad-hoc signed, the whole bundle sealed
 # (desktop/scripts/dist_mac.mjs), and the app only prompts ("Update
@@ -212,6 +214,23 @@ jobs:
           cp "$dmg" "$zip" "$zip.blockmap" "$yml" "$out/"
           (cd "$out" && shasum -a 256 *) | tee -a "$GITHUB_STEP_SUMMARY"
           echo "OUT=$out" >> "$GITHUB_ENV"
+      - name: Smoke-launch packaged app
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          node desktop/scripts/smoke_packaged_app.mjs \
+            --dmg "$OUT/Axe-Desktop-$VERSION-arm64.dmg" \
+            --expect-version "$VERSION" \
+            --timeout-ms 60000 \
+            --diagnostics-dir "$RUNNER_TEMP/desktop-smoke-diagnostics" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: axe-desktop-${{ inputs.channel }}-smoke-diagnostics
+          path: ${{ runner.temp }}/desktop-smoke-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: axe-desktop-${{ inputs.channel }}
