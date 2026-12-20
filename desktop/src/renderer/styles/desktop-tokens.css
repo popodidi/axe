@@ -125,16 +125,17 @@
   --rail-mini-glyph: 12px;
   --rail-eye-glyph: 14px;
   --popover-thread-dot: 6px;
-  /* Scoped liquid-glass-like selected pill tokens (expressive list-selection
-     surfaces only: chat sidebar, ⌘K, local title switchers). Pure CSS
-     luminance gradient + top specular + rim + soft depth; zero backdrop blur. */
-  --pill-selected-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.125) 0%, rgba(255, 255, 255, 0.058) 100%);
-  --pill-selected-border: 1px solid rgba(255, 255, 255, 0.13);
-  --pill-selected-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  --pill-selected-shadow: 0 2px 8px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.28);
-  --pill-focus-border: 1px solid rgba(255, 255, 255, 0.15);
-  --pill-selected-focus-border: 1px solid rgba(255, 255, 255, 0.26);
-  --pill-ancestor-bg: rgba(255, 255, 255, 0.045);
+  /* Scoped Apple Liquid Glass selection pill tokens (expressive list-selection
+     surfaces only: chat sidebar, ⌘K, local title switchers). Pure CSS airy
+     translucent lensing gradient + single hairline specular rim (zero double
+     banding) + restrained contact depth; zero backdrop blur for 60fps motion. */
+  --pill-selected-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.088) 0%, rgba(255, 255, 255, 0.044) 55%, rgba(255, 255, 255, 0.056) 100%);
+  --pill-selected-border: 1px solid transparent;
+  --pill-selected-highlight: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 0.5px 0 rgba(255, 255, 255, 0.28), inset 0 -0.5px 0 rgba(255, 255, 255, 0.06);
+  --pill-selected-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 0.5px 1px rgba(0, 0, 0, 0.14);
+  --pill-focus-border: 1px solid rgba(255, 255, 255, 0.16);
+  --pill-selected-focus-border: 1px solid rgba(255, 255, 255, 0.28);
+  --pill-ancestor-bg: rgba(255, 255, 255, 0.036);
   /* Local title navigation & scoped thread popovers. */
   --popover-width-chat: 280px;
   --popover-width-thread: 308px;
@@ -333,13 +334,13 @@
   --dot-color: #000000;
   --dot-alpha: 0.075;
   --dot-hover-alpha: 0.32;
-  --pill-selected-bg: linear-gradient(180deg, #ffffff 0%, #f7f7f9 100%);
-  --pill-selected-border: 1px solid rgba(0, 0, 0, 0.09);
-  --pill-selected-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.98);
-  --pill-selected-shadow: 0 2px 6px rgba(0, 0, 0, 0.075), 0 1px 2px rgba(0, 0, 0, 0.045);
-  --pill-focus-border: 1px solid rgba(0, 0, 0, 0.18);
-  --pill-selected-focus-border: 1px solid rgba(0, 0, 0, 0.28);
-  --pill-ancestor-bg: rgba(0, 0, 0, 0.04);
+  --pill-selected-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(235, 238, 244, 0.56) 100%);
+  --pill-selected-border: 1px solid transparent;
+  --pill-selected-highlight: inset 0 0 0 0.5px rgba(0, 0, 0, 0.105), inset 0 0.75px 0 rgba(255, 255, 255, 0.98), inset 0 -0.5px 0 rgba(0, 0, 0, 0.045);
+  --pill-selected-shadow: 0 1px 2px rgba(0, 0, 0, 0.055), 0 0.5px 1px rgba(0, 0, 0, 0.03);
+  --pill-focus-border: 1px solid rgba(0, 0, 0, 0.16);
+  --pill-selected-focus-border: 1px solid rgba(0, 0, 0, 0.26);
+  --pill-ancestor-bg: rgba(0, 0, 0, 0.035);
   --settings-nav-hover-bg: rgba(0, 0, 0, 0.035);
   --settings-nav-selected-bg: rgba(0, 0, 0, 0.065);
   --settings-nav-selected-border: 1px solid transparent;
@@ -365,7 +366,7 @@
     --preview-modal-blur: 0px;
     --watch-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 85%, transparent);
     --pill-selected-bg: #2b2b2d;
-    --pill-selected-border: 1.5px solid var(--border-control);
+    --pill-selected-border: 1.5px solid var(--border-control-color);
     --pill-selected-highlight: inset 0 0 0 0 transparent;
     --pill-selected-shadow: none;
     --pill-ancestor-bg: var(--surface-2);
@@ -375,7 +376,7 @@
   :root[data-theme="light"] {
     --watch-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 85%, transparent);
     --pill-selected-bg: #ffffff;
-    --pill-selected-border: 1.5px solid var(--border-control);
+    --pill-selected-border: 1.5px solid var(--border-control-color);
     --pill-selected-highlight: inset 0 0 0 0 transparent;
     --pill-selected-shadow: none;
     --pill-ancestor-bg: var(--surface-2);
