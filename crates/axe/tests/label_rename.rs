@@ -92,8 +92,8 @@ fn fixture(dir: &std::path::Path) -> (Connection, Store, i64) {
     exec(
         &c,
         "INSERT INTO services (owner, name, command, restart, enabled, created_at, updated_at,
-           labels)
-         VALUES ('bot:b', 'feed', 'true', 'never', 1, ?1, ?1, '[\"old\"]')",
+           labels, node)
+         VALUES ('bot:b', 'feed', 'true', 'never', 1, ?1, ?1, '[\"old\"]', 'node:default')",
         [NOW],
     );
     let routine = json!({"name": "r", "cron": "0 9 * * *", "timezone": "UTC",
