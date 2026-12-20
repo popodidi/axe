@@ -63,6 +63,7 @@ export type BrowserEvent =
   | { type: "state"; state: BrowserPaneState }
   | { type: "new_window"; paneId: string; url: string }
   | { type: "focus"; paneId: string }
+  | { type: "escape"; paneId: string }
   | { type: "zoom_shortcut"; action: BrowserZoomAction }
   | { type: "destroyed"; paneId: string };
 
@@ -72,6 +73,8 @@ export type BrowserMountOptions = {
   zoomFactor?: number;
   bounds?: BrowserBounds;
   visible?: boolean;
+  /** When true, mounts as a Preview Modal overlay view that paints above canvas panes and is not occluded by canvas-level occlusion. */
+  overlay?: boolean;
 };
 
 export type BrowserNavigateTarget = {

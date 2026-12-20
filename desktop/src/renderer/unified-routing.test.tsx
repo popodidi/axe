@@ -29,7 +29,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIPBOARD_MIME } from "../shared/draft";
 import { MockApi, botOf, chatOf } from "../test/mock-api";
-import { composerValue, eventually, mountApp } from "../test/render";
+import { composerValue, eventually } from "../test/render";
 import { createWorkspaceStore } from "./workspace-store";
 import { App } from "./app";
 import { createHud } from "./hud-store";
@@ -219,7 +219,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     }
   });
 
-  it("inline message refs, message image & file attachments, and markdown links all open in canvas panes while preserving explicit Download", async () => {
+  it("inline message refs, message image & file attachments, and markdown links open in Preview Modal on normal click while keeping full chat and explicit Download intact", async () => {
     const api = new MockApi();
     seedPrimitives(api);
     api.messages.set(1, []);
@@ -240,47 +240,69 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     app.hud.getState().setForm("full");
     await eventually(() => expect(screen.getByRole("button", { name: /^task:412 / })).toBeTruthy());
 
-    // Inline message refs: task, doc, chat, bot all open in canvas panes (zero openPortal calls).
+    // 1. Inline message refs: task & doc open in Preview Modal without mutating canvas or leaving full chat.
     await app.user.click(screen.getByRole("button", { name: /^task:412 / }));
-    await eventually(() => expect(app.hud.getState().form).toBe("side"));
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
+    await eventually(() => expect(screen.getByTestId("preview-modal")).toBeTruthy());
+    expect(app.hud.getState().preview).toMatchObject({ kind: "task", taskId: 412 });
+    expect(app.hud.getState().form).toBe("full");
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(0);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
 
     await app.user.click(screen.getByRole("button", { name: /^doc:guides\/routing\.md / }));
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.doc"]')).toBeTruthy());
+    await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "doc", path: "guides/routing.md" }));
+    expect(app.hud.getState().form).toBe("full");
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(0);
+    // Backdrop click closes the preview modal.
+    fireEvent.click(screen.getByTestId("preview-modal-backdrop"));
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
 
-    await app.user.click(screen.getByRole("button", { name: /^chat:2 / }));
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.chat"]')).toBeTruthy());
-
-    await app.user.click(screen.getByRole("button", { name: /^bot:ops / }));
-    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.chat"]').length).toBe(2));
-
-    // Missing/denied message ref is disabled and does not open a pane.
-    const paneCountBefore = Object.keys(app.workspace.getState().panes).length;
+    // 2. Missing/denied message ref is disabled and does not open a modal or pane.
     const missingChip = screen.getByRole("button", { name: "task:9999, Not found" });
     expect(missingChip.getAttribute("aria-disabled")).toBe("true");
     await app.user.click(missingChip);
-    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(paneCountBefore);
+    expect(app.hud.getState().preview).toBeNull();
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(0);
 
-    // Message image attachment opens axe.blob in canvas (no lightbox modal).
+    // 3. Message image & file attachments open in the shared Preview Modal, while explicit Download stays intact.
     await app.user.click(screen.getByRole("button", { name: "Open image capture.png" }));
-    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(1));
-    expect(app.hud.getState().lightbox).toBeNull();
+    await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "blob", name: "capture.png" }));
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(0);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
 
-    // Message file attachment card opens axe.blob in canvas, while explicit Download link stays intact.
     await app.user.click(screen.getByRole("button", { name: "Open file audit.log" }));
-    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(2));
+    await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "blob", name: "audit.log" }));
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(0);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
     const dl = screen.getByRole("link", { name: "Download" });
     expect(dl.getAttribute("download")).toBe("audit.log");
 
-    // Markdown same-host portal link opens axe.task in canvas, and external https link opens axe.browser.
+    // 4. Markdown same-host portal link & external https link open in Preview Modal (zero openPortal calls).
     await app.user.click(screen.getByRole("link", { name: "portal link" }));
-    await eventually(() =>
-      expect(Object.values(app.workspace.getState().panes).filter((p) => p.componentId === "axe.task")).toHaveLength(2),
-    );
+    await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "task", taskId: 412 }));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
+
     await app.user.click(screen.getByRole("link", { name: "external docs" }));
+    await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "browser", url: "https://example.com/" }));
+    expect(app.hud.getState().form).toBe("full");
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(0);
+
+    // 5. Promote from Preview Modal -> Open in pane closes modal, opens axe.browser pane, switches full -> side.
+    await app.user.click(screen.getByTestId("preview-open-pane"));
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
     await eventually(() =>
       expect(Object.values(app.workspace.getState().panes).filter((p) => p.componentId === "axe.browser")).toHaveLength(1),
     );
+    expect(app.hud.getState().form).toBe("side");
+
+    // 6. Normal click on chat:2 switches the current chat surface without opening a canvas pane.
+    const panesBeforeChatClick = Object.keys(app.workspace.getState().panes).length;
+    await app.user.click(screen.getByRole("button", { name: /^chat:2 / }));
+    await eventually(() => expect(app.hud.getState().chatId).toBe(2));
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(panesBeforeChatClick);
     expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(0);
   });
 
@@ -355,9 +377,9 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     expect(app.workspace.getState().tabs).toHaveLength(tabCountBeforeCmd);
   });
 
-  it("composer pasted-text attachment opens in axe.blob canvas pane while preserving Show in text field", async () => {
+  it("composer pasted-text attachment opens in Preview Modal while preserving Show in text field", async () => {
     const api = new MockApi();
-    const app = mountApp(api);
+    const app = mountWithWorkspace(api);
     await eventually(() => expect(document.querySelector('[data-pane="primary"] [data-composer="primary"]')).toBeTruthy());
 
     const comp = document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
@@ -369,7 +391,15 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
 
     const openBtn = await screen.findByRole("button", { name: /^Open pasted-/ });
     await app.user.click(openBtn);
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.blob"]')).toBeTruthy());
+    await eventually(() => expect(screen.getByTestId("preview-modal")).toBeTruthy());
+    expect(app.hud.getState().preview).toMatchObject({ kind: "blob" });
+    expect(Object.keys(app.workspace.getState().panes)).toHaveLength(0);
+
+    // Promote to new tab from Preview Modal works cleanly.
+    await app.user.click(screen.getByTestId("preview-open-tab"));
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
+    await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(2));
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
 
     // Show in text field still restores the pasted text cleanly.
     const restoreBtn = screen.getByRole("button", { name: /Show in text field/ });
@@ -377,7 +407,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     await eventually(() => expect(composerValue(comp)).toContain("Long synthetic log line"));
   });
 
-  it("composer mention pills in unsent draft open all 4 primitives (task/doc/blob/bot) in canvas panes", async () => {
+  it("composer mention pills in unsent draft: Cmd+click opens all 4 primitives (task/doc/blob/bot) in canvas panes", async () => {
     const api = new MockApi();
     seedPrimitives(api);
     const app = mountWithWorkspace(api);
@@ -405,7 +435,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
 
     await eventually(() => expect(comp.querySelectorAll("[data-mention-ref]").length).toBe(4));
     for (const ref of [t, d, b, bot]) {
-      await app.user.click(comp.querySelector<HTMLElement>(`[data-mention-ref="${ref}"]`)!);
+      fireEvent.click(comp.querySelector<HTMLElement>(`[data-mention-ref="${ref}"]`)!, { metaKey: true });
     }
     await eventually(() => {
       const ids = Object.values(app.workspace.getState().panes).map((p) => p.componentId);
@@ -413,7 +443,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     });
   });
 
-  it("Cmd+Click / Ctrl+Click on chat links, inline refs, message attachments, and composer pills opens a new canvas workspace tab without external fallback", async () => {
+  it("Cmd+Click opens canvas pane and Cmd+Shift+Click opens new canvas tab across chat links, inline refs, message attachments, and composer pills without external fallback", async () => {
     const api = new MockApi();
     seedPrimitives(api);
     api.messages.set(1, []);
@@ -438,29 +468,35 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     expect(app.workspace.getState().tabs).toHaveLength(1);
     expect(screen.queryByTestId("canvas-tab-rail")).toBeNull();
 
-    // 1. Cmd+Click on inline message ref -> opens in a new canvas tab (2 tabs -> rail appears).
+    // 1. Cmd+Click on inline message ref -> opens in canvas pane (stays on tab 1).
     fireEvent.click(screen.getByRole("button", { name: /^task:412 / }), { metaKey: true });
+    await eventually(() => expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.task"]));
+    expect(app.workspace.getState().tabs).toHaveLength(1);
+    expect(screen.queryByTestId("preview-modal")).toBeNull();
+
+    // 2. Cmd+Shift+Click on inline message ref -> opens in a new canvas tab (2 tabs -> rail appears).
+    fireEvent.click(screen.getByRole("button", { name: /^task:412 / }), { metaKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(2));
     expect(screen.getByTestId("canvas-tab-rail")).toBeTruthy();
     expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.task"]);
 
-    // 2. Ctrl+Click on markdown link -> opens in a new canvas tab, never falls through to openExternal.
-    fireEvent.click(screen.getByRole("link", { name: "external docs" }), { ctrlKey: true });
+    // 3. Ctrl+Shift+Click on markdown link -> opens in a new canvas tab, never falls through to openExternal.
+    fireEvent.click(screen.getByRole("link", { name: "external docs" }), { ctrlKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(3));
     expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.browser"]);
     expect(openExternalSpy).not.toHaveBeenCalled();
 
-    // 3. Cmd+Click on message image attachment -> opens in a new canvas tab.
-    fireEvent.click(screen.getByRole("button", { name: "Open image capture.png" }), { metaKey: true });
+    // 4. Cmd+Shift+Click on message image attachment -> opens in a new canvas tab.
+    fireEvent.click(screen.getByRole("button", { name: "Open image capture.png" }), { metaKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(4));
     expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
 
-    // 4. Ctrl+Click on message file attachment -> opens in a new canvas tab.
-    fireEvent.click(screen.getByRole("button", { name: "Open file audit.log" }), { ctrlKey: true });
+    // 5. Ctrl+Shift+Click on message file attachment -> opens in a new canvas tab.
+    fireEvent.click(screen.getByRole("button", { name: "Open file audit.log" }), { ctrlKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(5));
     expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
 
-    // 5. Cmd+Click on composer mention pill -> opens in a new canvas tab.
+    // 6. Cmd+Shift+Click on composer mention pill -> opens in a new canvas tab.
     const comp = document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
     const d = "doc:guides/routing.md";
     const mentions = [{ offset: 0, length: d.length, kind: "doc", id: "guides/routing.md" }];
@@ -472,18 +508,18 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     Object.defineProperty(ev, "clipboardData", { value: dt });
     comp.dispatchEvent(ev);
     await eventually(() => expect(comp.querySelector(`[data-mention-ref="${d}"]`)).toBeTruthy());
-    fireEvent.click(comp.querySelector<HTMLElement>(`[data-mention-ref="${d}"]`)!, { metaKey: true });
+    fireEvent.click(comp.querySelector<HTMLElement>(`[data-mention-ref="${d}"]`)!, { metaKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(6));
     expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.doc"]);
 
-    // 6. Cmd+Click on composer pasted-text attachment pill -> opens in a new canvas tab.
+    // 7. Cmd+Shift+Click on composer pasted-text attachment pill -> opens in a new canvas tab.
     const longText = "Long synthetic log line\n".repeat(250);
     const dtLong = { files: [] as File[], getData: (t: string) => (t === "text/plain" ? longText : "") };
     const evLong = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(evLong, "clipboardData", { value: dtLong });
     comp.dispatchEvent(evLong);
     const openBtn = await screen.findByRole("button", { name: /^Open pasted-/ });
-    fireEvent.click(openBtn, { metaKey: true });
+    fireEvent.click(openBtn, { metaKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(7));
     expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
     expect(openExternalSpy).not.toHaveBeenCalled();

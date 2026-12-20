@@ -400,23 +400,30 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     await taskPill.hover();
     await shot(page, "06-dark-wide-composer-pill-hover.png");
 
-    // 1. Click task pill -> opens axe.task canvas pane without sending or deleting pill.
+    // 1. Click task pill -> opens shared Preview Modal without sending or deleting pill.
     await taskPill.click();
-    await expect(page.locator('[data-component-id="axe.task"]')).toBeVisible();
+    await expect(page.getByTestId("preview-modal")).toBeVisible();
+    await expect(page.getByTestId("preview-modal")).toHaveAttribute("data-kind", "task");
     await expect(primary.locator("[data-mention-ref]")).toHaveCount(5);
     await expect(primary).toContainText("before ship");
     await shot(page, "07-dark-wide-task-pill-opened-draft-preserved.png");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("preview-modal")).toHaveCount(0);
 
-    // 2. Click doc pill -> opens axe.doc canvas pane.
+    // 2. Click doc pill -> opens doc Preview Modal.
     await docPill.click();
-    await expect(page.locator('[data-component-id="axe.doc"]')).toBeVisible();
+    await expect(page.getByTestId("preview-modal")).toHaveAttribute("data-kind", "doc");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("preview-modal")).toHaveCount(0);
 
-    // 3. Click blob pill -> opens axe.blob canvas pane.
+    // 3. Click blob pill -> opens blob Preview Modal.
     await blobPill.click();
-    await expect(page.locator('[data-component-id="axe.blob"]')).toBeVisible();
+    await expect(page.getByTestId("preview-modal")).toHaveAttribute("data-kind", "blob");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("preview-modal")).toHaveCount(0);
 
-    // 4. Click bot pill -> routes to axe.chat canvas pane via canonical link-router (pairChat -> axe.chat).
-    await botPill.click();
+    // 4. Cmd+Click bot pill -> routes to axe.chat canvas pane via canonical link-router (pairChat -> axe.chat).
+    await botPill.click({ modifiers: ["Meta"] });
     await expect(page.locator('[data-component-id="axe.chat"]')).toBeVisible();
     const portalRefs = await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { calls: Array<{ method: string; args: unknown[] }> } } }).lab.api;
@@ -424,10 +431,11 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     });
     expect(portalRefs).toHaveLength(0);
 
-    // 5. Clicking unavailable pill does not open another pane or Portal.
+    // 5. Clicking unavailable pill does not open another pane, modal, or Portal.
     const paneCountBefore = await page.locator("[data-component-id]").count();
     await gonePill.click({ force: true });
     await expect(page.locator("[data-component-id]")).toHaveCount(paneCountBefore);
+    await expect(page.getByTestId("preview-modal")).toHaveCount(0);
 
     // 6. Intentional keyboard activation: Tab/focus onto pill + Enter opens without submitting;
     //    Escape returns focus to editor; editing keys in editor still work.
@@ -500,7 +508,8 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     const threadTaskPill = thread.locator('[data-mention-ref="task:412"]');
     await expect(threadTaskPill).toHaveAttribute("data-resolved", "true");
     await threadTaskPill.click();
-    await expect(page.locator('[data-component-id="axe.task"]')).toBeVisible();
+    await expect(page.getByTestId("preview-modal")).toBeVisible();
+    await expect(page.getByTestId("preview-modal")).toHaveAttribute("data-kind", "task");
     await expect(thread.locator('[data-mention-ref="task:412"]')).toBeVisible();
     await expect(thread).toContainText("Thread check");
     await shot(page, "08-light-narrow-thread-pill-opened-draft-preserved.png");

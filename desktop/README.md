@@ -90,7 +90,7 @@ that server alone (a profile kept in memory, never saved), with a key from
 three forms, `hidden` (truly hidden with no floating HUD or canvas gutter),
 `side` (docked on the profile's companion side, `width` 320-560 px, first-run
 default) and `full` (padded rounded full-area chat), with `lastExpanded`
-(default `side`) and the layers over it (⌘K, lightbox, recording, thread).
+(default `side`) and the layers over it (Preview Modal, ⌘K, recording, thread).
 Legacy persisted `pill`/`focus`/`card` state migrates safely to `hidden`.
 App-scoped shortcuts live in `src/shared/shortcuts.ts` (shared across Main
 `before-input-event` on the host window and child `WebContentsView`s,

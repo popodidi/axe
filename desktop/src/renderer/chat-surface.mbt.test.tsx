@@ -27,7 +27,7 @@ type Model = {
   chat: 1 | 2 | 3;
   thread: boolean;
   cmdk: boolean;
-  lightbox: boolean;
+  preview: boolean;
   recording: boolean;
   conn: ConnStatus;
   drafts: Map<number, string>;
@@ -36,8 +36,8 @@ type Real = { api: MockApi; app: ReturnType<typeof mountApp> };
 
 const config = mbtConfig({ cases: 100, seed: SEED });
 const cov = new Coverage("chat-surface", {
-  states: ["hidden", "full", "side", "thread", "cmdk", "recording", "blocked"],
-  transitions: ["esc", "toggle_visibility", "toggle_layout", "thread", "cmdk", "pick", "type", "send", "restart", "press", "lightbox", "record", "stop_voice", "conn", "html"],
+  states: ["hidden", "full", "side", "thread", "cmdk", "preview", "recording", "blocked"],
+  transitions: ["esc", "toggle_visibility", "toggle_layout", "thread", "cmdk", "pick", "type", "send", "restart", "press", "preview", "record", "stop_voice", "conn", "html"],
   guards: ["press:single_submit"],
   invariants: ["form", "layers", "drafts_on_disk", "readonly_no_composer", "thread_no_reply_action", "no_raw_html", "composer_shows_draft"],
   faults: ["offline", "unauthorized", "client_too_old", "server_too_old", "reconnecting"],
@@ -47,7 +47,7 @@ const blocked = (m: Model) => ["offline", "unauthorized", "client_too_old", "ser
 const open = (m: Model) => m.form !== "hidden";
 const surface = (m: Model) => open(m) && !blocked(m);
 const stateOf = (m: Model) =>
-  blocked(m) ? "blocked" : m.lightbox ? "lightbox" : m.cmdk ? "cmdk" : m.recording ? "recording" : m.thread ? "thread" : m.form;
+  blocked(m) ? "blocked" : m.preview ? "preview" : m.cmdk ? "cmdk" : m.recording ? "recording" : m.thread ? "thread" : m.form;
 const key = (chat: number) => `this-mac\u0000owner\u0000${chat}`;
 const HTML = '<img src=x onerror="window.pwned=1"><script>window.pwned=2</script> **bold**';
 
@@ -64,10 +64,10 @@ async function check(m: Model, r: Real) {
   cov.invariant("form");
   await eventually(() => {
     expect(!!screen.queryByTestId("cmdk")).toBe(m.cmdk);
-    expect(!!document.querySelector('[role="dialog"][aria-label="shot.png"]')).toBe(m.lightbox);
+    expect(!!screen.queryByTestId("preview-modal")).toBe(m.preview);
     expect(!!screen.queryByTestId("voice-strip")).toBe(m.recording);
     if (!blocked(m)) expect(!!hud().querySelector('[data-pane="thread"]')).toBe(m.thread);
-    expect(document.querySelectorAll("[data-axe-layer]").length).toBe(+m.cmdk + +m.lightbox + +m.recording);
+    expect(document.querySelectorAll("[data-axe-layer]").length).toBe(+m.cmdk + +m.preview + +m.recording);
   });
   cov.invariant("layers");
   for (const c of [1, 2, 3]) expect(r.api.disk.get(key(c)) ?? "").toBe(m.drafts.get(c) ?? "");
@@ -115,7 +115,7 @@ class Esc extends Cmd {
   check = () => true;
   async apply(m: Model) {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    if (m.lightbox) m.lightbox = false;
+    if (m.preview) m.preview = false;
     else if (m.cmdk) m.cmdk = false;
     else if (m.recording) m.recording = false;
     else if (m.form === "hidden") return;
@@ -127,7 +127,7 @@ class Esc extends Cmd {
 
 class ToggleVisibility extends Cmd {
   name = "toggle_visibility";
-  check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox;
+  check = (m: Readonly<Model>) => !m.cmdk && !m.preview;
   async apply(m: Model) {
     fireEvent.keyDown(document.body, { key: "b", code: "KeyB", ctrlKey: true });
     if (m.form !== "hidden") {
@@ -140,7 +140,7 @@ class ToggleVisibility extends Cmd {
 
 class ToggleLayout extends Cmd {
   name = "toggle_layout";
-  check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox;
+  check = (m: Readonly<Model>) => !m.cmdk && !m.preview;
   async apply(m: Model) {
     fireEvent.keyDown(document.body, { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true });
     m.form = m.lastExpanded = m.form === "full" ? "side" : "full";
@@ -149,7 +149,7 @@ class ToggleLayout extends Cmd {
 
 class OpenThread extends Cmd {
   name = "thread";
-  check = (m: Readonly<Model>) => surface(m) && m.chat === 1 && !m.thread && !m.cmdk && !m.lightbox && !m.recording;
+  check = (m: Readonly<Model>) => surface(m) && m.chat === 1 && !m.thread && !m.cmdk && !m.preview && !m.recording;
   async apply(m: Model, r: Real) {
     const msg = rootMessage()!;
     const pill = [...msg.querySelectorAll("button")].find((b) => /replies|reply$/.test(b.textContent ?? "") && b.textContent?.startsWith("↳"));
@@ -161,7 +161,7 @@ class OpenThread extends Cmd {
 
 class Cmdk extends Cmd {
   name = "cmdk";
-  check = (m: Readonly<Model>) => !m.lightbox;
+  check = (m: Readonly<Model>) => !m.preview;
   async apply(m: Model) {
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     m.cmdk = !m.cmdk;
@@ -192,7 +192,7 @@ class Type extends Cmd {
   constructor(readonly text: string) {
     super();
   }
-  check = (m: Readonly<Model>) => surface(m) && !m.cmdk && !m.lightbox && !m.recording;
+  check = (m: Readonly<Model>) => surface(m) && !m.cmdk && !m.preview && !m.recording;
   async apply(m: Model, r: Real) {
     const writable = m.chat !== 3;
     if (!writable) return;
@@ -206,7 +206,7 @@ class Type extends Cmd {
 
 class Send extends Cmd {
   name = "send";
-  check = (m: Readonly<Model>) => surface(m) && m.chat !== 3 && !m.cmdk && !m.lightbox && !m.recording && !!m.drafts.get(m.chat)?.trim();
+  check = (m: Readonly<Model>) => surface(m) && m.chat !== 3 && !m.cmdk && !m.preview && !m.recording && !!m.drafts.get(m.chat)?.trim();
   async apply(m: Model, r: Real) {
     const el = primaryComposer()!;
     const before = r.api.calls.filter((c) => c.method === "sendMessage").length;
@@ -222,7 +222,7 @@ class Restart extends Cmd {
   async apply(m: Model, r: Real) {
     r.app.unmount();
     r.app = mountApp(r.api);
-    Object.assign(m, { form: "side", lastExpanded: "side", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false });
+    Object.assign(m, { form: "side", lastExpanded: "side", chat: 1, thread: false, cmdk: false, preview: false, recording: false });
   }
 }
 
@@ -231,7 +231,7 @@ class Press extends Cmd {
   constructor(readonly clicks: number) {
     super();
   }
-  check = (m: Readonly<Model>) => surface(m) && m.chat === 1 && !m.cmdk && !m.lightbox && !m.recording;
+  check = (m: Readonly<Model>) => surface(m) && m.chat === 1 && !m.cmdk && !m.preview && !m.recording;
   async apply(_m: Model, r: Real) {
     const msg = rootMessage()!;
     const btn = [...msg.querySelectorAll<HTMLButtonElement>('[aria-label="Bot actions"] button')].find((b) => b.textContent?.startsWith("Approve"))!;
@@ -250,20 +250,19 @@ class Press extends Cmd {
   toString = () => `press(x${this.clicks})`;
 }
 
-class OpenLightbox extends Cmd {
-  name = "lightbox";
-  check = (m: Readonly<Model>) => surface(m) && m.chat === 1 && !m.cmdk && !m.lightbox && !m.recording;
+class OpenPreview extends Cmd {
+  name = "preview";
+  check = (m: Readonly<Model>) => surface(m) && m.chat === 1 && !m.cmdk && !m.preview && !m.recording;
   async apply(m: Model, r: Real) {
     await r.app.user.click(screen.getAllByRole("button", { name: "Open image shot.png" })[0]);
-    // Unified canvas routing: message image attachment opens axe.blob in canvas
-    // (transitioning full -> side) instead of a separate lightbox modal.
-    if (m.form === "full") m.form = "side";
+    // Normal click in chat opens the shared Preview Modal without altering form/canvas layout.
+    m.preview = true;
   }
 }
 
 class Record extends Cmd {
   name = "record";
-  check = (m: Readonly<Model>) => surface(m) && m.chat !== 3 && !m.cmdk && !m.lightbox && !m.recording;
+  check = (m: Readonly<Model>) => surface(m) && m.chat !== 3 && !m.cmdk && !m.preview && !m.recording;
   async apply(m: Model) {
     fireEvent.keyDown(primaryComposer()!, { code: "Space", key: " ", altKey: true });
     m.recording = true;
@@ -274,7 +273,7 @@ class Record extends Cmd {
  * the draft stays as it was. */
 class StopVoice extends Cmd {
   name = "stop_voice";
-  check = (m: Readonly<Model>) => surface(m) && m.recording && !m.cmdk && !m.lightbox;
+  check = (m: Readonly<Model>) => surface(m) && m.recording && !m.cmdk && !m.preview;
   async apply(m: Model, r: Real) {
     const before = r.api.calls.filter((c) => c.method === "sendMessage" || c.method === "transcribe").length;
     await eventually(() => expect(screen.getByRole("button", { name: "Stop and transcribe" }).hasAttribute("disabled")).toBe(false));
@@ -291,7 +290,7 @@ class Conn extends Cmd {
   constructor(readonly status: ConnStatus) {
     super();
   }
-  check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox && !m.recording;
+  check = (m: Readonly<Model>) => !m.cmdk && !m.preview && !m.recording;
   async apply(m: Model, r: Real) {
     const wasBlocked = blocked(m);
     await act(async () => r.api.setConn({ status: this.status, detail: this.status === "connected" ? undefined : `fault ${this.status}` }));
@@ -308,7 +307,7 @@ class FaultRecover extends Cmd {
   constructor(readonly status: ConnStatus) {
     super();
   }
-  check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox && !m.recording && m.conn === "connected";
+  check = (m: Readonly<Model>) => !m.cmdk && !m.preview && !m.recording && m.conn === "connected";
   async apply(m: Model, r: Real) {
     await act(async () => r.api.setConn({ status: this.status, detail: `fault ${this.status}` }));
     m.conn = this.status;
@@ -340,7 +339,7 @@ const commands = [
   fc.constant(new Send()),
   fc.constant(new Restart()),
   fc.integer({ min: 1, max: 3 }).map((n) => new Press(n)),
-  fc.constant(new OpenLightbox()),
+  fc.constant(new OpenPreview()),
   // One slot for both voice steps keeps the other commands' odds as they were.
   fc.constantFrom<Cmd>(new Record(), new StopVoice()),
   fc
@@ -362,7 +361,7 @@ describe("ChatSurface in the companion (MBT)", () => {
           const api = new MockApi();
           seed(api);
           const real: Real = { api, app: mountApp(api) };
-          const model: Model = { form: "side", lastExpanded: "side", chat: 1, thread: false, cmdk: false, lightbox: false, recording: false, conn: "connected", drafts: new Map() };
+          const model: Model = { form: "side", lastExpanded: "side", chat: 1, thread: false, cmdk: false, preview: false, recording: false, conn: "connected", drafts: new Map() };
           await settle();
           await check(model, real);
           await fc.asyncModelRun(() => ({ model, real }), cmds);

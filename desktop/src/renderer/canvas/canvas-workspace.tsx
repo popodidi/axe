@@ -1203,7 +1203,9 @@ export function CanvasWorkspace({
           store.getState().focusPane(ev.paneId);
         }
       } else if (ev.type === "new_window") {
-        void links?.openLink(ev.url, { originPaneId: ev.paneId });
+        if (ev.paneId in store.getState().panes) {
+          void links?.openLink(ev.url, { originPaneId: ev.paneId });
+        }
       }
     });
   }, [api, links, store]);

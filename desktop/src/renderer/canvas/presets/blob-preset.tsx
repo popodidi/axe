@@ -26,6 +26,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   const [snap, setSnap] = useState<BlobMetaSnapshot | null>(null);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [textError, setTextError] = useState<string | null>(null);
+  const [imgErrorSrc, setImgErrorSrc] = useState<string | null>(null);
 
   useEffect(() => {
     if (!sha256) return;
@@ -71,10 +72,9 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   }, [kind, snap, meta?.size, blobSrc]);
 
   const setFitMode = (mode: "fit" | "actual") => {
-    workspace.getState().configurePane(pane.paneId, {
-      mode: "patch",
-      config: { fitMode: mode },
-    });
+    const patch = { mode: "patch" as const, config: { fitMode: mode } };
+    if (host.configurePane) host.configurePane(patch);
+    else workspace.getState().configurePane(pane.paneId, patch);
   };
 
   if (!snap || snap.status === "loading" || snap.status === "idle") {
@@ -131,11 +131,18 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
 
       <div className={styles.stage}>
         {kind === "image" ? (
-          <img
-            src={blobSrc}
-            alt={displayName}
-            className={fitMode === "fit" ? styles.imgFit : styles.imgActual}
-          />
+          imgErrorSrc === blobSrc ? (
+            <div className={styles.stateBox} role="status">
+              Preview unavailable for {displayName}.
+            </div>
+          ) : (
+            <img
+              src={blobSrc}
+              alt={displayName}
+              className={fitMode === "fit" ? styles.imgFit : styles.imgActual}
+              onError={() => setImgErrorSrc(blobSrc)}
+            />
+          )
         ) : kind === "text" || kind === "markdown" ? (
           textError ? (
             <div className={styles.stateBox}>Preview unavailable: {textError}</div>

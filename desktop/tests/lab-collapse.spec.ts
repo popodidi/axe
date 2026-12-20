@@ -419,10 +419,11 @@ test("image-heavy mixed and image-only messages collapse after late load, guard 
   }));
   expect(naturalDims).toEqual({ w: 480, h: 860 });
 
-  // Open blob canvas pane from previously clipped thumbnail (unified canvas routing, no lightbox modal).
+  // Open shared Preview Modal from previously clipped thumbnail.
   await lastThumbExpanded.click();
-  await expect(page.locator('[data-component-id="axe.blob"]')).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByTestId("preview-modal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("preview-modal")).toHaveCount(0);
 
   // Expanding persists across incidental reaction updates and narrow viewport resize.
   await page.evaluate((mid) => {

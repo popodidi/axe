@@ -235,12 +235,12 @@ function Shell() {
   const win = useWindowSize();
   const isNarrowFull = win.w < 760;
   const railVisible = form === "full" && (isNarrowFull ? narrowRailOpen : !railCollapsed);
-  const lightbox = useHud((s) => s.lightbox);
+  const preview = useHud((s) => s.preview);
   const lastActive = useRef(activeId);
   useEffect(() => {
     if (lastActive.current === activeId) return;
     lastActive.current = activeId;
-    store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, cmdkIntent: null, lightbox: null });
+    store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, cmdkIntent: null, preview: null });
   }, [activeId, store]);
 
   // Hydrate and persist per-profile canvas layout/config/UI state via Main.
@@ -335,15 +335,17 @@ function Shell() {
       setDomOverlayOpen(false);
     };
   }, [hasNativeChildPane]);
-  const nativeChildOccluded =
+  const upperModalOccluding =
     !activeId ||
-    form === "full" ||
     cmdk ||
     settings ||
     adding ||
     !!pairing ||
-    !!lightbox ||
-    !!drive.prompt ||
+    !!drive.prompt;
+  const nativeChildOccluded =
+    upperModalOccluding ||
+    form === "full" ||
+    !!preview ||
     (hasNativeChildPane && domOverlayOpen);
   useEffect(() => {
     api.browserSetOccluded?.(nativeChildOccluded);
@@ -440,6 +442,8 @@ function Shell() {
         <Hud
           key={activeId}
           profileId={activeId}
+          theme={resolvedTheme}
+          previewOccluded={upperModalOccluding}
           onSettings={openSettings}
           local={active?.server.mode === "local"}
           nodeRunning={state.activation.node === "running"}

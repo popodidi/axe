@@ -122,7 +122,7 @@ describe("refs in a message", () => {
     const p = await screen.findByRole("dialog", { name: "Preview of task:3675" });
     expect(p.textContent).toContain("Chat primitive components");
     expect(p.textContent).toContain("escalated");
-    expect(p.textContent).toContain("Click to open in canvas");
+    expect(p.textContent).toContain("Click to preview");
     await user.keyboard("{Escape}");
     await settle();
     expect(screen.queryByRole("dialog", { name: "Preview of task:3675" })).toBeNull();

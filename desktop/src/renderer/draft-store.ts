@@ -94,16 +94,16 @@ export function previewOf(f: File): string | undefined {
   return URL.createObjectURL(f);
 }
 
-/** Releases owned `blob:` previews and closes the lightbox if it is showing any of them. */
+/** Releases owned `blob:` previews and closes the Preview Modal if it is showing any of them. */
 export function releaseOwnedPreviews(list: PendingAttachment[], hud?: HudStore): void {
   if (list.length === 0) return;
   if (hud) {
-    const current = hud.getState().lightbox;
+    const current = hud.getState().preview;
     if (
-      current &&
+      current?.kind === "local_image" &&
       list.some((f) => (f.preview ? f.preview === current.src : f.image && !current.src && f.name === current.name))
     ) {
-      hud.getState().setLightbox(null);
+      hud.getState().setPreview(null);
     }
   }
   if (typeof URL.revokeObjectURL !== "function") return;

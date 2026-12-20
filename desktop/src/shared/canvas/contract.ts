@@ -112,6 +112,12 @@ export interface CanvasBoxHost {
 
   getConfig<C = Record<string, unknown>>(): PaneConfigSnapshot<C>;
   onConfigChange<C = Record<string, unknown>>(cb: (next: PaneConfigSnapshot<C>) => void): () => void;
+  /** Optional host-side config/binding mutation (implemented by both canvas panes and the Preview Modal). */
+  configurePane?(patch: {
+    mode: "patch" | "replace";
+    config?: Record<string, unknown>;
+    bindings?: Record<string, unknown>;
+  }): void;
 
   getState<T>(): T | undefined;
   setState<T>(next: T): void;

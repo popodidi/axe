@@ -83,6 +83,7 @@ export interface BrowserViewLike {
   webContents: BrowserWebContentsLike;
   setBounds(bounds: BrowserBounds): void;
   setVisible?(visible: boolean): void;
+  setBorderRadius?(radius: number): void;
 }
 
 export interface ContentViewHostLike {
@@ -140,6 +141,7 @@ type ManagedView = {
   view: BrowserViewLike;
   bounds: BrowserBounds;
   visible: boolean;
+  overlay: boolean;
   attached: boolean;
   state: BrowserPaneState;
   handoffInFlight: boolean;
@@ -403,6 +405,7 @@ export class BrowserViewManager {
       const zoomFactor = clampBrowserZoom(opts.zoomFactor ?? 1);
       const bounds = opts.bounds ?? EMPTY_BOUNDS;
       const visible = opts.visible ?? true;
+      const overlay = Boolean(opts.overlay);
 
       managed = {
         paneId,
@@ -411,6 +414,7 @@ export class BrowserViewManager {
         view,
         bounds,
         visible,
+        overlay,
         attached: false,
         handoffInFlight: false,
         authRecoveryAttempted: false,
@@ -434,7 +438,12 @@ export class BrowserViewManager {
       this.wireWebContents(managed);
       view.webContents.setZoomMode?.("isolated");
       view.webContents.setZoomFactor(zoomFactor);
-      this.syncViewVisibility(managed);
+      if (overlay) {
+        view.setBorderRadius?.(10);
+        this.syncAllVisibility();
+      } else {
+        this.syncViewVisibility(managed);
+      }
     } else {
       if (opts.zoomFactor !== undefined) {
         const z = clampBrowserZoom(opts.zoomFactor);
@@ -443,7 +452,9 @@ export class BrowserViewManager {
       }
       if (opts.bounds !== undefined) managed.bounds = opts.bounds;
       if (opts.visible !== undefined) managed.visible = opts.visible;
-      this.syncViewVisibility(managed);
+      if (opts.overlay !== undefined) managed.overlay = Boolean(opts.overlay);
+      if (managed.overlay) this.syncAllVisibility();
+      else this.syncViewVisibility(managed);
     }
 
     if (opts.tunnelId || opts.url) {
@@ -625,7 +636,8 @@ export class BrowserViewManager {
     if (!managed) return;
     managed.bounds = bounds;
     managed.visible = visible;
-    this.syncViewVisibility(managed);
+    if (managed.overlay) this.syncAllVisibility();
+    else this.syncViewVisibility(managed);
   }
 
   setZoom(paneId: string, zoomFactor: number): Result<BrowserPaneState> {
@@ -670,6 +682,9 @@ export class BrowserViewManager {
     if (wasFocused) {
       this.deps.onFocusedViewDestroyed?.();
     }
+    if (managed.overlay) {
+      this.syncAllVisibility();
+    }
     this.deps.emit({ type: "destroyed", paneId });
   }
 
@@ -691,7 +706,8 @@ export class BrowserViewManager {
 
   /** Reconciles open views against the current workspace's pane IDs. */
   reconcilePanes(activePaneIds: ReadonlySet<string>): void {
-    for (const paneId of [...this.views.keys()]) {
+    for (const [paneId, managed] of [...this.views.entries()]) {
+      if (managed.overlay) continue;
       if (!activePaneIds.has(paneId)) {
         this.destroy(paneId);
       }
@@ -701,6 +717,7 @@ export class BrowserViewManager {
   /** Defense-in-depth: hide & detach any view that does not belong to the active tab. */
   hideInactivePanes(activeTabPaneIds: ReadonlySet<string>): void {
     for (const [paneId, managed] of this.views.entries()) {
+      if (managed.overlay) continue;
       if (!activeTabPaneIds.has(paneId) && (managed.visible || managed.attached)) {
         managed.visible = false;
         this.syncViewVisibility(managed);
@@ -1124,6 +1141,22 @@ export class BrowserViewManager {
     wc.on("before-input-event", (e: unknown, input: unknown) => {
       if (!input || typeof input !== "object") return;
       const inp = input as BeforeInputLike;
+      if (managed.overlay) {
+        if (inp.type === "keyDown" && inp.key === "Escape" && !inp.meta && !inp.control && !inp.alt && !inp.shift) {
+          (e as { preventDefault(): void }).preventDefault();
+          if (!inp.isAutoRepeat) {
+            this.deps.emit({ type: "escape", paneId });
+          }
+          return;
+        }
+        if (isClosePaneShortcut(inp)) {
+          (e as { preventDefault(): void }).preventDefault();
+          if (!inp.isAutoRepeat) {
+            this.deps.emit({ type: "escape", paneId });
+          }
+          return;
+        }
+      }
       if (isClosePaneShortcut(inp)) {
         (e as { preventDefault(): void }).preventDefault();
         if (!inp.isAutoRepeat) {
@@ -1158,19 +1191,35 @@ export class BrowserViewManager {
     });
   }
 
-  private syncAllVisibility(): void {
+  private hasVisibleOverlay(): boolean {
+    if (this.host === null) return false;
     for (const m of this.views.values()) {
-      this.syncViewVisibility(m);
+      if (m.overlay && m.visible && m.bounds.width > 0 && m.bounds.height > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private syncAllVisibility(): void {
+    // Sync non-overlay (canvas) views first so they detach before an overlay attaches on top.
+    for (const m of this.views.values()) {
+      if (!m.overlay) this.syncViewVisibility(m);
+    }
+    for (const m of this.views.values()) {
+      if (m.overlay) this.syncViewVisibility(m);
     }
   }
 
   private syncViewVisibility(managed: ManagedView): void {
-    const shouldShow =
-      !this.occluded &&
-      managed.visible &&
-      managed.bounds.width > 0 &&
-      managed.bounds.height > 0 &&
-      this.host !== null;
+    const shouldShow = managed.overlay
+      ? managed.visible && managed.bounds.width > 0 && managed.bounds.height > 0 && this.host !== null
+      : !this.occluded &&
+        !this.hasVisibleOverlay() &&
+        managed.visible &&
+        managed.bounds.width > 0 &&
+        managed.bounds.height > 0 &&
+        this.host !== null;
 
     if (shouldShow && this.host) {
       if (!managed.attached) {

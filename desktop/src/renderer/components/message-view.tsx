@@ -26,6 +26,7 @@
  */
 import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
 import { useLinkDispatch } from "../canvas/link-context";
+import { chatClickModeFromModifiers, type ChatClickMode } from "../link-router";
 import {
   memo,
   useCallback,
@@ -75,13 +76,20 @@ const size = (n?: number | null) =>
 function Attachments({ list }: { list: Attachment[] }) {
   const api = useAxe();
   const links = useLinkDispatch();
-  const setLightbox = useHud((s) => s.setLightbox);
+  const setPreview = useHud((s) => s.setPreview);
   if (!list.length) return null;
   const images = list.filter((a) => a.mime?.startsWith("image/"));
-  const openBlob = (a: Attachment, newTab = false) => {
-    if (links) void links.openLink(`blob:${a.sha256}`, { name: a.name, ...(newTab ? { newTab: true } : {}) });
-    else if (a.mime?.startsWith("image/")) setLightbox({ src: api.blobUrl(a.sha256), name: a.name });
-    else void api.openPortal(`blob:${a.sha256}`);
+  const openBlob = (a: Attachment, mode: ChatClickMode) => {
+    if (links) {
+      void links.openLink(`blob:${a.sha256}`, {
+        name: a.name,
+        ...(mode === "preview" ? { preview: true } : mode === "new_tab" ? { newTab: true } : {}),
+      });
+    } else if (a.mime?.startsWith("image/")) {
+      setPreview({ kind: "local_image", src: api.blobUrl(a.sha256), name: a.name });
+    } else {
+      void api.openPortal(`blob:${a.sha256}`);
+    }
   };
   return (
     <>
@@ -95,7 +103,7 @@ function Attachments({ list }: { list: Attachment[] }) {
               aria-label={`Open image ${a.name}`}
               onClick={(e) => {
                 e.preventDefault();
-                openBlob(a, e.metaKey || e.ctrlKey);
+                openBlob(a, chatClickModeFromModifiers(e));
               }}
             >
               <img src={api.blobUrl(a.sha256)} alt={a.name} loading="lazy" />
@@ -121,7 +129,7 @@ function Attachments({ list }: { list: Attachment[] }) {
                 aria-label={`Open file ${a.name}`}
                 onClick={(e) => {
                   e.preventDefault();
-                  openBlob(a, e.metaKey || e.ctrlKey);
+                  openBlob(a, chatClickModeFromModifiers(e));
                 }}
               >
                 <span className={styles.fileName}>{a.name}</span>
@@ -227,13 +235,18 @@ function Reactions({ chatId, m, me, readOnly }: { chatId: number; m: ChatMessage
   );
 }
 
-const CANVAS_REF_KINDS = new Set(["doc", "task", "blob", "chat", "bot"]);
+const PREVIEW_REF_KINDS = new Set(["doc", "task", "blob", "tunnel"]);
+const CHAT_REF_KINDS = new Set(["chat", "bot"]);
 
-/** The words a ref's open action shows: in-canvas for supported primitives
- * (doc/task/blob/chat/bot), the Portal for the rest. */
-const refAction = (v: RefView) => (CANVAS_REF_KINDS.has(v.kind) ? "Open" : "↗");
+/** The words a ref's open action shows: preview for supported primitives
+ * (doc/task/blob/tunnel), chat navigation for chat/bot, Portal for the rest. */
+const refAction = (v: RefView) => (PREVIEW_REF_KINDS.has(v.kind) || CHAT_REF_KINDS.has(v.kind) ? "Open" : "↗");
 const refHint = (v: RefView) =>
-  CANVAS_REF_KINDS.has(v.kind) ? "Click to open in canvas" : "Click to open in Portal ↗";
+  CHAT_REF_KINDS.has(v.kind)
+    ? "Click to open chat · ⌘-click pane"
+    : PREVIEW_REF_KINDS.has(v.kind)
+      ? "Click to preview · ⌘-click pane"
+      : "Click to preview · ⌘-click pane";
 
 /** A message's refs as views, and how to open one. */
 function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
@@ -247,9 +260,15 @@ function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
     // A failed request shows the plain ref, clickable, never "loading" forever.
     views.set(r, e === null ? { ...refView(r, undefined), status: "found" } : refView(r, e));
   }
-  const open = (ref: string, opts?: { newTab?: boolean }) => {
-    if (links) void links.openLink(ref, opts?.newTab ? { newTab: true } : undefined);
-    else {
+  const open = (ref: string, opts?: { newTab?: boolean; metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean }) => {
+    const mode: ChatClickMode = opts
+      ? chatClickModeFromModifiers(opts)
+      : "preview";
+    if (links) {
+      void links.openLink(ref, {
+        ...(mode === "preview" ? { preview: true, onChat } : mode === "new_tab" ? { newTab: true } : {}),
+      });
+    } else {
       const p = parseRef(ref);
       if (p?.kind === "chat") onChat(Number(p.id));
       else void api.openPortal(ref);
@@ -684,7 +703,7 @@ export const MessageView = memo(function MessageView({
             onToggle={handleToggleExpand}
             contentKey={`${prose}\0${transcriptText}\0${attachmentKey}`}
           >
-            {hasProse && <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} />}
+            {hasProse && <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} onChat={onChat} />}
             {voice && (
               <p className={styles.transcript} aria-live="polite">
                 {transcript

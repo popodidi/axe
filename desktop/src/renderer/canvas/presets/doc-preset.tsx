@@ -136,15 +136,23 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
     [host.reducedMotion],
   );
 
+  const configure = useCallback(
+    (patch: { mode: "patch" | "replace"; config?: Record<string, unknown>; bindings?: Record<string, unknown> }) => {
+      if (host.configurePane) host.configurePane(patch);
+      else workspace.getState().configurePane(pane.paneId, patch);
+    },
+    [host, pane.paneId, workspace],
+  );
+
   const setRailTab = (nextTab: DocRailTab) => {
-    workspace.getState().configurePane(pane.paneId, {
+    configure({
       mode: "patch",
       config: { railTab: nextTab },
     });
   };
 
   const setTocOpen = (nextOpen: boolean) => {
-    workspace.getState().configurePane(pane.paneId, {
+    configure({
       mode: "patch",
       config: readingMode && nextOpen ? { tocOpen: true, readingMode: false } : { tocOpen: nextOpen },
     });
@@ -152,16 +160,16 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
 
   const setCodeWrap = useCallback(
     (nextWrap: boolean) => {
-      workspace.getState().configurePane(pane.paneId, {
+      configure({
         mode: "patch",
         config: { codeWrap: nextWrap },
       });
     },
-    [pane.paneId, workspace],
+    [configure],
   );
 
   const selectVersion = (nextVersion?: string) => {
-    workspace.getState().configurePane(pane.paneId, {
+    configure({
       mode: "replace",
       bindings: nextVersion ? { path, version: nextVersion } : { path },
     });

@@ -250,14 +250,14 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
       text: `Review doc:notes/alpha.md and preview ${fixtureUrl} alongside doc:notes/beta.md`,
     });
     await expect(page.getByRole("button", { name: /Architecture Overview|notes\/alpha\.md/ }).first()).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: /Architecture Overview|notes\/alpha\.md/ }).first().click();
+    await page.getByRole("button", { name: /Architecture Overview|notes\/alpha\.md/ }).first().click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-component-id="axe.doc"]')).toBeVisible({ timeout: 15_000 });
     const notifyOffer = page.getByTestId("notify-offer");
     if (await notifyOffer.isVisible().catch(() => false)) {
       await notifyOffer.getByRole("button", { name: /Not now|Dismiss/i }).click();
     }
 
-    await page.getByRole("link", { name: fixtureUrl }).first().click();
+    await page.getByRole("link", { name: fixtureUrl }).first().click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-component-id="axe.browser"]')).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => attachedChildViewCount(app), { timeout: 10_000 }).toBe(1);
     await expect.poll(() => fixtureLoadCount, { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
@@ -300,7 +300,7 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await expect.poll(() => totalChildViewCount(app), { timeout: 5_000 }).toBe(0);
 
     // Open beta.md in Tab 2 so both tabs are populated.
-    await page.getByRole("button", { name: /Release Checklist|notes\/beta\.md/ }).first().click();
+    await page.getByRole("button", { name: /Release Checklist|notes\/beta\.md/ }).first().click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-testid="canvas-workspace"] [data-component-id="axe.doc"]')).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('[data-testid="canvas-workspace"]')).toContainText("Release Checklist");
 

@@ -109,24 +109,28 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   identities and revalidate labels live under current permissions; older servers
   without `/api/search` degrade gracefully to an in-list notice. Click an inline
   mention pill in the unsent composer (or **Tab** to focus it and press **Enter**
-  or **Space**) to open the referenced task, doc, blob, or bot through the same
-  canonical canvas split/pane router without sending the message, deleting the
-  pill, or losing your draft; hold **⌘** (**Ctrl** on Linux/Windows) while
-  clicking any openable chat item (links, inline references, message
-  attachments, or composer pills) to open it in a new canvas workspace tab
-  instead. Missing or denied refs show dashed and do nothing
-  on click. Inline message references, message image and file attachment cards,
-  uploaded composer attachments, app/Markdown links, and **⌘K** task/doc/blob
-  resource results all share this same canvas routing (transitioning Full-area
-  chat to Side chat while keeping explicit **Download** / **Open in Portal ↗**
-  escape actions and **⌘K** shell commands distinct). In **⌘K**, plain
-  **Enter** or click on a chat, thread, or bot navigates the main chat surface
-  while preserving your current companion form (Hidden, Side, or Full) and drafts;
-  **⌘↵** or **⌘-click** on any openable result (including a chat, thread, bot,
-  or **Control Plane**) creates and activates a new canvas workspace tab containing that resource
-  without disturbing prior tabs or main-chat selection. Explicit split-picker
-  invocations (**⌘D**, **⌘⇧D**, or pane split buttons) retain their target pane
-  and direction and can split a chat pane directly.
+  or **Space**) to inspect the referenced task, doc, or blob in the shared
+  **Preview Modal** without sending the message, deleting the pill, leaving
+  Full-area chat, or losing your draft (clicking a `bot:` mention navigates to
+  that bot's chat). Hold **⌘** (**Ctrl** on Linux/Windows) while clicking any
+  openable chat item (Markdown links, URLs, inline references, message
+  attachments, or composer pills) to open it in a **canvas pane**, or hold
+  **⌘⇧** (**Ctrl+Shift**) while clicking to open it in a **new canvas workspace
+  tab**. Missing or denied refs show dashed and do nothing on click. Inside the
+  Preview Modal, compact header actions let you promote the current item into a
+  **canvas pane** (**Open in pane**), open it in a **new canvas tab** (**New
+  tab**), or dismiss (**Esc** or backdrop click) while restoring focus to chat
+  without losing drafts or scroll position. Non-chat entry points keep their
+  existing routing: links clicked inside canvas panes open in the canvas via BSP
+  auto-splits, and in **⌘K**, plain **Enter** or click on a chat, thread, or bot
+  navigates the main chat surface while preserving your current companion form
+  (Hidden, Side, or Full) and drafts, while **Enter** on a task/doc/blob/URL
+  opens a canvas pane and **⌘↵** or **⌘-click** on any openable result
+  (including a chat, thread, bot, or **Control Plane**) creates and activates a
+  new canvas workspace tab containing that resource without disturbing prior
+  tabs or main-chat selection. Explicit split-picker invocations (**⌘D**,
+  **⌘⇧D**, or pane split buttons) retain their target pane and direction and can
+  split a chat pane directly.
 - Hover a message for its actions. **Reply** answers it in the same chat:
   the composer shows **Replying to** the sender with the message's first
   line (**×** or **Esc** cancels), and the sent message carries a one-line
@@ -146,7 +150,7 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   (`desktop/src/renderer/components/message-view.tsx`). Sealed forms, ref
   cards, and bot decision buttons stay visible and reachable below the
   preview, **Copy** always copies the full original text, full images remain
-  accessible after expanding and in the lightbox, and expanding or collapsing
+  accessible after expanding and in the Preview Modal, and expanding or collapsing
   keeps your scroll position steady without jumping to the end of the chat.
   Expansion stays open across incidental updates (such as late image loads,
   reactions, or edits) and resets when switching chats.
@@ -154,9 +158,11 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   dragging and dropping, or clicking **+** (`desktop/src/renderer/components/composer.tsx`).
   Image attachments appear as pills with a local thumbnail: click the thumbnail
   or filename (or press **Enter**/**Space** while focused) to inspect a larger
-  preview in the in-app lightbox before sending. **Esc** or **Close** dismisses
-  the preview and returns focus to the pill while keeping your draft and
-  attachments intact; **×** removes the attachment without opening the preview.
+  preview in the shared Preview Modal before sending (or hold **⌘** / **⌘⇧**
+  once uploaded to open in a canvas pane or new canvas tab). **Esc**, backdrop
+  click, or **Close** dismisses the preview and returns focus to the pill while
+  keeping your draft and attachments intact; **×** removes the attachment
+  without opening the preview.
   Non-image attachments show their filename and remove button. Unsent
   attachments — including uploaded files, images, in-progress or failed uploads
   (with **Retry**), and pasted-text cards — stay attached to their chat or
@@ -176,23 +182,26 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   current caret or selection (removing the pending card without reconverting).
   Short pastes and ordinary typing stay inline; pasting images or files never
   double-ingests plain-text alternatives.
-- Clicking a `doc:`, `task:`, `blob:`, or `tunnel:` ref — or an ordinary
-  `http:`/`https:` link inside chat or another canvas pane — opens it directly
-  in the Desktop canvas through the central link router
+- In chat (main side/full chat, thread views, and chat canvas panes), clicking
+  a `doc:`, `task:`, `blob:`, `tunnel:` ref, an ordinary `http:`/`https:` link,
+  an attachment thumbnail, or a composer pill opens the shared **Preview Modal**
+  centered over the window without altering canvas layout or leaving Full-area
+  chat; `chat:` and `bot:` refs navigate in the chat surface on normal click.
+  Hold **⌘** (**Ctrl** on Linux/Windows) while clicking in chat to open the
+  item in a **canvas pane**, or **⌘⇧** (**Ctrl+Shift**) to open it in a **new
+  canvas workspace tab**. Links clicked inside canvas panes or opened from the
+  Preview Modal's **Open in pane** action route through the central link router
   (`desktop/src/renderer/link-router.ts`): the first open fills an empty
   canvas, and subsequent default/automatic opens alternate split axes in a
   BSP/Fibonacci spiral (**right** from a single pane or a vertical split,
   **bottom** from a horizontal split: right → bottom → right → bottom…).
-  Hold **⌘** (**Ctrl** on Linux/Windows) while clicking to open the item in a
-  **new canvas workspace tab** instead. Explicit split directions (**⌘D** right,
-  **⌘⇧D** down, pane split buttons, and explicit `left`/`right`/`top`/`bottom`
-  RC positions) retain their chosen direction, and existing saved layouts stay
-  unchanged. If chat is in **Full** area mode, opening a link switches it to
-  **Side** chat automatically while preserving your conversation, draft, and
-  scroll position. Other portal refs (`routine:`, `goal:`, `bot:`, `service:`),
-  `mailto:` links, and explicit external-open/download actions retain their
-  Portal/external behavior. A `chat:` ref in companion chat switches to that
-  chat in Desktop.
+  Explicit split directions (**⌘D** right, **⌘⇧D** down, pane split buttons,
+  and explicit `left`/`right`/`top`/`bottom` RC positions) retain their chosen
+  direction, and existing saved layouts stay unchanged. Opening a canvas pane
+  or tab while chat is in **Full** area mode switches it to **Side** chat
+  automatically while preserving your conversation, draft, and scroll position.
+  Other portal refs (`routine:`, `goal:`, `service:`), `mailto:` links, and
+  explicit external-open/download actions retain their Portal/external behavior.
 - The chat stays live after the Mac sleeps, the screen locks or the network
   changes: Desktop pings the server every 15 s and reconnects when nothing
   comes back for 45 s, at once on wake, unlock or window focus, then fetches

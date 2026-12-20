@@ -45,6 +45,7 @@ import {
 } from "../../shared/draft";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
+import { chatClickModeFromModifiers, type ChatClickMode } from "../link-router";
 import { useHubRefs, useHubResourceSearch } from "../hub-client";
 import { isLongPlainTextPaste } from "./long-paste";
 import styles from "./mention-editor.module.css";
@@ -173,10 +174,10 @@ function createSlashIconSvg(icon: SlashCommandIcon = "command"): SVGSVGElement {
 const LEADING_TYPED_SLASH_RE = /^\/([a-z][a-z0-9_-]*)([ \t])/i;
 const EXACT_TYPED_SLASH_RE = /^\/([a-z][a-z0-9_-]*)$/i;
 
-const CANVAS_MENTION_KINDS = new Set(["task", "doc", "blob", "bot", "chat"]);
+const CHAT_MENTION_KINDS = new Set(["bot", "chat"]);
 
 function openHintForKind(kind: string): string {
-  return CANVAS_MENTION_KINDS.has(kind) ? "Click to open in canvas" : "Click to open in Portal ↗";
+  return CHAT_MENTION_KINDS.has(kind) ? "Click to open chat · ⌘-click pane" : "Click to preview · ⌘-click pane";
 }
 
 function resolvedLabelFor(refStr: string, resolved: ResolvedRef | null | undefined): {
@@ -246,7 +247,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     const [announcement, setAnnouncement] = useState("");
 
     const openMentionRef = useCallback(
-      (kind: string, id: string, opts?: { newTab?: boolean }) => {
+      (kind: string, id: string, mode: ChatClickMode = "preview") => {
         if (!isValidMentionRef(kind, id)) return;
         const normalizedId = kind === "blob" ? id.toLowerCase() : id;
         const refStr = `${kind}:${normalizedId}`;
@@ -257,7 +258,10 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           return;
         }
         if (links) {
-          void links.openLink(refStr, opts?.newTab ? { newTab: true } : undefined);
+          void links.openLink(
+            refStr,
+            mode === "preview" ? { preview: true } : mode === "new_tab" ? { newTab: true } : undefined,
+          );
         } else {
           void api.openPortal(refStr);
         }
@@ -759,22 +763,24 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
             applyLabel(resolvedMapRef.current.get(refStr));
 
             const onMouseDown = (event: MouseEvent) => {
-              // Preserve Shift+Click range selection, right-click menus, and selection of unavailable pills.
-              if (event.button !== 0 || event.shiftKey || unavailable) return;
+              // Preserve plain Shift+Click range selection, right-click menus, and selection of unavailable pills.
+              const primaryMod = event.metaKey || event.ctrlKey;
+              if (event.button !== 0 || (event.shiftKey && !primaryMod) || unavailable) return;
               // Prevent ProseMirror from turning an open-click into a destructive NodeSelection.
               event.preventDefault();
               event.stopPropagation();
             };
 
             const onClick = (event: MouseEvent) => {
-              if (event.button !== 0 || event.shiftKey) return;
+              const primaryMod = event.metaKey || event.ctrlKey;
+              if (event.button !== 0 || (event.shiftKey && !primaryMod)) return;
               event.preventDefault();
               event.stopPropagation();
               if (unavailable) {
                 setAnnouncement(`${refStr} is unavailable`);
                 return;
               }
-              openMentionRefCallback.current(kind, id, { newTab: event.metaKey || event.ctrlKey });
+              openMentionRefCallback.current(kind, id, chatClickModeFromModifiers(event));
             };
 
             const onKeyDown = (event: KeyboardEvent) => {
@@ -786,7 +792,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
                   setAnnouncement(`${refStr} is unavailable`);
                   return;
                 }
-                openMentionRefCallback.current(kind, id, { newTab: event.metaKey || event.ctrlKey });
+                openMentionRefCallback.current(kind, id, chatClickModeFromModifiers(event));
                 return;
               }
               if (event.key === "Escape") {

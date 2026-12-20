@@ -1,0 +1,312 @@
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--preview-modal-inset);
+  background: var(--preview-modal-scrim);
+  backdrop-filter: blur(var(--preview-modal-blur));
+  pointer-events: auto;
+}
+
+.sheet {
+  display: flex;
+  flex-direction: column;
+  width: var(--preview-modal-width);
+  height: var(--preview-modal-height);
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--preview-modal-radius);
+  background: var(--surface-overlay);
+  box-shadow: var(--preview-modal-edge), var(--preview-modal-shadow);
+  color: var(--text-primary);
+}
+
+.sheet[data-kind="local_image"] {
+  width: auto;
+  height: auto;
+  min-width: min(var(--preview-modal-min-width), 100%);
+  max-width: var(--preview-modal-width);
+  max-height: var(--preview-modal-height);
+}
+
+/* Continuous surface header — no bottom border separator; hierarchy comes from spacing and typography. */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  height: var(--preview-modal-header-height);
+  padding: 0 var(--space-12px) 0 var(--space-2);
+  flex-shrink: 0;
+  background: var(--surface-overlay);
+}
+
+.headerLeft {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.primarySlot {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.primarySlot[hidden] {
+  display: none;
+}
+
+.kindIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--preview-modal-icon);
+  height: var(--preview-modal-icon);
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.kindIcon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  line-height: var(--lh-control);
+  color: var(--text-primary);
+}
+
+.badgeWrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4px);
+  flex-shrink: 0;
+}
+
+.extraSlot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4px);
+  flex-shrink: 0;
+}
+
+.extraSlot[hidden] {
+  display: none;
+}
+
+.actionBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  height: var(--preview-modal-action-height);
+  padding: 0 var(--space-10px);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover),
+    transform var(--transition-hover);
+}
+
+.actionBtn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.actionBtn:active {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  transform: scale(var(--press-scale));
+}
+
+.actionBtn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  box-shadow: var(--canvas-action-focus-edge);
+  outline: none;
+}
+
+.actionLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  height: var(--preview-modal-action-height);
+  padding: 0 var(--space-10px);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover);
+}
+
+.actionLink:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.actionIcon {
+  width: var(--preview-modal-icon);
+  height: var(--preview-modal-icon);
+  display: block;
+  flex-shrink: 0;
+}
+
+.closeBtn {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--preview-modal-action-height);
+  height: var(--preview-modal-action-height);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover),
+    transform var(--transition-hover);
+}
+
+.closeBtn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.closeBtn:active {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  transform: scale(var(--press-scale));
+}
+
+.closeBtn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  box-shadow: var(--canvas-action-focus-edge);
+  outline: none;
+}
+
+.body {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-overlay);
+}
+
+/* Browser previews frame the native WebContentsView cleanly inside the rounded modal rim. */
+.body[data-kind="browser"] {
+  overflow: hidden;
+  padding: 0 var(--space-10px) var(--space-10px);
+}
+
+.browserFrame {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.localImageStage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  overflow: auto;
+}
+
+.localImageFit {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: calc(var(--preview-modal-height) - var(--preview-modal-header-height) - var(--space-4));
+  border-radius: var(--radius-md);
+  object-fit: contain;
+  background: var(--surface-2);
+}
+
+.localImageActual {
+  display: block;
+  max-width: none;
+  max-height: none;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-4) var(--space-5);
+  text-align: center;
+}
+
+.fallbackTitle {
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+}
+
+.fallbackName {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+}

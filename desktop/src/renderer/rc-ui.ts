@@ -470,7 +470,7 @@ async function measureScreenshotTarget(
   const hud = store.getState();
   const isModalOccluding =
     hud.cmdk ||
-    !!hud.lightbox ||
+    !!hud.preview ||
     !!document.querySelector('[role="dialog"], [role="alertdialog"], [data-testid="rc-consent-dialog"]');
 
   let el: Element | null = null;

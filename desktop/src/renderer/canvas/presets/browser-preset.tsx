@@ -96,7 +96,7 @@ function isBrowserPaneZoomTarget(paneId: string, hostFocused: boolean): boolean 
   return hostFocused;
 }
 
-export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInstance; host: CanvasBoxHost; overlay?: boolean }) {
   const api = useAxe();
   const conn = useConnection();
   const workspace = useWorkspaceStore();
@@ -154,15 +154,22 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
       if (!opts?.fromNative) {
         void api.browserSetZoom?.(pane.paneId, clamped);
       }
-      const persisted = workspace.getState().panes[pane.paneId]?.config?.zoomFactor;
-      if (persisted !== clamped) {
-        workspace.getState().configurePane(pane.paneId, {
+      if (host.configurePane) {
+        host.configurePane({
           mode: "patch",
           config: { zoomFactor: clamped },
         });
+      } else {
+        const persisted = workspace.getState().panes[pane.paneId]?.config?.zoomFactor;
+        if (persisted !== clamped) {
+          workspace.getState().configurePane(pane.paneId, {
+            mode: "patch",
+            config: { zoomFactor: clamped },
+          });
+        }
       }
     },
-    [api, pane.paneId, workspace],
+    [api, host, pane.paneId, workspace],
   );
 
   const triggerZoomAction = useCallback(
@@ -276,6 +283,7 @@ export function BrowserPreset({ pane, host }: { pane: PaneInstance; host: Canvas
         zoomFactor,
         bounds,
         visible: shouldShowNative,
+        ...(overlay ? { overlay: true } : {}),
       })
       .then((res) => {
         if (!alive) return;

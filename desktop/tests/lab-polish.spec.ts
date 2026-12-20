@@ -114,6 +114,11 @@ test("a long ref chip stays on one line inside its bubble, cut with an ellipsis,
   await page.mouse.move(5, 5);
   await page.screenshot({ path: info.outputPath("3-long-pill.png") });
   await found.click();
+  await expect(page.getByTestId("preview-modal")).toBeVisible();
+  await expect(page.getByTestId("preview-modal")).toHaveAttribute("data-kind", "doc");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("preview-modal")).toHaveCount(0);
+  await found.click({ modifiers: ["Meta"] });
   await expect
     .poll(() =>
       page.evaluate(() =>

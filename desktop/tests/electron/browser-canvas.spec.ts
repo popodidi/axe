@@ -256,8 +256,9 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     const composer = page.getByLabel("Message", { exact: true });
     await composer.fill("keep my draft intact");
 
-    // 1. Click first HTTP link from Full-Area Chat -> switches to Side Chat preserving draft & opens pane 1 (fill).
-    await page.getByRole("link", { name: "Frame Denied" }).click();
+    // 1. Cmd/Ctrl-click first HTTP link from Full-Area Chat -> switches to Side Chat preserving draft & opens pane 1 (fill).
+    const mod = process.platform === "darwin" ? "Meta" : "Control";
+    await page.getByRole("link", { name: "Frame Denied" }).click({ modifiers: [mod] });
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
     await expect(composer).toHaveText("keep my draft intact");
     await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1);
@@ -418,8 +419,8 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       .toContain("#section-2");
     await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1);
 
-    // 2. Click second link (Session Check) -> opens right split AND reuses the same profile session cookie!
-    await page.getByRole("link", { name: "Session Check" }).click();
+    // 2. Cmd/Ctrl-click second link (Session Check) -> opens right split AND reuses the same profile session cookie!
+    await page.getByRole("link", { name: "Session Check" }).click({ modifiers: [mod] });
     await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(2);
     await expect
       .poll(async () => {
@@ -657,7 +658,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-layout-mode", "split");
 
     // 3. Redirected URL -> opens bottom split and lands on /redirected.
-    await page.getByRole("link", { name: "Redirected" }).click();
+    await page.getByRole("link", { name: "Redirected" }).click({ modifiers: [mod] });
     await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(3);
     await expect
       .poll(async () => {
@@ -786,13 +787,13 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     await captureComposite(app, page, "04d-modal-after-restored");
 
     // 8. Error state (unreachable URL) shows in-pane error card with Retry & Open in Browser fallback.
-    await page.getByRole("link", { name: "Broken Page" }).click();
+    await page.getByRole("link", { name: "Broken Page" }).click({ modifiers: [mod] });
     await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "5");
     await expect(page.locator('[data-testid^="browser-error-"]').first()).toBeVisible({ timeout: 15_000 });
     await captureComposite(app, page, "05a-browser-error-state");
 
     // 9. Expired/missing POC tunnel ref shows read-only expired POC state with zero Extend/write UI.
-    await page.getByRole("link", { name: "Expired POC" }).click();
+    await page.getByRole("link", { name: "Expired POC" }).click({ modifiers: [mod] });
     await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "6");
     await expect(page.locator('[data-testid^="browser-expired-"]').first()).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("button", { name: /extend/i })).toHaveCount(0);

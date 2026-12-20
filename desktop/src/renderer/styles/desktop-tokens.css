@@ -252,6 +252,20 @@
   --cmdk-border-dashed: 1px dashed var(--border-color);
   --cmdk-readonly-opacity: 0.78;
   --lightbox-inset: 48px;
+  /* Shared Preview Modal (task 4120): centered overlay over chat/canvas with
+     generous breathing room, continuous surface header + body, and rounded rim. */
+  --preview-modal-inset: 36px;
+  --preview-modal-width: min(92vw, 980px);
+  --preview-modal-min-width: 420px;
+  --preview-modal-height: min(86vh, 760px);
+  --preview-modal-radius: 16px;
+  --preview-modal-header-height: 44px;
+  --preview-modal-edge: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --preview-modal-shadow: 0 28px 72px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.34);
+  --preview-modal-scrim: rgba(0, 0, 0, 0.52);
+  --preview-modal-blur: 6px;
+  --preview-modal-action-height: 28px;
+  --preview-modal-icon: 15px;
   --unread-size: 18px;
   --status-dot: 7px;
   --icon-button: 30px;
@@ -308,6 +322,9 @@
   --shadow-pill: 0 10px 28px #0000001a, 0 1px 4px #0000000d;
   --shadow-hud: 0 24px 64px #0000001f, 0 2px 12px #0000000f;
   --scrim: #00000038;
+  --preview-modal-edge: 0 0 0 1px rgba(0, 0, 0, 0.08);
+  --preview-modal-shadow: 0 24px 64px rgba(0, 0, 0, 0.16), 0 4px 14px rgba(0, 0, 0, 0.08);
+  --preview-modal-scrim: rgba(0, 0, 0, 0.24);
   --bubble-bot: var(--surface-2);
   --reply-bubble-bg: var(--surface-nav);
   --reply-bubble-hover: var(--surface-selected);
@@ -345,6 +362,7 @@
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root {
+    --preview-modal-blur: 0px;
     --watch-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 85%, transparent);
     --pill-selected-bg: #2b2b2d;
     --pill-selected-border: 1.5px solid var(--border-control);

@@ -227,27 +227,36 @@ describe("clickable composer mention pills", () => {
     expect(taskPill.getAttribute("tabindex")).toBe("0");
     expect(taskPill.getAttribute("aria-label")).toContain("Deploy release");
 
-    // 1. Click task pill -> opens axe.task canvas pane, switches full -> side, draft preserved, zero sends.
+    // 1. Click task pill -> opens Preview Modal, preserves full form and draft, zero sends.
     await app.user.click(taskPill);
-    await eventually(() => {
-      expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy();
-      expect(app.hud.getState().form).toBe("side");
-    });
+    await eventually(() => expect(screen.getByTestId("preview-modal")).toBeTruthy());
+    expect(app.hud.getState().preview).toMatchObject({ kind: "task", taskId: 412 });
+    expect(app.hud.getState().form).toBe("full");
+    expect(document.querySelector('[data-component-id]')).toBeNull();
     expect(sends(api)).toHaveLength(0);
     expect(composer().querySelectorAll("[data-mention-ref]").length).toBe(4);
     expect(composerValue(composer())).toContain("Review");
     expect(composerValue(composer())).toContain("soon");
 
-    // 2. Click doc pill -> opens axe.doc canvas pane.
+    // 2. Click doc pill -> replaces active preview with doc Preview Modal.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
     await app.user.click(docPill);
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.doc"]')).toBeTruthy());
+    await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "doc", path: "design/spec.md" }));
 
-    // 3. Click blob pill -> opens axe.blob canvas pane.
+    // 3. Click blob pill -> opens blob Preview Modal.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
     await app.user.click(blobPill);
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.blob"]')).toBeTruthy());
+    await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "blob", sha256: BLOB_SHA }));
 
-    // 4. Click bot pill -> opens axe.chat canvas pane via canonical link-router (pairChat -> axe.chat).
+    // 4. Click bot pill -> pairs & navigates chat surface without opening a canvas pane; Cmd+click opens axe.chat pane.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
     await app.user.click(botPill);
+    await eventually(() => expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "cos")).toBe(true));
+    expect(document.querySelector('[data-component-id]')).toBeNull();
+    fireEvent.click(botPill, { metaKey: true });
     await eventually(() => expect(document.querySelector('[data-component-id="axe.chat"]')).toBeTruthy());
     expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(0);
 
@@ -291,25 +300,27 @@ describe("clickable composer mention pills", () => {
     expect(sends(api)).toHaveLength(0);
     expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeTruthy();
 
-    // Pressing Enter on the focused pill opens the task WITHOUT submitting the message.
+    // Pressing Enter on the focused pill opens the task in Preview Modal WITHOUT submitting the message.
     fireEvent.keyDown(pill, { key: "Enter" });
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
+    await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "task", taskId: 412 }));
     expect(sends(api)).toHaveLength(0);
     expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(app.hud.getState().preview).toBeNull());
 
     // Pressing Escape on the focused pill returns focus to the editor.
     pill.focus();
     fireEvent.keyDown(pill, { key: "Escape" });
     expect(document.activeElement).toBe(composer());
 
-    // Pressing Space on a focused bot pill opens axe.chat in canvas without inserting a space or sending.
+    // Pressing Space on a focused bot pill pairs the bot chat without inserting a space or sending.
     api.refs.set("bot:cos", { ref: "bot:cos", kind: "bot", id: "cos", found: true, name: "cos", title: "cos" });
     pasteMentions(composer(), "bot:cos", [{ offset: 0, length: 7, kind: "bot", id: "cos" }]);
     await eventually(() => expect(composer().querySelector('[data-mention-ref="bot:cos"]')).toBeTruthy());
     const botPill = composer().querySelector<HTMLElement>('[data-mention-ref="bot:cos"]')!;
     botPill.focus();
     fireEvent.keyDown(botPill, { key: " " });
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.chat"]')).toBeTruthy());
+    await eventually(() => expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "cos")).toBe(true));
     expect(sends(api)).toHaveLength(0);
   });
 
@@ -373,9 +384,11 @@ describe("clickable composer mention pills", () => {
     app.hud.getState().setChat(1);
     await eventually(() => expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeTruthy());
     await app.user.click(composer().querySelector<HTMLElement>('[data-mention-ref="task:412"]')!);
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
+    await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "task", taskId: 412 }));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(app.hud.getState().preview).toBeNull());
 
-    // Open thread composer, paste doc pill, click it -> opens axe.doc and preserves thread draft
+    // Open thread composer, paste doc pill, click it -> opens doc Preview Modal and preserves thread draft
     const firstMsg = document.querySelector<HTMLElement>('[role="log"] article')!;
     await app.user.hover(firstMsg);
     const threadBtn = firstMsg.querySelector<HTMLButtonElement>('button[aria-label="Reply in thread"]');
@@ -391,7 +404,7 @@ describe("clickable composer mention pills", () => {
     await eventually(() => expect(threadComposer().querySelector('[data-mention-ref="doc:design/spec.md"]')).toBeTruthy());
 
     await app.user.click(threadComposer().querySelector<HTMLElement>('[data-mention-ref="doc:design/spec.md"]')!);
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.doc"]')).toBeTruthy());
+    await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "doc", path: "design/spec.md" }));
     expect(sends(api)).toHaveLength(0);
     expect(threadComposer().querySelector('[data-mention-ref="doc:design/spec.md"]')).toBeTruthy();
     expect(composerValue(threadComposer())).toContain("Thread");
@@ -427,14 +440,16 @@ describe("clickable composer mention pills", () => {
       await eventually(() => expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeTruthy());
 
       await app.user.click(composer().querySelector<HTMLElement>('[data-mention-ref="task:412"]')!);
-      await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
+      await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "task", taskId: 412 }));
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      await eventually(() => expect(app.hud.getState().preview).toBeNull());
 
-      // Attachment is still present and clicking it opens axe.blob in canvas (no lightbox modal)
+      // Attachment is still present and clicking it opens the shared Preview Modal for the blob
       await eventually(() => expect(document.querySelector('[data-pane="primary"] [aria-label="Attachments"] li')?.getAttribute("data-status")).toBe("ready"));
       const previewBtn = screen.getByRole("button", { name: "Preview shot.png" });
       await app.user.click(previewBtn);
-      await eventually(() => expect(document.querySelector('[data-component-id="axe.blob"]')).toBeTruthy());
-      expect(app.hud.getState().lightbox).toBeNull();
+      await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "blob", name: "shot.png" }));
+      expect(screen.getByTestId("preview-modal")).toBeTruthy();
       expect(sends(api)).toHaveLength(0);
     } finally {
       URL.createObjectURL = savedCreate;

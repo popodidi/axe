@@ -58,43 +58,52 @@ test("composer image pills preview in lightbox across multiple sizes, keyboard, 
   await expect(chips.nth(0)).toHaveAttribute("data-status", "ready");
   await expect(chips.nth(4)).toHaveAttribute("data-kind", "file");
 
-  // Non-image uploaded file opens in axe.blob canvas pane (no lightbox dialog).
+  // Non-image uploaded file opens in the shared Preview Modal (no canvas pane created).
   await expect(chips.nth(4).getByRole("button", { name: "Open notes.txt" })).toHaveCount(1);
   await chips.nth(4).getByRole("button", { name: "Open notes.txt" }).click();
-  await expect(page.locator('[data-component-id="axe.blob"]')).toHaveCount(1);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByTestId("preview-modal")).toBeVisible();
+  await expect(page.locator('[data-component-id="axe.blob"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("preview-modal")).toHaveCount(0);
 
   // Screenshot of the composer pills in dark theme before opening image preview.
   await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
   await page.mouse.move(5, 5);
   await page.screenshot({ path: info.outputPath("1-dark-pills.png") });
 
-  // Click large landscape thumbnail -> opens axe.blob canvas pane (no separate lightbox modal), draft preserved.
+  // Click large landscape thumbnail -> opens shared Preview Modal, draft preserved.
   await chips.nth(0).getByTestId("attachment-thumb").click();
-  await expect(page.locator('[data-component-id="axe.blob"]')).toHaveCount(2);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByTestId("preview-modal")).toBeVisible();
+  await expect(page.locator('[data-component-id="axe.blob"]')).toHaveCount(0);
   await expect(input).toHaveText("Checking attached screenshots before sending");
   await page.screenshot({ path: info.outputPath("2-dark-preview-landscape.png") });
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("preview-modal")).toHaveCount(0);
 
-  // Portrait tall image opens in axe.blob canvas pane.
+  // Portrait tall image opens in Preview Modal.
   await chips.nth(1).getByText("portrait-tall.png").click();
-  await expect(page.locator('[data-component-id="axe.blob"]')).toHaveCount(3);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByTestId("preview-modal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("preview-modal")).toHaveCount(0);
 
-  // Keyboard activation (Enter) on focused image pill opens axe.blob canvas pane.
+  // Keyboard activation (Enter) on focused image pill opens Preview Modal.
   await page.getByRole("button", { name: "Preview small-icon.png" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator('[data-component-id="axe.blob"]')).toHaveCount(4);
+  await expect(page.getByTestId("preview-modal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("preview-modal")).toHaveCount(0);
 
-  // Broken/corrupt image opens axe.blob without losing the attachment or crashing.
+  // Broken/corrupt image opens Preview Modal without losing the attachment or crashing.
   await page.getByRole("button", { name: "Preview broken.png" }).click();
-  await expect(page.locator('[data-component-id="axe.blob"]')).toHaveCount(5);
+  await expect(page.getByTestId("preview-modal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("preview-modal")).toHaveCount(0);
   await expect(chips).toHaveCount(5);
 
-  // Clicking × removes only the chosen attachment and never opens another pane or lightbox.
+  // Clicking × removes only the chosen attachment and never opens another pane or preview modal.
   await page.getByRole("button", { name: "Remove broken.png" }).click();
   await expect(chips).toHaveCount(4);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByTestId("preview-modal")).toHaveCount(0);
   await expect(input).toHaveText("Checking attached screenshots before sending");
 
   // Light theme and narrow viewport verification.
@@ -102,17 +111,17 @@ test("composer image pills preview in lightbox across multiple sizes, keyboard, 
   await page.mouse.move(5, 5);
   await page.screenshot({ path: info.outputPath("4-light-pills.png") });
   await chips.nth(0).getByText("landscape-wide.png").click();
-  await expect(page.locator('[data-component-id="axe.blob"]').last()).toBeVisible();
+  await expect(page.getByTestId("preview-modal")).toBeVisible();
   await page.screenshot({ path: info.outputPath("5-light-preview.png") });
+  await page.keyboard.press("Escape");
 
   await page.setViewportSize({ width: 460, height: 700 });
   await chips.nth(1).getByTestId("attachment-thumb").click();
-  await expect(page.locator('[data-component-id="axe.blob"]').last()).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByTestId("preview-modal")).toBeVisible();
   await page.screenshot({ path: info.outputPath("6-narrow-preview.png") });
 });
 
-test("thread composer uploaded image opens axe.blob in canvas and keeps the thread open", async ({ page }) => {
+test("thread composer uploaded image opens Preview Modal and keeps the thread open", async ({ page }) => {
   await page.goto("/");
   const hello = page.locator('[data-pane="primary"] article').filter({ hasText: "Hello, I am" });
   await hello.hover();
@@ -128,8 +137,10 @@ test("thread composer uploaded image opens axe.blob in canvas and keeps the thre
   await expect(previewBtn).toBeVisible();
   await expect(page.locator('[data-pane="thread"] [aria-label="Attachments"] li')).toHaveAttribute("data-status", "ready");
   await previewBtn.click();
-  await expect(page.locator('[data-component-id="axe.blob"]')).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByTestId("preview-modal")).toBeVisible();
+  await expect(page.locator('[data-component-id="axe.blob"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("preview-modal")).toHaveCount(0);
   await expect(page.locator('[data-pane="thread"]')).toBeVisible();
   await expect(threadInput).toHaveText("Thread draft text");
 });

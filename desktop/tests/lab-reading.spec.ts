@@ -39,7 +39,7 @@ test("doc focused reading mode toggles smoothly, isolates panes, preserves scrol
   await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
 
   // Open Release Checklist (long synthetic doc with table, code, and SVG image) in pane 1.
-  await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click();
+  await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
   await page.waitForTimeout(350);
 
@@ -137,7 +137,7 @@ test("doc focused reading mode toggles smoothly, isolates panes, preserves scrol
   expect(afterEnter.selected).toBe(scrollSetup.selected);
 
   // Open a second doc pane (Architecture) -> pane isolation: pane 2 starts in regular view while pane 1 stays in reading mode.
-  await page.getByTestId("hud").getByRole("link", { name: "Architecture" }).click();
+  await page.getByTestId("hud").getByRole("link", { name: "Architecture" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
   await page.waitForTimeout(350);
   const pane2Id = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);

@@ -27,10 +27,13 @@ const LinkDispatchContext = createContext<LinkDispatcher | null>(null);
 export function LinkDispatchProvider({
   originPaneId = null,
   browserResolver,
+  defaultPreview = false,
   children,
 }: {
   originPaneId?: string | null;
   browserResolver?: BrowserLinkResolver;
+  /** When true (e.g. inside PreviewModal), links without explicit pane/tab/external intent replace the active preview. */
+  defaultPreview?: boolean;
   children: ReactNode;
 }) {
   const api = useAxe();
@@ -39,13 +42,18 @@ export function LinkDispatchProvider({
   const conn = useConnection();
 
   const openLink = useCallback(
-    (target: string, opts: AppLinkOptions = {}) =>
-      dispatchAppLink(
+    (target: string, opts: AppLinkOptions = {}) => {
+      const shouldPreview =
+        opts.preview !== undefined
+          ? opts.preview
+          : defaultPreview && !opts.newTab && !opts.splitPlacement && !opts.explicitExternal && !opts.download;
+      return dispatchAppLink(
         target,
         { api, workspace, hud, serverHost: conn.host, serverUrl: conn.serverUrl, browserResolver },
-        { originPaneId: opts.originPaneId ?? originPaneId, ...opts },
-      ),
-    [api, workspace, hud, conn.host, conn.serverUrl, browserResolver, originPaneId],
+        { originPaneId: opts.originPaneId ?? originPaneId, ...opts, ...(shouldPreview ? { preview: true } : {}) },
+      );
+    },
+    [api, workspace, hud, conn.host, conn.serverUrl, browserResolver, originPaneId, defaultPreview],
   );
 
   const openControlPlane = useCallback(

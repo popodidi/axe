@@ -57,8 +57,8 @@ test("full-area chat transitions to side preserving draft, opens >=5 links with 
   const composer = page.getByLabel("Message", { exact: true });
   await composer.fill("preserving this unsent draft");
 
-  // 1. Click first link in chat (Release Checklist) -> fills canvas AND switches full chat -> side mode!
-  await page.getByRole("link", { name: "Release Checklist" }).click();
+  // 1. Cmd+click first link in chat (Release Checklist) -> fills canvas AND switches full chat -> side mode!
+  await page.getByRole("link", { name: "Release Checklist" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
   await expect(composer).toHaveText("preserving this unsent draft");
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
@@ -85,8 +85,8 @@ test("full-area chat transitions to side preserving draft, opens >=5 links with 
   const split1Dir = await page.locator('[data-testid^="canvas-split-"]').first().getAttribute("data-direction");
   expect(split1Dir).toBe("horizontal");
 
-  // 3. Click third link (Task 4101) from chat -> alternates to BOTTOM (vertical)!
-  await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click();
+  // 3. Cmd+click third link (Task 4101) from chat -> alternates to BOTTOM (vertical)!
+  await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "3");
   const taskPaneId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
   const taskPane = page.getByTestId(`canvas-pane-${taskPaneId}`);
@@ -101,12 +101,12 @@ test("full-area chat transitions to side preserving draft, opens >=5 links with 
   const dirsAfter3 = await page.locator('[data-testid^="canvas-split-"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-direction")));
   expect(dirsAfter3).toEqual(["horizontal", "vertical"]);
 
-  // 4. Click fourth link (Task 4102) from chat -> alternates back to RIGHT (horizontal)!
-  await page.getByTestId("hud").getByRole("link", { name: "Task 4102" }).click();
+  // 4. Cmd+click fourth link (Task 4102) from chat -> alternates back to RIGHT (horizontal)!
+  await page.getByTestId("hud").getByRole("link", { name: "Task 4102" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "4");
 
-  // 5. Click fifth link (Canary Blob) from chat -> alternates to BOTTOM (vertical) in the BSP spiral!
-  await page.getByTestId("hud").getByRole("link", { name: "Canary Blob" }).click();
+  // 5. Cmd+click fifth link (Canary Blob) from chat -> alternates to BOTTOM (vertical) in the BSP spiral!
+  await page.getByTestId("hud").getByRole("link", { name: "Canary Blob" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "5");
 
   const splitDirections = await page.evaluate(() => {
@@ -133,7 +133,7 @@ test("full-area chat transitions to side preserving draft, opens >=5 links with 
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
 
   // Opening a link while zoomed restores unzoomed layout so the new pane is visible.
-  await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click();
+  await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).not.toHaveAttribute("data-layout-mode", "zoomed");
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "6");
   const unzoomedId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().zoomedPaneId);
@@ -165,8 +165,8 @@ test("full-area chat transitions to side preserving draft, opens >=5 links with 
 test("persists and restores layout across reload, handles narrow overflow & Contents fold, and cleans up subs on close", async ({ page }) => {
   await openCanvasLab(page);
   // Open 2 panes alongside companion side chat.
-  await page.getByRole("link", { name: "Release Checklist" }).click();
-  await page.getByRole("link", { name: "Task 4101" }).click();
+  await page.getByRole("link", { name: "Release Checklist" }).click({ modifiers: ["Meta"] });
+  await page.getByRole("link", { name: "Task 4101" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
 
   // Reload WITHOUT clearing localStorage -> layout restores!
@@ -197,8 +197,8 @@ test("persists and restores layout across reload, handles narrow overflow & Cont
 test("axe.browser preset unifies header chrome, quiet URL, keyboard zoom, external open, tunnel metadata and occlusion", async ({ page }) => {
   await openCanvasLab(page);
 
-  // 1. Click ordinary external URL -> opens axe.browser pane (fill) with unified single-row header.
-  await page.getByTestId("hud").getByRole("link", { name: "External Docs" }).click();
+  // 1. Cmd+click ordinary external URL -> opens axe.browser pane (fill) with unified single-row header.
+  await page.getByTestId("hud").getByRole("link", { name: "External Docs" }).click({ modifiers: ["Meta"] });
   await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1);
 
   const browserPane = page.locator('[data-component-id="axe.browser"]').first();
@@ -235,15 +235,15 @@ test("axe.browser preset unifies header chrome, quiet URL, keyboard zoom, extern
   await page.keyboard.press(`${mod}+Digit0`);
   await expect(browserPane.locator('[data-testid^="browser-pane-"]')).toHaveAttribute("data-zoom-factor", "1");
 
-  // 2. Click live POC tunnel link -> splits right, renders read-only hub metadata, zero Extend/write controls.
-  await page.getByTestId("hud").getByRole("link", { name: "Live POC" }).click();
+  // 2. Cmd+click live POC tunnel link -> splits right, renders read-only hub metadata, zero Extend/write controls.
+  await page.getByTestId("hud").getByRole("link", { name: "Live POC" }).click({ modifiers: ["Meta"] });
   await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(2);
   await expect(page.locator('[data-testid^="browser-tunnel-meta-"]').first()).toContainText("t-demo-poc");
   await expect(page.locator('[data-testid^="browser-tunnel-meta-"]').first()).toContainText("open");
   await expect(page.getByRole("button", { name: /extend/i })).toHaveCount(0);
 
   // 3. Click expired POC tunnel link -> splits right and displays read-only Tunnel expired card.
-  await page.getByTestId("hud").getByRole("link", { name: "Expired POC" }).click();
+  await page.getByTestId("hud").getByRole("link", { name: "Expired POC" }).click({ modifiers: ["Meta"] });
   await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(3);
   await expect(page.locator('[data-testid^="browser-expired-"]').first()).toContainText("Tunnel expired");
 
@@ -262,8 +262,8 @@ test("axe.browser preset unifies header chrome, quiet URL, keyboard zoom, extern
 test("pane control SVG family and recessed seams render cleanly in dark and light themes", async ({ page }) => {
   await openCanvasLab(page);
   await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
-  await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click();
-  await page.getByTestId("hud").getByRole("link", { name: "Architecture" }).click();
+  await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click({ modifiers: ["Meta"] });
+  await page.getByTestId("hud").getByRole("link", { name: "Architecture" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
   await page.waitForTimeout(350);
 
@@ -310,7 +310,7 @@ test("pane control SVG family and recessed seams render cleanly in dark and ligh
 test("single-boundary split/close motion preserves pane identity, keeps unrelated branches still, handles nested mixed ratios and closing first/second/last", async ({ page }) => {
   await openCanvasLab(page);
   await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
-  await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click();
+  await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
   await page.waitForTimeout(350);
 
@@ -431,7 +431,7 @@ test("single-boundary split/close motion preserves pane identity, keeps unrelate
 test("rapid reversal retargets from current presentation, reduced motion snaps at 0ms, and pointer resize is immediate", async ({ page }) => {
   await openCanvasLab(page);
   await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
-  await page.getByTestId("hud").getByRole("link", { name: "External Docs" }).click();
+  await page.getByTestId("hud").getByRole("link", { name: "External Docs" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
   await page.waitForTimeout(350);
 
@@ -561,12 +561,12 @@ test("task specification Markdown lists keep markers inside content bounds with 
     }
 
     if (narrow) {
-      await page.getByRole("link", { name: "Release Checklist" }).click();
+      await page.getByRole("link", { name: "Release Checklist" }).click({ modifiers: ["Meta"] });
       await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
-      await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click();
+      await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click({ modifiers: ["Meta"] });
       await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
     } else {
-      await page.getByRole("link", { name: "Task 4101" }).click();
+      await page.getByRole("link", { name: "Task 4101" }).click({ modifiers: ["Meta"] });
       await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
     }
 
@@ -667,7 +667,7 @@ test("task specification Markdown lists keep markers inside content bounds with 
 test("task pane places compact summary and awaiting-owner notice above tabs across all tabs without narrow overflow", async ({ page }) => {
   await openCanvasLab(page);
 
-  await page.getByTestId("hud").getByRole("link", { name: "Task 4102" }).click();
+  await page.getByTestId("hud").getByRole("link", { name: "Task 4102" }).click({ modifiers: ["Meta"] });
   const paneId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
   const pane = page.getByTestId(`canvas-pane-${paneId}`);
   const header = page.getByTestId(`pane-header-${paneId}`);
@@ -717,7 +717,7 @@ test("canvas task pane Runs tab shows readable run summaries and Control Plane-s
   await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
 
   // Open synthetic Task 4101 from chat into the canvas.
-  await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click();
+  await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click({ modifiers: ["Meta"] });
   const taskPane = page.locator('[data-testid^="task-preset-"]').first();
   await expect(taskPane).toBeVisible();
 

@@ -191,15 +191,15 @@ test("Cmd/Ctrl-W and native File -> Close Pane close active panes (including chi
 
     const alphaChip = page.locator("article").getByRole("button", { name: /alpha\.md/i }).first();
     await expect(alphaChip).toBeVisible({ timeout: 15_000 });
-    await alphaChip.click();
+    await alphaChip.click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-component-id="axe.doc"]')).toHaveCount(1, { timeout: 15_000 });
 
     const betaChip = page.locator("article").getByRole("button", { name: /beta\.md/i }).first();
-    await betaChip.click();
+    await betaChip.click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-component-id="axe.doc"]')).toHaveCount(2, { timeout: 15_000 });
 
     const webLink = page.locator("article a").filter({ hasText: `${fixtureUrl}/fixture` }).first();
-    await webLink.click();
+    await webLink.click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1, { timeout: 15_000 });
     await expect(page.locator("[data-pane-id]")).toHaveCount(3);
     await page.waitForTimeout(400);

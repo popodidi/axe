@@ -51,8 +51,8 @@ import { ChatRail } from "./chat-rail";
 import { chatTitle, ChatSurface } from "./chat-surface";
 import { Cmdk } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
-import { Lightbox } from "./lightbox";
 import { Onboarding } from "./onboarding";
+import { PreviewModal } from "./preview-modal";
 import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
 import styles from "./hud.module.css";
 
@@ -102,6 +102,8 @@ const NARROW_OVERLAY_MARGIN = 48;
 
 export function Hud({
   profileId,
+  theme = "dark",
+  previewOccluded = false,
   onSettings,
   onWidth,
   onRailWidth,
@@ -111,6 +113,8 @@ export function Hud({
   flashCompanion = false,
 }: {
   profileId?: string;
+  theme?: "dark" | "light";
+  previewOccluded?: boolean;
   onSettings?: () => void;
   onWidth?: (w: number) => void;
   onRailWidth?: (w: number) => void;
@@ -139,7 +143,7 @@ export function Hud({
   const titlePopoverOpen = useHud((s) => s.titlePopoverOpen);
   const cmdk = useHud((s) => s.cmdk);
   const cmdkIntent = useHud((s) => s.cmdkIntent);
-  const lightbox = useHud((s) => s.lightbox);
+  const preview = useHud((s) => s.preview);
   const connected = conn.status === "connected" || conn.status === "reconnecting";
   const chats = useHubChats();
   const list = useMemo(() => chats.data ?? [], [chats.data]);
@@ -887,12 +891,29 @@ export function Hud({
           }}
         />
       )}
-      {lightbox && (
-        <Lightbox
-          src={lightbox.src}
-          name={lightbox.name}
-          download={lightbox.download}
-          onClose={() => store.getState().setLightbox(null)}
+      {preview && (
+        <PreviewModal
+          item={preview}
+          theme={theme}
+          occluded={previewOccluded || cmdk}
+          onClose={() => store.getState().setPreview(null)}
+          onReplace={(next) => store.getState().setPreview(next)}
+          onPromotePane={(target, opts) => {
+            store.getState().setPreview(null);
+            if (links) {
+              void links.openLink(target, { ...(opts?.name ? { name: opts.name } : {}) }).then((res) => {
+                if (!res.ok && res.message) toast.error("Could not open in pane", res.message);
+              });
+            }
+          }}
+          onPromoteNewTab={(target, opts) => {
+            store.getState().setPreview(null);
+            if (links) {
+              void links.openLink(target, { newTab: true, ...(opts?.name ? { name: opts.name } : {}) }).then((res) => {
+                if (!res.ok && res.message) toast.error("Could not open in new tab", res.message);
+              });
+            }
+          }}
         />
       )}
     </div>

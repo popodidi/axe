@@ -13,7 +13,7 @@
  * - `Cmd+Shift+B` / `Ctrl+Shift+B`: `side -> full`, `full -> side`,
  *   `hidden -> full`.
  * - `Cmd+.` / `Ctrl+.`: takes control back from an agent (`takeOver`).
- * - `Esc`: closes only the topmost layer, in this order: lightbox, ⌘K, a voice
+ * - `Esc`: closes only the topmost layer, in this order: preview modal, ⌘K, a voice
  *   recording, a title popover, a reply being written (its quote chip), the
  *   thread, Full (returns to Side chat). Docked or hidden, Esc never hides chat.
  * Each open layer also marks itself in the DOM with `data-axe-layer`.
@@ -45,8 +45,13 @@ export type Form = "hidden" | "full" | "side";
 export type ExpandedForm = "full" | "side";
 /** Legacy persisted or caller-supplied form names accepted for safe migration. */
 export type LegacyForm = Form | "pill" | "focus" | "card";
-export type Layer = "lightbox" | "cmdk" | "recording" | "title_popover" | "reply" | "thread" | "full";
-export type LightboxItem = { src: string; name: string; download?: boolean };
+export type Layer = "preview" | "cmdk" | "recording" | "title_popover" | "reply" | "thread" | "full";
+export type PreviewModalItem =
+  | { kind: "doc"; path: string; version?: string; target: string }
+  | { kind: "task"; taskId: number; target: string }
+  | { kind: "blob"; sha256: string; name?: string; target: string }
+  | { kind: "browser"; url?: string; tunnelId?: string; target: string }
+  | { kind: "local_image"; src: string; name: string; download?: boolean };
 /** One-shot placement intent when ⌘K is opened from a canvas split trigger (`⌘D` / `⌘⇧D` / pane header). */
 export type CmdkPlacementIntent = {
   anchorPaneId: string;
@@ -98,7 +103,7 @@ export type HudState = {
   /** Transient one-shot split placement intent for the current ⌘K invocation (cleared on commit/dismiss/reset). */
   cmdkIntent: CmdkPlacementIntent | null;
   composerFocus: number | null;
-  lightbox: LightboxItem | null;
+  preview: PreviewModalItem | null;
   recording: boolean;
   /** The message chat `chat`'s composer replies to. */
   reply: { chat: number; message: ChatMessage } | null;
@@ -140,7 +145,7 @@ export type HudState = {
   setRailCollapsed(collapsed: boolean): void;
   setNarrowRailOpen(open: boolean): void;
   setTitlePopoverOpen(open: boolean): void;
-  setLightbox(l: LightboxItem | null): void;
+  setPreview(p: PreviewModalItem | null): void;
   setRecording(on: boolean): void;
   /** Replies to `message` in its chat `chat` (and focuses that composer); null cancels. */
   replyTo(chat: number, message: ChatMessage | null): void;
@@ -178,7 +183,7 @@ export function createHud(init: HudInit = {}) {
     cmdk: false,
     cmdkIntent: null,
     composerFocus: null,
-    lightbox: null,
+    preview: null,
     recording: false,
     reply: null,
     cancelRecording: 0,
@@ -191,7 +196,7 @@ export function createHud(init: HudInit = {}) {
         form: "hidden",
         cmdk: false,
         cmdkIntent: null,
-        lightbox: null,
+        preview: null,
         titlePopoverOpen: false,
         narrowRailOpen: false,
       }),
@@ -242,7 +247,7 @@ export function createHud(init: HudInit = {}) {
     setRailCollapsed: (railCollapsed) => set({ railCollapsed }),
     setNarrowRailOpen: (narrowRailOpen) => set({ narrowRailOpen }),
     setTitlePopoverOpen: (titlePopoverOpen) => set({ titlePopoverOpen }),
-    setLightbox: (lightbox) => set({ lightbox }),
+    setPreview: (preview) => set({ preview }),
     setRecording: (recording) => set({ recording }),
     replyTo: (chat, message) => {
       if (message) set({ reply: { chat, message }, composerFocus: chat });
@@ -250,7 +255,7 @@ export function createHud(init: HudInit = {}) {
     },
     escape: () => {
       const s = get();
-      if (s.lightbox) return set({ lightbox: null }), "lightbox";
+      if (s.preview) return set({ preview: null }), "preview";
       if (s.cmdk) return set({ cmdk: false, cmdkIntent: null }), "cmdk";
       if (s.recording) return set({ recording: false, cancelRecording: s.cancelRecording + 1 }), "recording";
       if (s.titlePopoverOpen) return set({ titlePopoverOpen: false }), "title_popover";

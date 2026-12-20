@@ -68,7 +68,7 @@ describe("attachment chips", () => {
     expect(revoked).toEqual(["blob:preview-0"]);
   });
 
-  it("clicking an uploaded image or file attachment opens axe.blob in canvas without losing draft or attachments; × removes only", async () => {
+  it("clicking an uploaded image or file attachment opens Preview Modal without losing draft or attachments; Cmd+click opens canvas pane; × removes only", async () => {
     const api = new MockApi();
     const app = mountApp(api);
     await eventually(() => expect(composer()).toBeTruthy());
@@ -81,38 +81,47 @@ describe("attachment chips", () => {
     await eventually(() => expect(chips()).toHaveLength(3));
     await eventually(() => expect(chips().every((c) => c.dataset.status === "ready")).toBe(true));
 
-    // Clicking an uploaded non-image file opens axe.blob in canvas (no lightbox dialog).
+    // Clicking an uploaded non-image file opens the shared Preview Modal (no canvas pane created).
     const [, secondChip, fileChip] = chips();
     await app.user.click(within(fileChip).getByRole("button", { name: "Open readme.txt" }));
-    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(1));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await eventually(() => expect(screen.getByTestId("preview-modal")).toBeTruthy());
+    expect(app.hud.getState().preview).toMatchObject({ kind: "blob", name: "readme.txt" });
+    expect(document.querySelector('[data-component-id]')).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
 
-    // Clicking the second image's thumbnail opens axe.blob in canvas (no lightbox modal).
+    // Clicking the second image's thumbnail opens the shared Preview Modal (draft & chips preserved).
     await app.user.click(within(secondChip).getByTestId("attachment-thumb"));
-    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(2));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await eventually(() => expect(screen.getByTestId("preview-modal")).toBeTruthy());
+    expect(app.hud.getState().preview).toMatchObject({ kind: "blob", name: "second.png" });
+    expect(document.querySelector('[data-component-id]')).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
     expect(composerValue(composer())).toBe("draft note before send");
     expect(chips().map((c) => c.textContent)).toEqual([expect.stringContaining("first.png"), expect.stringContaining("second.png"), expect.stringContaining("readme.txt")]);
 
-    // Clicking the filename on the first image opens axe.blob; keyboard Enter also activates it.
+    // Clicking the filename on the first image opens Preview Modal; Cmd+click opens axe.blob in canvas pane.
     const firstChip = chips()[0]!;
     await app.user.click(within(firstChip).getByText("first.png"));
-    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(3));
-    const firstPreviewBtn = screen.getByRole("button", { name: "Preview first.png" });
-    firstPreviewBtn.focus();
-    await app.user.keyboard("{Enter}");
-    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(4));
+    await eventually(() => expect(app.hud.getState().preview).toMatchObject({ kind: "blob", name: "first.png" }));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
 
-    // Clicking × removes only the attachment and never opens another pane or lightbox.
+    const firstPreviewBtn = screen.getByRole("button", { name: "Preview first.png" });
+    fireEvent.click(firstPreviewBtn, { metaKey: true });
+    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(1));
+    expect(screen.queryByTestId("preview-modal")).toBeNull();
+
+    // Clicking × removes only the attachment and never opens another pane or preview modal.
     await app.user.click(screen.getByRole("button", { name: "Remove first.png" }));
     await eventually(() => expect(chips()).toHaveLength(2));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(4);
+    expect(screen.queryByTestId("preview-modal")).toBeNull();
+    expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(1);
     expect(revoked).toEqual(["blob:preview-0"]);
     expect(composerValue(composer())).toBe("draft note before send");
   });
 
-  it("works in the thread composer and opens axe.blob without closing the thread or losing draft", async () => {
+  it("works in the thread composer and opens Preview Modal without closing the thread or losing draft", async () => {
     const api = new MockApi();
     const app = mountApp(api);
     await eventually(() => expect(document.querySelector("article")).toBeTruthy());
@@ -127,8 +136,9 @@ describe("attachment chips", () => {
     await eventually(() => expect(document.querySelector('[data-pane="thread"] [aria-label="Attachments"] li')?.getAttribute("data-status")).toBe("ready"));
 
     await app.user.click(screen.getByRole("button", { name: "Preview thread-img.png" }));
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.blob"]')).toBeTruthy());
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await eventually(() => expect(screen.getByTestId("preview-modal")).toBeTruthy());
+    expect(app.hud.getState().preview).toMatchObject({ kind: "blob", name: "thread-img.png" });
+    expect(document.querySelector('[data-component-id]')).toBeNull();
     // Thread pane and draft remain open.
     expect(document.querySelector('[data-pane="thread"]')).toBeTruthy();
     expect(composerValue(threadBox)).toBe("thread draft");

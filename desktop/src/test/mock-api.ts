@@ -146,6 +146,7 @@ export class MockApi implements AxeApi {
   private hubPatchCbs = new Set<(p: ViewPatch) => void>();
   private browserEventCbs = new Set<(e: BrowserEvent) => void>();
   browserViews = new Map<string, BrowserPaneState>();
+  private browserOverlayIds = new Set<string>();
   browserOccluded = false;
   /** Real Main-hosted data hub backing `hub*` IPC methods in tests and the browser lab. */
   readonly hub: AxeDataHub;
@@ -532,6 +533,10 @@ export class MockApi implements AxeApi {
     const profileId = this.profiles.activation.activeId ?? "default";
     const partition = browserPartitionForProfile(profileId);
     const url = opts.url ?? (opts.tunnelId ? `http://t-${opts.tunnelId}.${this.state.host || "axe.example.com"}/` : "");
+    const isOverlay = Boolean(opts.overlay);
+    if (isOverlay) this.browserOverlayIds.add(paneId);
+    else this.browserOverlayIds.delete(paneId);
+    const shown = (opts.visible ?? true) && (isOverlay || !this.browserOccluded);
     const st: BrowserPaneState = {
       paneId,
       url,
@@ -541,8 +546,8 @@ export class MockApi implements AxeApi {
       canGoForward: false,
       zoomFactor: clampBrowserZoom(opts.zoomFactor ?? 1),
       partition,
-      visible: (opts.visible ?? true) && !this.browserOccluded,
-      attached: (opts.visible ?? true) && !this.browserOccluded,
+      visible: shown,
+      attached: shown,
       error: null,
       blocked: null,
     };
@@ -584,7 +589,8 @@ export class MockApi implements AxeApi {
     this.calls.push({ method: "browserSetBounds", args: [paneId, bounds, visible] });
     const cur = this.browserViews.get(paneId);
     if (!cur) return;
-    const show = visible && !this.browserOccluded && bounds.width > 0 && bounds.height > 0;
+    const isOverlay = this.browserOverlayIds.has(paneId);
+    const show = visible && (isOverlay || !this.browserOccluded) && bounds.width > 0 && bounds.height > 0;
     const next: BrowserPaneState = { ...cur, visible: show, attached: show };
     this.browserViews.set(paneId, next);
   }
@@ -600,12 +606,14 @@ export class MockApi implements AxeApi {
   browserDestroy(paneId: string): void {
     this.calls.push({ method: "browserDestroy", args: [paneId] });
     this.browserViews.delete(paneId);
+    this.browserOverlayIds.delete(paneId);
     this.emitBrowserEvent({ type: "destroyed", paneId });
   }
   browserSetOccluded(occluded: boolean): void {
     this.calls.push({ method: "browserSetOccluded", args: [occluded] });
     this.browserOccluded = occluded;
     for (const [id, cur] of this.browserViews) {
+      if (this.browserOverlayIds.has(id)) continue;
       const next: BrowserPaneState = { ...cur, attached: !occluded && cur.visible, visible: !occluded && cur.visible };
       this.browserViews.set(id, next);
     }

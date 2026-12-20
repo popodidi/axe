@@ -72,27 +72,51 @@ export type SplitPlacementOverride = {
   position: "right" | "bottom";
 };
 
+export type ChatClickMode = "preview" | "pane" | "new_tab";
+
+/** Maps click modifier keys inside chat surfaces to the unified interaction model:
+ *  - Normal click -> `"preview"` (shared Preview Modal)
+ *  - Cmd+click (macOS) / Ctrl+click (non-macOS) -> `"pane"` (canvas BSP pane)
+ *  - Cmd+Shift+click / Ctrl+Shift+click -> `"new_tab"` (new canvas workspace tab)
+ */
+export function chatClickModeFromModifiers(e: {
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+}): ChatClickMode {
+  const primaryMod = Boolean(e.metaKey || e.ctrlKey);
+  if (!primaryMod) return "preview";
+  return e.shiftKey ? "new_tab" : "pane";
+}
+
 export type AppLinkOptions = {
   originPaneId?: string | null;
   /** Optional one-shot manual split placement override (e.g. from `⌘D` / `⌘⇧D` -> `⌘K`).
    *  Overrides placement direction/anchor and fails honestly if `anchorPaneId` is
    *  no longer present in the workspace tree. */
   splitPlacement?: SplitPlacementOverride;
+  /** When true, opens the item in the lightweight Preview Modal without mutating canvas layout
+   *  or leaving full-area chat (used for normal clicks inside chat surfaces). */
+  preview?: boolean;
   /** When true, creates and activates a new canvas workspace tab containing the opened resource
    *  (preserving prior tabs and main-chat selection). Ignored when `splitPlacement` is set. */
   newTab?: boolean;
   explicitExternal?: boolean;
   download?: boolean;
-  /** Optional display filename forwarded when opening a `blob:` in `axe.blob`. */
+  /** Optional display filename forwarded when opening a `blob:` in `axe.blob` or Preview Modal. */
   name?: string;
   /** Optional thread id forwarded when opening a `chat:` in `axe.chat`. */
   threadId?: number;
+  /** Optional chat-surface navigation handler for normal clicks on `chat:` / `bot:` refs inside chat. */
+  onChat?: (chatId: number, threadId?: number) => void;
   /** Optional handler for in-document `#anchor` navigation. */
   onAnchor?: (hash: string) => void;
 };
 
 export type DispatchOutcome =
   | { ok: true; action: "anchor"; hash: string }
+  | { ok: true; action: "preview"; kind: "doc" | "task" | "blob" | "browser" }
+  | { ok: true; action: "chat"; chatId: number; threadId?: number }
   | { ok: true; action: "pane"; paneId: string; position: "fill" | "right" | "bottom" | "reuse"; tabId?: string }
   | { ok: true; action: "external"; url: string }
   | { ok: true; action: "portal"; ref: string }
@@ -482,6 +506,8 @@ export async function dispatchAppLink(
     }
   }
 
+  const openInPreview = Boolean(opts.preview && !opts.splitPlacement && !opts.newTab);
+
   if (parsed.kind === "bot") {
     if (opts.splitPlacement && !hasPane(ctx.workspace.getState().root, opts.splitPlacement.anchorPaneId)) {
       return { ok: false, reason: "open_failed", message: "Target split pane is no longer available" };
@@ -489,6 +515,11 @@ export async function dispatchAppLink(
     const paired = await ctx.api.hubAction({ type: "pairChat", bot: parsed.bot });
     if (!paired.ok) {
       return { ok: false, reason: "open_failed", message: paired.error };
+    }
+    if (openInPreview) {
+      if (opts.onChat) opts.onChat(paired.value.id);
+      else ctx.hud.getState().setChat(paired.value.id);
+      return { ok: true, action: "chat", chatId: paired.value.id };
     }
     const opened = openPaneWithPlacement(ctx.workspace, {
       componentId: "axe.chat",
@@ -518,6 +549,55 @@ export async function dispatchAppLink(
     ) {
       bindings.threadId = opts.threadId;
     }
+    if (openInPreview) {
+      if (parsed.componentId === "axe.chat") {
+        const chatId = Number(bindings.chatId);
+        const threadId = typeof bindings.threadId === "number" ? bindings.threadId : undefined;
+        if (opts.onChat) {
+          opts.onChat(chatId, threadId);
+        } else {
+          const s = ctx.hud.getState();
+          s.setChat(chatId);
+          if (threadId !== undefined) s.openThread(threadId);
+        }
+        return { ok: true, action: "chat", chatId, ...(threadId !== undefined ? { threadId } : {}) };
+      }
+      if (parsed.componentId === "axe.doc") {
+        ctx.hud.getState().setPreview({
+          kind: "doc",
+          path: String(bindings.path),
+          ...(typeof bindings.version === "string" ? { version: bindings.version } : {}),
+          target: rawTarget.trim(),
+        });
+        return { ok: true, action: "preview", kind: "doc" };
+      }
+      if (parsed.componentId === "axe.task") {
+        ctx.hud.getState().setPreview({
+          kind: "task",
+          taskId: Number(bindings.taskId),
+          target: rawTarget.trim(),
+        });
+        return { ok: true, action: "preview", kind: "task" };
+      }
+      if (parsed.componentId === "axe.blob") {
+        ctx.hud.getState().setPreview({
+          kind: "blob",
+          sha256: String(bindings.sha256),
+          ...(typeof bindings.name === "string" ? { name: bindings.name } : {}),
+          target: rawTarget.trim(),
+        });
+        return { ok: true, action: "preview", kind: "blob" };
+      }
+      if (parsed.componentId === "axe.browser") {
+        ctx.hud.getState().setPreview({
+          kind: "browser",
+          ...(typeof bindings.url === "string" ? { url: bindings.url } : {}),
+          ...(typeof bindings.tunnelId === "string" ? { tunnelId: bindings.tunnelId } : {}),
+          target: rawTarget.trim(),
+        });
+        return { ok: true, action: "preview", kind: "browser" };
+      }
+    }
     const opened = openPaneWithPlacement(ctx.workspace, {
       componentId: parsed.componentId,
       bindings,
@@ -534,7 +614,18 @@ export async function dispatchAppLink(
 
   if (parsed.kind === "portal_ref") {
     const path = portalPath(parsed.ref);
-    if (path && resolveControlPlaneOrigin(ctx)) {
+    const origin = resolveControlPlaneOrigin(ctx);
+    if (path && origin) {
+      if (openInPreview) {
+        const safePath = path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\") ? path : "/";
+        const targetUrl = `${origin}${safePath}`;
+        ctx.hud.getState().setPreview({
+          kind: "browser",
+          url: targetUrl,
+          target: parsed.ref,
+        });
+        return { ok: true, action: "preview", kind: "browser" };
+      }
       return openControlPlane(ctx, {
         ref: parsed.ref,
         path,
@@ -547,8 +638,16 @@ export async function dispatchAppLink(
     return { ok: true, action: "portal", ref: parsed.ref };
   }
 
-  // Ordinary http(s) URL: open in bundled `axe.browser` preset via default right-hand canvas splits (or new tab).
+  // Ordinary http(s) URL: open in Preview Modal when `openInPreview`, otherwise bundled `axe.browser` preset via canvas splits (or new tab).
   if (parsed.url.startsWith("http:") || parsed.url.startsWith("https:")) {
+    if (openInPreview) {
+      ctx.hud.getState().setPreview({
+        kind: "browser",
+        url: parsed.url,
+        target: parsed.url,
+      });
+      return { ok: true, action: "preview", kind: "browser" };
+    }
     if (ctx.browserResolver && !opts.splitPlacement && !opts.newTab) {
       const handled = await ctx.browserResolver(parsed.url, {
         originPaneId: opts.originPaneId,

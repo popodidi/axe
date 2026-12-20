@@ -654,4 +654,63 @@ describe("quiet URL formatting and zoom shortcut helpers", () => {
     expect(stepBrowserZoom(0.5, "out")).toBe(0.5);
     expect(stepBrowserZoom(1.4, "reset")).toBe(1);
   });
+
+  it("mounts Preview Modal overlay views above occluded canvas views, survives reconcile/hideInactive, and emits escape on Esc/Cmd-W", async () => {
+    const createdViews: FakeView[] = [];
+    const events: BrowserEvent[] = [];
+    const attached = new Set<FakeView>();
+    const host = {
+      addChildView: (v: FakeView) => attached.add(v),
+      removeChildView: (v: FakeView) => attached.delete(v),
+    };
+    const mgr = new BrowserViewManager({
+      getActiveProfileId: () => "prof_1",
+      getServerUrl: () => "http://127.0.0.1:8790",
+      requestTunnelAuthHandoff: async () => ({ ok: false, status: 404, error: "nope" }),
+      emit: (ev) => events.push(ev),
+      createView: (partition) => {
+        const v = new FakeView(partition);
+        createdViews.push(v);
+        return v;
+      },
+      configurePartition: () => {},
+    });
+    mgr.attachWindow(host as never);
+
+    // 1. Mount a regular canvas browser pane.
+    await mgr.mount("pane_canvas", { url: "https://canvas.example", visible: true, bounds: { x: 0, y: 40, width: 600, height: 500 } });
+    expect(attached.has(createdViews[0])).toBe(true);
+
+    // 2. Mount an overlay preview browser view while canvas is occluded (e.g. full chat / modal open).
+    mgr.setOccluded(true);
+    await mgr.mount("preview_browser_1", {
+      url: "https://preview.example",
+      visible: true,
+      overlay: true,
+      bounds: { x: 100, y: 80, width: 800, height: 600 },
+    });
+    expect(attached.has(createdViews[0])).toBe(false);
+    expect(attached.has(createdViews[1])).toBe(true);
+
+    // 3. Reconcile/hideInactive for canvas tabs never destroys or hides the overlay view.
+    mgr.reconcilePanes(new Set(["pane_canvas"]));
+    mgr.hideInactivePanes(new Set(["pane_canvas"]));
+    expect(attached.has(createdViews[1])).toBe(true);
+
+    // 4. Escape inside the overlay WebContentsView emits `{ type: "escape", paneId }`.
+    const prevent = vi.fn();
+    createdViews[1].webContents.emit(
+      "before-input-event",
+      { preventDefault: prevent },
+      { type: "keyDown", key: "Escape", meta: false, control: false, shift: false, alt: false },
+    );
+    expect(prevent).toHaveBeenCalledTimes(1);
+    expect(events).toContainEqual({ type: "escape", paneId: "preview_browser_1" });
+
+    // 5. Destroying the overlay view and clearing occlusion restores the canvas view cleanly.
+    mgr.destroy("preview_browser_1");
+    expect(attached.has(createdViews[1])).toBe(false);
+    mgr.setOccluded(false);
+    expect(attached.has(createdViews[0])).toBe(true);
+  });
 });

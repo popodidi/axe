@@ -223,6 +223,9 @@ export function useCanvasBoxHost({
         configListenersRef.current.add(fn);
         return () => void configListenersRef.current.delete(fn);
       },
+      configurePane(patch) {
+        workspace.getState().configurePane(paneId, patch);
+      },
       getState<T>() {
         return workspace.getState().panes[paneId]?.uiState as T | undefined;
       },

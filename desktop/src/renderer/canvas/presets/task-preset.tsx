@@ -111,10 +111,9 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   }, [host, taskId, taskSnap, task]);
 
   const setTab = (next: TaskTab) => {
-    workspace.getState().configurePane(pane.paneId, {
-      mode: "patch",
-      config: { tab: next },
-    });
+    const patch = { mode: "patch" as const, config: { tab: next } };
+    if (host.configurePane) host.configurePane(patch);
+    else workspace.getState().configurePane(pane.paneId, patch);
   };
 
   const openHref = useCallback(

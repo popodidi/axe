@@ -942,6 +942,10 @@ export const validate = {
       if (typeof r.visible !== "boolean") throw new InvalidPayload("visible: boolean");
       out.visible = r.visible;
     }
+    if (r.overlay !== undefined) {
+      if (typeof r.overlay !== "boolean") throw new InvalidPayload("overlay: boolean");
+      out.overlay = r.overlay;
+    }
     return [pid, out] as const;
   },
   browserNavigate(paneId: unknown, target: unknown): readonly [string, BrowserNavigateTarget] {
