@@ -169,6 +169,21 @@ async function childViewInputCounts(app: ElectronApplication): Promise<{ clicks:
   });
 }
 
+/** Whether the browser pane's fixture page has committed, finished loading,
+ * run its input counters and painted a frame: only then does it take input. */
+async function browserFixtureReady(app: ElectronApplication): Promise<boolean> {
+  return app.evaluate(async ({ webContents, BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const browserWc = webContents
+      .getAllWebContents()
+      .find((wc) => wc.id !== win.webContents.id && wc.getURL().startsWith("http://127.0.0.1:"));
+    if (!browserWc || browserWc.isLoading()) return false;
+    return (await browserWc.executeJavaScript(
+      'typeof window.__clicks === "number" && new Promise((r) => requestAnimationFrame(() => r(true)))',
+    )) as boolean;
+  });
+}
+
 async function assertWindowAlive(app: ElectronApplication) {
   const status = await app.evaluate(({ BrowserWindow }) => {
     const wins = BrowserWindow.getAllWindows();
@@ -261,6 +276,9 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await expect(page.locator('[data-component-id="axe.browser"]')).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => attachedChildViewCount(app), { timeout: 10_000 }).toBe(1);
     await expect.poll(() => fixtureLoadCount, { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
+    // The fixture server counts the request; the view takes input only once
+    // the navigation commits and the page has loaded and painted.
+    await expect.poll(() => browserFixtureReady(app), { timeout: 10_000 }).toBe(true);
     const loadsAfterTab1 = fixtureLoadCount;
     const browserBounds = await firstChildViewBounds(app);
     expect(browserBounds).not.toBeNull();

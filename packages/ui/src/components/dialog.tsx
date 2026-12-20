@@ -19,8 +19,9 @@ type Shared = {
   /** Focused when the dialog opens (default: the first focusable element). */
   initialFocus?: RefObject<HTMLElement | null>;
   /** Focused when it closes (default: the element that opened it). Pass the
-   * opener when the dialog's content changes while open. */
-  finalFocus?: RefObject<HTMLElement | null>;
+   * opener when the dialog's content changes while open, or a function that
+   * picks it at close (`true`: the default). */
+  finalFocus?: RefObject<HTMLElement | null> | (() => HTMLElement | boolean | null);
   className?: string;
 };
 

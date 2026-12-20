@@ -428,6 +428,7 @@ export function Runtimes({
   const addButton = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const returnTo = useRef<HTMLElement | null>(null);
+  const removeFrom = useRef<HTMLElement | null>(null);
   const firstChoice = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const v = state?.data;
@@ -654,7 +655,8 @@ export function Runtimes({
         <Button
           variant="ghost"
           disabled={!!busy}
-          onClick={() => {
+          onClick={(e) => {
+            removeFrom.current = e.currentTarget;
             setRemoving(r.name);
             setRemoveOpen(true);
           }}
@@ -668,6 +670,7 @@ export function Runtimes({
     <AlertDialog
       open={removeOpen}
       onOpenChange={setRemoveOpen}
+      finalFocus={() => shownTwin(removeFrom.current)}
       title={`Remove ${removing ? display(removing) : ""}?`}
       description="Deletes its stored credentials on the node; a session that ran on it starts fresh elsewhere. The node refuses while it has live runs."
       cancelLabel="Keep"
@@ -984,4 +987,26 @@ export function QuotaCell({ bar, name }: { bar: QuotaBar | null; name: string })
       note={bar.note ?? undefined}
     />
   );
+}
+
+/**
+ * The row's table and card layouts both render (CSS shows one by width), so
+ * a resize while a dialog is open hides its opener: focus returns to the
+ * same button in the shown layout (`true`: the default, the opener).
+ */
+function shownTwin(opener: HTMLElement | null): HTMLElement | true {
+  if (!opener || opener.getClientRects().length > 0) return true;
+  const row = opener.closest("[data-runtime]");
+  const name = row?.getAttribute("data-runtime");
+  if (!row || name === null || name === undefined) return true;
+  for (let at = row.parentElement; at; at = at.parentElement) {
+    for (const r of at.querySelectorAll(`[data-runtime="${CSS.escape(name)}"]`)) {
+      if (r === row) continue;
+      const twin = [...r.querySelectorAll("button")].find(
+        (b) => b.textContent === opener.textContent && b.getClientRects().length > 0,
+      );
+      if (twin) return twin;
+    }
+  }
+  return true;
 }

@@ -641,6 +641,9 @@ impl Upgrader {
     pub fn take_ready(&mut self) -> Option<Ready> {
         let (to, staged) = self.staged.take()?;
         self.adopts = false;
+        // The drain it reported is over: a build staged again drains (and
+        // reports `upgrading`) again.
+        self.reported_upgrading = None;
         Some(Ready {
             from: self.own.artifact.clone(),
             to,
@@ -900,6 +903,28 @@ mod tests {
         let ready = u.take_ready().unwrap();
         assert_eq!(ready.to, "sha-other");
         assert_eq!(ready.staged, staged);
+    }
+
+    #[test]
+    fn a_build_staged_again_after_take_ready_reports_its_drain_again() {
+        // The self_upgrade_mbt.rs counterexample: stage, drain, take, stage
+        // the same build again, drain: each drain is its own `upgrading` step.
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("axe");
+        let mut u = upgrader(AutoUpgrade::Match, Arc::new(move |_| Ok(p.clone())));
+        let s = server(Some(build("other")), 0);
+        for round in 1..=2 {
+            u.tick(&s, Instant::now());
+            assert!(
+                matches!(settle(&mut u, &s), Step::Drain(_)),
+                "round {round}"
+            );
+            u.draining();
+            u.draining();
+            assert!(u.take_ready().is_some());
+            let upgrading = u.reports.iter().filter(|r| r.state == "upgrading").count();
+            assert_eq!(upgrading, round, "one upgrading report per drain");
+        }
     }
 
     /// Ticks at `at` until the fetch started there has finished.

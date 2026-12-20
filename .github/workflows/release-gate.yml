@@ -198,6 +198,8 @@ jobs:
       - name: Rendered browser MBT suites with fresh candidate seed
         run: |
           set -euo pipefail
+          # The portal suites run against the built static portal (web/out).
+          npm -w web run build
           cd web && npx playwright install chromium
           npx playwright test tests/telegram.mbt.spec.ts tests/portal.mbt.spec.ts --workers=1
           cd ../packages/ui && npx playwright test tests/overlays.mbt.spec.ts --workers=1

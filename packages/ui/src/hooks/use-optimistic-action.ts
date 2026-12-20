@@ -16,7 +16,8 @@ import {
  * `action(next)`; it returns false without writing while a write is in
  * flight. `pending` is true only after 250ms. A failure or a timeout rolls
  * the value back and calls `onError` (e.g. an error toast); success keeps
- * `next` until the server's value moves. See ./optimistic.ts.
+ * `next` until the server's value moves, or until the next `read` after
+ * the reply. See ./optimistic.ts.
  */
 export function useOptimisticAction<V>({
   value,
@@ -24,8 +25,13 @@ export function useOptimisticAction<V>({
   onError,
   errorText = (e) => (e instanceof Error ? e.message : String(e)),
   timeoutMs = TIMEOUT_MS,
+  read,
 }: {
   value: V;
+  /** Changes on every read of the server (e.g. the loaded record): a read
+   * after the write's reply shows the server's value even if it did not
+   * move (another client undid the write). */
+  read?: unknown;
   action: (next: V) => Promise<unknown>;
   onError?: (message: string) => void;
   errorText?: (error: unknown) => string;
@@ -45,6 +51,14 @@ export function useOptimisticAction<V>({
     callbacks.current = { action, onError, errorText };
   });
   useEffect(() => dispatch({ type: "server", value }), [value]);
+  const lastRead = useRef(read);
+  useEffect(() => {
+    if (Object.is(lastRead.current, read)) return;
+    lastRead.current = read;
+    dispatch({ type: "read", value });
+    // `value` is the read's value; only a new read dispatches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [read]);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
   const run = useCallback(
