@@ -2594,7 +2594,11 @@ fn migrates_v60_to_v61_session_node() {
         )
         .unwrap()
     };
-    assert_eq!(node(&c, 1).as_deref(), Some("node:n2"), "the run that saved s2");
+    assert_eq!(
+        node(&c, 1).as_deref(),
+        Some("node:n2"),
+        "the run that saved s2"
+    );
     assert_eq!(node(&c, 2), None, "no session, no node");
     assert!(columns(&c, "bot_wakes").contains(&"node".to_string()));
     c.pragma_update(None, "user_version", 60).unwrap();

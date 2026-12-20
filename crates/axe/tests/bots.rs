@@ -4016,9 +4016,14 @@ fn node_lines_name_the_node_its_secrets_and_a_switch() {
     c.prev_node = Some("node:vm".into());
     let lines = bot::node_lines(&c, "node:mac", &[]).unwrap();
     assert!(
-        lines.starts_with("Node switch: this context's last run was on node vm; this run is on mac."),
+        lines.starts_with(
+            "Node switch: this context's last run was on node vm; this run is on mac."
+        ),
         "{lines}"
     );
     assert!(lines.contains("secrets from vm are not here"), "{lines}");
-    assert!(lines.ends_with("Secrets here ($AXE_SECRETS_DIR): none."), "{lines}");
+    assert!(
+        lines.ends_with("Secrets here ($AXE_SECRETS_DIR): none."),
+        "{lines}"
+    );
 }
