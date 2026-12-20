@@ -523,30 +523,30 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-12px);
+  gap: var(--space-10px);
   max-width: 100%;
 }
 
-.emptyHintPrimary {
+.emptyHintSecondaryRow {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-6px);
-  min-width: var(--canvas-empty-hint-group-min-width);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-12px);
   max-width: 100%;
 }
 
 .emptyHintRow {
   pointer-events: auto;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-10px);
+  gap: var(--space-8px);
   min-height: var(--canvas-empty-hint-row-height);
   padding: var(--space-4px) var(--space-10px) var(--space-4px) var(--space-6px);
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -586,14 +586,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-6px);
-  min-width: var(--canvas-empty-hint-min-width);
-  height: var(--canvas-empty-hint-height);
-  padding: 0 var(--space-10px) 0 var(--space-6px);
+  gap: var(--space-8px);
+  min-height: var(--canvas-empty-hint-row-height);
+  padding: var(--space-4px) var(--space-10px) var(--space-4px) var(--space-6px);
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font: inherit;
   cursor: pointer;
   transition:
@@ -639,7 +638,7 @@
   white-space: nowrap;
 }
 
-.emptyHint .emptyHintKey {
+.emptyHintRow .emptyHintKey {
   min-width: var(--canvas-empty-hint-min-width);
   background: transparent;
   color: inherit;

@@ -111,16 +111,19 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   mention pill in the unsent composer (or **Tab** to focus it and press **Enter**
   or **Space**) to open the referenced task, doc, blob, or bot through the same
   canonical canvas split/pane router without sending the message, deleting the
-  pill, or losing your draft; missing or denied refs show dashed and do nothing
+  pill, or losing your draft; hold **⌘** (**Ctrl** on Linux/Windows) while
+  clicking any openable chat item (links, inline references, message
+  attachments, or composer pills) to open it in a new canvas workspace tab
+  instead. Missing or denied refs show dashed and do nothing
   on click. Inline message references, message image and file attachment cards,
   uploaded composer attachments, app/Markdown links, and **⌘K** task/doc/blob
   resource results all share this same canvas routing (transitioning Full-area
   chat to Side chat while keeping explicit **Download** / **Open in Portal ↗**
   escape actions and **⌘K** shell commands distinct). In **⌘K**, plain
   **Enter** or click on a chat, thread, or bot navigates the main chat surface
-  while preserving your current companion form (Pill, Side, or Full) and drafts;
-  **⌘↵** or **⌘-click** on any openable result (including a chat, thread, or
-  bot) creates and activates a new canvas workspace tab containing that resource
+  while preserving your current companion form (Hidden, Side, or Full) and drafts;
+  **⌘↵** or **⌘-click** on any openable result (including a chat, thread, bot,
+  or **Control Plane**) creates and activates a new canvas workspace tab containing that resource
   without disturbing prior tabs or main-chat selection. Explicit split-picker
   invocations (**⌘D**, **⌘⇧D**, or pane split buttons) retain their target pane
   and direction and can split a chat pane directly.
@@ -177,8 +180,11 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   `http:`/`https:` link inside chat or another canvas pane — opens it directly
   in the Desktop canvas through the central link router
   (`desktop/src/renderer/link-router.ts`): the first open fills an empty
-  canvas, and subsequent default/automatic opens split to the **right** of the
-  originating or focused pane. Explicit split directions (**⌘D** right,
+  canvas, and subsequent default/automatic opens alternate split axes in a
+  BSP/Fibonacci spiral (**right** from a single pane or a vertical split,
+  **bottom** from a horizontal split: right → bottom → right → bottom…).
+  Hold **⌘** (**Ctrl** on Linux/Windows) while clicking to open the item in a
+  **new canvas workspace tab** instead. Explicit split directions (**⌘D** right,
   **⌘⇧D** down, pane split buttons, and explicit `left`/`right`/`top`/`bottom`
   RC positions) retain their chosen direction, and existing saved layouts stay
   unchanged. If chat is in **Full** area mode, opening a link switches it to
@@ -192,12 +198,12 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   comes back for 45 s, at once on wake, unlock or window focus, then fetches
   what it missed (`desktop/src/main/client/client-bridge.ts`). A message you
   send shows as soon as the server accepts it, even before the reconnect.
-- Clicking **Open Portal** in the top-right chrome strip (or in **Settings** →
-  **Connection**, onboarding, or portal links inside chat) opens the active
+- Selecting **Control Plane** in **⌘K** search (or opening portal links in
+  **Settings** → **Connection**, onboarding, or inside chat) opens the active
   profile's Control Plane directly in an embedded `axe.browser` canvas pane,
   automatically signed in from the active Desktop profile without manual token
-  entry (and reuses/focuses the existing Control Plane pane on repeated clicks
-  instead of duplicating panes). Main establishes the server-minted `HttpOnly`
+  entry (reusing/focusing an existing Control Plane pane on repeated activation,
+  or opening in a new canvas tab with **⌘↵** / **⌘-click**). Main establishes the server-minted `HttpOnly`
   session cookie (`axe_read` over HTTP, `__Host-axe_read` over HTTPS) via
   `POST /api/session` inside the profile's isolated browser partition
   (`persist:axe-browser-<profile>`), strictly scoped to the active server's
@@ -219,11 +225,11 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   (⌘K)** after the traffic lights (or aligned left with the normal small inset
   while in native macOS fullscreen, where the traffic lights reveal from the
   top edge); on the right, the profile menu,
-  **Open Portal**, the **Theme** toggle (switches light/dark appearance
-  directly), and the simplified chat layout controls: one **Side / Full-area
-  chat** toggle (**⌘⇧\\** / **Ctrl+Shift+\\**) in both visible modes, **Hide
-  chat** (**⌘\\** / **Ctrl+\\**) only while in Side mode, and **Show chat**
-  (**⌘\\** / **Ctrl+\\**) while chat is hidden.
+  the **Theme** toggle (switches light/dark appearance
+  directly), and the simplified chat layout controls: **Side / Full-area
+  chat** (**⌘⇧B** / **Ctrl+Shift+B**) and **Hide / Show chat**
+  (**⌘B** / **Ctrl+B**; hides chat completely from either Side or Full mode and
+  restores your last expanded mode when shown).
   Inner conversation headers hold only conversation and thread actions.
 - **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
   When empty it shows the dot canvas; when populated it renders a recursive
@@ -288,7 +294,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     inputs; UI view only, preserving underlying resources). Each canvas tab owns
     its own independent split-pane tree, focus, zoom, and preserved component
     state (inactive native browser and generated views hide without reloading).
-    The tab rail defaults to the **top** edge and can be placed on any of the
+    The tab rail hides automatically when only one tab is open (reclaiming the
+    full space for the canvas) and appears as soon as a second tab is created;
+    when visible it defaults to the **top** edge and can be placed on any of the
     four edges (**top**, **left**, **right**, **bottom**), persisted per
     profile; **left** and **right** rails collapse into a compact icon rail with
     tooltips and an expand control, and tabs can be renamed inline (double-click
@@ -296,10 +304,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     (**File → Close Window**) or the window close button to hide/close the
     window, and **⌘Q** to quit. When the active tab canvas
     is empty (including after closing the last pane, and outside Full-area chat),
-    quiet centered shortcut hints teach **⌘\\** (**Ctrl+\\**) — *Show / hide
-    chat* and **⌘⇧\\** (**Ctrl+Shift+\\**) — *Side / full chat*, alongside
-    **⌘K** (**Ctrl+K**) — *Search* so the first selected resource fills the
-    canvas. Hints stay visible when chat is hidden on an empty canvas and never
+    quiet centered shortcut hints teach **⌘K** (**Ctrl+K**) — *Search* on the
+    first row, with **⌘B** (**Ctrl+B**) — *Show / hide chat* and **⌘⇧B**
+    (**Ctrl+Shift+B**) — *Side / full chat* side by side on the second row. Hints stay visible when chat is hidden on an empty canvas and never
     overlay populated panes. Narrow windows switch to a focused reading pane
     with top switcher pills. Tabs, rail placement/collapse, layouts, component
     configs, and bounded pane UI state
@@ -310,9 +317,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 
 | Form | What it is | Get there |
 |---|---|---|
-| **Side** | the chat docked full height on the companion side; the workspace makes room (first-run default) | **⌘\\** (**Ctrl+\\**) from Hidden (focuses composer) or Full; **⌘⇧\\** (**Ctrl+Shift+\\**) or **Side chat** from Full; **Show chat** from Hidden; clicking a link or ref from Full |
-| **Full** | the padded rounded full-area chat inset below the title bar with an animated left chat sidebar | **⌘⇧\\** (**Ctrl+Shift+\\**) or **Full-area chat** from Side or Hidden |
-| **Hidden** | chat truly hidden with no floating HUD bar, canvas gutter, or hit region; preserves active chat, thread, unsent draft, attachments, scroll position, and side width | **⌘\\** (**Ctrl+\\**) or **Hide chat** from Side; legacy persisted `pill`/`focus`/`card` state migrates safely here |
+| **Side** | the chat docked full height on the companion side; the workspace makes room (first-run default) | **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Side was last active (focuses composer); **⌘⇧B** (**Ctrl+Shift+B**) or **Side chat** from Full; clicking a link or ref from Full |
+| **Full** | the padded rounded full-area chat inset below the title bar with an animated left chat sidebar | **⌘⇧B** (**Ctrl+Shift+B**) or **Full-area chat** from Side or Hidden; **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Full was last active |
+| **Hidden** | chat truly hidden with no floating HUD bar, canvas gutter, or hit region; preserves active chat, thread, unsent draft, attachments, scroll position, `lastExpanded`, and side width | **⌘B** (**Ctrl+B**) or **Hide chat** from Side or Full; legacy persisted `pill`/`focus`/`card` state migrates safely here |
 
 - In **Full** mode,
   the left chat sidebar displays two-line chat rows with two-letter monogram
@@ -348,7 +355,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   popover, a reply quote, the thread, and then **Full** (returning to **Side**
   chat rather than hiding chat). Docked (**Side**) or **Hidden**, Esc never
   hides chat.
-- **⌘\\** (**Ctrl+\\**) and **⌘⇧\\** (**Ctrl+Shift+\\**) are app-scoped
+- **⌘B** (**Ctrl+B**) and **⌘⇧B** (**Ctrl+Shift+B**) are app-scoped
   (never system-global) and work consistently from focused composers, popovers,
   and embedded browser panes (`WebContentsView`) while preserving browser text
   input and other browser shortcuts.
@@ -356,8 +363,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   companion is full-area, docked left/right, hidden, or resized) over a scrim;
   selecting a normal chat, thread, or bot reveals chat when hidden (while canvas
   `axe.chat` panes stay independent), and blocking app dialogs stay above it.
-  - Type any text to search bots, threads, chats, tasks, docs, and blobs
-    together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
+  - Type any text to search bots, threads, chats, tasks, docs, blobs, and
+    **Control Plane** together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
     metadata-only search, including `#<id>` task lookups), or pick a filter from
     the quiet filter row below the input (**Bots**, **Threads**, **Tasks**, plus
     **More** for **Docs** and **Blobs**) or type a leading prefix

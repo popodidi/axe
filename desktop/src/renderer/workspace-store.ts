@@ -29,6 +29,7 @@ import {
 import { createDefaultRegistry } from "../shared/canvas/presets";
 import {
   collectPaneIds,
+  defaultAutoSplitPosition,
   DEFAULT_SPLIT_RATIO,
   findDirectionalNeighbor,
   findEnclosingSplit,
@@ -138,14 +139,14 @@ export type WorkspaceState = {
     manifestRef?: string;
   }): ContractResult<{ tab: WorkspaceTab; pane: PaneInstance }>;
 
-  /** Opens a component via automatic placement in the active tab (fill if empty, else split to the right). */
+  /** Opens a component via automatic BSP alternating placement in the active tab (fill if empty, else right -> bottom -> right -> bottom). */
   openAutoSplitPane(input: {
     componentId: string;
     bindings: Record<string, unknown>;
     config?: Record<string, unknown>;
     originPaneId?: string | null;
     manifestRef?: string;
-  }): ContractResult<{ pane: PaneInstance; position: "fill" | "right"; anchorPaneId: string | null }>;
+  }): ContractResult<{ pane: PaneInstance; position: "fill" | "right" | "bottom"; anchorPaneId: string | null }>;
 
   /** Manual split (`⌘D` / `⌘⇧D` / header button / RC) in the active tab with an explicit direction. */
   splitPaneManual(input: {
@@ -502,7 +503,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         (active.lastActivePaneId && hasPane(active.root, active.lastActivePaneId) ? active.lastActivePaneId : null) ??
         ids[0];
 
-      const position = "right" as const;
+      const position = defaultAutoSplitPosition(active.root, anchor);
       const splitId = nextId("split");
       const nextRoot = splitLeaf(active.root, anchor, paneId, position, splitId, DEFAULT_SPLIT_RATIO);
 

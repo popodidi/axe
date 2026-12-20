@@ -50,49 +50,55 @@ afterEach(() => {
 });
 
 describe("Hideable side chat, top-bar controls, and app-scoped shortcuts (task 4095)", () => {
-  it("renders simplified top-bar controls per state (no HUD pill, Hide only in side mode, single side/full toggle)", async () => {
+  it("renders simplified top-bar controls across side, full, and hidden states (no Portal button, Hide available in full mode)", async () => {
     const api = new MockApi();
     const app = mountFull(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
 
-    // First-run defaults to visible side chat; no HUD pill exists.
+    // First-run defaults to visible side chat; no HUD pill or top-bar Portal button exists.
     expect(app.hud.getState().form).toBe("side");
     expect(screen.queryByTestId("hud-pill")).toBeNull();
+    expect(screen.queryByTestId("chrome-portal")).toBeNull();
     expect(screen.getByTestId("chrome-chat-layout")).toBeTruthy();
     expect(screen.getByTestId("chrome-chat-hide")).toBeTruthy();
     expect(screen.queryByTestId("chrome-chat-show")).toBeNull();
     expect(screen.getByTestId("chrome-chat-layout").getAttribute("aria-label")).toContain("Full-area chat");
+    expect(screen.getByTestId("chrome-chat-hide").getAttribute("aria-label")).toMatch(/Hide chat \((⌘B|Ctrl\+B)\)/);
 
-    // Click side/full toggle -> full mode: Hide button disappears, toggle flips to Side chat.
+    // Click side/full toggle -> full mode: Hide button stays available, toggle flips to Side chat.
     await app.user.click(screen.getByTestId("chrome-chat-layout"));
     expect(app.hud.getState().form).toBe("full");
     expect(screen.getByTestId("chrome-chat-layout")).toBeTruthy();
-    expect(screen.getByTestId("chrome-chat-layout").getAttribute("aria-label")).toContain("Side chat");
-    expect(screen.queryByTestId("chrome-chat-hide")).toBeNull();
+    expect(screen.getByTestId("chrome-chat-layout").getAttribute("aria-label")).toMatch(/Side chat \((⌘⇧B|Ctrl\+Shift\+B)\)/);
+    expect(screen.getByTestId("chrome-chat-hide")).toBeTruthy();
     expect(screen.queryByTestId("chrome-chat-show")).toBeNull();
 
-    // Click side/full toggle again -> side mode: Hide button returns.
-    await app.user.click(screen.getByTestId("chrome-chat-layout"));
-    expect(app.hud.getState().form).toBe("side");
-    expect(screen.getByTestId("chrome-chat-hide")).toBeTruthy();
-
-    // Click Hide -> hidden mode: only Show chat button appears, card is inert/hidden, no pill.
+    // Click Hide in full mode -> hidden mode (preserving lastExpanded: "full").
     await app.user.click(screen.getByTestId("chrome-chat-hide"));
     expect(app.hud.getState().form).toBe("hidden");
+    expect(app.hud.getState().lastExpanded).toBe("full");
     expect(screen.queryByTestId("hud-pill")).toBeNull();
-    expect(screen.queryByTestId("chrome-chat-layout")).toBeNull();
+    expect(screen.getByTestId("chrome-chat-layout")).toBeTruthy();
     expect(screen.queryByTestId("chrome-chat-hide")).toBeNull();
     expect(screen.getByTestId("chrome-chat-show")).toBeTruthy();
     expect(screen.getByTestId("hud-card").getAttribute("aria-hidden")).toBe("true");
     expect(screen.getByTestId("hud-card").hasAttribute("inert")).toBe(true);
 
-    // Click Show chat -> side mode.
+    // Click Show chat -> restores lastExpanded ("full").
+    await app.user.click(screen.getByTestId("chrome-chat-show"));
+    expect(app.hud.getState().form).toBe("full");
+    expect(screen.getByTestId("hud-card").getAttribute("aria-hidden")).toBe("false");
+
+    // Click side/full toggle -> side mode -> Hide -> Show restores side.
+    await app.user.click(screen.getByTestId("chrome-chat-layout"));
+    expect(app.hud.getState().form).toBe("side");
+    await app.user.click(screen.getByTestId("chrome-chat-hide"));
+    expect(app.hud.getState().form).toBe("hidden");
     await app.user.click(screen.getByTestId("chrome-chat-show"));
     expect(app.hud.getState().form).toBe("side");
-    expect(screen.getByTestId("hud-card").getAttribute("aria-hidden")).toBe("false");
   });
 
-  it("handles Cmd+Backslash and Cmd+Shift+Backslash from all states with shifted single dispatch and composer focus", async () => {
+  it("handles Cmd+B and Cmd+Shift+B from all states with shifted single dispatch and composer focus", async () => {
     const api = new MockApi();
     const app = mountFull(api);
     await eventually(() => expect(primaryComposer()).toBeTruthy());
@@ -102,30 +108,35 @@ describe("Hideable side chat, top-bar controls, and app-scoped shortcuts (task 4
     await app.user.type(primaryComposer()!, "Draft survives hide and full");
     expect(composerValue(primaryComposer())).toBe("Draft survives hide and full");
 
-    // 1. Cmd+\ from side -> hidden (works even while composer is focused).
-    fireEvent.keyDown(primaryComposer()!, { key: "\\", code: "Backslash", metaKey: true });
+    // 1. Cmd+B from side -> hidden (works even while composer is focused).
+    fireEvent.keyDown(primaryComposer()!, { key: "b", code: "KeyB", metaKey: true });
     expect(app.hud.getState().form).toBe("hidden");
 
-    // 2. Cmd+\ from hidden -> side AND focuses composer.
-    fireEvent.keyDown(document.body, { key: "\\", code: "Backslash", metaKey: true });
+    // 2. Cmd+B from hidden -> side AND focuses composer.
+    fireEvent.keyDown(document.body, { key: "b", code: "KeyB", metaKey: true });
     expect(app.hud.getState().form).toBe("side");
     await eventually(() => expect(document.activeElement).toBe(primaryComposer()));
     expect(composerValue(primaryComposer())).toBe("Draft survives hide and full");
 
-    // 3. Cmd+Shift+\ (reporting key "|" as on US keyboards) from side -> full (single dispatch, no double fire).
-    fireEvent.keyDown(document.body, { key: "|", code: "Backslash", metaKey: true, shiftKey: true });
+    // 3. Cmd+Shift+B from side -> full (single dispatch, no double fire).
+    fireEvent.keyDown(document.body, { key: "B", code: "KeyB", metaKey: true, shiftKey: true });
     expect(app.hud.getState().form).toBe("full");
 
-    // 4. Cmd+\ from full -> side (never leaves a hidden full-mode trap).
-    fireEvent.keyDown(document.body, { key: "\\", code: "Backslash", metaKey: true });
-    expect(app.hud.getState().form).toBe("side");
-
-    // 5. Cmd+Shift+\ from hidden -> full -> side.
-    fireEvent.keyDown(document.body, { key: "\\", code: "Backslash", ctrlKey: true });
+    // 4. Cmd+B from full -> hidden (preserving lastExpanded: "full") -> full.
+    fireEvent.keyDown(document.body, { key: "b", code: "KeyB", metaKey: true });
     expect(app.hud.getState().form).toBe("hidden");
-    fireEvent.keyDown(document.body, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true });
+    expect(app.hud.getState().lastExpanded).toBe("full");
+    fireEvent.keyDown(document.body, { key: "b", code: "KeyB", metaKey: true });
     expect(app.hud.getState().form).toBe("full");
-    fireEvent.keyDown(document.body, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true });
+
+    // 5. Ctrl+Shift+B from full -> side, then Ctrl+B -> hidden, then Ctrl+Shift+B -> full -> side.
+    fireEvent.keyDown(document.body, { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true });
+    expect(app.hud.getState().form).toBe("side");
+    fireEvent.keyDown(document.body, { key: "b", code: "KeyB", ctrlKey: true });
+    expect(app.hud.getState().form).toBe("hidden");
+    fireEvent.keyDown(document.body, { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true });
+    expect(app.hud.getState().form).toBe("full");
+    fireEvent.keyDown(document.body, { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true });
     expect(app.hud.getState().form).toBe("side");
     expect(composerValue(primaryComposer())).toBe("Draft survives hide and full");
   });
@@ -206,8 +217,12 @@ describe("Hideable side chat, top-bar controls, and app-scoped shortcuts (task 4
     // Hints hide in full-area chat.
     expect(screen.queryByTestId("canvas-empty-hints")).toBeNull();
 
-    fireEvent.keyDown(document.body, { key: "\\", code: "Backslash", metaKey: true });
-    expect(app.hud.getState().form).toBe("side");
+    fireEvent.keyDown(document.body, { key: "b", code: "KeyB", metaKey: true });
+    expect(app.hud.getState().form).toBe("hidden");
     expect(screen.getByTestId("canvas-empty-hints")).toBeTruthy();
+
+    fireEvent.keyDown(document.body, { key: "b", code: "KeyB", metaKey: true });
+    expect(app.hud.getState().form).toBe("full");
+    expect(screen.queryByTestId("canvas-empty-hints")).toBeNull();
   });
 });

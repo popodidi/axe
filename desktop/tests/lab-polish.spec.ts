@@ -384,7 +384,7 @@ test("composer geometry: balanced side/bottom insets and concentric corner radiu
   // Side (docked narrow): 16px panel, 8px inset -> 8px concentric radius in primary and thread.
   await page.getByRole("button", { name: "Close thread" }).click();
   await settled();
-  await page.keyboard.press(`${mod}+Shift+Backslash`);
+  await page.keyboard.press(`${mod}+Shift+KeyB`);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
   await settled();
   const side = await measure("primary");

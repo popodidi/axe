@@ -385,17 +385,17 @@ describe("BrowserViewManager", () => {
     const mod = process.platform === "darwin" ? { meta: true, control: false } : { meta: false, control: true };
 
     const p1 = vi.fn();
-    createdViews[0].webContents.emit("before-input-event", { preventDefault: p1 }, { type: "keyDown", key: "\\", code: "Backslash", ...mod, shift: false, alt: false });
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: p1 }, { type: "keyDown", key: "b", code: "KeyB", ...mod, shift: false, alt: false });
     expect(p1).toHaveBeenCalledTimes(1);
 
     const p2 = vi.fn();
-    createdViews[0].webContents.emit("before-input-event", { preventDefault: p2 }, { type: "keyDown", key: "|", code: "Backslash", ...mod, shift: true, alt: false });
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: p2 }, { type: "keyDown", key: "B", code: "KeyB", ...mod, shift: true, alt: false });
     expect(p2).toHaveBeenCalledTimes(1);
 
-    // Ordinary backslash and pipe typing without primary modifier pass through untouched to browser page.
+    // Ordinary b / B typing without primary modifier pass through untouched to browser page.
     const plain = vi.fn();
-    createdViews[0].webContents.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "\\", code: "Backslash", meta: false, control: false, shift: false, alt: false });
-    createdViews[0].webContents.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "|", code: "Backslash", meta: false, control: false, shift: true, alt: false });
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "b", code: "KeyB", meta: false, control: false, shift: false, alt: false });
+    createdViews[0].webContents.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "B", code: "KeyB", meta: false, control: false, shift: true, alt: false });
     expect(plain).not.toHaveBeenCalled();
 
     expect(received).toEqual(["toggle_chat_visibility", "toggle_chat_layout"]);

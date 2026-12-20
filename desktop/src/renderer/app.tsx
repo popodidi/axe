@@ -16,7 +16,7 @@ import { ActivationBanner } from "./components/activation-banner";
 import { CliBanner } from "./components/cli-path";
 import { DotCanvas } from "./components/dot-canvas";
 import { CanvasWorkspace } from "./canvas/canvas-workspace";
-import { LinkDispatchProvider, useLinkDispatch } from "./canvas/link-context";
+import { LinkDispatchProvider } from "./canvas/link-context";
 import { createWorkspaceStore, WorkspaceContext, useWorkspace, useWorkspaceStore, type WorkspaceStoreApi } from "./workspace-store";
 import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
@@ -31,7 +31,6 @@ import {
   DockGlyph,
   ExpandGlyph,
   MoonGlyph,
-  PortalGlyph,
   RestoreGlyph,
   SearchGlyph,
   SidebarGlyph,
@@ -196,7 +195,6 @@ function useClientSettings(p: ProfileView | undefined) {
 
 function Shell() {
   const api = useAxe();
-  const links = useLinkDispatch();
   const store = useHudStore();
   const draftStore = useDraftStore();
   const workspace = useWorkspaceStore();
@@ -360,7 +358,6 @@ function Shell() {
         {pair}
       </Frame>
     );
-  const docked = form === "side";
   const isFull = form === "full";
   const isHidden = form === "hidden";
   const searchKey = shortcutKeycap("search");
@@ -405,17 +402,6 @@ function Shell() {
         <>
           <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />
           <ChromeButton
-            label="Open Portal"
-            disabled={!activeId}
-            onClick={() => {
-              if (links) void links.openControlPlane();
-              else void api.openPortal();
-            }}
-            testId="chrome-portal"
-          >
-            <PortalGlyph />
-          </ChromeButton>
-          <ChromeButton
             label={resolvedTheme === "light" ? "Switch to dark theme" : "Switch to light theme"}
             onClick={() => void api.setAppSettings({ theme: resolvedTheme === "light" ? "dark" : "light" })}
             testId="chrome-theme"
@@ -425,34 +411,20 @@ function Shell() {
           {activeId && (
             <>
               <ChromeDivider />
-              {isHidden ? (
-                <ChromeButton
-                  label={`Show chat (${visibilityKey})`}
-                  onClick={() => executeChatCommand("toggle_chat_visibility", store, { focusHost: () => api.focusHost?.() })}
-                  testId="chrome-chat-show"
-                >
-                  <DockGlyph side={side} />
-                </ChromeButton>
-              ) : (
-                <>
-                  <ChromeButton
-                    label={isFull ? `Side chat (${layoutKey})` : `Full-area chat (${layoutKey})`}
-                    onClick={() => executeChatCommand("toggle_chat_layout", store, { focusHost: () => api.focusHost?.() })}
-                    testId="chrome-chat-layout"
-                  >
-                    {isFull ? <RestoreGlyph /> : <ExpandGlyph />}
-                  </ChromeButton>
-                  {docked && (
-                    <ChromeButton
-                      label={`Hide chat (${visibilityKey})`}
-                      onClick={() => executeChatCommand("toggle_chat_visibility", store, { focusHost: () => api.focusHost?.() })}
-                      testId="chrome-chat-hide"
-                    >
-                      <CollapseGlyph />
-                    </ChromeButton>
-                  )}
-                </>
-              )}
+              <ChromeButton
+                label={isFull ? `Side chat (${layoutKey})` : `Full-area chat (${layoutKey})`}
+                onClick={() => executeChatCommand("toggle_chat_layout", store, { focusHost: () => api.focusHost?.() })}
+                testId="chrome-chat-layout"
+              >
+                {isFull ? <RestoreGlyph /> : <ExpandGlyph />}
+              </ChromeButton>
+              <ChromeButton
+                label={isHidden ? `Show chat (${visibilityKey})` : `Hide chat (${visibilityKey})`}
+                onClick={() => executeChatCommand("toggle_chat_visibility", store, { focusHost: () => api.focusHost?.() })}
+                testId={isHidden ? "chrome-chat-show" : "chrome-chat-hide"}
+              >
+                {isHidden ? <DockGlyph side={side} /> : <CollapseGlyph />}
+              </ChromeButton>
             </>
           )}
         </>

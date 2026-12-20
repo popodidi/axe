@@ -341,6 +341,8 @@ export type OpenControlPlaneOptions = {
   ref?: string;
   originPaneId?: string | null;
   splitPlacement?: SplitPlacementOverride;
+  /** When true, opens Control Plane in a new canvas workspace tab instead of reusing an existing pane. */
+  newTab?: boolean;
   /** Reuse & focus an existing Control Plane browser pane instead of duplicating it. Defaults to `true`. */
   reuseExisting?: boolean;
 };
@@ -365,7 +367,7 @@ export async function openControlPlane(
   const targetUrl = `${origin}${safePath}`;
   const explicitTarget = Boolean(opts.path || opts.ref);
 
-  if (!opts.splitPlacement && opts.reuseExisting !== false) {
+  if (!opts.splitPlacement && !opts.newTab && opts.reuseExisting !== false) {
     const existingPaneId = findExistingControlPlanePane(ctx.workspace, origin);
     if (existingPaneId) {
       const ws = ctx.workspace.getState();
@@ -395,12 +397,19 @@ export async function openControlPlane(
     bindings: { url: targetUrl },
     originPaneId: opts.originPaneId,
     splitPlacement: opts.splitPlacement,
+    newTab: opts.newTab,
   });
   if (!opened.ok) {
     return { ok: false, reason: "open_failed", message: opened.message };
   }
   revealCanvasFromFullChat(ctx.hud);
-  return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position };
+  return {
+    ok: true,
+    action: "pane",
+    paneId: opened.paneId,
+    position: opened.position,
+    ...(opened.tabId ? { tabId: opened.tabId } : {}),
+  };
 }
 
 /**
@@ -518,6 +527,7 @@ export async function dispatchAppLink(
         path,
         originPaneId: opts.originPaneId,
         splitPlacement: opts.splitPlacement,
+        newTab: opts.newTab,
       });
     }
     await ctx.api.openPortal(parsed.ref);

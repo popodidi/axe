@@ -94,9 +94,9 @@ function remarkRefs(known: ReadonlySet<string>) {
 export function Markdown({ text, refs, renderRef }: { text: string; refs?: ReadonlySet<string>; renderRef?: (ref: string) => ReactNode }) {
   const api = useAxe();
   const links = useLinkDispatch();
-  const activate = (href: string | undefined, download?: boolean) => {
+  const activate = (href: string | undefined, download?: boolean, newTab?: boolean) => {
     if (!href) return;
-    if (links) void links.openLink(href, { download });
+    if (links) void links.openLink(href, { download, ...(newTab ? { newTab: true } : {}) });
     else void api.openExternal(href);
   };
   const components: Components = {
@@ -105,7 +105,7 @@ export function Markdown({ text, refs, renderRef }: { text: string; refs?: Reado
         href={href}
         onClick={(e) => {
           e.preventDefault();
-          activate(href, Boolean(download));
+          activate(href, Boolean(download), e.metaKey || e.ctrlKey);
         }}
       >
         {children}
@@ -116,7 +116,7 @@ export function Markdown({ text, refs, renderRef }: { text: string; refs?: Reado
         href={typeof src === "string" ? src : undefined}
         onClick={(e) => {
           e.preventDefault();
-          activate(typeof src === "string" ? src : undefined);
+          activate(typeof src === "string" ? src : undefined, false, e.metaKey || e.ctrlKey);
         }}
       >
         {alt || "image"}

@@ -451,7 +451,7 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
       second: { type: "leaf", paneId: pane2 },
     });
 
-    // 4. Ordinary ⌘K open next (for a resource) -> also splits RIGHT of focused pane3!
+    // 4. Ordinary ⌘K open next (for a resource) -> alternates to BOTTOM of focused pane3 (whose parent split is horizontal)!
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await app.user.type(await screen.findByRole("combobox"), "task:501");
     await app.user.click(await screen.findByRole("option", { name: /Quantum telemetry rollout/ }));
@@ -466,7 +466,7 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
         first: { type: "leaf", paneId: pane1 },
         second: {
           type: "split",
-          direction: "horizontal",
+          direction: "vertical",
           first: { type: "leaf", paneId: pane3 },
           second: { type: "leaf", paneId: pane4 },
         },

@@ -139,8 +139,8 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
   expect(revAfterSet).toBeGreaterThan(wForm.events[0].rev as number);
   expect(wWidth.events).toHaveLength(1);
 
-  // Local UI change (⌘⇧\ / Ctrl+Shift+\ layout toggle): watched stream receives patch with higher rev.
-  await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+Backslash" : "Control+Shift+Backslash");
+  // Local UI change (⌘⇧B / Ctrl+Shift+B layout toggle): watched stream receives patch with higher rev.
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+KeyB" : "Control+Shift+KeyB");
   await expect(shell).toHaveAttribute("data-form", "full", { timeout: 10_000 });
   await expect.poll(() => wForm.events.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
   const localPatch = wForm.events[wForm.events.length - 1];

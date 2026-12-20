@@ -182,20 +182,20 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     expect(rDoc).toMatchObject({ ok: true, action: "pane", position: "right" });
     expect(workspace.getState().zoomedPaneId).toBeNull();
 
-    // 4. blob -> right split.
+    // 4. blob -> bottom split (rDoc's parent split is horizontal).
     const rBlob = await dispatchAppLink(`blob:${BLOB_SHA}`, ctx, { name: "metrics.txt" });
-    expect(rBlob).toMatchObject({ ok: true, action: "pane", position: "right" });
+    expect(rBlob).toMatchObject({ ok: true, action: "pane", position: "bottom" });
 
-    // 5. chat with threadId -> right split.
+    // 5. chat with threadId -> right split (rBlob's parent split is vertical).
     const rChat = await dispatchAppLink("chat:2", ctx, { threadId: 99 });
     expect(rChat).toMatchObject({ ok: true, action: "pane", position: "right" });
     if (rChat.ok && rChat.action === "pane") {
       expect(workspace.getState().panes[rChat.paneId]?.bindings).toEqual({ chatId: 2, threadId: 99 });
     }
 
-    // 6. bot -> pairs via DataHub and opens axe.chat -> right split.
+    // 6. bot -> pairs via DataHub and opens axe.chat -> bottom split (rChat's parent split is horizontal).
     const rBot = await dispatchAppLink("bot:ops", ctx);
-    expect(rBot).toMatchObject({ ok: true, action: "pane", position: "right" });
+    expect(rBot).toMatchObject({ ok: true, action: "pane", position: "bottom" });
     expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "ops")).toBe(true);
 
     // 7. Denied / failing bot returns honest open_failed without opening a pane.
@@ -411,5 +411,81 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
       const ids = Object.values(app.workspace.getState().panes).map((p) => p.componentId);
       expect(ids).toEqual(["axe.task", "axe.doc", "axe.blob", "axe.chat"]);
     });
+  });
+
+  it("Cmd+Click / Ctrl+Click on chat links, inline refs, message attachments, and composer pills opens a new canvas workspace tab without external fallback", async () => {
+    const api = new MockApi();
+    seedPrimitives(api);
+    api.messages.set(1, []);
+    api.say(
+      1,
+      "bot:cos",
+      "Check task:412 and [external docs](https://example.com/guide).",
+      {
+        refs: ["task:412"],
+        attachments: [
+          { sha256: BLOB_SHA, name: "capture.png", mime: "image/png", size: 1200 },
+          { sha256: "d".repeat(64), name: "audit.log", mime: "text/plain", size: 512 },
+        ],
+      },
+    );
+
+    const openExternalSpy = vi.spyOn(api, "openExternal");
+    const app = mountWithWorkspace(api);
+    await eventually(() => expect(screen.getByRole("button", { name: /^task:412 / })).toBeTruthy());
+
+    // Initially 1 tab, tab rail hidden.
+    expect(app.workspace.getState().tabs).toHaveLength(1);
+    expect(screen.queryByTestId("canvas-tab-rail")).toBeNull();
+
+    // 1. Cmd+Click on inline message ref -> opens in a new canvas tab (2 tabs -> rail appears).
+    fireEvent.click(screen.getByRole("button", { name: /^task:412 / }), { metaKey: true });
+    await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(2));
+    expect(screen.getByTestId("canvas-tab-rail")).toBeTruthy();
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.task"]);
+
+    // 2. Ctrl+Click on markdown link -> opens in a new canvas tab, never falls through to openExternal.
+    fireEvent.click(screen.getByRole("link", { name: "external docs" }), { ctrlKey: true });
+    await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(3));
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.browser"]);
+    expect(openExternalSpy).not.toHaveBeenCalled();
+
+    // 3. Cmd+Click on message image attachment -> opens in a new canvas tab.
+    fireEvent.click(screen.getByRole("button", { name: "Open image capture.png" }), { metaKey: true });
+    await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(4));
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
+
+    // 4. Ctrl+Click on message file attachment -> opens in a new canvas tab.
+    fireEvent.click(screen.getByRole("button", { name: "Open file audit.log" }), { ctrlKey: true });
+    await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(5));
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
+
+    // 5. Cmd+Click on composer mention pill -> opens in a new canvas tab.
+    const comp = document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
+    const d = "doc:guides/routing.md";
+    const mentions = [{ offset: 0, length: d.length, kind: "doc", id: "guides/routing.md" }];
+    const dt = {
+      files: [] as File[],
+      getData: (type: string) => (type === "text/plain" ? d : type === CLIPBOARD_MIME ? JSON.stringify({ text: d, mentions }) : ""),
+    };
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: dt });
+    comp.dispatchEvent(ev);
+    await eventually(() => expect(comp.querySelector(`[data-mention-ref="${d}"]`)).toBeTruthy());
+    fireEvent.click(comp.querySelector<HTMLElement>(`[data-mention-ref="${d}"]`)!, { metaKey: true });
+    await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(6));
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.doc"]);
+
+    // 6. Cmd+Click on composer pasted-text attachment pill -> opens in a new canvas tab.
+    const longText = "Long synthetic log line\n".repeat(250);
+    const dtLong = { files: [] as File[], getData: (t: string) => (t === "text/plain" ? longText : "") };
+    const evLong = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(evLong, "clipboardData", { value: dtLong });
+    comp.dispatchEvent(evLong);
+    const openBtn = await screen.findByRole("button", { name: /^Open pasted-/ });
+    fireEvent.click(openBtn, { metaKey: true });
+    await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(7));
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
+    expect(openExternalSpy).not.toHaveBeenCalled();
   });
 });

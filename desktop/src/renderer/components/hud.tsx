@@ -793,7 +793,7 @@ export function Hud({
             const openInNewTab = !intent && !!pickOpts?.newTab;
             s.setCmdk(false);
 
-            const isChatDestination = !i.url && !i.resource && !i.action;
+            const isChatDestination = !i.url && !i.resource && !i.action && !i.controlPlane;
             // Owner routing amendment (chat3 #1443):
             // 1. Explicit split-picker (`intent`) always splits the target pane (including chat).
             // 2. Cmd-Enter / Cmd-click (`openInNewTab`) creates & activates a NEW canvas workspace
@@ -812,6 +812,32 @@ export function Hud({
               if (i.thread !== null) s.openThread(i.thread);
               else if (s.threadId !== null || s.threadDraft !== null) s.closeThread();
               if (!i.readonly) s.focusComposer(i.thread ?? i.chat);
+              return;
+            }
+
+            if (i.controlPlane) {
+              if (links) {
+                void links
+                  .openControlPlane({
+                    ...(intent
+                      ? {
+                          splitPlacement: {
+                            anchorPaneId: intent.anchorPaneId,
+                            position: intent.position,
+                          },
+                        }
+                      : openInNewTab
+                        ? { newTab: true }
+                        : {}),
+                  })
+                  .then((res) => {
+                    if (!res.ok && res.message) {
+                      toast.error("Could not open Control Plane", res.message);
+                    }
+                  });
+              } else {
+                void api.openPortal();
+              }
               return;
             }
 

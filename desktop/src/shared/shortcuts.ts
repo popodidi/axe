@@ -4,13 +4,14 @@
  * on the host window and child `WebContentsView`s) and the renderer (`keydown`,
  * top-bar tooltips, and empty-canvas shortcut hints).
  *
- * Delegated edge-case defaults (task 4095):
- * - `Cmd+\` (macOS) / `Ctrl+\` (Windows/Linux):
- *     side -> hidden; hidden -> side (focusing composer); full -> side (never hides from full).
- * - `Cmd+Shift+\` (macOS) / `Ctrl+Shift+\` (Windows/Linux):
+ * Chat shortcut behavior:
+ * - `Cmd+B` (macOS) / `Ctrl+B` (Windows/Linux):
+ *     side | full -> hidden (preserving `lastExpanded`);
+ *     hidden -> restore `lastExpanded` (`side` or `full`, focusing composer).
+ * - `Cmd+Shift+B` (macOS) / `Ctrl+Shift+B` (Windows/Linux):
  *     side -> full; full -> side; hidden -> full.
- * - Shifted shortcut is checked before unshifted and also matches `key === "|"`
- *   so shifted backslash never double-fires on US or ISO keyboards.
+ * - Shifted shortcut is checked before unshifted so `Cmd+Shift+B` / `Ctrl+Shift+B`
+ *   never double-fires as `Cmd+B` / `Ctrl+B`.
  * - Escape in full-area mode returns to side chat rather than hiding chat.
  */
 
@@ -45,15 +46,15 @@ export const SHORTCUTS: Record<ShortcutId, ShortcutDefinition> = {
   },
   toggleChatVisibility: {
     id: "toggleChatVisibility",
-    macKeycap: "⌘\\",
-    otherKeycap: "Ctrl+\\",
+    macKeycap: "⌘B",
+    otherKeycap: "Ctrl+B",
     hint: "Show / hide chat",
     ariaAction: "Show or hide chat",
   },
   toggleChatLayout: {
     id: "toggleChatLayout",
-    macKeycap: "⌘⇧\\",
-    otherKeycap: "Ctrl+Shift+\\",
+    macKeycap: "⌘⇧B",
+    otherKeycap: "Ctrl+Shift+B",
     hint: "Side / full chat",
     ariaAction: "Switch between side and full chat",
   },
@@ -80,18 +81,14 @@ export function shortcutKeycap(id: ShortcutId, platform?: string): string {
   return isMacPlatform(platform) ? def.macKeycap : def.otherKeycap;
 }
 
-/**
- * Recognizes the physical Backslash key (`code === "Backslash"`) as well as
- * layouts/synthetic events reporting `"\\"` or shifted `"|"`.
- * Does NOT blindly match `IntlBackslash` when its key is `<` / `>` (ISO layouts).
- */
-export function isBackslashKey(input: Pick<ShortcutKeyInput, "key" | "code">): boolean {
-  return input.code === "Backslash" || input.key === "\\" || input.key === "|";
+/** Recognizes the `B` key (`code === "KeyB"` or `key` `"b"`/`"B"`). */
+export function isKeyB(input: Pick<ShortcutKeyInput, "key" | "code">): boolean {
+  return input.code === "KeyB" || input.key.toLowerCase() === "b";
 }
 
 /**
  * Matches app-scoped chat visibility/layout shortcuts with shifted priority so
- * `Cmd+Shift+\` / `Ctrl+Shift+\` can never double-fire as `Cmd+\` / `Ctrl+\`.
+ * `Cmd+Shift+B` / `Ctrl+Shift+B` can never double-fire as `Cmd+B` / `Ctrl+B`.
  */
 export function matchChatShortcut(
   input: ShortcutKeyInput,
@@ -104,8 +101,7 @@ export function matchChatShortcut(
       ? input.meta && !input.control
       : input.control && !input.meta;
   if (!primary) return null;
-  if (!isBackslashKey(input)) return null;
-  // Prioritize shifted chord (including implicit shift via `|` key value).
-  if (input.shift || input.key === "|") return "toggle_chat_layout";
+  if (!isKeyB(input)) return null;
+  if (input.shift) return "toggle_chat_layout";
   return "toggle_chat_visibility";
 }

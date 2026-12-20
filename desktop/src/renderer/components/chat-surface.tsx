@@ -682,9 +682,10 @@ function ReadOnlyFooter({ chat }: { chat: Chat }) {
       <button
         type="button"
         className={styles.textButton}
-        onClick={() => {
+        onClick={(e) => {
+          e.preventDefault();
           const ref = bot ? `bot:${bot}` : undefined;
-          if (links) void links.openControlPlane({ ref });
+          if (links) void links.openControlPlane({ ref, ...(e.metaKey || e.ctrlKey ? { newTab: true } : {}) });
           else void api.openPortal(ref);
         }}
       >

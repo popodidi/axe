@@ -130,8 +130,8 @@ describe("canvas.component.v1 unified contract", () => {
   });
 });
 
-describe("central link dispatch & default right-hand split-tree UX", () => {
-  it("fills empty canvas, then opens successive default splits to the right while preserving explicit directions and target anchors", async () => {
+describe("central link dispatch & BSP alternating split-tree UX", () => {
+  it("fills empty canvas, then alternates default splits (right -> bottom -> right -> bottom) while preserving explicit directions and target anchors", async () => {
     const api = new MockApi();
     const hud = createHud({ form: "full", chatId: 1 });
     const workspace = createWorkspaceStore();
@@ -143,17 +143,27 @@ describe("central link dispatch & default right-hand split-tree UX", () => {
     expect(hud.getState().form).toBe("side");
     if (!r1.ok || r1.action !== "pane") return;
 
-    // 2. First split -> right
+    // 2. First split (single root pane, no parent) -> right (horizontal)
     const r2 = await dispatchAppLink("task:4101", ctx);
     expect(r2).toMatchObject({ ok: true, action: "pane", position: "right" });
     if (!r2.ok || r2.action !== "pane") return;
 
-    // 3. Second split -> right (anchored to focused pane from r2)
+    // 3. Second split (parent split is horizontal) -> bottom (vertical)
     const r3 = await dispatchAppLink("doc:guides/b.md", ctx);
-    expect(r3).toMatchObject({ ok: true, action: "pane", position: "right" });
+    expect(r3).toMatchObject({ ok: true, action: "pane", position: "bottom" });
     if (!r3.ok || r3.action !== "pane") return;
 
-    // 4. Failed open (unsafe protocol + invalid ref) leaves layout unchanged
+    // 4. Third split (parent split is vertical) -> right (horizontal)
+    const r3b = await dispatchAppLink("doc:guides/b2.md", ctx);
+    expect(r3b).toMatchObject({ ok: true, action: "pane", position: "right" });
+    if (!r3b.ok || r3b.action !== "pane") return;
+
+    // 5. Fourth split (parent split is horizontal) -> bottom (vertical) — Fibonacci/BSP spiral!
+    const r3c = await dispatchAppLink("doc:guides/b3.md", ctx);
+    expect(r3c).toMatchObject({ ok: true, action: "pane", position: "bottom" });
+    if (!r3c.ok || r3c.action !== "pane") return;
+
+    // Failed open (unsafe protocol + invalid ref) leaves layout unchanged
     const panesBefore = Object.keys(workspace.getState().panes).length;
     const badProto = await dispatchAppLink("javascript:alert(1)", ctx);
     expect(badProto).toEqual({ ok: false, reason: "unsafe_protocol" });
@@ -161,7 +171,7 @@ describe("central link dispatch & default right-hand split-tree UX", () => {
     expect(badRef).toEqual({ ok: false, reason: "invalid_target" });
     expect(Object.keys(workspace.getState().panes)).toHaveLength(panesBefore);
 
-    // 5. Explicit manual splits (bottom, left, top) retain their exact chosen direction
+    // Explicit manual splits (bottom, left, top) retain their exact chosen direction
     const manualBottom = workspace.getState().splitPaneManual({
       targetPaneId: r2.paneId,
       position: "bottom",
@@ -192,17 +202,20 @@ describe("central link dispatch & default right-hand split-tree UX", () => {
     if (!manualTop.ok) return;
     expect(findDirectionalNeighbor(workspace.getState().root, r3.paneId, "up")).toBe(manualTop.value.pane.paneId);
 
-    // 6. Subsequent default opens continue splitting to the right
+    // Subsequent default opens alternate from their anchor's parent split direction:
+    // manualTop split r3 vertically, so focused manualTop has a vertical parent -> splits right.
     const r4 = await dispatchAppLink(`blob:${"a".repeat(64)}`, ctx);
     expect(r4).toMatchObject({ ok: true, action: "pane", position: "right" });
 
+    // Focused r4 now has a horizontal parent -> splits bottom.
     const r5 = await dispatchAppLink("https://axe.example.com/tasks/4102", ctx);
-    expect(r5).toMatchObject({ ok: true, action: "pane", position: "right" });
+    expect(r5).toMatchObject({ ok: true, action: "pane", position: "bottom" });
 
+    // Targeting r1 (whose parent is the horizontal manualLeft split) -> splits bottom of r1.
     const r6 = await dispatchAppLink("https://axe.example.com/d/guides/c.md", ctx, { originPaneId: r1.paneId });
-    expect(r6).toMatchObject({ ok: true, action: "pane", position: "right" });
+    expect(r6).toMatchObject({ ok: true, action: "pane", position: "bottom" });
     if (r6.ok && r6.action === "pane") {
-      expect(findDirectionalNeighbor(workspace.getState().root, r1.paneId, "right")).toBe(r6.paneId);
+      expect(findDirectionalNeighbor(workspace.getState().root, r1.paneId, "down")).toBe(r6.paneId);
     }
   });
 
@@ -231,15 +244,15 @@ describe("central link dispatch & default right-hand split-tree UX", () => {
     expect(p2).toMatchObject({ ok: true, action: "pane", position: "right" });
     expect(workspace.getState().zoomedPaneId).toBeNull();
 
-    // Default Phase 2 ordinary http(s) URL opens an `axe.browser` canvas sibling to the right.
+    // Default Phase 2 ordinary http(s) URL alternates to bottom (p2's parent split is horizontal).
     const browserPane = await dispatchAppLink("https://example.com/docs", ctx);
-    expect(browserPane).toMatchObject({ ok: true, action: "pane", position: "right" });
+    expect(browserPane).toMatchObject({ ok: true, action: "pane", position: "bottom" });
     if (browserPane.ok && browserPane.action === "pane") {
       expect(workspace.getState().panes[browserPane.paneId]?.componentId).toBe("axe.browser");
       expect(workspace.getState().panes[browserPane.paneId]?.bindings).toEqual({ url: "https://example.com/docs" });
     }
 
-    // tunnel:<id> ref opens `axe.browser` bound to tunnelId to the right.
+    // tunnel:<id> ref alternates back to right (browserPane's parent split is vertical).
     const tunnelPane = await dispatchAppLink("tunnel:7a2", ctx);
     expect(tunnelPane).toMatchObject({ ok: true, action: "pane", position: "right" });
     if (tunnelPane.ok && tunnelPane.action === "pane") {

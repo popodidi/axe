@@ -48,7 +48,7 @@ async function openCanvasLab(page: Page) {
   await expect(page.getByText("Open the synthetic resources")).toBeVisible();
 }
 
-test("full-area chat transitions to side preserving draft, opens >=5 links with right-hand default splits, and zooms canvas-only", async ({ page }) => {
+test("full-area chat transitions to side preserving draft, opens >=5 links with BSP alternating splits, and zooms canvas-only", async ({ page }) => {
   await openCanvasLab(page);
 
   // Switch to Full-Area mode and type an unsent draft to verify full -> side on link click.
@@ -85,7 +85,7 @@ test("full-area chat transitions to side preserving draft, opens >=5 links with 
   const split1Dir = await page.locator('[data-testid^="canvas-split-"]').first().getAttribute("data-direction");
   expect(split1Dir).toBe("horizontal");
 
-  // 3. Click third link (Task 4101) from chat -> also splits RIGHT!
+  // 3. Click third link (Task 4101) from chat -> alternates to BOTTOM (vertical)!
   await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "3");
   const taskPaneId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
@@ -99,15 +99,13 @@ test("full-area chat transitions to side preserving draft, opens >=5 links with 
   await expect(taskPane.getByText(/^In progress$/)).toHaveCount(1);
   await expect(taskPane.getByText("in_progress")).toHaveCount(0);
   const dirsAfter3 = await page.locator('[data-testid^="canvas-split-"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-direction")));
-  expect(dirsAfter3).toEqual(["horizontal", "horizontal"]);
+  expect(dirsAfter3).toEqual(["horizontal", "vertical"]);
 
-  // 4. Click fourth link (Task 4102) from chat -> splits RIGHT (triggers narrow overflow mode cleanly at 1440px when minWidth > canvas width)!
+  // 4. Click fourth link (Task 4102) from chat -> alternates back to RIGHT (horizontal)!
   await page.getByTestId("hud").getByRole("link", { name: "Task 4102" }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "4");
-  await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-layout-mode", "narrow");
-  await expect(page.getByTestId("canvas-narrow-switcher")).toBeVisible();
 
-  // 5. Click fifth link (Canary Blob) from chat -> also splits RIGHT in the split tree!
+  // 5. Click fifth link (Canary Blob) from chat -> alternates to BOTTOM (vertical) in the BSP spiral!
   await page.getByTestId("hud").getByRole("link", { name: "Canary Blob" }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "5");
 
@@ -125,7 +123,7 @@ test("full-area chat transitions to side preserving draft, opens >=5 links with 
     walk((window as unknown as { lab: LabHandle }).lab.workspace.getState().root);
     return dirs;
   });
-  expect(splitDirections).toEqual(["horizontal", "horizontal", "horizontal", "horizontal"]);
+  expect(splitDirections).toEqual(["horizontal", "vertical", "horizontal", "vertical"]);
 
   // Canvas-only pane zoom keeps companion Side Chat visible!
   const zoomedId = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
@@ -166,8 +164,7 @@ test("full-area chat transitions to side preserving draft, opens >=5 links with 
 
 test("persists and restores layout across reload, handles narrow overflow & Contents fold, and cleans up subs on close", async ({ page }) => {
   await openCanvasLab(page);
-  // Dock companion side chat and open 2 panes.
-  await page.keyboard.press(`${mod}+B`);
+  // Open 2 panes alongside companion side chat.
   await page.getByRole("link", { name: "Release Checklist" }).click();
   await page.getByRole("link", { name: "Task 4101" }).click();
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
@@ -178,7 +175,6 @@ test("persists and restores layout across reload, handles narrow overflow & Cont
 
   // Narrow viewport switches canvas to focused-pane + switcher pills, and doc folds Contents into <details>.
   await page.setViewportSize({ width: 820, height: 700 });
-  await page.keyboard.press(`${mod}+B`);
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-layout-mode", "narrow");
   await expect(page.getByTestId("canvas-narrow-switcher")).toBeVisible();
   // Switch to doc pane via pill and verify collapsible Contents fold is accessible.
@@ -200,7 +196,6 @@ test("persists and restores layout across reload, handles narrow overflow & Cont
 
 test("axe.browser preset unifies header chrome, quiet URL, keyboard zoom, external open, tunnel metadata and occlusion", async ({ page }) => {
   await openCanvasLab(page);
-  await page.keyboard.press(`${mod}+B`);
 
   // 1. Click ordinary external URL -> opens axe.browser pane (fill) with unified single-row header.
   await page.getByTestId("hud").getByRole("link", { name: "External Docs" }).click();

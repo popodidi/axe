@@ -77,8 +77,8 @@ function Attachments({ list }: { list: Attachment[] }) {
   const setLightbox = useHud((s) => s.setLightbox);
   if (!list.length) return null;
   const images = list.filter((a) => a.mime?.startsWith("image/"));
-  const openBlob = (a: Attachment) => {
-    if (links) void links.openLink(`blob:${a.sha256}`, { name: a.name });
+  const openBlob = (a: Attachment, newTab = false) => {
+    if (links) void links.openLink(`blob:${a.sha256}`, { name: a.name, ...(newTab ? { newTab: true } : {}) });
     else if (a.mime?.startsWith("image/")) setLightbox({ src: api.blobUrl(a.sha256), name: a.name });
     else void api.openPortal(`blob:${a.sha256}`);
   };
@@ -92,7 +92,10 @@ function Attachments({ list }: { list: Attachment[] }) {
               type="button"
               className={styles.thumb}
               aria-label={`Open image ${a.name}`}
-              onClick={() => openBlob(a)}
+              onClick={(e) => {
+                e.preventDefault();
+                openBlob(a, e.metaKey || e.ctrlKey);
+              }}
             >
               <img src={api.blobUrl(a.sha256)} alt={a.name} loading="lazy" />
             </button>
@@ -115,7 +118,10 @@ function Attachments({ list }: { list: Attachment[] }) {
                 type="button"
                 className={styles.fileOpen}
                 aria-label={`Open file ${a.name}`}
-                onClick={() => openBlob(a)}
+                onClick={(e) => {
+                  e.preventDefault();
+                  openBlob(a, e.metaKey || e.ctrlKey);
+                }}
               >
                 <span className={styles.fileName}>{a.name}</span>
                 <span className={styles.fileMeta}>
@@ -240,8 +246,8 @@ function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
     // A failed request shows the plain ref, clickable, never "loading" forever.
     views.set(r, e === null ? { ...refView(r, undefined), status: "found" } : refView(r, e));
   }
-  const open = (ref: string) => {
-    if (links) void links.openLink(ref);
+  const open = (ref: string, opts?: { newTab?: boolean }) => {
+    if (links) void links.openLink(ref, opts?.newTab ? { newTab: true } : undefined);
     else {
       const p = parseRef(ref);
       if (p?.kind === "chat") onChat(Number(p.id));

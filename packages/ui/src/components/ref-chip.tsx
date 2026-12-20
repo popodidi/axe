@@ -162,7 +162,7 @@ export function RefPreview({ view, openHint }: { view: RefView; openHint?: strin
 
 type OpenProps = {
   /** Opens the ref; absent (or a missing ref) renders a non-clickable chip. */
-  onOpen?: (ref: string) => void;
+  onOpen?: (ref: string, opts?: { newTab?: boolean }) => void;
   /** The preview's footer hint (`Open in Portal ↗`). */
   openHint?: (view: RefView) => string;
 };
@@ -183,7 +183,11 @@ export function RefChip({ view, onOpen, openHint, preview = true, className }: O
       title={preview && view.status === "found" ? undefined : view.ref}
       onClick={(e) => {
         e.stopPropagation();
-        if (clickable) onOpen(view.ref);
+        if (clickable) {
+          e.preventDefault();
+          if (e.metaKey || e.ctrlKey) onOpen(view.ref, { newTab: true });
+          else onOpen(view.ref);
+        }
       }}
     >
       <Lead view={view} />
@@ -238,7 +242,11 @@ export function RefCard({ view, onOpen, action }: Omit<OpenProps, "openHint"> & 
       aria-disabled={!clickable || undefined}
       onClick={(e) => {
         e.stopPropagation();
-        if (clickable) onOpen(view.ref);
+        if (clickable) {
+          e.preventDefault();
+          if (e.metaKey || e.ctrlKey) onOpen(view.ref, { newTab: true });
+          else onOpen(view.ref);
+        }
       }}
     >
       <span className={styles.tile}>

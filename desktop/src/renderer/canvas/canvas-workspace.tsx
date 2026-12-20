@@ -1002,7 +1002,19 @@ function CanvasTabSurface({
           {showEmptyHint && (
             <div className={styles.emptyHintLayer} data-testid="canvas-empty-hints">
               <div className={styles.emptyHintGroup} role="group" aria-label="Keyboard shortcuts">
-                <div className={styles.emptyHintPrimary}>
+                <button
+                  type="button"
+                  className={styles.emptyHint}
+                  aria-label={`${SHORTCUTS.search.ariaAction} (${searchKey})`}
+                  data-testid="canvas-empty-hint"
+                  onClick={() => hudStore.getState().setCmdk(true)}
+                >
+                  <kbd className={styles.emptyHintKey} aria-hidden="true">
+                    {searchKey}
+                  </kbd>
+                  <span className={styles.emptyHintLabel}>{SHORTCUTS.search.hint}</span>
+                </button>
+                <div className={styles.emptyHintSecondaryRow}>
                   <button
                     type="button"
                     className={styles.emptyHintRow}
@@ -1013,7 +1025,7 @@ function CanvasTabSurface({
                     <kbd className={styles.emptyHintKey} aria-hidden="true">
                       {visibilityKey}
                     </kbd>
-                    <span className={styles.emptyHintLabel}>{SHORTCUTS.toggleChatVisibility.hint}</span>
+                    <span className={styles.emptyHintSecondaryLabel}>{SHORTCUTS.toggleChatVisibility.hint}</span>
                   </button>
                   <button
                     type="button"
@@ -1025,21 +1037,9 @@ function CanvasTabSurface({
                     <kbd className={styles.emptyHintKey} aria-hidden="true">
                       {layoutKey}
                     </kbd>
-                    <span className={styles.emptyHintLabel}>{SHORTCUTS.toggleChatLayout.hint}</span>
+                    <span className={styles.emptyHintSecondaryLabel}>{SHORTCUTS.toggleChatLayout.hint}</span>
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className={styles.emptyHint}
-                  aria-label={`${SHORTCUTS.search.ariaAction} (${searchKey})`}
-                  data-testid="canvas-empty-hint"
-                  onClick={() => hudStore.getState().setCmdk(true)}
-                >
-                  <kbd className={styles.emptyHintKey} aria-hidden="true">
-                    {searchKey}
-                  </kbd>
-                  <span className={styles.emptyHintSecondaryLabel}>{SHORTCUTS.search.hint}</span>
-                </button>
               </div>
             </div>
           )}
@@ -1186,10 +1186,12 @@ export function CanvasWorkspace({
   const titles = useWorkspace((s) => s.titles);
   const instantNextRef = useRef(false);
 
+  const showTabRail = tabs.length > 1;
+
   // Notify native child views to resync bounds whenever tab selection or rail geometry changes.
   useLayoutEffect(() => {
     notifyCanvasBounds();
-  }, [activeTabId, tabRail.placement, tabRail.collapsed]);
+  }, [activeTabId, showTabRail, tabRail.placement, tabRail.collapsed]);
 
   // Coordinate Main-managed browser view events (focus sync & safe new-window routing).
   useEffect(() => {
@@ -1363,19 +1365,21 @@ export function CanvasWorkspace({
         if (e.propertyName === "width") notifyCanvasBounds();
       }}
     >
-      <CanvasTabRail
-        tabs={tabs}
-        activeTabId={activeTabId}
-        titles={titles}
-        placement={tabRail.placement}
-        collapsed={tabRail.collapsed}
-        onSelectTab={(id) => store.getState().selectTab(id)}
-        onCreateTab={handleCreateTab}
-        onCloseTab={handleCloseTab}
-        onRenameTab={(id, title) => store.getState().renameTab(id, title)}
-        onSetPlacement={(p) => store.getState().setTabRailPlacement(p)}
-        onToggleCollapsed={() => store.getState().toggleTabRailCollapsed()}
-      />
+      {showTabRail && (
+        <CanvasTabRail
+          tabs={tabs}
+          activeTabId={activeTabId}
+          titles={titles}
+          placement={tabRail.placement}
+          collapsed={tabRail.collapsed}
+          onSelectTab={(id) => store.getState().selectTab(id)}
+          onCreateTab={handleCreateTab}
+          onCloseTab={handleCloseTab}
+          onRenameTab={(id, title) => store.getState().renameTab(id, title)}
+          onSetPlacement={(p) => store.getState().setTabRailPlacement(p)}
+          onToggleCollapsed={() => store.getState().toggleTabRailCollapsed()}
+        />
+      )}
       <div className={styles.tabViewport}>
         {tabs.map((tab) => (
           <CanvasTabSurface

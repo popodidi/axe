@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { eventually } from "../test/render";
 import { FakeMic, MockApi } from "../test/mock-api";
@@ -17,19 +17,35 @@ function mountControlPlaneApp(api: MockApi) {
   return { user, workspace, hud };
 }
 
+async function openControlPlaneViaCmdk(opts?: { newTab?: boolean; viaKeyboard?: boolean }) {
+  fireEvent.click(screen.getByTestId("chrome-search"));
+  await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
+  const box = screen.getByRole("combobox");
+  fireEvent.change(box, { target: { value: "Control Plane" } });
+  const option = await screen.findByRole("option", { name: /Control Plane/i });
+  if (opts?.viaKeyboard) {
+    fireEvent.keyDown(box, { key: "Enter", metaKey: Boolean(opts?.newTab) });
+  } else {
+    fireEvent.click(option, { metaKey: Boolean(opts?.newTab) });
+  }
+}
+
 describe("Control Plane launcher and embedded canvas browser routing", () => {
-  it("opens Control Plane in an embedded axe.browser pane from the top-right chrome button and reuses/focuses it on repeated activation", async () => {
+  it("removes top-right Portal button, opens Control Plane from Cmd-K in an embedded axe.browser pane, reuses/focuses it, and supports Cmd+Enter/Cmd+Click new tab", async () => {
     const api = new MockApi();
-    const { user, workspace, hud } = mountControlPlaneApp(api);
+    const { workspace, hud } = mountControlPlaneApp(api);
 
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    // Top-right Control Plane / Portal button is removed from the titlebar.
+    expect(screen.queryByTestId("chrome-portal")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Portal" })).toBeNull();
+
     // Default companion mode is side chat; switch to full-area to verify full -> side on Control Plane open.
     expect(hud.getState().form).toBe("side");
     hud.getState().setForm("full");
     expect(hud.getState().form).toBe("full");
 
-    const portalBtn = screen.getByRole("button", { name: "Open Portal" });
-    await user.click(portalBtn);
+    await openControlPlaneViaCmdk();
 
     // Switches Full chat -> Side chat and opens an embedded Control Plane pane without calling external openPortal.
     await eventually(() => {
@@ -56,11 +72,24 @@ describe("Control Plane launcher and embedded canvas browser routing", () => {
     workspace.getState().setZoom(extPane.paneId);
     expect(workspace.getState().focusedPaneId).toBe(extPane.paneId);
 
-    // Clicking Open Portal again reuses & focuses the existing Control Plane pane (no duplicate pane, unzooms).
-    await user.click(portalBtn);
+    // Re-activating Control Plane via Cmd-K reuses & focuses the existing Control Plane pane (no duplicate pane, unzooms).
+    await openControlPlaneViaCmdk();
+    await eventually(() => expect(workspace.getState().focusedPaneId).toBe(cpPaneId));
     expect(Object.keys(workspace.getState().panes)).toHaveLength(2);
-    expect(workspace.getState().focusedPaneId).toBe(cpPaneId);
     expect(workspace.getState().zoomedPaneId).toBeNull();
+
+    // Cmd+Enter on Control Plane in Cmd-K opens it in a NEW canvas workspace tab!
+    expect(workspace.getState().tabs).toHaveLength(1);
+    await openControlPlaneViaCmdk({ newTab: true, viaKeyboard: true });
+    await eventually(() => expect(workspace.getState().tabs).toHaveLength(2));
+    const tab2Panes = Object.values(workspace.getState().panes);
+    expect(tab2Panes).toHaveLength(1);
+    expect(tab2Panes[0].componentId).toBe("axe.browser");
+    expect(tab2Panes[0].bindings).toEqual({ url: "http://127.0.0.1:8790/" });
+
+    // Cmd+Click on Control Plane in Cmd-K also opens a NEW canvas workspace tab!
+    await openControlPlaneViaCmdk({ newTab: true, viaKeyboard: false });
+    await eventually(() => expect(workspace.getState().tabs).toHaveLength(3));
   });
 
   it("triggers authenticate on an existing sign-in Control Plane pane when re-activated or when clicking the recovery bar", async () => {
@@ -68,7 +97,7 @@ describe("Control Plane launcher and embedded canvas browser routing", () => {
     const { user, workspace, hud } = mountControlPlaneApp(api);
 
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    await user.click(screen.getByRole("button", { name: "Open Portal" }));
+    await openControlPlaneViaCmdk();
     await eventually(() => expect(Object.keys(workspace.getState().panes)).toHaveLength(1));
     const cpPaneId = Object.keys(workspace.getState().panes)[0];
 

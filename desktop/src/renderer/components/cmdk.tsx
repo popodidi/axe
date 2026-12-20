@@ -119,6 +119,8 @@ export type CmdkItem = {
   };
   /** Optional validated `http:`/`https:` URL for `browser` items. */
   url?: string;
+  /** True for the built-in Control Plane entry (`axe.browser` authenticated session). */
+  controlPlane?: boolean;
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
   /** Optional shell action (e.g. "take_over" for ⌘. in global search). */
@@ -409,6 +411,14 @@ function useFitHeight() {
   return { panel, content };
 }
 
+function matchesControlPlaneQuery(raw: string): boolean {
+  const qNorm = raw.trim().toLowerCase();
+  if (!qNorm) return true;
+  if ("control plane".includes(qNorm) || "portal".includes(qNorm)) return true;
+  const tokens = qNorm.split(/\s+/).filter(Boolean);
+  return tokens.length > 0 && tokens.every((tok) => "control plane portal".includes(tok));
+}
+
 function filterFromChatKind(kind: ChatSearchKind | null): CmdkFilter | null {
   if (kind === "direct") return "bot";
   if (kind === "thread") return "thread";
@@ -490,6 +500,26 @@ export function Cmdk({
       items.push(...cmdkResourceItems(resources.items, resQuery.q, resQuery.exactPrefix));
       items.sort((a, b) => a.rank - b.rank);
     }
+    if (activeFilter === null && settledChatFilter === null && !browserTarget) {
+      const trimmedQ = q.trim();
+      if (trimmedQ.length > 0 && matchesControlPlaneQuery(trimmedQ)) {
+        items.unshift({
+          id: "open-control-plane",
+          kind: "browser",
+          label: "Control Plane",
+          hint: "Open Control Plane in canvas",
+          meta: "Portal",
+          chat: 0,
+          thread: null,
+          bot: null,
+          controlPlane: true,
+          rank: 0,
+          state: "idle",
+          unread: 0,
+          at: null,
+        });
+      }
+    }
     if (activeFilter === null && browserTarget) {
       items.unshift({
         id: "open-browser-url",
@@ -534,6 +564,7 @@ export function Cmdk({
     isResourceFilter,
     activeFilter,
     browserTarget,
+    q,
     pages.chats,
     pages.q,
     settledChatFilter,
@@ -952,7 +983,7 @@ export function Cmdk({
                 <>
                   <span>
                     <kbd className={styles.kbd}>↵</kbd>{" "}
-                    {active.resource ? "Open in canvas" : "Open in chat"}
+                    {active.resource || active.url || active.controlPlane ? "Open in canvas" : "Open in chat"}
                   </span>
                   <span>
                     <kbd className={styles.kbd}>⌘↵</kbd> New canvas tab

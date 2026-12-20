@@ -129,11 +129,11 @@ class ToggleVisibility extends Cmd {
   name = "toggle_visibility";
   check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox;
   async apply(m: Model) {
-    fireEvent.keyDown(document.body, { key: "\\", code: "Backslash", ctrlKey: true });
-    if (m.form === "side") {
+    fireEvent.keyDown(document.body, { key: "b", code: "KeyB", ctrlKey: true });
+    if (m.form !== "hidden") {
       m.form = "hidden";
     } else {
-      m.form = m.lastExpanded = "side";
+      m.form = m.lastExpanded;
     }
   }
 }
@@ -142,7 +142,7 @@ class ToggleLayout extends Cmd {
   name = "toggle_layout";
   check = (m: Readonly<Model>) => !m.cmdk && !m.lightbox;
   async apply(m: Model) {
-    fireEvent.keyDown(document.body, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(document.body, { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true });
     m.form = m.lastExpanded = m.form === "full" ? "side" : "full";
   }
 }

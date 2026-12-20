@@ -94,7 +94,7 @@ export function AttachmentChip({
   onRemove,
 }: {
   file: Pending;
-  onPreview?: () => void;
+  onPreview?: (opts?: { newTab?: boolean }) => void;
   onRestore?: () => void;
   onRetry?: () => void;
   onRemove: () => void;
@@ -118,7 +118,10 @@ export function AttachmentChip({
               className={styles.textTitleBtn}
               title={title}
               aria-label={`Open ${file.name}`}
-              onClick={onPreview}
+              onClick={(e) => {
+                e.preventDefault();
+                onPreview({ newTab: e.metaKey || e.ctrlKey });
+              }}
             >
               <span className={styles.textTitle}>{title}</span>
             </button>
@@ -178,8 +181,9 @@ export function AttachmentChip({
           className={styles.preview}
           aria-label={isImage ? `Preview ${file.name}` : `Open ${file.name}`}
           onClick={(e) => {
+            e.preventDefault();
             e.currentTarget.focus();
-            onPreview();
+            onPreview({ newTab: e.metaKey || e.ctrlKey });
           }}
         >
           {body}
@@ -795,9 +799,9 @@ export function Composer({
             <AttachmentChip
               key={f.id}
               file={f}
-              onPreview={() => {
+              onPreview={(opts) => {
                 if (f.status === "ready" && f.att?.sha256 && links) {
-                  void links.openLink(`blob:${f.att.sha256}`, { name: f.name });
+                  void links.openLink(`blob:${f.att.sha256}`, { name: f.name, ...(opts?.newTab ? { newTab: true } : {}) });
                 } else if (f.image || f.preview) {
                   hud.getState().setLightbox({ src: f.preview ?? "", name: f.name, download: false });
                 }

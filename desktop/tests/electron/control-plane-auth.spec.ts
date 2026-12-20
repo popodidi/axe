@@ -359,12 +359,21 @@ test("Control Plane opens authenticated in embedded WebContentsView with exact-o
       BrowserWindow.getAllWindows()[0].setSize(1360, 860);
     });
 
-    const portalBtn = page.getByTestId("chrome-portal");
-    await expect(portalBtn).toBeVisible({ timeout: 20_000 });
-    await expect(portalBtn).toBeEnabled({ timeout: 20_000 });
+    const openControlPlaneViaCmdk = async () => {
+      await page.getByTestId("chrome-search").click();
+      const combobox = page.getByRole("combobox");
+      await expect(combobox).toBeVisible({ timeout: 10_000 });
+      await combobox.fill("Control Plane");
+      const option = page.getByRole("option", { name: /Control Plane/i });
+      await expect(option).toBeVisible({ timeout: 10_000 });
+      await option.click();
+    };
 
-    // 1. Click top-right Open Portal -> opens embedded authenticated Control Plane WebContentsView.
-    await portalBtn.click();
+    await expect(page.getByTestId("chrome-search")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("chrome-portal")).toHaveCount(0);
+
+    // 1. Open Control Plane via Cmd-K -> opens embedded authenticated Control Plane WebContentsView.
+    await openControlPlaneViaCmdk();
 
     await expect
       .poll(async () => {
@@ -430,8 +439,8 @@ test("Control Plane opens authenticated in embedded WebContentsView with exact-o
       await page.waitForTimeout(200);
     }
 
-    // 2. Clicking Open Portal again reuses & focuses the existing pane (zero duplicate views).
-    await portalBtn.click();
+    // 2. Activating Control Plane via Cmd-K again reuses & focuses the existing pane (zero duplicate views).
+    await openControlPlaneViaCmdk();
     await page.waitForTimeout(200);
     const childViewCount = await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];

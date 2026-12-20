@@ -36,19 +36,20 @@ test("the frame: a chrome strip, the workspace inset as a card with the canvas i
   const ws = await rect(page, '[data-testid="workspace"]');
   expect(ws).toEqual({ x: 8, y: 40, w: W - 16 - 388, h: H - 48 });
   expect(await page.getByTestId("workspace").evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("12px");
-  const rail = await rect(page, '[data-testid="canvas-tab-rail"]');
-  expect(rail).toEqual({ x: ws.x, y: ws.y, w: ws.w, h: 36 });
-  expect(await rect(page, '[data-testid="dot-canvas"]')).toEqual({ x: ws.x, y: ws.y + rail.h, w: ws.w, h: ws.h - rail.h });
+  // Single tab: tab rail is hidden and dot canvas reclaims the full workspace.
+  await expect(page.getByTestId("canvas-tab-rail")).toHaveCount(0);
+  expect(await rect(page, '[data-testid="dot-canvas"]')).toEqual({ x: ws.x, y: ws.y, w: ws.w, h: ws.h });
   await expect(page.getByTestId("chrome-search")).toBeVisible();
-  await expect(page.getByTestId("chrome-portal")).toBeVisible();
+  await expect(page.getByTestId("chrome-portal")).toHaveCount(0);
   await expect(page.getByTestId("chrome-chat-layout")).toBeVisible();
   await expect(page.getByTestId("chrome-chat-hide")).toBeVisible();
   await expect(page.getByTestId("chrome-theme")).toBeVisible();
   await expect(page.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
 
-  // Switch to full-area chat: padded rounded surface, Hide absent, chat rail visible.
+  // Switch to full-area chat: padded rounded surface, Hide stays available, chat rail visible.
   await page.getByTestId("chrome-chat-layout").click();
   await expect(form(page)).toHaveAttribute("data-form", "full");
+  await expect(page.getByTestId("chrome-chat-hide")).toBeVisible();
   await settled(page);
   const full = await rect(page, '[data-testid="companion"]');
   expect(full).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
@@ -57,11 +58,11 @@ test("the frame: a chrome strip, the workspace inset as a card with the canvas i
   expect(await rect(page, '[data-testid="hud-card"]')).toEqual(full);
 });
 
-test("forms: hideable side chat, padded full-area chat, and Cmd/Ctrl+Backslash shortcuts", async ({ page }) => {
+test("forms: hideable side chat, padded full-area chat, and Cmd/Ctrl+B shortcuts", async ({ page }) => {
   await open(page);
-  // Starts in side chat (first-run discoverability); switch to full-area chat with Cmd/Ctrl+Shift+\.
+  // Starts in side chat (first-run discoverability); switch to full-area chat with Cmd/Ctrl+Shift+B.
   await expect(form(page)).toHaveAttribute("data-form", "side");
-  await page.keyboard.press(`${mod}+Shift+Backslash`);
+  await page.keyboard.press(`${mod}+Shift+KeyB`);
   await expect(form(page)).toHaveAttribute("data-form", "full");
   await settled(page);
   const full = await rect(page, '[data-testid="companion"]');
@@ -114,26 +115,30 @@ test("forms: hideable side chat, padded full-area chat, and Cmd/Ctrl+Backslash s
   // Empty canvas teaches both chat shortcuts and search even when chat is hidden.
   await expect(page.getByTestId("canvas-empty-hints")).toBeVisible();
 
-  // Cmd/Ctrl+\ reopens Side chat with composer focused.
-  await page.keyboard.press(`${mod}+Backslash`);
+  // Cmd/Ctrl+B reopens Side chat with composer focused.
+  await page.keyboard.press(`${mod}+KeyB`);
   await expect(form(page)).toHaveAttribute("data-form", "side");
   await settled(page);
   await expect(page.getByLabel("Message", { exact: true })).toBeFocused();
 
-  // Cmd/Ctrl+Shift+\ toggles Side <-> Full, and Hide is absent in Full.
-  await page.keyboard.press(`${mod}+Shift+Backslash`);
+  // Cmd/Ctrl+Shift+B toggles Side <-> Full, and Hide stays available in Full.
+  await page.keyboard.press(`${mod}+Shift+KeyB`);
   await expect(form(page)).toHaveAttribute("data-form", "full");
-  await expect(page.getByTestId("chrome-chat-hide")).toHaveCount(0);
+  await expect(page.getByTestId("chrome-chat-hide")).toBeVisible();
   await settled(page);
   expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
 
-  // Cmd/Ctrl+\ from Full switches to Side (never leaves a hidden full-mode trap).
-  await page.keyboard.press(`${mod}+Backslash`);
-  await expect(form(page)).toHaveAttribute("data-form", "side");
-  // Cmd/Ctrl+\ from Side hides chat, then Cmd/Ctrl+Shift+\ from Hidden opens Full.
-  await page.keyboard.press(`${mod}+Backslash`);
+  // Cmd/Ctrl+B from Full hides chat completely (preserving lastExpanded: "full"), then restores Full.
+  await page.keyboard.press(`${mod}+KeyB`);
   await expect(form(page)).toHaveAttribute("data-form", "hidden");
-  await page.keyboard.press(`${mod}+Shift+Backslash`);
+  await page.keyboard.press(`${mod}+KeyB`);
+  await expect(form(page)).toHaveAttribute("data-form", "full");
+  // Cmd/Ctrl+Shift+B returns to Side, then Cmd/Ctrl+B hides, then Cmd/Ctrl+Shift+B opens Full.
+  await page.keyboard.press(`${mod}+Shift+KeyB`);
+  await expect(form(page)).toHaveAttribute("data-form", "side");
+  await page.keyboard.press(`${mod}+KeyB`);
+  await expect(form(page)).toHaveAttribute("data-form", "hidden");
+  await page.keyboard.press(`${mod}+Shift+KeyB`);
   await expect(form(page)).toHaveAttribute("data-form", "full");
 });
 
@@ -249,7 +254,6 @@ test("⌘K centers across the full window across floating, docked left/right, re
 
 test("the docked width drags pointer-exact within 320-560 and is saved to the profile on release", async ({ page }) => {
   await open(page);
-  await page.keyboard.press(`${mod}+B`);
   await settled(page);
   const edge = await rect(page, '[data-testid="companion-resizer"]');
   await page.mouse.move(edge.x + edge.w / 2, 400);
@@ -306,7 +310,10 @@ test.describe("reduced motion", () => {
   test.use({ reducedMotion: "reduce" });
   test("forms change at once: no glide, no content animation", async ({ page }) => {
     await open(page);
-    await page.keyboard.press(`${mod}+B`);
+    await page.keyboard.press(`${mod}+Shift+KeyB`);
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+    expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
+    await page.keyboard.press(`${mod}+Shift+KeyB`);
     expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
     expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: W - 8 - 380, y: 40, w: 380, h: H - 48 });
   });
@@ -361,7 +368,7 @@ test("full-area left chat list: selection, unread, per-chat drafts, toggle, keyb
   await primaryInput.fill("Draft for cos kept across chat switches");
 
   // Switch to full-area chat to test the full-area left chat list.
-  await page.keyboard.press(`${mod}+Shift+Backslash`);
+  await page.keyboard.press(`${mod}+Shift+KeyB`);
   await expect(form(page)).toHaveAttribute("data-form", "full");
   await settled(page);
   expect(await rect(page, '[data-testid="companion"]')).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });

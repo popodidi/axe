@@ -61,12 +61,12 @@ test("wide: primary left and thread right, side by side; the switch keeps thread
   // No sideways scroll at either size.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // Docking to narrow side switches thread to overlay mode while keeping draft.
-  await page.keyboard.press(`${mod}+Shift+Backslash`);
+  await page.keyboard.press(`${mod}+Shift+KeyB`);
   await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "side");
   await expect(page.locator('[data-pane="primary"]')).toBeHidden();
   await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveText("half-written reply");
   // Returning to full area restores primary + thread side by side and preserves draft.
-  await page.keyboard.press(`${mod}+Shift+Backslash`);
+  await page.keyboard.press(`${mod}+Shift+KeyB`);
   await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "full");
   await expect(page.locator('[data-pane="primary"]')).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveText("half-written reply");
@@ -113,7 +113,7 @@ test("⌘K opens over everything and gives focus back on Esc", async ({ page }) 
   // In side mode, Esc does not hide chat away; Cmd/Ctrl+\ hides it cleanly with no HUD pill.
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
-  await page.keyboard.press(`${mod}+Backslash`);
+  await page.keyboard.press(`${mod}+KeyB`);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "hidden");
   await expect(page.getByTestId("hud-pill")).toHaveCount(0);
 });
@@ -370,8 +370,8 @@ const companion = async (page: Page, keys: string[], form: string) => {
 };
 const SCREENS: [string, (page: Page) => Promise<void>][] = [
   ["chat, docked", (page) => companion(page, [], "side")],
-  ["chat, full area", (page) => companion(page, [`${mod}+Shift+Backslash`], "full")],
-  ["chat, hidden", (page) => companion(page, [`${mod}+Backslash`], "hidden")],
+  ["chat, full area", (page) => companion(page, [`${mod}+Shift+KeyB`], "full")],
+  ["chat, hidden", (page) => companion(page, [`${mod}+KeyB`], "hidden")],
   [
     "⌘K open",
     async (page) => {
@@ -481,7 +481,7 @@ test("title bar: scrolled long chat and thread history never cuts the top drag s
 
   for (const [label, keys, form] of [
     ["full+thread", [], "full"],
-    ["side", [`${mod}+B`], "side"],
+    ["side", [`${mod}+Shift+KeyB`], "side"],
   ] as const) {
     if (keys.length) {
       for (const k of keys) await page.keyboard.press(k);
@@ -1166,7 +1166,7 @@ test("draft attachments: attach -> switch chat -> return retains text, image pre
   await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
 
   // Full -> Side -> Hidden -> Side -> Full also preserves draft text and both attachments.
-  await page.keyboard.press(`${mod}+Shift+Backslash`);
+  await page.keyboard.press(`${mod}+Shift+KeyB`);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
   await expect(composer).toHaveText("Draft with attachments");
   await expect(chips).toHaveCount(2);
@@ -1176,7 +1176,7 @@ test("draft attachments: attach -> switch chat -> return retains text, image pre
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
   await expect(composer).toHaveText("Draft with attachments");
   await expect(chips).toHaveCount(2);
-  await page.keyboard.press(`${mod}+Shift+Backslash`);
+  await page.keyboard.press(`${mod}+Shift+KeyB`);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   await expect(composer).toHaveText("Draft with attachments");
   await expect(chips).toHaveCount(2);

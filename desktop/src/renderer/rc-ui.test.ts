@@ -398,35 +398,35 @@ describe("applyRc", () => {
       first: { type: "leaf", paneId: p0 },
       second: {
         type: "split",
-        direction: "horizontal",
+        direction: "vertical",
         first: { type: "leaf", paneId: p1 },
         second: { type: "leaf", paneId: p2 },
       },
     });
 
-    // 2. Explicit bottom/left/top positions via RC pane.open retain their exact direction.
-    const explicitBottom = await applyRc(
-      { op: "act", name: "workspace.pane.open", args: { component: "axe.task", bindings: { taskId: 11 }, targetPaneId: p1, position: "bottom" } },
+    // 2. Explicit left/top/right positions via RC pane.open retain their exact direction.
+    const explicitRight = await applyRc(
+      { op: "act", name: "workspace.pane.open", args: { component: "axe.task", bindings: { taskId: 11 }, targetPaneId: p1, position: "right" } },
       store,
       api,
       "p1",
       undefined,
       ws,
     );
-    expect(explicitBottom.ok).toBe(true);
-    const pBottom = (explicitBottom as { ok: true; value: { paneId: string } }).value.paneId;
+    expect(explicitRight.ok).toBe(true);
+    const pRight = (explicitRight as { ok: true; value: { paneId: string } }).value.paneId;
     expect(ws.getState().root).toMatchObject({
       type: "split",
       direction: "horizontal",
       first: { type: "leaf", paneId: p0 },
       second: {
         type: "split",
-        direction: "horizontal",
+        direction: "vertical",
         first: {
           type: "split",
-          direction: "vertical",
+          direction: "horizontal",
           first: { type: "leaf", paneId: p1 },
-          second: { type: "leaf", paneId: pBottom },
+          second: { type: "leaf", paneId: pRight },
         },
         second: { type: "leaf", paneId: p2 },
       },

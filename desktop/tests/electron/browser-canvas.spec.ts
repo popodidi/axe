@@ -341,16 +341,16 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
         document.body.appendChild(inp);
         inp.focus();
       })()`);
-      wc.sendInputEvent({ type: "keyDown", keyCode: "\\" });
-      wc.sendInputEvent({ type: "char", keyCode: "\\" });
-      wc.sendInputEvent({ type: "keyUp", keyCode: "\\" });
+      wc.sendInputEvent({ type: "keyDown", keyCode: "b" });
+      wc.sendInputEvent({ type: "char", keyCode: "b" });
+      wc.sendInputEvent({ type: "keyUp", keyCode: "b" });
       await new Promise((r) => setTimeout(r, 80));
       return wc.executeJavaScript(`document.getElementById('shortcut-probe')?.value ?? ''`);
     });
-    expect(typedValue).toBe("\\");
+    expect(typedValue).toBe("b");
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
 
-    // 2. Send native Cmd+\ (macOS) / Ctrl+\ (Linux/Win) to the focused child WebContentsView -> hides side chat (side -> hidden).
+    // 2. Send native Cmd+B (macOS) / Ctrl+B (Linux/Win) to the focused child WebContentsView -> hides side chat (side -> hidden).
     await app.evaluate(async ({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
       const child = (win.contentView.children as unknown as {
@@ -358,12 +358,12 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       }[]).find((c) => c.webContents && c.webContents.id !== win.webContents.id)!;
       const mod = process.platform === "darwin" ? "meta" : "control";
       child.webContents!.focus();
-      child.webContents!.sendInputEvent({ type: "keyDown", keyCode: "\\", modifiers: [mod] });
-      child.webContents!.sendInputEvent({ type: "keyUp", keyCode: "\\", modifiers: [mod] });
+      child.webContents!.sendInputEvent({ type: "keyDown", keyCode: "B", modifiers: [mod] });
+      child.webContents!.sendInputEvent({ type: "keyUp", keyCode: "B", modifiers: [mod] });
     });
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "hidden");
 
-    // 3. Send native Cmd+\ / Ctrl+\ again while child WebContentsView is focused -> reopens side chat with composer focused.
+    // 3. Send native Cmd+B / Ctrl+B again while child WebContentsView is focused -> reopens side chat with composer focused.
     await app.evaluate(async ({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
       const child = (win.contentView.children as unknown as {
@@ -371,14 +371,14 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       }[]).find((c) => c.webContents && c.webContents.id !== win.webContents.id)!;
       const mod = process.platform === "darwin" ? "meta" : "control";
       child.webContents!.focus();
-      child.webContents!.sendInputEvent({ type: "keyDown", keyCode: "\\", modifiers: [mod] });
-      child.webContents!.sendInputEvent({ type: "keyUp", keyCode: "\\", modifiers: [mod] });
+      child.webContents!.sendInputEvent({ type: "keyDown", keyCode: "B", modifiers: [mod] });
+      child.webContents!.sendInputEvent({ type: "keyUp", keyCode: "B", modifiers: [mod] });
     });
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
     await expect(composer).toBeFocused();
     await expect(composer).toHaveText("keep my draft intact");
 
-    // 4. Send native Cmd+Shift+\ / Ctrl+Shift+\ while child WebContentsView is focused -> expands to full, then back to side.
+    // 4. Send native Cmd+Shift+B / Ctrl+Shift+B while child WebContentsView is focused -> expands to full, then back to side.
     await app.evaluate(async ({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
       const child = (win.contentView.children as unknown as {
@@ -386,11 +386,11 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       }[]).find((c) => c.webContents && c.webContents.id !== win.webContents.id)!;
       const mod = process.platform === "darwin" ? "meta" : "control";
       child.webContents!.focus();
-      child.webContents!.sendInputEvent({ type: "keyDown", keyCode: "\\", modifiers: [mod, "shift"] });
-      child.webContents!.sendInputEvent({ type: "keyUp", keyCode: "\\", modifiers: [mod, "shift"] });
+      child.webContents!.sendInputEvent({ type: "keyDown", keyCode: "B", modifiers: [mod, "shift"] });
+      child.webContents!.sendInputEvent({ type: "keyUp", keyCode: "B", modifiers: [mod, "shift"] });
     });
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+Backslash" : "Control+Backslash");
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+KeyB" : "Control+Shift+KeyB");
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
     expect(childCheck.dom).toMatchObject({
       heading: "Frame Denied OK",

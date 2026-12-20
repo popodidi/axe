@@ -48,6 +48,24 @@ export function hasPane(root: LayoutNode | null, paneId: string): boolean {
   return hasPane(root.first, paneId) || hasPane(root.second, paneId);
 }
 
+/** Returns the direct parent split's direction for `paneId`, or `null` if `paneId` is the root leaf (or absent). */
+export function findParentSplitDirection(root: LayoutNode | null, paneId: string): SplitDirection | null {
+  if (!root || root.type === "leaf") return null;
+  if (root.first.type === "leaf" && root.first.paneId === paneId) return root.direction;
+  if (root.second.type === "leaf" && root.second.paneId === paneId) return root.direction;
+  return findParentSplitDirection(root.first, paneId) ?? findParentSplitDirection(root.second, paneId);
+}
+
+/**
+ * Computes the default alternating BSP/Fibonacci split position for `targetPaneId`:
+ * - Single root leaf (no parent split) -> `"right"` (`horizontal`)
+ * - Parent split is `"horizontal"` -> `"bottom"` (`vertical`)
+ * - Parent split is `"vertical"` -> `"right"` (`horizontal`)
+ */
+export function defaultAutoSplitPosition(root: LayoutNode | null, targetPaneId: string): "right" | "bottom" {
+  return findParentSplitDirection(root, targetPaneId) === "horizontal" ? "bottom" : "right";
+}
+
 /** Splits `targetPaneId` by inserting `newPaneId` at `position` (`right|bottom|left|top`). */
 export function splitLeaf(
   root: LayoutNode | null,

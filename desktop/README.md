@@ -95,10 +95,11 @@ Legacy persisted `pill`/`focus`/`card` state migrates safely to `hidden`.
 App-scoped shortcuts live in `src/shared/shortcuts.ts` (shared across Main
 `before-input-event` on the host window and child `WebContentsView`s,
 `components/hud.tsx`, top-bar tooltips, and empty-canvas hints): ⌘K / Ctrl+K
-search, ⌘\\ / Ctrl+\\ show/hide side chat (from Full: returns to Side; from
-Hidden: opens Side and focuses composer), ⌘⇧\\ / Ctrl+Shift+\\ Side/Full (from
-Hidden: opens Full), ⌘. `takeOver`, Esc closes the topmost layer (Full returns
-to Side; docked/hidden never hide chat).
+search, ⌘B / Ctrl+B show/hide chat (from Side or Full: hides chat while
+preserving `lastExpanded`; from Hidden: restores `lastExpanded` and focuses
+composer), ⌘⇧B / Ctrl+Shift+B Side/Full (from Hidden: opens Full), ⌘.
+`takeOver`, Esc closes the topmost layer (Full returns to Side; docked/hidden
+never hide chat).
 
 - Geometry (`src/renderer/companion-geometry.ts`): Hidden sits off-edge beside
   `side` with zero workspace gutter and no hit region; Full fills the inset

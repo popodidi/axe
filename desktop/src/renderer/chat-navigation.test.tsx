@@ -283,11 +283,12 @@ describe("Desktop chat navigation, sidebar page, ordering, resize, and animation
 
     await waitFor(() => expect(screen.getByTestId("chat-surface")).toBeTruthy());
 
-    // Outer TitleBar owns Sidebar toggle and single Side/Full toggle in Full mode (no Hide button in Full mode)
+    // Outer TitleBar owns Sidebar toggle, Side/Full toggle, and Hide button in Full mode (no Portal button)
     const titleBar = screen.getByTestId("title-bar");
     expect(titleBar.querySelector('[data-testid="chat-list-toggle"]')).toBeTruthy();
+    expect(titleBar.querySelector('[data-testid="chrome-portal"]')).toBeNull();
     expect(titleBar.querySelector('[data-testid="chrome-chat-layout"]')).toBeTruthy();
-    expect(titleBar.querySelector('[data-testid="chrome-chat-hide"]')).toBeNull();
+    expect(titleBar.querySelector('[data-testid="chrome-chat-hide"]')).toBeTruthy();
     expect(titleBar.querySelector('[data-testid="chrome-chat-show"]')).toBeNull();
 
     // Inner ChatSurface has ZERO layout buttons

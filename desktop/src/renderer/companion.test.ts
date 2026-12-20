@@ -52,22 +52,28 @@ describe("companion store", () => {
     expect(s.getState()).toMatchObject({ form: "hidden", lastExpanded: "full", chatId: 7, threadId: 12 });
   });
 
-  it("handles Cmd+Backslash (toggleChatVisibility) and Cmd+Shift+Backslash (toggleFull) from all states", () => {
+  it("handles Cmd+B (toggleChatVisibility) and Cmd+Shift+B (toggleFull) from all states", () => {
     const s = createHud({ form: "side", chatId: 2, threadId: 8 });
-    // Cmd+\: side -> hidden -> side
+    // Cmd+B: side -> hidden -> side
     expect(s.getState().toggleChatVisibility()).toBe("hidden");
     expect(s.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", chatId: 2, threadId: 8 });
     expect(s.getState().toggleChatVisibility()).toBe("side");
     expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 2, threadId: 8 });
 
-    // Cmd+Shift+\: side -> full -> side
+    // Cmd+Shift+B: side -> full
     s.getState().toggleFull();
     expect(s.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 2, threadId: 8 });
-    // Cmd+\ from full -> side (never leaves a hidden full-mode trap)
-    expect(s.getState().toggleChatVisibility()).toBe("side");
+    // Cmd+B from full -> hidden (preserving lastExpanded: "full") -> full
+    expect(s.getState().toggleChatVisibility()).toBe("hidden");
+    expect(s.getState()).toMatchObject({ form: "hidden", lastExpanded: "full", chatId: 2, threadId: 8 });
+    expect(s.getState().toggleChatVisibility()).toBe("full");
+    expect(s.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 2, threadId: 8 });
+
+    // Cmd+Shift+B: full -> side
+    s.getState().toggleFull();
     expect(s.getState()).toMatchObject({ form: "side", lastExpanded: "side", chatId: 2, threadId: 8 });
 
-    // Cmd+Shift+\ from hidden -> full -> side
+    // Cmd+Shift+B from hidden -> full -> side
     s.getState().hide();
     expect(s.getState().form).toBe("hidden");
     s.getState().toggleFull();
@@ -101,25 +107,24 @@ describe("companion store", () => {
 });
 
 describe("shared chat shortcuts", () => {
-  it("prioritizes shifted backslash and handles US/ISO keyboard events without double firing", () => {
-    // macOS Cmd+\ and Cmd+Shift+\ (with key "|" or key "\")
-    expect(matchChatShortcut({ key: "\\", code: "Backslash", meta: true, control: false, shift: false, alt: false }, { platform: "darwin" })).toBe("toggle_chat_visibility");
-    expect(matchChatShortcut({ key: "|", code: "Backslash", meta: true, control: false, shift: true, alt: false }, { platform: "darwin" })).toBe("toggle_chat_layout");
-    expect(matchChatShortcut({ key: "\\", code: "Backslash", meta: true, control: false, shift: true, alt: false }, { platform: "darwin" })).toBe("toggle_chat_layout");
-    expect(matchChatShortcut({ key: "|", code: "IntlBackslash", meta: true, control: false, shift: false, alt: false }, { platform: "darwin" })).toBe("toggle_chat_layout");
-    // ISO IntlBackslash with "<" must not falsely match
-    expect(matchChatShortcut({ key: "<", code: "IntlBackslash", meta: true, control: false, shift: false, alt: false }, { platform: "darwin" })).toBeNull();
+  it("prioritizes shifted Cmd+Shift+B / Ctrl+Shift+B and maps platform keycaps without double firing", () => {
+    // macOS Cmd+B and Cmd+Shift+B
+    expect(matchChatShortcut({ key: "b", code: "KeyB", meta: true, control: false, shift: false, alt: false }, { platform: "darwin" })).toBe("toggle_chat_visibility");
+    expect(matchChatShortcut({ key: "B", code: "KeyB", meta: true, control: false, shift: true, alt: false }, { platform: "darwin" })).toBe("toggle_chat_layout");
+    expect(matchChatShortcut({ key: "b", code: "KeyB", meta: true, control: false, shift: true, alt: false }, { platform: "darwin" })).toBe("toggle_chat_layout");
+    // Legacy backslash no longer triggers chat shortcuts
+    expect(matchChatShortcut({ key: "\\", code: "Backslash", meta: true, control: false, shift: false, alt: false }, { platform: "darwin" })).toBeNull();
     // Windows/Linux Ctrl equivalents
-    expect(matchChatShortcut({ key: "\\", code: "Backslash", meta: false, control: true, shift: false, alt: false }, { platform: "linux" })).toBe("toggle_chat_visibility");
-    expect(matchChatShortcut({ key: "|", code: "Backslash", meta: false, control: true, shift: true, alt: false }, { platform: "win32" })).toBe("toggle_chat_layout");
+    expect(matchChatShortcut({ key: "b", code: "KeyB", meta: false, control: true, shift: false, alt: false }, { platform: "linux" })).toBe("toggle_chat_visibility");
+    expect(matchChatShortcut({ key: "B", code: "KeyB", meta: false, control: true, shift: true, alt: false }, { platform: "win32" })).toBe("toggle_chat_layout");
     // Alt modifier rejected
-    expect(matchChatShortcut({ key: "\\", code: "Backslash", meta: true, control: false, shift: false, alt: true }, { platform: "darwin" })).toBeNull();
+    expect(matchChatShortcut({ key: "b", code: "KeyB", meta: true, control: false, shift: false, alt: true }, { platform: "darwin" })).toBeNull();
     // Platform keycaps
-    expect(shortcutKeycap("toggleChatVisibility", "darwin")).toBe("⌘\\");
-    expect(shortcutKeycap("toggleChatLayout", "darwin")).toBe("⌘⇧\\");
+    expect(shortcutKeycap("toggleChatVisibility", "darwin")).toBe("⌘B");
+    expect(shortcutKeycap("toggleChatLayout", "darwin")).toBe("⌘⇧B");
     expect(shortcutKeycap("search", "darwin")).toBe("⌘K");
-    expect(shortcutKeycap("toggleChatVisibility", "linux")).toBe("Ctrl+\\");
-    expect(shortcutKeycap("toggleChatLayout", "win32")).toBe("Ctrl+Shift+\\");
+    expect(shortcutKeycap("toggleChatVisibility", "linux")).toBe("Ctrl+B");
+    expect(shortcutKeycap("toggleChatLayout", "win32")).toBe("Ctrl+Shift+B");
     expect(shortcutKeycap("search", "linux")).toBe("Ctrl+K");
   });
 });

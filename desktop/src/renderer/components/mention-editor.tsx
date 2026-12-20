@@ -213,7 +213,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     const [announcement, setAnnouncement] = useState("");
 
     const openMentionRef = useCallback(
-      (kind: string, id: string) => {
+      (kind: string, id: string, opts?: { newTab?: boolean }) => {
         if (!isValidMentionRef(kind, id)) return;
         const normalizedId = kind === "blob" ? id.toLowerCase() : id;
         const refStr = `${kind}:${normalizedId}`;
@@ -224,7 +224,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           return;
         }
         if (links) {
-          void links.openLink(refStr);
+          void links.openLink(refStr, opts?.newTab ? { newTab: true } : undefined);
         } else {
           void api.openPortal(refStr);
         }
@@ -603,7 +603,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
                 setAnnouncement(`${refStr} is unavailable`);
                 return;
               }
-              openMentionRefCallback.current(kind, id);
+              openMentionRefCallback.current(kind, id, { newTab: event.metaKey || event.ctrlKey });
             };
 
             const onKeyDown = (event: KeyboardEvent) => {
@@ -615,7 +615,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
                   setAnnouncement(`${refStr} is unavailable`);
                   return;
                 }
-                openMentionRefCallback.current(kind, id);
+                openMentionRefCallback.current(kind, id, { newTab: event.metaKey || event.ctrlKey });
                 return;
               }
               if (event.key === "Escape") {

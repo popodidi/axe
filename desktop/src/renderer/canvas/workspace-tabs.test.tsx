@@ -206,21 +206,26 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     });
     expect(hud.getState().form).toBe("full");
 
-    // Native Cmd-T creates blank tab 2 and reveals canvas alongside chat (full -> side).
+    // Single tab: tab rail is hidden to reclaim space for the canvas.
+    expect(screen.queryByTestId("canvas-tab-rail")).toBeNull();
+
+    // Native Cmd-T creates blank tab 2, reveals canvas alongside chat (full -> side), and shows the tab rail.
     act(() => {
       api.emitNewTab({ source: "shortcut", profileId });
     });
     expect(workspace.getState().tabs).toHaveLength(2);
+    expect(screen.getByTestId("canvas-tab-rail")).toBeTruthy();
     expect(workspace.getState().root).toBeNull();
     expect(hud.getState().form).toBe("side");
     const tab2Id = workspace.getState().activeTabId;
     const tab1Id = workspace.getState().tabs[0].id;
 
-    // Cmd-W on empty active tab 2 closes tab 2 and selects neighbor tab 1 (non-empty).
+    // Cmd-W on empty active tab 2 closes tab 2, selects neighbor tab 1, and hides the tab rail again.
     act(() => {
       api.emitCloseActivePane({ source: "shortcut", profileId });
     });
     expect(workspace.getState().tabs).toHaveLength(1);
+    expect(screen.queryByTestId("canvas-tab-rail")).toBeNull();
     expect(workspace.getState().activeTabId).toBe(tab1Id);
     expect(workspace.getState().tabs.some((t) => t.id === tab2Id)).toBe(false);
     expect(collectPaneIds(workspace.getState().root)).toHaveLength(1);
@@ -243,7 +248,9 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
 
   it("supports all four rail placements, left/right collapse/expand, keyboard nav, inline rename, many/long tabs, and unsaved-work guard", async () => {
     const { workspace, user } = seedApp({ form: "side" });
-    await screen.findByTestId("canvas-tab-rail");
+    await screen.findByTestId("canvas-workspace-shell");
+    // Single tab hides the rail until 2+ tabs exist.
+    expect(screen.queryByTestId("canvas-tab-rail")).toBeNull();
 
     // Create 6 tabs including a very long title.
     act(() => {
@@ -253,6 +260,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
       }
     });
     expect(workspace.getState().tabs).toHaveLength(6);
+    await screen.findByTestId("canvas-tab-rail");
 
     // Default placement is top; collapse button is NOT shown on horizontal rails.
     const rail = screen.getByTestId("canvas-tab-rail");
@@ -321,7 +329,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
 
   it("hides inactive native browser WebContentsViews when switching tabs without destroying/reloading them", async () => {
     const { api, workspace } = seedApp({ form: "side" });
-    await screen.findByTestId("canvas-tab-rail");
+    await screen.findByTestId("canvas-workspace-shell");
 
     const setBoundsSpy = vi.spyOn(api, "browserSetBounds");
     const destroySpy = vi.spyOn(api, "browserDestroy");

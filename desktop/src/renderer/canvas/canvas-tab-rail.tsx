@@ -259,6 +259,8 @@ export function CanvasTabRail({
     }
   };
 
+  if (tabs.length <= 1) return null;
+
   return (
     <nav
       className={styles.rail}

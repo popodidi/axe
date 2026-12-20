@@ -8,9 +8,9 @@
  * `"hidden"`.
  *
  * Keys (hud.tsx & Main `before-input-event`):
- * - `Cmd+\` / `Ctrl+\`: `side -> hidden`, `hidden -> side` (with composer
- *   focus), `full -> side` (never leaves a hidden full-mode trap).
- * - `Cmd+Shift+\` / `Ctrl+Shift+\`: `side -> full`, `full -> side`,
+ * - `Cmd+B` / `Ctrl+B`: `side | full -> hidden` (preserving `lastExpanded`),
+ *   `hidden -> lastExpanded` (`side` or `full`, with composer focus).
+ * - `Cmd+Shift+B` / `Ctrl+Shift+B`: `side -> full`, `full -> side`,
  *   `hidden -> full`.
  * - `Cmd+.` / `Ctrl+.`: takes control back from an agent (`takeOver`).
  * - `Esc`: closes only the topmost layer, in this order: lightbox, ⌘K, a voice
@@ -108,9 +108,9 @@ export type HudState = {
   open(): void;
   /** Hide the companion surface completely while preserving chat/thread/draft/scroll state. */
   hide(): void;
-  /** `Cmd+\` / `Ctrl+\`: `side -> hidden`, `hidden -> side`, `full -> side`. Returns the resulting form. */
+  /** `Cmd+B` / `Ctrl+B`: `side | full -> hidden` (preserving `lastExpanded`), `hidden -> lastExpanded`. Returns the resulting form. */
   toggleChatVisibility(): Form;
-  /** `Cmd+Shift+\` / `Ctrl+Shift+\`: `side -> full`, `full -> side`, `hidden -> full`. */
+  /** `Cmd+Shift+B` / `Ctrl+Shift+B`: `side -> full`, `full -> side`, `hidden -> full`. */
   toggleFull(): void;
   /** Straight to `form` (remote control's `companion.form`): `lastExpanded`
    * follows visible forms; `"hidden"` hides as `hide()` does. Legacy `"pill"`,
@@ -197,12 +197,13 @@ export function createHud(init: HudInit = {}) {
       }),
     toggleChatVisibility: () => {
       const s = get();
-      if (s.form === "side") {
+      if (s.form !== "hidden") {
         s.hide();
         return "hidden";
       }
-      set({ form: "side", lastExpanded: "side", titlePopoverOpen: false, narrowRailOpen: false });
-      return "side";
+      const next = s.lastExpanded;
+      set({ form: next, titlePopoverOpen: false, narrowRailOpen: false });
+      return next;
     },
     toggleFull: () =>
       set((s) => {
@@ -301,7 +302,7 @@ export function executeChatCommand(
   const prev = s.form;
   if (command === "toggle_chat_visibility") {
     const next = s.toggleChatVisibility();
-    if (prev === "hidden" && next === "side") {
+    if (prev === "hidden" && next !== "hidden") {
       opts?.focusHost?.();
       const target = s.threadId ?? s.chatId;
       if (target !== null) s.focusComposer(target);
