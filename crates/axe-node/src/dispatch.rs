@@ -23,6 +23,7 @@ use crate::runtime_config::{self, RuntimeConfig};
 
 mod bots;
 mod pre_check;
+mod pushed;
 pub mod services;
 pub use bots::{splice_bot_args, voice_wakes, write_bot_agent, BOT_AGENT_TOOLS};
 
@@ -352,6 +353,9 @@ pub struct Dispatcher {
     node_sampler: node_metrics::Sampler,
     /// When the next sample is due.
     next_sample: Instant,
+    /// When pushed dispatch last read `bot_control` (stops and pauses also
+    /// arrive pushed as `cancel_run`; the read is the safety net).
+    bot_control_at: Option<Instant>,
     /// Version skew and self-upgrade (`self_upgrade.rs`).
     up: crate::self_upgrade::Upgrader,
     /// What it said on its last tick: run, pause or drain for an upgrade.
@@ -615,6 +619,7 @@ impl Dispatcher {
             services_stopped_by_drain: false,
             node_sampler: node_metrics::Sampler::new(cfg.run_root()),
             next_sample: Instant::now(),
+            bot_control_at: None,
             up: crate::self_upgrade::Upgrader::new(
                 cfg.node.auto_upgrade,
                 cfg.node.upgrade_abort_unprotected,
@@ -1723,12 +1728,21 @@ impl Dispatcher {
                 let warning = self
                     .services_warned_until
                     .is_some_and(|t| Instant::now() < t);
-                if (!self.runs.is_empty() || warning) && Instant::now() >= next_bot_poll {
+                if self.pushed(once) {
+                    // Pushed bot wakes go on while bots may answer; the
+                    // rest are refused (the server offers them again).
+                    self.send_telemetry();
+                    let r = match !self.runs.is_empty() || warning {
+                        true => self.take_dispatches(),
+                        false => self.refuse_dispatches("draining"),
+                    };
+                    self.tolerate_skew(r)?;
+                } else if (!self.runs.is_empty() || warning) && Instant::now() >= next_bot_poll {
                     let r = self.schedule_bots();
                     self.tolerate_skew(r)?;
                     next_bot_poll = Instant::now() + TICK;
                 }
-                sleep_interruptible(Duration::from_millis(200), &stop);
+                self.nap(Duration::from_millis(200), &stop);
                 continue;
             }
             if once {
@@ -1762,21 +1776,36 @@ impl Dispatcher {
                 self.tolerate_skew(r)?;
                 paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
             }
-            if reopened || Instant::now() >= next_poll {
-                if !paused && !drained {
-                    let r = self.schedule();
+            if self.pushed(once) {
+                // The server pushes ready work (`dispatch/pushed.rs`): the
+                // node tells its room, takes what came and retries its
+                // deferred fallbacks; it lists and claims nothing itself.
+                self.send_telemetry();
+                if (reopened || Instant::now() >= next_poll) && !paused {
+                    let r = self.schedule_deferred().map(|_| ());
                     self.tolerate_skew(r)?;
+                    next_poll = Instant::now() + poll;
                 }
-                next_poll = Instant::now() + poll;
+                let r = self.take_dispatches();
+                self.tolerate_skew(r)?;
                 next_bot_poll = Instant::now() + BOT_TICK;
-            }
-            // Bot wakes (messages) are latency sensitive: check them every bot tick.
-            if Instant::now() >= next_bot_poll {
-                if !paused {
-                    let r = self.schedule_bots();
-                    self.tolerate_skew(r)?;
+            } else {
+                if reopened || Instant::now() >= next_poll {
+                    if !paused && !drained {
+                        let r = self.schedule();
+                        self.tolerate_skew(r)?;
+                    }
+                    next_poll = Instant::now() + poll;
+                    next_bot_poll = Instant::now() + BOT_TICK;
                 }
-                next_bot_poll = Instant::now() + BOT_TICK;
+                // Bot wakes (messages) are latency sensitive: check them every bot tick.
+                if Instant::now() >= next_bot_poll {
+                    if !paused {
+                        let r = self.schedule_bots();
+                        self.tolerate_skew(r)?;
+                    }
+                    next_bot_poll = Instant::now() + BOT_TICK;
+                }
             }
             let until_poll = next_poll.saturating_duration_since(Instant::now());
             let mut wait = TICK
@@ -1785,7 +1814,25 @@ impl Dispatcher {
             if let Some(g) = &self.gate {
                 wait = wait.min(g.until_due());
             }
-            sleep_interruptible(wait, &stop);
+            self.nap(wait, &stop);
+        }
+    }
+
+    /// Sleeps `d`, or less: until a stop, or (under push dispatch) until
+    /// the server pushes work or a cancel.
+    fn nap(&self, d: Duration, stop: &AtomicBool) {
+        if !self.store.push.on() {
+            return sleep_interruptible(d, stop);
+        }
+        let end = Instant::now() + d;
+        while !stop.load(Ordering::SeqCst) && Instant::now() < end {
+            if !self.store.push.inbox.lock().unwrap().is_empty()
+                || !self.store.push.cancels.lock().unwrap().is_empty()
+                || !self.store.push.fenced.lock().unwrap().is_empty()
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -1875,12 +1922,20 @@ impl Dispatcher {
         // Ready bots go first, in their own pool; the gate's normal pause does
         // not hold them (only its hard floor does).
         self.schedule_bots()?;
-        // Deferred fallbacks already hold their claims and task slots: they go
-        // before new claims, each behind its own fresh admission check.
+        if !self.schedule_deferred()? {
+            return Ok(());
+        }
+        self.schedule_ready()
+    }
+
+    /// Deferred fallbacks already hold their claims and task slots: they go
+    /// before new claims, each behind its own fresh admission check. False
+    /// when the gate held one.
+    fn schedule_deferred(&mut self) -> Result<bool> {
         while !self.deferred.is_empty() {
             if let Some(g) = &mut self.gate {
                 if !g.check() {
-                    return Ok(());
+                    return Ok(false);
                 }
             }
             let d = self.deferred.remove(0);
@@ -1895,6 +1950,11 @@ impl Dispatcher {
                 self.block_claimed(task.id, &d.claim, format!("{e:#}"))?;
             }
         }
+        Ok(true)
+    }
+
+    /// Claims ready tasks (pull) while the task pool has room.
+    fn schedule_ready(&mut self) -> Result<()> {
         while self.live_tasks() + self.deferred.len() < self.cfg.pool_total() {
             // One ready task per owner, fairest first (`db::ready_heads`).
             let Some(next) = self
@@ -1944,7 +2004,7 @@ impl Dispatcher {
                     return Ok(());
                 }
             }
-            self.admit_one(&next)?;
+            self.admit_one(&next, None)?;
         }
         Ok(())
     }
@@ -1952,16 +2012,27 @@ impl Dispatcher {
     /// Claims and spawns `next` with the limits its labels and owner
     /// resolve to. A task someone else claimed meanwhile is skipped: the
     /// caller lists the ready tasks again.
-    fn admit_one(&mut self, next: &db::Ready) -> Result<()> {
+    /// A pushed task names its lease's `fence`. Returns whether it claimed.
+    fn admit_one(&mut self, next: &db::Ready, fence: Option<i64>) -> Result<bool> {
         let limits = self.limits(&next.labels, next.owner.as_deref());
         let claim_id = format!("dispatch:{}", uuid::Uuid::new_v4());
-        let task = match self.store.request::<Claim>(
-            "claim",
-            json!({"task":next.id,"claim":claim_id,"max_runs":limits.max_runs}),
-        )? {
+        let mut body = json!({"task":next.id,"claim":claim_id,"max_runs":limits.max_runs});
+        if let Some(f) = fence {
+            body["fence"] = json!(f);
+        }
+        let task = match self.store.request::<Claim>("claim", body)? {
             Claim::Claimed(t) => *t,
-            Claim::Blocked(_) | Claim::None => return Ok(()),
+            Claim::Blocked(_) | Claim::None => return Ok(false),
         };
+        if let Some(f) = fence {
+            self.store.set_fence(format!("task:{}", task.id), f)?;
+        }
+        self.admit_claimed(task, claim_id)?;
+        Ok(true)
+    }
+
+    /// Spawns claimed `task` (or its pre-check), or gives the claim back.
+    fn admit_claimed(&mut self, task: Task, claim_id: String) -> Result<()> {
         // The claimed task's own labels and owner, should they have changed.
         let limits = self.limits(&task.labels, task.owner.as_deref());
         let mut resume = self
@@ -2284,7 +2355,15 @@ impl Dispatcher {
         // The task carries the runtime it ran on as a `runtime:<name>` label.
         let label = format!("runtime:{agent_name}");
         let label = db::validate_name("label", &label).is_ok().then_some(label);
+        // A pushed task's run event names its fence (`lease.rs`).
+        let fence = self.store.fence(&format!("task:{}", task.id));
+        if let Some(f) = fence {
+            body["fence"] = json!(f);
+        }
         let run_id=self.store.request::<i64>("prepare",json!({"task":task.id,"claim":claim,"agent":agent_name,"mode":mode,"session_id":session_id,"log":log_path,"session":session,"event":body,"label":label}))?;
+        if let Some(f) = fence {
+            self.store.set_fence(format!("run:{run_id}"), f)?;
+        }
         self.store.log(run_id, log_path.clone(), false)?;
         // The run's own API token, its only one (`run_token`): none, no run.
         strip_node_token(&mut command);
@@ -2444,6 +2523,9 @@ impl Dispatcher {
             "event": {"exit_code": code, "log": run.log_path, "agent": run.pick.agent, "session_id": run.session_id}
         }))?;
         self.store.log(run.run_id, run.log_path.clone(), true)?;
+        if !retry {
+            self.store.drop_fence(&format!("task:{}", run.task_id))?;
+        }
         if retry {
             let task = self
                 .store

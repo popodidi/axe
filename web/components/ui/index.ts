@@ -42,15 +42,16 @@ export {
   useToast,
   InlineEdit,
   useOptimisticAction,
+  CodeBlock,
+  DiffBlock,
+  Prose,
+  MermaidDiagram,
+  Callout,
+  MathFormula,
 } from "@axe-os/ui";
 export { StatusPill } from "./status-pill";
-export { CodeBlock, DiffBlock } from "./code-block";
-export { Prose } from "./prose";
 export { TocRail, TocFold, useHeadings, useScrollSpy } from "./toc";
 export { ThemeToggle } from "./theme-toggle";
 export { Wordmark } from "./wordmark";
-export { MermaidDiagram } from "./mermaid-diagram";
-export { Callout } from "./callout";
-export { MathFormula } from "./math-formula";
 export { QrCode } from "./qr-code";
 export { BlobEmbed } from "./blob-embed";

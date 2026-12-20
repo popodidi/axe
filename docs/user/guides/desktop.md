@@ -90,6 +90,9 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Chatting** opens the chat. With bots but no chat, it opens the chat (one
   bot) or shows a bot picker. Each step reads the server, so quitting midway
   resumes where it stopped.
+- Messages, docs, task specifications and run transcripts render Markdown
+  like the portal, from the same renderer: Mermaid diagrams, KaTeX math,
+  callouts and highlighted code ([Docs store](../concepts/docs-store.md)).
 - A message's [refs](axe-chat.md#refs) show what they point at, read in one
   batch from the server (`desktop/src/renderer/components/message-view.tsx`):
   a ref the text names (`task:42`) becomes an inline chip with its state dot,

@@ -327,6 +327,9 @@
 .row {
   min-width: 0;
 }
+.trail {
+  min-width: 0;
+}
 .section {
   display: flex;
   align-items: center;
@@ -487,22 +490,30 @@
   transform: rotate(90deg);
 }
 
-/* Interruptible animated collapse wrapper for bot inline thread sublayers */
+/* Interruptible expand/collapse wrapper for bot inline thread sublayers.
+   Layout takes the end height at once; the motion is compositor-only (see
+   CollapsibleSublayer): the clip window and the content slide in opposite
+   directions (WAAPI transforms) and the wrapper fades. Collapsed, it takes no
+   height and clips everything; while collapsing it lets the clip window
+   overflow so the shrinking part stays visible. */
 .sublayerCollapse {
-  display: grid;
-  grid-template-rows: 0fr;
+  height: 0;
+  overflow: hidden;
   opacity: 0;
-  transition:
-    grid-template-rows var(--rail-section-duration) var(--ease-layout),
-    opacity var(--rail-fade) var(--ease-standard);
+}
+.sublayerCollapse[data-animating] {
+  overflow: visible;
 }
 .sublayerCollapse[data-expanded] {
-  grid-template-rows: 1fr;
+  height: auto;
   opacity: 1;
 }
-.sublayerInner {
+.sublayerClip {
   overflow: hidden;
-  min-height: 0;
+  pointer-events: none;
+}
+.sublayerInner {
+  pointer-events: auto;
 }
 
 /* Bounded K=4 inline thread sublayer under active/expanded chat */

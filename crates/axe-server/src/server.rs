@@ -48,6 +48,7 @@ mod ingress;
 mod node_link;
 mod nodes_api;
 mod rc_hub;
+mod scheduler;
 mod tunnel_proxy;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
@@ -222,6 +223,9 @@ struct State {
     /// Failed Desktop pairing-code redeems, for the rate limit
     /// (`access.rs` `tokens_route`).
     pair_attempts: crate::login::Attempts,
+    /// Push dispatch: the node registry and the scheduler's signal
+    /// (`scheduler.rs`).
+    push: scheduler::Push,
 }
 
 impl State {
@@ -2299,6 +2303,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         watch: Mutex::default(),
         conflicts: Mutex::default(),
         pair_attempts: crate::login::Attempts::default(),
+        push: scheduler::Push::new(),
     });
     {
         let st = Arc::clone(&state);
@@ -2330,6 +2335,10 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     {
         let st = Arc::clone(&state);
         std::thread::spawn(move || node_watch_loop(&st));
+    }
+    {
+        let st = Arc::clone(&state);
+        spawn_named("scheduler", move || scheduler::run(&st));
     }
     ingress::run(state, listener, opts.ready, cfg.server.workers)
 }
@@ -2516,6 +2525,7 @@ fn error_response(e: &anyhow::Error) -> Response {
         || e.downcast_ref::<bot::NotesConflict>().is_some()
         || e.downcast_ref::<doc::StillAttached>().is_some()
         || e.downcast_ref::<remote::OperationExpired>().is_some()
+        || e.downcast_ref::<axe_core::lease::StaleFence>().is_some()
     {
         409
     } else if e.downcast_ref::<doc::Invalid>().is_some() {
@@ -4714,6 +4724,8 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     "auto_upgrade": b["auto_upgrade"],
                     // It echoes relay request ids: its link is multiplexed.
                     "relay_ids": b["relay_ids"] == true,
+                    // The server pushes it work (`scheduler.rs`, OD-6).
+                    "push_dispatch": scheduler::accepts(&b),
                     // Its host name (an older node sends none).
                     "host": b["host"].as_str().filter(|h| !h.is_empty()),
                     "registered_at": db::now(),
@@ -4723,6 +4735,9 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             );
             // The speech model the server set for it (`nodes.stt_model`).
             v["stt_model"] = json!(node_bind::stt_model(&st.conn(), &id)?);
+            // Whether this server pushes it work: it then stops pulling.
+            v["push_dispatch"] = json!(scheduler::accepts(&b));
+            st.push.notify();
             // On the build it was upgrading to: that upgrade is over.
             let mut up = st.upgrade.lock().unwrap_or_else(|e| e.into_inner());
             if up.get(&id).is_some_and(|u| {

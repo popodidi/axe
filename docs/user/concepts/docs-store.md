@@ -35,19 +35,21 @@ rights as the doc read; `server.rs`, `doc_download`). An older
 show <path> --link` prints only it, `/api/docs` replies carry it as `url`, and
 board `doc:` refs use it. It needs `[server] domain` (the portal
 `{scheme}://D`).
-The page and the dashboard render Markdown sanitized (GFM, highlighted
-code) and draw ` ```mermaid ` fences as diagrams in the portal's light or
-dark theme (`web/components/ui/mermaid-diagram.tsx`). Mermaid loads only
-when a diagram is shown, runs with `securityLevel: "strict"` and SVG text
-labels, and a fence that does not parse stays a code block with an error
-line.
+The page, the dashboard and Axe Desktop (chat messages, doc, task and run
+panes) render Markdown with one shared renderer
+(`packages/ui/src/markdown/markdown.tsx`): sanitized (GFM, highlighted
+code), with ` ```mermaid ` fences drawn as diagrams in the light or dark
+theme (`mermaid-diagram.tsx` there). Mermaid loads only when a diagram is
+shown, runs with `securityLevel: "strict"` and SVG text labels, and a fence
+that does not parse stays a code block with Mermaid's whole error (the
+line, a caret under the token and what it expected).
 GitHub alert blockquotes (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
 `[!WARNING]`, `[!CAUTION]` on the quote's first line) draw as callout boxes
-(`web/lib/markdown-callouts.ts`, after sanitizing). Math typesets with KaTeX
-(`web/components/ui/math-formula.tsx`, loaded with its CSS and fonts only on
+(`callouts.ts`, after sanitizing). Math typesets with KaTeX
+(`math-formula.tsx`, loaded with its CSS and fonts only on
 a doc that has math, `trust: false`): `$$...$$`, ` ```math ` fences and a guarded inline
 `$...$` that leaves dollar amounts in prose as text (rules in
-`web/lib/markdown-math.ts`); write `\$` for a literal dollar inside math. A formula that
+`math.ts`); write `\$` for a literal dollar inside math. A formula that
 does not parse shows its source with an error line.
 A stored blob embeds by its sha256 as an image reference,
 `![Demo clip](blob:<sha256>)` (`axe blob add` prints the sha), so the doc
@@ -59,7 +61,7 @@ byte ranges), a PDF in the browser's viewer, anything else as a download
 link with the alt text as its name and the size. A blob that is missing or
 not readable shows a quiet placeholder (`web/components/ui/blob-embed.tsx`).
 Only a whole `blob:<sha256>` image source passes the sanitizer; HTML in a
-doc never becomes an element (`web/app/markdown.tsx`).
+doc never becomes an element (the portal's embeds: `web/app/markdown.tsx`).
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
 

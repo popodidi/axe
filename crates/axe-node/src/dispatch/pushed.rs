@@ -1,0 +1,187 @@
+//! The node loop under server-pushed dispatch (`crate::push`, store doc
+//! harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §3, Phase 1):
+//! it no longer polls for ready tasks and bot wakes. Each pushed
+//! `dispatch_task` or `dispatch_bot` is claimed with its fence and spawned
+//! as a pulled claim would be, then answered `accepted`; one the node has
+//! no room for, or whose fence moved on, is answered with the reason (a
+//! `nack`), with the node's room, and the server offers it again later.
+//! The node tells its room at once when it changes (`node_telemetry`).
+use anyhow::Result;
+use serde_json::{json, Value};
+
+use super::{now_unix, Dispatcher, NoPick};
+use crate::bot::Claimed;
+use crate::db;
+
+impl Dispatcher {
+    /// Whether the server pushes this node its work (and this is not a
+    /// single `--once` pass, which pulls).
+    pub(super) fn pushed(&self, once: bool) -> bool {
+        !once && self.store.push.on()
+    }
+
+    /// The node's room for the server's scheduler.
+    pub(super) fn telemetry(&mut self) -> Value {
+        let paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
+        let held = self.hold().reason().is_some();
+        let gate = self.gate.as_ref().is_none_or(|g| g.admitting());
+        let gate_bots = self.gate.as_ref().is_none_or(|g| g.bots_admitting());
+        let healthy = self.runtimes.any_healthy(now_unix());
+        let tasks_free =
+            self.cfg.pool_total() as i64 - (self.live_tasks() + self.deferred.len()) as i64;
+        let bots_free = self
+            .cfg
+            .pool_bots()
+            .map(|n| n as i64 - self.live_bots() as i64);
+        let exiting = self.exiting();
+        json!({
+            "tasks_free": tasks_free.max(0),
+            "bots_free": bots_free.map(|f| f.max(0)),
+            "tasks": !exiting && !paused && !held && gate && healthy
+                && !self.server_drain().draining,
+            "bots": !paused && gate_bots,
+        })
+    }
+
+    /// Tells the server the node's room when it changed.
+    pub(super) fn send_telemetry(&mut self) {
+        let t = self.telemetry();
+        self.store.push.telemetry(t);
+    }
+
+    /// Claims and spawns the pushed dispatches waiting, answering each.
+    pub(super) fn take_dispatches(&mut self) -> Result<()> {
+        loop {
+            let Some(d) = self.store.push.inbox.lock().unwrap().pop_front() else {
+                return Ok(());
+            };
+            let status = match d.kind.as_str() {
+                "dispatch_task" => self.pushed_task(&d)?,
+                "dispatch_bot" => self.pushed_bot(&d)?,
+                _ => "unsupported",
+            };
+            let telemetry = self.telemetry();
+            axe_core::info!(
+                "axe node: {} {} (fence {}): {status}",
+                d.kind,
+                d.work["bot"].as_str().map_or_else(
+                    || format!("task {}", d.work["id"]),
+                    |b| format!("bot {b} {}", d.work["context"].as_str().unwrap_or("")),
+                ),
+                d.fence
+            );
+            self.store.push.answer(&d, status, telemetry);
+        }
+    }
+
+    /// A pushed task: claimed at its fence when the node has room.
+    fn pushed_task(&mut self, d: &crate::push::Dispatch) -> Result<&'static str> {
+        if self.exiting() || self.server_drain().draining {
+            return Ok("draining");
+        }
+        if matches!(self.skew, crate::self_upgrade::Step::Pause(_))
+            || self.hold().reason().is_some()
+        {
+            return Ok("admission_blocked");
+        }
+        if self.live_tasks() + self.deferred.len() >= self.cfg.pool_total() {
+            return Ok("busy");
+        }
+        if !self.runtimes.any_healthy(now_unix()) {
+            return Ok("runtime_unhealthy");
+        }
+        if let Some(g) = &mut self.gate {
+            if !g.check() {
+                return Ok("admission_blocked");
+            }
+        }
+        let Ok(next) = serde_json::from_value::<db::Ready>(d.work.clone()) else {
+            return Ok("unsupported");
+        };
+        Ok(match self.admit_one(&next, Some(d.fence))? {
+            true => "accepted",
+            false => "stale_fence",
+        })
+    }
+
+    /// A pushed bot context: claimed at its fence when the bot pool has
+    /// room and the bot's runtime is healthy.
+    fn pushed_bot(&mut self, d: &crate::push::Dispatch) -> Result<&'static str> {
+        if matches!(self.skew, crate::self_upgrade::Step::Pause(_)) {
+            return Ok("admission_blocked");
+        }
+        if !self.bot_slot_free() {
+            return Ok("busy");
+        }
+        if let Some(g) = &mut self.gate {
+            if !g.check_bots() {
+                return Ok("admission_blocked");
+            }
+        }
+        let (Some(name), Some(context)) = (d.work["bot"].as_str(), d.work["context"].as_str())
+        else {
+            return Ok("unsupported");
+        };
+        let (config, pick) = self.bot_pick(name)?;
+        let pick = match pick {
+            Ok(p) => {
+                if self.bots_held.remove(name).is_some() {
+                    axe_core::info!("axe node: bot {name}: runtime {} healthy; running", p.agent);
+                }
+                p
+            }
+            Err(NoPick::Unhealthy { note, .. } | NoPick::Missing(note)) => {
+                if self.bots_held.get(name) != Some(&note) {
+                    axe_core::info!("axe node: bot {name} held: {note}");
+                    self.bots_held.insert(name.to_string(), note);
+                }
+                return Ok("runtime_unhealthy");
+            }
+        };
+        let claim = format!("bot:{}", uuid::Uuid::new_v4());
+        let claimed = self.store.request::<Option<Claimed>>(
+            "bot_claim",
+            json!({"bot": name, "context": context, "claim": claim, "agent": pick.agent,
+                "fence": d.fence}),
+        )?;
+        let Some(c) = claimed else {
+            return Ok("stale_fence");
+        };
+        if let Some(f) = c.fence {
+            self.store.set_fence(format!("bot_run:{}", c.run), f)?;
+        }
+        self.start_claimed_bot(c, pick, config)?;
+        Ok("accepted")
+    }
+
+    /// Answers every pushed dispatch waiting with `status`.
+    pub(super) fn refuse_dispatches(&mut self, status: &str) -> Result<()> {
+        loop {
+            let Some(d) = self.store.push.inbox.lock().unwrap().pop_front() else {
+                return Ok(());
+            };
+            let telemetry = self.telemetry();
+            self.store.push.answer(&d, status, telemetry);
+        }
+    }
+
+    /// Bot runs the server cancelled (`cancel_run`), as `bot_control` rows.
+    pub(super) fn take_cancels(&self) -> Vec<(i64, String)> {
+        std::mem::take(&mut *self.store.push.cancels.lock().unwrap())
+    }
+
+    /// Whether the self-fence killed bot run `run`.
+    pub(super) fn self_fenced(&self, run: i64) -> bool {
+        self.store.push.fenced.lock().unwrap().remove(&run)
+    }
+
+    /// Bot run `run` (process group `pid`) runs: the self-fence may kill it.
+    pub(super) fn watch_bot(&self, run: i64, pid: u32) {
+        self.store.push.pids.lock().unwrap().insert(run, pid);
+    }
+
+    /// Bot run `run` ended.
+    pub(super) fn unwatch_bot(&self, run: i64) {
+        self.store.push.pids.lock().unwrap().remove(&run);
+    }
+}

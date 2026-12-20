@@ -6,11 +6,11 @@
 pub use axe_core::{
     activity, admission, ask, attention, blob, blob_refs, board, bot, bot_archive, bot_context,
     channel, channels, client, config, core, db, doc, doc_comment, failure, flow, form, goal,
-    goal_board, harness, harness_cli, housekeeping, iam, label, log_format, messaging, metrics,
-    node_bind, node_identity, node_metrics, node_watch, notification, owner_views, provider, refs,
-    remote, repo, retention, routine, rule, run_meta, runtime, runtime_config, runtime_views,
-    schedule, sealed, search, service, subscription, task_policy, trace, transcribe, tunnel,
-    tunnel_wire, url, usage, version, voice,
+    goal_board, harness, harness_cli, housekeeping, iam, label, lease, log_format, messaging,
+    metrics, node_bind, node_identity, node_metrics, node_watch, notification, owner_views,
+    provider, refs, remote, repo, retention, routine, rule, run_meta, runtime, runtime_config,
+    runtime_views, schedule, sealed, search, service, subscription, task_policy, trace, transcribe,
+    tunnel, tunnel_wire, url, usage, version, voice,
 };
 pub use axe_node::{
     agent_proc, context, dispatch, node_link, run_log, run_workspace, self_upgrade, task_inbox,

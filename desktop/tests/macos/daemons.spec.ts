@@ -199,7 +199,7 @@ test("Local Server + Local Node: a run survives ⌘Q, a relaunch adopts both dae
   await until("run started", () => taskState(LOCAL, id), (s) => s === "in_progress");
   const items = await until("tray shows the run", () => trayItems(app), (i) => i.some((x) => x.label === "Local Node: Running · 1 active run"), 20_000);
   note(`tray: ${items.map((i) => `${i.id}=${i.label}${i.enabled ? "" : " (disabled)"}`).join(" | ")}`);
-  for (const want of ["Restart Local Daemons", "Stop Local Daemons", "Quit Desktop", "Quit Desktop & Stop Local Daemons"]) expect(items.map((i) => i.label)).toContain(want);
+  for (const want of ["Restart Local Daemons", "Stop Local Daemons", "Quit Axe", "Quit Axe & Stop Local Daemons"]) expect(items.map((i) => i.label)).toContain(want);
 
   await quit(app);
   note("⌘Q: Desktop quit");

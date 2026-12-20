@@ -13,3 +13,12 @@
   font-size: var(--text-caption);
   color: var(--status-danger);
 }
+
+/* Parse errors align a caret under the token: keep spacing, scroll wide. */
+.error .detail {
+  margin-top: var(--space-quarter);
+  font-family: var(--font-mono);
+  line-height: var(--lh-caption);
+  white-space: pre;
+  overflow-x: auto;
+}

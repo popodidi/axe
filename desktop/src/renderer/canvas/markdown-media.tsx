@@ -16,8 +16,9 @@
  */
 import { useState } from "react";
 import { defaultUrlTransform } from "react-markdown";
+import type { MarkdownAllow } from "@axe-os/ui";
 import { canonicalOrigin, isActiveServerBlobOrigin } from "../../shared/browser";
-import { parseRef } from "../../shared/refs";
+import { parseRef, REF_KINDS } from "../../shared/refs";
 import { useAxe } from "../api";
 import { useProfileId } from "../draft-store";
 import { useConnection } from "../use-connection";
@@ -94,6 +95,13 @@ export function canvasMarkdownUrlTransform(url: string, key: string): string {
 
   return defaultUrlTransform(trimmed);
 }
+
+/**
+ * What the shared renderer's sanitizer keeps beyond its default for these
+ * transforms: links to typed refs (`task:42`, `blob:<64-hex>`), which
+ * Main's link router opens.
+ */
+export const CANVAS_MARKDOWN_ALLOW: MarkdownAllow = { hrefProtocols: REF_KINDS };
 
 export type ResolvedMarkdownImage =
   | { kind: "blob"; sha256: string; src: string }

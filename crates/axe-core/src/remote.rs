@@ -82,6 +82,15 @@ pub fn unresolved(conn: &Connection, id: &str) -> Result<bool> {
     Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM runs r JOIN dispatch_runs d ON r.id=d.run_id WHERE r.ended_at IS NULL AND d.dispatcher=?1) OR EXISTS(SELECT 1 FROM tasks t JOIN dispatch_claims c ON t.claimed_by=c.claim WHERE t.state='in_progress' AND c.dispatcher=?1) OR EXISTS(SELECT 1 FROM bot_runs WHERE ended_at IS NULL AND dispatcher=?1)",[id],|r|r.get(0))?)
 }
 
+/// Node `id`'s registered generation, if it holds a dispatcher lease.
+pub fn generation(conn: &Connection, id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT generation FROM dispatcher WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?)
+}
+
 /// The nodes holding a dispatcher lease and when each expires, the
 /// latest heartbeat first.
 pub fn leases(conn: &Connection) -> Result<Vec<(String, i64)>> {
@@ -385,6 +394,30 @@ pub fn operation_to(
         }
         Ok(run)
     };
+    // A pushed run names its lease's fence on each operation (`lease.rs`,
+    // I3): any other fence is refused (409 `stale_fence`). A pulled run
+    // names none and is checked as before.
+    let fence = b["fence"].as_i64();
+    if let Some(f) = fence {
+        use crate::lease::{self, BOT, TASK};
+        let work = match op {
+            "prepare" | "note" | "release" | "block" | "pre_check_done" => {
+                Some((TASK, Some(task()?)))
+            }
+            "started" | "activity" | "drain_abort" | "finish" => {
+                Some((TASK, lease::task_of_run(&tx, number(b, "run")?)?))
+            }
+            "run_token" if b["task"].is_i64() => Some((TASK, Some(task()?))),
+            "run_token" | "bot_started" | "bot_activity" | "bot_transcript" | "bot_finish" => {
+                Some((BOT, lease::context_of_run(&tx, number(b, "run")?)?))
+            }
+            _ => None,
+        };
+        if let Some((kind, work)) = work {
+            let work = work.map(|w| w.to_string()).unwrap_or_default();
+            lease::check(&tx, kind, &work, id, f)?;
+        }
+    }
     let mut events = Vec::new();
     let result = match op {
         // A draining (or removed) node takes no new task (`axe node drain`);
@@ -412,6 +445,47 @@ pub fn operation_to(
             )? =>
         {
             Value::Null
+        }
+        // A pushed bot dispatch: the context the server leased, at its fence.
+        "bot_claim" if fence.is_some() => {
+            use crate::lease::{self, BOT};
+            let bot = field(b, "bot")?;
+            let key = field(b, "context")?;
+            let ctx = lease::context_id(&tx, bot, key)?.map(|c| c.to_string());
+            let taken = match &ctx {
+                Some(c) => lease::take(
+                    &tx,
+                    BOT,
+                    c,
+                    id,
+                    fence.unwrap_or_default(),
+                    epoch(),
+                    lease::run_ttl(),
+                )
+                .is_ok(),
+                None => false,
+            };
+            let claimed = match taken {
+                true => crate::bot::claim_context_ms(
+                    &tx,
+                    bot,
+                    Some(key),
+                    b["agent"].as_str(),
+                    claim()?,
+                    id,
+                    generation,
+                    epoch_ms(),
+                )?,
+                false => None,
+            };
+            match (&claimed, &ctx) {
+                (Some(c), _) => events.extend(messaging::run_context_event(&tx, c.run)?),
+                (None, Some(c)) if taken => {
+                    lease::release(&tx, BOT, c, id)?;
+                }
+                _ => {}
+            }
+            json!(claimed)
         }
         "bot_claim" => {
             let claimed = crate::bot::claim_context_ms(
@@ -472,6 +546,9 @@ pub fn operation_to(
             )?;
             crate::usage::record_best_effort(&tx, "bot", run, &b["usage"]);
             crate::iam::revoke_run(&tx, run, false, epoch())?;
+            if let Some(ctx) = crate::lease::context_of_run(&tx, run)? {
+                crate::lease::settle_context(&tx, ctx)?;
+            }
             let mut finished = finished;
             // A shrink is an optimization; it must never fail the finish.
             tx.execute_batch("SAVEPOINT bot_shrink")?;
@@ -496,6 +573,10 @@ pub fn operation_to(
         "ready" => {
             let mut ready = Vec::new();
             for r in db::ready_heads(&tx)? {
+                // Leased to a node by a push (`lease.rs`): not for pulling.
+                if crate::lease::get(&tx, crate::lease::TASK, &r.id.to_string())?.is_some() {
+                    continue;
+                }
                 if scope.lists(&node_bind::owner_node(&tx, r.owner.as_deref())?) {
                     ready.push(r);
                 }
@@ -505,6 +586,49 @@ pub fn operation_to(
         "events" => json!(db::events(&tx, task()?)?),
         "task" => json!(db::get_task(&tx, task()?)?),
         "session" => json!(db::session(&tx, task()?)?),
+        // A pushed task dispatch: claimed at the fence the server leased it at.
+        "claim" if fence.is_some() => {
+            use crate::lease::{self, TASK};
+            let t = task()?;
+            let work = t.to_string();
+            let taken = lease::take(
+                &tx,
+                TASK,
+                &work,
+                id,
+                fence.unwrap_or_default(),
+                epoch(),
+                lease::run_ttl(),
+            )
+            .is_ok();
+            let result = match taken {
+                true => match node_bind::pick(&tx, scope, db::Pick::Task(t))? {
+                    Some(pick) => {
+                        db::claim_in(&tx, &actor, pick, claim()?, b["max_runs"].as_i64())?
+                    }
+                    None => db::Claim::None,
+                },
+                false => db::Claim::None,
+            };
+            if matches!(result, db::Claim::Claimed(_)) {
+                tx.execute(
+                    "INSERT INTO dispatch_claims VALUES(?1,?2,?3)",
+                    params![claim()?, id, generation],
+                )?;
+            } else if taken {
+                lease::release(&tx, TASK, &work, id)?;
+            }
+            json!(result)
+        }
+        // Another node holds a lease on it: not for this pull.
+        "claim"
+            if b["task"].as_i64().is_some_and(|t| {
+                crate::lease::held_elsewhere(&tx, crate::lease::TASK, &t.to_string(), id)
+                    .unwrap_or(true)
+            }) =>
+        {
+            json!(db::Claim::None)
+        }
         "claim" => {
             let pick = match b["task"].as_i64() {
                 Some(t) => db::Pick::Task(t),
@@ -576,6 +700,7 @@ pub fn operation_to(
             if released {
                 db::refund_run(&tx, task()?)?;
             }
+            crate::lease::settle_task(&tx, task()?)?;
             json!(released)
         }
         // A routine's pre-check exited 0: the task is done with no agent run.
@@ -590,6 +715,7 @@ pub fn operation_to(
             if done {
                 crate::routine::pre_check_skipped(&tx, &actor, task()?)?;
             }
+            crate::lease::settle_task(&tx, task()?)?;
             json!(done)
         }
         "block" => {
@@ -599,13 +725,9 @@ pub fn operation_to(
                 note: Some(field(b, "note")?.into()),
                 ..Default::default()
             };
-            json!(db::apply_changes(
-                &tx,
-                &actor,
-                task()?,
-                &changes,
-                Some(claim()?)
-            )?)
+            let blocked = db::apply_changes(&tx, &actor, task()?, &changes, Some(claim()?))?;
+            crate::lease::settle_task(&tx, task()?)?;
+            json!(blocked)
         }
         "prepare" => {
             check_claim()?;
@@ -693,6 +815,9 @@ pub fn operation_to(
             let run = check_run()?;
             let finished = crate::task_policy::finish(&tx, &actor, run, b)?;
             crate::iam::revoke_run(&tx, run, true, epoch())?;
+            if let Some(t) = crate::lease::task_of_run(&tx, run)? {
+                crate::lease::settle_task(&tx, t)?;
+            }
             finished
         }
         // The run's own API token (`iam::mint_run`), for its agent's
@@ -904,6 +1029,7 @@ pub fn reconcile_node_to(
         events.extend(messaging::run_context_event(&tx, run)?);
     }
     crate::bot::reconcile(&tx, id, note)?;
+    crate::lease::release_node(&tx, id)?;
     tx.execute(
         "UPDATE dispatch_runs SET phase='finished' WHERE dispatcher=?1 AND phase!='aborted'",
         [id],

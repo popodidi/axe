@@ -1,17 +1,18 @@
 /**
- * Message text as safe Markdown (GFM): headings, emphasis, lists, quotes,
- * tables, inline code and fenced code with a stable-width Copy. A single
- * newline is a line break, as in any chat (bullets typed one per line stay
- * on their lines). Raw HTML is
- * never rendered (`skipHtml`), images in text are shown as links, and every
- * link opens through Main's allow-list, never in the app. A `kind:id` word
- * that names one of the message's stored refs (`refs`) renders as an inline
- * ref chip (`renderRef`); inside a link or code it stays text.
+ * Message text through the shared Markdown renderer (@axe-os/ui `Markdown`,
+ * the portal's: GFM, callouts, math, Mermaid, highlighting, sanitized), with
+ * the chat's own behaviour: fenced code gets a stable-width Copy (through
+ * Main). A single newline is a line break, as in any chat (bullets typed one
+ * per line stay on their lines). Raw HTML is never rendered (`skipHtml`),
+ * images in text are shown as links, and every link opens through Main's
+ * allow-list, never in the app. A `kind:id` word that names one of the
+ * message's stored refs (`refs`) renders as an inline ref chip
+ * (`renderRef`); inside a link or code it stays text.
  */
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { refWords } from "../../shared/refs";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { defaultUrlTransform, type Components } from "react-markdown";
+import { CodeBlock as SharedCodeBlock, Markdown as SharedMarkdown, type MarkdownAllow } from "@axe-os/ui";
+import { REF_KINDS, refWords } from "../../shared/refs";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { isSafeAxeRefUrl } from "../canvas/markdown-media";
@@ -26,7 +27,7 @@ function textOf(node: ReactNode): string {
   return "";
 }
 
-function CodeBlock({ children }: { children?: ReactNode }) {
+function CodeBlock({ children, ...props }: ComponentProps<"pre">) {
   const api = useAxe();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -43,7 +44,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
       <button type="button" className={styles.copy} onClick={copy}>
         {copied ? "Copied" : "Copy"}
       </button>
-      <pre>{children}</pre>
+      <SharedCodeBlock {...props}>{children}</SharedCodeBlock>
     </div>
   );
 }
@@ -92,14 +93,18 @@ function remarkRefs(known: ReadonlySet<string>) {
   return () => (tree: MdNode) => walk(tree);
 }
 
+// Beyond the shared sanitizer's default: links to typed refs, and the ref
+// word marks remarkRefs leaves for `renderRef`.
+const CHAT_ALLOW: MarkdownAllow = { hrefProtocols: REF_KINDS, attributes: { span: ["dataAxeRef"] } };
+
 type Activate = (href: string | undefined, download: boolean, mode: ChatClickMode) => void;
 type Handlers = { activate: Activate; renderRef?: (ref: string) => ReactNode };
 
-/** The per-render callbacks, read by the stable `components` below so a cached
- * element tree never holds a stale closure. */
+// The current render's callbacks, read by the module-level components below:
+// a cached message tree (`cacheKey`) never holds a stale closure.
 const HandlersContext = createContext<Handlers | null>(null);
 
-const components: Components = {
+const components: Omit<Components, "pre" | "code" | "blockquote"> = {
   a: function MarkdownLink({ href, download, children }) {
     const h = useContext(HandlersContext);
     return (
@@ -129,7 +134,6 @@ const components: Components = {
       </a>
     );
   },
-  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
   span: function MarkdownSpan({ node, children, ...rest }) {
     const h = useContext(HandlersContext);
     const ref = node?.properties?.dataAxeRef;
@@ -139,33 +143,7 @@ const components: Components = {
 };
 
 const urlTransform = (url: string) => (isSafeAxeRefUrl(url) ? url.trim() : defaultUrlTransform(url));
-
-/** Parsed message trees by text (and ref set), so remounting a chat (switching
- * back to it, a thread pane) reuses them instead of re-parsing every message
- * in one long frame. The output is a pure function of the key: callbacks come
- * from `HandlersContext`. Bounded LRU. */
-const PARSED_MAX = 1000;
-const parsed = new Map<string, ReactNode>();
-
-function parse(text: string, refs: ReadonlySet<string> | undefined): ReactNode {
-  const key = refs ? `${[...refs].sort().join(" ")}\u0000${text}` : text;
-  const hit = parsed.get(key);
-  if (hit !== undefined) {
-    parsed.delete(key);
-    parsed.set(key, hit);
-    return hit;
-  }
-  const out = ReactMarkdown({
-    children: text,
-    remarkPlugins: refs ? [remarkGfm, remarkBreaks, remarkRefs(refs)] : [remarkGfm, remarkBreaks],
-    skipHtml: true,
-    urlTransform,
-    components,
-  });
-  parsed.set(key, out);
-  if (parsed.size > PARSED_MAX) parsed.delete(parsed.keys().next().value as string);
-  return out;
-}
+const PLAIN_PLUGINS = [remarkBreaks];
 
 export function Markdown({
   text,
@@ -191,10 +169,24 @@ export function Markdown({
       void api.openExternal(href);
     }
   };
-  const tree = parse(text, refs?.size && renderRef ? refs : undefined);
+  const known = refs?.size && renderRef ? refs : undefined;
+  // Switching chats remounts every message: the key (ref set + text) lets it
+  // reuse the parsed tree instead of parsing them all in one long frame.
+  const cacheKey = known ? `${[...known].sort().join(" ")}\u0000${text}` : `\u0000${text}`;
   return (
-    <div className={styles.prose}>
-      <HandlersContext.Provider value={{ activate, renderRef }}>{tree}</HandlersContext.Provider>
-    </div>
+    <HandlersContext.Provider value={{ activate, renderRef }}>
+      <SharedMarkdown
+        body={text}
+        compact
+        className={styles.prose}
+        remarkPlugins={known ? [remarkBreaks, remarkRefs(known)] : PLAIN_PLUGINS}
+        skipHtml
+        urlTransform={urlTransform}
+        allow={CHAT_ALLOW}
+        components={components}
+        codeBlock={CodeBlock}
+        cacheKey={cacheKey}
+      />
+    </HandlersContext.Provider>
   );
 }
