@@ -343,4 +343,40 @@ describe("central link dispatch & default right-hand split-tree UX", () => {
     expect(parseAppLink("file:///etc/passwd")).toEqual({ kind: "denied", reason: "unsafe_protocol" });
     expect(CANVAS_COMPONENT_SCHEMA_VERSION).toBe("canvas.component.v1");
   });
+
+  it("routes active-server blob-host /b/<sha> links to axe.blob while leaving lookalikes external", () => {
+    const sha = "a".repeat(64);
+    expect(
+      parseAppLink(
+        `http://b.axe.example/b/${sha}/shot.png?exp=1&sig=2`,
+        "axe.example",
+        "http://axe.example",
+      ),
+    ).toEqual({
+      kind: "preset",
+      componentId: "axe.blob",
+      bindings: { sha256: sha, name: "shot.png" },
+    });
+    expect(
+      parseAppLink(
+        `https://b-u123.example.app/b/${sha}/shot.png`,
+        "u123.example.app",
+        "https://u123.example.app",
+      ),
+    ).toEqual({
+      kind: "preset",
+      componentId: "axe.blob",
+      bindings: { sha256: sha, name: "shot.png" },
+    });
+    // Non-blob paths on the blob host and lookalike/scheme-mismatched hosts stay external.
+    expect(
+      parseAppLink("http://b.axe.example/tasks/42", "axe.example", "http://axe.example"),
+    ).toEqual({ kind: "external", url: "http://b.axe.example/tasks/42" });
+    expect(
+      parseAppLink(`https://b.axe.example/b/${sha}`, "axe.example", "http://axe.example"),
+    ).toEqual({ kind: "external", url: `https://b.axe.example/b/${sha}` });
+    expect(
+      parseAppLink(`http://b.axe.example.evil.com/b/${sha}`, "axe.example", "http://axe.example"),
+    ).toEqual({ kind: "external", url: `http://b.axe.example.evil.com/b/${sha}` });
+  });
 });

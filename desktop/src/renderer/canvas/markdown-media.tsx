@@ -7,15 +7,16 @@
  *   (`blob:https://...`, `blob:null/...`), malformed `blob:` refs, and unsafe
  *   schemes (`javascript:`, `data:`, `file:`, `vbscript:`, `axe-blob:`, etc.).
  * - Resolves canonical `blob:<64-hex>`, relative `/api/blobs/<64-hex>` and
- *   `/b/<64-hex>[/<name>]`, and active-server same-origin blob paths through
- *   Main's authenticated profile-scoped `api.blobUrl(sha256)` (`axe-blob://`).
+ *   `/b/<64-hex>[/<name>]`, and active-server (same-origin or blob-host
+ *   `b.<host>` / `b-<host>`) blob paths through Main's authenticated
+ *   profile-scoped `api.blobUrl(sha256)` (`axe-blob://`).
  * - Never rewrites third-party origins to local blobs, never accepts URL
  *   credentials, and renders a quiet accessible fallback with usable alt text
  *   when a blob is missing, denied, or unsupported.
  */
 import { useState } from "react";
 import { defaultUrlTransform } from "react-markdown";
-import { canonicalOrigin } from "../../shared/browser";
+import { canonicalOrigin, isActiveServerBlobOrigin } from "../../shared/browser";
 import { parseRef } from "../../shared/refs";
 import { useAxe } from "../api";
 import { useProfileId } from "../draft-store";
@@ -132,7 +133,8 @@ export function resolveMarkdownImage(
   }
 
   // 3. Full URL: enforce http(s), forbid embedded credentials, and rewrite to
-  //    `api.blobUrl` only when same-origin with the active profile's server.
+  //    `api.blobUrl` only when pointing to the active profile's server origin
+  //    or its blob host (`b.<host>` / `b-<host>` with matching scheme and port).
   if (SCHEME_PREFIX_RE.test(src)) {
     let parsed: URL;
     try {
@@ -144,11 +146,11 @@ export function resolveMarkdownImage(
       return { kind: "invalid" };
     }
     const activeOrigin = serverUrl ? canonicalOrigin(serverUrl) : null;
-    if (activeOrigin && parsed.origin === activeOrigin) {
-      const sameOriginMatch =
+    if (activeOrigin && (parsed.origin === activeOrigin || isActiveServerBlobOrigin(src, serverUrl))) {
+      const blobPathMatch =
         PATHNAME_API_BLOB_RE.exec(parsed.pathname) ?? PATHNAME_SHORT_BLOB_RE.exec(parsed.pathname);
-      if (sameOriginMatch) {
-        const sha256 = sameOriginMatch[1].toLowerCase();
+      if (blobPathMatch) {
+        const sha256 = blobPathMatch[1].toLowerCase();
         return { kind: "blob", sha256, src: blobUrl(sha256) };
       }
     }

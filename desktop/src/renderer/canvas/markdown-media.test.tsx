@@ -50,8 +50,17 @@ function mountCanvasApp(opts: {
   docs?: Record<string, DocBody>;
   logs?: Record<string, DocVersion[]>;
   tasks?: Task[];
+  serverHost?: string;
+  serverUrl?: string;
 }) {
   const api = new MockApi();
+  if (opts.serverHost !== undefined || opts.serverUrl !== undefined) {
+    api.state = {
+      ...api.state,
+      ...(opts.serverHost !== undefined ? { host: opts.serverHost } : {}),
+      ...(opts.serverUrl !== undefined ? { serverUrl: opts.serverUrl } : {}),
+    };
+  }
   api.chats = [chatOf(1, ["owner", "bot:cos"])];
   if (opts.docs) {
     for (const [k, v] of Object.entries(opts.docs)) api.docs.set(k, v);
@@ -184,6 +193,103 @@ describe("markdown-media helpers", () => {
       src: `https://third-party.example/api/blobs/${SHA_A}`,
     });
     expect(resolveMarkdownImage("https://user:pw@axe.local:8790/api/blobs/" + SHA_A, serverUrl, blobUrl)).toEqual({
+      kind: "invalid",
+    });
+  });
+
+  it("resolves active server blob-host URLs (b.<host> and b-<host>) with strict scheme, port, and host boundaries", () => {
+    const blobUrl = (sha: string) => `axe-blob://blob/${sha}`;
+
+    // Dot-separated LAN blob host (`b.<host>`).
+    expect(
+      resolveMarkdownImage(
+        `http://b.axe.example/b/${SHA_A}/shot.png?exp=1893456000&sig=deadbeef`,
+        "http://axe.example",
+        blobUrl,
+      ),
+    ).toEqual({
+      kind: "blob",
+      sha256: SHA_A,
+      src: `axe-blob://blob/${SHA_A}`,
+    });
+    expect(
+      resolveMarkdownImage(`http://b.axe.example/api/blobs/${SHA_B}`, "http://axe.example", blobUrl),
+    ).toEqual({
+      kind: "blob",
+      sha256: SHA_B,
+      src: `axe-blob://blob/${SHA_B}`,
+    });
+
+    // Dash-separated cloud tenant blob host (`b-<host>`).
+    expect(
+      resolveMarkdownImage(
+        `https://b-u123.example.app/b/${SHA_A}/shot.png`,
+        "https://u123.example.app",
+        blobUrl,
+      ),
+    ).toEqual({
+      kind: "blob",
+      sha256: SHA_A,
+      src: `axe-blob://blob/${SHA_A}`,
+    });
+
+    // Port preservation: exact port matches; mismatched port or scheme does NOT rewrite.
+    expect(
+      resolveMarkdownImage(`http://b.axe.example:8080/b/${SHA_A}`, "http://axe.example:8080", blobUrl),
+    ).toEqual({
+      kind: "blob",
+      sha256: SHA_A,
+      src: `axe-blob://blob/${SHA_A}`,
+    });
+    for (const mismatch of [
+      `http://b.axe.example:9090/b/${SHA_A}`,
+      `http://b.axe.example/b/${SHA_A}`,
+      `https://b.axe.example:8080/b/${SHA_A}`,
+    ]) {
+      expect(resolveMarkdownImage(mismatch, "http://axe.example:8080", blobUrl)).toEqual({
+        kind: "external",
+        src: mismatch,
+      });
+    }
+    expect(
+      resolveMarkdownImage(`https://b.axe.example/b/${SHA_A}`, "http://axe.example", blobUrl),
+    ).toEqual({
+      kind: "external",
+      src: `https://b.axe.example/b/${SHA_A}`,
+    });
+    expect(
+      resolveMarkdownImage(`http://b-u123.example.app/b/${SHA_A}/shot.png`, "https://u123.example.app", blobUrl),
+    ).toEqual({
+      kind: "external",
+      src: `http://b-u123.example.app/b/${SHA_A}/shot.png`,
+    });
+
+    // Third-party and lookalike origins are NEVER rewritten to local blobs.
+    for (const untrusted of [
+      `https://b.axe.example.evil.com/b/${SHA_A}`,
+      `http://b.axe.example.evil.com/b/${SHA_A}`,
+      `https://evil.example/b/${SHA_A}`,
+      `http://other.axe.example/b/${SHA_A}`,
+      `http://b.other.example/b/${SHA_A}`,
+      `http://b.axe.example/not-a-blob/${SHA_A}`,
+    ]) {
+      expect(resolveMarkdownImage(untrusted, "http://axe.example", blobUrl)).toEqual({
+        kind: "external",
+        src: untrusted,
+      });
+    }
+
+    // IP literal server host does not synthesize a `b.<ip>` blob host (and `b.127.0.0.1` is invalid per WHATWG URL).
+    expect(
+      resolveMarkdownImage(`http://b.127.0.0.1:8790/b/${SHA_A}`, "http://127.0.0.1:8790", blobUrl),
+    ).toEqual({
+      kind: "invalid",
+    });
+
+    // Embedded credentials on the blob host are rejected as invalid.
+    expect(
+      resolveMarkdownImage(`http://user:pw@b.axe.example/b/${SHA_A}`, "http://axe.example", blobUrl),
+    ).toEqual({
       kind: "invalid",
     });
   });
@@ -404,6 +510,49 @@ describe("canvas Markdown canonical blob rendering", () => {
       const img = taskRoot.querySelector<HTMLImageElement>('img[alt="Task evidence"]');
       expect(img).toBeTruthy();
       expect(img?.getAttribute("src")).toBe(`axe-blob://blob/${SHA_A}`);
+    });
+  });
+
+  it("renders active-server blob-host images via axe-blob:// and opens axe.blob on click", async () => {
+    const md = [
+      "# Blob Host Gallery",
+      "",
+      `![LAN blob shot](http://b.axe.example/b/${SHA_A}/shot.png?exp=1893456000&sig=deadbeef)`,
+      `![Lookalike shot](http://b.axe.example.evil.com/b/${SHA_B}/shot.png)`,
+    ].join("\n\n");
+
+    const { workspace } = mountCanvasApp({
+      serverHost: "axe.example",
+      serverUrl: "http://axe.example",
+      docs: {
+        "reports/blob-host.md": {
+          path: "reports/blob-host.md",
+          kind: "file",
+          version: "v1",
+          content: md,
+        },
+      },
+    });
+
+    const paneId = await openPane(workspace, "axe.doc", { path: "reports/blob-host.md" });
+    const docRoot = await screen.findByTestId(`doc-preset-${paneId}`);
+
+    await waitFor(() => {
+      const blobHostImg = docRoot.querySelector<HTMLImageElement>('img[alt="LAN blob shot"]');
+      expect(blobHostImg).toBeTruthy();
+      expect(blobHostImg?.getAttribute("src")).toBe(`axe-blob://blob/${SHA_A}`);
+    });
+
+    const lookalikeImg = docRoot.querySelector<HTMLImageElement>('img[alt="Lookalike shot"]');
+    expect(lookalikeImg?.getAttribute("src")).toBe(`http://b.axe.example.evil.com/b/${SHA_B}/shot.png`);
+
+    const blobHostImg = docRoot.querySelector<HTMLImageElement>('img[alt="LAN blob shot"]')!;
+    fireEvent.click(blobHostImg);
+    await waitFor(() => {
+      const blobPane = Object.values(workspace.getState().panes).find(
+        (p) => p.componentId === "axe.blob" && p.bindings.sha256 === SHA_A,
+      );
+      expect(blobPane).toBeTruthy();
     });
   });
 });

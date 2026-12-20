@@ -429,6 +429,32 @@ export function isControlPlaneUrl(rawUrl: string | null | undefined, serverUrl: 
 }
 
 /**
+ * Returns `true` iff `rawUrl` is a credential-free `http:`/`https:` URL pointing
+ * to the active server's blob host (`b.<activeHost>` or `b-<activeHost>`, per
+ * axe's `b{sep}D` host model) with the exact same scheme and port as `serverUrl`.
+ * Rejects IP literals, embedded credentials, scheme/port mismatches, and lookalike
+ * third-party hosts (e.g. `b.axe.example.evil.com`, `other.axe.example`).
+ */
+export function isActiveServerBlobOrigin(
+  rawUrl: string | null | undefined,
+  serverUrl: string | null | undefined,
+): boolean {
+  const targetOrigin = canonicalOrigin(rawUrl);
+  const serverOrigin = canonicalOrigin(serverUrl);
+  if (!targetOrigin || !serverOrigin) return false;
+
+  const target = new URL(targetOrigin);
+  const server = new URL(serverOrigin);
+  if (target.protocol !== server.protocol || target.port !== server.port) return false;
+
+  const serverHost = server.hostname.toLowerCase();
+  if (!serverHost || isValidIpv4(serverHost) || serverHost.startsWith("[")) return false;
+
+  const targetHost = target.hostname.toLowerCase();
+  return targetHost === `b.${serverHost}` || targetHost === `b-${serverHost}`;
+}
+
+/**
  * Returns `true` iff `rawUrl` is the Control Plane's `/login` route on the exact
  * canonical server origin.
  */

@@ -245,7 +245,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     execution, while unknown text files fall back to whitespace-preserving
     plain text; Markdown docs and task specifications resolve canonical
     `blob:<sha256>` image references—alongside relative or active-server
-    `/api/blobs/<sha256>` and `/b/<sha256>` paths—through Main's authenticated
+    (including its `b.<host>` / `b-<host>` blob host) `/api/blobs/<sha256>` and
+    `/b/<sha256>` URLs—through Main's authenticated
     profile-scoped `axe-blob://` protocol without expiring links, route clicks
     to `axe.blob`, reject browser object URLs and unsafe schemes, and show an
     accessible alt-text fallback when a blob is unavailable),

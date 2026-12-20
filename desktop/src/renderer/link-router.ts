@@ -18,7 +18,12 @@
  *   `mailto:` and explicit external/download actions still use `openExternal`.
  */
 import type { AxeApi } from "../shared/ipc";
-import { canonicalOrigin, isControlPlaneLoginUrl, isControlPlaneUrl } from "../shared/browser";
+import {
+  canonicalOrigin,
+  isActiveServerBlobOrigin,
+  isControlPlaneLoginUrl,
+  isControlPlaneUrl,
+} from "../shared/browser";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
 import { parseRef, portalPath } from "../shared/refs";
 import type { HudStore } from "./hud-store";
@@ -95,7 +100,7 @@ export type DispatchOutcome =
   | { ok: false; reason: "unsafe_protocol" | "invalid_target" | "open_failed"; message?: string };
 
 /** Parses a ref string or URL into a canonical app link target. */
-export function parseAppLink(rawTarget: string, serverHost?: string): ParsedAppLink {
+export function parseAppLink(rawTarget: string, serverHost?: string, serverUrl?: string): ParsedAppLink {
   const target = rawTarget.trim();
   if (!target) return { kind: "denied", reason: "invalid_target" };
 
@@ -174,6 +179,14 @@ export function parseAppLink(rawTarget: string, serverHost?: string): ParsedAppL
     if (parsed.host.toLowerCase() === normalizedServer) {
       const mapped = parsePortalPathname(parsed.pathname + parsed.search);
       if (mapped) return mapped;
+    }
+  }
+
+  // Recognize active-server blob-host links (`b.<host>` / `b-<host>` serving `/b/<sha256>[/<name>]`).
+  if (serverUrl && isActiveServerBlobOrigin(parsed.toString(), serverUrl)) {
+    const mapped = parsePortalPathname(parsed.pathname + parsed.search);
+    if (mapped?.kind === "preset" && mapped.componentId === "axe.blob") {
+      return mapped;
     }
   }
 
@@ -412,7 +425,7 @@ export async function dispatchAppLink(
   ctx: AppLinkContext,
   opts: AppLinkOptions = {},
 ): Promise<DispatchOutcome> {
-  const parsed = parseAppLink(rawTarget, ctx.serverHost);
+  const parsed = parseAppLink(rawTarget, ctx.serverHost, ctx.serverUrl);
   if (parsed.kind === "denied") {
     return { ok: false, reason: parsed.reason };
   }
