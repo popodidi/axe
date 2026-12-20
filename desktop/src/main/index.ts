@@ -45,7 +45,7 @@ import { redeemPairing } from "./client/pairing";
 import { probeServer } from "./client/probe";
 import { envProfile } from "./config";
 import { DraftStore } from "./drafts";
-import { WorkspaceStore } from "./workspace-store";
+import { MAX_UI_STATE_BYTES, ProfileStateStore } from "./profile-state-store";
 import { BrowserViewManager } from "./browser-views";
 import { ComponentViewManager } from "./component-views";
 import { applyNativeTheme, attachWindowChrome, computeWindowState, windowChromeOptions, type WindowChromeHandle } from "./window-chrome";
@@ -112,7 +112,8 @@ const bridge = new ClientBridge(
 const traceFile = process.env.AXE_DESKTOP_IPC_TRACE;
 const trace = traceFile ? (channel: string, v: unknown) => appendFileSync(traceFile, JSON.stringify({ channel, v }) + "\n", { mode: 0o600 }) : undefined;
 let drafts: DraftStore;
-let workspaces: WorkspaceStore;
+let workspaces: ProfileStateStore;
+let uiStates: ProfileStateStore;
 let browserViews: BrowserViewManager;
 let componentViews: ComponentViewManager;
 let activator: ProfileActivator;
@@ -274,7 +275,8 @@ app.whenReady().then(async () => {
   powerMonitor.on("unlock-screen", () => bridge.wake());
   const userData = app.getPath("userData");
   drafts = new DraftStore(join(userData, "drafts.json"));
-  workspaces = new WorkspaceStore(join(userData, "workspaces.json"));
+  workspaces = new ProfileStateStore(join(userData, "workspaces.json"));
+  uiStates = new ProfileStateStore(join(userData, "ui-state.json"), MAX_UI_STATE_BYTES);
   hub = new AxeDataHub({ transport: bridgeTransport(bridge), connected: false });
   hubBridge = new HubIpcBridge({ hub, trace });
   // AXE_SERVER (development, the Electron end-to-end test): one profile
@@ -725,6 +727,7 @@ app.whenReady().then(async () => {
     },
     drafts,
     workspaces,
+    uiStates,
     copy: (t) => clipboard.writeText(t),
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
     updates,
@@ -879,6 +882,7 @@ app.on("before-quit", () => {
   localStt?.stop();
   drafts?.flush();
   workspaces?.flush();
+  uiStates?.flush();
   browserViews?.destroyAll();
   componentViews?.destroyAll();
   trayHubUnsub?.();

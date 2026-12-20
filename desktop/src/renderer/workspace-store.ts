@@ -5,7 +5,7 @@
  * mounted `canvas.component.v1` pane instances validated through one
  * `ComponentRegistry`, and focus/zoom state), four-edge tab rail
  * placement/collapse state, and serialization/hydration (with lossless v1 -> v2
- * migration) for Main's `WorkspaceStore`.
+ * migration) for Main's `ProfileStateStore` (`workspaces.json`).
  *
  * Top-level `root`, `panes`, `focusedPaneId`, `lastActivePaneId`, and
  * `zoomedPaneId` always mirror the active tab so all existing single-canvas
@@ -28,6 +28,7 @@ import {
 } from "../shared/canvas/contract";
 import { createDefaultRegistry } from "../shared/canvas/presets";
 import {
+  clampRatio,
   collectPaneIds,
   defaultAutoSplitPosition,
   DEFAULT_SPLIT_RATIO,
@@ -251,23 +252,26 @@ function normalizeTabTitle(raw: unknown): string | null {
   return trimmed ? trimmed : null;
 }
 
-function isValidLayoutNode(node: unknown, validPanes: Set<string>): node is LayoutNode {
-  if (!node || typeof node !== "object") return false;
+/**
+ * The saved split tree with only panes that still resolve: a leaf whose pane
+ * is gone (its primitive no longer registered, or its config invalid) or
+ * repeated is dropped and its split collapses onto the sibling, so the rest
+ * of the layout and its sizes survive. Malformed nodes are dropped the same way.
+ */
+function pruneLayout(node: unknown, validPanes: Set<string>, seen: Set<string> = new Set()): LayoutNode | null {
+  if (!node || typeof node !== "object") return null;
   const r = node as Record<string, unknown>;
   if (r.type === "leaf") {
-    return typeof r.paneId === "string" && validPanes.has(r.paneId);
+    if (typeof r.paneId !== "string" || !validPanes.has(r.paneId) || seen.has(r.paneId)) return null;
+    seen.add(r.paneId);
+    return { type: "leaf", paneId: r.paneId };
   }
-  if (r.type === "split") {
-    return (
-      typeof r.id === "string" &&
-      (r.direction === "horizontal" || r.direction === "vertical") &&
-      typeof r.ratio === "number" &&
-      Number.isFinite(r.ratio) &&
-      isValidLayoutNode(r.first, validPanes) &&
-      isValidLayoutNode(r.second, validPanes)
-    );
-  }
-  return false;
+  if (r.type !== "split") return null;
+  const first = pruneLayout(r.first, validPanes, seen);
+  const second = pruneLayout(r.second, validPanes, seen);
+  if (!first || !second) return first ?? second;
+  if (typeof r.id !== "string" || (r.direction !== "horizontal" && r.direction !== "vertical")) return null;
+  return { type: "split", id: r.id, direction: r.direction, ratio: clampRatio(typeof r.ratio === "number" ? r.ratio : DEFAULT_SPLIT_RATIO), first, second };
 }
 
 function hydrateTabFields(
@@ -301,7 +305,7 @@ function hydrateTabFields(
     }
   }
   const validIds = new Set(Object.keys(cleanPanes));
-  let root: LayoutNode | null = isValidLayoutNode(raw.root, validIds) ? raw.root : null;
+  let root: LayoutNode | null = pruneLayout(raw.root, validIds);
   const treeIds = new Set(collectPaneIds(root));
   for (const id of Object.keys(cleanPanes)) {
     if (!treeIds.has(id)) delete cleanPanes[id];

@@ -9,7 +9,7 @@
  * the topmost: lightbox > ⌘K > recording > thread > focus > card; docked,
  * only the thread), the chat shown,
  * the drafts on "disk" (they survive a full restart and are cleared only by
- * a send), that a bot-to-bot chat never has a composer, that a thread never
+ * a send), the form, chat and thread surviving a restart (open layers do not), that a bot-to-bot chat never has a composer, that a thread never
  * offers Reply in thread, that a bot button sends one press however often
  * it is clicked, and that message text never becomes HTML.
  */
@@ -26,6 +26,8 @@ type Model = {
   lastExpanded: "full" | "side";
   chat: 1 | 2 | 3;
   thread: boolean;
+  /** The open thread is a draft (Reply in thread, nothing sent): never saved. */
+  threadDraft: boolean;
   cmdk: boolean;
   preview: boolean;
   recording: boolean;
@@ -156,6 +158,7 @@ class OpenThread extends Cmd {
     const action = [...msg.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Reply in thread");
     await r.app.user.click(pill ?? action!);
     m.thread = true;
+    m.threadDraft = !pill;
   }
 }
 
@@ -222,7 +225,8 @@ class Restart extends Cmd {
   async apply(m: Model, r: Real) {
     r.app.unmount();
     r.app = mountApp(r.api);
-    Object.assign(m, { form: "side", lastExpanded: "side", chat: 1, thread: false, cmdk: false, preview: false, recording: false });
+    // Form, chat and thread come back (task 4157); open layers do not.
+    Object.assign(m, { thread: m.thread && !m.threadDraft, threadDraft: false, cmdk: false, preview: false, recording: false });
   }
 }
 
@@ -361,7 +365,7 @@ describe("ChatSurface in the companion (MBT)", () => {
           const api = new MockApi();
           seed(api);
           const real: Real = { api, app: mountApp(api) };
-          const model: Model = { form: "side", lastExpanded: "side", chat: 1, thread: false, cmdk: false, preview: false, recording: false, conn: "connected", drafts: new Map() };
+          const model: Model = { form: "side", lastExpanded: "side", chat: 1, thread: false, threadDraft: false, cmdk: false, preview: false, recording: false, conn: "connected", drafts: new Map() };
           await settle();
           await check(model, real);
           await fc.asyncModelRun(() => ({ model, real }), cmds);

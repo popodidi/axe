@@ -74,6 +74,9 @@ export type AxeApi = {
   onHubPatch(cb: (patch: ViewPatch) => void): () => void;
   getWorkspace?(): Promise<unknown | null>;
   setWorkspace?(state: unknown | null): void;
+  /** Per-profile companion/view state (`src/renderer/ui-state.ts`), kept by Main across reload and relaunch. */
+  getUiState?(): Promise<unknown | null>;
+  setUiState?(state: unknown | null): void;
   // Main-managed isolated WebContentsView browser panes (`axe.browser`, Phase 2).
   browserMount?(paneId: string, opts: BrowserMountOptions): Promise<Result<BrowserPaneState>>;
   browserNavigate?(paneId: string, target: BrowserNavigateTarget): Promise<Result<BrowserPaneState>>;
@@ -297,6 +300,8 @@ export const CH = {
   hubPatch: "axe:hub-patch",
   getWorkspace: "axe:get-workspace",
   setWorkspace: "axe:set-workspace",
+  getUiState: "axe:get-ui-state",
+  setUiState: "axe:set-ui-state",
   browserMount: "axe:browser-mount",
   browserNavigate: "axe:browser-navigate",
   browserAction: "axe:browser-action",
@@ -904,6 +909,12 @@ export const validate = {
     if (state === null || state === undefined) return [null] as const;
     const r = record(state, "workspace");
     if (JSON.stringify(r).length > 512 * 1024) throw new InvalidPayload("workspace: at most 512 KiB");
+    return [r] as const;
+  },
+  uiState(state: unknown): readonly [unknown | null] {
+    if (state === null || state === undefined) return [null] as const;
+    const r = record(state, "uiState");
+    if (JSON.stringify(r).length > 16 * 1024) throw new InvalidPayload("uiState: at most 16 KiB");
     return [r] as const;
   },
   browserPaneId(paneId: unknown): readonly [string] {

@@ -254,7 +254,7 @@ class Reopen extends Cmd {
   async apply(m: Model, r: Real) {
     await openSettings(r.app.user);
     m.open = true;
-    m.section = "Connection";
+    // Settings reopens on the section shown last (task 4157).
     m.inspected = ACTIVE;
     reset(m);
   }

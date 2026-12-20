@@ -31,7 +31,7 @@
  * the switch sequence again).
  */
 import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { SettingsSection } from "../../shared/ipc";
 import { shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type Theme, type CompanionSide } from "../../shared/profiles";
 import type { UpdateState } from "../../shared/updates";
@@ -118,18 +118,24 @@ export function SettingsDialog({
   state,
   updates = null,
   section: initialSection = "connection",
+  onSectionChange,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   state: ProfilesState;
   updates?: UpdateState | null;
   section?: SettingsSection;
+  /** The section shown changed (Shell remembers it for the next open). */
+  onSectionChange?: (section: SettingsSection) => void;
 }) {
   // Mounted afresh on every open (app.tsx keys it), on the active profile.
   const api = useAxe();
   const links = useLinkDispatch();
   const [pid, setPid] = useState<string | null>(state.activation.activeId);
   const [section, setSection] = useState<SettingsSection>(initialSection);
+  useEffect(() => {
+    if (open) onSectionChange?.(section);
+  }, [open, section, onSectionChange]);
   const p = state.profiles.find((x) => x.id === pid) ?? state.profiles.find((x) => x.id === state.activation.activeId) ?? state.profiles[0];
   const [form, setForm] = useState<Form | null>(() => (p ? formOf(p) : null));
   const [formFor, setFormFor] = useState<string | undefined>(p?.id);

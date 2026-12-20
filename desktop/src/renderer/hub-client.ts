@@ -420,6 +420,8 @@ export function useHubChats() {
   const data = snap.status === "ready" || snap.chats.length > 0 ? snap.chats : undefined;
   return {
     data,
+    /** The whole list has loaded (not a stale list while reloading). */
+    isReady: snap.status === "ready",
     isPending: snap.status === "idle" || (snap.status === "loading" && snap.chats.length === 0),
     isError: snap.status === "error",
     error: snap.error ? new Error(snap.error) : null,

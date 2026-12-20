@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { createHud } from "./hud-store";
+import { companionPatch, parseUiState, pickUiState, UI_STATE_VERSION } from "./ui-state";
+
+describe("ui-state (persisted companion and view state)", () => {
+  it("round-trips the companion form, chat, thread, chat list and Settings section", () => {
+    const a = createHud({ chatId: 7 });
+    a.getState().toggleFull();
+    a.getState().openThread(9);
+    a.getState().setRailCollapsed(true);
+    const saved = JSON.parse(JSON.stringify(pickUiState(a.getState(), "general")));
+    const parsed = parseUiState(saved);
+    expect(parsed).toEqual({
+      companion: { form: "full", lastExpanded: "full", chatId: 7, threadId: 9, railCollapsed: true },
+      settingsSection: "general",
+    });
+    const b = createHud();
+    b.setState(companionPatch(parsed!));
+    expect(pickUiState(b.getState(), "general")).toEqual(saved);
+  });
+
+  it("keeps lastExpanded when hidden (Cmd+B from Full comes back Full)", () => {
+    const a = createHud({ form: "full" });
+    a.getState().toggleChatVisibility();
+    const b = createHud();
+    b.setState(companionPatch(parseUiState(pickUiState(a.getState(), null))!));
+    expect(b.getState().form).toBe("hidden");
+    expect(b.getState().toggleChatVisibility()).toBe("full");
+  });
+
+  it("never stores transient layers or a draft thread", () => {
+    const a = createHud({ chatId: 3 });
+    a.getState().draftThread(11);
+    a.getState().setCmdk(true);
+    a.getState().setPreview({ kind: "task", taskId: 1, target: "x" });
+    a.getState().setTitlePopoverOpen(true);
+    a.getState().setNarrowRailOpen(true);
+    const saved = pickUiState(a.getState(), null);
+    expect(saved.companion.threadId).toBeNull();
+    expect(Object.keys(saved.companion).sort()).toEqual(["chatId", "form", "lastExpanded", "railCollapsed", "threadId"]);
+    expect(JSON.stringify(saved)).not.toMatch(/cmdk|preview|popover|narrow|reply|recording|resizing/i);
+  });
+
+  it("ignores another schema version", () => {
+    const saved = { ...pickUiState(createHud({ form: "full" }).getState(), null), version: UI_STATE_VERSION + 1 };
+    expect(parseUiState(saved)).toBeNull();
+    expect(parseUiState({ companion: { form: "full" } })).toBeNull();
+  });
+
+  it("falls back to defaults on missing or corrupt data", () => {
+    for (const raw of [null, undefined, "full", 42, [], { version: "1" }]) expect(parseUiState(raw)).toBeNull();
+    expect(
+      parseUiState({
+        version: UI_STATE_VERSION,
+        companion: { form: "pill", lastExpanded: 3, chatId: -1, threadId: 5, railCollapsed: "yes" },
+        settingsSection: "nope",
+      }),
+    ).toEqual({
+      companion: { form: "side", lastExpanded: "side", chatId: null, threadId: null, railCollapsed: false },
+      settingsSection: null,
+    });
+    expect(parseUiState({ version: UI_STATE_VERSION, companion: "x" })?.companion.form).toBe("side");
+  });
+});
