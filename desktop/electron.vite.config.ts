@@ -34,6 +34,9 @@ export default defineConfig({
     root: resolve(import.meta.dirname, "src/renderer"),
     build: {
       ...(profileBuild ? { sourcemap: "hidden" as const } : {}),
+      // Fonts stay files: the renderer's CSP allows fonts from 'self' only,
+      // so an inlined `data:` font (KaTeX's smallest) would be refused.
+      assetsInlineLimit: (file: string) => (/\.(woff2?|ttf)$/.test(file) ? false : undefined),
       rollupOptions: {
         input: { index: resolve(import.meta.dirname, "src/renderer/index.html") },
         // TanStack Query marks its modules "use client" (meaningless here).

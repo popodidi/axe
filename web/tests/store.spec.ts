@@ -1419,10 +1419,15 @@ test("the doc page draws Mermaid fences in the theme, safely, with a fallback", 
       [...e.querySelectorAll("*")].flatMap((n) => [...n.attributes].map((a) => a.name)),
     ),
   ).not.toContainEqual(expect.stringMatching(/^on/));
-  // A fence that does not parse stays a code block with an error line.
+  // A fence that does not parse stays a code block with Mermaid's whole
+  // error: the line, the caret under the token and what it expected.
   const failed = body.locator('[data-mermaid="error"]');
-  await expect(failed.locator("pre")).toContainText("A --> --> ((");
-  await expect(failed.getByRole("note")).toContainText("Diagram not rendered");
+  await expect(failed.locator("pre").first()).toContainText("A --> --> ((");
+  const note = failed.getByRole("note");
+  await expect(note).toContainText("Diagram not rendered");
+  await expect(note).toContainText(/Parse error on line \d+:/);
+  await expect(note).toContainText("^");
+  await expect(note).toContainText("Expecting");
 
   // Node fill follows the portal tokens and redraws on the theme switch.
   const fill = () =>

@@ -9,6 +9,7 @@ it in `transpilePackages`.
 | Export | What |
 |---|---|
 | `@axe-os/ui` | React primitives on [Base UI](https://base-ui.com) (headless) styled with CSS Modules and the Quiet tokens: `Button` (incl. `danger`, `busy`), `Input`/`Search`/`InputBox`/`Select`/`Filter`, `Tabs`, `Table`, `Tag`/`StatusPill`/`LabelChips`/`OneLine`, `Panel`, `CopyButton`, `EmptyState`/`Skeleton`/`Alert`/`Spinner`, `Dialog`, `AlertDialog`, `Popover`/`AnchoredPopover`, `Tooltip`, `ActionMenu`, `ToastProvider`/`useToast`, `InlineEdit`, `useOptimisticAction` |
+| `@axe-os/ui` `Markdown` | The one Markdown renderer of the portal and Axe Desktop (`src/markdown/`): GFM, sanitized, callouts, KaTeX math and Mermaid (both loaded on first use), highlighting; an app passes its links, images, code block, remark plugins and sanitizer allowances as props |
 | `@axe-os/ui/styles/*` | `brand-tokens.css`, `accent-tokens.css`, `app-tokens.css` (import all three once) and `breakpoints.module.css` (`@value` media queries) |
 | `@axe-os/ui/lint` | `quietStylelint()`: the shared stylelint config (no literal colors, px only from tokens) with the `axe/no-off-token-px` rule |
 | `@axe-os/ui/testing` | Model-based testing helpers for fast-check: seeded runs with replayable shrunk sequences, fault classes, behavioral coverage reports, and the transport mocks an app's rendered UI runs against (HTTP, SSE, WebSocket, a virtual clock) |
@@ -36,6 +37,7 @@ component after every step and shrinking any failure to a minimal sequence.
 
 | Suite | What it covers |
 |---|---|
+| `src/markdown/markdown.test.tsx` (Vitest, jsdom), `tests/markdown.spec.ts` (Playwright, `tests/lab/markdown.html`) | The shared Markdown: math, callouts, sanitizing and each app hook; Mermaid drawn as an SVG in both themes, its whole parse error, the redraw on a theme switch |
 | `src/**/*.mbt.test.tsx` (Vitest, jsdom) | Every primitive's states and branches: Select/Filter, Button and the display primitives, CopyButton, Tabs, InlineEdit, Dialog, AlertDialog, Popover, Tooltip, AnchoredPopover, ActionMenu, Toast, `useOptimisticAction` (hook and reducer) |
 | `src/testing/transport.test.ts`, `tests/transport.spec.ts` (Playwright) | The transport mocks themselves: each HTTP fault as `fetch` sees it, replies on the page's paused clock, stale replies, SSE and WebSocket events, garbage, reordering, drops, reconnects and refusals |
 | `tests/overlays.mbt.spec.ts` (Playwright, `npm -w @axe-os/ui run test:browser`) | What needs a real browser, on a Vite-served lab page (`tests/lab`): layer order at each layer's center (toast > dialog > popover > sticky, popovers and menus inside a dialog above it), focus trap and return, collision flip, no sideways scroll, opaque overlays, reduced motion, the phone dialog dock, stable widths, toast hover pause and assertive errors |

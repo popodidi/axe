@@ -4,7 +4,7 @@
 // none of it. It runs with securityLevel "strict" (labels are sanitized, no
 // click handlers) and SVG text labels, themed from the Quiet tokens and
 // redrawn on the light/dark switch. Until it draws, and when the source does not
-// parse, the fence shows as a code block (plus an error line on failure).
+// parse, the fence shows as a code block, plus Mermaid's full error on failure.
 import { useEffect, useId, useState } from "react";
 import { useLightTheme } from "./theme";
 import { CodeBlock } from "./code-block";
@@ -162,9 +162,12 @@ export function MermaidDiagram({ source }: { source: string }) {
         <code className="language-mermaid">{source}</code>
       </CodeBlock>
       {state && (
-        <p className={styles.error} role="note">
-          Diagram not rendered: {state.error.split("\n")[0]}
-        </p>
+        <div className={styles.error} role="note">
+          <p>Diagram not rendered</p>
+          {/* Mermaid's whole message: the line, a caret under the offending
+              token and what it expected. */}
+          <pre className={styles.detail}>{state.error.trim()}</pre>
+        </div>
       )}
     </div>
   );
