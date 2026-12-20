@@ -90,11 +90,104 @@ function currentTranslateY(el: HTMLElement): number {
   return 0;
 }
 
+const SECTION_DURATION_FALLBACK_MS = 200;
+const PILL_SAMPLE_MS = 1000 / 120;
+const PILL_MAX_PLAN_MS = 1500;
+const PILL_SIZE_ANIMATE_PX = 2;
+
+/** Evaluates a CSS easing (`cubic-bezier(...)`, `linear` or a keyword) as y = f(progress). */
+export function cssEasing(spec: string): (p: number) => number {
+  const keywords: Record<string, [number, number, number, number]> = {
+    ease: [0.25, 0.1, 0.25, 1],
+    "ease-in": [0.42, 0, 1, 1],
+    "ease-out": [0, 0, 0.58, 1],
+    "ease-in-out": [0.42, 0, 0.58, 1],
+  };
+  const s = spec.trim();
+  if (s === "linear") return (p) => p;
+  const m = s.match(/^cubic-bezier\(([^)]+)\)$/);
+  const pts = m ? m[1].split(",").map((v) => parseFloat(v)) : keywords[s];
+  if (!pts || pts.length !== 4 || pts.some((v) => !Number.isFinite(v))) return cssEasing(REORDER_EASE_FALLBACK);
+  const [x1, y1, x2, y2] = pts;
+  const bez = (t: number, a: number, b: number) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  const dBez = (t: number, a: number, b: number) => 3 * a * (1 - t) ** 2 + 6 * (b - a) * t * (1 - t) + 3 * (1 - b) * t * t;
+  return (p) => {
+    if (p <= 0) return 0;
+    if (p >= 1) return 1;
+    let t = p;
+    for (let i = 0; i < 8; i++) {
+      const err = bez(t, x1, x2) - p;
+      if (Math.abs(err) < 1e-6) break;
+      const d = dBez(t, x1, x2);
+      if (Math.abs(d) < 1e-6) break;
+      t -= err / d;
+    }
+    if (t < 0 || t > 1 || Math.abs(bez(t, x1, x2) - p) > 1e-4) {
+      let lo = 0;
+      let hi = 1;
+      t = p;
+      for (let i = 0; i < 30; i++) {
+        if (bez(t, x1, x2) < p) lo = t;
+        else hi = t;
+        t = (lo + hi) / 2;
+      }
+    }
+    return bez(t, y1, y2);
+  };
+}
+
+function canAnimate(): boolean {
+  return typeof Element !== "undefined" && typeof Element.prototype.animate === "function";
+}
+
+function isRunning(a: Animation | null | undefined): a is Animation {
+  return !!a && (a.playState === "running" || a.playState === "paused");
+}
+
+/**
+ * Compositor-run vertical slides the rail starts (row FLIPs), recorded so the
+ * selection pill can precompute where its target row will be on every frame
+ * instead of measuring layout per frame on the main thread.
+ */
+type MotionPlan = { anim: Animation; from: number; duration: number; ease: (p: number) => number };
+const motionPlans = new WeakMap<Element, MotionPlan>();
+
+/** Remaining translateY of `el`'s own planned slide, `dt` ms from now (0 once settled). */
+function planOffset(el: Element, dt: number): number {
+  const p = motionPlans.get(el);
+  if (!p || !isRunning(p.anim)) return 0;
+  const ct = Number(p.anim.currentTime ?? 0);
+  const prog = Math.max(0, Math.min(1, (ct + dt) / p.duration));
+  return p.from * (1 - p.ease(prog));
+}
+
+/** Planned slides of `el` and its ancestors up to (not including) `stop`. */
+function plannedAncestors(el: Element, stop: Element): Element[] {
+  const out: Element[] = [];
+  for (let cur: Element | null = el; cur && cur !== stop; cur = cur.parentElement) {
+    const p = motionPlans.get(cur);
+    if (p && isRunning(p.anim)) out.push(cur);
+  }
+  return out;
+}
+
+function planRemainingMs(els: Element[]): number {
+  let ms = 0;
+  for (const el of els) {
+    const p = motionPlans.get(el);
+    if (p && isRunning(p.anim)) ms = Math.max(ms, p.duration - Number(p.anim.currentTime ?? 0));
+  }
+  return Math.max(0, ms);
+}
+
 /**
  * Interruptible FLIP reorder animation for a keyed `<ul>` of sidebar rows:
  * - Animates rows smoothly when ordering or membership changes (unread/activity
- *   updates, arrivals/removals) via WAAPI `translate3d` on `<li>`, without
- *   interfering with `CollapsibleSublayer` height transitions when order is unchanged.
+ *   updates, arrivals/removals) via WAAPI `translate3d` on `<li>`.
+ * - When `sectionKey` (the set of expanded chats) changes, slides the rows (and
+ *   `trailRef`, the block after the list) from their old to their new place on
+ *   the `CollapsibleSublayer` curve, so an expand/collapse is compositor-only
+ *   (transform) instead of a per-frame layout of the whole list.
  * - Uses `offsetTop` relative to the `position: relative` list so nested thread
  *   sublayers never double-count a moving parent group's transform.
  * - Handles rapid bursts by reading the live interpolated `translateY`, canceling
@@ -106,9 +199,14 @@ function currentTranslateY(el: HTMLElement): number {
 function useReorderFlip(
   listRef: React.RefObject<HTMLUListElement | null>,
   keys: string[],
-  options: { resetKey?: string; onMotion?: (durationMs: number) => void } = {},
+  options: {
+    resetKey?: string;
+    sectionKey?: string;
+    trailRef?: React.RefObject<HTMLElement | null>;
+    onMotion?: (durationMs: number) => void;
+  } = {},
 ) {
-  const { resetKey = "", onMotion } = options;
+  const { resetKey = "", sectionKey = "", trailRef, onMotion } = options;
   const onMotionRef = useRef(onMotion);
   useLayoutEffect(() => {
     onMotionRef.current = onMotion;
@@ -119,12 +217,18 @@ function useReorderFlip(
     prevTops: Map<string, number>;
     anims: Map<string, Animation>;
     resetKey: string;
+    sectionKey: string;
+    trailTop: number | null;
+    trailAnim: Animation | null;
     lastFocused: HTMLElement | null;
   }>({
     prevKeys: null,
     prevTops: new Map(),
     anims: new Map(),
     resetKey,
+    sectionKey,
+    trailTop: null,
+    trailAnim: null,
     lastFocused: null,
   });
 
@@ -143,6 +247,8 @@ function useReorderFlip(
         }
       }
       st.prevTops = next;
+      const trail = trailRef?.current;
+      st.trailTop = trail ? trail.offsetTop : null;
     };
 
     const onFocusIn = (e: FocusEvent) => {
@@ -168,6 +274,8 @@ function useReorderFlip(
     if (typeof ResizeObserver !== "undefined") {
       ro = new ResizeObserver(refreshTops);
       ro.observe(list);
+      const trail = trailRef?.current;
+      if (trail) ro.observe(trail);
     }
 
     return () => {
@@ -176,7 +284,7 @@ function useReorderFlip(
       document.removeEventListener("pointerdown", onPointerDown, true);
       ro?.disconnect();
     };
-  }, [listRef]);
+  }, [listRef, trailRef]);
 
   // Cancel any in-flight animations on unmount.
   useEffect(() => {
@@ -184,6 +292,8 @@ function useReorderFlip(
     return () => {
       for (const a of st.anims.values()) a.cancel();
       st.anims.clear();
+      st.trailAnim?.cancel();
+      st.trailAnim = null;
     };
   }, []);
 
@@ -194,12 +304,16 @@ function useReorderFlip(
       st.prevKeys = null;
       st.prevTops.clear();
       st.resetKey = resetKey;
+      st.sectionKey = sectionKey;
       return;
     }
+    const trail = trailRef?.current ?? null;
 
     const cancelAll = () => {
       for (const a of st.anims.values()) a.cancel();
       st.anims.clear();
+      st.trailAnim?.cancel();
+      st.trailAnim = null;
     };
 
     const snapshot = () => {
@@ -212,6 +326,8 @@ function useReorderFlip(
       st.prevTops = tops;
       st.prevKeys = keys;
       st.resetKey = resetKey;
+      st.sectionKey = sectionKey;
+      st.trailTop = trail ? trail.offsetTop : null;
     };
 
     // Initial mount, profile/filter switch, or first population from empty: snapshot only.
@@ -223,8 +339,9 @@ function useReorderFlip(
 
     const sameOrder =
       st.prevKeys.length === keys.length && st.prevKeys.every((k, idx) => k === keys[idx]);
-    if (sameOrder) {
-      // Order unchanged (e.g., expand/collapse or badge update): keep baselines current without interrupting.
+    const sectionMotion = st.sectionKey !== sectionKey;
+    if (sameOrder && !sectionMotion) {
+      // Order and expanded set unchanged (e.g., badge update): keep baselines current without interrupting.
       snapshot();
       return;
     }
@@ -241,12 +358,17 @@ function useReorderFlip(
     }
 
     const reduced = prefersReducedMotion();
-    const duration = readMsToken("--rail-reorder-duration", REORDER_DURATION_FALLBACK_MS);
+    // An expand/collapse moves rows on the sublayer's curve so row edges and the
+    // sublayer's clip edge stay locked together.
+    const duration = sectionMotion
+      ? readMsToken("--rail-section-duration", SECTION_DURATION_FALLBACK_MS)
+      : readMsToken("--rail-reorder-duration", REORDER_DURATION_FALLBACK_MS);
     const easing = readCssToken("--ease-layout", REORDER_EASE_FALLBACK);
+    const ease = cssEasing(easing);
     const fadeDuration = readMsToken("--rail-fade", REORDER_FADE_FALLBACK_MS);
     const fadeEasing = readCssToken("--ease-standard", "ease");
 
-    if (reduced || duration <= 0 || typeof Element.prototype.animate !== "function") {
+    if (reduced || duration <= 0 || !canAnimate()) {
       cancelAll();
       snapshot();
       return;
@@ -288,6 +410,7 @@ function useReorderFlip(
             { duration, easing },
           );
           st.anims.set(key, anim);
+          motionPlans.set(child, { anim, from: clamped, duration, ease });
           const clear = () => {
             if (st.anims.get(key) === anim) st.anims.delete(key);
           };
@@ -321,26 +444,56 @@ function useReorderFlip(
       }
     }
 
+    // The block after the list (read-only section) slides with the rows on an expand/collapse.
+    if (trail) {
+      const newTrailTop = trail.offsetTop;
+      const liveOffset = isRunning(st.trailAnim) ? currentTranslateY(trail) : 0;
+      st.trailAnim?.cancel();
+      st.trailAnim = null;
+      const delta = st.trailTop === null ? 0 : st.trailTop + liveOffset - newTrailTop;
+      if (sectionMotion && Math.abs(delta) >= REORDER_MIN_DELTA_PX) {
+        const clamped = Math.max(-maxTravel, Math.min(maxTravel, delta));
+        const anim = trail.animate(
+          [{ transform: `translate3d(0, ${clamped.toFixed(2)}px, 0)` }, { transform: "translate3d(0, 0, 0)" }],
+          { duration, easing },
+        );
+        st.trailAnim = anim;
+        motionPlans.set(trail, { anim, from: clamped, duration, ease });
+        anim.onfinish = anim.oncancel = () => {
+          if (st.trailAnim === anim) st.trailAnim = null;
+        };
+      }
+      st.trailTop = newTrailTop;
+    }
+
     st.prevTops = nextTops;
     st.prevKeys = keys;
     st.resetKey = resetKey;
+    st.sectionKey = sectionKey;
 
-    if (anyMoved) {
+    // Section motion is followed by the pill's own precomputed plan, not the per-frame lock loop.
+    if (anyMoved && !sectionMotion) {
       onMotionRef.current?.(duration);
     }
-  }, [listRef, keys, resetKey]);
+  }, [listRef, trailRef, keys, resetKey, sectionKey]);
 }
 
 type PillRect = { x: number; y: number; w: number; h: number; radius: "primary" | "compact" };
+type PillBox = { x: number; y: number; w: number; h: number };
 
 /**
  * Shared sliding selection surface behind stable sidebar row content:
- * - Animates smoothly from the previous selected row to the newly selected row
- *   using continuous rAF exponential damping against the live target rect.
- * - Retargets smoothly mid-flight on rapid clicks/reversals with zero jump or
- *   double-selected flash.
- * - Coordinates with concurrent bot-section expand/collapse height shifts and
- *   sidebar resize via live target re-measurement + ResizeObserver.
+ * - On a selection change, chases the newly selected row with the same
+ *   exponential damping as before (tau `PILL_TAU_MS`, tracked for at least
+ *   `PILL_TRACK_MS`), but the chase is precomputed: the target row's motion is
+ *   known from the rail's planned row slides (`motionPlans`), so the whole
+ *   path is sampled up front into one WAAPI transform animation that runs on
+ *   the compositor. No per-frame layout reads or main-thread work, so a busy
+ *   main thread (the chat pane rendering the new chat) cannot stutter it.
+ * - While its row slides without a selection change (expand/collapse above it,
+ *   reorder), the pill follows the row's exact planned path.
+ * - Retargets mid-flight from its live position on rapid clicks/reversals and
+ *   on layout changes (ResizeObserver), with zero jump or double-selected flash.
  * - Snaps immediately with zero motion under `prefers-reduced-motion: reduce`.
  */
 function useSlidingSelection(
@@ -348,57 +501,40 @@ function useSlidingSelection(
   pillRef: React.RefObject<HTMLDivElement | null>,
   selectedKey: string | null,
   layoutDeps: unknown,
-  reorderLockUntilRef: React.RefObject<number>,
 ) {
   const animRef = useRef<{
     x: number;
     y: number;
     w: number;
     h: number;
-    radius: "primary" | "compact";
     visible: boolean;
     key: string | null;
-    rafId: number | null;
     mode: "idle" | "slide" | "lock";
-    lastTime: number;
-    trackUntil: number;
-  }>({
-    x: 0,
-    y: 0,
-    w: 0,
-    h: 0,
-    radius: "primary",
-    visible: false,
-    key: null,
-    rafId: null,
-    mode: "idle",
-    lastTime: 0,
-    trackUntil: 0,
-  });
+    anims: Animation[];
+    movers: (Animation | undefined)[];
+    slideEnd: number;
+  }>({ x: 0, y: 0, w: 0, h: 0, visible: false, key: null, mode: "idle", anims: [], movers: [], slideEnd: 0 });
 
-  const measureTarget = useCallback((): PillRect | null => {
+  const findTarget = useCallback((): HTMLElement | null => {
     const stage = stageRef.current;
     if (!stage || !selectedKey) return null;
-    const candidates = stage.querySelectorAll<HTMLElement>("[data-selection-target]");
-    let target: HTMLElement | null = null;
-    for (const el of candidates) {
-      if (el.dataset.selectionTarget === selectedKey && !el.closest("[inert]")) {
-        target = el;
-        break;
-      }
+    for (const el of stage.querySelectorAll<HTMLElement>("[data-selection-target]")) {
+      if (el.dataset.selectionTarget === selectedKey && !el.closest("[inert]")) return el;
     }
-    if (!target) return null;
-    const sr = stage.getBoundingClientRect();
-    const tr = target.getBoundingClientRect();
-    if (tr.width <= 0 || tr.height <= 0) return null;
-    return {
-      x: tr.left - sr.left,
-      y: tr.top - sr.top,
-      w: tr.width,
-      h: tr.height,
-      radius: target.dataset.selectionRadius === "compact" ? "compact" : "primary",
-    };
+    return null;
   }, [stageRef, selectedKey]);
+
+  const boxOf = useCallback(
+    (el: Element): PillBox | null => {
+      const stage = stageRef.current;
+      if (!stage) return null;
+      const sr = stage.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return { x: r.left - sr.left, y: r.top - sr.top, w: r.width, h: r.height };
+    },
+    [stageRef],
+  );
 
   const applyPill = useCallback(
     (rect: PillRect | null, moving = false) => {
@@ -423,197 +559,168 @@ function useSlidingSelection(
     [stageRef, pillRef],
   );
 
-  const startLockLoop = useCallback(
-    (untilMs: number) => {
-      const anim = animRef.current;
-      if (prefersReducedMotion()) {
-        const live = measureTarget();
-        if (live) {
-          anim.x = live.x;
-          anim.y = live.y;
-          anim.w = live.w;
-          anim.h = live.h;
-          anim.radius = live.radius;
-          anim.visible = true;
-          applyPill(live, false);
-        }
+  /** Plans the pill's path to the selected row: a damped chase (`slide`) or the row's own path (`lock`). */
+  const plan = useCallback(
+    (mode: "slide" | "lock", trackMs = 0) => {
+      const a = animRef.current;
+      const stage = stageRef.current;
+      const pill = pillRef.current;
+      if (!stage || !pill) return;
+      const running = a.anims.some(isRunning);
+      const target = findTarget();
+      const live = target ? boxOf(target) : null;
+      if (!target || !live) {
+        for (const an of a.anims) an.cancel();
+        a.anims = [];
+        a.mode = "idle";
+        a.visible = false;
+        applyPill(null);
         return;
       }
-      if (anim.rafId !== null && anim.mode === "slide") {
-        // Already sliding due to selection change: extend tracking until reorder settles.
-        anim.trackUntil = Math.max(anim.trackUntil, untilMs);
+      const radius = target.dataset.selectionRadius === "compact" ? "compact" : "primary";
+      const movers = canAnimate() && !prefersReducedMotion() ? plannedAncestors(target, stage) : [];
+      const offAt = (dt: number) => movers.reduce((sum, el) => sum + planOffset(el, dt), 0);
+      const final: PillRect = { ...live, y: live.y - offAt(0), radius };
+      // Same destination and same row motion: the running path is already right. Re-creating it
+      // would hold the pill still until the next commit (e.g. behind the chat pane's render).
+      const moverAnims = movers.map((el) => motionPlans.get(el)?.anim);
+      if (
+        running &&
+        a.mode === mode &&
+        Math.abs(final.x - a.x) < 0.5 &&
+        Math.abs(final.y - a.y) < 0.5 &&
+        Math.abs(final.w - a.w) < 0.5 &&
+        Math.abs(final.h - a.h) < 0.5 &&
+        moverAnims.length === a.movers.length &&
+        moverAnims.every((an, i) => an === a.movers[i])
+      ) {
         return;
       }
-      anim.trackUntil = Math.max(anim.trackUntil, untilMs);
-      anim.mode = "lock";
-      const immediate = measureTarget();
-      if (immediate) {
-        anim.x = immediate.x;
-        anim.y = immediate.y;
-        anim.w = immediate.w;
-        anim.h = immediate.h;
-        anim.radius = immediate.radius;
-        anim.visible = true;
-        applyPill(immediate, false);
+      // Live position first (mid-flight retarget), then drop the old path.
+      const cur = a.visible && running ? boxOf(pill) : a.visible ? { x: a.x, y: a.y, w: a.w, h: a.h } : null;
+      for (const an of a.anims) an.cancel();
+      a.anims = [];
+      a.mode = "idle";
+      a.movers = moverAnims;
+      a.x = final.x;
+      a.y = final.y;
+      a.w = final.w;
+      a.h = final.h;
+      a.visible = true;
+
+      const frames: PillBox[] = [];
+      if (mode === "slide" && cur && canAnimate() && !prefersReducedMotion()) {
+        const horizon = Math.max(trackMs, planRemainingMs(movers));
+        const alpha = 1 - Math.exp(-PILL_SAMPLE_MS / PILL_TAU_MS);
+        let { x, y, w, h } = cur;
+        frames.push({ x, y, w, h });
+        for (let t = PILL_SAMPLE_MS; t <= PILL_MAX_PLAN_MS; t += PILL_SAMPLE_MS) {
+          const ty = final.y + offAt(t);
+          x += (final.x - x) * alpha;
+          y += (ty - y) * alpha;
+          w += (final.w - w) * alpha;
+          h += (final.h - h) * alpha;
+          const close =
+            Math.abs(final.x - x) < PILL_EPSILON_PX &&
+            Math.abs(ty - y) < PILL_EPSILON_PX &&
+            Math.abs(final.w - w) < PILL_EPSILON_PX &&
+            Math.abs(final.h - h) < PILL_EPSILON_PX;
+          if (close && t >= horizon) break;
+          frames.push({ x, y, w, h });
+        }
+        frames.push(final);
+      } else if (canAnimate() && !prefersReducedMotion()) {
+        // Locked to the row's own path; only a size still settling from an interrupted slide keeps
+        // converging (a sidebar resize snaps, as before).
+        const alpha = 1 - Math.exp(-PILL_SAMPLE_MS / PILL_TAU_MS);
+        let w = running && cur ? cur.w : final.w;
+        let h = running && cur ? cur.h : final.h;
+        const horizon = planRemainingMs(movers);
+        for (let t = 0; t <= PILL_MAX_PLAN_MS; t += PILL_SAMPLE_MS) {
+          const sized = Math.abs(final.w - w) < PILL_EPSILON_PX && Math.abs(final.h - h) < PILL_EPSILON_PX;
+          if (sized && t >= horizon) break;
+          frames.push({ x: final.x, y: final.y + offAt(t), w, h });
+          w += (final.w - w) * alpha;
+          h += (final.h - h) * alpha;
+        }
+        if (frames.length) frames.push(final);
       }
-      if (anim.rafId !== null) return;
-      const step = (now: number) => {
-        anim.rafId = null;
-        const target = measureTarget();
-        if (!target) {
-          anim.visible = false;
-          anim.mode = "idle";
-          applyPill(null, false);
-          return;
-        }
-        anim.x = target.x;
-        anim.y = target.y;
-        anim.w = target.w;
-        anim.h = target.h;
-        anim.radius = target.radius;
-        anim.visible = true;
-        applyPill(target, false);
-        if (prefersReducedMotion() || now >= anim.trackUntil) {
-          anim.mode = "idle";
-          return;
-        }
-        anim.rafId = requestAnimationFrame(step);
+
+      const moving = frames.length > 1 && mode === "slide";
+      applyPill(final, moving);
+      if (frames.length < 2) return;
+      const duration = (frames.length - 1) * PILL_SAMPLE_MS;
+      const move = pill.animate(
+        frames.map((f) => ({ transform: `translate3d(${f.x.toFixed(2)}px, ${f.y.toFixed(2)}px, 0)` })),
+        { duration, easing: "linear" },
+      );
+      a.anims = [move];
+      // Size only visibly changes between row kinds (chat row <-> thread row, a main-thread width/height
+      // animation of the pill alone); a sub-2px difference snaps, so bot-to-bot stays transform-only.
+      if (Math.abs(frames[0].w - final.w) >= PILL_SIZE_ANIMATE_PX || Math.abs(frames[0].h - final.h) >= PILL_SIZE_ANIMATE_PX) {
+        a.anims.push(
+          pill.animate(
+            frames.map((f) => ({ width: `${f.w.toFixed(2)}px`, height: `${f.h.toFixed(2)}px` })),
+            { duration, easing: "linear" },
+          ),
+        );
+      }
+      a.mode = mode;
+      a.slideEnd = mode === "slide" ? performance.now() + trackMs : 0;
+      move.onfinish = () => {
+        if (a.anims[0] !== move) return;
+        a.anims = [];
+        a.mode = "idle";
+        pill.removeAttribute("data-moving");
       };
-      anim.rafId = requestAnimationFrame(step);
     },
-    [measureTarget, applyPill],
+    [stageRef, pillRef, findTarget, boxOf, applyPill],
   );
 
-  useLayoutEffect(() => {
-    const anim = animRef.current;
-    const stopLoop = () => {
-      if (anim.rafId !== null) {
-        cancelAnimationFrame(anim.rafId);
-        anim.rafId = null;
-      }
-      anim.mode = "idle";
-    };
-
-    const snapTo = (rect: PillRect | null) => {
-      stopLoop();
-      if (!rect) {
-        anim.visible = false;
-        anim.key = selectedKey;
-        applyPill(null, false);
+  /** Re-plans after a layout change that is not a selection change, keeping a running chase a chase. */
+  const replan = useCallback(() => {
+    const a = animRef.current;
+    const pill = pillRef.current;
+    const target = findTarget();
+    if (a.mode === "slide" && a.anims.some(isRunning) && pill && target) {
+      // A chase that has not reached its row yet keeps chasing; once on the row, it follows it exactly.
+      const p = boxOf(pill);
+      const r = boxOf(target);
+      if (p && r && (Math.abs(p.x - r.x) > 1.5 || Math.abs(p.y - r.y) > 1.5)) {
+        plan("slide", Math.max(0, a.slideEnd - performance.now()));
         return;
       }
-      anim.x = rect.x;
-      anim.y = rect.y;
-      anim.w = rect.w;
-      anim.h = rect.h;
-      anim.radius = rect.radius;
-      anim.visible = true;
-      anim.key = selectedKey;
-      applyPill(rect, false);
-    };
-
-    const startTracking = (durationMs: number) => {
-      if (anim.rafId !== null && anim.mode === "lock") {
-        cancelAnimationFrame(anim.rafId);
-        anim.rafId = null;
-      }
-      anim.mode = "slide";
-      anim.trackUntil = Math.max(anim.trackUntil, performance.now() + durationMs, reorderLockUntilRef.current);
-      if (anim.rafId !== null) return;
-      anim.lastTime = performance.now();
-      const step = (now: number) => {
-        anim.rafId = null;
-        const target = measureTarget();
-        if (!target) {
-          anim.visible = false;
-          anim.mode = "idle";
-          applyPill(null, false);
-          return;
-        }
-        if (prefersReducedMotion()) {
-          snapTo(target);
-          return;
-        }
-        const dt = Math.max(1, Math.min(48, now - anim.lastTime));
-        anim.lastTime = now;
-        const alpha = 1 - Math.exp(-dt / PILL_TAU_MS);
-        anim.x += (target.x - anim.x) * alpha;
-        anim.y += (target.y - anim.y) * alpha;
-        anim.w += (target.w - anim.w) * alpha;
-        anim.h += (target.h - anim.h) * alpha;
-        anim.radius = target.radius;
-        anim.visible = true;
-
-        const close =
-          Math.abs(target.x - anim.x) < PILL_EPSILON_PX &&
-          Math.abs(target.y - anim.y) < PILL_EPSILON_PX &&
-          Math.abs(target.w - anim.w) < PILL_EPSILON_PX &&
-          Math.abs(target.h - anim.h) < PILL_EPSILON_PX;
-        if (close && now >= anim.trackUntil) {
-          snapTo(target);
-          return;
-        }
-        applyPill({ x: anim.x, y: anim.y, w: anim.w, h: anim.h, radius: anim.radius }, true);
-        anim.rafId = requestAnimationFrame(step);
-      };
-      anim.rafId = requestAnimationFrame(step);
-    };
-
-    const target = measureTarget();
-    const keyChanged = anim.key !== selectedKey;
-    anim.key = selectedKey;
-    const now = performance.now();
-    const reorderActive = reorderLockUntilRef.current > now;
-
-    if (!target) {
-      snapTo(null);
-    } else if (prefersReducedMotion() || !anim.visible) {
-      snapTo(target);
-    } else if (keyChanged) {
-      startTracking(PILL_TRACK_MS);
-    } else if (reorderActive) {
-      // Selected row (or its ancestor) is gliding via reorder FLIP: stay pixel-locked per frame.
-      startLockLoop(reorderLockUntilRef.current);
-    } else if (anim.rafId === null) {
-      // Layout/height changed without a selection change: keep pill locked to the selected row.
-      snapTo(target);
     }
+    plan("lock");
+  }, [plan, pillRef, findTarget, boxOf]);
+
+  useLayoutEffect(() => {
+    const a = animRef.current;
+    const keyChanged = a.key !== selectedKey;
+    a.key = selectedKey;
+    if (keyChanged && a.visible && findTarget()) plan("slide", PILL_TRACK_MS);
+    else replan();
 
     const stage = stageRef.current;
     let ro: ResizeObserver | null = null;
     if (stage && typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(() => {
-        const live = measureTarget();
-        if (!live) {
-          snapTo(null);
-          return;
-        }
-        if (anim.rafId !== null) {
-          // Concurrent section height shift while sliding/locking: extend tracking window slightly.
-          anim.trackUntil = Math.max(anim.trackUntil, performance.now() + 120);
-          return;
-        }
-        snapTo(live);
-      });
+      ro = new ResizeObserver(() => replan());
       ro.observe(stage);
     }
-
     return () => {
       ro?.disconnect();
     };
-  }, [stageRef, pillRef, selectedKey, layoutDeps, reorderLockUntilRef, measureTarget, applyPill, startLockLoop]);
+  }, [stageRef, selectedKey, layoutDeps, findTarget, plan, replan]);
 
   useEffect(() => {
-    const anim = animRef.current;
+    const a = animRef.current;
     return () => {
-      if (anim.rafId !== null) {
-        cancelAnimationFrame(anim.rafId);
-        anim.rafId = null;
-      }
+      for (const an of a.anims) an.cancel();
+      a.anims = [];
     };
   }, []);
 
-  return startLockLoop;
+  return replan;
 }
 
 export type ChatRailItem = {
@@ -943,11 +1050,19 @@ function writeExpandedMap(profileId: string | undefined, map: Record<string, boo
 }
 
 /**
- * Interruptible height/opacity collapse wrapper for a bot's inline thread
- * sublayer. Never mounts collapsed sublayers until expanded (zero thread
- * fetches for collapsed chats), marks collapsing subtrees `inert` and
- * `aria-hidden` immediately so no hidden focus targets exist, and collapses/
- * expands immediately under `prefers-reduced-motion: reduce`.
+ * Interruptible expand/collapse wrapper for a bot's inline thread sublayer.
+ * Never mounts collapsed sublayers until expanded (zero thread fetches for
+ * collapsed chats), marks collapsing subtrees `inert` and `aria-hidden`
+ * immediately so no hidden focus targets exist, and collapses/expands
+ * immediately under `prefers-reduced-motion: reduce`.
+ *
+ * The reveal is compositor-only: layout switches to the end height at once
+ * (rows below slide via `useReorderFlip`'s section motion on the same curve),
+ * and the visible part is a clip window (`clip`, overflow hidden) sliding by
+ * -hidden px over content counter-slid by +hidden px, so the content stays put
+ * while its bottom edge grows or shrinks exactly like the former
+ * `grid-template-rows: 0fr <-> 1fr` height transition, plus the same opacity
+ * fade.
  */
 function CollapsibleSublayer({
   expanded,
@@ -959,38 +1074,61 @@ function CollapsibleSublayer({
   children: React.ReactNode;
 }) {
   const [mounted, setMounted] = useState(expanded);
-  const [open, setOpen] = useState(expanded);
   const [prevExpanded, setPrevExpanded] = useState(expanded);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const clipRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const motionRef = useRef<{ shown: boolean; anims: Animation[] }>({ shown: expanded, anims: [] });
 
   if (prevExpanded !== expanded) {
     setPrevExpanded(expanded);
-    const reduced = prefersReducedMotion();
     if (expanded) {
-      if (mounted) {
-        setOpen(true);
-      } else {
-        setMounted(true);
-        if (reduced) setOpen(true);
-      }
-    } else if (mounted) {
-      setOpen(false);
-      if (reduced) setMounted(false);
+      if (!mounted) setMounted(true);
+    } else if (mounted && prefersReducedMotion()) {
+      setMounted(false);
     }
   }
 
+  useLayoutEffect(() => {
+    const m = motionRef.current;
+    const root = rootRef.current;
+    const clip = clipRef.current;
+    const inner = innerRef.current;
+    if (m.shown === expanded) return;
+    m.shown = expanded;
+    if (!root || !clip || !inner) return;
+    const running = m.anims.some(isRunning);
+    const hidden = clip.offsetHeight;
+    // Mid-flight reversal starts from the live clip edge and opacity.
+    const fromY = running ? currentTranslateY(clip) : expanded ? -hidden : 0;
+    const fromOpacity = running ? parseFloat(getComputedStyle(root).opacity) || 0 : expanded ? 0 : 1;
+    for (const an of m.anims) an.cancel();
+    m.anims = [];
+    root.removeAttribute("data-animating");
+    const duration = readMsToken("--rail-section-duration", SECTION_DURATION_FALLBACK_MS);
+    if (prefersReducedMotion() || duration <= 0 || !canAnimate()) return;
+    const easing = readCssToken("--ease-layout", REORDER_EASE_FALLBACK);
+    const toY = expanded ? 0 : -hidden;
+    root.setAttribute("data-animating", "true");
+    const slide = clip.animate([{ transform: `translate3d(0, ${fromY}px, 0)` }, { transform: `translate3d(0, ${toY}px, 0)` }], {
+      duration,
+      easing,
+    });
+    const counter = inner.animate(
+      [{ transform: `translate3d(0, ${-fromY}px, 0)` }, { transform: `translate3d(0, ${-toY}px, 0)` }],
+      { duration, easing },
+    );
+    const fade = root.animate([{ opacity: fromOpacity }, { opacity: expanded ? 1 : 0 }], {
+      duration: readMsToken("--rail-fade", REORDER_FADE_FALLBACK_MS),
+      easing: readCssToken("--ease-standard", "ease"),
+    });
+    m.anims = [slide, counter, fade];
+    slide.onfinish = () => {
+      if (m.anims[0] === slide) root.removeAttribute("data-animating");
+    };
+  }, [expanded, mounted]);
+
   useEffect(() => {
-    if (expanded && mounted && !open) {
-      let innerRaf: number | null = null;
-      const outerRaf = requestAnimationFrame(() => {
-        innerRaf = requestAnimationFrame(() => {
-          setOpen(true);
-        });
-      });
-      return () => {
-        cancelAnimationFrame(outerRaf);
-        if (innerRaf !== null) cancelAnimationFrame(innerRaf);
-      };
-    }
     if (!expanded && mounted) {
       const id = window.setTimeout(() => {
         setMounted(false);
@@ -998,19 +1136,32 @@ function CollapsibleSublayer({
       return () => clearTimeout(id);
     }
     return undefined;
-  }, [expanded, mounted, open]);
+  }, [expanded, mounted]);
+
+  useEffect(() => {
+    const m = motionRef.current;
+    return () => {
+      for (const an of m.anims) an.cancel();
+      m.anims = [];
+    };
+  }, []);
 
   if (!mounted) return null;
 
   return (
     <div
+      ref={rootRef}
       className={styles.sublayerCollapse}
-      data-expanded={open || undefined}
+      data-expanded={expanded || undefined}
       data-testid={`chat-threads-collapse-${parentChatId}`}
-      aria-hidden={!open}
-      inert={!open}
+      aria-hidden={!expanded}
+      inert={!expanded}
     >
-      <div className={styles.sublayerInner}>{children}</div>
+      <div ref={clipRef} className={styles.sublayerClip}>
+        <div ref={innerRef} className={styles.sublayerInner}>
+          {children}
+        </div>
+      </div>
     </div>
   );
 }
@@ -1617,6 +1768,58 @@ export function ChatRail({
     [profileId, effectiveRetainedUnread, onSelectThread],
   );
 
+  // Clicking a chat shows the new selection in the rail at once (its own small commit, so the
+  // compositor-run expand/collapse and pill motion start on the next frame) and switches the
+  // store one frame later: the chat pane's render then runs while the rail motion is already
+  // running on the compositor, instead of delaying its first frame.
+  const [pendingSelect, setPendingSelect] = useState<{ id: number; from: number | null } | null>(null);
+  if (pendingSelect && activeChatId !== pendingSelect.from) {
+    setPendingSelect(null);
+  }
+  const railChatId = pendingSelect ? pendingSelect.id : activeChatId;
+  const onSelectChatRef = useRef(onSelectChat);
+  const activeChatIdRef = useRef(activeChatId);
+  useLayoutEffect(() => {
+    onSelectChatRef.current = onSelectChat;
+    activeChatIdRef.current = activeChatId;
+  }, [onSelectChat, activeChatId]);
+  const selectTimerRef = useRef<{ raf: number | null; timeout: number | null }>({ raf: null, timeout: null });
+  const cancelPendingSelect = useCallback(() => {
+    const t = selectTimerRef.current;
+    if (t.raf !== null) cancelAnimationFrame(t.raf);
+    if (t.timeout !== null) clearTimeout(t.timeout);
+    t.raf = null;
+    t.timeout = null;
+  }, []);
+  useEffect(() => cancelPendingSelect, [cancelPendingSelect]);
+  const selectChat = useCallback(
+    (chatId: number, readOnly: boolean) => {
+      cancelPendingSelect();
+      const from = activeChatIdRef.current;
+      if (chatId === from || !canAnimate() || prefersReducedMotion()) {
+        setPendingSelect(null);
+        onSelectChatRef.current(chatId, readOnly);
+        return;
+      }
+      setPendingSelect({ id: chatId, from });
+      const t = selectTimerRef.current;
+      t.raf = requestAnimationFrame(() => {
+        t.raf = null;
+        t.timeout = window.setTimeout(() => {
+          t.timeout = null;
+          // Dropped if something else (e.g. ⌘K) changed the chat in between.
+          if (activeChatIdRef.current === from) onSelectChatRef.current(chatId, readOnly);
+          // If the switch did not happen after all, the rail falls back to the real selection.
+          t.timeout = window.setTimeout(() => {
+            t.timeout = null;
+            if (activeChatIdRef.current === from) setPendingSelect(null);
+          }, 0);
+        }, 0);
+      });
+    },
+    [cancelPendingSelect],
+  );
+
   const items = useMemo(
     () => chatRailItems(chats, me, fresh, retainedUnreadParentId),
     [chats, me, fresh, retainedUnreadParentId],
@@ -1629,8 +1832,8 @@ export function ChatRail({
   const pillRef = useRef<HTMLDivElement>(null);
   const writableListRef = useRef<HTMLUListElement>(null);
   const readOnlyListRef = useRef<HTMLUListElement>(null);
-  const reorderLockUntilRef = useRef<number>(0);
-  const startPillLockRef = useRef<(untilMs: number) => void>(() => {});
+  const trailRef = useRef<HTMLDivElement>(null);
+  const replanPillRef = useRef<() => void>(() => {});
   const returnFocusElRef = useRef<HTMLButtonElement | null>(null);
   const savedRootScrollRef = useRef<number>(0);
 
@@ -1731,29 +1934,46 @@ export function ChatRail({
 
   const isPageActive = pageTarget !== null && pagePhase !== null && pagePhase !== "closing";
 
-  const notifyReorderMotion = useCallback((durationMs: number) => {
-    const until = performance.now() + durationMs + 48;
-    reorderLockUntilRef.current = Math.max(reorderLockUntilRef.current, until);
-    startPillLockRef.current(until);
+  // A row reorder (also inside an expanded sublayer) re-plans the pill onto its row's planned path.
+  const notifyReorderMotion = useCallback(() => {
+    replanPillRef.current();
   }, []);
 
   const writableKeys = useMemo(() => writable.map((i) => i.id), [writable]);
   const readOnlyKeys = useMemo(() => readOnly.map((i) => i.id), [readOnly]);
   const railResetKey = profileId ?? "default";
-  useReorderFlip(writableListRef, writableKeys, { resetKey: railResetKey, onMotion: notifyReorderMotion });
+  const itemHasThreads = (item: ChatRailItem) =>
+    item.chatId !== null &&
+    (item.threadTotal > 0 || (activeThread !== null && !activeThread.archived_at && activeThread.parent_chat_id === item.chatId));
+  const itemExpanded = (item: ChatRailItem) => {
+    if (!itemHasThreads(item)) return false;
+    const override = overrides[String(item.chatId)];
+    return override !== undefined ? override : item.chatId === railChatId;
+  };
+  // The expanded set: when it changes, rows slide on the sublayer curve (compositor-only).
+  const expandedKey = writable
+    .filter(itemExpanded)
+    .map((i) => i.id)
+    .join(",");
+  useReorderFlip(writableListRef, writableKeys, {
+    resetKey: railResetKey,
+    sectionKey: expandedKey,
+    trailRef,
+    onMotion: notifyReorderMotion,
+  });
   useReorderFlip(readOnlyListRef, readOnlyKeys, { resetKey: railResetKey, onMotion: notifyReorderMotion });
 
   const selectedTargetKey = useMemo(() => {
-    if (activeThread && activeThread.parent_chat_id === activeChatId) return `t:${activeThread.id}`;
-    if (activeChatId !== null) return `c:${activeChatId}`;
+    if (activeThread && activeThread.parent_chat_id === railChatId) return `t:${activeThread.id}`;
+    if (railChatId !== null) return `c:${railChatId}`;
     return null;
-  }, [activeChatId, activeThread]);
+  }, [railChatId, activeThread]);
 
   const layoutDeps = useMemo(() => ({ items, overrides }), [items, overrides]);
-  const startPillLock = useSlidingSelection(stageRef, pillRef, selectedTargetKey, layoutDeps, reorderLockUntilRef);
+  const replanPill = useSlidingSelection(stageRef, pillRef, selectedTargetKey, layoutDeps);
   useLayoutEffect(() => {
-    startPillLockRef.current = startPillLock;
-  }, [startPillLock]);
+    replanPillRef.current = replanPill;
+  }, [replanPill]);
 
   const threadsByParent = useMemo(() => {
     const m = new Map<number, Chat[]>();
@@ -1783,7 +2003,7 @@ export function ChatRail({
   };
 
   const renderItem = (item: ChatRailItem) => {
-    const isActiveChat = item.chatId !== null && item.chatId === activeChatId;
+    const isActiveChat = item.chatId !== null && item.chatId === railChatId;
     const hasActiveChildThread = isActiveChat && activeThread !== null && activeThread.parent_chat_id === item.chatId;
     // Single raised pill rule: parent wears active-ancestor tint when a child thread wears the raised pill.
     const selected = isActiveChat && !hasActiveChildThread;
@@ -1804,7 +2024,7 @@ export function ChatRail({
             data-readonly=""
             title={`${item.label} · Read-only`}
             onClick={() => {
-              if (item.chatId !== null) onSelectChat(item.chatId, true);
+              if (item.chatId !== null) selectChat(item.chatId, true);
             }}
           >
             <EyeGlyph />
@@ -1821,11 +2041,8 @@ export function ChatRail({
       );
     }
 
-    const hasThreads =
-      item.chatId !== null &&
-      (item.threadTotal > 0 || (activeThread !== null && !activeThread.archived_at && activeThread.parent_chat_id === item.chatId));
-    const override = item.chatId !== null ? overrides[String(item.chatId)] : undefined;
-    const isExpanded = hasThreads && (override !== undefined ? override : isActiveChat);
+    const hasThreads = itemHasThreads(item);
+    const isExpanded = itemExpanded(item);
     const totalUnread = item.unread + (isExpanded ? 0 : item.threadUnread);
     const working = item.state === "working" || item.threadWorking > 0;
     const subtitle = chatSubtitle(item);
@@ -1852,7 +2069,7 @@ export function ChatRail({
             title={item.label}
             onClick={() => {
               if (item.bot !== null) onSelectBot(item.bot);
-              else if (item.chatId !== null) onSelectChat(item.chatId, false);
+              else if (item.chatId !== null) selectChat(item.chatId, false);
             }}
           >
             <BotMonogram name={item.label} size="rail" working={working} selected={selected || activeAncestor} />
@@ -1950,13 +2167,13 @@ export function ChatRail({
               <div ref={pillRef} className={styles.selectionSurface} data-testid="sidebar-selection-pill" aria-hidden="true" />
               <ul ref={writableListRef} className={styles.list}>{writable.map(renderItem)}</ul>
               {readOnly.length > 0 && (
-                <>
+                <div ref={trailRef} className={styles.trail}>
                   <div className={styles.section}>
                     <span>Read-only</span>
                     <span className={styles.count}>{readOnly.length}</span>
                   </div>
                   <ul ref={readOnlyListRef} className={styles.list}>{readOnly.map(renderItem)}</ul>
-                </>
+                </div>
               )}
             </div>
           </div>
