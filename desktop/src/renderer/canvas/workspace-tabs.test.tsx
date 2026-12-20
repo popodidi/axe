@@ -25,6 +25,11 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 
 const BLOB_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0";
 
+/** The saved workspace hydrates after the shell first renders (once the
+ * active profile is known) and replaces the tabs; the HUD mounts only after
+ * that (app.tsx), so a test changes tabs once it is there. */
+const hydrated = () => screen.findByTestId("hud-card");
+
 function seedApp(opts?: { form?: "side" | "pill" | "full"; savedWorkspace?: unknown }) {
   cleanup();
   document.body.innerHTML = "";
@@ -195,9 +200,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
   it("Cmd-T creates a blank tab, reveals canvas from full-chat, and Cmd-W closes pane -> empty tab -> retains blank canvas", async () => {
     const { api, hud, workspace, profileId } = seedApp({ form: "full" });
     await screen.findByTestId("chrome-search");
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 15));
-    });
+    await hydrated();
 
     // Open a doc in tab 1 while in full chat, then return to full chat.
     act(() => {
@@ -249,6 +252,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
   it("supports all four rail placements, left/right collapse/expand, keyboard nav, inline rename, many/long tabs, and unsaved-work guard", async () => {
     const { workspace, user } = seedApp({ form: "side" });
     await screen.findByTestId("canvas-workspace-shell");
+    await hydrated();
     // Single tab hides the rail until 2+ tabs exist.
     expect(screen.queryByTestId("canvas-tab-rail")).toBeNull();
 
@@ -330,6 +334,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
   it("hides inactive native browser WebContentsViews when switching tabs without destroying/reloading them", async () => {
     const { api, workspace } = seedApp({ form: "side" });
     await screen.findByTestId("canvas-workspace-shell");
+    await hydrated();
 
     const setBoundsSpy = vi.spyOn(api, "browserSetBounds");
     const destroySpy = vi.spyOn(api, "browserDestroy");
