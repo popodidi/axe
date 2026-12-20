@@ -382,26 +382,27 @@ function subscribeResize(fn: () => void) {
 
 /** Make interactive descendants clipped below the preview boundary non-focusable
  * (inert + tabindex=-1) while collapsed, and restore them when expanded. */
-function syncClippedFocus(container: HTMLElement, collapsed: boolean) {
+type ClippedFocusPlan = {
+  el: HTMLElement;
+  clipped: boolean;
+};
+
+function measureClippedFocus(container: HTMLElement): ClippedFocusPlan[] {
   const nodes = container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-  if (!collapsed) {
-    for (const el of nodes) {
-      if (!el.hasAttribute("data-collapse-inert")) continue;
-      el.removeAttribute("inert");
-      el.removeAttribute("data-collapse-inert");
-      const prev = el.getAttribute("data-collapse-prev-tabindex");
-      el.removeAttribute("data-collapse-prev-tabindex");
-      if (prev === null || prev === "") el.removeAttribute("tabindex");
-      else el.setAttribute("tabindex", prev);
-    }
-    return;
-  }
-  container.scrollTop = 0;
+  if (nodes.length === 0) return [];
+  if (container.scrollTop !== 0) container.scrollTop = 0;
   const clip = container.getBoundingClientRect();
-  if (clip.bottom <= 0) return;
+  if (clip.bottom <= 0) return [];
+  const plan: ClippedFocusPlan[] = [];
   for (const el of nodes) {
     const r = el.getBoundingClientRect();
-    const clipped = r.bottom > clip.bottom + 1 || r.top >= clip.bottom - 2;
+    plan.push({ el, clipped: r.bottom > clip.bottom + 1 || r.top >= clip.bottom - 2 });
+  }
+  return plan;
+}
+
+function applyClippedFocus(plan: ClippedFocusPlan[]) {
+  for (const { el, clipped } of plan) {
     if (clipped) {
       if (!el.hasAttribute("data-collapse-inert")) {
         const prev = el.getAttribute("tabindex");
@@ -419,6 +420,46 @@ function syncClippedFocus(container: HTMLElement, collapsed: boolean) {
       else el.setAttribute("tabindex", prev);
     }
   }
+}
+
+function syncClippedFocus(container: HTMLElement, collapsed: boolean) {
+  if (!collapsed) {
+    const nodes = container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+    for (const el of nodes) {
+      if (!el.hasAttribute("data-collapse-inert")) continue;
+      el.removeAttribute("inert");
+      el.removeAttribute("data-collapse-inert");
+      const prev = el.getAttribute("data-collapse-prev-tabindex");
+      el.removeAttribute("data-collapse-prev-tabindex");
+      if (prev === null || prev === "") el.removeAttribute("tabindex");
+      else el.setAttribute("tabindex", prev);
+    }
+    return;
+  }
+  applyClippedFocus(measureClippedFocus(container));
+}
+
+/** Shared batch queue so many collapsed messages resizing at once perform one
+ * read pass followed by one write pass instead of N forced synchronous layouts. */
+const pendingClippedSync = new Set<HTMLElement>();
+let clippedSyncScheduled = false;
+
+function scheduleClippedFocusSync(container: HTMLElement) {
+  pendingClippedSync.add(container);
+  if (clippedSyncScheduled) return;
+  clippedSyncScheduled = true;
+  queueMicrotask(() => {
+    clippedSyncScheduled = false;
+    const containers = [...pendingClippedSync];
+    pendingClippedSync.clear();
+    const plans: ClippedFocusPlan[][] = [];
+    for (const c of containers) {
+      if (c.isConnected) plans.push(measureClippedFocus(c));
+    }
+    for (const plan of plans) {
+      applyClippedFocus(plan);
+    }
+  });
 }
 
 /** Wraps long rendered message content (prose, transcript, and attachments/image
@@ -509,9 +550,9 @@ function CollapsibleContent({
       return;
     }
     guardedRef.current = true;
-    syncClippedFocus(el, true);
+    scheduleClippedFocusSync(el);
     let dirty = false;
-    const resync = () => syncClippedFocus(el, true);
+    const resync = () => scheduleClippedFocusSync(el);
     const onResize = () => {
       if (isResizeDragging()) {
         dirty = true;
@@ -531,6 +572,7 @@ function CollapsibleContent({
       resync();
     });
     return () => {
+      pendingClippedSync.delete(el);
       mo?.disconnect();
       ro?.disconnect();
       unsub();

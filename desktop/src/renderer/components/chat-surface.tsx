@@ -46,7 +46,7 @@
  * slides over the primary chat from the right. Reduced motion: at once.
  */
 import { SlidePane, usePaneMotion } from "@axe-os/ui";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, flagsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
@@ -195,7 +195,7 @@ function toArrival(
   return scrollLane(el, target, smooth, onStep, onDone);
 }
 
-function MessageList({
+const MessageList = memo(function MessageList({
   chat,
   me,
   inThread,
@@ -556,7 +556,7 @@ function MessageList({
       )}
     </div>
   );
-}
+});
 
 /** Between a thread's root and its replies: "N replies" and a hairline rule. */
 function RepliesSeparator({ count }: { count: number }) {
@@ -922,16 +922,20 @@ export function ChatSurface({
     keepWidth(w);
   };
 
-  const openThread = async (m: ChatMessage, opener: HTMLElement) => {
-    setError("");
-    // No replies yet: a draft; the thread is created by the first send.
-    if (!hasReplies(m)) return onDraftThread(m.id, opener);
-    try {
-      onOpenThread(await hubThreadOf(api, chat.id, m.id), opener);
-    } catch (e) {
-      setError(e instanceof ApiError && e.status === 403 ? "Only members can start a thread here" : e instanceof Error ? e.message : "Could not open the thread");
-    }
-  };
+  const openThread = useCallback(
+    async (m: ChatMessage, opener: HTMLElement) => {
+      setError("");
+      // No replies yet: a draft; the thread is created by the first send.
+      if (!hasReplies(m)) return onDraftThread(m.id, opener);
+      try {
+        onOpenThread(await hubThreadOf(api, chat.id, m.id), opener);
+      } catch (e) {
+        setError(e instanceof ApiError && e.status === 403 ? "Only members can start a thread here" : e instanceof Error ? e.message : "Could not open the thread");
+      }
+    },
+    [api, chat.id, onDraftThread, onOpenThread],
+  );
+  const handlePrimaryOpenThread = useCallback((m: ChatMessage, o: HTMLElement) => void openThread(m, o), [openThread]);
 
   return (
     <section
@@ -983,7 +987,7 @@ export function ChatSurface({
           inThread={false}
           readOnly={readOnly}
           canThread={canThread}
-          onOpenThread={(m, o) => void openThread(m, o)}
+          onOpenThread={handlePrimaryOpenThread}
           onChat={onChat}
           empty={readOnly ? "No messages yet" : `Start a conversation with ${title}`}
           jump={jump?.chat === chat.id ? jump : null}

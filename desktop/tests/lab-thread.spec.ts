@@ -215,3 +215,134 @@ for (const scheme of ["dark", "light"] as const) {
     await expect(thread).toBeVisible();
   });
 }
+
+test("full-area wide thread open, switch, close and rapid toggle use compositor slide without primary width thrash and preserve draft, scroll and focus", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector('[data-testid="chat-surface"]');
+
+  // Seed a populated primary chat with two threads so we can verify scroll, draft, switch and interruption.
+  const ids = await page.evaluate(async () => {
+    const lab = (window as unknown as { lab: { api: Record<string, unknown>; hud: { getState: () => { setForm: (f: string) => void } } } }).lab;
+    const api = lab.api as {
+      messages: Map<number, unknown[]>;
+      chats: Array<{ id: number; kind?: string; root_message_id?: number; title?: string }>;
+      say: (chatId: number, sender: string, text: string) => { id: number };
+      openThread: (chatId: number, rootId: number) => Promise<{ value?: { id: number; title?: string } }>;
+      emit: (ev: unknown) => void;
+    };
+    lab.hud.getState().setForm("full");
+    api.messages.set(1, []);
+    let msgA: { id: number } | null = null;
+    let msgB: { id: number } | null = null;
+    for (let i = 0; i < 30; i++) {
+      const m = api.say(1, i % 2 === 0 ? "owner" : "bot:cos", `Primary message #${i + 1}: synthetic text to make the lane scrollable.`);
+      if (i === 4) msgA = m;
+      if (i === 6) msgB = m;
+    }
+    const resA = await api.openThread(1, msgA!.id);
+    const tA = resA.value ?? api.chats.find((c) => c.kind === "thread" && c.root_message_id === msgA!.id)!;
+    tA.title = "Thread Alpha";
+    for (let r = 1; r <= 6; r++) api.say(tA.id, r % 2 ? "owner" : "bot:cos", `Alpha reply #${r}`);
+
+    const resB = await api.openThread(1, msgB!.id);
+    const tB = resB.value ?? api.chats.find((c) => c.kind === "thread" && c.root_message_id === msgB!.id)!;
+    tB.title = "Thread Beta";
+    for (let r = 1; r <= 4; r++) api.say(tB.id, r % 2 ? "owner" : "bot:cos", `Beta reply #${r}`);
+
+    api.emit({ type: "chat_updated", chat: api.chats.find((c) => c.id === 1) });
+    return { msgAId: msgA!.id, msgBId: msgB!.id };
+  });
+
+  const surface = page.getByTestId("chat-surface");
+  const primary = page.locator('[data-pane="primary"]');
+  const thread = page.locator('[data-pane="thread"]');
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+  await expect(surface).toHaveAttribute("data-split", "true");
+
+  // Stage an unsent primary draft and a scrolled-up reading position showing both thread pills.
+  const primaryInput = primary.locator('[data-composer="primary"]');
+  await primaryInput.fill("Unsent primary draft");
+  const primaryStream = primary.getByRole("log", { name: "Messages" });
+  const pillA = primary.locator(`[data-message-id="${ids.msgAId}"] button`, { hasText: /6 replies/ });
+  const pillB = primary.locator(`[data-message-id="${ids.msgBId}"] button`, { hasText: /4 replies/ });
+  await pillA.scrollIntoViewIfNeeded();
+  const scrolledBefore = await primaryStream.evaluate((el) => {
+    el.dispatchEvent(new Event("scroll"));
+    return el.scrollTop;
+  });
+  expect(scrolledBefore).toBeGreaterThan(0);
+  expect(await primaryStream.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeGreaterThan(200);
+
+  // Open Thread Alpha: thread mounts at full target width (never width: 0) and uses transform motion.
+  await pillA.click();
+  await expect(thread).toBeVisible();
+  const initialThreadWidth = await thread.evaluate((el) => el.getBoundingClientRect().width);
+  expect(initialThreadWidth).toBeGreaterThanOrEqual(280);
+  await expect(surface).not.toHaveAttribute("data-moving");
+
+  // Settled split geometry: primary left, 8px gutter, thread right; thread composer focused.
+  const pBox = await box(primary);
+  const tBox = await box(thread);
+  expect(pBox.width).toBeGreaterThanOrEqual(360);
+  expect(tBox.width).toBeGreaterThanOrEqual(280);
+  expect(tBox.x).toBeGreaterThan(pBox.x + pBox.width);
+  await expect(thread.locator('[data-composer="thread"]')).toBeFocused();
+  await expect(thread.getByRole("log", { name: "Thread messages" })).toContainText("Alpha reply #6");
+
+  // Switch to Thread Beta while open: swaps in place without closing, preserves primary draft and scroll.
+  await pillB.click();
+  await expect(thread.getByRole("log", { name: "Thread messages" })).toContainText("Beta reply #4");
+  await expect(primaryInput).toHaveText("Unsent primary draft");
+  expect(Math.abs((await primaryStream.evaluate((el) => el.scrollTop)) - scrolledBefore)).toBeLessThan(80);
+
+  // Rapid close -> re-open -> close interruption settles cleanly with no stuck motion attribute.
+  await thread.getByRole("button", { name: "Close thread" }).click();
+  await page.waitForTimeout(60);
+  await pillA.click();
+  await page.waitForTimeout(60);
+  await thread.getByRole("button", { name: "Close thread" }).click();
+  await expect(thread).toHaveCount(0);
+  await expect(surface).not.toHaveAttribute("data-moving");
+  await expect(surface).toHaveAttribute("data-thread", "closed");
+
+  // Primary draft survived all transitions and closing via button returns focus to the opener.
+  await expect(primaryInput).toHaveText("Unsent primary draft");
+  await expect(pillA).toBeFocused();
+
+  // Re-opening and pressing Escape while focused in the thread composer returns focus to the primary composer.
+  await pillA.click();
+  await expect(thread.locator('[data-composer="thread"]')).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(thread).toHaveCount(0);
+  await expect(primaryInput).toBeFocused();
+});
+
+test("full-area wide thread open and close settle immediately under prefers-reduced-motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector('[data-testid="chat-surface"]');
+
+  await page.evaluate(() => {
+    const lab = (window as unknown as { lab: { hud: { getState: () => { setForm: (f: string) => void } } } }).lab;
+    lab.hud.getState().setForm("full");
+  });
+
+  const surface = page.getByTestId("chat-surface");
+  const primary = page.locator('[data-pane="primary"]');
+  const thread = page.locator('[data-pane="thread"]');
+  const msg = primary.locator("article").filter({ hasText: "Hello, I am" });
+  await msg.hover();
+  await msg.getByRole("button", { name: "Reply in thread" }).click();
+
+  await expect(thread).toBeVisible();
+  await expect(surface).not.toHaveAttribute("data-moving");
+  await expect(thread).not.toHaveAttribute("data-phase");
+
+  await thread.getByRole("button", { name: "Close thread" }).click();
+  await expect(thread).toHaveCount(0);
+  await expect(surface).not.toHaveAttribute("data-moving");
+});

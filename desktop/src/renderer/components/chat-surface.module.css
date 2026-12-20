@@ -399,28 +399,56 @@
   .surface[data-thread="open"]:not([data-moving]) .primary {
     visibility: visible;
   }
-  /* Its width (not flex-basis) so the shared motion can move the boundary. */
+  /* Clip the right edge while the thread slides in/out without clipping
+     top/bottom/left card shadows in split-surface mode. */
+  .surface[data-moving] {
+    clip-path: inset(calc(-1 * var(--space-4)) 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4)));
+  }
   .thread {
     position: static;
     /* A flex item stacks by z-index even when static: under the resizer. */
     z-index: auto;
     flex: none;
     width: clamp(var(--thread-min), var(--thread-chosen, var(--thread-width)), min(var(--thread-max), calc(100% - var(--primary-min))));
-    /* Content keeps the narrowest pane's width while the boundary moves. */
     --slide-min-width: calc(var(--thread-min) + var(--space-2) * 2);
   }
-  /* The boundary moves: from 0 to the chosen width and back (SlidePane's
-     own phase rules); the primary chat shrinks and grows with it. */
+  /* Compositor-only slide-in/out: keep the thread at its final width and
+     animate transform instead of width so the primary chat never reflows or
+     repaints per frame. Overrides SlidePane's inline width transition. */
   .surface .thread[data-phase] {
+    width: clamp(var(--thread-min), var(--thread-chosen, var(--thread-width)), min(var(--thread-max), calc(100% - var(--primary-min))));
+    min-width: 0;
+    padding-inline: 0;
     overflow: hidden;
-    transition: width var(--transition-layout);
+    will-change: transform;
+    transition: transform var(--transition-layout);
   }
-  .surface .thread:is([data-phase="enter"], [data-phase="closing"]) {
-    width: 0;
+  .surface .thread[data-phase] > .threadInner {
+    min-width: 0;
   }
-  .surface[data-split] .thread:is([data-phase="enter"], [data-phase="closing"]) {
-    border-width: 0;
-    box-shadow: none;
+  .surface .thread[data-phase="enter"] {
+    width: clamp(var(--thread-min), var(--thread-chosen, var(--thread-width)), min(var(--thread-max), calc(100% - var(--primary-min))));
+    transform: translateX(100%);
+  }
+  .surface[data-split] .thread[data-phase="enter"] {
+    transform: translateX(calc(100% + var(--frame)));
+  }
+  /* On close, lift the thread out of flex flow so the primary chat expands
+     once underneath it while the thread glides off to the right. Use a
+     keyframe animation so static -> absolute layout change never cancels the
+     compositor motion. */
+  .surface .thread[data-phase="closing"] {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: auto;
+    z-index: 3;
+    width: clamp(var(--thread-min), var(--thread-chosen, var(--thread-width)), min(var(--thread-max), calc(100% - var(--primary-min))));
+    animation: thread-slide-out var(--duration-layout) var(--ease-layout) forwards;
+  }
+  .surface[data-split] .thread[data-phase="closing"] {
+    animation: thread-slide-out-split var(--duration-layout) var(--ease-layout) forwards;
   }
   .resizer {
     position: relative;
@@ -464,5 +492,23 @@
   }
   .close {
     display: inline-flex;
+  }
+}
+
+@keyframes thread-slide-out {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes thread-slide-out-split {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(100% + var(--frame)));
   }
 }

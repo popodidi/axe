@@ -393,11 +393,32 @@ export function Hud({
     return () => removeEventListener("keydown", onKey);
   }, [store, returnFocus, railOverlay, runChatShortcut]);
 
-  const closeThread = () => {
+  const closeThread = useCallback(() => {
     const typing = typingInThread();
     store.getState().closeThread();
     returnFocus(typing);
-  };
+  }, [returnFocus, store]);
+  const handleSelectChatId = useCallback((id: number) => store.getState().setChat(id), [store]);
+  const handleOpenThread = useCallback(
+    (t: Chat, o: HTMLElement | null) => {
+      setPickedThread(t);
+      // A draft's first send keeps the draft's opener (and the focus).
+      const s = store.getState();
+      s.openThread(t.id);
+      if (!o) return;
+      opener.current = o;
+      // Opened by a click: its composer takes focus (task 3826).
+      s.focusComposer(t.id);
+    },
+    [store],
+  );
+  const handleDraftThread = useCallback(
+    (root: number, o: HTMLElement) => {
+      opener.current = o;
+      store.getState().draftThread(root);
+    },
+    [store],
+  );
 
   // What the bot is doing shows above the composer; the header keeps only the connection.
   const status =
@@ -666,22 +687,10 @@ export function Hud({
         switcherRef={titleTriggerRef}
         titlePopover={titlePopover}
         draft={threadDraft}
-        onOpenThread={(t, o) => {
-          setPickedThread(t);
-          // A draft's first send keeps the draft's opener (and the focus).
-          const s = store.getState();
-          s.openThread(t.id);
-          if (!o) return;
-          opener.current = o;
-          // Opened by a click: its composer takes focus (task 3826).
-          s.focusComposer(t.id);
-        }}
-        onDraftThread={(root, o) => {
-          opener.current = o;
-          store.getState().draftThread(root);
-        }}
+        onOpenThread={handleOpenThread}
+        onDraftThread={handleDraftThread}
         onCloseThread={closeThread}
-        onChat={(id) => store.getState().setChat(id)}
+        onChat={handleSelectChatId}
         splitSurface={isFull}
       />
     );

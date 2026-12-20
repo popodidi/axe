@@ -192,7 +192,7 @@ const openThread = async (page: Page) => {
   await message(page, "Status: the gallery").getByRole("button", { name: "Reply in thread" }).click();
 };
 
-test("wide: the thread pane slides in and out; the chat shrinks and grows with it, never past its rest width", async ({ page }) => {
+test("wide: the thread pane slides in and out via transform at its chosen width without per-frame primary reflow", async ({ page }) => {
   await page.goto("/");
   // A long root: its content width is far wider than the pane.
   await say(page, "bot:cos", LONG);
@@ -202,14 +202,18 @@ test("wide: the thread pane slides in and out; the chat shrinks and grows with i
   const open = await frames(page, () => openThread(page));
   const pane = page.locator('[data-pane="thread"]');
   await expect(pane).not.toHaveAttribute("data-phase");
-  expect(Math.round((await rect(pane)).width)).toBe(400);
+  const restPane = await rect(pane);
+  expect(Math.round(restPane.width)).toBe(400);
   const rest = (await rect(page.locator('[data-pane="primary"]'))).width;
   const moving = open.filter((f) => f.phase);
   expect(moving.length).toBeGreaterThan(0);
-  // The boundary moves: in-between widths, never a jump to the content width.
-  expect(moving.filter((f) => f.pane > 2 && f.pane < 398).length).toBeGreaterThan(0);
-  expect(monotonic(open.map((f) => f.pane), 1)).toBe(true);
-  expect(monotonic(open.map((f) => f.primary), -1)).toBe(true);
+  // Compositor slide-in: pane keeps its chosen width (never content width) while gliding in from the right.
+  expect(moving.filter((f) => f.paneX > restPane.x + 2 && f.paneX < restPane.x + restPane.width - 2).length).toBeGreaterThan(0);
+  expect(monotonic(moving.map((f) => f.paneX), -1)).toBe(true);
+  for (const f of moving) {
+    expect(f.pane).toBeCloseTo(400, 0);
+    expect(f.primary).toBeCloseTo(rest, 0);
+  }
   for (const f of open) {
     expect(f.pane).toBeLessThanOrEqual(400.5);
     expect(f.primary).toBeGreaterThanOrEqual(rest - 0.5);
@@ -217,9 +221,13 @@ test("wide: the thread pane slides in and out; the chat shrinks and grows with i
 
   const close = await frames(page, () => page.getByRole("button", { name: "Close thread" }).click());
   await expect(pane).toHaveCount(0);
-  expect(close.filter((f) => f.phase === "closing" && f.pane > 2 && f.pane < 398).length).toBeGreaterThan(0);
-  expect(monotonic(close.map((f) => f.pane), -1)).toBe(true);
-  expect(monotonic(close.map((f) => f.primary), 1)).toBe(true);
+  const closing = close.filter((f) => f.phase === "closing");
+  expect(closing.filter((f) => f.paneX > restPane.x + 2 && f.paneX < restPane.x + restPane.width - 2).length).toBeGreaterThan(0);
+  expect(monotonic(closing.map((f) => f.paneX), 1)).toBe(true);
+  for (const f of closing) {
+    expect(f.pane).toBeCloseTo(400, 0);
+    expect(f.primary).toBeCloseTo(full, 0);
+  }
   for (const f of close) expect(f.primary).toBeLessThanOrEqual(full + 0.5);
   expect((await rect(page.locator('[data-pane="primary"]'))).width).toBeCloseTo(full, 0);
 });
