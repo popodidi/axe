@@ -206,19 +206,36 @@ const cmd = (name: string, label: string, when: (m: Readonly<Model>) => boolean,
 });
 const idle = (m: Readonly<Model>) => !m.dialog && m.alert === "closed" && !m.outer;
 const btn = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+// A toast sits above every layer (topmost_on_top) and on a phone can cover the
+// next control; a person waits for it to go. A click aimed at a covered
+// control would hover the toast, which pauses it (the hover test below) and
+// never lands, so wait with the pointer off it until the control is clear.
+async function press(page: Page, target: Locator) {
+  const covered = () =>
+    target.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest("[data-kind]");
+    });
+  await target.scrollIntoViewIfNeeded();
+  if (await covered()) {
+    await page.mouse.move(0, 0);
+    await expect.poll(covered, { timeout: 10_000 }).toBe(false);
+  }
+  await target.click();
+}
 
 const cmds = [
   fc.constant(
     cmd("open_dialog", "open dialog", idle, async (m, page) => {
       Object.assign(m, { dialog: true, inner: null, focus: "Rename…" });
-      await btn(page, "Rename…").click();
+      await press(page, btn(page, "Rename…"));
     }),
   ),
   fc.constantFrom<"menu" | "popover">("menu", "popover").map((which) =>
     cmd("open_inner", `open ${which} in dialog`, (m) => m.dialog && !m.inner, async (m, page) => {
       m.inner = which;
       const d = layers(page).dialog;
-      await (which === "menu" ? d.getByRole("button", { name: "Row actions" }) : d.getByRole("button", { name: "Cron" })).click();
+      await press(page, which === "menu" ? d.getByRole("button", { name: "Row actions" }) : d.getByRole("button", { name: "Cron" }));
     }),
   ),
   fc.constantFrom<"menu" | "popover" | "select" | "corner">("menu", "popover", "select", "corner").map((which) =>
@@ -226,13 +243,13 @@ const cmds = [
       m.outer = which;
       const name = { menu: "Row actions", popover: "Cron", select: "Owner", corner: "Corner actions" }[which];
       m.focus = name as Model["focus"];
-      await (which === "select" ? page.getByRole("combobox", { name }) : btn(page, name)).click();
+      await press(page, which === "select" ? page.getByRole("combobox", { name }) : btn(page, name));
     }),
   ),
   fc.constant(
     cmd("toast", "toast over the dialog", (m) => m.dialog && !m.inner, async (m, page) => {
       m.toastAt = Date.now();
-      await layers(page).dialog.getByRole("button", { name: "Toast" }).click();
+      await press(page, layers(page).dialog.getByRole("button", { name: "Toast" }));
     }),
   ),
   fc.constant(
@@ -260,7 +277,7 @@ const cmds = [
   fc.constant(
     cmd("open_alert", "open alert dialog", idle, async (m, page) => {
       Object.assign(m, { alert: "open", focus: "Revoke…" });
-      await btn(page, "Revoke…").click();
+      await press(page, btn(page, "Revoke…"));
     }),
   ),
   fc.constant(
@@ -268,7 +285,7 @@ const cmds = [
       m.alert = "busy";
       const b = layers(page).alert.getByRole("button", { name: "Revoke" });
       const before = await width(b);
-      await b.click();
+      await press(page, b);
       await expect(b).toHaveAttribute("aria-busy", "true");
       expect(await width(b)).toBe(before);
       cov.invariant("stable_widths");
