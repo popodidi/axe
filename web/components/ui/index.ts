@@ -1,7 +1,6 @@
 // The portal's primitives: the shared @axe-os/ui set (packages/ui) plus the
 // portal's own (docs, markdown, store previews, theme).
 export {
-  AppMark,
   Button,
   Tag,
   StatusIcon,

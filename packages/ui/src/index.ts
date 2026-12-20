@@ -11,7 +11,6 @@ export { EmptyState, Skeleton, Alert, Kbd, LiveDot, Spinner } from "./components
 export { Tabs } from "./components/tabs";
 export { CopyButton, type CopyHandler } from "./components/command";
 export { cx } from "./components/cx";
-export { AppMark } from "./components/app-mark";
 export { Dialog, AlertDialog, DialogClose, layerOpen } from "./components/dialog";
 export { Popover, AnchoredPopover, PopoverRow, Tooltip, TooltipProvider } from "./components/popover";
 export { ActionMenu, type ActionItem } from "./components/action-menu";

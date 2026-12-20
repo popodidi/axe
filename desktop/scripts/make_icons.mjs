@@ -4,8 +4,7 @@
 // Sources:
 // - desktop/brand/graphite-dark-dock.png: Dark Graphite on Apple's icon
 //   grid (the padded Dock art, its body inset with a soft shadow, 1024 px).
-// - desktop/brand/graphite-dark.png, graphite-light.png: the square Dark
-//   and Light Graphite art (1024 px).
+// - desktop/brand/graphite-dark.png: the square Dark Graphite art (1024 px).
 // - web/app/icon.svg: the double blade as a vector (the Portal's favicon;
 //   it follows the browser's colour scheme on its own).
 //
@@ -14,8 +13,6 @@
 // - desktop/build/icon.ico (Windows, 16-256 px) and icons/<n>x<n>.png
 //   (Linux, and the window icon on Linux and Windows, src/main/index.ts)
 //   from the square Dark art.
-// - packages/ui/src/assets/axe-mark-{dark,light}.png: the in-app logo
-//   (AppMark, packages/ui/src/components/app-mark.tsx) per theme.
 // - web/app/favicon.ico and apple-icon.png: the flat dark tile drawn from
 //   the vector (anti-aliased by 16 subsamples per pixel row, exact along
 //   x), crisp at 16 px; the touch icon fills its square (iOS rounds it).
@@ -34,7 +31,6 @@ export const MARK_SVG = join(ROOT, "web/app/icon.svg");
 export const ART = {
   dock: join(ROOT, "desktop/brand/graphite-dark-dock.png"),
   dark: join(ROOT, "desktop/brand/graphite-dark.png"),
-  light: join(ROOT, "desktop/brand/graphite-light.png"),
 };
 
 /** The macOS icon's sizes in px (icns type, px). @type {[string, number][]} */
@@ -55,8 +51,6 @@ export const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
 export const PNG_SIZES = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
 export const FAVICON_SIZES = [16, 24, 32, 48, 64];
 export const APPLE_ICON_SIZE = 180;
-/** The in-app logo: 3x its largest use (the Portal's 32 px nav tile). */
-export const MARK_SIZE = 96;
 /** The flat tile (brand marks/favicon-dark.svg): blade on body, rx 112/512. */
 const TILE_BODY = [0x18, 0x18, 0x18];
 const TILE_BLADE = [0xed, 0xed, 0xed];
@@ -351,8 +345,6 @@ export function iconFiles(svg = readFileSync(MARK_SVG, "utf8"), art = ART) {
   files.set("desktop/build/icon.icns", icns(ICNS_TYPES.map(([type, n]) => [type, artPng("dock", n)])));
   files.set("desktop/build/icon.ico", ico(ICO_SIZES.map((n) => [n, artPng("dark", n)])));
   for (const n of PNG_SIZES) files.set(`desktop/build/icons/${n}x${n}.png`, artPng("dark", n));
-  files.set("packages/ui/src/assets/axe-mark-dark.png", artPng("dark", MARK_SIZE));
-  files.set("packages/ui/src/assets/axe-mark-light.png", artPng("light", MARK_SIZE));
   files.set("web/app/favicon.ico", ico(FAVICON_SIZES.map((n) => [n, png(n, tilePixels(n, glyph, true))])));
   files.set("web/app/apple-icon.png", png(APPLE_ICON_SIZE, tilePixels(APPLE_ICON_SIZE, glyph, false)));
   return files;

@@ -40,11 +40,8 @@
   display: contents;
 }
 .home {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-h3);
-  line-height: var(--lh-label);
+  font-size: var(--text-h2);
+  line-height: var(--lh-h2);
   text-decoration: none;
 }
 .layout {

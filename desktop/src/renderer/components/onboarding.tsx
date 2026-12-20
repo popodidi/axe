@@ -14,7 +14,7 @@
  *
  * A two-step strip (Runtime → First bot) shows once a node is online.
  */
-import { Alert, AppMark, Button, Input, Select } from "@axe-os/ui";
+import { Alert, Button, Input, Select } from "@axe-os/ui";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { botNameProblem, runtimeReady, type Harness, type LoginMethod, type LoginProvider, type NewBot, type RuntimeReport, type RuntimesView, type WebLogin } from "../../shared/api-types";
 import { ApiError, unwrap, useAxe } from "../api";
@@ -46,10 +46,7 @@ function Card({
   return (
     <section className={styles.card} data-testid="onboarding" data-step={step ?? 0} aria-label="Set up">
       <header className={styles.header}>
-        <span className={styles.headerTitle}>
-          <AppMark className={styles.headerMark} />
-          Set up
-        </span>
+        <span className={styles.headerTitle}>Set up</span>
         <div className={styles.headerRight}>{actions}</div>
       </header>
       <div className={styles.body}>

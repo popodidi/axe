@@ -1,12 +1,12 @@
 // Every fixed Axe icon (desktop/build/ for electron-builder.yml, the
-// Portal's favicon and touch icon, the in-app AppMark tiles) is what
+// Portal's favicon and touch icon) is what
 // scripts/make_icons.mjs draws from the Graphite sources (desktop/brand/,
 // web/app/icon.svg).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { APPLE_ICON_SIZE, ART, FAVICON_SIZES, ICNS_TYPES, ICO_SIZES, MARK_SIZE, PNG_SIZES, ROOT, decodePng, iconFiles } from "../../scripts/make_icons.mjs";
+import { APPLE_ICON_SIZE, ART, FAVICON_SIZES, ICNS_TYPES, ICO_SIZES, PNG_SIZES, ROOT, decodePng, iconFiles } from "../../scripts/make_icons.mjs";
 
 const files = iconFiles();
 
@@ -52,8 +52,6 @@ describe("app icon", () => {
         "desktop/build/icon.icns",
         "desktop/build/icon.ico",
         ...PNG_SIZES.map((n) => `desktop/build/icons/${n}x${n}.png`),
-        "packages/ui/src/assets/axe-mark-dark.png",
-        "packages/ui/src/assets/axe-mark-light.png",
         "web/app/apple-icon.png",
         "web/app/favicon.ico",
       ].sort(),
@@ -112,17 +110,5 @@ describe("app icon", () => {
     expect([...at(0, 0)]).toEqual([0x18, 0x18, 0x18, 255]);
     expect([...at(179, 179)]).toEqual([0x18, 0x18, 0x18, 255]);
     expect(rgb(at(54, 60))).toEqual([0xed, 0xed, 0xed]);
-  });
-
-  it("the in-app logo tiles: Dark Graphite and Light Graphite", () => {
-    const dark = decode(files.get("packages/ui/src/assets/axe-mark-dark.png")!);
-    const light = decode(files.get("packages/ui/src/assets/axe-mark-light.png")!);
-    expect(dark.size).toBe(MARK_SIZE);
-    expect(light.size).toBe(MARK_SIZE);
-    const c = MARK_SIZE / 2;
-    expect(luma(dark.at(c, 8))).toBeLessThan(0x30);
-    expect(luma(light.at(c, 8))).toBeGreaterThan(0xd0);
-    expect(dark.at(c, 8)[3]).toBe(255);
-    expect(light.at(c, 8)[3]).toBe(255);
   });
 });

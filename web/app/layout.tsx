@@ -1,21 +1,19 @@
 import type { ReactNode } from "react";
-import { Inter } from "next/font/google";
 import "./globals.css";
 import { ToastProvider, TooltipProvider } from "@axe-os/ui";
 import { themeScript } from "../lib/theme-script";
 import { layoutScript } from "../lib/layout-script";
-// Axe OS type: next/font downloads Inter at build time and serves it from
-// this app, so the browser makes no remote font request. --font-body in
-// brand-tokens.css reads --font-inter. Icons: app/favicon.ico, icon.svg and
+// Axe OS type: Inter and DM Mono, the axe-os.io site's fonts, served from
+// this app (@axe-os/ui fonts.css, imported by globals.css), so the browser
+// makes no remote font request. Icons: app/favicon.ico, icon.svg and
 // apple-icon.png (Next.js file conventions).
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 export const metadata = {
   description: "Axe OS control plane dashboard",
 };
 export default function Layout({ children }: { children: ReactNode }) {
   return (
     // The theme script sets data-theme before hydration.
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <head>
         {/* The fallback; the dashboard retitles the tab per view
             (app/dashboard.tsx). Not metadata.title: Next re-renders that
