@@ -68,6 +68,18 @@ export {
 export { formatTaskStateLabel } from "./lib/task-status";
 export { StateBadge, Facts, Chips, PaneSection, type Tone, type Fact } from "./components/side-pane-primitives";
 export { StoreFacts } from "./components/store-facts";
+export { NodeChain, type ChainNode } from "./components/node-chain";
+export {
+  stage1From,
+  nodeIdOf,
+  onTargetText,
+  taskNodeOf,
+  waitingFor,
+  type NodeLink,
+  type Stage1Candidate,
+  type Stage1View,
+  type TaskNodeHow,
+} from "./lib/placement";
 export {
   codeLanguage,
   codeLanguageLabel,

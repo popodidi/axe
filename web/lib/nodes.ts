@@ -4,6 +4,7 @@
 // people read it, its build and protocol drift against the server, the
 // fleet's alerts, and which node a bot, task or rule runs on.
 import { age } from "./node";
+import { taskNodeOf } from "@axe-os/ui";
 import { botNodeId, type RuntimeReport, type RuntimesView } from "./runtimes";
 
 /** A node as `GET /api/nodes` lists it (`node_bind::Node` plus what the server holds in memory). */
@@ -84,6 +85,21 @@ export const isGeneratedName = (name: string) =>
 export const nodeTitle = (n: Pick<NodeView, "name" | "host">): string =>
   isGeneratedName(n.name) && n.host ? n.host : n.name;
 
+/** A node id's title among `nodes` (its host for a generated id); the id when it is not listed. */
+export function titleOf(id: string, nodes: Pick<NodeView, "name" | "host">[] | null | undefined): string {
+  const n = nodes?.find((x) => x.name === id);
+  return n ? nodeTitle(n) : id;
+}
+
+/** A listed node's link state as Stage 1 names it: `live`, `offline`, `draining`, `removed`; null when not listed. */
+export function linkOf(id: string, nodes: NodeView[] | null | undefined): "live" | "offline" | "draining" | "removed" | null {
+  const n = nodes?.find((x) => x.name === id);
+  if (!n) return null;
+  if (n.state === "removed") return "removed";
+  if (!n.connected) return "offline";
+  return n.state === "draining" ? "draining" : "live";
+}
+
 /** Nodes with the server's own (`own`) first, then by title. */
 export function byOwnFirst<T extends Pick<NodeView, "name" | "host">>(nodes: T[], own: string | null | undefined): T[] {
   return [...nodes].sort(
@@ -158,19 +174,47 @@ export function alertTitle(nodes: NodeView[], s: ServerLevels | null | undefined
   return count(skew, "below the server's protocol");
 }
 
-/** Each bot's node id, by bot name (`node:<id>`; none when unplaced). */
-export function botNodes(bots: { name: string; node?: string | null }[] | null | undefined): Map<string, string> {
-  const m = new Map<string, string>();
+/**
+ * Each bot's allowed node ids in order, by bot name (`allowed_nodes`, v60;
+ * `node` alone from older servers). Unplaced bots have none.
+ */
+export function botNodes(
+  bots: { name: string; node?: string | null; allowed_nodes?: string[] | null }[] | null | undefined,
+): Map<string, string[]> {
+  const m = new Map<string, string[]>();
   for (const b of bots ?? []) {
-    const id = botNodeId(b.node);
-    if (id) m.set(b.name, id);
+    const ids = (b.allowed_nodes?.length ? b.allowed_nodes : [b.node]).map(botNodeId).filter((x): x is string => !!x);
+    if (ids.length) m.set(b.name, [...new Set(ids)]);
   }
   return m;
 }
 
-/** A task's node: its owner bot's (`bot:<name>`); null when no bot owns it or the bot is unplaced. */
-export function taskNode(owner: string | null | undefined, nodes: Map<string, string>): string | null {
-  return owner?.startsWith("bot:") ? (nodes.get(owner.slice(4)) ?? null) : null;
+/**
+ * A task's node as Tasks show it (store doc
+ * harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §6.2): its pinned
+ * node, else its requested node, else its owner bot's node when the bot
+ * allows only one; null is `auto` (Stage 1 picks at dispatch).
+ */
+export function taskNode(
+  t: { owner?: string | null; pinned_node?: string | null; requested_node?: string | null },
+  nodes: Map<string, string[]>,
+): string | null {
+  const own = taskNodeOf(t).node;
+  if (own) return own;
+  const allowed = t.owner?.startsWith("bot:") ? nodes.get(t.owner.slice(4)) : undefined;
+  return allowed?.length === 1 ? allowed[0] : null;
+}
+
+/** A pending task pinned (or sent) to a node that is not connected: the node it waits for. */
+export function taskWaitsFor(
+  t: { status?: string; state?: string; pinned_node?: string | null; requested_node?: string | null },
+  nodes: NodeView[] | null | undefined,
+): string | null {
+  if ((t.status ?? t.state) !== "pending" || !nodes) return null;
+  const own = taskNodeOf(t).node;
+  if (!own) return null;
+  const n = nodes.find((x) => x.name === own);
+  return !n || !n.connected || n.state !== "active" ? own : null;
 }
 
 /** The node filter's pills: All, then each node with its count, most first; none for one node or fewer. */
@@ -191,18 +235,33 @@ export const ready = (r: RuntimeReport) => !r.pending && r.state === "ok";
 /** A selection rule (`GET /api/rules`, `rule::Rule`). */
 export type Rule = {
   id: number;
-  match: Partial<Record<"workload" | "repo" | "goal" | "label" | "bot" | "owner", string>>;
+  match: Partial<Record<"workload" | "repo" | "goal" | "label" | "bot" | "owner" | "node" | "node-label", string>>;
   use: { harness: string; model?: string; effort?: string }[];
+  /** Stage 1 node targets in order (`--on`: `node:<id>`, `label:k[=v]`, `any`); none: a Stage 2 rule only. */
+  on?: string[];
   priority: number;
   created_at?: string;
   owner?: string;
 };
 
-/** The rule's match as `axe rule list` prints it: `bot=cos workload=review`, `* (default)`. */
-export function matchText(r: Rule): string {
+/**
+ * The rule's match as `axe rule list` prints it: `bot=cos workload=review`,
+ * `node=mac`, `* (default)`. `title` names a node id (its host for a
+ * generated id).
+ */
+export function matchText(r: Rule, title: (id: string) => string = (id) => id): string {
   const pairs = Object.entries(r.match ?? {}).filter(([, v]) => v);
-  return pairs.length ? pairs.map(([k, v]) => `${k}=${v}`).join(" ") : "* (default)";
+  return pairs.length
+    ? pairs.map(([k, v]) => `${k}=${k === "node" ? title(botNodeId(v) ?? v) : v}`).join(" ")
+    : "* (default)";
 }
+
+/** `--on` targets in order, node ids as `title` names them: `mac`, `label:local`, `any`. */
+export const onText = (on: string[] | null | undefined, title: (id: string) => string = (id) => id): string[] =>
+  (on ?? []).map((t) => (t.startsWith("node:") ? title(t.slice("node:".length)) : t));
+
+/** The node a rule's `node=` key names (an id), if any. */
+export const ruleNode = (r: Rule): string | null => botNodeId(r.match?.node);
 
 /** One `use` entry: `claude-code:opus:high`. */
 export const useText = (u: Rule["use"][number]) =>
@@ -231,13 +290,13 @@ export function ruleCheck(
 ): RuleCheck {
   if (node === null) return { tone: "neutral", text: "Checked per node" };
   if (!node) return { tone: "bad", text: "Bot has no node" };
-  if (!node.connected) return { tone: "bad", text: `${node.name} offline` };
+  if (!node.connected) return { tone: "bad", text: `${nodeTitle(node)} offline` };
   const harnesses = r.use.map((u) => u.harness);
   const mine = (runtimes?.runtimes ?? []).filter((x) => harnesses.includes(x.harness) && !x.pending);
   const ok = mine.find(ready);
-  if (node.state === "draining") return { tone: "warn", text: `${node.name} draining` };
-  if (ok) return { tone: "ok", text: `Ready on ${node.name}` };
+  if (node.state === "draining") return { tone: "warn", text: `${nodeTitle(node)} draining` };
+  if (ok) return { tone: "ok", text: `Ready on ${nodeTitle(node)}` };
   if (!runtimes) return { tone: "neutral", text: "Checking…" };
-  if (!mine.length) return { tone: "bad", text: `No ${harnesses.join(" or ")} on ${node.name}` };
-  return { tone: "warn", text: `${mine[0].name} ${mine[0].state.replace(/_/g, " ")} on ${node.name}` };
+  if (!mine.length) return { tone: "bad", text: `No ${harnesses.join(" or ")} on ${nodeTitle(node)}` };
+  return { tone: "warn", text: `${mine[0].name} ${mine[0].state.replace(/_/g, " ")} on ${nodeTitle(node)}` };
 }

@@ -9,8 +9,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Components } from "react-markdown";
-import { Alert, formatTaskStateLabel, fullDate, Markdown, PaneSection, Skeleton, StatusIcon, Tabs } from "@axe-os/ui";
-import type { TaskDetailSnapshot, TaskEventsSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
+import { Alert, formatTaskStateLabel, fullDate, Markdown, PaneSection, Skeleton, StatusIcon, Tabs, taskNodeOf } from "@axe-os/ui";
+import type { NodesListSnapshot, TaskDetailSnapshot, TaskEventsSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
+import { nodeTitleOf } from "../../node-title";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
@@ -48,6 +49,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   const [taskSnap, setTaskSnap] = useState<TaskDetailSnapshot | null>(null);
   const [eventsSnap, setEventsSnap] = useState<TaskEventsSnapshot | null>(null);
   const [runsSnap, setRunsSnap] = useState<TaskRunsSnapshot | null>(null);
+  const [nodesSnap, setNodesSnap] = useState<NodesListSnapshot | null>(null);
 
   const [selectedRunId, setSelectedRunIdState] = useState<number | null>(() => {
     const saved = host.getState<{ selectedRunId?: unknown; selectedRunTaskId?: unknown }>();
@@ -83,7 +85,9 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
     const unsubTask = host.hub.subscribe({ kind: "task.detail", taskId }, (s) => setTaskSnap(s));
     const unsubEvents = host.hub.subscribe({ kind: "task.events", taskId }, (s) => setEventsSnap(s));
     const unsubRuns = host.hub.subscribe({ kind: "task.runs", taskId }, (s) => setRunsSnap(s));
+    const unsubNodes = host.hub.subscribe({ kind: "nodes.list" }, (s) => setNodesSnap(s));
     return () => {
+      unsubNodes();
       unsubTask();
       unsubEvents();
       unsubRuns();
@@ -168,6 +172,13 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   const artifacts = events.filter((e) => e.kind === "artifact" && e.body);
   const runsCount = runsSnap && runsSnap.status === "ready" ? runsSnap.runs.length : task.runs;
   const statusLabel = formatTaskStateLabel(task.state);
+  // Its node (task 4143, read-only): pinned, else requested, else auto; shown
+  // once the server has more than one node. A pending task on a node that is
+  // not connected waits for it.
+  const nodes = nodesSnap?.nodes;
+  const own = taskNodeOf(task);
+  const ownNode = own.node ? nodes?.find((n) => n.name === own.node) : undefined;
+  const waiting = task.state === "pending" && !!own.node && !!nodes && (!ownNode || !ownNode.connected || ownNode.state !== "active");
 
   return (
     <div className={styles.root} data-testid={`task-preset-${pane.paneId}`}>
@@ -199,6 +210,16 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
               <div className={styles.metaItem}>
                 <dt className={styles.metaLabel}>Repos</dt>
                 <dd className={`${styles.metaValue} ${styles.metaMono}`}>{task.repos.join(", ")}</dd>
+              </div>
+            )}
+            {(nodes?.length ?? 0) > 1 && (
+              <div className={styles.metaItem} data-testid={`task-node-${pane.paneId}`} data-placement={own.how}>
+                <dt className={styles.metaLabel}>Node</dt>
+                <dd className={styles.metaValue}>
+                  {own.node ? nodeTitleOf(own.node, nodes) : "auto"}
+                  <span className={styles.metaHow}> {own.how === "auto" ? "picked at dispatch" : own.how}</span>
+                  {waiting && <span className={styles.metaWait}>waiting for {nodeTitleOf(own.node!, nodes)}</span>}
+                </dd>
               </div>
             )}
             <div className={styles.metaItem}>

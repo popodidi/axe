@@ -25,6 +25,8 @@ export type BotSummary = {
   archived_at?: string | null;
   /** The node it lives on (`node:<id>`, task 3574; the list shows it, task 3644); absent from servers before v45. */
   node?: string;
+  /** Its owner-approved nodes in order (`node:<id>`, v60), the first preferred; absent from older servers. */
+  allowed_nodes?: string[];
 };
 export type Bot = BotSummary & {
   id: number;
@@ -71,6 +73,10 @@ export type BotContext = {
   /** Its name for people; absent from older servers. */
   label?: string;
   home?: boolean;
+  /** The node its stored session lives on (`node:<id>`); absent before v61 servers. */
+  session_node?: string;
+  /** The node of its latest run (`node:<id>`); absent before v61 servers. */
+  last_node?: string;
 };
 export type BotEvent = {
   id: number;

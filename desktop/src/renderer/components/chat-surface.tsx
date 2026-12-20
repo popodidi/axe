@@ -56,6 +56,7 @@ import { beginResizeDrag, endResizeDrag } from "../resize-drag";
 import { hasReplies, useHubMessages as useMessages } from "../hub-client";
 import { hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
 import { StatusLine } from "./bot-status";
+import { BotPlacement } from "./bot-placement";
 import { cleanDisplayTitle } from "./cmdk";
 import { Composer } from "./composer";
 import { COMPOSER_PLACEHOLDER } from "./slash-commands";
@@ -1001,7 +1002,9 @@ export function ChatSurface({
           jump={jump?.chat === chat.id ? jump : null}
         />
         <div className={styles.dock} data-variant="primary">
-          {!readOnly && <StatusLine chat={chat} bot={title} />}
+          {!readOnly && (
+            <StatusLine chat={chat} bot={title} placement={botsOf(chat)[0] ? <BotPlacement bot={botsOf(chat)[0]} /> : null} />
+          )}
           {readOnly ? (
             <ReadOnlyFooter chat={chat} />
           ) : (

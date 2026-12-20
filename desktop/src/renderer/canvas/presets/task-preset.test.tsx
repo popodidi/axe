@@ -6,6 +6,7 @@ import type { CanvasBoxHost, PaneBadge, PaneInstance } from "../../../shared/can
 import { MockApi } from "../../../test/mock-api";
 import { AxeContext } from "../../api";
 import { WorkspaceContext, createWorkspaceStore } from "../../workspace-store";
+import type { NodeSummary } from "../../../shared/api-types";
 import { TaskPreset } from "./task-preset";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
@@ -83,10 +84,12 @@ function renderTaskPreset({
   taskSnap,
   eventsSnap = makeEventsSnap(),
   initialTab = "spec",
+  nodes,
 }: {
   taskSnap: TaskDetailSnapshot;
   eventsSnap?: TaskEventsSnapshot;
   initialTab?: string;
+  nodes?: NodeSummary[];
 }) {
   const api = new MockApi();
   const store = createWorkspaceStore();
@@ -120,6 +123,8 @@ function renderTaskPreset({
       subscribe: <S extends ViewSpec>(spec: S, cb: (snap: ViewSnapshotFor<S>) => void) => {
         if (spec.kind === "task.detail") cb(taskSnap as ViewSnapshotFor<S>);
         if (spec.kind === "task.events") cb(eventsSnap as ViewSnapshotFor<S>);
+        if (spec.kind === "nodes.list" && nodes)
+          cb({ kind: "nodes.list", status: "ready", nodes, error: null } as ViewSnapshotFor<S>);
         return () => {};
       },
       refresh: () => {},
@@ -226,5 +231,33 @@ describe("TaskPreset summary layout and status labels", () => {
     expect(screen.getByText("bot:very-long-owner-identifier-for-testing-wrapping")).toBeTruthy();
     expect(screen.getByText("axe, harvis, infra-automation-monorepo")).toBeTruthy();
     expect(screen.getByText("very-long-label-name-that-must-wrap-cleanly")).toBeTruthy();
+  });
+});
+
+describe("TaskPreset node (task 4143, read-only)", () => {
+  const VM = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+  const fleet: NodeSummary[] = [
+    { name: "mac", state: "active", connected: false, host: "mac" },
+    { name: VM, state: "active", connected: true, host: "vm" },
+  ];
+  const node = () => screen.queryByTestId("task-node-pane-task-1");
+
+  it("shows a pending task pinned to an offline node waiting for it", () => {
+    renderTaskPreset({ taskSnap: makeTaskSnap({ state: "pending", pinned_node: "node:mac" }), nodes: fleet });
+    expect(node()?.dataset.placement).toBe("pinned");
+    expect(node()?.textContent).toBe("Nodemac pinnedwaiting for mac");
+  });
+
+  it("names a generated node id by its host, and an unplaced task auto", () => {
+    renderTaskPreset({ taskSnap: makeTaskSnap({ requested_node: `node:${VM}` }), nodes: fleet });
+    expect(node()?.textContent).toBe("Nodevm requested");
+    cleanup();
+    renderTaskPreset({ taskSnap: makeTaskSnap(), nodes: fleet });
+    expect(node()?.textContent).toBe("Nodeauto picked at dispatch");
+  });
+
+  it("shows no node on a one-node server", () => {
+    renderTaskPreset({ taskSnap: makeTaskSnap({ pinned_node: "node:mac" }), nodes: [fleet[0]] });
+    expect(node()).toBeNull();
   });
 });

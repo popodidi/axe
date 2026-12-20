@@ -110,12 +110,12 @@ export function useFleet(base: string, enabled: boolean, revision: number): Flee
   return { nodes: live.value, server, error: live.error, refresh };
 }
 
-/** Each bot's node id by bot name (`GET /api/bots`): Tasks show and filter by it; null while loading. */
-export function useBotNodes(base: string, enabled: boolean, revision: number): Map<string, string> | null {
+/** Each bot's allowed node ids in order, by bot name (`GET /api/bots`): Tasks and Rules read them; null while loading. */
+export function useBotNodes(base: string, enabled: boolean, revision: number): Map<string, string[]> | null {
   const live = useLive(
     (signal) =>
       getJson<unknown>(`${base}/api/bots`, { signal }).then((v) =>
-        botNodes(Array.isArray(v) ? (v as { name: string; node?: string | null }[]) : []),
+        botNodes(Array.isArray(v) ? (v as Parameters<typeof botNodes>[0] & object) : []),
       ),
     base,
     revision,
@@ -158,11 +158,11 @@ export function NodeState({ node }: { node: NodeView }) {
   return <StateBadge tone={s.tone}>{s.word}</StateBadge>;
 }
 
-/** A node id as a small chip (Bots, Tasks, the Runtimes matrix). */
-export function NodeChip({ name }: { name: string }) {
+/** A node as a small chip (Bots, Tasks, Rules): its title (default its id). */
+export function NodeChip({ name, title }: { name: string; title?: string }) {
   return (
     <span className={styles.chip} data-node={name}>
-      {name}
+      {title ?? name}
     </span>
   );
 }
@@ -1038,7 +1038,7 @@ export function NodePane({
             <span title="Rises each time the node reconnects from a new start">Reconnect #{node.reconnect_epoch ?? 0}</span>
           </p>
           <NodeStt base={base} node={node} title={title} onChanged={fleet.refresh} />
-          <PaneSection title={`Bound bots (${bots.length})`} label="Bound bots">
+          <PaneSection title={`Allowed bots (${bots.length})`} label="Allowed bots">
             {bots.length ? (
               <span className={styles.botChips}>
                 {bots.map((b) => (
@@ -1048,7 +1048,7 @@ export function NodePane({
                 ))}
               </span>
             ) : (
-              <p className={styles.muted}>No bot lives here. Move one in its Settings → Placement.</p>
+              <p className={styles.muted}>No bot is allowed to run here.</p>
             )}
             {archived.length > 0 && (
               <p className={styles.archived} title={archived.join(", ")}>

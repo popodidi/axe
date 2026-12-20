@@ -17,6 +17,10 @@ export type Task = {
   owner?: string | null;
   /** Free-form labels: what the task is about. */
   labels?: string[];
+  /** The node it was asked to run on before its first run (`node:<id>`, v60). */
+  requested_node?: string;
+  /** The node its first run stamped (`node:<id>`, v60): it runs only there. */
+  pinned_node?: string;
 };
 /**
  * A row of the task list (`GET /api/tasks?all=1&fields=list`): a task without

@@ -47,7 +47,7 @@ import {
 } from "../../shared/api-types";
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
-import type { ConnState, MessageEditBody, Result } from "../../shared/ipc";
+import type { ConnState, MessageEditBody, PlacementOf, Result } from "../../shared/ipc";
 import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
 import { sttFrom, type SttView } from "../../shared/stt";
@@ -779,6 +779,12 @@ export class ClientBridge {
     const r = await this.request<{ state?: unknown; error?: unknown }>("POST", `/api/forms/${form}/submit`, { sealed });
     if (!r.ok) return r;
     return { ok: true, value: { state: typeof r.value?.state === "string" ? r.value.state : "", error: typeof r.value?.error === "string" ? r.value.error : null } };
+  }
+
+  /** A bot's or task's runtime config with its two-stage placement (`stage1`); read-only. */
+  async placement(of: PlacementOf, signal?: AbortSignal): Promise<Result<unknown>> {
+    const q = "task" in of ? `task=${of.task}` : `bot=${encodeURIComponent(of.bot)}`;
+    return this.request<unknown>("GET", `/api/runtime-config?${q}`, undefined, signal);
   }
 
   /** A form's state; `null` once the server no longer holds it (finished over an hour ago). */

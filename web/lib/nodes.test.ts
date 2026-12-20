@@ -19,6 +19,11 @@ import {
   ruleCheck,
   skewed,
   taskNode,
+  taskWaitsFor,
+  titleOf,
+  linkOf,
+  onText,
+  ruleNode,
   useText,
   type NodeView,
   type Rule,
@@ -85,20 +90,63 @@ describe("nodes", () => {
       { name: "cos", node: "node:cloud" },
       { name: "ci", node: "node:mac" },
       { name: "new", node: "node:default" },
+      { name: "pair", node: "node:mac", allowed_nodes: ["node:mac", "node:vm"] },
     ]);
     expect([...m]).toEqual([
-      ["cos", "cloud"],
-      ["ci", "mac"],
+      ["cos", ["cloud"]],
+      ["ci", ["mac"]],
+      ["pair", ["mac", "vm"]],
     ]);
-    expect(taskNode("bot:ci", m)).toBe("mac");
-    expect(taskNode("human", m)).toBe(null);
-    expect(taskNode("bot:new", m)).toBe(null);
+    expect(taskNode({ owner: "bot:ci" }, m)).toBe("mac");
+    expect(taskNode({ owner: "human" }, m)).toBe(null);
+    expect(taskNode({ owner: "bot:new" }, m)).toBe(null);
+    // Several allowed nodes: auto until a run pins it or it asks for one.
+    expect(taskNode({ owner: "bot:pair" }, m)).toBe(null);
+    expect(taskNode({ owner: "bot:pair", requested_node: "node:vm" }, m)).toBe("vm");
+    expect(taskNode({ owner: "bot:pair", requested_node: "node:vm", pinned_node: "node:mac" }, m)).toBe("mac");
     expect(nodePills(["cloud", "cloud", null])).toEqual([]);
     expect(nodePills(["mac", "cloud", "cloud", null])).toEqual([
       { value: "", label: "All", count: 4 },
       { value: "cloud", label: "cloud", count: 2 },
       { value: "mac", label: "mac", count: 1 },
     ]);
+  });
+
+  it("a pending task waits for its pinned node while that node is not live", () => {
+    const fleet = [node({ name: "mac", connected: false }), node({ name: "vm" }), node({ name: "box", state: "draining" })];
+    expect(taskWaitsFor({ state: "pending", status: "pending", pinned_node: "node:mac" }, fleet)).toBe("mac");
+    expect(taskWaitsFor({ state: "pending", status: "pending", requested_node: "node:box" }, fleet)).toBe("box");
+    expect(taskWaitsFor({ state: "pending", status: "pending", pinned_node: "node:vm" }, fleet)).toBe(null);
+    expect(taskWaitsFor({ state: "in_progress", status: "in_progress", pinned_node: "node:mac" }, fleet)).toBe(null);
+    expect(taskWaitsFor({ state: "pending", status: "pending" }, fleet)).toBe(null);
+    expect(taskWaitsFor({ state: "pending", pinned_node: "node:mac" }, null)).toBe(null);
+  });
+
+  it("names nodes by title and reads their link state", () => {
+    const uuid = "9bdededb-0000-4000-8000-000000000001";
+    const fleet = [node({ name: uuid, host: "vm" }), node({ name: "mac", connected: false })];
+    expect(titleOf(uuid, fleet)).toBe("vm");
+    expect(titleOf("gone", fleet)).toBe("gone");
+    expect(linkOf(uuid, fleet)).toBe("live");
+    expect(linkOf("mac", fleet)).toBe("offline");
+    expect(linkOf("gone", fleet)).toBe(null);
+  });
+
+  it("shows a rule's node keys and --on targets by title", () => {
+    const uuid = "9bdededb-0000-4000-8000-000000000001";
+    const title = (id: string) => titleOf(id, [node({ name: uuid, host: "vm" })]);
+    const r: Rule = {
+      id: 7,
+      match: { bot: "ops", node: `node:${uuid}`, "node-label": "gpu" },
+      use: [],
+      on: ["node:mac", `node:${uuid}`, "label:remote", "any"],
+      priority: 0,
+    };
+    expect(matchText(r, title)).toBe("bot=ops node=vm node-label=gpu");
+    expect(onText(r.on, title)).toEqual(["mac", "vm", "label:remote", "any"]);
+    expect(onText(undefined)).toEqual([]);
+    expect(ruleNode(r)).toBe(uuid);
+    expect(ruleNode({ ...r, match: {} })).toBe(null);
   });
 
   it("checks a rule on the node its bot lives on", () => {

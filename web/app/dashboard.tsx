@@ -79,10 +79,11 @@ import { ClusterList } from "../components/dashboard/cluster-list";
 import { clusterIds } from "../lib/scatter-cluster";
 import { BotList, BotPane, useBots } from "../components/dashboard/bots";
 import { NodeChip, NodeList, NodePane, NodePills, useBotNodes, useFleet } from "../components/dashboard/nodes";
-import { nodePills, taskNode } from "../lib/nodes";
+import { enrolled, nodePills, taskNode, taskWaitsFor, titleOf, type NodeView } from "../lib/nodes";
+import { TaskPlacement } from "../components/dashboard/placement";
 import { botLabels, visibleBots } from "../lib/bots";
 import { GoalList, GoalPane, useGoals } from "../components/dashboard/goals";
-import { Chips, Facts, PaneHeader } from "../components/dashboard/side-pane";
+import { Chips, Facts, PaneHeader, StateBadge } from "../components/dashboard/side-pane";
 import { SlidePane, usePaneMotion } from "@axe-os/ui";
 import { ItemPanePhase } from "../components/dashboard/item-pane-phase";
 import { goalScope, goalStateFilters } from "../lib/goals";
@@ -177,6 +178,28 @@ type Snapshot = {
 // outside React state: the router renders a popstate URL before any listener
 // of ours could record it.
 let userNavigation = false;
+/**
+ * A task row's node (task 4143): `waiting for <node>` while it is pending on
+ * a node that is not live, else its node, `auto` when Stage 1 picks among
+ * its bot's allowed nodes at dispatch, `-` for no bot.
+ */
+function TaskNodeCell({
+  task,
+  placed,
+  nodes,
+}: {
+  task: TaskRow;
+  placed: Map<string, string[]> | null;
+  nodes: NodeView[] | null;
+}) {
+  const wait = taskWaitsFor(task, nodes);
+  if (wait) return <StateBadge tone="warn">waiting for {titleOf(wait, nodes)}</StateBadge>;
+  const node = placed ? taskNode(task, placed) : null;
+  if (node) return <NodeChip name={node} title={titleOf(node, nodes)} />;
+  const owner = task.owner?.startsWith("bot:") ? placed?.get(task.owner.slice(4)) : undefined;
+  return <>{owner && owner.length > 1 ? "auto" : "-"}</>;
+}
+
 export default function Dashboard() {
   // The state is the path (view and item) plus the query (lib/route.ts).
   const search = useSearchParams().toString();
@@ -413,11 +436,11 @@ export default function Dashboard() {
   // Each task's node is its owner bot's (task 3644): Tasks show it and
   // filter by it once the work spans two nodes.
   const placed = useBotNodes(base, view === "tasks", revision);
-  const taskNodes = (data?.tasks || []).map((t) => (placed ? taskNode(t.owner, placed) : null));
+  const taskNodes = (data?.tasks || []).map((t) => (placed ? taskNode(t, placed) : null));
   const taskPills = nodePills(taskNodes);
   const nodeFilter = taskPills.length ? p.get("node") || "" : "";
   const filtered = selectTasks(data?.tasks || [], p, searchHits).filter(
-    (t) => !nodeFilter || (placed && taskNode(t.owner, placed)) === nodeFilter,
+    (t) => !nodeFilter || (placed && taskNode(t, placed)) === nodeFilter,
   );
   const page = pageNumber(p);
   const pages = Math.max(1, Math.ceil(filtered.length / 25));
@@ -538,7 +561,9 @@ export default function Dashboard() {
   const routines = useRoutines(base, view === "routines");
   const services = useServices(base, view === "services");
   const bots = useBots(base, view === "bots", revision);
-  const fleet = useFleet(base, view === "nodes", revision);
+  // Tasks read the fleet for node titles and `waiting for <node>` once
+  // they show nodes, or a task is open.
+  const fleet = useFleet(base, view === "nodes" || (view === "tasks" && (taskPills.length > 0 || !!shown)), revision);
   // Progressive setup (task 2996): the checklist is in Settings (task 3031);
   // on first onboarding the views hint at it until Settings is opened or the
   // hint hidden (lib/setup.ts `settingsHintShown`).
@@ -1175,7 +1200,7 @@ export default function Dashboard() {
                   </SetupPrompt>
                 )}
                 <NodePills
-                  pills={taskPills}
+                  pills={taskPills.map((x) => (x.value ? { ...x, label: titleOf(x.value, fleet.nodes) } : x))}
                   value={nodeFilter}
                   onChange={(v) => update({ node: v || null, page: null, focus: null })}
                 />
@@ -1248,7 +1273,7 @@ export default function Dashboard() {
                         </Td>
                         {taskPills.length > 0 && (
                           <Td className={styles.optional} data-label="Node">
-                            {placed && taskNode(t.owner, placed) ? <NodeChip name={taskNode(t.owner, placed)!} /> : "-"}
+                            <TaskNodeCell task={t} placed={placed} nodes={fleet.nodes} />
                           </Td>
                         )}
                         <Td>
@@ -1520,6 +1545,19 @@ export default function Dashboard() {
                     items={[
                       { label: "Owner", value: <Chips items={activeDetail.task.owner ? [activeDetail.task.owner] : []} /> },
                       { label: "Labels", value: <Chips items={taskScope(activeDetail.task).labels} /> },
+                      enrolled(fleet.nodes ?? []).length > 1 && {
+                        label: "Node",
+                        wide: true,
+                        value: (
+                          <TaskPlacement
+                            key={activeDetail.task.id}
+                            base={base}
+                            task={activeDetail.task}
+                            revision={revision}
+                            nodes={fleet.nodes}
+                          />
+                        ),
+                      },
                       { label: "Runs", value: activeDetail.runs.length },
                       { label: "Created", value: when(activeDetail.task.created_at) },
                       { label: "Updated", value: when(activeDetail.task.updated_at) },

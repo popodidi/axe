@@ -6,6 +6,7 @@
  * orbiting a core, a light running round once per cycle. Under reduced
  * motion the glyph stands still as a fading trail, still clearly "busy".
  */
+import type { ReactNode } from "react";
 import type { Chat } from "../../shared/api-types";
 import styles from "./bot-status.module.css";
 
@@ -59,14 +60,16 @@ export function StateMark({ state }: { state: BotState }) {
   return state === "working" ? <WorkingGlyph /> : <StateDot state={state} />;
 }
 
-/** The line just above the composer: what the bot is doing now. */
-export function StatusLine({ chat, bot }: { chat: Chat; bot: string }) {
+/** The line just above the composer: what the bot is doing now, and (a
+ * bot on several nodes) the nodes its next wake tries. */
+export function StatusLine({ chat, bot, placement }: { chat: Chat; bot: string; placement?: ReactNode }) {
   const state = botState(chat.status);
   return (
     <p className={styles.line} role="status" data-state={state} data-testid="bot-status">
       <StateMark state={state} />
       <span className={styles.bot}>{bot}</span>
       <span className={styles.label}>{STATE_LABEL[state]}</span>
+      {placement}
     </p>
   );
 }
