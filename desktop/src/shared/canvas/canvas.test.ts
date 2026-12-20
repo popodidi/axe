@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { WorkspaceStore } from "../../main/workspace-store";
+import { ProfileStateStore } from "../../main/profile-state-store";
 import { createHud } from "../../renderer/hud-store";
 import { dispatchAppLink, parseAppLink } from "../../renderer/link-router";
 import { createWorkspaceStore } from "../../renderer/workspace-store";
@@ -278,7 +278,7 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
     const dir = mkdtempSync(join(tmpdir(), "axe-ws-test-"));
     try {
       const file = join(dir, "workspaces.json");
-      const disk = new WorkspaceStore(file);
+      const disk = new ProfileStateStore(file);
       const ws = createWorkspaceStore();
       const p1 = ws.getState().openAutoSplitPane({ componentId: "axe.doc", bindings: { path: "a.md" } });
       const p2 = ws.getState().openAutoSplitPane({ componentId: "axe.task", bindings: { taskId: 7 } });
@@ -290,11 +290,11 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
       const min = computeMinCanvasSize(ws.getState().root, ws.getState().panes, ws.getState().registry);
       expect(min.minWidth).toBeGreaterThanOrEqual(560);
 
-      // Persist to disk and reload in a fresh WorkspaceStore & Zustand store.
+      // Persist to disk and reload in a fresh ProfileStateStore & Zustand store.
       disk.set("profile-a", ws.getState().serialize());
       disk.flush();
 
-      const reloadedDisk = new WorkspaceStore(file);
+      const reloadedDisk = new ProfileStateStore(file);
       const ws2 = createWorkspaceStore();
       ws2.getState().hydrate(reloadedDisk.get("profile-a"));
       expect(collectPaneIds(ws2.getState().root)).toEqual([p1.value.pane.paneId, p2.value.pane.paneId]);

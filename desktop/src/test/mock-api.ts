@@ -169,6 +169,8 @@ export class MockApi implements AxeApi {
   runMetas = new Map<number, import("@axe-os/api-types").RunMeta>();
   tunnels = new Map<string, import("@axe-os/api-types").TunnelDetail>();
   workspaces = new Map<string, unknown>();
+  /** Per-profile companion/view state (Main's `ui-state.json`). */
+  uiStates = new Map<string, unknown>();
   /** Optional persistence key (used by browser lab reload tests). */
   workspaceStorageKey: string | null = null;
   /** Counts of transport reads per resource key (for hub dedupe verification). */
@@ -524,6 +526,14 @@ export class MockApi implements AxeApi {
         // Ignore storage errors.
       }
     }
+  }
+  async getUiState(): Promise<unknown | null> {
+    return structuredClone(this.uiStates.get(this.profiles.activation.activeId ?? "none") ?? null);
+  }
+  setUiState(state: unknown | null): void {
+    const id = this.profiles.activation.activeId ?? "none";
+    if (state === null) this.uiStates.delete(id);
+    else this.uiStates.set(id, structuredClone(state));
   }
   emitBrowserEvent(event: BrowserEvent): void {
     for (const cb of this.browserEventCbs) cb(event);

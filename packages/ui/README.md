@@ -45,7 +45,9 @@ component after every step and shrinking any failure to a minimal sequence.
 Model-based tests read `AXE_MBT_CASES` (generated sequences; default 100
 for Vitest, 20 for the browser suite), `AXE_MBT_SEED` (replay or explore;
 without it a suite runs its pinned seed, so a plain run is deterministic;
-the seed is always printed), `AXE_MBT_PATH` with `AXE_MBT_REPLAY` (replay one
+with it the pinned seed runs too, after the given one and into the same
+coverage, so rare branches the pinned seed reaches count on every run
+(`mbtSeeds`); the seed is always printed), `AXE_MBT_PATH` with `AXE_MBT_REPLAY` (replay one
 shrunk failure: the run's path and the commands' own) and `AXE_MBT_REPORT`
 (a directory for each model's coverage report, `<model>.json` and
 `<model>.md`: states, transitions, guards, invariants, faults, sequences and

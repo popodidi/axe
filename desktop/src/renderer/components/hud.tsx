@@ -286,6 +286,20 @@ export function Hud({
     void openBot(only);
   }, [noChat, creating, conn.status, active, openBot]);
 
+  // A chat or thread restored from saved view state (`ui-state.ts`) that is
+  // gone by the first chat list: the default chat, or the chat without it.
+  const checkedRestored = useRef(false);
+  useEffect(() => {
+    if (checkedRestored.current || !chats.isReady || !chats.data) return;
+    checkedRestored.current = true;
+    const s = store.getState();
+    if (s.chatId !== null && !chats.data.some((c) => c.id === s.chatId && !isThread(c))) {
+      s.setChat(null);
+    } else if (s.threadId !== null && !chats.data.some((c) => c.id === s.threadId && c.parent_chat_id === s.chatId)) {
+      s.closeThread();
+    }
+  }, [chats.isReady, chats.data, store]);
+
   useEffect(() => {
     if (chatId === null && list.length) store.getState().setChat(pickDefault(list, me));
   }, [chatId, list, me, store]);

@@ -15,7 +15,7 @@ import { shellEnv } from "./cli/shell-env";
 import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
 import { draftKey } from "./drafts";
-import type { WorkspaceStore } from "./workspace-store";
+import type { ProfileStateStore } from "./profile-state-store";
 import type { BrowserViewManager } from "./browser-views";
 import type { ComponentViewManager } from "./component-views";
 import type { HubIpcBridge, WebContentsLike } from "./hub/hub-ipc-bridge";
@@ -73,7 +73,9 @@ export type IpcDeps = {
   hub?: HubIpcBridge;
   drafts: DraftStore;
   /** Per-profile canvas workspace persistence; absent: returns null. */
-  workspaces?: WorkspaceStore;
+  workspaces?: ProfileStateStore;
+  /** Per-profile companion/view state (`src/renderer/ui-state.ts`); absent: returns null. */
+  uiStates?: ProfileStateStore;
   /** Main-managed isolated WebContentsView manager for `axe.browser` panes. */
   browserViews?: BrowserViewManager;
   /** Main-managed isolated WebContentsView manager for Tier-2 generated components. */
@@ -190,6 +192,16 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     try {
       const [id, p] = validate.hubSetPaused(subId, paused);
       d.hub.setPaused(e.sender.id, id, p);
+    } catch {
+      // Invalid: dropped.
+    }
+  });
+  handle(CH.getUiState, guard(() => d.uiStates?.get(P.activator.state.activeId ?? "none") ?? null));
+  ipc.on(CH.setUiState, (e, state) => {
+    if (!validSender(e.senderFrame, d.app) || !d.uiStates) return;
+    try {
+      const [clean] = validate.uiState(state);
+      d.uiStates.set(P.activator.state.activeId ?? "none", clean);
     } catch {
       // Invalid: dropped.
     }

@@ -17,7 +17,8 @@ run-name: release-gate ${{ inputs.candidate_sha != '' && inputs.candidate_sha ||
 #   - Native macOS arm64 probe (macos-15 Rust tests + desktop test:macos probe
 #     with honest capability reporting; never claims Linux-as-Mac).
 #   - Self-contained synthetic real-clock profiling (web/perf + desktop/perf
-#     --gate-mode + scripts/perf_gate.py) with raw traces deleted before exit.
+#     --gate-mode + scripts/perf_gate.py) with raw traces deleted before exit;
+#     a measurement invalid only by profiler overhead is retaken once.
 #
 # Stage 1 vs Stage 2 (P4) coverage boundary is emitted explicitly in the
 # sanitized release-gate-evidence.json artifact. Rolling edge (image.yml) is
@@ -363,13 +364,27 @@ jobs:
           if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.calibration_probe_only }}" != "true" ]; then
             cal_flag=(--require-hosted-calibration)
           fi
-          node web/perf/adapter.mjs run \
-            --gate-mode \
-            --out "$RUNNER_TEMP/perf-web" \
-            --seed "${{ needs.candidate-meta.outputs.mbt_seed }}" \
-            --baseline web/perf/baseline.ubuntu-xvfb.json \
-            "${cal_flag[@]}"
-          cp "$RUNNER_TEMP/perf-web/verdict.json" "$RUNNER_TEMP/perf-verdicts/web-verdict.json"
+          measure() {
+            node web/perf/adapter.mjs run \
+              --gate-mode \
+              --out "$1" \
+              --seed "${{ needs.candidate-meta.outputs.mbt_seed }}" \
+              --baseline web/perf/baseline.ubuntu-xvfb.json \
+              "${cal_flag[@]}"
+          }
+          # A measurement blocked_invalid only by profiler overhead above the
+          # baseline maximum (runner noise) is retaken once; both verdicts are
+          # kept. Any other invalidity or a regressed metric fails as before.
+          out="$RUNNER_TEMP/perf-web"
+          rc=0; measure "$out" || rc=$?
+          if [ "$rc" -eq 3 ] && python3 scripts/perf_gate.py retake-eligible --verdict "$out/verdict.json"; then
+            echo "::warning::web perf measurement invalid by profiler overhead; retaking it once"
+            cp "$out/verdict.json" "$RUNNER_TEMP/perf-verdicts/web-verdict-first-attempt.json"
+            out="$RUNNER_TEMP/perf-web-retake"
+            rc=0; measure "$out" || rc=$?
+          fi
+          if [ -f "$out/verdict.json" ]; then cp "$out/verdict.json" "$RUNNER_TEMP/perf-verdicts/web-verdict.json"; fi
+          exit "$rc"
       - name: Run desktop real-clock synthetic perf gate under xvfb
         run: |
           set -euo pipefail
@@ -378,17 +393,29 @@ jobs:
           if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.calibration_probe_only }}" != "true" ]; then
             cal_flag=(--require-hosted-calibration)
           fi
-          xvfb-run -a node desktop/perf/adapter.mjs run \
-            --gate-mode \
-            --out "$RUNNER_TEMP/perf-desktop" \
-            --seed "${{ needs.candidate-meta.outputs.mbt_seed }}" \
-            --baseline desktop/perf/baseline.ubuntu-xvfb.json \
-            "${cal_flag[@]}"
-          cp "$RUNNER_TEMP/perf-desktop/verdict.json" "$RUNNER_TEMP/perf-verdicts/desktop-verdict.json"
+          measure() {
+            xvfb-run -a node desktop/perf/adapter.mjs run \
+              --gate-mode \
+              --out "$1" \
+              --seed "${{ needs.candidate-meta.outputs.mbt_seed }}" \
+              --baseline desktop/perf/baseline.ubuntu-xvfb.json \
+              "${cal_flag[@]}"
+          }
+          # Same single retake as the web step.
+          out="$RUNNER_TEMP/perf-desktop"
+          rc=0; measure "$out" || rc=$?
+          if [ "$rc" -eq 3 ] && python3 scripts/perf_gate.py retake-eligible --verdict "$out/verdict.json"; then
+            echo "::warning::desktop perf measurement invalid by profiler overhead; retaking it once"
+            cp "$out/verdict.json" "$RUNNER_TEMP/perf-verdicts/desktop-verdict-first-attempt.json"
+            out="$RUNNER_TEMP/perf-desktop-retake"
+            rc=0; measure "$out" || rc=$?
+          fi
+          if [ -f "$out/verdict.json" ]; then cp "$out/verdict.json" "$RUNNER_TEMP/perf-verdicts/desktop-verdict.json"; fi
+          exit "$rc"
       - name: Delete raw profiling directories before exit
         if: always()
         run: |
-          rm -rf "$RUNNER_TEMP/perf-web" "$RUNNER_TEMP/perf-desktop"
+          rm -rf "$RUNNER_TEMP/perf-web" "$RUNNER_TEMP/perf-desktop" "$RUNNER_TEMP/perf-web-retake" "$RUNNER_TEMP/perf-desktop-retake"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

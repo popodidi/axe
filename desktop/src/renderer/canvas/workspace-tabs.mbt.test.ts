@@ -5,7 +5,7 @@
  * lossless v1 -> v2 migration, and serialize/hydrate restart round-trips.
  */
 import { describe, expect, it } from "vitest";
-import { Coverage, fc, mbtConfig } from "@axe-os/ui/testing";
+import { Coverage, fc, mbtConfig, mbtSeeds } from "@axe-os/ui/testing";
 import { collectPaneIds, hasPane } from "../../shared/canvas/split-tree";
 import {
   createWorkspaceStore,
@@ -33,8 +33,8 @@ type Real = {
   store: WorkspaceStoreApi;
 };
 
-const SEED = Number(process.env.AXE_MBT_SEED ?? 20261219);
-const config = mbtConfig({ cases: 120, seed: SEED });
+// Pinned; AXE_MBT_SEED explores, then this seed runs too (mbtSeeds).
+const config = mbtConfig({ cases: 120, seed: 20261219 });
 const PLACEMENTS: TabRailPlacement[] = ["top", "left", "right", "bottom"];
 
 const cov = new Coverage("workspace-tabs", {
@@ -349,7 +349,7 @@ describe("Canvas Workspace Tabs (MBT)", () => {
       { maxCommands: 24 },
     );
 
-    fc.assert(
+    for (const seed of mbtSeeds(config)) fc.assert(
       fc.property(cmds, (seq) => {
         const store = createWorkspaceStore();
         const s = store.getState();
@@ -363,7 +363,7 @@ describe("Canvas Workspace Tabs (MBT)", () => {
         cov.state(stateOf(model));
         fc.modelRun(() => ({ model, real }), seq);
       }),
-      { numRuns: config.cases, seed: config.seed },
+      { numRuns: config.cases, seed },
     );
 
     const missing = cov.missing();

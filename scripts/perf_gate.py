@@ -10,6 +10,9 @@ Independently portable OSS helper (Python 3.11+ stdlib only) supporting:
     against a same-environment baseline.json and emit a sanitized verdict.json.
   - `summarize`: Produce summary.json and update checkpoint.json from observations.jsonl
     and control.jsonl when running in self-contained gate mode.
+  - `retake-eligible`: Exit 0 only when a verdict.json is `blocked_invalid` solely because
+    the profiler's discovery overhead exceeded the baseline maximum (no other validity
+    error and no blocking regression), so a gate may retake that measurement once.
 
 Design invariants:
   1. Pure numeric comparison NEVER infers causal proof: `comparison_evidence` (numeric
@@ -1000,6 +1003,46 @@ def _cmd_summarize(args: argparse.Namespace) -> int:
     return 0
 
 
+OVERHEAD_EXCEEDED_PREFIX = "candidate discovery overhead ("
+
+
+def retake_reason(verdict: dict[str, Any]) -> str | None:
+    """None when `verdict` is blocked_invalid only by discovery overhead above the maximum.
+
+    Otherwise the reason a retake is not allowed: any other verdict, any other validity
+    error (missing control pass, calibration, environment, budget, synthetic data) or
+    any blocking metric over its ceiling keeps the verdict as it is.
+    """
+    if verdict.get("verdict") != "blocked_invalid":
+        return f"verdict is {verdict.get('verdict')!r}, not 'blocked_invalid'"
+    checks = verdict.get("validity_checks") if isinstance(verdict.get("validity_checks"), dict) else {}
+    if checks.get("overhead_ok") is not False:
+        return "discovery overhead was within the maximum"
+    errors = checks.get("errors") if isinstance(checks.get("errors"), list) else []
+    others = [e for e in errors if not (isinstance(e, str) and e.startswith(OVERHEAD_EXCEEDED_PREFIX))]
+    if not errors or others:
+        return f"other validity errors: {others or ['none recorded']}"
+    summary = verdict.get("summary") if isinstance(verdict.get("summary"), dict) else {}
+    regressed = sum(int(summary.get(k) or 0) for k in ("blocking_regressed_proven", "blocking_regressed_unproven"))
+    if regressed:
+        return f"{regressed} blocking metric(s) regressed"
+    return None
+
+
+def _cmd_retake_eligible(args: argparse.Namespace) -> int:
+    try:
+        verdict = json.loads(args.verdict.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"not eligible for a retake: cannot read verdict: {exc}")
+        return 1
+    reason = retake_reason(verdict if isinstance(verdict, dict) else {})
+    if reason is None:
+        print("eligible for one retake: blocked_invalid only by discovery overhead above the maximum")
+        return 0
+    print(f"not eligible for a retake: {reason}")
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Noise-aware performance baseline comparator and gate verdict helper.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1024,6 +1067,13 @@ def main(argv: list[str] | None = None) -> int:
     p_sum.add_argument("--warmup-s", type=float, default=0.0, help="Warmup seconds to discard")
     p_sum.add_argument("--warmup-iters", type=int, default=2, help="Warmup iterations to discard")
     p_sum.set_defaults(func=_cmd_summarize)
+
+    p_ret = sub.add_parser(
+        "retake-eligible",
+        help="Exit 0 when verdict.json is blocked_invalid only by discovery overhead (one retake allowed)",
+    )
+    p_ret.add_argument("--verdict", required=True, type=Path, help="Path to verdict.json")
+    p_ret.set_defaults(func=_cmd_retake_eligible)
 
     args = parser.parse_args(argv)
     return int(args.func(args))
