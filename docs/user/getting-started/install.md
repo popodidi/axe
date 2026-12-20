@@ -98,7 +98,10 @@ also when run through the PATH link the app makes) updates with the app:
 there `axe upgrade` changes nothing and fails with "axe is managed by Axe;
 update via Axe → Check for Updates", and the daily hint is off. An
 `axe` installed any other way upgrades as above, beside Desktop's.
-A release can need more than the binary: from v0.11.0 to v0.12, follow
+A release can need more than the binary: see
+[Upgrade to v0.15](upgrade-to-v0.15.md),
+[Upgrade to v0.14](upgrade-to-v0.14.md),
+[Upgrade to v0.13](upgrade-to-v0.13.md), and
 [Upgrade to v0.12](upgrade-to-v0.12.md) (new keys, back up first).
 For an air-gapped shell, switch the release check off with the environment:
 
