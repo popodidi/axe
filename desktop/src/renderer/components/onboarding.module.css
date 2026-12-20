@@ -17,16 +17,8 @@
   border-bottom: var(--border-subtle);
 }
 .headerTitle {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
   color: var(--text-tertiary);
   font-size: var(--text-label);
-}
-/* The Axe logo (AppMark: Dark or Light Graphite per theme). */
-.headerMark {
-  width: 1.5em;
-  height: 1.5em;
 }
 .headerRight {
   display: flex;
@@ -196,7 +188,7 @@
   font-size: var(--text-h2);
   line-height: var(--lh-h2);
   font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-wordmark);
+  letter-spacing: var(--tracking-heading);
 }
 /* Step 2's one ready runtime: read-only, as metadata. */
 .badge {

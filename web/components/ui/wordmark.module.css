@@ -1,15 +1,11 @@
 .wordmark {
   font-family: var(--font-body);
-  letter-spacing: var(--tracking-wordmark);
-  white-space: nowrap;
-}
-
-.name {
-  font-weight: var(--weight-semibold);
-  color: var(--text-primary);
-}
-
-.product {
   font-weight: var(--weight-regular);
-  color: var(--wordmark-secondary);
+  letter-spacing: var(--tracking-wordmark);
+  /* The tight tracking is for the letters; the gap before "OS" stays a
+     plain word space. */
+  word-spacing: calc(-1 * var(--tracking-wordmark));
+  -webkit-text-stroke: var(--stroke-wordmark) currentcolor;
+  color: var(--text-primary);
+  white-space: nowrap;
 }

@@ -17,8 +17,6 @@
   --surface-overlay: #242424;
 
   --text-primary: #f5f6f8;
-  /* Axe OS wordmark: the product name ("OS") beside "Axe". */
-  --wordmark-secondary: #8a8a8a;
   --text-secondary: #b9bbc0;
   --text-tertiary: #a0a0a0;
   --text-disabled: #777777;
@@ -53,10 +51,11 @@
   --red-bg: var(--status-danger-bg);
   --green-bg: var(--status-success-bg);
 
-  /* Axe OS: Inter, self-hosted by next/font (--font-inter, app/layout.tsx);
-     system sans until it loads. Mono stays on the system stack. */
+  /* Axe OS: the axe-os.io site's type. Inter (--font-inter) and DM Mono
+     (--font-dm-mono) come from fonts.css, which the portal loads; without
+     it (Axe Desktop) both stay on the system stacks. */
   --font-body: var(--font-inter, -apple-system), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --font-mono: var(--font-dm-mono, ui-monospace), ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
   --text-h1: 24px;
   --text-h2: 18px;
   --text-h3: 16px;
@@ -77,7 +76,10 @@
   --lh-caption: 15px;
   --tracking-heading: -0.025em;
   --tracking-label: 0;
-  --tracking-wordmark: -0.045em;
+  /* The Axe OS wordmark, as axe-os.io's header: Inter Regular at tight
+     tracking, thickened with a hairline stroke. */
+  --tracking-wordmark: -0.07em;
+  --stroke-wordmark: 0.034em;
 
   /* Explicit micro-spacing; retain the old numbered scale for consumers. */
   --space-2px: 2px;
@@ -142,7 +144,6 @@
   --surface-selected: #ededed;
   --surface-overlay: #ffffff;
   --text-primary: #161719;
-  --wordmark-secondary: #707070;
   --text-secondary: #494c52;
   --text-tertiary: #666666;
   --text-disabled: #929292;

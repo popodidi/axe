@@ -49,7 +49,7 @@
 }
 .groupHead {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--space-1);
   padding: 0 var(--space-1) var(--space-4px);
@@ -57,16 +57,6 @@
   line-height: var(--lh-caption);
   font-weight: var(--weight-semibold);
   color: var(--text-secondary);
-}
-/* Axe (this Mac) with the Axe logo (AppMark: Dark or Light Graphite per theme). */
-.groupName {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4px);
-}
-.groupMark {
-  width: 1.5em;
-  height: 1.5em;
 }
 .groupHint {
   font-weight: var(--weight-regular);
@@ -170,7 +160,7 @@
 }
 .paneHead {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-2) var(--space-12px) var(--space-3);
@@ -219,7 +209,7 @@
   line-height: var(--lh-control);
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-12px);
@@ -247,7 +237,7 @@
 .row,
 .switchRow {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
   min-height: var(--control-height-default);

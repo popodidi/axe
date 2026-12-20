@@ -31,7 +31,6 @@ import {
   choices,
   ThemeToggle,
   Wordmark,
-  AppMark,
   cx,
   layerOpen,
   ActionMenu,
@@ -812,7 +811,6 @@ export default function Dashboard() {
       <aside id="app-nav" className={styles.nav} inert={overlay}>
         <div className={styles.brandRow}>
           <div className={styles.brand}>
-            <AppMark className={styles.brandMark} />
             <div className={styles.brandText}>
               <div className={styles.brandName}>
                 <Wordmark />

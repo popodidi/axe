@@ -282,7 +282,7 @@ at another GitHub API (the end-to-end check's fake), prompting only.
 | `src/main/settings.ts` | App settings (`settings.json`): theme, update channel (the companion's side and width are per profile, in `profiles.json`) |
 | `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
 | `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, TanStack Query (server data), Zustand (companion state) |
-| `build/` | The app icon, Dark Graphite (`icon.icns` from the padded Dock art, `icon.ico`, `icons/` for Linux and the window icon), drawn from the brand art in `brand/` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon and the in-app logo tiles); `src/main/app-icon.test.ts` fails when they drift |
+| `build/` | The app icon, Dark Graphite (`icon.icns` from the padded Dock art, `icon.ico`, `icons/` for Linux and the window icon), drawn from the brand art in `brand/` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |
 | `src/shared/` | Wire types (type-only from `web/lib/api.ts`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |
 
 ## Checks

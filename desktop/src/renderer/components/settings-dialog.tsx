@@ -30,7 +30,7 @@
  * URL, key or node setting on the active profile reconnects it (Main runs
  * the switch sequence again).
  */
-import { AlertDialog, Alert, AppMark, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
+import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
 import { useEffect, useState } from "react";
 import type { SettingsSection } from "../../shared/ipc";
 import { shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type Theme, type CompanionSide } from "../../shared/profiles";
@@ -462,10 +462,7 @@ export function SettingsDialog({
           </div>
           <div className={styles.group}>
             <div className={styles.groupHead}>
-              <span className={styles.groupName}>
-                <AppMark className={styles.groupMark} />
-                Axe
-              </span>
+              <span>Axe</span>
               <span className={styles.groupHint}>This Mac</span>
             </div>
             {APP_SECTIONS.map(([id, label]) => (
