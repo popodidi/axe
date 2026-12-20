@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { eventually } from "../test/render";
+import { eventually, settle } from "../test/render";
 import { FakeMic, MockApi } from "../test/mock-api";
 import { App } from "./app";
 import { createWorkspaceStore } from "./workspace-store";
@@ -18,6 +18,9 @@ function mountControlPlaneApp(api: MockApi) {
 }
 
 async function openControlPlaneViaCmdk(opts?: { newTab?: boolean; viaKeyboard?: boolean }) {
+  // Flush the profile-activation commit's effects first: its reset of
+  // ⌘K (app.tsx, on activeId change) must not land after the click.
+  await settle();
   fireEvent.click(screen.getByTestId("chrome-search"));
   await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
   const box = screen.getByRole("combobox");

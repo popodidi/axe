@@ -24,8 +24,15 @@
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "fast-check": "^4.11.0",
+    "katex": "^0.19.1",
     "lowlight": "^3.3.0",
-    "postcss-value-parser": "^4.2.0"
+    "mermaid": "^11.17.2",
+    "postcss-value-parser": "^4.2.0",
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "rehype-sanitize": "^6.0.0",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0"
   },
   "peerDependencies": {
     "react": "^19.2.0",

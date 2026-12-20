@@ -1,12 +1,12 @@
 "use client";
-// A ```mermaid fence in Markdown (app/markdown.tsx), drawn as a diagram.
+// A ```mermaid fence in Markdown (markdown.tsx), drawn as a diagram.
 // Mermaid is imported only when a diagram mounts, so pages without one load
 // none of it. It runs with securityLevel "strict" (labels are sanitized, no
-// click handlers) and SVG text labels, themed from the portal tokens and
+// click handlers) and SVG text labels, themed from the Quiet tokens and
 // redrawn on the light/dark switch. Until it draws, and when the source does not
-// parse, the fence shows as a code block (plus an error line on failure).
+// parse, the fence shows as a code block, plus Mermaid's full error on failure.
 import { useEffect, useId, useState } from "react";
-import { useTheme } from "../../lib/theme";
+import { useLightTheme } from "./theme";
 import { CodeBlock } from "./code-block";
 import styles from "./mermaid-diagram.module.css";
 
@@ -77,7 +77,7 @@ function luminance(color: string): number | undefined {
   const m = getComputedStyle(probe).color.match(/[\d.]+/g);
   probe.remove();
   if (!m || m.length < 3) return undefined;
-  const [r, g, b] = m.slice(0, 3).map((c) => {
+  const [r = 0, g = 0, b = 0] = m.slice(0, 3).map((c) => {
     const x = Number(c) / 255;
     return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
   });
@@ -130,7 +130,7 @@ async function draw(id: string, source: string): Promise<string> {
 }
 
 export function MermaidDiagram({ source }: { source: string }) {
-  const [light] = useTheme();
+  const light = useLightTheme();
   const id = `mermaid-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [state, setState] = useState<State>(null);
   useEffect(() => {
@@ -162,9 +162,12 @@ export function MermaidDiagram({ source }: { source: string }) {
         <code className="language-mermaid">{source}</code>
       </CodeBlock>
       {state && (
-        <p className={styles.error} role="note">
-          Diagram not rendered: {state.error.split("\n")[0]}
-        </p>
+        <div className={styles.error} role="note">
+          <p>Diagram not rendered</p>
+          {/* Mermaid's whole message: the line, a caret under the offending
+              token and what it expected. */}
+          <pre className={styles.detail}>{state.error.trim()}</pre>
+        </div>
       )}
     </div>
   );

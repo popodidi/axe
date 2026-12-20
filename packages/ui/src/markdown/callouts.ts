@@ -1,8 +1,8 @@
 // GitHub alert blockquotes (`> [!NOTE]`, TIP, IMPORTANT, WARNING, CAUTION)
-// for app/markdown.tsx. Runs after rehype-sanitize, on the sanitized tree: a
+// for the shared Markdown (markdown.tsx). Runs after rehype-sanitize, on the sanitized tree: a
 // blockquote whose first paragraph opens with a marker line loses the marker
 // and gets `data-callout="<type>"`, which the Markdown renderer draws as a
-// callout (components/ui/callout.tsx). Markdown cannot set that property
+// callout (callout.tsx). Markdown cannot set that property
 // itself, since raw HTML is not rendered and sanitizing runs first.
 import type { Element, Root } from "hast";
 
@@ -25,7 +25,7 @@ function callout(quote: Element): CalloutType | undefined {
   if (p.children.every((c) => c.type === "text" && c.value.trim() === "")) {
     quote.children.splice(quote.children.indexOf(p), 1);
   }
-  return m[1].toLowerCase() as CalloutType;
+  return m[1]!.toLowerCase() as CalloutType;
 }
 
 export function rehypeCallouts() {

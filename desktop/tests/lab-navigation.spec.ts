@@ -885,3 +885,91 @@ test("deferred read-induced thread reorder stays stable while active and animate
   );
   expect(reducedAnims2).toBe(0);
 });
+
+test("bot switch expand/collapse and selection pill run on the compositor: transform/opacity only, no layout bounce", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByTestId("chat-surface")).toBeVisible();
+  await seedCrowdedWorkspace(page);
+  // Give eng-lead (id 2) four read threads too, so a switch collapses one sublayer and expands another.
+  await page.evaluate(() => {
+    const w = window as unknown as { lab: { api: { chats: Array<Record<string, unknown>>; emit(e: unknown): void } } };
+    const ops = w.lab.api.chats.find((c) => c.id === 1)!;
+    const threads = [0, 1, 2, 3].map((i) => ({
+      ...ops,
+      id: 2000 + i,
+      title: `Eng thread ${i + 1}`,
+      kind: "thread",
+      unread: 0,
+      status: "idle",
+      parent_chat_id: 2,
+      root_message_id: 200,
+      thread_summary: null,
+      updated_at: `2026-12-18T0${8 - i}:00:00Z`,
+      members: (ops.members as Array<Record<string, unknown>>).map((m) =>
+        m.principal === "bot:ops-bot" ? { ...m, principal: "bot:eng-lead" } : m,
+      ),
+    }));
+    w.lab.api.chats = [
+      ...w.lab.api.chats.map((c) => (c.id === 2 ? { ...c, unread: 0, thread_summary: { total: 4, unread: 0, working: 0 } } : c)),
+      ...threads,
+    ];
+    w.lab.api.emit({ type: "resync" });
+  });
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+  const rail = page.getByTestId("chat-rail");
+  await rail.locator('button[data-chat-id="1"]').click();
+  await expect(page.getByTestId("chat-threads-collapse-1")).toHaveAttribute("data-expanded", "true");
+  await page.waitForTimeout(450);
+
+  for (const to of [2, 1, 2]) {
+    const r = await page.evaluate(async (to: number) => {
+      const railEl = document.querySelector('[data-testid="chat-rail"]')!;
+      const btn = railEl.querySelector<HTMLButtonElement>(`li[data-reorder-key] button[data-chat-id="${to}"]`)!;
+      const below = railEl.querySelector('li[data-reorder-key] button[data-chat-id="3"]')!;
+      const pill = railEl.querySelector('[data-testid="sidebar-selection-pill"]')!;
+      btn.click();
+      await new Promise((done) => requestAnimationFrame(() => done(null)));
+      // Every running rail animation: motion is WAAPI transform/opacity; CSS transitions are colour-only.
+      const layoutProps = /^(height|width|top|left|bottom|right|grid-template-rows|margin|padding|inset|max-height|min-height)/;
+      const bad: string[] = [];
+      let motion = 0;
+      for (const a of railEl.getAnimations({ subtree: true })) {
+        if (a instanceof CSSTransition) {
+          if (layoutProps.test(a.transitionProperty)) bad.push(`transition:${a.transitionProperty}`);
+          continue;
+        }
+        const effect = a.effect as KeyframeEffect;
+        for (const kf of effect.getKeyframes()) {
+          for (const k of Object.keys(kf)) {
+            if (["offset", "computedOffset", "easing", "composite"].includes(k)) continue;
+            if (k !== "transform" && k !== "opacity") bad.push(`${(effect.target as Element)?.className}:${k}`);
+          }
+        }
+        motion++;
+      }
+      const pillMoving = pill.getAnimations().some((a) => !(a instanceof CSSTransition) && a.playState === "running");
+      // The row below both sublayers moves one way only (no lag bounce between collapse and expand).
+      const tops: number[] = [];
+      const t0 = performance.now();
+      while (performance.now() - t0 < 420) {
+        tops.push(below.getBoundingClientRect().top);
+        await new Promise((done) => requestAnimationFrame(() => done(null)));
+      }
+      const steps = tops.slice(1).map((t, i) => t - tops[i]);
+      const up = steps.some((d) => d < -0.5);
+      const down = steps.some((d) => d > 0.5);
+      return { bad, motion, pillMoving, bounce: up && down };
+    }, to);
+    expect(r.bad).toEqual([]);
+    expect(r.motion).toBeGreaterThan(3);
+    expect(r.pillMoving).toBe(true);
+    expect(r.bounce).toBe(false);
+    await page.waitForTimeout(120);
+    const pillBox = await page.getByTestId("sidebar-selection-pill").boundingBox();
+    const target = await rail.locator(`[data-selection-target="c:${to}"]`).boundingBox();
+    expect(Math.abs(pillBox!.y - target!.y)).toBeLessThanOrEqual(1.5);
+    await expect(page.getByTestId(`chat-threads-collapse-${to}`)).toHaveAttribute("data-expanded", "true");
+  }
+});

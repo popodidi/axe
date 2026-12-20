@@ -37,3 +37,12 @@
   gap: var(--space-2);
   padding: 0 var(--space-4) var(--space-4);
 }
+
+/* The Markdown lab (markdown.tsx): one doc column. */
+.doc {
+  min-height: 100vh;
+  padding: var(--space-3);
+  background: var(--surface-base);
+  color: var(--text-primary);
+  font: var(--type-body);
+}

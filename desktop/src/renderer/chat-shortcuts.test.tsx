@@ -171,8 +171,9 @@ describe("Hideable side chat, top-bar controls, and app-scoped shortcuts (task 4
     const app = mountFull(api, { form: "pill", width: 430, side: "left" });
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
 
-    // Legacy pill migrates to hidden with no HUD pill; side/width preserved.
-    expect(app.hud.getState()).toMatchObject({ form: "hidden", side: "left", width: 430 });
+    // Legacy pill migrates to hidden with no HUD pill; side/width preserved
+    // (they come from the profile, which loads after the HUD mounts).
+    await eventually(() => expect(app.hud.getState()).toMatchObject({ form: "hidden", side: "left", width: 430 }));
     expect(screen.queryByTestId("hud-pill")).toBeNull();
 
     // Open an independent canvas axe.chat pane while main chat is hidden -> main chat stays hidden!

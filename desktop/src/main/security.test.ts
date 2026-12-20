@@ -1,5 +1,6 @@
 /** The window's security settings and the frame check, as configured. */
 import { describe, expect, it } from "vitest";
+import viteConfig from "../../electron.vite.config";
 import { WEB_PREFERENCES, allowedExternal, csp, isAppUrl, validSender } from "./security";
 
 describe("security boundary", () => {
@@ -15,6 +16,18 @@ describe("security boundary", () => {
     expect(c).toContain("object-src 'none'");
     expect(c).toMatch(/img-src [^;]*axe-blob:/);
     expect(csp("http://localhost:5173/")).toContain("script-src 'self' http://localhost:5173");
+  });
+
+  it("never inlines a font the CSP's font-src would refuse", () => {
+    // font-src is 'self' only: KaTeX's fonts must ship as files, not data: URIs.
+    expect(csp()).toMatch(/font-src 'self'(;|$)/);
+    const inline = (viteConfig as { renderer?: { build?: { assetsInlineLimit?: unknown } } }).renderer?.build?.assetsInlineLimit;
+    expect(typeof inline).toBe("function");
+    const limit = inline as (file: string, content: Buffer) => boolean | undefined;
+    for (const font of ["KaTeX_Size3-Regular.woff2", "KaTeX_Main-Regular.woff", "KaTeX_Math-Italic.ttf"]) {
+      expect(limit(font, Buffer.alloc(100))).toBe(false);
+    }
+    expect(limit("icon.svg", Buffer.alloc(100))).toBeUndefined();
   });
 
   it("recognizes only the app's renderer", () => {

@@ -1,0 +1,190 @@
+"use client";
+// The one Markdown renderer of the axe UIs (the portal and Axe Desktop): GFM,
+// sanitized (no raw HTML), callouts (`> [!NOTE]`), math (`$...$`, `$$...$$`,
+// ```math, KaTeX), ```mermaid diagrams and code highlighting. KaTeX and
+// Mermaid load only when a formula or diagram mounts. An app brings only its
+// own behaviour: links, images, ref chips, a code block with Copy, extra
+// remark plugins, through props.
+import { createContext, createElement, useContext, type ComponentProps, type ComponentType } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type UrlTransform } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import rehypeSanitize, { defaultSchema, type Options as Schema } from "rehype-sanitize";
+import rehypeHighlight from "rehype-highlight";
+import type { Element, ElementContent } from "hast";
+import type { PluggableList } from "unified";
+import { Table } from "../components/table";
+import { rehypeHeadingIds } from "../lib/doc-toc";
+import { Callout } from "./callout";
+import { rehypeCallouts, type CalloutType } from "./callouts";
+import { CodeBlock } from "./code-block";
+import { MathFormula } from "./math-formula";
+import { remarkMathSafe } from "./math";
+import { MermaidDiagram } from "./mermaid-diagram";
+import { Prose } from "./prose";
+
+// rehype-highlight registers every common grammar each time a processor
+// attaches it, and react-markdown builds its processor on every render:
+// about 0.6 ms per message, most of a chat message's render. One
+// transformer, made once, serves every render.
+const highlight = rehypeHighlight();
+const rehypeHighlightOnce = () => highlight;
+
+// A store blob embed by sha: `![alt](blob:<sha256>)`.
+const BLOB_EMBED = /^blob:[0-9a-f]{64}$/i;
+
+// Keep a well-formed `blob:<sha256>` image source; every other URL goes
+// through react-markdown's safe-protocol filter.
+export const markdownUrlTransform: UrlTransform = (url, key) =>
+  key === "src" && BLOB_EMBED.test(url.trim()) ? url.trim() : defaultUrlTransform(url);
+
+export type MarkdownAllow = {
+  // More URL schemes a link may use (Desktop's typed refs: `task:42`).
+  hrefProtocols?: readonly string[];
+  // More properties (hast names) an element may keep (`span: ["dataAxeRef"]`).
+  attributes?: Readonly<Record<string, readonly string[]>>;
+};
+
+// The default schema plus `blob:` image sources and an app's `allow`.
+function sanitizeSchema(allow: MarkdownAllow | undefined): Schema {
+  const protocols = defaultSchema.protocols ?? {};
+  const attributes = { ...defaultSchema.attributes };
+  for (const [tag, names] of Object.entries(allow?.attributes ?? {})) {
+    attributes[tag] = [...(attributes[tag] ?? []), ...names];
+  }
+  return {
+    ...defaultSchema,
+    attributes,
+    protocols: {
+      ...protocols,
+      href: [...(protocols.href ?? []), ...(allow?.hrefProtocols ?? [])],
+      src: [...(protocols.src ?? []), "blob"],
+    },
+  };
+}
+const DEFAULT_SCHEMA = sanitizeSchema(undefined);
+
+const text = (n: ElementContent): string =>
+  n.type === "text" ? n.value : n.type === "element" ? n.children.map(text).join("") : "";
+const isLanguage = (code: Element | undefined, lang: string) => {
+  const cls = code?.properties.className;
+  return Array.isArray(cls) && cls.includes(`language-${lang}`);
+};
+// The source of a ```<lang> fence (`<pre><code class="language-<lang>">`,
+// after sanitizing), or undefined for any other block. Display math
+// (`$$` on its own lines) is a ```math fence by now.
+function fenceSource(pre: Element | undefined, lang: string): string | undefined {
+  const code = pre?.children[0];
+  if (code?.type !== "element" || code.tagName !== "code") return undefined;
+  if (!isLanguage(code, lang)) return undefined;
+  return text(code).replace(/\n$/, "");
+}
+
+// The app's plain code block, for the shared `pre` below.
+const CodeBlockContext = createContext<ComponentType<ComponentProps<"pre">>>(CodeBlock);
+
+// Element components live at module level: an element type that is a new
+// function on each render would remount its subtree every render (a live
+// pane's tick would redraw each diagram and formula from scratch).
+const DEFAULTS: Components = {
+  // In-page anchors stay in the page; other links open a new tab.
+  a: ({ children, node, ...props }) =>
+    props.href?.startsWith("#") ? (
+      <a {...props}>{children}</a>
+    ) : (
+      <a {...props} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    ),
+  table: ({ node, ...props }) => <Table {...props} />,
+};
+
+function SharedPre({ node, ...props }: ComponentProps<"pre"> & ExtraProps) {
+  const codeBlock = useContext(CodeBlockContext);
+  const mermaid = fenceSource(node, "mermaid");
+  if (mermaid !== undefined) return <MermaidDiagram source={mermaid} />;
+  const math = fenceSource(node, "math");
+  if (math !== undefined) return <MathFormula source={math} display />;
+  return createElement(codeBlock, props);
+}
+
+// Code, fences and quotes are always the shared ones.
+const SHARED: Components = {
+  pre: SharedPre,
+  // Inline math (`$...$`, `$$...$$`); a code block's <code> is drawn by `pre`.
+  code: ({ node, ...props }) =>
+    node && isLanguage(node, "math") ? (
+      <MathFormula source={text(node)} display={false} />
+    ) : (
+      <code {...props} />
+    ),
+  blockquote: ({ node, ...props }) => {
+    const type = node?.properties.dataCallout;
+    return typeof type === "string" ? (
+      <Callout type={type as CalloutType}>{props.children}</Callout>
+    ) : (
+      <blockquote {...props} />
+    );
+  },
+};
+
+export type MarkdownProps = {
+  body: string;
+  // Tighter type and spacing (side panes, chat messages).
+  compact?: boolean;
+  // Set as a document on its own page (a doc view).
+  document?: boolean;
+  // Give h1-h3 anchor ids with this prefix (a doc's contents).
+  headingIds?: string;
+  // An app's own class on the prose root, after the shared one.
+  className?: string;
+  // An app's remark plugins, after GFM and math (line breaks, ref words).
+  remarkPlugins?: PluggableList;
+  urlTransform?: UrlTransform;
+  // An app's elements: links, images, ref spans, headings. Code, fences
+  // and quotes stay the shared ones (see `codeBlock`).
+  components?: Omit<Components, "pre" | "code" | "blockquote">;
+  // A plain code block (`<pre>`), for an app's own Copy; not a mermaid or
+  // math fence.
+  codeBlock?: ComponentType<ComponentProps<"pre">>;
+  // Drop raw HTML instead of showing it as text.
+  skipHtml?: boolean;
+  allow?: MarkdownAllow;
+};
+
+export function Markdown({
+  body,
+  compact = false,
+  document = false,
+  headingIds,
+  className,
+  remarkPlugins = [],
+  urlTransform = markdownUrlTransform,
+  components = {},
+  codeBlock: Pre = CodeBlock,
+  skipHtml = false,
+  allow,
+}: MarkdownProps) {
+  return (
+    <CodeBlockContext.Provider value={Pre}>
+      <Prose compact={compact} document={document} className={className}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkMathSafe, ...remarkPlugins]}
+          rehypePlugins={[
+            // Sanitize first: callouts and math work on the sanitized tree.
+            [rehypeSanitize, allow ? sanitizeSchema(allow) : DEFAULT_SCHEMA],
+            rehypeCallouts,
+            rehypeHighlightOnce,
+            ...(headingIds === undefined
+              ? []
+              : [[rehypeHeadingIds, { prefix: headingIds }] as [typeof rehypeHeadingIds, object]]),
+          ]}
+          skipHtml={skipHtml}
+          urlTransform={urlTransform}
+          components={{ ...DEFAULTS, ...components, ...SHARED }}
+        >
+          {body}
+        </ReactMarkdown>
+      </Prose>
+    </CodeBlockContext.Provider>
+  );
+}

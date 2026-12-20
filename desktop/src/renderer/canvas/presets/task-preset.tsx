@@ -8,15 +8,14 @@
  * pane header or status badge in the body.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { Alert, formatTaskStateLabel, fullDate, PaneSection, Skeleton, StatusIcon, Tabs } from "@axe-os/ui";
+import type { Components } from "react-markdown";
+import { Alert, formatTaskStateLabel, fullDate, Markdown, PaneSection, Skeleton, StatusIcon, Tabs } from "@axe-os/ui";
 import type { TaskDetailSnapshot, TaskEventsSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
-import { CanvasMarkdownImage, canvasMarkdownUrlTransform } from "../markdown-media";
+import { CANVAS_MARKDOWN_ALLOW, CanvasMarkdownImage, canvasMarkdownUrlTransform } from "../markdown-media";
 import { TaskRunsSection } from "./task-run-trace";
 import styles from "./task-preset.module.css";
 
@@ -258,16 +257,15 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
       {tab === "spec" && (
         <PaneSection title="Specification">
           {task.detail ? (
-            <div className={styles.spec}>
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                skipHtml
-                urlTransform={canvasMarkdownUrlTransform}
-                components={mdComponents}
-              >
-                {task.detail}
-              </ReactMarkdown>
-            </div>
+            <Markdown
+                  body={task.detail}
+                  compact
+                  className={styles.spec}
+                  skipHtml
+                  urlTransform={canvasMarkdownUrlTransform}
+                  allow={CANVAS_MARKDOWN_ALLOW}
+                  components={mdComponents}
+                />
           ) : (
             <p className={styles.empty}>No specification body.</p>
           )}
