@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 59;
+const SCHEMA_VERSION: i64 = 60;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -251,7 +251,7 @@ fn migrate_labels(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
-fn has_column(tx: &Transaction, table: &str, col: &str) -> Result<bool> {
+pub(crate) fn has_column(tx: &Transaction, table: &str, col: &str) -> Result<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
         params![table, col],
@@ -472,6 +472,8 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     tx.execute_batch(crate::routine::SCHEMA)?;
     tx.execute_batch(crate::rule::SCHEMA)?;
     tx.execute_batch(crate::bot::SCHEMA)?;
+    // v60's table, early: every bot read names it (`bot::BOT_COLS`).
+    tx.execute_batch(crate::node_bind::BOT_NODES)?;
     tx.execute_batch(crate::usage::SCHEMA)?;
     crate::goal::migrate(tx)?;
     migrate_task_fields(tx)?;
@@ -544,6 +546,10 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     // v59: work leases and fence tokens for pushed dispatch (store doc
     // harvis/docs/decisions/axe-multi-node-affinity-dispatch.md, Phase 1).
     tx.execute_batch(crate::lease::SCHEMA)?;
+    // v60: allowed nodes, task pins, service nodes and Stage 1 rules
+    // (same store doc, Phase 2; additive).
+    crate::node_bind::migrate_allowed(tx)?;
+    crate::rule::migrate_on_nodes(tx)?;
     Ok(())
 }
 
@@ -725,6 +731,12 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// to 56 still opens with that binary. v59 only adds `work_leases` and
 /// `work_fence` (`lease.rs`), so a v59 database lowered to 58 still opens
 /// with that binary (which neither reads nor writes them: its nodes pull).
+/// v60 only adds `bot_nodes`, the nullable `tasks.requested_node`,
+/// `tasks.pinned_node`, `services.node` and `rules.on_nodes`
+/// (`node_bind::migrate_allowed`, `rule::migrate_on_nodes`), so a v60
+/// database lowered to 59 still opens with that binary (which runs every
+/// bot on `bots.node`, kept synced to the first allowed node, and ignores
+/// `--on`-only rules' empty `use` lists: see `rule::migrate_on_nodes`).
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }
@@ -1082,6 +1094,16 @@ pub struct Task {
     /// `label:<l>`, rules, subscriptions and filters match them).
     #[serde(default)]
     pub labels: Vec<String>,
+    /// The node it was asked to run on before its first run (`--node`,
+    /// v60): one of its owner's allowed nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub requested_node: Option<String>,
+    /// The node its first run stamped (v60): it runs only there until
+    /// `axe task set --unpin-node --reset-session` (OD-2, OD-3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pinned_node: Option<String>,
 }
 
 impl Task {
@@ -1135,6 +1157,9 @@ impl Task {
                 .map(|j| json_list(&j))
                 .transpose()?,
             labels: json_list(&r.get::<_, String>("labels")?)?,
+            // Absent before v60 (a read during an older migration step).
+            requested_node: r.get("requested_node").unwrap_or(None),
+            pinned_node: r.get("pinned_node").unwrap_or(None),
         })
     }
 
@@ -1619,6 +1644,9 @@ pub struct Fields {
     pub labels: Vec<String>,
     /// The task's `use` list (`axe task add --use`), a `use` event.
     pub uses: Option<Vec<crate::rule::Use>>,
+    /// The node it must run on (`axe task add --node`): one of its owner's
+    /// allowed nodes, a `node` event.
+    pub node: Option<String>,
 }
 
 /// [`add_linked_task`] that also sets the task's [`Fields`]. Each set field is
@@ -1777,6 +1805,9 @@ pub fn add_task_in(
     if let Some(u) = &f.uses {
         set_uses(tx, actor, id, u)?;
     }
+    if let Some(n) = &f.node {
+        request_node(tx, actor, id, Some(n))?;
+    }
     if let Some(g) = goal {
         link_goal(tx, actor, id, g)?;
     }
@@ -1784,6 +1815,67 @@ pub fn add_task_in(
         add_dep_in(tx, actor, id, p)?;
     }
     Ok(id)
+}
+
+/// Sets task `id`'s requested node (`--node`; `None` or `none` clears it):
+/// one of its owner's allowed nodes (G3, refused otherwise), and only
+/// before its first run stamped a pinned node (OD-2). A `node` event.
+fn request_node(tx: &Transaction, actor: &Actor, id: i64, node: Option<&str>) -> Result<()> {
+    let t = crate::node_bind::task_fields(tx, id)?;
+    let new = match node.map(str::trim) {
+        None | Some("" | "none") => None,
+        Some(n) => {
+            let allowed = crate::node_bind::owner_nodes(tx, t.owner.as_deref())?;
+            Some(crate::node_bind::check_allowed(&allowed, n)?)
+        }
+    };
+    if new == t.requested {
+        return Ok(());
+    }
+    if let Some(p) = &t.pinned {
+        bail!(
+            "task {id} already ran on {p} and is pinned there; `axe task set {id} --unpin-node --reset-session` moves it"
+        );
+    }
+    tx.execute(
+        "UPDATE tasks SET requested_node=?2 WHERE id=?1",
+        params![id, new],
+    )?;
+    write_event(
+        tx,
+        actor,
+        id,
+        "node",
+        t.requested.as_deref(),
+        new.as_deref(),
+        None,
+    )?;
+    Ok(())
+}
+
+/// Clears task `id`'s pinned node and its session (`axe task set
+/// --unpin-node --reset-session`, OD-3): the session and worktree on the
+/// old node are abandoned, and Stage 1 places its next run afresh. A
+/// `node` event (`unpinned`) names what was left behind.
+fn unpin_node(tx: &Transaction, actor: &Actor, id: i64) -> Result<bool> {
+    let t = crate::node_bind::task_fields(tx, id)?;
+    let Some(old) = t.pinned else {
+        return Ok(false);
+    };
+    tx.execute("UPDATE tasks SET pinned_node=NULL WHERE id=?1", [id])?;
+    tx.execute("DELETE FROM sessions WHERE task_id=?1", [id])?;
+    write_event(
+        tx,
+        actor,
+        id,
+        "node",
+        Some(&old),
+        None,
+        Some(&format!(
+            "unpinned: its session and worktree on {old} are abandoned; the next run starts a fresh session"
+        )),
+    )?;
+    Ok(true)
 }
 
 fn dedup(ids: &[i64]) -> Vec<i64> {
@@ -2320,6 +2412,12 @@ pub struct Changes {
     pub remove_labels: Vec<String>,
     /// Replaces the task's `use` list; empty clears it.
     pub uses: Option<Vec<crate::rule::Use>>,
+    /// Its requested node before its first run (`--node`; `none` clears).
+    pub node: Option<String>,
+    /// Clears its pinned node and its session (`--unpin-node
+    /// --reset-session`, both required together; OD-3).
+    pub unpin_node: bool,
+    pub reset_session: bool,
 }
 
 /// Applies changes inside an existing transaction. When `expect_claim` is set the
@@ -2387,7 +2485,25 @@ pub fn apply_changes(
         bail!("cannot clear agent pin for an in_progress task under a node claim");
     }
 
+    if c.unpin_node != c.reset_session {
+        bail!(
+            "--unpin-node and --reset-session go together: a task leaves its pinned node only with a fresh session"
+        );
+    }
+    if c.unpin_node && task.state == "in_progress" {
+        bail!(
+            "task {id} is running on its pinned node: stop it first (escalate or wait) to unpin it"
+        );
+    }
     let mut changed = false;
+    if c.unpin_node {
+        changed |= unpin_node(tx, actor, id)?;
+    }
+    if let Some(n) = &c.node {
+        let before = crate::node_bind::task_fields(tx, id)?.requested;
+        request_node(tx, actor, id, Some(n))?;
+        changed |= crate::node_bind::task_fields(tx, id)?.requested != before;
+    }
     if c.reset_runs {
         tx.execute("UPDATE tasks SET runs = 0 WHERE id = ?1", [id])?;
         write_event(

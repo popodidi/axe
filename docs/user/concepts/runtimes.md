@@ -44,6 +44,20 @@ the next entry. `axe rule explain --task 42` shows the selected entry and
 runtime from the last report, including why earlier entries were skipped.
 The node checks health and load again when it claims the task.
 
+**Per node.** Each node has its own runtimes. With a bot allowed on several
+nodes, `--match node=ID` (or `node-label=KEY[=VALUE]`) scopes a rule to runs
+placed on that node, and its entries replace the bot's primary and backup
+there; the node itself is picked first, by `--on` rules (owner only):
+
+```sh
+axe rule add --match bot=ops --on mac --on vm
+axe rule add --match bot=ops --match node=mac --use claude-code:claude-opus-5-5:medium
+```
+
+`axe rule explain --bot ops` shows Stage 1 (the candidate nodes and the
+chosen one) and then this list on the chosen node
+([Two-stage routing](architecture.md)).
+
 For a single task, `axe task add --owner bot:ops --title "Check logs" --agent codex-2`
 accepts a runtime reported on the owner's node or a configured agent.
 A task pin overrides the rule order. If the pinned runtime is unhealthy,

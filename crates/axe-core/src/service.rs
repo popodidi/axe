@@ -480,6 +480,25 @@ pub struct Service {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub labels: Vec<String>,
+    /// The node it runs on (`services.node`, v60; `service set --node`):
+    /// set, one of its owner bot's allowed nodes; `None`, the bot's first
+    /// ([`node_of`]). Services never float between nodes. Never sent to a
+    /// node ([`on_node`]), so one from before v60 still reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub node: Option<String>,
+}
+
+/// The node service `s` runs on: its own node while its owner bot allows
+/// it, else the bot's first allowed node; [`crate::node_bind::UNBOUND`]
+/// for one no bot owns or whose node the bot no longer allows (G3).
+pub fn node_of(conn: &Connection, s: &Service) -> Result<String> {
+    let owner = (!s.bot.is_empty()).then(|| format!("bot:{}", s.bot));
+    let allowed = crate::node_bind::owner_nodes(conn, owner.as_deref())?;
+    Ok(crate::node_bind::narrow(&allowed, s.node.clone())
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| crate::node_bind::UNBOUND.to_string()))
 }
 
 impl Service {
@@ -610,7 +629,7 @@ pub const STALE_SECONDS: i64 = 60;
 const SELECT: &str = "SELECT b.name, (SELECT json_extract(e.body,'$.from') FROM bot_events e
  WHERE e.bot_id=b.id AND e.kind='rename' ORDER BY e.id LIMIT 1), s.name, s.command, s.cwd, s.env, s.restart,
  s.enabled, s.status, s.created_at, s.updated_at, s.schedule, s.tunnel,
- s.tunnel_id, s.labels, s.owner, s.id, s.api_token, s.tunnel_public FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name";
+ s.tunnel_id, s.labels, s.owner, s.id, s.api_token, s.tunnel_public, s.node FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
     let json_col = |i: usize, raw: String| -> rusqlite::Result<Value> {
@@ -649,6 +668,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
         tunnel_id: r.get(13)?,
         tunnel_url: None,
         labels: serde_json::from_str(&r.get::<_, String>(14)?).unwrap_or_default(),
+        node: r.get(19)?,
     })
 }
 
@@ -768,6 +788,10 @@ pub struct Declare {
     /// Labels to add (after the ones it has) and to remove.
     pub label: Vec<String>,
     pub unlabel: Vec<String>,
+    /// The node it runs on (`--node`, one of the owner's allowed nodes);
+    /// `None` keeps the one it has. Required for a new service of a bot
+    /// allowed on several nodes (§1.3).
+    pub node: Option<String>,
 }
 
 /// Declares bot `bot`'s service `name`, or replaces its definition
@@ -886,6 +910,22 @@ pub(crate) fn declare_in(
             );
         }
     }
+    // Its node (store doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md
+    // §1.3): one of the owner's allowed nodes; required with several.
+    let allowed = b.allowed_nodes();
+    let node = match d.node.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => Some(crate::node_bind::check_allowed(&allowed, n)?),
+        None => match old.as_ref().and_then(|o| o.node.clone()).filter(|_| !moved) {
+            Some(n) => Some(n),
+            None if allowed.len() > 1 => bail!(
+                "bot {} is allowed on {} nodes ({}): name the one service {name} runs on with --node",
+                b.name,
+                allowed.len(),
+                allowed.join(", ")
+            ),
+            None => None,
+        },
+    };
     let now = db::now();
     let env = serde_json::to_string(&new.env)?;
     let schedule = new
@@ -893,6 +933,7 @@ pub(crate) fn declare_in(
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
+    let old_node = old.as_ref().and_then(|o| o.node.clone());
     tx.execute(
         "INSERT INTO services (owner, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule, tunnel, api_token, tunnel_public)
          VALUES (?1,?2,?3,?4,?5,?6,1,?7,?7,?8,?9,?10,?11)
@@ -905,7 +946,15 @@ pub(crate) fn declare_in(
     // A token outlives no definition (opt-in) and no owner: the node
     // restarts the service for either and mints a fresh one. A label
     // change restarts nothing and keeps it.
-    if old.as_ref().is_some_and(|o| o.spec != new || moved) {
+    tx.execute(
+        "UPDATE services SET node=?2 WHERE name=?1",
+        params![name, node],
+    )?;
+    let node_moved = old.is_some() && old_node != node;
+    if old
+        .as_ref()
+        .is_some_and(|o| o.spec != new || moved || node_moved)
+    {
         crate::iam::revoke_service(tx, name, remote_now())?;
     }
     if old.is_none() || moved {
@@ -916,7 +965,7 @@ pub(crate) fn declare_in(
         json!({"service":name,"action":action,"owner":owner,"command":new.command,"cwd":new.cwd,
         "env":new.env.keys().collect::<Vec<_>>(),"restart":new.restart,
         "schedule":new.schedule,"tunnel":new.tunnel,"api_token":new.api_token,
-        "tunnel_public":new.tunnel_public})
+        "tunnel_public":new.tunnel_public,"node":node})
         .to_string();
     bot::event(tx, b.id, actor, "service", &body)?;
     // The bot it was taken from hears of it too.
@@ -991,7 +1040,7 @@ fn sync_tunnel(
         (Some(port), Some(t)) if s.enabled && !s.bot.is_empty() => {
             let (owner, name) = (format!("bot:{}", s.bot), format!("{}-{}", s.bot, s.name));
             // The node reporting it, else its bot's node, else the default.
-            let n = crate::node_bind::bot_node(tx, &s.bot)?;
+            let n = node_of(tx, s)?;
             let bound = crate::node_bind::dispatcher_of(&n).map(String::from);
             let held = crate::tunnel::Held {
                 owner: &owner,
@@ -1151,8 +1200,13 @@ pub fn mint_token(
     if bot::get(&tx, &s.bot)?.archived {
         bail!("bot {} is archived", s.bot);
     }
-    let node = crate::node_bind::bot_node(&tx, &s.bot)?;
-    if !scope.allows(&tx, &node, &format!("service:{name}"), "service_token")? {
+    let node = node_of(&tx, &s)?;
+    if !scope.allows(
+        &tx,
+        std::slice::from_ref(&node),
+        &format!("service:{name}"),
+        "service_token",
+    )? {
         tx.commit()?;
         bail!("service {name} runs on {node}, not {}", scope.node);
     }
@@ -1173,9 +1227,10 @@ pub fn on_node(
     scope: &crate::node_bind::Scope,
 ) -> Result<Vec<Service>> {
     let mut kept = Vec::with_capacity(all.len());
-    for s in all {
-        let owner = (!s.bot.is_empty()).then(|| format!("bot:{}", s.bot));
-        if scope.lists(&crate::node_bind::owner_node(conn, owner.as_deref())?) {
+    for mut s in all {
+        if scope.lists(std::slice::from_ref(&node_of(conn, &s)?)) {
+            // Not sent: a node from before v60 refuses unknown fields.
+            s.node = None;
             kept.push(s);
         }
     }
@@ -1407,6 +1462,7 @@ mod tests {
 
     fn svc(enabled: bool, status: Status) -> Service {
         Service {
+            node: None,
             bot: "b".into(),
             home: "b".into(),
             owner: None,

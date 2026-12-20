@@ -25,6 +25,7 @@ fn task(conn: &mut Connection, state: &str, labels: &[&str]) -> i64 {
         None,
         None,
         &Fields {
+            node: None,
             owner: None,
             repos: None,
             labels: labels.iter().map(|l| l.to_string()).collect(),

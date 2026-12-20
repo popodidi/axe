@@ -22,6 +22,10 @@ pub struct Set {
     /// Labels to remove (`service set --unlabel`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unlabel: Vec<String>,
+    /// The node it runs on (`service set --node`): one of its owner's
+    /// allowed nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 fn service_work(req: &Request) -> Work {
@@ -242,6 +246,7 @@ fn set(call: &Call) -> Result<Reply, ServiceError> {
         caller_bot,
         label: b.label,
         unlabel: b.unlabel,
+        node: b.node,
     };
     let s = service::declare(
         &mut call.host.conn(false),

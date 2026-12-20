@@ -2863,3 +2863,180 @@ fn model_case(seed: u64) {
         );
     }
 }
+
+/// Phase 2's G3 ceiling (store doc
+/// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §1): a bot's
+/// work runs on its owner-approved allowed nodes only. The owner allows x
+/// (on a) on c too: c lists and claims x's work, b still never does; its
+/// first claim pins the task to c, and a (also allowed) no longer sees it
+/// until it is unpinned. Only the owner edits allowed nodes and `--on`
+/// rules (403 for x, OD-1); a task may name only an allowed node; a bot
+/// keeps at least one node; disallowing c takes x's work off it.
+#[test]
+fn allowed_nodes_are_the_ceiling_and_a_first_claim_pins_the_task() {
+    let fails = |srv: &Server, args: &[&str]| -> String {
+        let out = srv.run(args);
+        assert!(!out.status.success(), "{args:?} succeeded");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start_bound(dir.path(), "enforce");
+    let (xt, _yt, _ht, rt) = bound_work(&srv);
+    srv.ok(&["node", "add", "c", "--json"]);
+    srv.ok(&["bot", "set", "x", "--allow-node", "c", "--why", "test"]);
+    let x = srv.get("/api/bots/x");
+    assert_eq!(x["node"], "node:a", "{x}");
+    assert_eq!(x["allowed_nodes"], json!(["node:a", "node:c"]), "{x}");
+    // x may not widen or narrow its own ceiling, nor order nodes.
+    let xk = key_for(&srv, "bot:x");
+    for body in [
+        json!({"allow_nodes": ["b"], "why": "t"}),
+        json!({"disallow_nodes": ["c"], "why": "t"}),
+        json!({"node": "b", "why": "t"}),
+    ] {
+        let (s, v) = call(&srv, "PATCH", "/api/bots/x", &xk, Some(body.clone()));
+        assert_eq!(s, 403, "{body}: {v}");
+    }
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/rules",
+        &xk,
+        Some(json!({"rule": {"match": {"bot": "x"}, "on": ["c", "a"]}})),
+    );
+    assert_eq!(s, 403, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("--on"), "{v}");
+    // A node= rule for a node x is not allowed on is refused too.
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/rules",
+        &xk,
+        Some(json!({"rule": {"match": {"bot": "x", "node": "b"}, "use": [{"harness": "codex"}]}})),
+    );
+    assert_eq!(s, 403, "{v}");
+    // A task may name only an allowed node.
+    let (s, v) = call(
+        &srv,
+        "PATCH",
+        &format!("/api/tasks/{xt}"),
+        TOKEN,
+        Some(json!({"node": "b"})),
+    );
+    assert_eq!(s, 403, "{v}");
+    // Each node's view: c lists x's work, b never does.
+    let register = |name: &str| -> (String, String) {
+        let key = node_key(&srv, name);
+        let (s, reg) = call(
+            &srv,
+            "POST",
+            "/api/dispatcher/register",
+            &key,
+            Some(json!({"id": name, "generation": ""})),
+        );
+        assert_eq!(s, 200, "{reg}");
+        (key, reg["generation"].as_str().unwrap().to_string())
+    };
+    let (ck, cg) = register("c");
+    let (bk, bg) = register("b");
+    let (ak, ag) = register("a");
+    let send = |key: &str, id: &str, g: &str, name: &str, body: Value| {
+        call(
+            &srv,
+            "POST",
+            "/api/dispatcher/operation",
+            key,
+            Some(op(id, g, name, body)),
+        )
+    };
+    let ready = |key: &str, id: &str, g: &str| -> Vec<i64> {
+        let (s, v) = send(key, id, g, "ready", json!({}));
+        assert_eq!(s, 200, "{v}");
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect()
+    };
+    assert!(ready(&ck, "c", &cg).contains(&xt));
+    assert!(!ready(&bk, "b", &bg).contains(&xt));
+    let (_, bots) = send(&ck, "c", &cg, "bot_ready", json!({}));
+    assert!(bots.as_array().unwrap().contains(&json!("x")), "{bots}");
+    let (_, bots) = send(&bk, "b", &bg, "bot_ready", json!({}));
+    assert!(!bots.as_array().unwrap().contains(&json!("x")), "{bots}");
+    // c claims x's task: pinned to c, so a stops seeing it.
+    let (s, v) = send(
+        &ck,
+        "c",
+        &cg,
+        "claim",
+        json!({"task": xt, "claim": "dispatch:c1"}),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["Claimed"]["id"], xt, "{v}");
+    assert_eq!(
+        srv.get(&format!("/api/tasks/{xt}"))["pinned_node"],
+        "node:c"
+    );
+    srv.ok(&[
+        "task",
+        "set",
+        &xt.to_string(),
+        "--state",
+        "pending",
+        "--note",
+        "again",
+    ]);
+    assert!(ready(&ck, "c", &cg).contains(&xt));
+    assert!(!ready(&ak, "a", &ag).contains(&xt), "pinned to c");
+    // A started task's node is not changed by --node.
+    let out = fails(&srv, &["task", "set", &xt.to_string(), "--node", "a"]);
+    assert!(out.contains("pinned"), "{out}");
+    // --unpin-node needs --reset-session (clap), then a sees it again.
+    fails(&srv, &["task", "set", &xt.to_string(), "--unpin-node"]);
+    srv.ok(&[
+        "task",
+        "set",
+        &xt.to_string(),
+        "--unpin-node",
+        "--reset-session",
+    ]);
+    assert!(srv
+        .get(&format!("/api/tasks/{xt}"))
+        .get("pinned_node")
+        .is_none());
+    assert!(ready(&ak, "a", &ag).contains(&xt));
+    // A requested node narrows a fresh task to it (`ready` lists each
+    // owner's head, so x's first task steps aside meanwhile).
+    let park = |state: &str| {
+        srv.ok(&[
+            "task",
+            "set",
+            &xt.to_string(),
+            "--state",
+            state,
+            "--note",
+            "order",
+        ]);
+    };
+    park("blocked");
+    srv.ok(&["task", "set", &rt.to_string(), "--node", "c"]);
+    assert!(!ready(&ak, "a", &ag).contains(&rt));
+    assert!(ready(&ck, "c", &cg).contains(&rt));
+    // One node must stay; disallowing c takes x's work off it.
+    srv.ok(&["bot", "set", "x", "--disallow-node", "c", "--why", "test"]);
+    let out = fails(
+        &srv,
+        &["bot", "set", "x", "--disallow-node", "a", "--why", "test"],
+    );
+    assert!(out.contains("at least one allowed node"), "{out}");
+    assert!(
+        !ready(&ck, "c", &cg).contains(&rt),
+        "its requested node is gone"
+    );
+    park("pending");
+    assert!(!ready(&ck, "c", &cg).contains(&xt));
+    assert!(ready(&ak, "a", &ag).contains(&xt));
+    let (_, bots) = send(&ck, "c", &cg, "bot_ready", json!({}));
+    assert!(!bots.as_array().unwrap().contains(&json!("x")), "{bots}");
+}

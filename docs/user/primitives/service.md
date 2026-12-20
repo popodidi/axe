@@ -35,6 +35,7 @@ text.
 |---|---|
 | `axe service set NAME --command CMD` | Declare (or replace) a service (`--cwd`, `--env K=V`, `--restart always\|on-failure\|never`) |
 | `axe service set NAME --command CMD --owner bot:ops` | Set its owner, an active bot (required from a shell for a new service) |
+| `axe service set NAME --command CMD --node mac` | Run it on one of its owner bot's allowed nodes (required for a new service of a bot allowed on several; else its first). Services never move between nodes by themselves |
 | `axe service set NAME --command CMD --cron "*/5 * * * *"` | A scheduled service (`--timezone`, `--timeout`, `--no-catch-up`) |
 | `axe service set NAME --command CMD --tunnel PORT` | A long-running service with a [tunnel](tunnel.md) to `127.0.0.1:PORT`, its address in `AXE_TUNNEL_URL` |
 | `axe service set NAME --command CMD --api-token` | A service that calls the axe API: it gets its own `AXE_TOKEN`, acting as its owner bot |

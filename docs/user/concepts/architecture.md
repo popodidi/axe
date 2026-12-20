@@ -55,8 +55,36 @@ lasts as long as its claim. After a server restart, leases are not
 expired for 60 s while nodes reconnect and report their live runs
 (`reattach_runs`). A node without the capability (an older release, or
 `push_dispatch = false`) keeps polling, and the server keeps pushed work
-out of its polls. Placement is unchanged: work goes to the node it is
-bound to.
+out of its polls.
+
+**Two-stage routing.** Where work runs is
+picked in two stages (`crates/axe-core/src/placement.rs`, the scheduler in
+`axe-server` `server/scheduler.rs`). Stage 1 orders its candidate nodes:
+its owner bot's allowed nodes (`axe bot set --allow-node`, the ceiling no
+rule passes), ordered and narrowed by the winning `--on` rule (`axe rule add
+--match bot=ops --on mac --on vm`, `--on label:KEY[=VALUE]`, `--on any`;
+the most specific, then priority, then newest; a rule naming no bot applies
+to bots too), else in allowed order; a task with a requested node (`axe task
+add --node`) or a pinned one (stamped by its first run) has that one only.
+The scheduler offers the work to the first candidate that is connected,
+takes work, has a free slot and, when a later candidate is left, a healthy
+runtime for it by its last report; a bot wake or a task that has not run
+spills over to the next one (busy, draining, offline or no healthy runtime),
+while a started task holds on its pinned node. A pinned task whose node has
+been offline for 15 minutes (`AXE_PINNED_OFFLINE_SECONDS`) while its owner
+allows another node is escalated (`runtime`), naming `axe task set ID
+--unpin-node --reset-session`. A connected node that polls among the
+candidates takes the work itself. Stage 2 is runtime selection on that node
+(below): rules may match `node=ID` and `node-label=KEY[=VALUE]`, and a
+winning rule that names the node replaces the bot's primary and backup there
+(`Layers::node_rule` in `runtime_config.rs`). A bot context that lands on a
+node other than its session's starts a fresh session there (its session
+files stay on the other node). `--on` rules and allowed nodes are the
+owner's (403 for a bot); a bot may add a `--match bot=<itself> --match
+node=ID --use ...` rule for one of its allowed nodes. `axe rule explain
+--task N | --bot NAME` prints both stages: allowed nodes, pinned or
+requested node, the `--on` rule, each candidate's state and the chosen
+node, then Stage 2 on it. A bot on one node behaves as before.
 Beside each log the node keeps when it saw each line, the run's user
 prompt and its system prompt or run instructions; the run page's details
 (`/api/runs/<id>/meta`, `/api/bot-runs/<id>/meta`) join them with the run's
@@ -82,7 +110,7 @@ rule: `task use (codex:gpt-5) > rule:1 (default)`.
 with the use layer's source. Stored rules can [prefer an exact runtime](runtimes.md)
 by giving its name in place of a harness in `--use`. The use layer on a task,
 routine, wake or schedule still names harnesses.
-A rule matches workload, repo, goal, label, bot and owner; a bot sees only rules that name it. A `use` entry's model may be
+A rule matches workload, repo, goal, label, bot, owner, and the node a run is placed on (`node`, `node-label`); a bot sees only `--use` rules that name it. A `use` entry's model may be
 `provider/model`, which runs only on a runtime with that provider's login
 (see [Runtimes](runtimes.md)). The node imports the config's
 deprecated `[defaults]`/`[[rule]]` agent lists once

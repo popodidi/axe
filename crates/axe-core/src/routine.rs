@@ -441,6 +441,7 @@ fn occurrence(
             repos: t.repos.clone(),
             labels: t.labels.clone(),
             uses: None,
+            node: None,
         },
         Some(&format!("routine={} occurrence={identity}", r.id)),
         &|task| {

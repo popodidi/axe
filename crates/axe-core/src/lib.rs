@@ -44,6 +44,7 @@ pub mod node_metrics;
 pub mod node_watch;
 pub mod notification;
 pub mod owner_views;
+pub mod placement;
 pub mod provider;
 pub mod proxy;
 pub mod refs;

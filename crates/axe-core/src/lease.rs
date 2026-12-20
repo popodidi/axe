@@ -413,15 +413,17 @@ pub fn context_id(conn: &Connection, bot: &str, key: &str) -> Result<Option<i64>
         .optional()?)
 }
 
-/// Work ready for a push: a task head or a ready bot context, with the
-/// node binding of its owner (`node_bind::owner_node`, `bot_node`) and the
-/// frame body the node gets.
+/// Work ready for a push: a task head or a ready bot context, with its
+/// Stage 1 placement (`placement.rs`: the nodes it may go to, in order)
+/// and the frame body the node gets.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ready {
     pub kind: &'static str,
     pub work: String,
-    /// `node:<id>`, `node:default` or `node:none`.
-    pub binding: String,
+    /// Its candidate nodes (`node:<id>`, `node:default` or `node:none`).
+    pub stage1: crate::placement::Stage1,
+    /// The task id or bot name.
+    pub subject: String,
     pub body: Value,
 }
 
@@ -431,6 +433,8 @@ pub struct Ready {
 /// owner (`db::ready_heads`).
 pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
     let mut out = Vec::new();
+    let rules = crate::rule::list(conn)?;
+    let nodes = crate::placement::nodes(conn)?;
     for name in crate::bot::ready_ms(conn, now_ms)? {
         let (max, busy): (i64, i64) = conn.query_row(
             "SELECT b.max_concurrent_runs,
@@ -448,7 +452,7 @@ pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
         if free <= 0 {
             continue;
         }
-        let binding = crate::node_bind::bot_node(conn, &name)?;
+        let stage1 = crate::placement::for_bot(conn, &name, &rules, &nodes)?;
         for key in crate::bot::ready_contexts_ms(conn, &name, now_ms)? {
             if free <= 0 {
                 break;
@@ -463,7 +467,8 @@ pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
             out.push(Ready {
                 kind: BOT,
                 work: ctx.to_string(),
-                binding: binding.clone(),
+                stage1: stage1.clone(),
+                subject: name.clone(),
                 body: json!({"bot": name, "context": key}),
             });
         }
@@ -475,7 +480,8 @@ pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
         out.push(Ready {
             kind: TASK,
             work: r.id.to_string(),
-            binding: crate::node_bind::owner_node(conn, r.owner.as_deref())?,
+            stage1: crate::placement::for_task(conn, r.id, &rules, &nodes)?,
+            subject: r.id.to_string(),
             body: json!(r),
         });
     }

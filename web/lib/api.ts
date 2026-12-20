@@ -34,7 +34,17 @@ repos: Array<string> | null,
  * Free-form labels: what the task is about (docs attached to
  * `label:<l>`, rules, subscriptions and filters match them).
  */
-labels: Array<string>, };
+labels: Array<string>, 
+/**
+ * The node it was asked to run on before its first run (`--node`,
+ * v60): one of its owner's allowed nodes.
+ */
+requested_node?: string, 
+/**
+ * The node its first run stamped (v60): it runs only there until
+ * `axe task set --unpin-node --reset-session` (OD-2, OD-3).
+ */
+pinned_node?: string, };
 
 export type TaskSummary = { id: number, title: string, state: string, agent: string | null, claimed_by: string | null, runs: number, created_at: string, updated_at: string, not_before: string | null, status: string, waiting_on: Array<number>, deps: Deps, owner: string | null, repos: Array<string> | null, labels: Array<string>, };
 
@@ -168,7 +178,14 @@ archived_at: string | null,
  * after its node was force-removed). Only the human sets it. `None`
  * from servers before v45.
  */
-node?: string, };
+node?: string, 
+/**
+ * Its owner-approved allowed nodes in order (`bot_nodes`, v60), the
+ * first being [`Bot::node`] (store doc
+ * harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §1).
+ * Empty from servers before v60: [`Bot::node`] alone.
+ */
+allowed_nodes?: Array<string>, };
 
 export type RetroConfig = { 
 /**
@@ -588,6 +605,13 @@ tunnel_url?: string,
  * from before service labels still reads an unlabelled service.
  */
 labels?: Array<string>, 
+/**
+ * The node it runs on (`services.node`, v60; `service set --node`):
+ * set, one of its owner bot's allowed nodes; `None`, the bot's first
+ * ([`node_of`]). Services never float between nodes. Never sent to a
+ * node ([`on_node`]), so one from before v60 still reads it.
+ */
+node?: string, 
 /**
  * A shell command (`sh -c`).
  */

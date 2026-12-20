@@ -48,8 +48,81 @@ pub(crate) fn migrate_owner(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
-/// The match keys a bot's own rule may set besides `owner=bot:<itself>`.
-pub const BOT_RULE_KEYS: [&str; 3] = ["label", "workload", "repo"];
+/// v60: `rules.on_nodes`, the ordered Stage 1 node targets of a rule
+/// (`--on`, store doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md
+/// §2.2; `NULL`: a Stage 2 rule only). Additive, but a v59 binary cannot
+/// read a rule with `node=` / `node-label=` keys or one with only `--on`
+/// (no `use` entries): going back to v59 means removing those first.
+pub(crate) fn migrate_on_nodes(tx: &Transaction) -> Result<()> {
+    if !db::has_column(tx, "rules", "on_nodes")? {
+        tx.execute_batch("ALTER TABLE rules ADD COLUMN on_nodes TEXT")?;
+    }
+    Ok(())
+}
+
+/// The match keys a bot's own rule may set besides `owner=bot:<itself>`
+/// (`node` only for one of its allowed nodes, checked by the caller).
+pub const BOT_RULE_KEYS: [&str; 4] = ["label", "workload", "repo", "node"];
+
+/// One Stage 1 node target of an `--on` rule: a node id, `label:KEY` or
+/// `label:KEY=VALUE` (every node carrying that label, by name), or `any`
+/// (every node). Stored as written, normalized ([`parse_on`]).
+pub fn parse_on(target: &str) -> Result<String> {
+    let t = target.trim();
+    if t == "any" {
+        return Ok("any".into());
+    }
+    if let Some(label) = t.strip_prefix("label:") {
+        crate::node_bind::check_label(label)?;
+        return Ok(format!("label:{label}"));
+    }
+    crate::node_bind::parse_placement(t)
+        .with_context(|| format!("--on {t:?}: want a node id, label:KEY[=VALUE] or any"))
+}
+
+/// Whether node label `want` (`KEY` or `KEY=VALUE`) holds on a node with
+/// `labels`.
+pub fn label_matches(want: &str, labels: &[String]) -> bool {
+    match want.split_once('=') {
+        Some(_) => labels.iter().any(|l| l == want),
+        None => labels
+            .iter()
+            .any(|l| l == want || l.split_once('=').is_some_and(|(k, _)| k == want)),
+    }
+}
+
+/// A node as Stage 1 sees it: its principal (`node:<id>`) and labels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeInfo {
+    pub node: String,
+    pub labels: Vec<String>,
+}
+
+/// Expands `on` targets over `nodes` (every enrolled node, by name) in
+/// target order, each node once, kept only when in `allowed` (G3).
+pub fn expand_on(on: &[String], nodes: &[NodeInfo], allowed: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |n: &str| {
+        if allowed.iter().any(|a| a == n) && !out.iter().any(|o| o == n) {
+            out.push(n.to_string());
+        }
+    };
+    for t in on {
+        if t == "any" {
+            // Allowed order for `any`: the owner's preference.
+            for a in allowed {
+                push(a);
+            }
+        } else if let Some(label) = t.strip_prefix("label:") {
+            for n in nodes.iter().filter(|n| label_matches(label, &n.labels)) {
+                push(&n.node);
+            }
+        } else {
+            push(t);
+        }
+    }
+    out
+}
 
 /// Whether match `m` is confined strictly to bot `owner` (`bot:<name>`)'s own
 /// area: either its own bot runs (`bot=<name>`, no `owner=`) or its own task
@@ -71,13 +144,22 @@ pub fn in_bot_area(owner: &str, m: &Match) -> bool {
 /// work, another bot, or every task as the default rule does). `None`: it may.
 pub fn check_bot_rule(owner: &str, r: &NewRule) -> Option<String> {
     let m = &r.matcher;
+    if !r.on.is_empty() {
+        // OD-1: node selection is the owner's (G3).
+        return Some(format!(
+            "--on node rules are the owner's alone, not {owner}'s; a bot may add a node=<N> --use rule for one of its allowed nodes"
+        ));
+    }
+    if m.node_label.is_some() {
+        return Some("a bot's rule may match node=<N> but not node-label=".into());
+    }
     let bot_name = owner.strip_prefix("bot:").filter(|n| !n.is_empty());
     if let Some(name) = bot_name {
         if m.bot.as_deref() == Some(name) && m.owner.is_none() {
             let other: Vec<&str> = m
                 .keys()
                 .iter()
-                .filter(|(k, v)| v.is_some() && *k != "bot")
+                .filter(|(k, v)| v.is_some() && *k != "bot" && *k != "node")
                 .map(|(k, _)| *k)
                 .collect();
             if !other.is_empty() {
@@ -132,10 +214,20 @@ pub struct Match {
     pub bot: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// Stage 2 only: the node the run is placed on (`node:<id>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    /// Stage 2 only: a label of that node (`KEY` or `KEY=VALUE`).
+    #[serde(
+        default,
+        rename = "node-label",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub node_label: Option<String>,
 }
 
 impl Match {
-    fn keys(&self) -> [(&'static str, Option<&String>); 6] {
+    fn keys(&self) -> [(&'static str, Option<&String>); 8] {
         [
             ("workload", self.workload.as_ref()),
             ("repo", self.repo.as_ref()),
@@ -143,7 +235,24 @@ impl Match {
             ("label", self.label.as_ref()),
             ("bot", self.bot.as_ref()),
             ("owner", self.owner.as_ref()),
+            ("node", self.node.as_ref()),
+            ("node-label", self.node_label.as_ref()),
         ]
+    }
+
+    /// Whether it names a node key (`node=`, `node-label=`).
+    pub fn names_node(&self) -> bool {
+        self.node.is_some() || self.node_label.is_some()
+    }
+
+    /// Without its node keys: what an older node parses (its `Match`
+    /// refuses unknown keys).
+    pub fn without_node(&self) -> Match {
+        Match {
+            node: None,
+            node_label: None,
+            ..self.clone()
+        }
     }
 
     /// Number of keys set: more is more specific.
@@ -163,7 +272,11 @@ impl Match {
             "label" => &mut self.label,
             "bot" => &mut self.bot,
             "owner" => &mut self.owner,
-            _ => bail!("match key {key:?}: expected workload, repo, goal, label, bot or owner"),
+            "node" => &mut self.node,
+            "node-label" | "node_label" => &mut self.node_label,
+            _ => bail!(
+                "match key {key:?}: expected workload, repo, goal, label, bot, owner, node or node-label"
+            ),
         };
         if slot.is_some() {
             bail!("match key {key:?} given twice");
@@ -192,7 +305,22 @@ impl Match {
                 bail!("match owner: \"none\" is not an owner");
             }
         }
+        if let Some(n) = &self.node {
+            crate::node_bind::parse_placement(n)?;
+        }
+        if let Some(l) = &self.node_label {
+            crate::node_bind::check_label(l)?;
+        }
         Ok(())
+    }
+
+    /// The match with its node in stored form (`node:<id>`).
+    pub fn normalized(&self) -> Result<Match> {
+        let mut m = self.clone();
+        if let Some(n) = &self.node {
+            m.node = Some(crate::node_bind::parse_placement(n)?);
+        }
+        Ok(m)
     }
 
     pub fn matches(&self, s: &Subject) -> bool {
@@ -207,6 +335,11 @@ impl Match {
             && within(&self.label, &s.labels)
             && eq(&self.bot, &s.bot)
             && eq(&self.owner, &s.owner)
+            && eq(&self.node, &s.node)
+            && self
+                .node_label
+                .as_ref()
+                .is_none_or(|l| label_matches(l, &s.node_labels))
     }
 }
 
@@ -485,10 +618,14 @@ pub fn checked_uses<S: AsRef<str>>(entries: &[S]) -> Result<Vec<Use>> {
 pub struct NewRule {
     #[serde(rename = "match", default)]
     pub matcher: Match,
-    #[serde(rename = "use")]
+    #[serde(rename = "use", default)]
     pub uses: Vec<Use>,
     #[serde(default)]
     pub priority: i64,
+    /// Stage 1: the ordered node targets (`--on`, [`parse_on`]); the
+    /// owner's alone (OD-1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<String>,
 }
 
 impl NewRule {
@@ -504,15 +641,29 @@ impl NewRule {
     /// Resolve exact names only against the node's reported runtimes.
     pub fn checked_on(&self, runtimes: &[Value]) -> Result<NewRule> {
         self.matcher.validate()?;
-        if self.uses.is_empty() {
-            bail!("a rule needs at least one use entry");
+        if self.uses.is_empty() && self.on.is_empty() {
+            bail!("a rule needs at least one use entry (--use) or node target (--on)");
+        }
+        // No circularity (§2.2): Stage 1 picks the node Stage 2 matches on.
+        if !self.on.is_empty() && self.matcher.names_node() {
+            bail!("a rule with --on cannot match node= or node-label= (Stage 1 picks the node)");
+        }
+        let mut on: Vec<String> = Vec::new();
+        for t in &self.on {
+            let t = parse_on(t)?;
+            if on.contains(&t) {
+                bail!("--on {t} given twice");
+            }
+            on.push(t);
         }
         Ok(NewRule {
+            matcher: self.matcher.normalized()?,
             uses: self
                 .uses
                 .iter()
                 .map(|u| u.checked_on(runtimes))
                 .collect::<Result<_>>()?,
+            on,
             ..self.clone()
         })
     }
@@ -531,9 +682,26 @@ pub struct Rule {
     /// The bot whose rule it is (`bot:<name>`); none: the human owner's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// Stage 1 node targets (`--on`); empty: a Stage 2 rule only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<String>,
 }
 
 impl Rule {
+    /// Whether it takes part in Stage 2 (runtime selection): it has `use`
+    /// entries.
+    pub fn stage2(&self) -> bool {
+        !self.uses.is_empty()
+    }
+
+    /// What an older node parses: no node keys in its match.
+    pub fn for_wire(&self) -> Rule {
+        Rule {
+            matcher: self.matcher.without_node(),
+            ..self.clone()
+        }
+    }
+
     /// Names the rule on runs and in notes: `rule:<id> (<match>)`.
     pub fn key(&self) -> String {
         format!("rule:{} ({})", self.id, self.matcher)
@@ -556,14 +724,38 @@ pub struct Subject {
     pub labels: Vec<String>,
     pub bot: Option<String>,
     pub owner: Option<String>,
+    /// Stage 2: the node the run is placed on (`node:<id>`), if known.
+    pub node: Option<String>,
+    /// That node's labels.
+    pub node_labels: Vec<String>,
 }
 
-/// The rule that applies: most specific, then highest priority, then newest.
-/// A bot is matched only by rules that name a bot.
+/// The Stage 2 rule that applies (one with `use` entries): most specific,
+/// then highest priority, then newest. A bot is matched only by rules that
+/// name a bot.
 pub fn select<'a>(rules: &'a [Rule], s: &Subject) -> Option<&'a Rule> {
     rules
         .iter()
-        .filter(|r| r.matcher.matches(s) && (s.bot.is_none() || r.matcher.bot.is_some()))
+        .filter(|r| {
+            r.stage2() && r.matcher.matches(s) && (s.bot.is_none() || r.matcher.bot.is_some())
+        })
+        .max_by_key(|r| (r.matcher.specificity(), r.priority, r.id))
+}
+
+/// The Stage 1 rule that applies (one with `--on` targets): most specific,
+/// then highest priority, then newest. Unlike [`select`], a rule naming no
+/// bot (`--default --on ...`) applies to bots too: node order is fleet
+/// policy (Walkthrough A). Node keys never take part (refused on such
+/// rules).
+pub fn select_on<'a>(rules: &'a [Rule], s: &Subject) -> Option<&'a Rule> {
+    let s = Subject {
+        node: None,
+        node_labels: Vec::new(),
+        ..s.clone()
+    };
+    rules
+        .iter()
+        .filter(|r| !r.on.is_empty() && r.matcher.matches(&s))
         .max_by_key(|r| (r.matcher.specificity(), r.priority, r.id))
 }
 
@@ -581,13 +773,17 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Rule> {
         priority: r.get(3)?,
         created_at: r.get(4)?,
         owner: r.get(5)?,
+        on: match r.get::<_, Option<String>>(6)? {
+            Some(raw) => parse(6, raw)?,
+            None => Vec::new(),
+        },
     })
 }
 
 /// Rules in the order they win: most specific first, then priority, then newest.
 pub fn list(conn: &Connection) -> Result<Vec<Rule>> {
     let mut rules: Vec<Rule> = conn
-        .prepare("SELECT id, matcher, uses, priority, created_at, owner FROM rules")?
+        .prepare("SELECT id, matcher, uses, priority, created_at, owner, on_nodes FROM rules")?
         .query_map([], row)?
         .collect::<rusqlite::Result<_>>()?;
     rules.sort_by_key(|r| std::cmp::Reverse((r.matcher.specificity(), r.priority, r.id)));
@@ -596,7 +792,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Rule>> {
 
 pub fn get(conn: &Connection, id: i64) -> Result<Rule> {
     conn.query_row(
-        "SELECT id, matcher, uses, priority, created_at, owner FROM rules WHERE id=?1",
+        "SELECT id, matcher, uses, priority, created_at, owner, on_nodes FROM rules WHERE id=?1",
         [id],
         row,
     )
@@ -643,14 +839,20 @@ fn insert(
             return Err(db::Forbidden(why).into());
         }
     }
+    let on = match r.on.is_empty() {
+        true => None,
+        false => Some(serde_json::to_string(&r.on)?),
+    };
     conn.execute(
-        "INSERT INTO rules(matcher,uses,priority,created_at,owner) VALUES (?1,?2,?3,?4,?5)",
+        "INSERT INTO rules(matcher,uses,priority,created_at,owner,on_nodes)
+         VALUES (?1,?2,?3,?4,?5,?6)",
         params![
             serde_json::to_string(&r.matcher)?,
             serde_json::to_string(&r.uses)?,
             r.priority,
             db::now(),
-            owner
+            owner,
+            on
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -846,6 +1048,8 @@ pub fn task_subject(conn: &Connection, id: i64) -> Result<Subject> {
         labels: t.labels,
         bot: None,
         owner: t.owner,
+        node: None,
+        node_labels: Vec::new(),
     })
 }
 
@@ -869,6 +1073,7 @@ mod tests {
             matcher.set(p).unwrap();
         }
         Rule {
+            on: Vec::new(),
             id,
             matcher,
             uses: uses.iter().map(|u| u.parse().unwrap()).collect(),
@@ -950,6 +1155,7 @@ mod tests {
         );
         assert!(checked_uses(&["antigravity:gemini-4-carbon:xhigh"]).is_err());
         let rule = NewRule {
+            on: Vec::new(),
             matcher: Match::default(),
             uses: vec![Use {
                 model: Some("neon".into()),
@@ -1105,6 +1311,7 @@ mod tests {
     fn new(m: &[&str], uses: &[&str], priority: i64) -> NewRule {
         let r = rule(0, m, uses, priority);
         NewRule {
+            on: Vec::new(),
             matcher: r.matcher,
             uses: r.uses,
             priority,

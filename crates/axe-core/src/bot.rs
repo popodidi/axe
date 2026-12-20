@@ -396,6 +396,13 @@ pub struct Bot {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub node: Option<String>,
+    /// Its owner-approved allowed nodes in order (`bot_nodes`, v60), the
+    /// first being [`Bot::node`] (store doc
+    /// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §1).
+    /// Empty from servers before v60: [`Bot::node`] alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub allowed_nodes: Vec<String>,
 }
 
 fn default_max_runs() -> i64 {
@@ -416,7 +423,9 @@ const BOT_COLS: &str = "b.*,
  (SELECT json_extract(e.body,'$.to') FROM bot_events e WHERE e.bot_id=b.id AND e.kind='rotation'
   ORDER BY e.id DESC LIMIT 1) AS rotation,
  (SELECT CASE WHEN e.kind='archive' THEN e.at END FROM bot_events e
-  WHERE e.bot_id=b.id AND e.kind IN ('archive','unarchive') ORDER BY e.id DESC LIMIT 1) AS archived_at";
+  WHERE e.bot_id=b.id AND e.kind IN ('archive','unarchive') ORDER BY e.id DESC LIMIT 1) AS archived_at,
+ (SELECT json_group_array(n.node) FROM (SELECT node FROM bot_nodes WHERE bot_id=b.id
+  ORDER BY position, node) n) AS allowed_json";
 
 impl Bot {
     fn from_row(r: &Row) -> rusqlite::Result<Self> {
@@ -473,7 +482,34 @@ impl Bot {
             ),
             archived: r.get::<_, Option<String>>("archived_at")?.is_some(),
             archived_at: r.get("archived_at")?,
+            allowed_nodes: {
+                let node: String = r.get("node")?;
+                let list: Vec<String> = r
+                    .get::<_, Option<String>>("allowed_json")?
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
+                // The transition sync (`node_bind::allowed`).
+                if list.first() == Some(&node) {
+                    list
+                } else {
+                    vec![node]
+                }
+            },
         })
+    }
+
+    /// Its allowed nodes in order ([`Bot::allowed_nodes`], else
+    /// [`Bot::node`]).
+    pub fn allowed_nodes(&self) -> Vec<String> {
+        if !self.allowed_nodes.is_empty() {
+            return self.allowed_nodes.clone();
+        }
+        self.node.iter().cloned().collect()
+    }
+
+    /// Whether node `node` (`node:<id>`) is one of its allowed nodes.
+    pub fn allows(&self, node: &str) -> bool {
+        self.allowed_nodes().iter().any(|n| n == node)
     }
 
     /// The name the bot's folders are keyed by ([`Bot::home`]).
@@ -988,6 +1024,14 @@ pub struct Edit {
     /// refused while it runs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stop: bool,
+    /// Nodes to add to its allowed nodes, in order, after the ones it has
+    /// (after [`Edit::node`] when both are given: `--node A --allow-node B`
+    /// is `[A, B]`). The owner's alone (OD-1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_nodes: Vec<String>,
+    /// Nodes to remove from its allowed nodes; one must stay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disallow_nodes: Vec<String>,
 }
 
 /// What follows bot `b`'s move from node `from` to `to` (store doc
@@ -1276,43 +1320,95 @@ pub fn edit(
         )?;
         changed = true;
     }
-    if let Some(new) = e.node.as_deref() {
+    if e.node.is_some() || !e.allow_nodes.is_empty() || !e.disallow_nodes.is_empty() {
         if !matches!(actor.name.as_str(), "human" | "owner") {
             return Err(crate::db::Forbidden(format!(
-                "a bot's node is the owner's to set, not {}'s",
+                "a bot's nodes are the owner's to set, not {}'s",
                 actor.name
             ))
             .into());
         }
-        let new = crate::node_bind::parse_placement(new)?;
-        if new != crate::node_bind::bot_node(&tx, &b.name)? {
-            crate::node_bind::check_target(&tx, &new)?;
-            let live: Vec<i64> = tx
-                .prepare(
-                    "SELECT id FROM bot_runs WHERE bot_id=?1 AND ended_at IS NULL ORDER BY id",
-                )?
-                .query_map([b.id], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
+        let before = crate::node_bind::allowed(&tx, &b.name)?;
+        let mut list: Vec<String> = match e.node.as_deref() {
+            Some(n) => vec![crate::node_bind::parse_placement(n)?],
+            None => before
+                .iter()
+                .filter(|n| n.as_str() != crate::node_bind::DEFAULT)
+                .filter(|n| n.as_str() != crate::node_bind::UNBOUND)
+                .cloned()
+                .collect(),
+        };
+        for n in &e.allow_nodes {
+            let n = crate::node_bind::parse_placement(n)?;
+            if !list.contains(&n) {
+                list.push(n);
+            }
+        }
+        for n in &e.disallow_nodes {
+            let n = crate::node_bind::parse_placement(n)?;
+            if !before.contains(&n) && !list.contains(&n) {
+                bail!("bot {} is not allowed on {n}", b.name);
+            }
+            list.retain(|x| *x != n);
+        }
+        if list.is_empty() {
+            bail!(
+                "bot {} needs at least one allowed node: allow another (--allow-node) before removing {}",
+                b.name,
+                before.join(", ")
+            );
+        }
+        for n in list.iter().filter(|n| !before.contains(n)) {
+            crate::node_bind::check_target(&tx, n)?;
+        }
+        if list != before {
+            let gone: Vec<&String> = before.iter().filter(|n| !list.contains(n)).collect();
+            // Runs on a node it leaves stop first.
+            let live: Vec<i64> = match gone.is_empty() {
+                true => Vec::new(),
+                false => {
+                    let all: Vec<(i64, String)> = tx
+                        .prepare(
+                            "SELECT id, dispatcher FROM bot_runs WHERE bot_id=?1 AND ended_at IS NULL ORDER BY id",
+                        )?
+                        .query_map([b.id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    all.into_iter()
+                        .filter(|(_, d)| {
+                            !crate::node_bind::runs_on_any(
+                                &list,
+                                &crate::node_bind::of_dispatcher(d),
+                            )
+                        })
+                        .map(|(id, _)| id)
+                        .collect()
+                }
+            };
             if let Some(run) = live.first().filter(|_| !e.stop) {
                 bail!(
-                    "bot {} has a live run ({run}): stop it first, or pass --stop to stop it and move",
+                    "bot {} has a live run ({run}) on a node it leaves: stop it first, or pass --stop to stop it and move",
                     b.name
                 );
             }
             for run in &live {
                 tx.execute("UPDATE bot_runs SET stop_requested=1 WHERE id=?1", [run])?;
             }
-        }
-        if let Some(old) = crate::node_bind::set_bot(&tx, &b.name, &new)? {
+            crate::node_bind::set_allowed(&tx, &b.name, &list)?;
+            let show = |l: &[String]| l.join(",");
             event(
                 &tx,
                 b.id,
                 actor,
                 "node",
-                &json!({"why": why, "from": old, "to": new, "change": format!("{old} -> {new}")})
-                    .to_string(),
+                &json!({"why": why, "from": before[0], "to": list[0],
+                    "allowed_from": before, "allowed_to": list,
+                    "change": format!("{} -> {}", show(&before), show(&list))})
+                .to_string(),
             )?;
-            moved(&tx, actor, &b, &old, &new, why)?;
+            // Leaving the node its sessions and tunnels live on is a move.
+            if !list.contains(&before[0]) {
+                moved(&tx, actor, &b, &before[0], &list[0], why)?;
+            }
             changed = true;
         }
     }
@@ -2731,6 +2827,17 @@ pub fn claim_context_ms(
     if let Some(a) = agent {
         b.agent = a.to_string();
     }
+    // A context whose session ran on another node starts fresh here: the
+    // harness session files stay on that node (store doc
+    // harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §4.3; this
+    // run's session replaces it on finish).
+    let elsewhere: bool = tx.query_row(
+        "SELECT COALESCE((SELECT r.dispatcher != ?2 FROM bot_runs r JOIN bot_contexts c
+           ON c.id=r.context_id AND r.session_id=c.session_id
+          WHERE c.id=?1 ORDER BY r.id DESC LIMIT 1), 0)",
+        params![ctx, dispatcher],
+        |r| r.get(0),
+    )?;
     let session: Option<Session> = tx.query_row(
         "SELECT session_agent, session_id, resume_count FROM bot_contexts WHERE id=?1",
         [ctx],
@@ -2750,6 +2857,7 @@ pub fn claim_context_ms(
             )
         },
     )?;
+    let session = session.filter(|_| !elsewhere);
     let mode = if session.is_some() { "resume" } else { "fresh" };
     tx.execute(
         "INSERT INTO bot_runs (bot_id, agent, mode, session_id, claim, dispatcher, generation,
@@ -3069,14 +3177,20 @@ pub fn finish(
     // (`lease::sweep`), or the node killed it on losing the server.
     let interrupted = matches!(reason, "stop" | "pause" | "dispatcher_stopped" | "fenced");
     let outage = reason == "api_error";
-    // A run that ends on a node the bot moved away from keeps no session:
-    // its harness files stay on that node (`moved`).
-    let left: bool = conn.query_row(
-        "SELECT b.node NOT IN (?2, 'node:' || r.dispatcher) FROM bot_runs r
-          JOIN bots b ON b.id=r.bot_id WHERE r.id=?1",
-        params![run, crate::node_bind::DEFAULT],
-        |r| r.get(0),
-    )?;
+    // A run that ends on a node the bot is no longer allowed on keeps no
+    // session: its harness files stay on that node (`moved`).
+    let left: bool = {
+        let (name, dispatcher): (String, String) = conn.query_row(
+            "SELECT b.name, r.dispatcher FROM bot_runs r JOIN bots b ON b.id=r.bot_id
+              WHERE r.id=?1",
+            [run],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        !crate::node_bind::runs_on_any(
+            &crate::node_bind::allowed(conn, &name)?,
+            &crate::node_bind::of_dispatcher(&dispatcher),
+        )
+    };
     let save = || -> Result<()> {
         if left {
             return Ok(());
@@ -4971,6 +5085,7 @@ mod wake_line_tests {
             &mut conn,
             &actor,
             &crate::rule::NewRule {
+                on: Vec::new(),
                 matcher: m,
                 uses: vec![
                     "claude-code:opus:medium".parse().unwrap(),

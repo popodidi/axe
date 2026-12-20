@@ -42,13 +42,14 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot stop NAME --context telegram:42` / `axe bot reset NAME --tg` | Stop one context's live run, or forget one context's session (default `--all`: every context) |
 | `axe bot reset NAME` | Operator only: clear its agent sessions so the next runs start fresh |
 | `axe bot set NAME --node ID --why …` | Move it to another node; its tasks, wakes and services run only there. Refused when the new node lacks its runtime or backup (pass `--agent`/`--backup` with the move) and while it runs unless `--stop`. Its sessions reset, its tunnels close and a wake tells it it moved. Every bot lives on one node: `axe bot add` puts it on the only node, and with several nodes needs `--node ID`. The owner's alone ([Node binding](../reference/api.md#node-binding)) |
+| `axe bot set NAME --allow-node ID --why …` / `--disallow-node ID` | Allow it on another node too, after the ones it has (or no longer; one must stay). Its work runs only on its allowed nodes: a wake goes to the first that is live with room and a healthy runtime (the order an `--on` rule gives, else this one), and a started task stays on the node it first ran on. The owner's alone ([Two-stage routing](../concepts/architecture.md)) |
 | `axe bot set NAME --max-concurrent-runs 2 --home-context telegram:42 --why …` | How many contexts may run at once (default 3), and the chat a background run messages you in |
 | `axe bot archive NAME` (`--transfer-to bot:OTHER`) / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
 | `axe bot access show NAME` / `axe bot access allow NAME bot:OTHER --why …` / `axe bot access deny NAME bot:OTHER` | Who may wake or message it: `local_bots` (every local bot, the `bot add` default), an allowlist of bots, or `owner_only` (`--owner-only`, or `deny NAME local_bots`); `agent` lets task runs in. See [Bot access](../reference/api.md#bot-access) |
 | `axe bot access audit-wakes --days 30` | The cross-bot wakes of the last 30 days, each with the `allow` that would keep it working |
 | `axe bot list --all` | Include archived bots (hidden by default) |
 | `axe bot list --label web --label ops --repo axe` | Only bots with every label (repeat `--label`) and, with `--repo`, working in that repo |
-| `axe bot list --node mac` | Only bots living on node `mac` (the `NODE` column) |
+| `axe bot list --node mac` | Only bots allowed on node `mac` (the `NODE` column is the first) |
 | `axe context explain --bot NAME` | What its runs get from the doc store and why: its repos, `owner:bot:NAME`, its labels in order, `global` |
 
 ## Runtime settings

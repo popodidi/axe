@@ -227,14 +227,21 @@ impl Scope {
 
     /// Whether the caller may run work bound to `work`; a mismatch is
     /// recorded (`deny` or `would_deny`) against `target`.
-    pub fn allows(&self, conn: &Connection, work: &str, target: &str, what: &str) -> Result<bool> {
-        if runs_on(work, &self.node) {
+    pub fn allows(
+        &self,
+        conn: &Connection,
+        work: &[String],
+        target: &str,
+        what: &str,
+    ) -> Result<bool> {
+        if runs_on_any(work, &self.node) {
             return Ok(true);
         }
         let kind = if self.enforce { "deny" } else { "would_deny" };
-        let detail = serde_json::json!({"node": self.node, "bound": work, "op": what,
+        let bound = work.join(",");
+        let detail = serde_json::json!({"node": self.node, "bound": bound, "op": what,
             "mode": if self.enforce { "enforce" } else { "audit" }});
-        let why = format!("{target} runs on {work}, not {}", self.node);
+        let why = format!("{target} runs on {bound}, not {}", self.node);
         iam::record(
             conn,
             &self.by,
@@ -252,8 +259,8 @@ impl Scope {
 
     /// Whether the caller sees work bound to `work` in a list (`ready`):
     /// a list records nothing, the claim that follows does.
-    pub fn lists(&self, work: &str) -> bool {
-        !self.enforce || runs_on(work, &self.node)
+    pub fn lists(&self, work: &[String]) -> bool {
+        !self.enforce || runs_on_any(work, &self.node)
     }
 
     /// Whether the caller's node takes new tasks: not while it drains or
@@ -276,7 +283,239 @@ impl Scope {
     }
 }
 
-/// The node bot `name` lives on; [`UNBOUND`] for a bot that is gone (its
+/// `bot_nodes` (v60, store doc
+/// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §1.1): a bot's
+/// owner-approved ordered allowed nodes (`allowed_nodes`), first entry the
+/// preferred one (OD-4: no primary node beyond the order). During the
+/// transition `bots.node` stays synced to the first entry ([`set_allowed`]);
+/// Phase 4 drops it.
+pub const BOT_NODES: &str = "
+CREATE TABLE IF NOT EXISTS bot_nodes (
+ bot_id INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+ node TEXT NOT NULL,
+ position INTEGER NOT NULL,
+ PRIMARY KEY (bot_id, node)
+);
+";
+
+/// v60: `bot_nodes`, backfilled from `bots.node` (one row, position 0,
+/// for every bot on a real node; [`DEFAULT`] and [`UNBOUND`] bots get none
+/// and keep reading `bots.node`, [`allowed`]); `tasks.requested_node` and
+/// `tasks.pinned_node` (a task with runs is pinned to its owner's node,
+/// the one node it could have run on); `services.node` (nullable: none is
+/// its owner's first allowed node). Additive: a v59 binary never names
+/// them, and [`allowed`] ignores `bot_nodes` rows that disagree with the
+/// `bots.node` such a binary writes.
+pub fn migrate_allowed(tx: &Transaction) -> Result<()> {
+    tx.execute_batch(BOT_NODES)?;
+    // Rows a v59 binary left stale (it moved a bot by `bots.node` alone).
+    tx.execute(
+        "DELETE FROM bot_nodes WHERE bot_id IN (SELECT b.id FROM bots b
+           WHERE b.node IS NOT (SELECT n.node FROM bot_nodes n WHERE n.bot_id=b.id
+             ORDER BY n.position, n.node LIMIT 1))",
+        [],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO bot_nodes(bot_id, node, position)
+         SELECT id, node, 0 FROM bots WHERE node NOT IN (?1, ?2)",
+        params![DEFAULT, UNBOUND],
+    )?;
+    for (table, col) in [
+        ("tasks", "requested_node"),
+        ("tasks", "pinned_node"),
+        ("services", "node"),
+    ] {
+        if !crate::db::has_column(tx, table, col)? {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} TEXT"))?;
+            if col == "pinned_node" {
+                tx.execute(
+                    "UPDATE tasks SET pinned_node=(SELECT b.node FROM bots b
+                       WHERE 'bot:' || b.name = tasks.owner AND b.node NOT IN (?1, ?2))
+                     WHERE runs > 0 OR EXISTS (SELECT 1 FROM runs r WHERE r.task_id=tasks.id)",
+                    params![DEFAULT, UNBOUND],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bot `name`'s allowed nodes in order (`bot_nodes`): `[bots.node]` when it
+/// has none or the first disagrees with `bots.node` (a [`DEFAULT`] or
+/// [`UNBOUND`] bot, or a move written by a binary from before v60);
+/// `[UNBOUND]` for a bot that is gone.
+pub fn allowed(conn: &Connection, name: &str) -> Result<Vec<String>> {
+    let Some((id, node)) = conn
+        .query_row("SELECT id, node FROM bots WHERE name=?1", [name], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .optional()?
+    else {
+        return Ok(vec![UNBOUND.to_string()]);
+    };
+    let list: Vec<String> = conn
+        .prepare("SELECT node FROM bot_nodes WHERE bot_id=?1 ORDER BY position, node")?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(reconcile(node, list))
+}
+
+/// The transition sync read side: `bot_nodes` holds only while its first
+/// entry is `bots.node`.
+fn reconcile(node: String, list: Vec<String>) -> Vec<String> {
+    if list.first() == Some(&node) {
+        list
+    } else {
+        vec![node]
+    }
+}
+
+/// Every bot's allowed nodes by bot id ([`allowed`] for a list).
+pub fn allowed_all(conn: &Connection) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+    let mut out: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
+    let rows: Vec<(i64, String)> = conn
+        .prepare("SELECT bot_id, node FROM bot_nodes ORDER BY bot_id, position, node")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, n) in rows {
+        out.entry(id).or_default().push(n);
+    }
+    let bots: Vec<(i64, String)> = conn
+        .prepare("SELECT id, node FROM bots")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(bots
+        .into_iter()
+        .map(|(id, node)| {
+            let list = out.remove(&id).unwrap_or_default();
+            (id, reconcile(node, list))
+        })
+        .collect())
+}
+
+/// Sets bot `name`'s allowed nodes to `nodes` in order (each `node:<id>`,
+/// no repeats) and syncs `bots.node` to the first; empty unbinds it
+/// ([`UNBOUND`]). Returns the old list, or `None` when unchanged.
+pub fn set_allowed(tx: &Transaction, name: &str, nodes: &[String]) -> Result<Option<Vec<String>>> {
+    let old = allowed(tx, name)?;
+    let new: Vec<String> = match nodes {
+        [] => vec![UNBOUND.to_string()],
+        n => n.to_vec(),
+    };
+    if old == new {
+        return Ok(None);
+    }
+    for (i, n) in new.iter().enumerate() {
+        if new[..i].contains(n) {
+            bail!("node {n} given twice");
+        }
+    }
+    let id: i64 = tx.query_row("SELECT id FROM bots WHERE name=?1", [name], |r| r.get(0))?;
+    tx.execute("DELETE FROM bot_nodes WHERE bot_id=?1", [id])?;
+    if new.len() > 1 || (new[0] != DEFAULT && new[0] != UNBOUND) {
+        for (i, n) in new.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO bot_nodes(bot_id, node, position) VALUES(?1, ?2, ?3)",
+                params![id, n, i as i64],
+            )?;
+        }
+    }
+    tx.execute("UPDATE bots SET node=?2 WHERE id=?1", params![id, new[0]])?;
+    Ok(Some(old))
+}
+
+/// Whether work allowed on `nodes` may run on node `caller`.
+pub fn runs_on_any(nodes: &[String], caller: &str) -> bool {
+    nodes.iter().any(|n| runs_on(n, caller))
+}
+
+/// The nodes work owned by `owner` may run on, in order: its bot's
+/// allowed nodes ([`allowed`]); [`UNBOUND`] for work no bot owns.
+pub fn owner_nodes(conn: &Connection, owner: Option<&str>) -> Result<Vec<String>> {
+    match owner.and_then(|o| o.strip_prefix("bot:")) {
+        Some(bot) => allowed(conn, bot),
+        None => Ok(vec![UNBOUND.to_string()]),
+    }
+}
+
+/// A task's node fields (v60): the node it was asked to run on before its
+/// first run (`--node`) and the node its first run stamped (sticky).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskNodes {
+    pub owner: Option<String>,
+    pub requested: Option<String>,
+    pub pinned: Option<String>,
+}
+
+/// Task `task`'s [`TaskNodes`].
+pub fn task_fields(conn: &Connection, task: i64) -> Result<TaskNodes> {
+    Ok(conn
+        .query_row(
+            "SELECT owner, requested_node, pinned_node FROM tasks WHERE id=?1",
+            [task],
+            |r| {
+                Ok(TaskNodes {
+                    owner: r.get(0)?,
+                    requested: r.get(1)?,
+                    pinned: r.get(2)?,
+                })
+            },
+        )
+        .optional()?
+        .unwrap_or_default())
+}
+
+/// The nodes task `task` may run on, in order (Stage 1's candidates before
+/// any `--on` rule, OD-2): only its pinned node once a run stamped one,
+/// else only its requested node, else its owner's allowed nodes; a pinned
+/// or requested node its owner no longer allows leaves it nowhere
+/// ([`UNBOUND`], G3).
+pub fn task_nodes(conn: &Connection, task: i64) -> Result<Vec<String>> {
+    let t = task_fields(conn, task)?;
+    let allowed = owner_nodes(conn, t.owner.as_deref())?;
+    Ok(narrow(&allowed, t.pinned.or(t.requested)))
+}
+
+/// `allowed` narrowed to `only` when set: `[only]` if allowed, else
+/// [`UNBOUND`].
+pub fn narrow(allowed: &[String], only: Option<String>) -> Vec<String> {
+    match only {
+        None => allowed.to_vec(),
+        Some(n) if allowed.contains(&n) || allowed.iter().any(|a| a == DEFAULT) => vec![n],
+        Some(_) => vec![UNBOUND.to_string()],
+    }
+}
+
+/// Stamps task `task`'s pinned node on its first claim (OD-2): `node`
+/// unless one is already stamped. Never moves an existing pin.
+pub fn pin_task(tx: &Transaction, task: i64, node: &str) -> Result<()> {
+    if dispatcher_of(node).is_none() {
+        return Ok(());
+    }
+    tx.execute(
+        "UPDATE tasks SET pinned_node=?2 WHERE id=?1 AND pinned_node IS NULL",
+        params![task, node],
+    )?;
+    Ok(())
+}
+
+/// A node named for work (`--node`) must be one of the owner's allowed
+/// nodes (G3). Returns the stored `node:<id>` form.
+pub fn check_allowed(allowed: &[String], node: &str) -> Result<String> {
+    let n = parse_placement(node)?;
+    if !allowed.contains(&n) {
+        return Err(crate::db::Forbidden(format!(
+            "node {n} is not one of the owner's allowed nodes ({}); the owner allows it with              `axe bot set <bot> --allow-node {}`",
+            allowed.join(", "),
+            n.strip_prefix("node:").unwrap_or(&n)
+        ))
+        .into());
+    }
+    Ok(n)
+}
+
+/// The node bot `name` lives on: its first allowed node ([`allowed`]);
+/// [`UNBOUND`] for a bot that is gone (its
 /// work runs nowhere until it is given to a bot that exists).
 pub fn bot_node(conn: &Connection, name: &str) -> Result<String> {
     Ok(conn
@@ -294,13 +533,13 @@ pub fn owner_node(conn: &Connection, owner: Option<&str>) -> Result<String> {
     }
 }
 
-/// The node task `task` runs on (its owner's, [`owner_node`]).
+/// The node task `task` runs on: its pinned node, else its requested
+/// node, else its owner's first allowed node ([`task_nodes`]).
 pub fn task_node(conn: &Connection, task: i64) -> Result<String> {
-    let owner: Option<String> = conn
-        .query_row("SELECT owner FROM tasks WHERE id=?1", [task], |r| r.get(0))
-        .optional()?
-        .flatten();
-    owner_node(conn, owner.as_deref())
+    Ok(task_nodes(conn, task)?
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| UNBOUND.to_string()))
 }
 
 /// The node a live API key is bound to (`tokens.node`), if any.
@@ -348,13 +587,13 @@ pub fn pick(tx: &Transaction, scope: &Scope, pick: Pick) -> Result<Option<Pick>>
     }
     match pick {
         Pick::Task(t) => Ok(scope
-            .allows(tx, &task_node(tx, t)?, &format!("task:{t}"), "claim")?
+            .allows(tx, &task_nodes(tx, t)?, &format!("task:{t}"), "claim")?
             .then_some(pick)),
         // The oldest ready task of an eligible owner is that owner's head.
         Pick::Oldest => {
             let mut oldest = None;
             for r in crate::db::ready_heads(tx)? {
-                if runs_on(&owner_node(tx, r.owner.as_deref())?, &scope.node)
+                if runs_on_any(&task_nodes(tx, r.id)?, &scope.node)
                     && oldest.is_none_or(|o| r.id < o)
                 {
                     oldest = Some(r.id);
@@ -381,24 +620,26 @@ pub fn claim(
     if let crate::db::Claim::Claimed(t) = &result {
         scope.allows(
             &tx,
-            &task_node(&tx, t.id)?,
+            &task_nodes(&tx, t.id)?,
             &format!("task:{}", t.id),
             "claim",
         )?;
+        pin_task(&tx, t.id, &scope.node)?;
     }
     tx.commit()?;
     Ok(result)
 }
 
-/// Sets bot `name`'s node (the human's, `axe bot set --node`). Returns
-/// the old node, or `None` when it was already there.
+/// Sets bot `name`'s node (the human's, `axe bot set --node`): its only
+/// allowed node ([`set_allowed`]). Returns the old first node, or `None`
+/// when it was already its only node.
 pub fn set_bot(tx: &Transaction, name: &str, node: &str) -> Result<Option<String>> {
     let old = bot_node(tx, name)?;
-    if old == node {
-        return Ok(None);
-    }
-    tx.execute("UPDATE bots SET node=?2 WHERE name=?1", params![name, node])?;
-    Ok(Some(old))
+    let nodes = match node {
+        UNBOUND => Vec::new(),
+        n => vec![n.to_string()],
+    };
+    Ok(set_allowed(tx, name, &nodes)?.map(|_| old))
 }
 
 /// v45: `bots.node` (backfilled to the node holding the dispatcher lease,
@@ -583,10 +824,7 @@ fn view(conn: &Connection, name: &str, bots: &[crate::bot::Bot]) -> Result<Node>
     let principal = of_dispatcher(name);
     let mut bound = Vec::new();
     let mut archived = Vec::new();
-    for b in bots
-        .iter()
-        .filter(|b| b.node.as_deref() == Some(&principal))
-    {
+    for b in bots.iter().filter(|b| b.allows(&principal)) {
         if b.archived {
             archived.push(b.name.clone());
         } else {
@@ -596,7 +834,7 @@ fn view(conn: &Connection, name: &str, bots: &[crate::bot::Bot]) -> Result<Node>
     let services: Vec<String> = {
         let mut stmt = conn.prepare(
             "SELECT s.name FROM services s JOIN bots b ON s.owner = 'bot:' || b.name
-              WHERE b.node=?1 ORDER BY s.name",
+              WHERE COALESCE(s.node, b.node)=?1 ORDER BY s.name",
         )?;
         let rows = stmt.query_map([&principal], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
@@ -1080,12 +1318,20 @@ pub fn check_target(conn: &Connection, to: &str) -> Result<()> {
 /// archived) or runs and claims it holds open. `None`: it can.
 pub fn remove_blockers(conn: &Connection, name: &str) -> Result<Option<String>> {
     let n = get(conn, name)?;
-    if !n.bots.is_empty() {
+    // A bot allowed on other nodes too loses only this one ([`remove`]).
+    let principal = of_dispatcher(name);
+    let only: Vec<String> = crate::bot::list(conn)?
+        .into_iter()
+        .filter(|b| !b.archived && b.allowed_nodes() == [principal.clone()])
+        .map(|b| b.name)
+        .collect();
+    if !only.is_empty() {
         return Ok(Some(format!(
             "bots still live on node {name}: {}; move them (`axe bot set <bot> --node <other>`) or archive them first, or pass --force",
-            n.bots.join(", ")
+            only.join(", ")
         )));
     }
+    let _ = n;
     if crate::remote::unresolved(conn, name)? {
         return Ok(Some(format!(
             "node {name} holds open runs or claims; `axe node reconcile {name} --note \"...\"` resolves them first, or pass --force"
@@ -1140,11 +1386,32 @@ pub fn remove(
     }
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let principal = of_dispatcher(name);
-    let bound: Vec<(String, bool)> = crate::bot::list(&tx)?
+    let mut bound: Vec<(String, bool)> = Vec::new();
+    for b in crate::bot::list(&tx)?
         .into_iter()
-        .filter(|b| b.node.as_deref() == Some(&principal))
-        .map(|b| (b.name, b.archived))
-        .collect();
+        .filter(|b| b.allows(&principal))
+    {
+        let rest: Vec<String> = b
+            .allowed_nodes()
+            .into_iter()
+            .filter(|n| *n != principal)
+            .collect();
+        if rest.is_empty() {
+            bound.push((b.name, b.archived));
+        } else if let Some(old) = set_allowed(&tx, &b.name, &rest)? {
+            // Its other allowed nodes keep it running (G3: never outside them).
+            crate::bot::event(
+                &tx,
+                b.id,
+                &actor,
+                "node",
+                &serde_json::json!({"why": format!("node {name} removed: {note}"),
+                    "from": old, "to": rest,
+                    "change": format!("{} -> {}", old.join(","), rest.join(","))})
+                .to_string(),
+            )?;
+        }
+    }
     for (bot, archived) in bound {
         let why = format!("node {name} removed: {note}");
         crate::bot::unbind(&tx, &actor, &bot, !archived, &why)?;

@@ -121,6 +121,26 @@ describe("shared Markdown", () => {
     expect(html).not.toContain("evil.test");
   });
 
+  it("matches allowed URL schemes in any case and still drops other schemes", () => {
+    const sha = "ab".repeat(32);
+    const body = [
+      "[a](HTTPS://example.com/A) [b](Mailto:x@example.com) [c](TASK:42)",
+      "[d](JAVASCRIPT:alert(1)) [e](JavaScript:alert(2)) [f](DATA:text/html,x)",
+      `![g](BLOB:${sha}) ![h](HTTP://example.com/h.png)`,
+    ].join("\n\n");
+    const html = renderToStaticMarkup(
+      <Markdown body={body} urlTransform={(url) => url} allow={{ hrefProtocols: ["task"] }} />,
+    );
+    expect(html).toContain('href="https://example.com/A"');
+    expect(html).toContain('href="mailto:x@example.com"');
+    expect(html).toContain('href="task:42"');
+    expect(html).toContain(`src="blob:${sha}"`);
+    expect(html).toContain('src="http://example.com/h.png"');
+    expect(html.toLowerCase()).not.toContain("javascript:");
+    expect(html.toLowerCase()).not.toContain("data:");
+    expect(html.match(/<a href=/g)).toHaveLength(3);
+  });
+
   it("follows the root element's light/dark mark", async () => {
     let seen: boolean[] = [];
     function Probe() {
