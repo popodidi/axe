@@ -681,8 +681,10 @@ fn work_denial(
         });
     Ok(match work {
         Work::NewRule(rule) => {
-            // Only a rule for the caller's own area; the runtimes it uses
-            // are checked by the handler (`Host::rule_runtimes`).
+            // Only a rule for the caller's own area, or a bare `bot=<target>`
+            // rule when the caller holds `bot.runtime` (or `bot.control`) on
+            // `bot:<target>`. The runtimes it uses are checked by the handler
+            // (`Host::rule_runtimes`).
             let Some(o) = me else {
                 return Ok(Some(NotYours {
                     owner: "human".into(),
@@ -694,6 +696,22 @@ fn work_denial(
                     ),
                 }));
             };
+            if let Some(r) = rule.as_ref() {
+                if let Some(target) = r
+                    .matcher
+                    .bot
+                    .as_deref()
+                    .filter(|_| r.matcher.specificity() == 1)
+                {
+                    let res = format!("bot:{target}");
+                    if o == res
+                        || iam::check(conn, ctx, "bot.runtime", &res)?
+                        || iam::check(conn, ctx, "bot.control", &res)?
+                    {
+                        return Ok(None);
+                    }
+                }
+            }
             rule.as_ref()
                 .and_then(|r| axe_core::rule::check_bot_rule(&o, r))
                 .map(|why| NotYours {
@@ -715,8 +733,23 @@ fn work_denial(
             let in_area = me
                 .as_deref()
                 .is_some_and(|m| axe_core::rule::in_bot_area(m, &r.matcher));
+            let delegated_bot_rule = r
+                .matcher
+                .bot
+                .as_deref()
+                .filter(|_| r.matcher.specificity() == 1)
+                .map(|target| format!("bot:{target}"))
+                .map(|res| {
+                    Ok::<bool, anyhow::Error>(
+                        iam::check(conn, ctx, "bot.runtime", &res)?
+                            || iam::check(conn, ctx, "bot.control", &res)?,
+                    )
+                })
+                .transpose()?
+                .unwrap_or(false);
             let owner = r.owner.unwrap_or_else(|| "human".into());
             if in_area
+                || delegated_bot_rule
                 || (owner.starts_with("bot:") && iam::check(conn, ctx, "bot.control", &owner)?)
             {
                 return Ok(None);

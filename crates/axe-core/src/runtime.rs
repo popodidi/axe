@@ -3015,39 +3015,91 @@ impl WakeHold {
     }
 }
 
-/// The hold on a bot's wakes at `now`: its primary runtime (`primary`, a
-/// bot's `agent`; empty is the default agent) is limited in `list` (a
-/// [`view`]'s runtimes, as [`resolve_listed`] finds it) and no healthy
-/// backup takes its runs. `None`: nothing holds them.
+/// The hold on a bot's wakes at `now`: none of its candidate runtimes
+/// (`primary`, optional `backup`, and matching `bot=<name>` rule `uses` in
+/// `list`, a [`view`]'s runtimes) can run now, and at least one will recover
+/// on its own (limited/degraded) or is out of credit. `None`: a candidate is
+/// healthy (or no candidate is limited/out of credit).
 pub fn wake_hold(
     list: &[Value],
     primary: &str,
     backup: Option<&str>,
+    rule_uses: &[crate::rule::Use],
     now: i64,
 ) -> Option<WakeHold> {
     let primary = match primary.trim() {
         "" => crate::harness::DEFAULT_AGENT,
         p => p,
     };
-    let rt = resolve_listed(list, primary)?;
-    if rt["state"] != LIMITED {
+    let mut candidates: Vec<(&Value, Option<&crate::provider::Provider>)> = Vec::new();
+    if let Some(rt) = resolve_listed(list, primary) {
+        candidates.push((rt, None));
+    }
+    if let Some(rt) = backup.and_then(|b| resolve_listed(list, b)) {
+        candidates.push((rt, None));
+    }
+    for u in rule_uses {
+        let provider = u.provider();
+        for r in list
+            .iter()
+            .filter(|r| r["pending"] != true && listed_serves(r, u))
+        {
+            candidates.push((r, provider));
+        }
+    }
+    if candidates.is_empty() {
         return None;
     }
-    let until = rt["until"].as_i64();
-    if until.is_some_and(|u| u <= now) {
-        return None;
+    fn provider_state<'a>(r: &'a Value, p: &crate::provider::Provider) -> Option<&'a str> {
+        r["providers"]
+            .as_array()?
+            .iter()
+            .find(|k| k["id"] == p.id)
+            .and_then(|k| k["state"].as_str())
     }
-    if backup
-        .and_then(|b| resolve_listed(list, b))
-        .is_some_and(|b| b["healthy"] == true)
-    {
-        return None;
-    }
-    let why = match rt["out_of_credit"] == true || until.is_none() {
-        true => "runtime out of credit",
-        false => "runtime limited",
+    let rt_healthy = |r: &Value| -> bool {
+        if r["healthy"] == true {
+            return true;
+        }
+        (r["state"] == LIMITED || r["state"] == DEGRADED)
+            && r["out_of_credit"] != true
+            && r["until"].as_i64().is_some_and(|u| u <= now)
     };
-    Some(WakeHold { until, why })
+    let candidate_healthy = |r: &Value, p: Option<&crate::provider::Provider>| -> bool {
+        rt_healthy(r)
+            && p.is_none_or(|p| matches!(provider_state(r, p), None | Some("ok" | "unchecked")))
+    };
+    if candidates.iter().any(|(r, p)| candidate_healthy(r, *p)) {
+        return None;
+    }
+    let earliest_until = candidates
+        .iter()
+        .filter(|(r, _)| {
+            r["state"] != DISABLED
+                && (r["state"] == LIMITED || r["state"] == DEGRADED)
+                && r["out_of_credit"] != true
+        })
+        .filter_map(|(r, _)| r["until"].as_i64())
+        .filter(|&u| u > now)
+        .min();
+    if earliest_until.is_some() {
+        return Some(WakeHold {
+            until: earliest_until,
+            why: "runtime limited",
+        });
+    }
+    let out_of_credit = candidates.iter().any(|(r, p)| {
+        r["out_of_credit"] == true
+            || (r["state"] == LIMITED && r["until"].as_i64().is_none())
+            || p.is_some_and(|p| provider_state(r, p) == Some("out_of_credit"))
+    });
+    if out_of_credit {
+        return Some(WakeHold {
+            until: None,
+            why: "runtime out of credit",
+        });
+    }
+    None
 }
 
 /// Report-side equivalent of [`Runtime::serves`].
@@ -3065,33 +3117,48 @@ pub fn listed_serves(r: &Value, u: &crate::rule::Use) -> bool {
     )
 }
 
-/// Adds each runtime's `uses` to a [`view`]: `primary of <bots>` and
-/// `backup of <bots>` from each bot `(name, primary, backup)`, and `tasks`
-/// when it serves one of `task_uses` (what selection rules pick for tasks:
-/// its harness, and the provider login the entry's model needs,
-/// [`crate::rule::Use::fits`]).
+/// Adds each runtime's `uses` to a [`view`]: `primary of <bots>`,
+/// `backup of <bots>`, and `fallback of <bots>` from each bot
+/// `(name, primary, backup, rule_uses)`, and `tasks` when it serves one of
+/// `task_uses` (what selection rules pick for tasks: its harness, and the
+/// provider login the entry's model needs, [`crate::rule::Use::fits`]).
 pub fn with_uses(
     view: &mut Value,
-    bots: &[(String, String, Option<String>)],
+    bots: &[(String, String, Option<String>, Vec<crate::rule::Use>)],
     task_uses: &[crate::rule::Use],
 ) {
     let list = view["runtimes"].as_array().cloned().unwrap_or_default();
-    // runtime -> role -> bots
-    let mut roles: BTreeMap<String, [Vec<&str>; 2]> = BTreeMap::new();
-    for (bot, primary, backup) in bots {
+    // runtime -> [primary, backup, fallback] -> bots
+    let mut roles: BTreeMap<String, [Vec<&str>; 3]> = BTreeMap::new();
+    for (bot, primary, backup, rule_uses) in bots {
         for (i, name) in [Some(primary), backup.as_ref()].into_iter().enumerate() {
             let Some(rt) = name.and_then(|n| resolve_listed(&list, n)) else {
                 continue;
             };
             let rt = rt["name"].as_str().unwrap_or_default().to_string();
-            roles.entry(rt).or_default()[i].push(bot);
+            let entry = &mut roles.entry(rt).or_default()[i];
+            if !entry.contains(&bot.as_str()) {
+                entry.push(bot);
+            }
+        }
+        for u in rule_uses {
+            for r in list
+                .iter()
+                .filter(|r| r["pending"] != true && listed_serves(r, u))
+            {
+                let rt = r["name"].as_str().unwrap_or_default().to_string();
+                let slot = roles.entry(rt).or_default();
+                if !slot.iter().any(|v| v.contains(&bot.as_str())) {
+                    slot[2].push(bot);
+                }
+            }
         }
     }
     if let Some(l) = view["runtimes"].as_array_mut() {
         for r in l {
             let name = r["name"].as_str().unwrap_or_default().to_string();
             let mut u: Vec<String> = match roles.get(&name) {
-                Some([p, b]) => [("primary", p), ("backup", b)]
+                Some([p, b, f]) => [("primary", p), ("backup", b), ("fallback", f)]
                     .into_iter()
                     .filter(|(_, bots)| !bots.is_empty())
                     .map(|(role, bots)| format!("{role} of {}", bots.join(", ")))
@@ -5268,5 +5335,81 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         assert_eq!(alerts[0].class, CREDIT_OK, "{alerts:?}");
         let rt = reg.get("keys-1").unwrap();
         assert!(rt.runs(&on("acme2/big"), now));
+    }
+
+    #[test]
+    fn wake_hold_and_with_uses_cover_multi_hop_rule_fallbacks() {
+        let now = 1_000;
+        let uses = vec![
+            crate::rule::Use::rule_entry("claude-1:opus:medium"),
+            crate::rule::Use::rule_entry("codex-1:gpt-5.4:medium"),
+            crate::rule::Use::rule_entry("antigravity-1:neon:medium"),
+        ];
+        // Primary + backup down, rule hop #2 healthy -> not held.
+        let list = vec![
+            json!({"name":"claude-1","agent":"claude","harness":"claude-code","state":"limited","healthy":false,"until":1500}),
+            json!({"name":"codex-2","agent":"codex","harness":"codex","state":"limited","healthy":false,"until":1600}),
+            json!({"name":"codex-1","agent":"codex","harness":"codex","state":"limited","healthy":false,"until":1400}),
+            json!({"name":"antigravity-1","agent":"antigravity","harness":"antigravity","state":"ok","healthy":true}),
+        ];
+        assert_eq!(
+            wake_hold(&list, "claude-1", Some("codex-2"), &uses, now),
+            None
+        );
+
+        // All candidates limited with different until timestamps -> earliest until.
+        let all_limited = vec![
+            json!({"name":"claude-1","agent":"claude","harness":"claude-code","state":"limited","healthy":false,"until":1800}),
+            json!({"name":"codex-1","agent":"codex","harness":"codex","state":"limited","healthy":false,"until":1300}),
+            json!({"name":"antigravity-1","agent":"antigravity","harness":"antigravity","state":"limited","healthy":false,"until":1500}),
+            // Unrelated runtime with earlier until must be ignored.
+            json!({"name":"claude-2","agent":"claude","harness":"claude-code","state":"limited","healthy":false,"until":1100}),
+        ];
+        assert_eq!(
+            wake_hold(&all_limited, "claude-1", None, &uses, now),
+            Some(WakeHold {
+                until: Some(1300),
+                why: "runtime limited",
+            })
+        );
+
+        // Primary out_of_credit + rule hop #1 limited until T + rule hop #2 needs_login -> Some(T).
+        let mixed = vec![
+            json!({"name":"claude-1","agent":"claude","harness":"claude-code","state":"limited","healthy":false,"out_of_credit":true}),
+            json!({"name":"codex-1","agent":"codex","harness":"codex","state":"limited","healthy":false,"until":1700}),
+            json!({"name":"antigravity-1","agent":"antigravity","harness":"antigravity","state":"needs_login","healthy":false}),
+        ];
+        assert_eq!(
+            wake_hold(&mixed, "claude-1", None, &uses, now),
+            Some(WakeHold {
+                until: Some(1700),
+                why: "runtime limited",
+            })
+        );
+
+        // with_uses labels rule fallback runtimes as `fallback of <bot>` without duplicating primary.
+        let mut view = json!({"runtimes": all_limited});
+        with_uses(
+            &mut view,
+            &[("cos".into(), "claude-1".into(), None, uses)],
+            &[],
+        );
+        let rt_uses = |name: &str| -> Vec<String> {
+            view["runtimes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == name)
+                .unwrap()["uses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(rt_uses("claude-1"), vec!["primary of cos"]);
+        assert_eq!(rt_uses("codex-1"), vec!["fallback of cos"]);
+        assert_eq!(rt_uses("antigravity-1"), vec!["fallback of cos"]);
+        assert!(rt_uses("claude-2").is_empty());
     }
 }

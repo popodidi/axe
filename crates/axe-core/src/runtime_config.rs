@@ -19,13 +19,16 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Agent, Config};
 use crate::rule::{Rule, Use};
 
-/// The bot layer: a bot's primary runtime (or agent template) and backup.
+/// The bot layer: a bot's primary runtime (or agent template), optional backup,
+/// and last session agent (for sibling stickiness on rule-driven failover).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotLayer {
     pub name: String,
     pub primary: String,
     #[serde(default)]
     pub backup: Option<String>,
+    #[serde(default)]
+    pub session_agent: Option<String>,
 }
 
 /// The use layer: a `use` list stored on the subject itself, the most
@@ -92,6 +95,7 @@ impl Layers {
                 name: b.name,
                 primary: b.agent,
                 backup: b.backup,
+                session_agent: b.session_agent,
             }),
             task_agent: None,
             uses: crate::bot::next_wake_uses(conn, b.id, crate::remote::epoch())?,
@@ -144,6 +148,10 @@ pub struct RuntimeConfig {
     pub runtime: Option<String>,
     /// A bot's backup runtime.
     pub backup: Option<String>,
+    /// A bot's last session runtime, kept sticky across sibling runtimes on
+    /// rule-driven failover.
+    #[serde(default)]
+    pub session_agent: Option<String>,
     /// The harness entries to walk, in order, with their model and effort:
     /// the use layer's entries, then the matched rule's `use` list, else the
     /// built-in default harness.
@@ -199,6 +207,7 @@ impl RuntimeConfig {
         let mut c = RuntimeConfig {
             runtime: None,
             backup: None,
+            session_agent: None,
             uses: rule.map_or_else(default_uses, |r| r.uses.clone()),
             rule_uses: rule.map(|r| r.uses.clone()),
             task_uses: Vec::new(),
@@ -215,6 +224,7 @@ impl RuntimeConfig {
             };
             c.runtime = Some(primary);
             c.backup = b.backup.clone();
+            c.session_agent = b.session_agent.clone();
             c.why = "bot primary".into();
         }
         // Use: its entries first, then the rule's (or the default) not
@@ -235,6 +245,7 @@ impl RuntimeConfig {
             c.why = c.rule_key.clone();
             c.runtime = None;
             c.backup = None;
+            c.session_agent = None;
         }
         // Task.
         if let Some(a) = &l.task_agent {
@@ -329,6 +340,7 @@ mod tests {
             name: "b".into(),
             primary: primary.into(),
             backup: backup.map(Into::into),
+            session_agent: None,
         };
         let rows = [
             Row {
@@ -528,5 +540,46 @@ mod tests {
         // whatever their file order.
         assert_eq!(Limits::of(&cfg, &l(&["x"]), Some("bot:o")).max_runs, 1);
         assert_eq!(Limits::of(&cfg, &l(&["x"]), None).max_runs, 9);
+    }
+
+    #[test]
+    fn bot_layer_preserves_session_agent_and_rule_uses() {
+        let mut conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let actor = crate::db::Actor::new("owner");
+        let new_bot: crate::bot::NewBot =
+            serde_json::from_value(serde_json::json!({"name": "cos", "agent": "claude-1"}))
+                .unwrap();
+        crate::bot::create(&mut conn, &actor, &new_bot, 1_800_000_000).unwrap();
+        // Record a context session on codex-1 so `Layers::of_bot` sees it.
+        let b = crate::bot::get(&conn, "cos").unwrap();
+        let ctx_id = crate::bot_context::ensure(&conn, b.id, "background").unwrap();
+        conn.execute(
+            "UPDATE bot_contexts SET session_agent='codex-1', session_id='sid-1', last_run_at='2026-12-20T00:00:00Z' WHERE id=?1",
+            [ctx_id],
+        )
+        .unwrap();
+        let mut m = Match::default();
+        m.set("bot=cos").unwrap();
+        crate::rule::add(
+            &mut conn,
+            &actor,
+            &crate::rule::NewRule {
+                matcher: m,
+                uses: vec![
+                    "claude-code:opus:medium".parse().unwrap(),
+                    "codex:gpt-5.4:medium".parse().unwrap(),
+                ],
+                priority: 0,
+            },
+        )
+        .unwrap();
+        let layers = Layers::of_bot(&conn, "cos").unwrap();
+        assert_eq!(
+            layers.bot.as_ref().and_then(|b| b.session_agent.as_deref()),
+            Some("codex-1")
+        );
+        let cfg = RuntimeConfig::resolve(&layers, LIMITS);
+        assert_eq!(cfg.session_agent.as_deref(), Some("codex-1"));
+        assert_eq!(cfg.rule_uses.as_ref().map(Vec::len), Some(2));
     }
 }

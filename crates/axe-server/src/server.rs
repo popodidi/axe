@@ -540,13 +540,29 @@ fn wake_hold(st: &State, b: &bot::Bot) -> serde_json::Value {
     let list = runtimes["runtimes"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
-    crate::runtime::wake_hold(list, &b.agent, b.backup.as_deref(), remote::epoch())
-        .map_or(json!(null), |h| h.to_json())
+    let rule_uses = {
+        let conn = st.conn();
+        crate::rule::bot_subject(&conn, &b.name)
+            .ok()
+            .and_then(|s| {
+                let rules = crate::rule::list(&conn).ok()?;
+                crate::rule::select(&rules, &s).map(|r| r.uses.clone())
+            })
+            .unwrap_or_default()
+    };
+    crate::runtime::wake_hold(
+        list,
+        &b.agent,
+        b.backup.as_deref(),
+        &rule_uses,
+        remote::epoch(),
+    )
+    .map_or(json!(null), |h| h.to_json())
 }
 
 /// The node's runtimes ([`crate::runtime::view`]) with each one's uses:
-/// the bots on that node it is primary or backup of, and `tasks` when
-/// selection rules pick its harness for tasks (no rule: claude-code).
+/// the bots on that node it is primary, backup, or rule fallback of, and
+/// `tasks` when selection rules pick its harness for tasks (no rule: claude-code).
 fn runtimes_view(st: &State) -> serde_json::Value {
     let mut v = crate::runtime::view(&st.admission());
     let (bots, rules) = {
@@ -556,29 +572,43 @@ fn runtimes_view(st: &State) -> serde_json::Value {
             crate::rule::list(&conn).unwrap_or_default(),
         )
     };
-    // Each bot's primary and backup, and the harnesses tasks may run on,
-    // as the resolver gives them (`runtime_config`).
+    // Each bot's primary, backup, and rule fallbacks, and the harnesses tasks
+    // may run on, as the resolver gives them (`runtime_config`).
     use crate::runtime_config::{BotLayer, Layers, Limits, RuntimeConfig};
     let limits = Limits::of(&st.cfg, &[], None);
     // A runtime serves only the bots on its own node.
     let here = st.report_node().map(|id| node_bind::of_dispatcher(&id));
-    let bots: Vec<(String, String, Option<String>)> = bots
+    let bots: Vec<(String, String, Option<String>, Vec<crate::rule::Use>)> = bots
         .into_iter()
         .filter(|b| match (b.node.as_deref(), here.as_deref()) {
             (Some(n), Some(h)) => n == h || n == node_bind::DEFAULT,
             _ => true,
         })
         .map(|b| {
+            let subject = crate::rule::Subject {
+                bot: Some(b.name.clone()),
+                labels: b.labels.clone(),
+                repos: b.repos.clone().unwrap_or_default(),
+                ..Default::default()
+            };
+            let matched = crate::rule::select(&rules, &subject).cloned();
             let l = Layers {
+                rule: matched,
                 bot: Some(BotLayer {
                     name: b.name.clone(),
                     primary: b.agent,
                     backup: b.backup,
+                    session_agent: b.session_agent,
                 }),
                 ..Default::default()
             };
             let c = RuntimeConfig::resolve(&l, limits);
-            (b.name, c.runtime.unwrap_or_default(), c.backup)
+            (
+                b.name,
+                c.runtime.unwrap_or_default(),
+                c.backup,
+                c.rule_uses.unwrap_or_default(),
+            )
         })
         .collect();
     let task_rules: Vec<Layers> = match rules.is_empty() {
@@ -900,7 +930,92 @@ fn runtimes_on_node(
     // the final choice with live load and health at claim time.
     let mut pick = None;
     let mut skipped = Vec::new();
-    if config.runtime.is_none() {
+    let ready_for = |r: &serde_json::Value, u: &crate::rule::Use| {
+        r["healthy"] == true
+            && u.provider().is_none_or(|p| {
+                r["providers"].as_array().into_iter().flatten().any(|key| {
+                    key["id"] == p.id
+                        && matches!(key["state"].as_str(), None | Some("ok" | "unchecked"))
+                })
+            })
+    };
+    if let Some(primary) = config.runtime.as_deref() {
+        let primary_rt = crate::runtime::resolve_listed(&list, primary);
+        let primary_ok = primary_rt.is_some_and(|r| r["healthy"] == true);
+        if !primary_ok {
+            if let Some(p) = primary_rt {
+                skipped.push(format!(
+                    "{} {}",
+                    p["name"].as_str().unwrap_or(primary),
+                    p["state"].as_str().unwrap_or("unhealthy")
+                ));
+            }
+            if let Some(b) = config.backup.as_deref() {
+                if let Some(k) = crate::runtime::resolve_listed(&list, b) {
+                    if k["healthy"] == true {
+                        pick = Some(json!({
+                            "runtime": k["name"],
+                            "why": format!("bot backup ({primary} unhealthy)"),
+                        }));
+                    } else {
+                        skipped.push(format!(
+                            "{} {}",
+                            k["name"].as_str().unwrap_or(b),
+                            k["state"].as_str().unwrap_or("unhealthy")
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(uses) = config.rule_uses.as_deref() {
+            for u in uses {
+                let fit: Vec<_> = list
+                    .iter()
+                    .filter(|r| r["pending"] != true && crate::runtime::listed_serves(r, u))
+                    .collect();
+                if fit.iter().all(|r| r["state"] == "disabled") {
+                    let s = u.to_string();
+                    if !missing.contains(&s) {
+                        missing.push(s);
+                    }
+                }
+                if primary_ok || pick.is_some() {
+                    continue;
+                }
+                let sticky = config.session_agent.as_deref().and_then(|sa| {
+                    fit.iter()
+                        .copied()
+                        .find(|r| r["name"] == sa && ready_for(r, u))
+                });
+                if let Some(r) = sticky.or_else(|| {
+                    fit.iter()
+                        .copied()
+                        .filter(|r| ready_for(r, u))
+                        .min_by_key(|r| (r["in_use"].as_u64().unwrap_or(0), r["name"].as_str()))
+                }) {
+                    pick = Some(json!({
+                        "runtime": r["name"],
+                        "why": format!("{} ({primary} unhealthy)", config.rule_key),
+                    }));
+                } else if fit.is_empty() {
+                    skipped.push(format!("{u} unavailable on this node"));
+                } else {
+                    for r in fit {
+                        let rname = r["name"].as_str().unwrap_or("?");
+                        let state = if r["healthy"] == true {
+                            "provider unavailable"
+                        } else {
+                            r["state"].as_str().unwrap_or("unhealthy")
+                        };
+                        let entry = format!("{rname} {state}");
+                        if !skipped.contains(&entry) {
+                            skipped.push(entry);
+                        }
+                    }
+                }
+            }
+        }
+    } else {
         for u in &config.uses {
             let fit: Vec<_> = list
                 .iter()
@@ -912,19 +1027,10 @@ fn runtimes_on_node(
             if pick.is_some() {
                 continue;
             }
-            let ready = |r: &&serde_json::Value| {
-                r["healthy"] == true
-                    && u.provider().is_none_or(|p| {
-                        r["providers"].as_array().into_iter().flatten().any(|key| {
-                            key["id"] == p.id
-                                && matches!(key["state"].as_str(), None | Some("ok" | "unchecked"))
-                        })
-                    })
-            };
             if let Some(r) = fit
                 .iter()
                 .copied()
-                .filter(ready)
+                .filter(|r| ready_for(r, u))
                 .min_by_key(|r| (r["in_use"].as_u64().unwrap_or(0), r["name"].as_str()))
             {
                 let why = if crate::harness::known(&u.harness) {

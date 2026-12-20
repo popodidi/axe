@@ -703,7 +703,14 @@ pub fn status(conn: &Connection, name: &str, now: i64, runtimes: &Value) -> Resu
     let list = runtimes["runtimes"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
-    let hold = crate::runtime::wake_hold(list, &b.agent, b.backup.as_deref(), now);
+    let rule_uses = crate::rule::bot_subject(conn, &b.name)
+        .ok()
+        .and_then(|s| {
+            let rules = crate::rule::list(conn).ok()?;
+            crate::rule::select(&rules, &s).map(|r| r.uses.clone())
+        })
+        .unwrap_or_default();
+    let hold = crate::runtime::wake_hold(list, &b.agent, b.backup.as_deref(), &rule_uses, now);
     match (b.next_wake.as_deref().and_then(bot::epoch_of), hold) {
         // Due before the hold ends: it waits for the runtime (task 3126).
         (Some(at), Some(h)) if h.until.is_none_or(|u| at < u) => line.push(match h.until {

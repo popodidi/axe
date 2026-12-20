@@ -1200,3 +1200,156 @@ fn a_wake_use_list_picks_the_bot_run_and_falls_back_to_its_rule() {
     rig.dispatch_once();
     assert_eq!(rig.bot_pick().unwrap().1, "bot primary");
 }
+
+/// Option B multi-hop rule-driven failover for bots:
+/// primary -> optional --backup -> matching bot=<name> rule --use entries in order,
+/// sibling session stickiness, no cross-harness spillover, and wake-hold scoped to
+/// candidate runtimes only.
+#[test]
+fn bot_multi_hop_rule_failover_precedence_stickiness_and_no_spillover() {
+    let rig = Rig::new();
+    rig.add_bot("claude-1");
+    // Prime node report so named runtime entries validate against the node.
+    rig.dispatch_once();
+    let added = rig.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "bot=b",
+        "--use",
+        "claude-1:opus:medium",
+        "--use",
+        "codex-1:gpt-5.4:medium",
+        "--use",
+        "codex-2:gpt-5:low",
+    ]);
+    let rule_id = added.split_whitespace().nth(1).unwrap().to_string();
+
+    // 1. Primary healthy -> claude-1 + opus/medium.
+    rig.ok(&["bot", "wake", "b", "--now", "--note", "h0"]);
+    rig.dispatch_once();
+    assert_eq!(
+        rig.bot_pick().unwrap(),
+        (
+            "claude-1".into(),
+            "bot primary".into(),
+            vec![
+                "--model".into(),
+                "opus".into(),
+                "--effort".into(),
+                "medium".into()
+            ]
+        )
+    );
+
+    // 2. Primary limited -> rule hop #1 (codex-1 + gpt-5.4/medium).
+    rig.health("claude-1", "limited");
+    rig.ok(&["bot", "wake", "b", "--now", "--note", "h1"]);
+    rig.dispatch_once();
+    let (rt, rule, args) = rig.bot_pick().unwrap();
+    assert_eq!(rt, "codex-1");
+    assert!(rule.contains("(bot=b)"), "{rule}");
+    assert!(rule.contains("claude-1 unhealthy"), "{rule}");
+    assert_eq!(
+        args,
+        ["-m", "gpt-5.4", "-c", "model_reasoning_effort=\"medium\""]
+    );
+
+    // 3. Primary + hop #1 limited -> rule hop #2 (codex-2 + gpt-5/low).
+    rig.health("codex-1", "limited");
+    rig.ok(&["bot", "wake", "b", "--now", "--note", "h2"]);
+    rig.dispatch_once();
+    let (rt, rule, args) = rig.bot_pick().unwrap();
+    assert_eq!(rt, "codex-2");
+    assert!(rule.contains("(bot=b)"), "{rule}");
+    assert_eq!(
+        args,
+        ["-m", "gpt-5", "-c", "model_reasoning_effort=\"low\""]
+    );
+
+    // 4. All 3 candidates needs_login while unrelated claude-2 is ok -> no spillover!
+    rig.health("claude-1", "needs_login");
+    rig.health("codex-1", "needs_login");
+    rig.health("codex-2", "needs_login");
+    rig.health("claude-2", "ok");
+    let before_run = rig.bot_run().unwrap().0["run"].as_i64().unwrap();
+    rig.ok(&["bot", "wake", "b", "--now", "--note", "h3"]);
+    rig.dispatch_once();
+    let after_run = rig.bot_run().unwrap().0["run"].as_i64().unwrap();
+    assert_eq!(
+        before_run, after_run,
+        "bot must not spill over to unlisted claude-2 when all candidates need login"
+    );
+
+    // 5. Hop #1 recovers -> returns to codex-1 + gpt-5.4/medium.
+    rig.health("codex-1", "ok");
+    rig.dispatch_once();
+    let (rt, _, args) = rig.bot_pick().unwrap();
+    assert_eq!(rt, "codex-1");
+    assert_eq!(
+        args,
+        ["-m", "gpt-5.4", "-c", "model_reasoning_effort=\"medium\""]
+    );
+
+    // 6. Explicit --backup takes precedence over rule fallbacks when primary is down.
+    rig.ok(&[
+        "bot",
+        "set",
+        "b",
+        "--backup",
+        "claude-2",
+        "--why",
+        "temporary override",
+    ]);
+    rig.ok(&["bot", "wake", "b", "--now", "--note", "h4"]);
+    rig.dispatch_once();
+    let (rt, rule, _) = rig.bot_pick().unwrap();
+    assert_eq!(rt, "claude-2");
+    assert!(rule.contains("bot backup"), "{rule}");
+
+    // When --backup is also unhealthy, falls through to rule hop #1 (codex-1).
+    rig.health("claude-2", "limited");
+    rig.ok(&["bot", "wake", "b", "--now", "--note", "h5"]);
+    rig.dispatch_once();
+    assert_eq!(rig.bot_pick().unwrap().0, "codex-1");
+
+    // 7. Primary recovers -> returns to claude-1 + opus/medium.
+    rig.health("claude-1", "ok");
+    rig.ok(&["bot", "wake", "b", "--now", "--note", "h6"]);
+    rig.dispatch_once();
+    assert_eq!(rig.bot_pick().unwrap().0, "claude-1");
+
+    // 8. Sibling stickiness on harness-level rule entry: with codex-1 and codex-2
+    // both healthy and session_agent = codex-2, failover stays on codex-2.
+    rig.ok(&["bot", "set", "b", "--backup", "none", "--why", "clear"]);
+    rig.ok(&["rule", "rm", &rule_id]);
+    rig.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "bot=b",
+        "--use",
+        "codex:gpt-5:medium",
+    ]);
+    rig.health("claude-1", "limited");
+    rig.health("codex-1", "ok");
+    rig.health("codex-2", "ok");
+    {
+        let conn = db::open(&rig.srv.db).unwrap();
+        let b_row = axe::bot::get(&conn, "b").unwrap();
+        let ctx_id = axe::bot_context::ensure(&conn, b_row.id, "background").unwrap();
+        conn.execute(
+            "UPDATE bot_contexts SET session_agent='codex-2', session_id='sid-sticky', \
+             last_run_at='2099-01-01T00:00:00Z' WHERE id=?1",
+            [ctx_id],
+        )
+        .unwrap();
+    }
+    rig.ok(&["bot", "wake", "b", "--now", "--note", "h7"]);
+    rig.dispatch_once();
+    assert_eq!(
+        rig.bot_pick().unwrap().0,
+        "codex-2",
+        "harness rule entry should stay sticky on session_agent codex-2"
+    );
+}

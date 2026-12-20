@@ -737,8 +737,10 @@ impl Dispatcher {
 
     /// Applies runtime health to a resolved config, the node's only part in
     /// selection:
-    /// - a bot: its primary while healthy, else its backup while healthy,
-    ///   else none (its wakes wait);
+    /// - a bot: its primary while healthy, else its optional `--backup` while
+    ///   healthy, else its matching `bot=<name>` rule's `use` entries in order
+    ///   (preferring `session_agent` among healthy siblings), else none (its
+    ///   wakes wait; never spills over via `Dispatcher::failover`);
     /// - a task pin: its runtime while healthy, else the least-used healthy
     ///   runtime of the same harness;
     /// - otherwise the `use` entries in order: the first with a healthy
@@ -797,22 +799,53 @@ impl Dispatcher {
                 if let Some(rt) = backup_rt.filter(usable) {
                     return Ok(pick(rt, format!("bot backup ({primary} unhealthy)")));
                 }
-                let known: Vec<&runtime::Runtime> =
-                    primary_rt.into_iter().chain(backup_rt).collect();
+                let mut rule_down: Vec<(&runtime::Runtime, &Use)> = Vec::new();
+                if let Some(uses) = &c.rule_uses {
+                    for u in uses {
+                        let fit = self.fit(u, true);
+                        let sticky = c.session_agent.as_deref().and_then(|sa| {
+                            fit.iter().copied().find(|r| r.name == sa && r.runs(u, now))
+                        });
+                        if let Some(rt) = sticky.or_else(|| self.least_used(&fit, u, now)) {
+                            return Ok(Pick {
+                                agent: rt.name.clone(),
+                                rule: format!("{} ({primary} unhealthy)", c.rule_key),
+                                with: Some(u.on_harness(&rt.harness)),
+                                task_use: false,
+                                profile: None,
+                            });
+                        }
+                        for r in fit {
+                            if !rule_down.iter().any(|(d, _)| d.name == r.name) {
+                                rule_down.push((r, u));
+                            }
+                        }
+                    }
+                }
+                let mut known: Vec<&runtime::Runtime> = Vec::new();
+                for rt in primary_rt
+                    .into_iter()
+                    .chain(backup_rt)
+                    .chain(rule_down.iter().map(|(r, _)| *r))
+                {
+                    if !known.iter().any(|k| k.name == rt.name) {
+                        known.push(rt);
+                    }
+                }
                 if known.is_empty() {
                     return Err(self.missing(format!("unknown agent {primary}")));
                 }
-                let harnesses: Vec<&str> = known.iter().map(|r| r.harness.as_str()).collect();
                 let states: Vec<String> = known
                     .iter()
                     .map(|r| format!("{} {}", r.name, r.state(now)))
                     .collect();
-                let backup_note = match c.backup {
-                    Some(_) => "",
-                    None => "; no backup runtime",
+                let backup_note = if c.backup.is_none() && known.len() <= 1 {
+                    "; no backup runtime"
+                } else {
+                    ""
                 };
                 Err(NoPick::Unhealthy {
-                    until: self.runtimes.next_healthy(&harnesses, now),
+                    until: runtime::next_healthy_of(known.iter().copied(), now),
                     note: format!("bot runtimes unhealthy: {}{backup_note}", states.join(", ")),
                 })
             }

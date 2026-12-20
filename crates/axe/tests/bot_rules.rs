@@ -714,3 +714,163 @@ fn task_runtime_edit_uses_and_records_its_owning_bot() {
         "{log}"
     );
 }
+
+#[test]
+fn multi_hop_bot_rules_delegated_runtime_scope_explain_and_migrate() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    seed_bot(&s.db, "ops");
+    seed_bot(&s.db, "worker");
+    seed_bot(&s.db, "other");
+    report(
+        &s,
+        json!([
+            rt("claude-1", "claude-code", "ok"),
+            rt("codex-1", "codex", "ok"),
+            rt("antigravity-1", "antigravity", "ok"),
+            rt("codex-2", "codex", "disabled"),
+        ]),
+    );
+
+    // 1. Bot adds/removes its own multi-hop `bot=<self>` rule on enabled runtimes -> 200.
+    let (st, added) = post_as(
+        &s,
+        "bot:worker",
+        "/api/rules",
+        json!({"rule": {
+            "match": {"bot": "worker"},
+            "use": [
+                {"harness": "claude-1", "model": "opus", "effort": "medium"},
+                {"harness": "codex-1", "model": "gpt-5.4", "effort": "medium"},
+                {"harness": "antigravity-1", "model": "neon", "effort": "medium"}
+            ]
+        }}),
+    );
+    assert_eq!(st, 200, "self multi-hop: {added}");
+    let self_id = added["id"].as_i64().unwrap();
+    let (st, _) = post_as(
+        &s,
+        "bot:worker",
+        &format!("/api/rules/{self_id}/remove"),
+        json!({}),
+    );
+    assert_eq!(st, 200);
+
+    // Disabled or unknown runtime in hop #3 -> 403.
+    for bad in ["codex-2", "no-such-rt"] {
+        let (st, v) = post_as(
+            &s,
+            "bot:worker",
+            "/api/rules",
+            json!({"rule": {
+                "match": {"bot": "worker"},
+                "use": [
+                    {"harness": "claude-1"},
+                    {"harness": "codex-1"},
+                    {"harness": bad}
+                ]
+            }}),
+        );
+        assert_eq!(st, 403, "hop #3 {bad}: {v}");
+    }
+
+    // 2. Without `bot.runtime`, ops cannot add bare `bot=worker` rule.
+    let worker_rule = json!({"rule": {
+        "match": {"bot": "worker"},
+        "use": [
+            {"harness": "claude-1", "model": "opus", "effort": "medium"},
+            {"harness": "codex-1", "model": "gpt-5.4", "effort": "medium"}
+        ]
+    }});
+    assert_eq!(
+        post_as(&s, "bot:ops", "/api/rules", worker_rule.clone()).0,
+        403
+    );
+
+    // Grant `bot.runtime` on `bot:worker`: ops can add & remove bare `bot=worker` rule.
+    s.ok(&[
+        "iam",
+        "grant",
+        "bot:ops",
+        "--perm",
+        "bot.runtime",
+        "--on",
+        "bot:worker",
+    ]);
+    let (st, del_added) = post_as(&s, "bot:ops", "/api/rules", worker_rule);
+    assert_eq!(st, 200, "delegated bot=worker rule: {del_added}");
+    assert_eq!(del_added["owner"], "bot:worker");
+    let del_id = del_added["id"].as_i64().unwrap();
+
+    // `owner=bot:worker`, `bot=other`, `bot=worker,label=x`, or disabled runtime -> 403.
+    for bad_rule in [
+        json!({"rule": {"match": {"owner": "bot:worker"}, "use": [{"harness": "codex-1"}]}}),
+        json!({"rule": {"match": {"bot": "other"}, "use": [{"harness": "codex-1"}]}}),
+        json!({"rule": {"match": {"bot": "worker", "label": "x"}, "use": [{"harness": "codex-1"}]}}),
+        json!({"rule": {"match": {"bot": "worker"}, "use": [{"harness": "claude-1"}, {"harness": "codex-2"}]}}),
+    ] {
+        let (st, v) = post_as(&s, "bot:ops", "/api/rules", bad_rule.clone());
+        assert_eq!(st, 403, "{bad_rule}: {v}");
+    }
+
+    // `axe rule explain --bot worker` previews failover when primary is limited and
+    // reports missing fallback runtimes.
+    report(
+        &s,
+        json!([
+            rt("claude-1", "claude-code", "limited"),
+            rt("codex-1", "codex", "ok"),
+        ]),
+    );
+    let explain = s.ok(&["rule", "explain", "--bot", "worker"]);
+    assert!(explain.contains("codex-1"), "{explain}");
+    assert!(explain.contains("claude unhealthy"), "{explain}");
+
+    // When codex-1 disappears from the node report, explain flags it as missing.
+    report(&s, json!([rt("claude-1", "claude-code", "ok")]));
+    let explain_missing = s.ok(&["rule", "explain", "--bot", "worker"]);
+    assert!(
+        explain_missing.contains("not on this node: codex-1:gpt-5.4:medium"),
+        "{explain_missing}"
+    );
+
+    // `axe node migrate` flags missing fallback runtimes from `bot=worker` rule on target node.
+    let reg2: Value = ureq::post(&format!("{}/api/dispatcher/register", s.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({"id":"d2","generation":""}))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    ureq::post(&format!("{}/api/dispatcher/admission", s.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({"id":"d2","generation":reg2["generation"],
+            "admission":{"runtimes":{"managed":true,"list":[rt("claude-1", "claude-code", "ok")]}}}))
+        .unwrap();
+    let dry = s.run(&[
+        "node",
+        "migrate",
+        "d1",
+        "d2",
+        "--dry-run",
+        "--why",
+        "check fallback",
+    ]);
+    let dry_out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&dry.stdout),
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    assert!(
+        dry_out.contains("codex-1:gpt-5.4:medium"),
+        "node migrate should flag missing fallback runtime on target node: {dry_out}"
+    );
+
+    // Delegated ops can remove the bare `bot=worker` rule.
+    let (st, removed) = post_as(
+        &s,
+        "bot:ops",
+        &format!("/api/rules/{del_id}/remove"),
+        json!({}),
+    );
+    assert_eq!(st, 200, "delegated rm: {removed}");
+}

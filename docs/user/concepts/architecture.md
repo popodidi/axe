@@ -70,7 +70,7 @@ names the fix: drop `agents`/`strategy` and pick with `axe rule add`.
 **Rule owners.** Every rule has an owner (`rules.owner`, `rule.rs`): the
 human owner's (every rule from before schema v49, and any the owner adds)
 or a bot's. A bot, or a task run of a task it owns, adds a rule confined to its
-own area only: either bare `bot=<itself>` (its own model/effort rule) or
+own area only: either bare `bot=<itself>` (its own model/effort and failover rule) or
 `owner=bot:<itself>` plus optional `label`, `workload` or `repo`
 (`rule::check_bot_rule`), and each `--use` entry needs a runtime in its node's
 last report that serves it and is neither disabled nor still being added
@@ -80,8 +80,12 @@ own area (`rule::in_bot_area`: `bot=<itself>` without `owner=`, or
 `owner=bot:<itself>` without `bot=`), including owner-created ones; the owner
 adds and removes any rule. A bot may set its own backup runtime
 (`axe bot set <self> --backup <rt|none>`) to an enabled runtime its node
-reports (or clear it with `none`). The owner can delegate primary and backup
-selection on specific bots or all bots with
+reports (or clear it with `none`). When a bot's primary runtime is unhealthy,
+the node tries its optional `--backup` first and then walks the matching
+`bot=<name>` rule's `--use` entries in order (preferring its last
+`session_agent` among healthy siblings, with no cross-harness spillover). The
+owner can delegate primary, backup, and bare `bot=<target>` rule selection on
+specific bots or all bots with
 [`bot.runtime`](../reference/api.md#delegating-runtime-selection).
 Runtime management, logins, repos, labels, node placement, shared rules and
 the default rule stay the owner's. Ownership does not change selection: a bot rule competes by

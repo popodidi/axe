@@ -588,6 +588,104 @@ fn uses_text(uses: &[crate::rule::Use]) -> String {
     }
 }
 
+/// Ordered display names of a bot's effective failover chain:
+/// `[primary, backup?, ...distinct rule fallback runtimes]`.
+fn bot_chain(r: &Routing, b: &crate::routing::BotRoute) -> Vec<String> {
+    let mut chain = Vec::new();
+    let mut seen_names: Vec<String> = Vec::new();
+    let mut push_raw = |raw: &str| {
+        if let Some(a) = r.resolve(raw) {
+            if !seen_names.iter().any(|s| s == &a.name) {
+                seen_names.push(a.name.clone());
+                chain.push(display(&a.name));
+            }
+        } else if !seen_names.iter().any(|s| s == raw) {
+            seen_names.push(raw.to_string());
+            chain.push(raw.to_string());
+        }
+    };
+    push_raw(&b.primary);
+    if let Some(k) = &b.backup {
+        push_raw(k);
+    }
+    for u in &b.uses {
+        let provider = u.provider();
+        for a in &r.accounts {
+            if u.targets(&a.name, &a.harness)
+                && provider.is_none_or(|p| a.providers.iter().any(|(id, _)| id == p.id))
+                && !seen_names.iter().any(|s| s == &a.name)
+            {
+                seen_names.push(a.name.clone());
+                chain.push(display(&a.name));
+            }
+        }
+    }
+    chain
+}
+
+/// Display names of down candidates ahead of `stop_at` (or all down candidates
+/// when `stop_at` is `None`), in failover order.
+fn bot_down_before(
+    r: &Routing,
+    b: &crate::routing::BotRoute,
+    stop_at: Option<&str>,
+) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut seen = Vec::new();
+    let mut maybe_push = |a: &Account| {
+        if Some(a.name.as_str()) == stop_at {
+            return;
+        }
+        if a.down() && !seen.iter().any(|s| s == &a.name) {
+            seen.push(a.name.clone());
+            names.push(display(&a.name));
+        }
+    };
+    if let Some(p) = r.resolve(&b.primary) {
+        maybe_push(p);
+    }
+    if let Some(k) = b.backup.as_deref().and_then(|k| r.resolve(k)) {
+        if Some(k.name.as_str()) == stop_at {
+            return names;
+        }
+        maybe_push(k);
+    }
+    for u in &b.uses {
+        let provider = u.provider();
+        for a in &r.accounts {
+            if u.targets(&a.name, &a.harness)
+                && provider.is_none_or(|p| a.providers.iter().any(|(id, _)| id == p.id))
+            {
+                if Some(a.name.as_str()) == stop_at {
+                    return names;
+                }
+                maybe_push(a);
+            }
+        }
+    }
+    names
+}
+
+/// Whether bot `b` has at least one `bot=<name>` rule fallback runtime on the
+/// node distinct from its primary and backup.
+fn has_rule_fallback(r: &Routing, b: &crate::routing::BotRoute) -> bool {
+    let primary = r.resolve(&b.primary).map(|a| a.name.as_str());
+    let backup = b
+        .backup
+        .as_deref()
+        .and_then(|k| r.resolve(k))
+        .map(|a| a.name.as_str());
+    b.uses.iter().any(|u| {
+        let provider = u.provider();
+        r.accounts.iter().any(|a| {
+            Some(a.name.as_str()) != primary
+                && Some(a.name.as_str()) != backup
+                && u.targets(&a.name, &a.harness)
+                && provider.is_none_or(|p| a.providers.iter().any(|(id, _)| id == p.id))
+        })
+    })
+}
+
 /// The routing view (R1), read only: per bot the runtime it runs on and its
 /// backup (live: on its backup, or waiting), per label the task route,
 /// what happens if a runtime runs out, and how to change it (tell the bot).
@@ -653,9 +751,11 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
         .max()
         .unwrap_or(0);
     for b in bots_sorted {
-        let name_of = |n: &str| r.resolve(n).map_or(n.to_string(), |a| display(&a.name));
-        let primary = name_of(&b.primary);
-        let backup = b.backup.as_deref().map(name_of);
+        let chain = bot_chain(r, b);
+        let primary = chain.first().cloned().unwrap_or_else(|| {
+            r.resolve(&b.primary)
+                .map_or(b.primary.clone(), |a| display(&a.name))
+        });
         let mut line = match (live, r.live(b)) {
             (true, Live::Backup(p, k)) => format!(
                 "on {} (backup) · {} {}",
@@ -663,17 +763,45 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
                 display(&p.name),
                 short_down(p)
             ),
-            (true, Live::Waiting(Some(p))) if p.down() => format!(
-                "waiting · {} {}{}",
-                display(&p.name),
-                short_down(p),
-                if backup.is_none() { ", no backup" } else { "" }
-            ),
+            (true, Live::Fallback(p, k, hop)) => {
+                let down = bot_down_before(r, b, Some(&k.name));
+                if down.len() > 1 {
+                    format!(
+                        "on {} (fallback {hop}) · {} out",
+                        display(&k.name),
+                        down.join(", ")
+                    )
+                } else {
+                    format!(
+                        "on {} (fallback {hop}) · {} {}",
+                        display(&k.name),
+                        display(&p.name),
+                        short_down(p)
+                    )
+                }
+            }
+            (true, Live::Waiting(Some(p))) if p.down() => {
+                let down = bot_down_before(r, b, None);
+                if chain.len() <= 1 {
+                    format!(
+                        "waiting · {} {}, no backup",
+                        display(&p.name),
+                        short_down(p)
+                    )
+                } else if down.len() > 1 {
+                    format!("waiting · {} out", down.join(", "))
+                } else {
+                    format!("waiting · {} {}", display(&p.name), short_down(p))
+                }
+            }
             (true, Live::Waiting(None)) => "waiting · no runtime".to_string(),
-            _ => match &backup {
-                Some(k) => format!("{primary} → {k}"),
-                None => format!("{primary} · no backup"),
-            },
+            _ => {
+                if chain.len() > 1 {
+                    chain.join(" → ")
+                } else {
+                    format!("{primary} · no backup")
+                }
+            }
         };
         if let Some(u) = &b.with {
             let with: Vec<&str> = [u.model.as_deref(), u.effort.as_deref()]
@@ -791,9 +919,13 @@ fn runtime_status_label(r: &Routing, raw: &str, c: &Clock) -> String {
     }
 }
 
-/// Format a `bot=<me>` rule's model and effort (e.g. `Claude · opus high`).
+/// Format a `bot=<me>` rule entry (e.g. `Claude · opus high` or `Claude 1 · opus medium`).
 fn rule_use_label(u: &crate::rule::Use) -> String {
-    let mut s = tool_name(&u.harness);
+    let mut s = if crate::harness::known(&u.harness) {
+        tool_name(&u.harness)
+    } else {
+        display(&u.harness)
+    };
     let with: Vec<&str> = [u.model.as_deref(), u.effort.as_deref()]
         .into_iter()
         .flatten()
@@ -822,6 +954,7 @@ pub fn bot_routing_text(r: &Routing, me: &str, c: &Clock) -> String {
     ));
     out.push(match &b.backup {
         Some(k) => format!("Backup: {}", runtime_status_label(r, k, c)),
+        None if has_rule_fallback(r, b) => format!("Backup: none (using bot={me} rule)"),
         None => "Backup: none".into(),
     });
     if !r.stale {
@@ -833,6 +966,12 @@ pub fn bot_routing_text(r: &Routing, me: &str, c: &Clock) -> String {
                 display(&p.name),
                 short_down(p)
             ),
+            Live::Fallback(p, k, hop) => format!(
+                "Now: on {} (fallback {hop}; {} {})",
+                display(&k.name),
+                display(&p.name),
+                short_down(p)
+            ),
             Live::Waiting(Some(p)) => {
                 format!("Now: waiting ({} {})", display(&p.name), short_down(p))
             }
@@ -840,18 +979,14 @@ pub fn bot_routing_text(r: &Routing, me: &str, c: &Clock) -> String {
         };
         out.push(now_line);
     }
-    if let Some(u) = &b.with {
-        out.push(format!("Model rule (bot={me}): {}", rule_use_label(u)));
-        if let Some(p) = r.resolve(&b.primary) {
-            if !u.targets(&p.name, &p.harness) {
-                let on = if crate::harness::known(&u.harness) {
-                    tool_name(&p.harness)
-                } else {
-                    display(&p.name)
-                };
+    if !b.uses.is_empty() {
+        let labels: Vec<String> = b.uses.iter().map(rule_use_label).collect();
+        out.push(format!("Rule (bot={me}): {}", labels.join(" → ")));
+        for u in &b.uses {
+            if !r.accounts.iter().any(|a| u.targets(&a.name, &a.harness)) {
                 out.push(format!(
-                    "Note: bot={me} rule targets {} and is ignored on {on}.",
-                    tool_name(&u.harness)
+                    "Note: bot={me} rule entry {} matches no runtime on this node.",
+                    u.harness
                 ));
             }
         }
@@ -994,9 +1129,16 @@ pub fn bot_confirm_text(r: &Routing, me: &str, backup: bool, target: Option<&str
         (true, None) => {
             let old = b.backup.as_deref().map_or("none".into(), name_of);
             out.push(format!("Backup: {old} → none"));
-            out.push(format!(
-                "Primary sessions stay intact. If primary becomes unavailable, {me} will wait."
-            ));
+            if has_rule_fallback(r, b) {
+                out.push(format!(
+                    "Primary sessions stay intact. If primary becomes unavailable, \
+                     {me} will fall back via its bot={me} rule."
+                ));
+            } else {
+                out.push(format!(
+                    "Primary sessions stay intact. If primary becomes unavailable, {me} will wait."
+                ));
+            }
         }
         (false, None) => {}
     }
@@ -1389,10 +1531,7 @@ mod tests {
         assert!(r2.contains("Primary: Claude 1 (out until"), "{r2}");
         assert!(r2.contains("Backup: none"), "{r2}");
         assert!(r2.contains("Now: waiting (Claude 1 out)"), "{r2}");
-        assert!(
-            r2.contains("Model rule (bot=cos): Claude · opus high"),
-            "{r2}"
-        );
+        assert!(r2.contains("Rule (bot=cos): Claude · opus high"), "{r2}");
         assert!(r2.contains("Status: paused"), "{r2}");
         assert!(
             r2.contains("Active run in progress: wait or send /cancel"),
@@ -1483,14 +1622,135 @@ mod tests {
         };
         let r = Routing::build(&v, &[b], &[rule]);
         let view = bot_routing_text(&r, "cos", &c);
+        // codex-2 is on the node, so the bot=cos rule acts as fallback (not ignored).
+        assert!(view.contains("Backup: none (using bot=cos rule)"), "{view}");
         assert!(
-            view.contains("Note: bot=cos rule targets codex-2 and is ignored on Codex 1."),
+            view.contains("Rule (bot=cos): Codex 2 · gpt-5 high"),
             "{view}"
         );
-        let confirm = bot_confirm_text(&r, "cos", false, Some("codex-1"));
+        assert!(!view.contains("matches no runtime"), "{view}");
+
+        // A rule entry targeting a runtime missing from the node warns.
+        let v_missing = json!({"runtimes": [
+            {"name":"codex-1","agent":"codex","harness":"codex","state":"ok","healthy":true}
+        ]});
+        let mut matcher2 = crate::rule::Match::default();
+        matcher2.set("bot=cos").unwrap();
+        let rule2 = crate::rule::Rule {
+            id: 2,
+            matcher: matcher2,
+            uses: vec![crate::rule::Use {
+                harness: "codex-2".into(),
+                model: Some("gpt-5".into()),
+                effort: Some("high".into()),
+            }],
+            priority: 0,
+            owner: None,
+            created_at: String::new(),
+        };
+        let b2: crate::bot::Bot = serde_json::from_value(json!({
+            "id": 1, "name": "cos", "agent": "codex-1", "identity": "",
+            "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
+            "state": "active", "session_agent": null, "session_id": null, "resume_count": 0,
+            "failures": 0, "created_at": "", "updated_at": ""
+        }))
+        .unwrap();
+        let r2 = Routing::build(&v_missing, &[b2], &[rule2]);
+        let view2 = bot_routing_text(&r2, "cos", &c);
         assert!(
-            confirm.contains("targets codex-2 and stays intact (ignored on Codex 1;"),
-            "{confirm}"
+            view2.contains("Note: bot=cos rule entry codex-2 matches no runtime on this node."),
+            "{view2}"
+        );
+    }
+
+    #[test]
+    fn multi_hop_bot_routing_and_fallback_views() {
+        let c = Clock::new("UTC", 0);
+        let b: crate::bot::Bot = serde_json::from_value(json!({
+            "id": 1, "name": "cos", "agent": "claude-1", "identity": "",
+            "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
+            "state": "active", "session_agent": null, "session_id": null, "resume_count": 0,
+            "failures": 0, "created_at": "", "updated_at": ""
+        }))
+        .unwrap();
+        let mut matcher = crate::rule::Match::default();
+        matcher.set("bot=cos").unwrap();
+        let rule = crate::rule::Rule {
+            id: 1,
+            matcher,
+            uses: vec![
+                crate::rule::Use::rule_entry("claude-1:opus:medium"),
+                crate::rule::Use::rule_entry("codex-1:gpt-5.4:medium"),
+                crate::rule::Use::rule_entry("antigravity-1:neon:medium"),
+            ],
+            priority: 0,
+            owner: None,
+            created_at: String::new(),
+        };
+
+        // All 3 healthy -> full chain + primary model/effort.
+        let v_ok = json!({"runtimes": [
+            {"name":"claude-1","agent":"claude","harness":"claude-code","state":"ok","healthy":true},
+            {"name":"codex-1","agent":"codex","harness":"codex","state":"ok","healthy":true},
+            {"name":"antigravity-1","agent":"antigravity","harness":"antigravity","state":"ok","healthy":true}
+        ]});
+        let r_ok = Routing::build(&v_ok, std::slice::from_ref(&b), std::slice::from_ref(&rule));
+        let t_ok = routing_text(&r_ok, Some("cos"), &c);
+        assert!(
+            t_ok.contains("Claude 1 → Codex 1 → Antigravity 1 · opus medium"),
+            "{t_ok}"
+        );
+
+        // Primary down -> fallback 1 (Codex 1 + gpt-5.4 medium).
+        let v_hop1 = json!({"runtimes": [
+            {"name":"claude-1","agent":"claude","harness":"claude-code","state":"limited","healthy":false},
+            {"name":"codex-1","agent":"codex","harness":"codex","state":"ok","healthy":true},
+            {"name":"antigravity-1","agent":"antigravity","harness":"antigravity","state":"ok","healthy":true}
+        ]});
+        let r_hop1 = Routing::build(
+            &v_hop1,
+            std::slice::from_ref(&b),
+            std::slice::from_ref(&rule),
+        );
+        let t_hop1 = routing_text(&r_hop1, Some("cos"), &c);
+        assert!(
+            t_hop1.contains("on Codex 1 (fallback 1) · Claude 1 out · gpt-5.4 medium"),
+            "{t_hop1}"
+        );
+        let br_hop1 = bot_routing_text(&r_hop1, "cos", &c);
+        assert!(
+            br_hop1.contains("Now: on Codex 1 (fallback 1; Claude 1 out)"),
+            "{br_hop1}"
+        );
+
+        // Primary + hop 1 down -> fallback 2 (Antigravity 1 + neon medium).
+        let v_hop2 = json!({"runtimes": [
+            {"name":"claude-1","agent":"claude","harness":"claude-code","state":"limited","healthy":false},
+            {"name":"codex-1","agent":"codex","harness":"codex","state":"limited","healthy":false},
+            {"name":"antigravity-1","agent":"antigravity","harness":"antigravity","state":"ok","healthy":true}
+        ]});
+        let r_hop2 = Routing::build(
+            &v_hop2,
+            std::slice::from_ref(&b),
+            std::slice::from_ref(&rule),
+        );
+        let t_hop2 = routing_text(&r_hop2, Some("cos"), &c);
+        assert!(
+            t_hop2.contains("on Antigravity 1 (fallback 2) · Claude 1, Codex 1 out · neon medium"),
+            "{t_hop2}"
+        );
+
+        // All 3 down -> waiting listing all 3.
+        let v_wait = json!({"runtimes": [
+            {"name":"claude-1","agent":"claude","harness":"claude-code","state":"limited","healthy":false},
+            {"name":"codex-1","agent":"codex","harness":"codex","state":"limited","healthy":false},
+            {"name":"antigravity-1","agent":"antigravity","harness":"antigravity","state":"limited","healthy":false}
+        ]});
+        let r_wait = Routing::build(&v_wait, &[b], &[rule]);
+        let t_wait = routing_text(&r_wait, Some("cos"), &c);
+        assert!(
+            t_wait.contains("waiting · Claude 1, Codex 1, Antigravity 1 out"),
+            "{t_wait}"
         );
     }
 }

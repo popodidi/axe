@@ -53,19 +53,29 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 
 ## Runtime settings
 
+A bot runs on its primary runtime (`--agent`) while healthy. When the primary
+is unhealthy, the node tries the bot's optional `--backup` runtime first, then
+walks the matching `bot=<name>` rule's ordered `--use` entries (giving
+multi-hop failover and per-runtime model/effort from a single rule). `/status`
+and the portal's `wake_hold` reflect the earliest recovery across all candidate
+runtimes (primary, backup, and rule fallbacks), and `api_error` retries step
+immediately through all candidate hops before backing off.
+
 A bot can choose its own backup from enabled runtimes its node reports,
-or clear it with `--backup none`. Only the owner can delegate changes to
-the primary runtime or another bot's backup. For example, the owner runs
+or clear it with `--backup none`, and manage its own bare `bot=<self>` rule.
+Only the owner can delegate changes to the primary runtime, another bot's
+backup, or another bot's bare `bot=<target>` rule. For example, the owner runs
 `axe iam grant bot:ops --perm bot.runtime --on bot:worker` to let `ops`
-change those two settings on `worker`. Then `ops` can run
+change runtime settings and bare `bot=worker` rules on `worker`. Then `ops` can run
 
 ```sh
 axe bot set worker --agent codex-1 --backup claude-1 --why "Switch the primary to Codex"
 ```
 
-Both runtimes must be enabled on the worker's node. Changing the primary
-requires an idle bot and starts a fresh session on the next run.
-`axe bot log worker` shows who changed each setting and why. See
+Both runtimes (and every `--use` entry in a `bot=worker` rule) must be enabled
+on the worker's node. Changing the primary requires an idle bot and starts a
+fresh session on the next run. `axe bot log worker` shows who changed each
+setting and why. See
 [Delegating runtime selection](../reference/api.md#delegating-runtime-selection)
 for how to grant access to all bots or revoke a grant.
 

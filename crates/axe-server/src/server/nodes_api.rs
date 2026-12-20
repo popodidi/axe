@@ -373,22 +373,24 @@ pub(super) fn migrate_plan(
                 "node {to} has not reported its runtimes since the server started: start it first"
             ));
         } else {
-            // Its primary and backup as a single move checks them; with
-            // neither, the rule `use` entries it routes by.
+            // Its primary and backup as a single move checks them, plus any
+            // `use` entries from its matching rule (including `bot=<name>`
+            // fallback entries).
             for r in &wants {
                 if let Err(e) = super::bot_runtime_ok(st, &target, r) {
                     missing.push(r.clone());
                     problems.push(format!("{e:#}"));
                 }
             }
-            if config.runtime.is_none() {
-                for m in on["missing"].as_array().into_iter().flatten() {
-                    let m = m.as_str().unwrap_or("?").to_string();
-                    problems.push(format!(
-                        "node {to} has no runtime for {m} (axe runtimes add HARNESS --node {to})"
-                    ));
-                    missing.push(m);
+            for m in on["missing"].as_array().into_iter().flatten() {
+                let m = m.as_str().unwrap_or("?").to_string();
+                if missing.contains(&m) {
+                    continue;
                 }
+                problems.push(format!(
+                    "node {to} has no runtime for {m} (axe runtimes add HARNESS --node {to})"
+                ));
+                missing.push(m);
             }
         }
         if let (Some(run), false) = (b.live_run, stop) {

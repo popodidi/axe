@@ -182,8 +182,26 @@ pub struct BotRoute {
     pub paused: bool,
     /// Whether the bot currently has an active run (`live_run.is_some()`).
     pub busy: bool,
-    /// Model and effort of the bot's `bot=<name>` rule, if one is set.
+    /// Model and effort of the bot's `bot=<name>` rule for its live (or
+    /// primary) runtime, if one is set.
     pub with: Option<Use>,
+    /// Full ordered `use` list of the winning `bot=<name>` rule, if any.
+    pub uses: Vec<Use>,
+}
+
+impl BotRoute {
+    /// The rule's model/effort entry that applies to `account`, if any.
+    pub fn with_for(&self, account: &Account) -> Option<&Use> {
+        let held: Vec<&str> = account
+            .providers
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect();
+        self.uses
+            .iter()
+            .find(|u| u.fits_runtime(&account.name, &account.harness, &held))
+            .filter(|u| u.model.is_some() || u.effort.is_some())
+    }
 }
 
 /// One task route: the default rule (`label` none) or a `label=<l>`
@@ -267,9 +285,12 @@ impl Effect {
 pub enum Live<'a> {
     /// On its primary.
     Primary(&'a Account),
-    /// On its backup while the primary is down.
+    /// On its explicit `--backup` while the primary is down.
     Backup(&'a Account, &'a Account),
-    /// Waiting: the primary (if any) is down and no backup works.
+    /// On a `bot=<name>` rule fallback while the primary (and any `--backup`)
+    /// are down: `(primary, active, 1-based hop)`.
+    Fallback(&'a Account, &'a Account, usize),
+    /// Waiting: the primary (if any) is down and no backup or rule fallback works.
     Waiting(Option<&'a Account>),
 }
 
@@ -348,23 +369,26 @@ impl Routing {
             .collect();
         let bots = bots
             .iter()
-            .map(|b| BotRoute {
-                name: b.name.clone(),
-                primary: match b.agent.trim() {
-                    "" => crate::harness::DEFAULT_AGENT.to_string(),
-                    p => p.to_string(),
-                },
-                backup: b.backup.clone().filter(|b| !b.is_empty() && b != "none"),
-                paused: b.state == "paused",
-                busy: b.live_run.is_some(),
-                with: winner(&|r: &Rule| {
+            .map(|b| {
+                let uses = winner(&|r: &Rule| {
                     only_bot(r) && r.matcher.bot.as_deref() == Some(b.name.as_str())
                 })
-                .and_then(|r| r.uses.first().cloned())
-                .filter(|u| u.model.is_some() || u.effort.is_some()),
+                .map_or_else(Vec::new, |r| r.uses.clone());
+                BotRoute {
+                    name: b.name.clone(),
+                    primary: match b.agent.trim() {
+                        "" => crate::harness::DEFAULT_AGENT.to_string(),
+                        p => p.to_string(),
+                    },
+                    backup: b.backup.clone().filter(|b| !b.is_empty() && b != "none"),
+                    paused: b.state == "paused",
+                    busy: b.live_run.is_some(),
+                    with: None,
+                    uses,
+                }
             })
             .collect();
-        Routing {
+        let mut routing = Routing {
             accounts,
             bots,
             tasks,
@@ -379,7 +403,31 @@ impl Routing {
                 .collect(),
             stale: view["stale"] == true,
             report_age: view["report_age_seconds"].as_u64(),
+        };
+        let withs: Vec<Option<Use>> = routing
+            .bots
+            .iter()
+            .map(|b| {
+                let active = match routing.live(b) {
+                    Live::Primary(a) | Live::Backup(_, a) | Live::Fallback(_, a, _) => Some(a),
+                    Live::Waiting(p) => p,
+                };
+                active.and_then(|a| b.with_for(a).cloned()).or_else(|| {
+                    if routing.resolve(&b.primary).is_none() {
+                        b.uses
+                            .first()
+                            .filter(|u| u.model.is_some() || u.effort.is_some())
+                            .cloned()
+                    } else {
+                        None
+                    }
+                })
+            })
+            .collect();
+        for (b, w) in routing.bots.iter_mut().zip(withs) {
+            b.with = w;
         }
+        routing
     }
 
     pub fn account(&self, name: &str) -> Option<&Account> {
@@ -443,16 +491,46 @@ impl Routing {
         if let Some(p) = primary.filter(|p| Self::works(p, out)) {
             return Live::Primary(p);
         }
-        let backup = b
+        let backup_rt = b
             .backup
             .as_deref()
-            .and_then(|n| self.resolve_without(n, out))
-            .filter(|a| Self::works(a, out));
-        match (primary, backup) {
-            (Some(p), Some(k)) => Live::Backup(p, k),
-            (None, Some(k)) => Live::Primary(k),
-            (p, None) => Live::Waiting(p),
+            .and_then(|n| self.resolve_without(n, out));
+        if let Some(k) = backup_rt.filter(|a| Self::works(a, out)) {
+            return match primary {
+                Some(p) => Live::Backup(p, k),
+                None => Live::Primary(k),
+            };
         }
+        let primary_name = primary.map(|p| p.name.as_str());
+        let backup_name = backup_rt.map(|k| k.name.as_str());
+        let mut hop = 0usize;
+        for u in &b.uses {
+            let provider = u.provider();
+            let fit: Vec<&Account> = self
+                .accounts
+                .iter()
+                .filter(|a| {
+                    Some(a.name.as_str()) != primary_name
+                        && Some(a.name.as_str()) != backup_name
+                        && u.targets(&a.name, &a.harness)
+                        && provider.is_none_or(|p| a.providers.iter().any(|(id, _)| id == p.id))
+                })
+                .collect();
+            if fit.is_empty() {
+                continue;
+            }
+            hop += 1;
+            if let Some(a) = fit
+                .into_iter()
+                .find(|a| Self::works(a, out) && provider.is_none_or(|p| !a.provider_out(p.id)))
+            {
+                return match primary {
+                    Some(p) => Live::Fallback(p, a, hop),
+                    None => Live::Primary(a),
+                };
+            }
+        }
+        Live::Waiting(primary)
     }
 
     /// Where bot `b` runs now.
@@ -492,6 +570,7 @@ impl Routing {
                 .into_iter()
                 .flatten()
                 .any(|n| n == name || self.resolve(n).is_some_and(|r| r.name == name))
+                || b.uses.iter().any(|u| u.targets(name, harness))
         }) || self
             .tasks
             .iter()
@@ -521,14 +600,14 @@ impl Routing {
                 continue;
             }
             let on_it = match now {
-                Live::Primary(a) | Live::Backup(_, a) => a.name == name,
+                Live::Primary(a) | Live::Backup(_, a) | Live::Fallback(_, a, _) => a.name == name,
                 Live::Waiting(_) => false,
             };
             if !on_it {
                 continue;
             }
             match after {
-                Live::Primary(a) | Live::Backup(_, a) => {
+                Live::Primary(a) | Live::Backup(_, a) | Live::Fallback(_, a, _) => {
                     let to = a.name.clone();
                     match e.moved.iter_mut().find(|(t, _)| *t == to) {
                         Some((_, l)) => l.push(b.name.clone()),
@@ -803,5 +882,91 @@ mod tests {
         assert_eq!(r.bot_rules.len(), 1, "{:?}", r.bot_rules);
         assert_eq!(r.bot_rules[0].id, 2);
         assert_eq!(r.other_rules, 0);
+    }
+
+    #[test]
+    fn multi_hop_rule_fallback_live_effect_used_and_with() {
+        let mut matcher = crate::rule::Match::default();
+        matcher.set("bot=cos").unwrap();
+        let multi = Rule {
+            id: 1,
+            matcher,
+            uses: vec![
+                Use::rule_entry("claude-1:opus:medium"),
+                Use::rule_entry("codex-1:gpt-5.4:medium"),
+                Use::rule_entry("antigravity-1:neon:medium"),
+            ],
+            priority: 0,
+            owner: None,
+            created_at: String::new(),
+        };
+        let b = bot("cos", "claude-1", None);
+
+        // All healthy: Primary(claude-1), with = opus/medium, all 3 marked used, effect steps to codex-1.
+        let v_all = view(&[
+            ("claude-1", "claude", "ok"),
+            ("codex-1", "codex", "ok"),
+            ("antigravity-1", "antigravity", "ok"),
+        ]);
+        let r = Routing::build(
+            &v_all,
+            std::slice::from_ref(&b),
+            std::slice::from_ref(&multi),
+        );
+        let cos = r.bot("cos").unwrap();
+        assert!(matches!(r.live(cos), Live::Primary(a) if a.name == "claude-1"));
+        assert_eq!(
+            cos.with.as_ref().and_then(|u| u.model.as_deref()),
+            Some("opus")
+        );
+        assert!(r.used("codex-1", "codex"));
+        assert!(r.used("antigravity-1", "antigravity"));
+        assert_eq!(
+            r.effect("claude-1", None).moved,
+            vec![("codex-1".into(), vec!["cos".into()])]
+        );
+
+        // Primary down: Fallback(claude-1, codex-1, 1), with = gpt-5.4, effect on codex-1 moves to antigravity-1.
+        let v_hop1 = view(&[
+            ("claude-1", "claude", "limited"),
+            ("codex-1", "codex", "ok"),
+            ("antigravity-1", "antigravity", "ok"),
+        ]);
+        let r1 = Routing::build(
+            &v_hop1,
+            std::slice::from_ref(&b),
+            std::slice::from_ref(&multi),
+        );
+        let cos1 = r1.bot("cos").unwrap();
+        assert!(matches!(
+            r1.live(cos1),
+            Live::Fallback(p, a, 1) if p.name == "claude-1" && a.name == "codex-1"
+        ));
+        assert_eq!(
+            cos1.with.as_ref().and_then(|u| u.model.as_deref()),
+            Some("gpt-5.4")
+        );
+        assert_eq!(
+            r1.effect("codex-1", None).moved,
+            vec![("antigravity-1".into(), vec!["cos".into()])]
+        );
+
+        // Primary + hop 1 down: Fallback(claude-1, antigravity-1, 2), with = neon, effect on antigravity-1 waits.
+        let v_hop2 = view(&[
+            ("claude-1", "claude", "limited"),
+            ("codex-1", "codex", "limited"),
+            ("antigravity-1", "antigravity", "ok"),
+        ]);
+        let r2 = Routing::build(&v_hop2, &[b], &[multi]);
+        let cos2 = r2.bot("cos").unwrap();
+        assert!(matches!(
+            r2.live(cos2),
+            Live::Fallback(p, a, 2) if p.name == "claude-1" && a.name == "antigravity-1"
+        ));
+        assert_eq!(
+            cos2.with.as_ref().and_then(|u| u.model.as_deref()),
+            Some("neon")
+        );
+        assert_eq!(r2.effect("antigravity-1", None).waiting, vec!["cos"]);
     }
 }

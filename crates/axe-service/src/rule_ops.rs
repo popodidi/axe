@@ -121,9 +121,16 @@ fn add(c: &Call) -> Result<Reply, ServiceError> {
     }
     let b: Add = c.req.json()?;
     // A bot's (or its task run's) rule is its own: for its own work (the
-    // owned-work gate; `rule::check_bot_rule` again in core), on runtimes
-    // its node already runs.
-    let owner = c.caller.acts_as(&c.host.conn(true))?;
+    // owned-work gate; `rule::check_bot_rule` again in core), or a bare
+    // `bot=<target>` rule delegated via `bot.runtime`/`bot.control` (owned by
+    // `bot:<target>` and validated against `target`'s node's enabled runtimes).
+    let caller_bot = c.caller.acts_as(&c.host.conn(true))?;
+    let owner = match (caller_bot, b.rule.matcher.bot.as_deref()) {
+        (Some(_), Some(target)) if b.rule.matcher.specificity() == 1 => {
+            Some(format!("bot:{target}"))
+        }
+        (o, _) => o,
+    };
     let runtimes = c.host.rule_runtimes(owner.as_deref(), &b.rule)?;
     let actor = c.caller.actor(b.who.actor, b.who.session);
     Reply::ok(rule::add_owned(
@@ -141,7 +148,26 @@ fn rm(c: &Call) -> Result<Reply, ServiceError> {
         .parse()
         .map_err(|_| ServiceError::bad_request(format!("invalid rule id {id:?}")))?;
     let b: Who = c.req.json()?;
-    let by = c.caller.acts_as(&c.host.conn(true))?;
+    let caller_bot = c.caller.acts_as(&c.host.conn(true))?;
+    let by = match caller_bot {
+        Some(me) => {
+            let conn = c.host.conn(true);
+            match rule::get(&conn, id).ok() {
+                Some(r) if r.matcher.specificity() == 1 && r.matcher.bot.is_some() => Some(
+                    format!("bot:{}", r.matcher.bot.as_deref().unwrap_or_default()),
+                ),
+                Some(r)
+                    if r.owner
+                        .as_deref()
+                        .is_some_and(|o| o.starts_with("bot:") && o != me) =>
+                {
+                    r.owner
+                }
+                _ => Some(me),
+            }
+        }
+        None => None,
+    };
     let actor = c.caller.actor(b.actor, b.session);
     Reply::ok(rule::remove_owned(
         &mut c.host.conn(false),

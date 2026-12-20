@@ -3082,15 +3082,28 @@ pub fn finish(
         returned = undeliver(conn, run)?;
         save()?;
         let streak = outage_streak(conn, bot)?;
-        // With a backup, no wait: the node marked the primary unhealthy, so
-        // the retry goes to the backup (or waits for a healthy runtime).
-        let backup: Option<String> = conn
-            .query_row("SELECT backup FROM bots WHERE id=?1", [bot], |r| r.get(0))
-            .optional()?
-            .flatten();
-        let wait = match backup {
-            Some(_) => 0,
-            None => crate::failure::api_backoff_seconds(streak),
+        // With a backup or `bot=<name>` rule fallbacks, retry immediately
+        // across all candidate hops: the node marked the failing runtime
+        // unhealthy, so each retry steps to the next hop (or waits for a
+        // healthy runtime). Once streak exceeds the hop count, back off to
+        // avoid spinning if all hops fail transiently without being marked
+        // unhealthy.
+        let (bot_name, backup): (String, Option<String>) =
+            conn.query_row("SELECT name, backup FROM bots WHERE id=?1", [bot], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        let rule_uses_count = crate::rule::bot_subject(conn, &bot_name)
+            .ok()
+            .and_then(|s| {
+                let rules = crate::rule::list(conn).ok()?;
+                crate::rule::select(&rules, &s).map(|r| r.uses.len())
+            })
+            .unwrap_or(0);
+        let hops = (usize::from(backup.is_some()) + rule_uses_count) as i64;
+        let wait = if streak <= hops {
+            0
+        } else {
+            crate::failure::api_backoff_seconds(streak - hops)
         };
         let at = ts(now + wait);
         conn.execute(
@@ -4919,5 +4932,66 @@ mod wake_line_tests {
             wake_line(&op),
             "[wake by owner via axe_control_plane 0.13.0 (4fadc8bc1234) 15:40Z] handle the doc comments"
         );
+    }
+
+    #[test]
+    fn api_error_retries_immediately_across_rule_hops_then_backs_off() {
+        let mut conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let actor = crate::db::Actor::new("owner");
+        let now = 1_800_000_000;
+        let new_bot: NewBot =
+            serde_json::from_value(json!({"name": "cos", "agent": "claude-1"})).unwrap();
+        create(&mut conn, &actor, &new_bot, now).unwrap();
+        let mut m = crate::rule::Match::default();
+        m.set("bot=cos").unwrap();
+        crate::rule::add(
+            &mut conn,
+            &actor,
+            &crate::rule::NewRule {
+                matcher: m,
+                uses: vec![
+                    "claude-code:opus:medium".parse().unwrap(),
+                    "codex:gpt-5.4:medium".parse().unwrap(),
+                ],
+                priority: 0,
+            },
+        )
+        .unwrap();
+        add_wake(&mut conn, &actor, "cos", now, "ping", Some("k1"), now).unwrap();
+
+        // Hops = 0 (no backup) + 2 (rule uses) = 2 -> streaks 1 and 2 have wait = 0; streak 3 backs off.
+        for streak in 1..=3 {
+            let claimed = {
+                let tx = conn.transaction().unwrap();
+                let c = claim(&tx, "cos", Some("claude-1"), "c1", "d1", "g1", now + streak)
+                    .unwrap()
+                    .expect("claim wake");
+                tx.commit().unwrap();
+                c
+            };
+            let res = finish(
+                &conn,
+                claimed.run,
+                Some(1),
+                "api_error",
+                None,
+                None,
+                now + streak,
+            )
+            .unwrap();
+            let retry_epoch = epoch_of(res["retry_at"].as_str().unwrap()).unwrap();
+            if streak <= 2 {
+                assert_eq!(
+                    retry_epoch,
+                    now + streak,
+                    "streak {streak} should retry immediately"
+                );
+            } else {
+                assert!(
+                    retry_epoch > now + streak,
+                    "streak {streak} past hops should back off"
+                );
+            }
+        }
     }
 }

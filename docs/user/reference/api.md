@@ -149,14 +149,17 @@ single-bot grant, run `axe iam revoke bot:ops --perm bot.runtime --on bot:worker
 
 No default bot role includes this permission. A bot or its task run may
 send `PATCH /api/bots/<name>` with `agent`, `backup` and a reason (`why`)
-on a granted target without `bot.control`. The target's node must report
-each selected runtime as enabled. Use `none` to clear the backup.
-The target's [bot log](../primitives/bot.md#runtime-settings) records
-each change with the acting bot and reason.
+on a granted target without `bot.control`, and may add or remove bare
+`bot=<target>` rules (`POST /api/rules`, `POST /api/rules/<id>/remove`,
+specificity 1 with `bot` only) for that target. The target's node must report
+each selected runtime (and every `--use` entry in the rule) as enabled. Use
+`none` to clear the backup. The target's [bot log](../primitives/bot.md#runtime-settings)
+and `axe rule log` record each change with the acting bot and reason.
 
-The grant gives no control over other settings, runtime creation or logins.
-If any field needs permission the caller lacks, the server refuses the
-whole request with 403. A bot can still change its own backup without a grant.
+The grant gives no control over other settings, `owner=bot:<target>` task
+rules, shared rules, runtime creation or logins. If any field needs permission
+the caller lacks, the server refuses the whole request with 403. A bot can
+still change its own backup and bare `bot=<self>` rule without a grant.
 
 ### Owned work
 
@@ -253,9 +256,10 @@ until the first node registers, which takes it (`node_bind::place`,
 `node_bind::registered`). A task runs on its owner bot's node; work no bot
 owns (history from before every task had a bot) runs nowhere.
 
-A bot uses only its own node's runtimes. Its primary and backup
-(`bot add`, `bot set --agent/--backup`, and on a move the ones it keeps)
-and a bot's own rule (`axe rule add` by a bot) are checked against the
+A bot uses only its own node's runtimes. Its primary, backup
+(`bot add`, `bot set --agent/--backup`, and on a move the ones it keeps),
+and any `bot=<name>` rule fallbacks (checked on `axe rule explain --bot` and
+`axe node migrate`) are checked against the
 runtimes that node last reported; a miss is refused with the node and what
 it has (`unknown runtime "claude-1": node b has only codex-2 (codex)`;
 `bot_runtime_ok`, `bot_selected_runtime_ok`, and `rule_runtimes` in
@@ -263,7 +267,8 @@ it has (`unknown runtime "claude-1": node b has only codex-2 (codex)`;
 enabled runtime). When a run is
 resolved, `axe rule explain --bot NAME` (or `--task ID`; `GET
 /api/runtime-config`: `node`, `on_node`) prints the node, its runtimes and
-each entry it cannot serve. For unpinned selection, `on_node.pick` gives
+each entry it cannot serve (including missing `bot=<name>` rule fallbacks).
+For unpinned selection and bot failover when primary is unhealthy, `on_node.pick` gives
 the runtime and reason from the last report, `skipped` lists earlier misses
 and `stale` flags an old report. A node that cannot run a pick says so with
 its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`

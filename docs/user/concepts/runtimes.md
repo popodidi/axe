@@ -323,3 +323,15 @@ its own: models come only from rules, and a provider login runs its row's
 bot for a rule (`axe rule add --use opencode:openrouter/openai/gpt-6.2-sol`),
 or for one task, routine, wake or schedule with the same `--use` there
 (`axe task add --use`; see [Architecture](architecture.md)).
+
+**Multi-hop failover for bots.** A bot stays sticky on its primary runtime
+(`--agent`) while healthy. When the primary is unhealthy, the node tries the
+bot's optional `--backup` override first, then walks the matching `bot=<name>`
+rule's ordered `--use` entries (each naming a runtime or harness plus optional
+model and effort). For a harness entry with multiple healthy sibling runtimes,
+the node prefers the bot's last `session_agent` so consecutive fallback wakes
+resume the same fallback session instead of bouncing between siblings. Bots
+stay strictly within `[primary, backup, ...rule_uses]` and never spill over to
+unlisted runtimes. When a higher-priority runtime recovers, the next wake
+returns to it automatically. `axe runtimes list` labels rule-targeted fallback
+runtimes as `fallback of <bots>`.

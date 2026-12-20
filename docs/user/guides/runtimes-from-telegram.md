@@ -80,9 +80,10 @@ registry directory is the state, so hand-written runtimes keep working
 beside them.
 
 **Routing and current-bot recovery.** *Routing →* shows, in one message, what
-each bot runs on (primary → backup, the model and effort of its `bot=` rule
-whether owner- or bot-created, and live: on its backup or waiting), what tasks
-run on per label (the default rule and each `label=` rule, as their ordered
+each bot runs on (its effective failover chain `primary → backup → rule fallbacks`,
+the model and effort of its `bot=` rule for the active runtime whether owner- or
+bot-created, and live: on its backup, on a rule fallback `fallback N`, or waiting),
+what tasks run on per label (the default rule and each `label=` rule, as their ordered
 `use` lists; the task-work rules bots added for their own work, each with its
 owner (`#7 bot:axe-os label=writing,owner=bot:axe-os · ...`); other rules are
 counted), and what would wait if a working runtime ran out
@@ -96,9 +97,11 @@ handles every callback directly via the owner-authenticated `Axe::bot_edit`
 path (`Gateway::runtimes_press`):
 
 - **Scope:** changes only the current chat's bot (`primary` or `backup`, or
-  *Clear backup*). Task routing rules, other bots, and any `bot=<name>` model
-  rule stay intact (a model rule targeting another harness is ignored on the
-  new runtime, which uses its default model).
+  *Clear backup*). Setting a backup acts as an immediate override ahead of any
+  `bot=<name>` rule fallbacks; clearing it lets failover walk the `bot=<name>`
+  rule directly. Task routing rules, other bots, and any `bot=<name>` rule
+  stay intact (each rule entry sets model/effort when that runtime runs and
+  serves as a fallback hop when higher-priority runtimes are down).
 - **Ready runtimes and fresh node health:** pickers list only healthy runtimes
   on the bot's node. When the node report is stale (> 60 s old), switching is
   blocked with a *Refresh* button until a fresh report arrives. Confirmation

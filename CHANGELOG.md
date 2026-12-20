@@ -4,6 +4,13 @@ User-facing changes per release, newest first. Each `## vX.Y.Z` section is
 written in the release's version-bump pull request and opens that release's
 GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
+## Unreleased
+
+### Highlights
+
+- **Multi-hop rule-driven runtime failover for bots.** When a bot's primary runtime (and optional `--backup` override) are unhealthy, the node now walks the matching `bot=<name>` rule's ordered `--use` entries (preferring the bot's last `session_agent` among healthy siblings on harness entries, with no cross-harness spillover). Wake-hold timing (`wake_hold`), immediate `api_error` retries across candidate hops, Telegram `/runtimes` Routing views, `axe runtimes list` (`fallback of <bot>`), `axe rule explain --bot`, `axe node migrate`, and `bot.runtime` delegation (extended to bare `bot=<target>` rules) all reflect the full failover chain.
+  - **Migration note for existing `bot=<name>` rules:** Previously, `bot=<name>` rules only set model/effort and never triggered failover. Now, when a bot's primary (and optional `--backup`) are unhealthy, a harness-level entry such as `--use claude-code:opus` will fail over to another healthy runtime of that harness on the same node. To pin strictly to a single runtime with no sibling failover, name the runtime explicitly (e.g. `--use claude-1:opus`).
+
 ## v0.15.0
 
 Upgrading from v0.14.0: the server moves the database from schema v57 to v58 in place on first open (v58 adds the shared metadata-only substring search index); back up first (`axe backup`). (#611)

@@ -231,14 +231,17 @@ synthesized per run after this file (`bot::messaging_section`). -->
   default rule, shared or other principals' rules and a bot's repos, labels
   or node (your own included).
 - If the owner granted you `bot.runtime` on a bot or on all bots, you may
-  set that bot's `--agent` and `--backup` with `axe bot set` and `--why`.
-  Choose enabled runtimes its node reports or clear the backup with `none`.
+  set that bot's `--agent` and `--backup` with `axe bot set` and `--why`, and
+  add or remove its bare `bot=<bot>` rule (`axe rule add --match bot=<bot>
+  --use ...`, `axe rule rm <id>`). Choose enabled runtimes its node reports
+  or clear the backup with `none`.
 - Your own area is yours to route (on enabled runtimes your node reports,
   `axe runtimes list`):
   - your own backup runtime: `axe bot set <you> --backup <runtime|none> --why ...`
-    (clearing with `none` is always allowed);
-  - your own model and effort: `axe rule add --match bot=<you> --use
-    <harness>[:<model>[:<effort>]]`; check with `axe rule explain --bot <you>`;
+    (clearing with `none` is always allowed; tried before `bot=<you>` rule fallbacks);
+  - your own failover chain, model and effort: `axe rule add --match bot=<you>
+    --use <harness|runtime>[:<model>[:<effort>]] [--use ...]`; check with
+    `axe rule explain --bot <you>`;
   - your own tasks: `axe rule add --match owner=bot:<you>
     [--match label=<l>|workload=<w>|repo=<r>] --use <harness>[:<model>[:<effort>]]
     [--use ...]`; check with `axe rule explain --task <id>`;
