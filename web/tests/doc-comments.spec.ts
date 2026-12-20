@@ -476,6 +476,9 @@ test.describe("on a 390x844 touch phone", () => {
     await mock(page, "notes/long.md", MD + "\n" + "A long paragraph about the plan.\n\n".repeat(40));
     await page.goto("/d/notes/long.md?server=http://axe.test");
     await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+    // A web font swapping in reflows the text and scroll anchoring moves
+    // the page; scroll once the fonts are in.
+    await page.evaluate(() => document.fonts.ready);
     await page.evaluate(() => window.scrollTo(0, 600));
     await expect.poll(() => page.evaluate(() => scrollY)).toBe(600);
     await page.getByRole("button", { name: /^Comments/ }).tap();
@@ -580,6 +583,9 @@ test.describe("closing the drawer on a phone", () => {
     await mock(page, "notes/long.md", "A long paragraph about the plan.\n\n".repeat(30) + MD + "A long paragraph about the plan.\n\n".repeat(30));
     await page.goto("/d/notes/long.md?server=http://axe.test");
     await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+    // A web font swapping in reflows the text and scroll anchoring moves
+    // the page; scroll once the fonts are in.
+    await page.evaluate(() => document.fonts.ready);
     await page.evaluate(() => window.scrollTo(0, 1500));
     await expect.poll(() => page.evaluate(() => scrollY)).toBe(1500);
     const drawer = page.getByRole("complementary", { name: "Comments" });
