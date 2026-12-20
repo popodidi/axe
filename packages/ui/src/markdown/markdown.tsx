@@ -1,3 +1,4 @@
+"use client";
 // The one Markdown renderer of the axe UIs (the portal and Axe Desktop): GFM,
 // sanitized (no raw HTML), callouts (`> [!NOTE]`), math (`$...$`, `$$...$$`,
 // ```math, KaTeX), ```mermaid diagrams and code highlighting. KaTeX and
