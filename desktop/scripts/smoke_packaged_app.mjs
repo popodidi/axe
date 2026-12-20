@@ -208,7 +208,28 @@ export function parseArgs(argv) {
   return opts;
 }
 
-const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+const delay = (ms) =>
+  new Promise((r) => {
+    const t = setTimeout(r, ms);
+    t.unref?.();
+  });
+
+function withTimeout(promise, ms, label) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const timer = setTimeout(() => rejectPromise(new Error(`timed out after ${ms}ms waiting for ${label}`)), ms);
+    timer.unref?.();
+    Promise.resolve(promise).then(
+      (v) => {
+        clearTimeout(timer);
+        resolvePromise(v);
+      },
+      (err) => {
+        clearTimeout(timer);
+        rejectPromise(err);
+      },
+    );
+  });
+}
 
 function isPidAlive(pid) {
   if (!pid || pid <= 0) return false;
@@ -254,9 +275,9 @@ function mountDmg(dmgPath) {
 
 function detachDmg(mountDir) {
   if (!mountDir) return;
-  const first = spawnSync("hdiutil", ["detach", mountDir], { encoding: "utf8" });
+  const first = spawnSync("hdiutil", ["detach", mountDir], { encoding: "utf8", timeout: 15_000 });
   if (first.status !== 0) {
-    spawnSync("hdiutil", ["detach", "-force", mountDir], { encoding: "utf8" });
+    spawnSync("hdiutil", ["detach", "-force", mountDir], { encoding: "utf8", timeout: 15_000 });
   }
   rmSync(mountDir, { recursive: true, force: true });
 }
@@ -276,6 +297,7 @@ export async function runPackagedSmoke(opts) {
   const startedAt = Date.now();
   const deadline = startedAt + opts.timeoutMs;
   const remainingMs = () => Math.max(1_000, deadline - Date.now());
+  const logStep = (msg) => console.error(`[smoke +${Date.now() - startedAt}ms] ${msg}`);
 
   if (!opts.app && !opts.dmg) {
     throw new Error("must provide either --app <path/to/Axe Desktop.app> or --dmg <path/to/file.dmg>");
@@ -310,8 +332,10 @@ export async function runPackagedSmoke(opts) {
     if (opts.dmg) {
       const dmgPath = resolve(opts.dmg);
       if (!existsSync(dmgPath)) throw new Error(`DMG not found: ${dmgPath}`);
+      logStep(`mounting DMG ${dmgPath}`);
       mountDir = mountDmg(dmgPath);
       appBundlePath = join(mountDir, "Axe Desktop.app");
+      logStep(`mounted DMG at ${mountDir}`);
     }
 
     const executablePath = join(appBundlePath, "Contents", "MacOS", "Axe Desktop");
@@ -331,9 +355,11 @@ export async function runPackagedSmoke(opts) {
       if (fastFailTriggered) return;
       fastFailTriggered = true;
       // Give stderr/console a short window to flush related lines before failing fast.
-      setTimeout(() => fastFailResolve(reason), 1_500);
+      const t = setTimeout(() => fastFailResolve(reason), 1_500);
+      t.unref?.();
     };
 
+    logStep(`launching packaged app ${executablePath}`);
     electronApp = await electron.launch({
       executablePath,
       args: [],
@@ -343,6 +369,7 @@ export async function runPackagedSmoke(opts) {
 
     const child = electronApp.process();
     childPid = child?.pid ?? 0;
+    logStep(`launched electron pid=${childPid}`);
     child?.stdout?.on("data", (chunk) => stdoutBuf.push(chunk));
     child?.stderr?.on("data", (chunk) => {
       stderrBuf.push(chunk);
@@ -357,12 +384,14 @@ export async function runPackagedSmoke(opts) {
       }
     });
 
+    logStep("waiting for firstWindow");
     page = await Promise.race([
       electronApp.firstWindow({ timeout: remainingMs() }),
       fastFailPromise.then((reason) => {
         throw new Error(reason);
       }),
     ]);
+    logStep("firstWindow acquired");
 
     page.on("pageerror", (err) => {
       const msg = err?.stack || err?.message || String(err);
@@ -383,30 +412,36 @@ export async function runPackagedSmoke(opts) {
       }
     });
 
-    mainMeta = await electronApp.evaluate(({ BrowserWindow, app }) => {
-      const win = BrowserWindow.getAllWindows()[0];
-      const wc = win?.webContents;
-      const prefs = wc && typeof wc.getLastWebPreferences === "function" ? wc.getLastWebPreferences() : null;
-      return {
-        isPackaged: app.isPackaged,
-        version: app.getVersion(),
-        userData: app.getPath("userData"),
-        windowCount: BrowserWindow.getAllWindows().length,
-        webPreferences: prefs
-          ? {
-              sandbox: prefs.sandbox,
-              contextIsolation: prefs.contextIsolation,
-              nodeIntegration: prefs.nodeIntegration,
-            }
-          : null,
-      };
-    });
+    logStep("evaluating main metadata");
+    mainMeta = await withTimeout(
+      electronApp.evaluate(({ BrowserWindow, app }) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        const wc = win?.webContents;
+        const prefs = wc && typeof wc.getLastWebPreferences === "function" ? wc.getLastWebPreferences() : null;
+        return {
+          isPackaged: app.isPackaged,
+          version: app.getVersion(),
+          userData: app.getPath("userData"),
+          windowCount: BrowserWindow.getAllWindows().length,
+          webPreferences: prefs
+            ? {
+                sandbox: prefs.sandbox,
+                contextIsolation: prefs.contextIsolation,
+                nodeIntegration: prefs.nodeIntegration,
+              }
+            : null,
+        };
+      }),
+      Math.min(15_000, remainingMs()),
+      "main metadata evaluation",
+    );
 
     // Normalize macOS symlinked temp paths (/var -> /private/var) for comparison.
     if (mainMeta?.userData && existsSync(mainMeta.userData)) {
       mainMeta.userData = realpathSync(mainMeta.userData);
     }
 
+    logStep("waiting for first screen");
     let firstScreenVisible = false;
     try {
       await Promise.race([
@@ -421,76 +456,86 @@ export async function runPackagedSmoke(opts) {
           throw new Error(reason);
         }),
       ]);
+      logStep("first screen visible");
     } catch (err) {
       launchError = err instanceof Error ? err.message : String(err);
+      logStep(`first screen wait failed: ${launchError}`);
     }
 
     // Brief settle so any late synchronous/microtask errors surface before probing.
     await delay(500);
 
+    logStep("evaluating renderer surface and IPC");
     try {
-      rendererMeta = await page.evaluate(async (requiredMethods) => {
-        const w = window;
-        const axe = w.axe;
-        const methodTypes = {};
-        for (const m of requiredMethods) {
-          methodTypes[m] = axe && typeof axe === "object" ? typeof axe[m] : "undefined";
-        }
-        const root = document.getElementById("root");
-        const rect = root?.getBoundingClientRect();
-
-        let ipcProfilesOk = false;
-        let ipcProfilesError = null;
-        if (axe && typeof axe.getProfiles === "function") {
-          try {
-            const res = await axe.getProfiles();
-            ipcProfilesOk = Boolean(res && Array.isArray(res.profiles) && res.profiles.length === 0);
-            if (!ipcProfilesOk) ipcProfilesError = `unexpected profiles payload: ${JSON.stringify(res)}`;
-          } catch (e) {
-            ipcProfilesError = e instanceof Error ? e.message : String(e);
+      rendererMeta = await withTimeout(
+        page.evaluate(async (requiredMethods) => {
+          const w = window;
+          const axe = w.axe;
+          const methodTypes = {};
+          for (const m of requiredMethods) {
+            methodTypes[m] = axe && typeof axe === "object" ? typeof axe[m] : "undefined";
           }
-        } else {
-          ipcProfilesError = "window.axe.getProfiles is not a function";
-        }
+          const root = document.getElementById("root");
+          const rect = root?.getBoundingClientRect();
 
-        let ipcStateOk = false;
-        let ipcStateError = null;
-        if (axe && typeof axe.getState === "function") {
-          try {
-            const res = await axe.getState();
-            ipcStateOk = Boolean(res && typeof res === "object");
-            if (!ipcStateOk) ipcStateError = `unexpected state payload: ${JSON.stringify(res)}`;
-          } catch (e) {
-            ipcStateError = e instanceof Error ? e.message : String(e);
+          let ipcProfilesOk = false;
+          let ipcProfilesError = null;
+          if (axe && typeof axe.getProfiles === "function") {
+            try {
+              const res = await axe.getProfiles();
+              ipcProfilesOk = Boolean(res && Array.isArray(res.profiles) && res.profiles.length === 0);
+              if (!ipcProfilesOk) ipcProfilesError = `unexpected profiles payload: ${JSON.stringify(res)}`;
+            } catch (e) {
+              ipcProfilesError = e instanceof Error ? e.message : String(e);
+            }
+          } else {
+            ipcProfilesError = "window.axe.getProfiles is not a function";
           }
-        } else {
-          ipcStateError = "window.axe.getState is not a function";
-        }
 
-        return {
-          readyState: document.readyState,
-          title: document.title,
-          windowRequireType: typeof w.require,
-          windowProcessType: typeof w.process,
-          windowAxeType: axe === null ? "null" : typeof axe,
-          windowAxeKeyCount: axe && typeof axe === "object" ? Object.keys(axe).length : 0,
-          methodTypes,
-          rootChildCount: root?.childElementCount ?? 0,
-          rootTextLength: root?.innerText?.trim().length ?? 0,
-          rootWidth: Math.round(rect?.width ?? 0),
-          rootHeight: Math.round(rect?.height ?? 0),
-          ipcProfilesOk,
-          ipcProfilesError,
-          ipcStateOk,
-          ipcStateError,
-        };
-      }, REQUIRED_AXE_METHODS);
+          let ipcStateOk = false;
+          let ipcStateError = null;
+          if (axe && typeof axe.getState === "function") {
+            try {
+              const res = await axe.getState();
+              ipcStateOk = Boolean(res && typeof res === "object");
+              if (!ipcStateOk) ipcStateError = `unexpected state payload: ${JSON.stringify(res)}`;
+            } catch (e) {
+              ipcStateError = e instanceof Error ? e.message : String(e);
+            }
+          } else {
+            ipcStateError = "window.axe.getState is not a function";
+          }
+
+          return {
+            readyState: document.readyState,
+            title: document.title,
+            windowRequireType: typeof w.require,
+            windowProcessType: typeof w.process,
+            windowAxeType: axe === null ? "null" : typeof axe,
+            windowAxeKeyCount: axe && typeof axe === "object" ? Object.keys(axe).length : 0,
+            methodTypes,
+            rootChildCount: root?.childElementCount ?? 0,
+            rootTextLength: root?.innerText?.trim().length ?? 0,
+            rootWidth: Math.round(rect?.width ?? 0),
+            rootHeight: Math.round(rect?.height ?? 0),
+            ipcProfilesOk,
+            ipcProfilesError,
+            ipcStateOk,
+            ipcStateError,
+          };
+        }, REQUIRED_AXE_METHODS),
+        15_000,
+        "renderer surface and IPC evaluation",
+      );
       rendererMeta.firstScreenVisible = firstScreenVisible;
+      logStep(`renderer evaluated (window.axe keys=${rendererMeta.windowAxeKeyCount})`);
     } catch (err) {
       if (!launchError) launchError = `renderer evaluation failed: ${err instanceof Error ? err.message : String(err)}`;
+      logStep(`renderer evaluation failed: ${launchError}`);
     }
   } catch (err) {
     launchError = err instanceof Error ? err.message : String(err);
+    logStep(`launch/probe error: ${launchError}`);
   }
 
   const fatalStderrLines = findFatalStderrLines(stderrBuf.text());
@@ -521,15 +566,19 @@ export async function runPackagedSmoke(opts) {
 
   // Always clean up Electron, temp dirs, and DMG mount.
   if (electronApp) {
+    logStep("closing electron");
     try {
-      await Promise.race([electronApp.close(), delay(5_000)]);
+      await withTimeout(electronApp.close(), 5_000, "electronApp.close()");
     } catch {
       // Fall through to PID cleanup.
     }
   }
+  logStep(`ensuring pid=${childPid} stopped`);
   await ensureProcessStopped(childPid);
+  if (mountDir) logStep(`detaching DMG ${mountDir}`);
   detachDmg(mountDir);
   rmSync(workDir, { recursive: true, force: true });
+  logStep("cleanup complete");
 
   const durationMs = Date.now() - startedAt;
   const summary = {
@@ -576,6 +625,7 @@ async function main() {
     }
     process.exit(1);
   }
+  process.exit(0);
 }
 
 const isEntrypoint = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;

@@ -215,6 +215,7 @@ jobs:
           (cd "$out" && shasum -a 256 *) | tee -a "$GITHUB_STEP_SUMMARY"
           echo "OUT=$out" >> "$GITHUB_ENV"
       - name: Smoke-launch packaged app
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           node desktop/scripts/smoke_packaged_app.mjs \
