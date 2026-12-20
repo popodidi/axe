@@ -4,8 +4,8 @@
 // Mermaid load only when a formula or diagram mounts. An app brings only its
 // own behaviour: links, images, ref chips, a code block with Copy, extra
 // remark plugins, through props.
-import type { ComponentProps, ComponentType } from "react";
-import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
+import { createContext, createElement, useContext, type ComponentProps, type ComponentType } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize, { defaultSchema, type Options as Schema } from "rehype-sanitize";
 import rehypeHighlight from "rehype-highlight";
@@ -71,6 +71,54 @@ function fenceSource(pre: Element | undefined, lang: string): string | undefined
   return text(code).replace(/\n$/, "");
 }
 
+// The app's plain code block, for the shared `pre` below.
+const CodeBlockContext = createContext<ComponentType<ComponentProps<"pre">>>(CodeBlock);
+
+// Element components live at module level: an element type that is a new
+// function on each render would remount its subtree every render (a live
+// pane's tick would redraw each diagram and formula from scratch).
+const DEFAULTS: Components = {
+  // In-page anchors stay in the page; other links open a new tab.
+  a: ({ children, node, ...props }) =>
+    props.href?.startsWith("#") ? (
+      <a {...props}>{children}</a>
+    ) : (
+      <a {...props} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    ),
+  table: ({ node, ...props }) => <Table {...props} />,
+};
+
+function SharedPre({ node, ...props }: ComponentProps<"pre"> & ExtraProps) {
+  const codeBlock = useContext(CodeBlockContext);
+  const mermaid = fenceSource(node, "mermaid");
+  if (mermaid !== undefined) return <MermaidDiagram source={mermaid} />;
+  const math = fenceSource(node, "math");
+  if (math !== undefined) return <MathFormula source={math} display />;
+  return createElement(codeBlock, props);
+}
+
+// Code, fences and quotes are always the shared ones.
+const SHARED: Components = {
+  pre: SharedPre,
+  // Inline math (`$...$`, `$$...$$`); a code block's <code> is drawn by `pre`.
+  code: ({ node, ...props }) =>
+    node && isLanguage(node, "math") ? (
+      <MathFormula source={text(node)} display={false} />
+    ) : (
+      <code {...props} />
+    ),
+  blockquote: ({ node, ...props }) => {
+    const type = node?.properties.dataCallout;
+    return typeof type === "string" ? (
+      <Callout type={type as CalloutType}>{props.children}</Callout>
+    ) : (
+      <blockquote {...props} />
+    );
+  },
+};
+
 export type MarkdownProps = {
   body: string;
   // Tighter type and spacing (side panes, chat messages).
@@ -109,58 +157,26 @@ export function Markdown({
   allow,
 }: MarkdownProps) {
   return (
-    <Prose compact={compact} document={document} className={className}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMathSafe, ...remarkPlugins]}
-        rehypePlugins={[
-          // Sanitize first: callouts and math work on the sanitized tree.
-          [rehypeSanitize, allow ? sanitizeSchema(allow) : DEFAULT_SCHEMA],
-          rehypeCallouts,
-          rehypeHighlight,
-          ...(headingIds === undefined
-            ? []
-            : [[rehypeHeadingIds, { prefix: headingIds }] as [typeof rehypeHeadingIds, object]]),
-        ]}
-        skipHtml={skipHtml}
-        urlTransform={urlTransform}
-        components={{
-          // In-page anchors stay in the page; other links open a new tab.
-          a: ({ children, node, ...props }) =>
-            props.href?.startsWith("#") ? (
-              <a {...props}>{children}</a>
-            ) : (
-              <a {...props} target="_blank" rel="noopener noreferrer">
-                {children}
-              </a>
-            ),
-          table: ({ node, ...props }) => <Table {...props} />,
-          ...components,
-          pre: ({ node, ...props }) => {
-            const mermaid = fenceSource(node, "mermaid");
-            if (mermaid !== undefined) return <MermaidDiagram source={mermaid} />;
-            const math = fenceSource(node, "math");
-            if (math !== undefined) return <MathFormula source={math} display />;
-            return <Pre {...props} />;
-          },
-          // Inline math (`$...$`, `$$...$$`); a code block's <code> is drawn by `pre`.
-          code: ({ node, ...props }) =>
-            node && isLanguage(node, "math") ? (
-              <MathFormula source={text(node)} display={false} />
-            ) : (
-              <code {...props} />
-            ),
-          blockquote: ({ node, ...props }) => {
-            const type = node?.properties.dataCallout;
-            return typeof type === "string" ? (
-              <Callout type={type as CalloutType}>{props.children}</Callout>
-            ) : (
-              <blockquote {...props} />
-            );
-          },
-        }}
-      >
-        {body}
-      </ReactMarkdown>
-    </Prose>
+    <CodeBlockContext.Provider value={Pre}>
+      <Prose compact={compact} document={document} className={className}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkMathSafe, ...remarkPlugins]}
+          rehypePlugins={[
+            // Sanitize first: callouts and math work on the sanitized tree.
+            [rehypeSanitize, allow ? sanitizeSchema(allow) : DEFAULT_SCHEMA],
+            rehypeCallouts,
+            rehypeHighlight,
+            ...(headingIds === undefined
+              ? []
+              : [[rehypeHeadingIds, { prefix: headingIds }] as [typeof rehypeHeadingIds, object]]),
+          ]}
+          skipHtml={skipHtml}
+          urlTransform={urlTransform}
+          components={{ ...DEFAULTS, ...components, ...SHARED }}
+        >
+          {body}
+        </ReactMarkdown>
+      </Prose>
+    </CodeBlockContext.Provider>
   );
 }

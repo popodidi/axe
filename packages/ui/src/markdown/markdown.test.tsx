@@ -27,6 +27,17 @@ describe("shared Markdown", () => {
     expect(display!.querySelector(".katex-display")).not.toBeNull();
   });
 
+  it("keeps a drawn formula and diagram mounted when the parent re-renders", async () => {
+    const body = "$x^2$\n\n```mermaid\nflowchart LR\n```";
+    const { container, rerender } = render(<Markdown body={body} components={{ a: (p) => <a {...p} /> }} />);
+    await waitFor(() => expect(container.querySelector('[data-math="rendered"]')).not.toBeNull());
+    const formula = container.querySelector('[data-math="rendered"]');
+    const diagram = container.querySelector("[data-mermaid]");
+    rerender(<Markdown body={body} components={{ a: (p) => <a {...p} /> }} />);
+    expect(container.querySelector('[data-math="rendered"]')).toBe(formula);
+    expect(container.querySelector("[data-mermaid]")).toBe(diagram);
+  });
+
   it("shows a formula that does not parse as code with KaTeX's error", async () => {
     const { container } = render(<Markdown body={"$\\frac{a$"} />);
     await waitFor(() => expect(container.querySelector('[data-math="error"]')).not.toBeNull());
