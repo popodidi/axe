@@ -10,7 +10,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, t
 import remarkGfm from "remark-gfm";
 import rehypeSanitize, { defaultSchema, type Options as Schema } from "rehype-sanitize";
 import rehypeHighlight from "rehype-highlight";
-import type { Element, ElementContent } from "hast";
+import type { Element, ElementContent, Root, RootContent } from "hast";
 import type { PluggableList } from "unified";
 import { Table } from "../components/table";
 import { rehypeHeadingIds } from "../lib/doc-toc";
@@ -62,6 +62,26 @@ function sanitizeSchema(allow: MarkdownAllow | undefined): Schema {
   };
 }
 const DEFAULT_SCHEMA = sanitizeSchema(undefined);
+
+// URL schemes are case-insensitive (RFC 3986 3.1) but the sanitizer's
+// protocol check is not: lowercase the scheme of every protocol-checked
+// URL first, so `HTTPS://x` and `BLOB:<sha>` pass and `JAVASCRIPT:` is
+// still dropped.
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const PROTOCOL_KEYS = Object.keys(defaultSchema.protocols ?? {});
+const lowerSchemes = (node: Root | RootContent) => {
+  if (node.type !== "root" && node.type !== "element") return;
+  if (node.type === "element") {
+    for (const key of PROTOCOL_KEYS) {
+      const url = node.properties[key];
+      if (typeof url === "string") {
+        node.properties[key] = url.replace(SCHEME, (scheme) => scheme.toLowerCase());
+      }
+    }
+  }
+  node.children.forEach(lowerSchemes);
+};
+const rehypeLowerSchemes = () => lowerSchemes;
 
 const text = (n: ElementContent): string =>
   n.type === "text" ? n.value : n.type === "element" ? n.children.map(text).join("") : "";
@@ -170,7 +190,9 @@ export function Markdown({
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkMathSafe, ...remarkPlugins]}
           rehypePlugins={[
-            // Sanitize first: callouts and math work on the sanitized tree.
+            // Sanitize first (after lowering URL schemes): callouts and math
+            // work on the sanitized tree.
+            rehypeLowerSchemes,
             [rehypeSanitize, allow ? sanitizeSchema(allow) : DEFAULT_SCHEMA],
             rehypeCallouts,
             rehypeHighlightOnce,
