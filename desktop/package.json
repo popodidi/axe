@@ -15,6 +15,7 @@
     "test:browser": "playwright test",
     "test:electron": "electron-vite build && playwright test --config playwright.electron.config.ts",
     "test:macos": "electron-vite build && playwright test --config playwright.macos.config.ts",
+    "smoke:packaged": "node scripts/smoke_packaged_app.mjs",
     "dist:mac": "electron-vite build && node scripts/dist_mac.mjs"
   },
   "dependencies": {

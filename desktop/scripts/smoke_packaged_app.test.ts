@@ -1,0 +1,173 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildCleanEnv,
+  createLogBuffer,
+  evaluateSmokeObservations,
+  findFatalStderrLines,
+  parseArgs,
+  redactDiagnostics,
+} from "./smoke_packaged_app.mjs";
+
+function passingObservations() {
+  return {
+    main: {
+      isPackaged: true,
+      version: "0.16.0-edge.283.abc1234",
+      userData: "/private/tmp/axe-desktop-smoke-123/user-data",
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    },
+    expectedVersion: "0.16.0-edge.283.abc1234",
+    expectedUserDataDir: "/private/tmp/axe-desktop-smoke-123/user-data",
+    fatalStderrLines: [],
+    rendererCrashed: false,
+    pageErrors: [],
+    consoleErrors: [],
+    renderer: {
+      readyState: "complete",
+      windowRequireType: "undefined",
+      windowProcessType: "undefined",
+      windowAxeType: "object",
+      windowAxeKeyCount: 118,
+      methodTypes: {
+        getState: "function",
+        getProfiles: "function",
+        detectLocalServer: "function",
+        onState: "function",
+      },
+      rootChildCount: 1,
+      rootTextLength: 42,
+      rootWidth: 1280,
+      rootHeight: 860,
+      firstScreenVisible: true,
+      ipcProfilesOk: true,
+      ipcStateOk: true,
+    },
+  };
+}
+
+describe("smoke_packaged_app", () => {
+  it("passes when packaged app reaches usable first screen with window.axe", () => {
+    expect(evaluateSmokeObservations(passingObservations())).toEqual([]);
+  });
+
+  it("fails when preload is missing or window.axe is undefined", () => {
+    const obs = passingObservations();
+    obs.fatalStderrLines = ["Unable to load preload script: /app/out/preload/index.cjs"];
+    obs.renderer.windowAxeType = "undefined";
+    obs.renderer.windowAxeKeyCount = 0;
+    obs.renderer.methodTypes = {
+      getState: "undefined",
+      getProfiles: "undefined",
+      detectLocalServer: "undefined",
+      onState: "undefined",
+    };
+    obs.renderer.firstScreenVisible = false;
+    obs.renderer.rootChildCount = 0;
+    obs.renderer.rootTextLength = 0;
+    obs.renderer.ipcProfilesOk = false;
+    obs.renderer.ipcProfilesError = "window.axe.getProfiles is not a function";
+
+    const failures = evaluateSmokeObservations(obs);
+    expect(failures.some((f) => f.includes("Unable to load preload script"))).toBe(true);
+    expect(failures.some((f) => f.includes("window.axe missing or empty"))).toBe(true);
+    expect(failures.some((f) => f.includes("blank window"))).toBe(true);
+    expect(failures.some((f) => f.includes("first screen"))).toBe(true);
+  });
+
+  it("fails when renderer throws a pageerror, logs console.error, or crashes", () => {
+    const obs = passingObservations();
+    obs.pageErrors = ["TypeError: Cannot read properties of undefined (reading 'getProfiles')"];
+    obs.consoleErrors = ["Uncaught TypeError: boom"];
+    obs.rendererCrashed = true;
+
+    const failures = evaluateSmokeObservations(obs);
+    expect(failures.some((f) => f.includes("uncaught renderer pageerror"))).toBe(true);
+    expect(failures.some((f) => f.includes("renderer console.error"))).toBe(true);
+    expect(failures.some((f) => f.includes("renderer process crashed"))).toBe(true);
+  });
+
+  it("fails when app is not packaged, version mismatches, or userData escapes temp dir", () => {
+    const obs = passingObservations();
+    obs.main.isPackaged = false;
+    obs.main.version = "0.0.1";
+    obs.main.userData = "/Users/real/Library/Application Support/Axe Desktop";
+
+    const failures = evaluateSmokeObservations(obs);
+    expect(failures.some((f) => f.includes("app.isPackaged=true"))).toBe(true);
+    expect(failures.some((f) => f.includes("expected app version"))).toBe(true);
+    expect(failures.some((f) => f.includes("expected isolated userData"))).toBe(true);
+  });
+
+  it("buildCleanEnv strips credentials and isolates HOME and userData", () => {
+    const env = buildCleanEnv({
+      homeDir: "/tmp/h",
+      userDataDir: "/tmp/u",
+      tmpDir: "/tmp/t",
+      baseEnv: {
+        PATH: "/usr/bin:/bin",
+        LANG: "en_US.UTF-8",
+        GITHUB_TOKEN: "gho_secretsecretsecret",
+        MAC_CSC_LINK: "base64cert",
+        APPLE_API_KEY: "privatekey",
+        AXE_TOKEN: "axe_secretsecretsecret",
+        AXE_SERVER: "https://prod.example.com",
+      },
+    });
+    expect(env.HOME).toBe("/tmp/h");
+    expect(env.AXE_DESKTOP_USER_DATA).toBe("/tmp/u");
+    expect(env.AXE_DESKTOP_SUPERVISOR).toBe("none");
+    expect("GITHUB_TOKEN" in env).toBe(false);
+    expect("MAC_CSC_LINK" in env).toBe(false);
+    expect("APPLE_API_KEY" in env).toBe(false);
+    expect("AXE_TOKEN" in env).toBe(false);
+    expect("AXE_SERVER" in env).toBe(false);
+  });
+
+  it("detects fatal Electron preload/main stderr lines without matching benign warnings", () => {
+    const stderr = [
+      "[1234:0101/000000.000:ERROR:mach_port_rendezvous.cc(383)] bootstrap_look_up: Permission denied",
+      "Unable to load preload script: /Volumes/Axe/Axe Desktop.app/Contents/Resources/app.asar/out/preload/index.cjs",
+      "Error: module not found: @axe-os/api-types",
+    ].join("\n");
+    expect(findFatalStderrLines(stderr)).toEqual([
+      "Unable to load preload script: /Volumes/Axe/Axe Desktop.app/Contents/Resources/app.asar/out/preload/index.cjs",
+    ]);
+  });
+
+  it("redacts token-like values and bounds log buffers", () => {
+    expect(redactDiagnostics("Authorization: Bearer abcdef1234567890 gho_1234567890abcdef axe_1234567890abcdef")).toBe(
+      "Authorization: Bearer [REDACTED] [REDACTED] [REDACTED]",
+    );
+    const buf = createLogBuffer(10);
+    buf.push("123456");
+    buf.push("789012345");
+    expect(buf.text()).toContain("1234567890");
+    expect(buf.text()).toContain("truncated at 10 bytes");
+  });
+
+  it("parses CLI arguments and rejects invalid values", () => {
+    expect(
+      parseArgs([
+        "--dmg",
+        "desktop/dist/Axe.dmg",
+        "--expect-version",
+        "0.16.0-edge.1.abc1234",
+        "--timeout-ms",
+        "45000",
+        "--diagnostics-dir",
+        "/tmp/diag",
+      ]),
+    ).toMatchObject({
+      dmg: "desktop/dist/Axe.dmg",
+      expectVersion: "0.16.0-edge.1.abc1234",
+      timeoutMs: 45000,
+      diagnosticsDir: "/tmp/diag",
+    });
+    expect(() => parseArgs(["--timeout-ms", "0"])).toThrow();
+    expect(() => parseArgs(["--unknown"])).toThrow();
+  });
+});
