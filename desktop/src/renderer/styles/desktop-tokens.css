@@ -213,6 +213,7 @@
   /* The composer dock: messages fade out under it instead of clipping. */
   --dock-fade: 28px;
   --shadow-composer: 0 4px 16px #00000047, 0 1px 2px #0000003d;
+  --shadow-composer-focus: var(--composer-focus-halo), 0 4px 18px #00000052, 0 1px 2px #0000003d;
   --attachment-thumb: 28px;
   --attachment-text-max: 264px;
   --attachment-icon: 16px;
@@ -222,11 +223,20 @@
   --send-rise: 10px;
   --arrive-rise: 4px;
   --send-duration: 220ms;
-  /* The composer sits inset from the enclosing panel with balanced side/bottom
-     padding and a concentric corner radius (panel radius - inset). */
-  --composer-inset: var(--space-12px);
-  --composer-inset-side: var(--space-1);
-  --composer-radius: calc(var(--companion-radius-side) - var(--composer-inset-side));
+  /* Option A floating HUD capsule composer: independent 24px single-line pill
+     that eases to 18px on multiline, with wide/narrow insets and restrained
+     neutral focus border + halo. */
+  --composer-radius-single: 24px;
+  --composer-radius-multi: 18px;
+  --composer-inset-wide: 14px;
+  --composer-inset-narrow: 10px;
+  --composer-inset: var(--composer-inset-wide);
+  --composer-optical-indent: 6px;
+  --composer-border-color: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --composer-border: 1px solid var(--composer-border-color);
+  --composer-border-hover: color-mix(in srgb, var(--text-primary) 19%, transparent);
+  --composer-border-focus: color-mix(in srgb, var(--text-primary) 26%, transparent);
+  --composer-focus-halo: 0 0 0 3px color-mix(in srgb, var(--text-primary) 6%, transparent);
   --composer-max-height: 132px;
   --message-radius: 12px;
   /* Long sent message preview cap: bounded to a fraction of the viewport so a
@@ -329,7 +339,12 @@
   --reply-bubble-bg: var(--surface-nav);
   --reply-bubble-hover: var(--surface-selected);
   --reply-bubble-border: 1px solid #0000000d;
+  --composer-border-color: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --composer-border-hover: color-mix(in srgb, var(--text-primary) 18%, transparent);
+  --composer-border-focus: color-mix(in srgb, var(--text-primary) 24%, transparent);
+  --composer-focus-halo: 0 0 0 3px color-mix(in srgb, var(--text-primary) 5%, transparent);
   --shadow-composer: 0 4px 16px #00000014, 0 1px 2px #0000000f;
+  --shadow-composer-focus: var(--composer-focus-halo), 0 4px 16px #00000018, 0 1px 2px #0000000f;
   --dot-color: #000000;
   --dot-alpha: 0.075;
   --dot-hover-alpha: 0.32;
@@ -371,6 +386,8 @@
     --pill-ancestor-bg: var(--surface-2);
     --settings-nav-selected-bg: var(--surface-selected);
     --settings-nav-selected-border: 1px solid var(--border-control-color);
+    --composer-border-focus: var(--border-control-color);
+    --composer-focus-halo: 0 0 0 2px var(--border-control-color);
   }
   :root[data-theme="light"] {
     --watch-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--status-info) 85%, transparent);
@@ -381,6 +398,8 @@
     --pill-ancestor-bg: var(--surface-2);
     --settings-nav-selected-bg: var(--surface-selected);
     --settings-nav-selected-border: 1px solid var(--border-control-color);
+    --composer-border-focus: var(--border-control-color);
+    --composer-focus-halo: 0 0 0 2px var(--border-control-color);
   }
 }
 

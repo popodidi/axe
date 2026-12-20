@@ -7,16 +7,13 @@
   inset: 0;
   z-index: var(--z-sticky);
   pointer-events: none;
-  --composer-inset: var(--composer-inset-side);
-  --composer-radius: calc(var(--companion-radius-side) - var(--composer-inset));
+  --composer-inset: var(--composer-inset-wide);
 }
 .stage[data-form="full"] {
-  --composer-inset: var(--composer-inset-side);
-  --composer-radius: calc(var(--companion-radius-full) - var(--composer-inset));
+  --composer-inset: var(--composer-inset-wide);
 }
 .stage[data-form="side"] {
-  --composer-inset: var(--composer-inset-side);
-  --composer-radius: calc(var(--companion-radius-side) - var(--composer-inset));
+  --composer-inset: var(--composer-inset-narrow);
 }
 
 /* The frame: the surface, its edge, radius and shadow. Its rect glides on

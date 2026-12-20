@@ -5,7 +5,7 @@
  * consecutive breaks, inline reference pills, multiline selection, undo/redo,
  * and shared primary/thread composers — verifying zero accidental sends.
  */
-import { fireEvent } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIPBOARD_MIME } from "../shared/draft";
 import { MockApi } from "../test/mock-api";
@@ -13,8 +13,12 @@ import { composerValue, eventually, mountApp } from "../test/render";
 
 const primaryComposer = () =>
   document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
+const primaryRow = () =>
+  document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer-row]')!;
 const threadComposer = () =>
   document.querySelector<HTMLElement>('[data-pane="thread"] [data-composer="thread"]')!;
+const threadRow = () =>
+  document.querySelector<HTMLElement>('[data-pane="thread"] [data-composer-row]')!;
 const sends = (api: MockApi) =>
   api.calls
     .filter((c) => c.method === "sendMessage")
@@ -156,11 +160,77 @@ describe("composer newline insertion and Backspace/Delete regressions", () => {
 
     await app.user.click(threadComposer());
     pasteText(threadComposer(), "thread line 1");
+    expect(threadRow().getAttribute("data-multiline")).toBeNull();
     fireEvent.keyDown(threadComposer(), { key: "Enter", ...MOD_KEY });
     expect(paragraphTexts(threadComposer())).toEqual(["thread line 1", ""]);
+    expect(threadRow().getAttribute("data-multiline")).toBe("true");
 
     fireEvent.keyDown(threadComposer(), { key: "Backspace" });
     expect(paragraphTexts(threadComposer())).toEqual(["thread line 1"]);
+    expect(threadRow().getAttribute("data-multiline")).toBeNull();
     expect(sends(api)).toHaveLength(0);
+  });
+
+  it("tracks data-multiline on explicit line breaks and soft-wrapped ResizeObserver height changes", async () => {
+    const callbacks: ResizeObserverCallback[] = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    class FakeResizeObserver {
+      private cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+        callbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+
+    try {
+      const api = new MockApi();
+      const app = mountApp(api);
+      await eventually(() => expect(primaryComposer()).toBeTruthy());
+
+      expect(primaryRow().getAttribute("data-multiline")).toBeNull();
+
+      // Explicit Shift+Enter toggles data-multiline on, Backspace toggles it back off.
+      await app.user.click(primaryComposer());
+      pasteText(primaryComposer(), "single line");
+      expect(primaryRow().getAttribute("data-multiline")).toBeNull();
+
+      fireEvent.keyDown(primaryComposer(), { key: "Enter", shiftKey: true });
+      expect(primaryRow().getAttribute("data-multiline")).toBe("true");
+
+      fireEvent.keyDown(primaryComposer(), { key: "Backspace" });
+      expect(primaryRow().getAttribute("data-multiline")).toBeNull();
+
+      // Soft-wrap reported by ResizeObserver (no '\n' in text) toggles data-multiline cleanly.
+      const host = primaryRow().querySelector<HTMLElement>("[data-composer-host]")!;
+      expect(host).toBeTruthy();
+      const emitHeight = (blockSize: number) => {
+        act(() => {
+          for (const cb of callbacks) {
+            cb(
+              [
+                {
+                  target: host,
+                  borderBoxSize: [{ blockSize, inlineSize: 320 }],
+                  contentRect: { height: blockSize, width: 320 },
+                } as unknown as ResizeObserverEntry,
+              ],
+              {} as ResizeObserver,
+            );
+          }
+        });
+      };
+
+      emitHeight(50);
+      expect(primaryRow().getAttribute("data-multiline")).toBe("true");
+
+      emitHeight(29);
+      expect(primaryRow().getAttribute("data-multiline")).toBeNull();
+    } finally {
+      vi.stubGlobal("ResizeObserver", OriginalRO);
+    }
   });
 });

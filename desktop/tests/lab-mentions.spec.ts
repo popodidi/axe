@@ -144,7 +144,7 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
   test("inline mention pills align vertically with surrounding composer prose across wrapped lines", async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 920, height: 700 });
+    await page.setViewportSize({ width: 960, height: 700 });
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/?theme=light");
     await page.getByTestId("chrome-chat-layout").click();

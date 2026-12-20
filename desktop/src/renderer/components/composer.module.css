@@ -5,22 +5,32 @@
   padding: var(--space-4px) var(--composer-inset) var(--composer-inset);
 }
 .row {
-  /* Concentric with the enclosing companion panel (panel radius - inset),
-     growing vertically with multiline text; no focus ring. */
+  /* Option A floating HUD capsule: independent 24px single-line pill that
+     eases to 18px on multiline with bottom-anchored controls. */
   display: flex;
   align-items: center;
   gap: var(--space-6px);
   min-height: var(--pill-height);
-  padding: var(--space-4px) var(--space-12px) var(--space-4px) var(--space-1);
-  border: var(--border-subtle);
-  border-radius: var(--composer-radius);
+  padding: var(--space-1) var(--space-10px) var(--space-1) var(--space-1);
+  border: var(--composer-border);
+  border-radius: var(--composer-radius-single);
   background: var(--surface-overlay);
   box-shadow: var(--shadow-composer);
-  transition: border-color var(--duration-fast) var(--ease-standard);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    border-radius var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
 }
-.row:hover,
+.row:hover {
+  border-color: var(--composer-border-hover);
+}
 .row:focus-within {
-  border: var(--border-control);
+  border-color: var(--composer-border-focus);
+  box-shadow: var(--shadow-composer-focus);
+}
+.row[data-multiline="true"] {
+  align-items: flex-end;
+  border-radius: var(--composer-radius-multi);
 }
 .input {
   flex: 1;
@@ -38,15 +48,20 @@
   color: var(--text-tertiary);
 }
 .tool {
+  display: inline-grid;
+  place-items: center;
   width: var(--icon-button);
   height: var(--icon-button);
   flex-shrink: 0;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
   cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 .tool:hover,
 .tool[aria-pressed="true"] {
@@ -58,6 +73,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-6px);
+  padding-inline: var(--composer-optical-indent);
   list-style: none;
 }
 .file {
@@ -248,17 +264,21 @@
 .fileStatus {
   color: var(--text-tertiary);
 }
-.row[data-voice="recording"] {
+.row[data-voice="recording"],
+.row[data-voice="recording"]:hover,
+.row[data-voice="recording"]:focus-within {
   border-color: var(--status-danger);
 }
 .input[hidden] {
   display: none;
 }
 .note {
+  padding-inline: var(--composer-optical-indent);
   font-size: var(--text-label);
   color: var(--text-secondary);
 }
 .error {
+  padding-inline: var(--composer-optical-indent);
   font-size: var(--text-label);
   color: var(--status-danger);
 }
