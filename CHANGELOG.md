@@ -4,12 +4,23 @@ User-facing changes per release, newest first. Each `## vX.Y.Z` section is
 written in the release's version-bump pull request and opens that release's
 GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
-## Unreleased
+## v0.16.0
+
+Upgrading from v0.15.0: no database schema change (still v58). The node and CLI protocol moves to level 3 (exact runtime targets in rules); older nodes skip exact runtime entries, so upgrade nodes before relying on them. (#661)
 
 ### Highlights
 
 - **Multi-hop rule-driven runtime failover for bots.** When a bot's primary runtime (and optional `--backup` override) are unhealthy, the node now walks the matching `bot=<name>` rule's ordered `--use` entries (preferring the bot's last `session_agent` among healthy siblings on harness entries, with no cross-harness spillover). Wake-hold timing (`wake_hold`), immediate `api_error` retries across candidate hops, Telegram `/runtimes` Routing views, `axe runtimes list` (`fallback of <bot>`), `axe rule explain --bot`, `axe node migrate`, and `bot.runtime` delegation (extended to bare `bot=<target>` rules) all reflect the full failover chain.
-  - **Migration note for existing `bot=<name>` rules:** Previously, `bot=<name>` rules only set model/effort and never triggered failover. Now, when a bot's primary (and optional `--backup`) are unhealthy, a harness-level entry such as `--use claude-code:opus` will fail over to another healthy runtime of that harness on the same node. To pin strictly to a single runtime with no sibling failover, name the runtime explicitly (e.g. `--use claude-1:opus`).
+  - **Migration note for existing `bot=<name>` rules:** Previously, `bot=<name>` rules only set model/effort and never triggered failover. Now, when a bot's primary (and optional `--backup`) are unhealthy, a harness-level entry such as `--use claude-code:opus` will fail over to another healthy runtime of that harness on the same node. To pin strictly to a single runtime with no sibling failover, name the runtime explicitly (e.g. `--use claude-1:opus`). (#678)
+- **Ordered exact runtime preferences in `axe rule --use`.** A rule or task pin can name a specific runtime (e.g. `--use claude-1:opus`) alongside harness entries, tried in the order given; `axe rule explain` reports the pick. (#661)
+- **Owner-granted `bot.runtime` delegation.** The owner can grant a bot `bot.runtime` to select runtimes for its work, with every change audited. (#673)
+- **macOS memory and CPU readings for admission and node metrics.** Nodes on macOS now report real memory and CPU use, so resource admission and node metrics work there as on Linux. (#672)
+- **Axe Desktop workspace and chat updates.** Hideable side chat replaces HUD mode, BSP alternating splits with `⌘`-click tabs, single-tab rail hiding, `⌘B` shortcuts and a `⌘K` Control Plane, a chat preview modal, a floating capsule composer, `/thread` and slash-command pills, and `blob:<sha256>` and server blob-host images rendered in Markdown. (#668, #670, #671, #675, #676, #677, #680, #684)
+
+### Changes and fixes
+
+- **Release quality gate.** Tagged releases now pass a candidate gate (full CI, model-based tests with a fresh seed, Electron end-to-end tests, a native macOS probe and real-clock profiling) and a container image smoke test before anything is published; Desktop prereleases launch the packaged app on macOS before publishing. (#667, #681)
+- **Desktop fixes.** Bundled preload dependencies (fixes a blank window on start), hardened native browser-pane isolation across tab switches, validated chat updates over IPC, removed thread slide-in layout thrash, and polished the RC border, glass selection pills and the update banner. (#659, #669, #674, #679, #683, #685, #686, #687)
 
 ## v0.15.0
 
