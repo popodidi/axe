@@ -2528,9 +2528,11 @@ fn migrates_v59_to_v60_allowed_nodes() {
         .unwrap();
     assert_eq!(rows, 1, "only a bot on a real node gets a row");
     let pin = |c: &rusqlite::Connection, title: &str| -> Option<String> {
-        c.query_row("SELECT pinned_node FROM tasks WHERE title=?1", [title], |r| {
-            r.get(0)
-        })
+        c.query_row(
+            "SELECT pinned_node FROM tasks WHERE title=?1",
+            [title],
+            |r| r.get(0),
+        )
         .unwrap()
     };
     assert_eq!(pin(&c, "ran").as_deref(), Some("node:n1"));
@@ -2542,7 +2544,10 @@ fn migrates_v59_to_v60_allowed_nodes() {
     let tx = c.unchecked_transaction().unwrap();
     axe::node_bind::set_allowed(&tx, "ops", &["node:n1".into(), "node:n2".into()]).unwrap();
     tx.commit().unwrap();
-    assert_eq!(axe::node_bind::allowed(&c, "ops").unwrap(), ["node:n1", "node:n2"]);
+    assert_eq!(
+        axe::node_bind::allowed(&c, "ops").unwrap(),
+        ["node:n1", "node:n2"]
+    );
     c.pragma_update(None, "user_version", 59).unwrap();
     c.execute("UPDATE bots SET node='node:n3' WHERE name='ops'", [])
         .unwrap();

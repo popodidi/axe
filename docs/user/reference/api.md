@@ -256,6 +256,29 @@ until the first node registers, which takes it (`node_bind::place`,
 `node_bind::registered`). A task runs on its owner bot's node; work no bot
 owns (history from before every task had a bot) runs nowhere.
 
+**Allowed nodes.** The owner may allow a bot on more nodes, in order:
+`axe bot set NAME --allow-node ID` (repeatable, appended),
+`--disallow-node ID` (one must stay), and `--node ID` sets the list to that
+one node (`--node A --allow-node B` is `A, B`); on `PATCH /api/bots/<name>`
+these are `"node"`, `"allow_nodes"` and `"disallow_nodes"`, owner-only (403
+for a bot or run, `EXEC_BOT_FIELDS` in `crates/axe-service/src/bot_ops.rs`).
+They are `bot_nodes` (schema v60, `node_bind::allowed`, `set_allowed`);
+`bots.node` (`"node"` on a bot) stays the first one, and `"allowed_nodes"`
+lists them all. Work of the bot (its wakes, tasks, services, tunnels) runs
+only on an allowed node and never fails over outside them. The first entry
+is the preferred node unless an `--on` rule orders them
+([Two-stage routing](../concepts/architecture.md)).
+A task may name one before its first run (`axe task add/set --node ID`,
+`"node"`, checked against its owner's allowed nodes: 403 otherwise, `none`
+clears it); its first run pins it to the node that claimed it
+(`pinned_node` on the task) and it never moves by itself after that: `axe
+task set ID --unpin-node --reset-session` (`"unpin_node"` and
+`"reset_session"`, together, not while it runs) clears the pin and its
+session, abandoning its session and worktree on the old node. A service
+runs on `--node ID` (`"node"` on `PUT /api/services/<name>`, `node` on the
+service) or, with none, its bot's first allowed node; a new service of a bot
+allowed on several nodes must name one (`service::node_of`).
+
 A bot uses only its own node's runtimes. Its primary, backup
 (`bot add`, `bot set --agent/--backup`, and on a move the ones it keeps),
 and any `bot=<name>` rule fallbacks (checked on `axe rule explain --bot` and
@@ -275,7 +298,9 @@ its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`
 in `crates/axe-node/src/dispatch.rs`). A node's
 `ready`, `bot_ready`, `claim` and `bot_claim` operations, `POST /api/claim`
 with a node key, the services it is handed (`POST /api/dispatcher/services`)
-and the service tokens it may mint cover only work bound to it, so a
+and the service tokens it may mint cover only work bound to it (a bot allowed
+on the node, a task on its pinned or requested node, else its owner's allowed
+nodes, `node_bind::task_nodes`; a service on its node), so a
 routine's `pre_check` (run at claim) follows its task. A run token records
 the node that asked for it (`node` on `GET /api/tokens?kind=run`).
 

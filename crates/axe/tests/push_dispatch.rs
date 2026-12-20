@@ -71,29 +71,38 @@ fn post(srv: &Server, path: &str, body: Value) -> Result<Value, (u16, String)> {
         })
 }
 
-/// A stand-in push node `n1`: its generation and link.
+/// A stand-in push node (`n1` unless named): its id, generation and link.
 struct Node {
+    id: String,
     generation: String,
     ws: Ws,
 }
 
 impl Node {
     fn connect(srv: &Server) -> Node {
+        Node::connect_as(srv, "n1")
+    }
+
+    fn connect_as(srv: &Server, id: &str) -> Node {
         let reg = post(
             srv,
             "/api/dispatcher/register",
-            json!({"id":"n1","generation":"","relay_ids":true,"push_dispatch":true}),
+            json!({"id":id,"generation":"","relay_ids":true,"push_dispatch":true}),
         )
         .unwrap();
         assert_eq!(reg["push_dispatch"], true, "{reg}");
         let generation = reg["generation"].as_str().unwrap().to_string();
-        Node::link(srv, generation)
+        Node::link_as(srv, id, generation)
     }
 
     /// Opens (or reopens) the link of generation `generation`.
     fn link(srv: &Server, generation: String) -> Node {
+        Node::link_as(srv, "n1", generation)
+    }
+
+    fn link_as(srv: &Server, id: &str, generation: String) -> Node {
         let mut request = format!(
-            "ws://{}/api/dispatcher/connect?id=n1&generation={generation}",
+            "ws://{}/api/dispatcher/connect?id={id}&generation={generation}",
             srv.url.trim_start_matches("http://")
         )
         .into_client_request()
@@ -105,7 +114,56 @@ impl Node {
         if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
             s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         }
-        Node { generation, ws }
+        Node {
+            id: id.to_string(),
+            generation,
+            ws,
+        }
+    }
+
+    /// Whether a frame of kind `kind` arrives within `secs` (answering
+    /// everything else as [`Node::next`] does, offers `busy`).
+    fn gets(&mut self, kind: &str, secs: u64) -> Option<Value> {
+        if let tungstenite::stream::MaybeTlsStream::Plain(s) = self.ws.get_ref() {
+            s.set_read_timeout(Some(Duration::from_millis(200)))
+                .unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        let mut found = None;
+        while found.is_none() && Instant::now() < deadline {
+            let m = match self.ws.read() {
+                Ok(m) => m,
+                Err(tungstenite::Error::Io(e))
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue
+                }
+                Err(e) => panic!("link: {e}"),
+            };
+            if !m.is_text() {
+                continue;
+            }
+            let q: Value = serde_json::from_str(m.to_text().unwrap()).unwrap();
+            if q["kind"] == kind {
+                found = Some(q);
+                break;
+            }
+            let mut reply = json!({"ok":true});
+            if let Some(rid) = q.get("rid") {
+                reply["rid"] = rid.clone();
+            }
+            if q["kind"] == "dispatch_task" || q["kind"] == "dispatch_bot" {
+                reply = json!({"rid":q["rid"],"status":"busy"});
+            }
+            self.send(reply);
+        }
+        if let tungstenite::stream::MaybeTlsStream::Plain(s) = self.ws.get_ref() {
+            s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        }
+        found
     }
 
     fn send(&mut self, v: Value) {
@@ -149,7 +207,7 @@ impl Node {
         post(
             srv,
             "/api/dispatcher/operation",
-            json!({"dispatcher":"n1","generation":self.generation,
+            json!({"dispatcher":self.id,"generation":self.generation,
                 "operation_id":uuid::Uuid::new_v4().to_string(),"op":op,"body":body}),
         )
     }
@@ -300,7 +358,7 @@ fn a_partitioned_bot_run_is_fenced_and_its_wake_redelivered() {
         .unwrap_or_else(|| panic!("{claimed}"));
     assert_eq!(bot_run(&srv, run).2, 0);
     // The partition: the link drops and nothing renews the lease.
-    let Node { generation, ws } = n;
+    let Node { generation, ws, .. } = n;
     drop(ws);
     wait("the run is fenced", 30, || fenced(&srv, run));
     assert!(bot_run(&srv, run).2 > 0, "the wake is queued again");
@@ -445,4 +503,130 @@ fn a_silent_server_makes_the_node_self_fence_its_bot_runs() {
         );
     }
     wait("the run ended fenced", 60, || fenced(&srv, 1));
+}
+
+/// Phase 2 (store doc §2, OD-2, OD-3): a bot allowed on two nodes goes to
+/// the first with room, in allowed order, then in the order an owner's
+/// `--on` rule gives; a fresh task spills over to the next node; a task
+/// pinned to a node waits for it, never moves, and once that node has been
+/// offline past the pinned-offline time it is escalated (`runtime`) naming
+/// `--unpin-node --reset-session`, which lets it go elsewhere.
+#[test]
+fn work_spills_over_its_allowed_nodes_and_a_pinned_task_holds() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(
+        t.path(),
+        &[
+            ("AXE_PINNED_OFFLINE_SECONDS", "2"),
+            ("AXE_REATTACH_GRACE_SECONDS", "0"),
+        ],
+    );
+    let mut n1 = Node::connect_as(&srv, "n1");
+    add_bot(&srv, t.path());
+    let mut n2 = Node::connect_as(&srv, "n2");
+    srv.ok(&[
+        "bot",
+        "set",
+        "b1",
+        "--allow-node",
+        "n2",
+        "--why",
+        "two nodes",
+    ]);
+    let shown = srv.ok(&["bot", "show", "b1"]);
+    assert!(shown.contains("allowed nodes: node:n1, node:n2"), "{shown}");
+    // n1 is full: the wake goes to n2.
+    n1.telemetry(0, 0);
+    n2.telemetry(0, 1);
+    srv.ok(&["bot", "wake", "b1", "--now", "--note", "go"]);
+    let offer = n2.next("dispatch_bot");
+    assert_eq!(offer["work"]["bot"], "b1", "{offer}");
+    n2.answer(&offer, "busy");
+    // Both have room: allowed order prefers n1...
+    n2.telemetry(0, 0);
+    n1.telemetry(0, 1);
+    assert!(n1.gets("dispatch_bot", 10).is_some(), "n1 first");
+    // ...until the owner orders them with an --on rule.
+    srv.ok(&[
+        "rule", "add", "--match", "bot=b1", "--on", "n2", "--on", "n1",
+    ]);
+    n1.telemetry(0, 1);
+    n2.telemetry(0, 1);
+    let explain = srv.ok(&["rule", "explain", "--bot", "b1"]);
+    assert!(
+        explain.contains("candidates: n2 (live, push) -> n1 (live, push)"),
+        "{explain}"
+    );
+    assert!(explain.contains("chosen: n2"), "{explain}");
+    assert!(n2.gets("dispatch_bot", 10).is_some(), "n2 first now");
+    // A bot's own --on rule is refused (OD-1).
+    let bot_key = {
+        let c = axe::db::open(&srv.db).unwrap();
+        axe::iam::mint(
+            &c,
+            &axe::iam::NewToken {
+                principal: "bot:b1".into(),
+                kind: axe::iam::API_KEY.into(),
+                ..Default::default()
+            },
+            &axe::iam::By::system(),
+            axe::remote::epoch(),
+        )
+        .unwrap()
+        .1
+    };
+    let r = ureq::post(&format!("{}/api/rules", srv.url))
+        .set("Authorization", &format!("Bearer {bot_key}"))
+        .send_json(json!({"rule":{"match":{"bot":"b1"},"on":["n1"]}}));
+    assert!(matches!(r, Err(ureq::Error::Status(403, _))), "{r:?}");
+    // A fresh task of the bot spills over from a full n1 to n2.
+    n1.telemetry(0, 0);
+    n2.telemetry(0, 0);
+    srv.ok(&["bot", "pause", "b1"]);
+    srv.ok(&["task", "add", "--owner", "bot:b1", "--title", "fresh"]);
+    n1.telemetry(0, 0);
+    n2.telemetry(1, 0);
+    let offer = n2.next("dispatch_task");
+    assert_eq!(offer["work"]["owner"], "bot:b1", "{offer}");
+    // Pinned to n1 (as its first run stamps it): it waits for n1, never n2.
+    let id = offer["work"]["id"].as_i64().unwrap();
+    {
+        let c = axe::db::open(&srv.db).unwrap();
+        c.execute("UPDATE tasks SET pinned_node='node:n1' WHERE id=?1", [id])
+            .unwrap();
+    }
+    n2.answer(&offer, "busy");
+    n2.telemetry(1, 0);
+    let got = n2.gets("dispatch_task", 3);
+    assert!(got.is_none(), "a pinned task never spills over: {got:?}");
+    // n1 goes offline: past the pinned-offline time the task is escalated.
+    let Node { ws, .. } = n1;
+    drop(ws);
+    wait("the pinned task is escalated", 30, || {
+        srv.get(&format!("/api/tasks/{id}"))["state"] == "escalated"
+    });
+    let log = srv.ok(&["task", "log", &id.to_string(), "--full"]);
+    assert!(log.contains("pinned node n1 offline"), "{log}");
+    assert!(log.contains("--unpin-node --reset-session"), "{log}");
+    assert!(
+        log.contains("escalation_class") && log.contains("runtime"),
+        "{log}"
+    );
+    // The escape hatch: unpinned, it goes to n2.
+    srv.ok(&[
+        "task",
+        "set",
+        &id.to_string(),
+        "--unpin-node",
+        "--reset-session",
+        "--state",
+        "pending",
+    ]);
+    assert!(srv
+        .get(&format!("/api/tasks/{id}"))
+        .get("pinned_node")
+        .is_none());
+    n2.telemetry(1, 0);
+    let offer = n2.next("dispatch_task");
+    assert_eq!(offer["work"]["id"], id, "{offer}");
 }
