@@ -40,6 +40,24 @@ const inBand = async (page: Page, pill: Locator) => {
   return b;
 };
 
+/** Horizontal gap between "Update" and the next visible glyph ("available"/"ready" or "v…"),
+ * measured from rendered glyph bounds so flex-item leading-whitespace collapse cannot regress silently. */
+const updateWordGap = (banner: Locator) =>
+  banner.evaluate((el) => {
+    const update = [...el.querySelectorAll("span")].find((s) => s.textContent === "Update");
+    const next = update?.nextElementSibling as HTMLElement | null;
+    if (!update || !next) return -1;
+    const target = getComputedStyle(next).display === "none" ? (next.nextElementSibling as HTMLElement | null) : next;
+    const text = target?.firstChild;
+    if (!target || !text || text.nodeType !== Node.TEXT_NODE) return -1;
+    const firstNonSpace = (text.textContent ?? "").search(/\S/);
+    if (firstNonSpace < 0) return -1;
+    const range = document.createRange();
+    range.setStart(text, firstNonSpace);
+    range.setEnd(text, firstNonSpace + 1);
+    return range.getBoundingClientRect().left - update.getBoundingClientRect().right;
+  });
+
 for (const width of [560, 640, 1440]) {
   test(`an update banner is one line in the chrome strip at ${width} px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
@@ -61,6 +79,8 @@ for (const width of [560, 640, 1440]) {
     expect(v.width).toBeGreaterThanOrEqual(24);
     expect(v.x + v.width).toBeLessThanOrEqual(action.x);
     expect(await banner.getByText("Update", { exact: true }).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    // Visible word space between "Update" and "available" (wide) or "v…" (compact).
+    expect(await updateWordGap(banner)).toBeGreaterThanOrEqual(2);
     // Wide: centred on the window.
     if (width >= 1000) expect(Math.abs(b.x + b.width / 2 - width / 2)).toBeLessThanOrEqual(1);
     await page.mouse.move(5, 300);
@@ -78,8 +98,10 @@ test("a second pill sits beside the first, both one line in the strip", async ({
     api.setProfiles({ activation: { ...api.profiles.activation, core: { runs: 2 } } });
   });
   const core = await inBand(page, page.getByTestId("core-update"));
-  const update = await inBand(page, page.getByTestId("update-banner"));
+  const updateBanner = page.getByTestId("update-banner");
+  const update = await inBand(page, updateBanner);
   expect(update.x).toBeGreaterThanOrEqual(core.x + core.width);
+  expect(await updateWordGap(updateBanner)).toBeGreaterThanOrEqual(2);
   await page.mouse.move(5, 300);
   await page.screenshot({ path: info.outputPath("banners-two-900.png"), clip: { x: 0, y: 0, width: 900, height: 220 } });
 });

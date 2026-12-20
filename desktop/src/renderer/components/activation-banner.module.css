@@ -65,6 +65,9 @@
 .release > :not(.version) {
   flex: 0 1 auto;
 }
+.release > .wide {
+  white-space: pre;
+}
 .release > :is(:first-child, :last-child) {
   flex: none;
 }
