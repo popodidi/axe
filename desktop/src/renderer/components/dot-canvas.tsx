@@ -46,6 +46,19 @@ export function DotCanvas() {
 
     let w = 0;
     let h = 0;
+    // Every dot at full opacity, painted once per size and theme: a frame
+    // draws it at the breathing alpha instead of filling each dot again,
+    // which kept the idle renderer busy (release gate idle_cpu_pct).
+    const layer = document.createElement("canvas");
+    const lctx = layer.getContext("2d");
+    const paintLayer = () => {
+      if (!lctx) return;
+      layer.width = canvas.width;
+      layer.height = canvas.height;
+      lctx.setTransform(ctx.getTransform());
+      lctx.fillStyle = dots.color;
+      forDots(0, 0, w, h, (x, y) => dot(lctx, x, y));
+    };
     const size = () => {
       const dpr = window.devicePixelRatio || 1;
       w = canvas.clientWidth || innerWidth;
@@ -53,24 +66,60 @@ export function DotCanvas() {
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      paintLayer();
+    };
+    const forDots = (x0: number, y0: number, x1: number, y1: number, each: (x: number, y: number) => void) => {
+      for (let y = y0 + dots.gap / 2; y < Math.min(y1, h); y += dots.gap) {
+        for (let x = x0 + dots.gap / 2; x < Math.min(x1, w); x += dots.gap) each(x, y);
+      }
+    };
+    const dot = (c: CanvasRenderingContext2D, x: number, y: number) => {
+      c.beginPath();
+      c.arc(x, y, dots.r, 0, Math.PI * 2);
+      c.fill();
     };
     const draw = (t: number) => {
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = dots.color;
       // Breathing: at most 12% of the dot alpha (under 1% absolute opacity).
       const breath = still ? 1 : 1 + 0.12 * Math.sin((t / dots.breath) * Math.PI * 2);
-      for (let y = dots.gap / 2; y < h; y += dots.gap) {
-        for (let x = dots.gap / 2; x < w; x += dots.gap) {
-          let a = dots.alpha * breath;
+      const base = dots.alpha * breath;
+      // drawImage throws on an empty canvas; nothing to draw there anyway.
+      const cached = !!lctx && layer.width > 0 && layer.height > 0;
+      // The grid cells the pointer's glow reaches (cell edges fall halfway
+      // between dots), drawn dot by dot; the rest comes from the layer.
+      let near = cached ? null : { x0: 0, y0: 0, x1: w, y1: h };
+      if (pointer && cached) {
+        const { gap, radius } = dots;
+        near = {
+          x0: Math.max(0, Math.floor((pointer.x - radius) / gap) * gap),
+          y0: Math.max(0, Math.floor((pointer.y - radius) / gap) * gap),
+          x1: Math.ceil((pointer.x + radius) / gap) * gap,
+          y1: Math.ceil((pointer.y + radius) / gap) * gap,
+        };
+      }
+      if (cached) {
+        ctx.save();
+        if (near) {
+          ctx.beginPath();
+          ctx.rect(0, 0, w, h);
+          ctx.rect(near.x0, near.y0, near.x1 - near.x0, near.y1 - near.y0);
+          ctx.clip("evenodd");
+        }
+        ctx.globalAlpha = Math.max(0, base);
+        ctx.drawImage(layer, 0, 0, w, h);
+        ctx.restore();
+      }
+      if (near) {
+        forDots(near.x0, near.y0, near.x1, near.y1, (x, y) => {
+          let a = base;
           if (pointer) {
             const d = Math.hypot(x - pointer.x, y - pointer.y);
             if (d < dots.radius) a += (dots.hover - dots.alpha) * (1 - d / dots.radius) * 0.4;
           }
           ctx.globalAlpha = Math.max(0, a);
-          ctx.beginPath();
-          ctx.arc(x, y, dots.r, 0, Math.PI * 2);
-          ctx.fill();
-        }
+          dot(ctx, x, y);
+        });
       }
       ctx.globalAlpha = 1;
     };
@@ -98,6 +147,7 @@ export function DotCanvas() {
     };
     const theme = new MutationObserver(() => {
       dots = readDots(document.documentElement);
+      paintLayer();
       draw(performance.now());
     });
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
