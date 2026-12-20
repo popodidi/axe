@@ -5,7 +5,7 @@ import { mockFleet, placedBots, runtimesOf } from "./nodes-fixture";
 
 // Multi-node phase 3 (task 4143; store doc
 // harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §2.4, §6.2):
-// read-only two-stage placement in the portal (owner msg #5412: display
+// read-only two-stage placement in the portal (display
 // only, no controls, no CLI hints). A bot allowed on two nodes (`mac`
 // offline, `vm` live under a generated id with its host name) shows its
 // allowed nodes in order, the nodes its next wake tries and where it runs

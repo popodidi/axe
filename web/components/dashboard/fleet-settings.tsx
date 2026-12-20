@@ -160,7 +160,7 @@ function Check({ check }: { check: RuleCheck }) {
  * runtimes it selects (Stage 2), the bot and nodes its runs land on, and
  * whether one of them has a ready runtime for it (store doc
  * harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §2.2, §6.2).
- * Display only (owner msg #5412).
+ * Display only.
  */
 export function Rules({
   base,

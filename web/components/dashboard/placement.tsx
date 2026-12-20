@@ -1,7 +1,7 @@
 "use client";
 // Two-stage placement, read-only (multi-node phase 3, task 4143; store doc
 // harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §2.4, §6.2;
-// owner msg #5412: the portal displays, it has no placement controls or CLI
+// the portal displays, it has no placement controls or CLI
 // hints): a bot's ordered allowed nodes, a task's pinned or requested node,
 // and Stage 1's candidate chain with the node it picks now, from
 // `GET /api/runtime-config?task=|?bot=` (`stage1`).

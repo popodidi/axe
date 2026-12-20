@@ -719,7 +719,7 @@ function runtimeOn(agent: string, v: RuntimesView | null | undefined) {
  * Placement. A bot the owner allows on several nodes (`allowed_nodes`, store
  * doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §6.2, task
  * 4143) is shown read-only: its allowed nodes in order, the nodes its next
- * wake tries and the one it runs on now (owner msg #5412: no controls).
+ * wake tries and the one it runs on now (no controls).
  * A bot on one node keeps the move below (single-node parity).
  */
 function PlacementCard({ base, bot, revision }: { base: string; bot: Bot; revision: number }) {
