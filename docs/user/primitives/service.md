@@ -35,7 +35,7 @@ text.
 |---|---|
 | `axe service set NAME --command CMD` | Declare (or replace) a service (`--cwd`, `--env K=V`, `--restart always\|on-failure\|never`) |
 | `axe service set NAME --command CMD --owner bot:ops` | Set its owner, an active bot (required from a shell for a new service) |
-| `axe service set NAME --command CMD --node mac` | Run it on one of its owner bot's allowed nodes (required for a new service of a bot allowed on several; else its first). Services never move between nodes by themselves |
+| `axe service set NAME --command CMD --node mac` | Run it on one of its owner bot's allowed nodes (required for a new service of a bot allowed on several; else its first), or move it there. Services never move between nodes by themselves ([Which node runs it](#which-node-runs-it)) |
 | `axe service set NAME --command CMD --cron "*/5 * * * *"` | A scheduled service (`--timezone`, `--timeout`, `--no-catch-up`) |
 | `axe service set NAME --command CMD --tunnel PORT` | A long-running service with a [tunnel](tunnel.md) to `127.0.0.1:PORT`, its address in `AXE_TUNNEL_URL` |
 | `axe service set NAME --command CMD --api-token` | A service that calls the axe API: it gets its own `AXE_TOKEN`, acting as its owner bot |
@@ -69,6 +69,29 @@ Upgrading to a release with server-unique names renames a service whose name
 another bot's service also had: the oldest keeps the name, each other becomes
 `<bot>-<name>` (or `<name>-<id>` when that is taken), recorded in its bot's
 events. Its subscriptions stay.
+
+## Which node runs it
+
+A service runs on one node, recorded on the service (`node` in `axe service
+show`) when it is declared: the `--node` given, else the one it had, else
+its bot's only node. It stays there. Reordering the bot's allowed nodes
+does not move it, and nothing moves it to another node when its node goes
+down: services are not failed over. When its bot may no longer run on that
+node (`axe bot set NAME --disallow-node`, `axe node rm`), the service
+stops, its tunnel closes and its API token is revoked; the bot gets a wake
+saying so. It stays stopped until the owner (or the bot) declares it again
+on one of the bot's nodes: `axe service set NAME --command CMD --node ID` (with its
+other flags, as `set` replaces the declaration). Moving a bot that lives on
+one node to another (`axe bot set NAME --node ID`) takes its services
+along.
+
+A service of a bot allowed on several nodes runs under a lease, so it
+never runs on two at once. A moved service starts on its new node only
+after the old one stopped it; the old node's late status reports, notices
+and token requests are refused. A node that cannot reach the server for
+45 seconds kills such services, before the server may hand them to
+another node, and runs them again once it is back in touch. A service of a
+bot on one node keeps running while the server is away, as before.
 
 ## Restart policy
 

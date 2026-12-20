@@ -277,7 +277,30 @@ task set ID --unpin-node --reset-session` (`"unpin_node"` and
 session, abandoning its session and worktree on the old node. A service
 runs on `--node ID` (`"node"` on `PUT /api/services/<name>`, `node` on the
 service) or, with none, its bot's first allowed node; a new service of a bot
-allowed on several nodes must name one (`service::node_of`).
+allowed on several nodes must name one. Since schema v62 (one-way)
+`services.node` is NOT NULL: the node is stamped when the service is
+declared and never follows the bot's list; a service whose node is no
+longer allowed is unbound (`service::node_of` gives `node:none`): it stops,
+its tunnel closes and its tokens are revoked until the owner names a node
+(`service::follow_nodes`). A service of a bot allowed on several nodes runs
+under a `work_leases` lease of kind `service` with a fence token: a node's
+`POST /api/dispatcher/services` sends `"leases": true` and the `"fences"` it
+runs each service at, the server counts a status only from the lease holder
+at its fence (or, with no lease, the service's node) and declares the
+service with its `fence` to its node once no other node holds it. A stale
+fence on `POST /api/dispatcher/service-token` (`"fence"`) or
+`POST /api/dispatcher/service-notice` (`"fences"`, plus `"id"`, checked
+against the node's key; a notice names only services of its `bot` the
+node runs) is a 409 `stale_fence`. A node that has not synced services for
+45 seconds kills those it runs under a fence (`push::watch`). A lease that
+lapses revokes the token of a service whose bot is allowed on several
+nodes (`lease::expire_services`); disallowing its node and `axe node rm`
+revoke any service token minted there. A service token records its node (`tokens.node`).
+`POST /api/tunnels` takes `"node"`: from a run the tunnel binds to the
+run's node (another is 403); otherwise it must be one of the owner's
+allowed nodes, and is required (400) when the owner is allowed on several
+(`tunnel_ops::tunnel_node`). A node dials back only for a stream opened on
+it (`dial_back`, 403 otherwise).
 `GET /api/tasks?node=ID` (`axe task list --node ID`) lists the tasks pinned
 to a node, else requested on it. A wake may name one of the bot's allowed
 nodes (`"node"` on `POST /api/bots/<name>/wakes`, `axe bot wake --node ID`;

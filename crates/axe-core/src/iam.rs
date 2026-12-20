@@ -1336,8 +1336,18 @@ pub fn service_context(name: &str) -> String {
 /// Mints service `name`'s API token: an API key of `principal` (its owner
 /// bot), so it carries that bot's permissions and nothing more. Its earlier
 /// token is revoked first ([`revoke_service`]). No expiry: it lives until
-/// the service's next start, stop, removal, opt-out or owner change.
-pub fn mint_service(conn: &Connection, name: &str, principal: &str, now: i64) -> Result<String> {
+/// the service's next start, stop, removal, opt-out or owner change, until
+/// its node (`node`, `node:<id>`, recorded as `tokens.node`) is removed or
+/// disallowed for the bot, or until its lease lapses (store doc
+/// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md, S3). The node
+/// it records never makes it a node key ([`SERVICE_KEY`]).
+pub fn mint_service(
+    conn: &Connection,
+    name: &str,
+    principal: &str,
+    node: Option<&str>,
+    now: i64,
+) -> Result<String> {
     if !principal.starts_with("bot:") {
         bail!("a service token acts as a bot, not {principal}");
     }
@@ -1349,12 +1359,29 @@ pub fn mint_service(conn: &Connection, name: &str, principal: &str, now: i64) ->
             kind: API_KEY.into(),
             label: Some(format!("service {name}")),
             context_id: Some(service_context(name)),
+            node: node.map(String::from),
             ..Default::default()
         },
         &By::system(),
         now,
     )?;
     Ok(secret)
+}
+
+/// SQL: a token row is a service's API token (`context_id` `service:<name>`),
+/// not a node key, even when it records the node it was minted on.
+pub const SERVICE_KEY: &str = "(context_id IS NOT NULL AND context_id LIKE 'service:%')";
+
+/// Revokes the live API tokens of every service minted on node `node`
+/// (`node:<id>`); returns how many.
+pub fn revoke_services_on(conn: &Connection, node: &str, now: i64) -> Result<usize> {
+    Ok(conn.execute(
+        &format!(
+            "UPDATE tokens SET revoked_at=?2 WHERE kind='api_key' AND node=?1
+              AND revoked_at IS NULL AND {SERVICE_KEY}"
+        ),
+        params![node, now],
+    )?)
 }
 
 /// Revokes service `name`'s live API tokens; returns how many.

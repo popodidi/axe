@@ -37,6 +37,7 @@ digits (never a `-`).
 | Command | What it does |
 |---|---|
 | `axe tunnel add PORT` | Open a tunnel to `127.0.0.1:PORT` on the node and print its address (`HOST:PORT` for another host; `--name`, `--ttl 8h`, `--task N`, `--owner bot:<name>` outside a task or bot, `--public`) |
+| `axe tunnel add PORT --owner bot:ops --node mac` | Open it on node `mac`, one of the owner's allowed nodes (required from a shell when the owner is allowed on several) |
 | `axe tunnel list` | Open tunnels, each `private` or `public`, with its node (`--all` adds closed and expired ones; `--node ID` only that node's) |
 | `axe tunnel show ID` | One tunnel: visibility, owner, target, expiry, its events (add, extend, close, expire, with who did it), bytes in and out, and its recent requests |
 | `axe tunnel extend ID --ttl 3d` | Keep it open for that long from now |
@@ -47,6 +48,12 @@ agent's tunnel belongs to the task or bot it runs for. A task's tunnels close
 when the task is done. A new tunnel lives `[tunnels] default_ttl_seconds`
 (24 hours); `--ttl` sets another life, with no ceiling. One owner keeps at
 most 5 tunnels open, the server 50 (`[tunnels] max_per_owner`, `max_open`).
+
+A tunnel opens on one node. Added from a task or bot run, it opens on the
+node that run is on (naming another with `--node` is refused); from a shell,
+on the owner's only node, or the `--node` named when its bot (or its task's
+bot) is allowed on several. When a bot may no longer run on a node, its
+tunnels there close; its tunnels on its other nodes stay open.
 
 The app sees the request with `Host` set to its own address (`127.0.0.1:5173`,
 which dev servers accept); `--host-header preserve` passes the tunnel's host

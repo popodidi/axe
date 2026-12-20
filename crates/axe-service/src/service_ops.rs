@@ -301,9 +301,17 @@ fn log(call: &Call) -> Result<Reply, ServiceError> {
         None => 100,
     };
     let s = view(call, named(call)?);
-    let mut response = call
+    // Its log is on the node it runs on (store doc T4), else on the node
+    // that last ran it (an unbound service).
+    let node = {
+        let conn = call.host.conn(true);
+        service::node_of(&conn, &s)?
+    };
+    let on = call
         .host
-        .service_log(s.status.dispatcher.clone(), &s.home, &s.name, lines);
+        .node_for_work(&node)
+        .or_else(|| s.status.dispatcher.clone());
+    let mut response = call.host.service_log(on, &s.home, &s.name, lines);
     response["service"] =
         serde_json::to_value(&s).map_err(|e| ServiceError::new(500, format!("{e:#}")))?;
     Reply::ok(response)

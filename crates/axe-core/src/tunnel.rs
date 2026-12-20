@@ -237,6 +237,13 @@ pub struct NewTunnel {
     /// `private` (default) or `public` ([`VISIBILITIES`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<String>,
+    /// The node that reaches the target (`--node`, a node id or
+    /// `node:<id>`; store doc §1.3, ST-3 A): one of the owner's allowed
+    /// nodes. Inside a run the tunnel binds to the run's own node, and
+    /// naming another is refused; outside one it is required when the
+    /// owner is allowed on several nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 /// `<port>` is `http://127.0.0.1:<port>`; `<host>:<port>` is
@@ -679,6 +686,29 @@ pub fn close_owned(tx: &Transaction, actor: &Actor, owner: &str, why: &str) -> R
     let open: Vec<Tunnel> = {
         let mut stmt = tx.prepare("SELECT * FROM tunnels WHERE owner=?1 AND state='open'")?;
         let rows = stmt.query_map([owner], Tunnel::from_row)?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let now = crate::remote::epoch();
+    for t in &open {
+        close_in(tx, actor, t, now, Some(why))?;
+    }
+    Ok(open.len())
+}
+
+/// Closes every open tunnel of `owner` bound to node `node` (a dispatcher
+/// id), inside the caller's transaction (a bot no longer allowed on the
+/// node). Returns how many closed.
+pub fn close_owned_on_node(
+    tx: &Transaction,
+    actor: &Actor,
+    owner: &str,
+    node: &str,
+    why: &str,
+) -> Result<usize> {
+    let open: Vec<Tunnel> = {
+        let mut stmt =
+            tx.prepare("SELECT * FROM tunnels WHERE owner=?1 AND node=?2 AND state='open'")?;
+        let rows = stmt.query_map([owner, node], Tunnel::from_row)?;
         rows.collect::<rusqlite::Result<_>>()?
     };
     let now = crate::remote::epoch();

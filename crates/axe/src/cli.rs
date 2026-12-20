@@ -5162,6 +5162,12 @@ enum TunnelCmd {
         /// sign-in [default: private, only you after signing in]
         #[arg(long)]
         public: bool,
+        /// The node that reaches the target, one of the owner's allowed
+        /// nodes: required outside a run when the owner is allowed on
+        /// several. Inside a bot, task or service run the tunnel binds to
+        /// the run's own node (naming another is refused)
+        #[arg(long, value_name = "ID")]
+        node: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -5252,6 +5258,7 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
             owner,
             host_header,
             public,
+            node,
             json,
         } => {
             let owner = match (owner, task, env_bot()) {
@@ -5269,6 +5276,7 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
                 ttl_seconds: ttl,
                 host_header,
                 visibility: public.then(|| crate::tunnel::PUBLIC.to_string()),
+                node,
             };
             let t: Value = c.send(
                 op::ADD.method(),

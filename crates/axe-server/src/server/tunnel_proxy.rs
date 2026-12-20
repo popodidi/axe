@@ -394,27 +394,30 @@ impl Drop for Slot {
     }
 }
 
+/// A reverse stream asked of a node: the tunnel it is for, the node asked
+/// (its dispatcher id, when known) and where to hand the stream.
+type Asked = (String, Option<String>, oneshot::Sender<Reverse>);
+
 /// Reverse streams asked of the node (`tunnel_open`) and not dialled back
-/// yet, by stream id: the tunnel each is for and where to hand it.
+/// yet, by stream id.
 #[derive(Default)]
-pub(super) struct Streams(
-    Mutex<std::collections::HashMap<String, (String, oneshot::Sender<Reverse>)>>,
-);
+pub(super) struct Streams(Mutex<std::collections::HashMap<String, Asked>>);
 
 impl Streams {
-    fn insert(&self, stream: &str, tunnel: &str, tx: oneshot::Sender<Reverse>) {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(stream.to_string(), (tunnel.to_string(), tx));
+    fn insert(&self, stream: &str, tunnel: &str, node: Option<&str>, tx: oneshot::Sender<Reverse>) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            stream.to_string(),
+            (tunnel.to_string(), node.map(String::from), tx),
+        );
     }
 
-    fn remove(&self, stream: &str) -> Option<oneshot::Sender<Reverse>> {
+    /// The stream's node and its waiter, taken.
+    fn remove(&self, stream: &str) -> Option<(Option<String>, oneshot::Sender<Reverse>)> {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(stream)
-            .map(|(_, tx)| tx)
+            .map(|(_, node, tx)| (node, tx))
     }
 }
 
@@ -466,17 +469,43 @@ async fn dial_back(st: Arc<State>, mut req: http::Request<Incoming>, id: String)
         auth: Default::default(),
     };
     let gate = Arc::clone(&st);
-    let (allowed, cpu) = tokio::task::spawn_blocking(move || {
-        crate::metrics::with_thread_cpu(|| authorized(&gate, &r))
+    let ((allowed, dialer), cpu) = tokio::task::spawn_blocking(move || {
+        crate::metrics::with_thread_cpu(|| {
+            let ok = authorized(&gate, &r);
+            (
+                ok,
+                ok.then(|| super::access::bound_node(&gate, &r)).flatten(),
+            )
+        })
     })
     .await
-    .unwrap_or((false, 0.0));
+    .unwrap_or(((false, None), 0.0));
     if !allowed {
         observe(401, cpu);
         return answer(error(401, "unauthorized")).await;
     }
     let pending = st.tunnel_streams.remove(&id);
-    let Some(tx) = pending.filter(|_| req.method() == http::Method::GET) else {
+    // Only the node asked dials back (store doc T4): a key bound to
+    // another node never takes the browser's stream.
+    if let (Some((Some(asked), _)), Some(d)) = (&pending, &dialer) {
+        if *d != axe_core::node_bind::of_dispatcher(asked) {
+            axe_core::warn!(
+                "axe server: tunnel stream {id} asked of node {asked} dialled back by {d}: refused"
+            );
+            if let Some((_, tx)) = pending {
+                let _ = tx.send(Reverse::Failed {
+                    denied: false,
+                    error: "the tunnel stream was dialled back by another node".into(),
+                });
+            }
+            observe(403, cpu);
+            return answer(error(403, "this tunnel stream was asked of another node")).await;
+        }
+    }
+    let Some(tx) = pending
+        .map(|(_, tx)| tx)
+        .filter(|_| req.method() == http::Method::GET)
+    else {
         observe(404, cpu);
         return answer(error(
             404,
@@ -530,12 +559,13 @@ impl Drop for Forget<'_> {
 async fn tunnel_open(st: &Arc<State>, t: &tunnel::Tunnel) -> Result<Up, (u16, String)> {
     let stream = uuid::Uuid::new_v4().simple().to_string();
     let (tx, rx) = oneshot::channel();
-    st.tunnel_streams.insert(&stream, &t.id, tx);
+    let node = t.node.clone().or_else(|| node_link::target(st));
+    st.tunnel_streams
+        .insert(&stream, &t.id, node.as_deref(), tx);
     let _forget = Forget {
         st,
         stream: stream.clone(),
     };
-    let node = t.node.clone().or_else(|| node_link::target(st));
     let query = json!({
         "kind": "tunnel_open",
         "stream": stream,

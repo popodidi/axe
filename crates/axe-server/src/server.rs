@@ -5218,6 +5218,12 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
         generation: String,
         #[serde(default)]
         statuses: std::collections::BTreeMap<String, service::Status>,
+        /// The fence each service runs under (store doc ST-2 B).
+        #[serde(default)]
+        fences: std::collections::BTreeMap<String, i64>,
+        /// The node runs services under leases and fences itself.
+        #[serde(default)]
+        leases: bool,
     }
     let view = |s| service_view(st, s);
     let views = |all: Vec<service::Service>| all.into_iter().map(view).collect::<Vec<_>>();
@@ -5226,16 +5232,22 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
             let b: Report = req.json()?;
             let tunnels = service_tunnels(st);
             let scope = access::node_scope(st, req, &b.id)?;
-            let all = service::report(
+            let leases = service::Leases {
+                fences: b.fences,
+                aware: b.leases,
+            };
+            // Only the services bound to the node and leased to it.
+            let mine = service::sync(
                 &mut st.conn(),
                 &b.id,
                 &b.generation,
                 &b.statuses,
+                &leases,
+                &scope,
                 tunnels.as_ref(),
+                crate::remote::epoch(),
             )?;
-            // Only the services bound to the node (their owner bot's).
-            let all = service::on_node(&st.conn(), all, &scope)?;
-            ok(200, &views(all))
+            ok(200, &views(mine))
         }
         // An opted-in service's API token, minted as the node starts it
         // (`service::mint_token`). Not journaled: a resend mints a fresh
@@ -5246,16 +5258,31 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
                 id: String,
                 generation: String,
                 service: String,
+                #[serde(default)]
+                fence: Option<i64>,
             }
             let b: Mint = req.json()?;
             let scope = access::node_scope(st, req, &b.id)?;
-            let token =
-                service::mint_token(&mut st.conn(), &b.id, &b.generation, &b.service, &scope)
-                    .map_err(|e| HttpError(409, format!("{e:#}")))?;
+            let token = service::mint_token(
+                &mut st.conn(),
+                &b.id,
+                &b.generation,
+                &b.service,
+                b.fence,
+                &scope,
+            )
+            .map_err(|e| HttpError(409, format!("{e:#}")))?;
             ok(200, &json!({ "token": token }))
         }
         ("POST", ["api", "dispatcher", "service-notice"]) => {
             let n: service::Notice = req.json()?;
+            // S2b: only the node running the services speaks for them.
+            let scope = access::node_scope(st, req, n.id.as_deref().unwrap_or_default())?;
+            let id =
+                n.id.clone()
+                    .or_else(|| axe_core::node_bind::dispatcher_of(&scope.node).map(String::from))
+                    .filter(|d| !d.is_empty());
+            reading(|| service::check_notice(&st.conn(), &n, id.as_deref(), &scope))?;
             let mut done = serde_json::to_value(service::notify(&mut st.conn(), &n)?)?;
             if let Some(text) = done["owner_text"].as_str().map(String::from) {
                 done["owner"] = owner_alert(st, &n.bot, &text);

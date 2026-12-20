@@ -849,7 +849,7 @@ fn named_node(req: &Request) -> Option<String> {
         (
             "POST",
             ["api", "dispatcher", "register" | "recovery" | "reconcile" | "log-catalog" | "admission" | "adopt-logs"
-            | "services" | "service-token"],
+            | "services" | "service-token" | "service-notice"],
         ) => body()["id"].as_str().map(String::from),
         _ => None,
     }?;
@@ -935,6 +935,17 @@ pub(super) fn node_scope(st: &State, req: &Request, dispatcher: &str) -> Result<
         enforce: st.cfg.server.node_binding == crate::config::NodeBinding::Enforce,
         by: auth.by(),
     })
+}
+
+/// The node the request's credential is bound to (a node key's
+/// `tokens.node`), if any.
+pub(super) fn bound_node(st: &State, req: &Request) -> Option<String> {
+    match &req.auth(st).cred {
+        Cred::Token { t, .. } => super::reading(|| node_bind::key_node(&st.conn(), t.id))
+            .ok()
+            .flatten(),
+        _ => None,
+    }
 }
 
 /// Whether the request's credential is a node's (`node:*`): its `POST

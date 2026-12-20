@@ -31,6 +31,10 @@ use serde_json::{json, Value};
 pub const TASK: &str = "task";
 /// A bot context (`work_id` = `bot_contexts.id`).
 pub const BOT: &str = "bot_context";
+/// A service (`work_id` = its name; store doc
+/// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md, ST-2 B): the
+/// node that runs it holds it while its reports renew it ([`hold_service`]).
+pub const SERVICE: &str = "service";
 
 /// Seconds an offered lease waits for the node to take it.
 pub const DISPATCH_TTL: i64 = 10;
@@ -350,6 +354,7 @@ pub fn sweep(conn: &Connection, now: i64, expire_runs: bool) -> Result<Vec<Fence
     if !expire_runs {
         return Ok(fenced);
     }
+    expire_services(conn, now)?;
     let due: Vec<(String, String, i64, i64, String)> = conn
         .prepare(&format!(
             "SELECT l.work_id, l.node_id, l.fence_token, x.live_run_id, b.name
@@ -530,4 +535,78 @@ pub fn reattach(
         }
     }
     Ok(stale)
+}
+
+/// Node `node` (registered as `generation`) runs service `name` at `now`:
+/// its lease is renewed for `ttl` seconds, or a new one is taken (a fresh
+/// fence) when the service has none. `None` while another node holds it:
+/// the service moved and its old node has not stopped it yet (or has not
+/// answered for [`run_ttl`] seconds: [`sweep`] then fences it). Store doc
+/// ST-2 B: services run under the same leases and fences as runs.
+pub fn hold_service(
+    conn: &Connection,
+    name: &str,
+    node: &str,
+    generation: &str,
+    now: i64,
+    ttl: i64,
+) -> Result<Option<i64>> {
+    match get(conn, SERVICE, name)? {
+        Some(l) if l.node == node => {
+            conn.execute(
+                "UPDATE work_leases SET expires_at=?3, generation=?4, state='running'
+                  WHERE work_kind=?1 AND work_id=?2",
+                params![SERVICE, name, now + ttl, generation],
+            )?;
+            Ok(Some(l.fence))
+        }
+        Some(_) => Ok(None),
+        None => {
+            let fence = next_fence(conn)?;
+            conn.execute(
+                &format!(
+                    "INSERT INTO work_leases({COLUMNS}) VALUES (?1,?2,?3,?4,?5,'running',?6,?7)"
+                ),
+                params![SERVICE, name, node, generation, fence, now, now + ttl],
+            )?;
+            Ok(Some(fence))
+        }
+    }
+}
+
+/// Service leases past their expiry at `now`: the node holding each has
+/// not reported for [`run_ttl`] seconds, so the lease goes and its node
+/// (`services.node`) takes it again at its next report. The API token of a
+/// service whose bot is allowed on several nodes is revoked: its node
+/// fenced itself (store doc ST-2 B) and mints a fresh one when it runs it
+/// again. A one-node bot's service is never fenced and keeps running
+/// through a partition, so it keeps its token (single-node parity).
+/// Returns the services.
+pub fn expire_services(conn: &Connection, now: i64) -> Result<Vec<(String, String)>> {
+    let due: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT work_id, node_id FROM work_leases WHERE work_kind=?1 AND expires_at <= ?2
+              ORDER BY work_id",
+        )?
+        .query_map(params![SERVICE, now], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (name, node) in &due {
+        conn.execute(
+            "DELETE FROM work_leases WHERE work_kind=?1 AND work_id=?2",
+            params![SERVICE, name],
+        )?;
+        let owner: Option<String> = conn
+            .query_row("SELECT owner FROM services WHERE name=?1", [name], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if crate::node_bind::owner_nodes(conn, owner.as_deref())?.len() > 1 {
+            crate::iam::revoke_service(conn, name, now)?;
+        }
+        crate::info!(
+            "axe: service {name} lease expired (node {node} did not report for {} s)",
+            run_ttl()
+        );
+    }
+    Ok(due)
 }

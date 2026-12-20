@@ -189,6 +189,7 @@ impl Rig {
                     host_header: None,
                     ttl_seconds: Some(ttl),
                     visibility: Some(vis.into()),
+                    node: None,
                 };
                 let res = tunnel::add(
                     &mut self.conn,

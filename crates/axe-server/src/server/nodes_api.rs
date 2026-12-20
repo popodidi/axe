@@ -408,14 +408,14 @@ pub(super) fn migrate_plan(
     Ok(plan)
 }
 
-/// Wakes every bot that lives on node `name` (not archived) once: the
-/// owner drained it (`stop_services`: its services stop too).
+/// Wakes every bot allowed on node `name` (not archived) once: the owner
+/// drained it (`stop_services`: its services stop too).
 pub(super) fn warn_bots(st: &State, name: &str, stop_services: bool, now: i64) {
     let principal = node_bind::of_dispatcher(name);
     let bots: Vec<String> = match super::reading(|| crate::bot::list(&st.conn())) {
         Ok(list) => list
             .into_iter()
-            .filter(|b| !b.archived && b.node.as_deref() == Some(principal.as_str()))
+            .filter(|b| !b.archived && b.allows(&principal))
             .map(|b| b.name)
             .collect(),
         Err(e) => {

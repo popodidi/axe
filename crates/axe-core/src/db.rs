@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 61;
+const SCHEMA_VERSION: i64 = 62;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -553,6 +553,9 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     // v61: the node of each bot context's session and each wake's node
     // (same store doc, Phase 3; additive).
     crate::bot_context::migrate_session_node(tx)?;
+    // v62: services.node NOT NULL (same store doc, services and tunnels
+    // ST-1 A; one-way rebuild).
+    crate::service::migrate_node_not_null(tx)?;
     Ok(())
 }
 
@@ -743,7 +746,11 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// v61 only adds the nullable `bot_contexts.session_node` and
 /// `bot_wakes.node` (`bot_context::migrate_session_node`), so a v61
 /// database lowered to 60 still opens with that binary (which rotates
-/// sessions by `bot_runs.dispatcher` and ignores a wake's node).
+/// sessions by `bot_runs.dispatcher` and ignores a wake's node). v62 stamps
+/// every service's node and rebuilds `services` with `node` NOT NULL
+/// (`service::migrate_node_not_null`): a v61 binary declares services
+/// without a node, so going back below v62 means restoring the backup
+/// taken before the upgrade.
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }

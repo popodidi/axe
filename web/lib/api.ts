@@ -622,12 +622,22 @@ tunnel_url?: string,
  */
 labels?: Array<string>, 
 /**
- * The node it runs on (`services.node`, v60; `service set --node`):
- * set, one of its owner bot's allowed nodes; `None`, the bot's first
- * ([`node_of`]). Services never float between nodes. Never sent to a
- * node ([`on_node`]), so one from before v60 still reads it.
+ * The node it runs on (`services.node`, v60, NOT NULL since v62;
+ * `service set --node`): one of its owner bot's allowed nodes, stamped
+ * when it is declared (the bot's first when it names none). Services
+ * never float between nodes ([`node_of`]). Never sent to a node
+ * ([`sync`]), so one from before v60 still reads it.
  */
 node?: string, 
+/**
+ * The fence of the lease the node runs it under (store doc ST-2 B),
+ * in a node's declarations only ([`sync`]): set for a node that runs
+ * services under leases and a bot allowed on several nodes. The node
+ * names it when it mints the service's token and reports it, and
+ * stops the service when it cannot reach the server for the self-fence
+ * time. Never sent to a node that did not ask for leases.
+ */
+fence?: number, 
 /**
  * A shell command (`sh -c`).
  */

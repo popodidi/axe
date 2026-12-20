@@ -1036,18 +1036,13 @@ pub struct Edit {
 
 /// What follows bot `b`'s move from node `from` to `to` (store doc
 /// harvis/docs/decisions/axe-principal-isolation.md §3.6): its sessions
-/// reset (harness session files stay on the old node), its open tunnels
-/// close (their targets were on the old node), and a wake tells it it moved
-/// with a fresh session and workspace (unless it never ran). Its services follow its node: the
-/// old node stops them, the new one starts them.
+/// reset (harness session files stay on the old node) and a wake tells it
+/// it moved with a fresh session and workspace (unless it never ran). Its
+/// tunnels on the nodes it left close ([`close_left`]); its services follow
+/// a move from one node to another and otherwise stay on their nodes
+/// (`service::follow_nodes`).
 fn moved(tx: &Transaction, actor: &Actor, b: &Bot, from: &str, to: &str, why: &str) -> Result<()> {
     reset_sessions(tx, b.id)?;
-    crate::tunnel::close_owned(
-        tx,
-        actor,
-        &format!("bot:{}", b.name),
-        &format!("bot {} moved {from} -> {to}", b.name),
-    )?;
     // A bot that never ran has nothing on the old node to be told about.
     let ran: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM bot_runs WHERE bot_id=?1)",
@@ -1062,8 +1057,9 @@ fn moved(tx: &Transaction, actor: &Actor, b: &Bot, from: &str, to: &str, why: &s
     let note = format!(
         "You moved from node {from} to node {to} ({why}). This run starts a fresh session \
          in a fresh workspace built on {to}: files only on the old node (uncommitted work, \
-         local state, harness sessions) are not here. Your services restart on {to}; \
-         tunnels you had are closed (add them again if you still need them)."
+         local state, harness sessions) are not here. Tunnels you had on {from} are closed \
+         (add them again if you still need them); services on a node you no longer may run \
+         on stop until they are declared again on one of your nodes (`axe service set <name> --command <its command> --node <N>`)."
     );
     let id = insert_wake_in(
         tx,
@@ -1087,6 +1083,24 @@ fn moved(tx: &Transaction, actor: &Actor, b: &Bot, from: &str, to: &str, why: &s
     )
 }
 
+/// Closes bot `b`'s open tunnels on each node of `gone` (`node:<id>`), the
+/// nodes it may no longer run on (store doc T2): its tunnels on nodes it
+/// keeps stay open.
+fn close_left(tx: &Transaction, actor: &Actor, b: &Bot, gone: &[&String], why: &str) -> Result<()> {
+    for n in gone {
+        if let Some(id) = crate::node_bind::dispatcher_of(n) {
+            crate::tunnel::close_owned_on_node(
+                tx,
+                actor,
+                &format!("bot:{}", b.name),
+                id,
+                &format!("bot {} may no longer run on {n}: {why}", b.name),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Clears every stored session of bot `bot_id` (its own and its contexts').
 fn reset_sessions(tx: &Transaction, bot_id: i64) -> Result<()> {
     tx.execute(
@@ -1108,9 +1122,17 @@ fn reset_sessions(tx: &Transaction, bot_id: i64) -> Result<()> {
 /// again (`axe bot set --node`, then `axe bot resume`).
 pub fn unbind(tx: &Transaction, actor: &Actor, name: &str, pause: bool, why: &str) -> Result<()> {
     let b = get(tx, name)?;
+    let before = crate::node_bind::allowed(tx, name)?;
     let Some(old) = crate::node_bind::set_bot(tx, name, crate::node_bind::UNBOUND)? else {
         return Ok(());
     };
+    crate::service::follow_nodes(
+        tx,
+        actor,
+        name,
+        &before,
+        &[crate::node_bind::UNBOUND.to_string()],
+    )?;
     reset_sessions(tx, b.id)?;
     event(
         tx,
@@ -1405,7 +1427,11 @@ pub fn edit(
                     "change": format!("{} -> {}", show(&before), show(&list))})
                 .to_string(),
             )?;
-            // Leaving the node its sessions and tunnels live on is a move.
+            // Its services never float (ST-1 A) and its tunnels close only
+            // on the nodes it leaves (T2).
+            crate::service::follow_nodes(&tx, actor, &b.name, &before, &list)?;
+            close_left(&tx, actor, &b, &gone, why)?;
+            // Leaving the node its sessions live on is a move.
             if !list.contains(&before[0]) {
                 moved(&tx, actor, &b, &before[0], &list[0], why)?;
             }

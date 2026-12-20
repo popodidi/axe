@@ -335,9 +335,9 @@ fn catch_up(svc: &Service, epoch: i64) -> bool {
     }
 }
 
-/// Mints an opted-in service's API token by service name
-/// (`POST /api/dispatcher/service-token`).
-pub type Minter = Box<dyn Fn(&str) -> Result<String> + Send>;
+/// Mints an opted-in service's API token by service name, at the fence of
+/// its lease when it has one (`POST /api/dispatcher/service-token`).
+pub type Minter = Box<dyn Fn(&str, Option<i64>) -> Result<String> + Send>;
 
 pub struct Supervisor {
     cfg: Cfg,
@@ -429,6 +429,50 @@ impl Supervisor {
         out
     }
 
+    /// The fence each service runs under (store doc ST-2 B), keyed by name:
+    /// those whose declaration carried one.
+    pub fn fences(&self) -> BTreeMap<String, i64> {
+        self.procs
+            .iter()
+            .filter_map(|(k, p)| p.svc.fence.map(|f| (k.clone(), f)))
+            .collect()
+    }
+
+    /// The node lost the server for the self-fence time (store doc ST-2 B):
+    /// kills every service running under a lease fence (SIGKILL to its
+    /// process group) and forgets it, so nothing restarts it until the
+    /// server, reached again, declares it to this node. Services with no
+    /// fence (a bot on one node, an older server) keep running. Returns the
+    /// services fenced.
+    pub fn fence(&mut self) -> Vec<String> {
+        let fenced: Vec<String> = self
+            .procs
+            .iter()
+            .filter(|(_, p)| p.svc.fence.is_some())
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in &fenced {
+            if let Some(mut p) = self.procs.remove(k) {
+                p.signal(libc::SIGKILL);
+                if let Some(mut c) = p.child.take() {
+                    let _ = c.wait();
+                }
+                note_exit(&self.log_root, &p.svc, "fenced: the node lost the server");
+            }
+        }
+        fenced
+    }
+
+    /// The live services under a lease fence: name -> process group, for
+    /// the self-fence watcher ([`crate::push::watch`]).
+    pub fn fenced_pids(&self) -> std::collections::HashMap<String, u32> {
+        self.procs
+            .iter()
+            .filter(|(_, p)| p.svc.fence.is_some())
+            .filter_map(|(k, p)| Some((k.clone(), p.child.as_ref()?.id())))
+            .collect()
+    }
+
     /// What each service is doing, keyed by name.
     pub fn statuses(&self) -> BTreeMap<String, Status> {
         self.procs
@@ -456,7 +500,14 @@ impl Supervisor {
                 || p.svc.home != d.home
                 || p.svc.bot != d.bot
                 || p.svc.tunnel_url != d.tunnel_url;
-            if d.enabled && !p.want {
+            // A new lease (its fence moved on): the process runs under a
+            // stale one, so it starts again under the new fence.
+            let refenced = p.svc.fence.is_some() && d.fence.is_some() && p.svc.fence != d.fence;
+            if refenced && p.want && d.enabled && p.alive() {
+                p.clear_loop();
+                p.pending = Some(d.clone());
+                p.terminate(now);
+            } else if d.enabled && !p.want {
                 // Started again: a fresh start, no backoff.
                 p.want = true;
                 p.clear_loop();
@@ -486,6 +537,9 @@ impl Supervisor {
             }
             if !p.alive() && p.pending.is_none() {
                 p.svc = d.clone();
+            }
+            if !refenced {
+                p.svc.fence = d.fence;
             }
             p.svc.enabled = d.enabled;
         }
@@ -591,6 +645,7 @@ impl Supervisor {
                             p.svc.name
                         ),
                         key: format!("{key}:escalate:{epoch}"),
+                        ..Default::default()
                     });
                 }
             }
@@ -857,6 +912,7 @@ fn self_schedule(p: &mut Proc, cfg: &Cfg, now: Instant, notices: &mut Vec<Notice
                 esc = human(Duration::from_secs(cfg.escalate_after_seconds)),
             ),
             key: format!("{}:crash:{epoch}", p.svc.key()),
+            ..Default::default()
         });
     }
 }
@@ -915,7 +971,7 @@ fn service_token(minter: Option<&Minter>, svc: &Service) -> Result<Option<String
         return Ok(None);
     }
     let mint = minter.context("this node cannot mint service API tokens")?;
-    mint(&svc.name)
+    mint(&svc.name, svc.fence)
         .map(Some)
         .context("mint the service's API token")
 }
@@ -1029,6 +1085,7 @@ mod tests {
     fn svc(name: &str, command: &str, restart: &str) -> Service {
         Service {
             node: None,
+            fence: None,
             bot: "b".into(),
             home: "b".into(),
             owner: None,

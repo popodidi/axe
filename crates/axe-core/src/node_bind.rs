@@ -542,10 +542,64 @@ pub fn task_node(conn: &Connection, task: i64) -> Result<String> {
         .unwrap_or_else(|| UNBOUND.to_string()))
 }
 
+/// The node a run or service credential executes on (store doc
+/// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §1.3, ST-3 A):
+/// a run token's node (`tokens.node`, else its run's node: `bot_runs` for
+/// a bot run, `dispatch_runs` for a task run, context `task:<N>`); a
+/// service token's service node ([`crate::service::node_of`]). `None` for
+/// any other credential (the owner's, a node's, a person's key).
+pub fn caller_node(
+    conn: &Connection,
+    token: Option<i64>,
+    kind: Option<&str>,
+    run: Option<i64>,
+    context: Option<&str>,
+) -> Result<Option<String>> {
+    if let Some(name) = context.and_then(|c| c.strip_prefix("service:")) {
+        if kind == Some(iam::API_KEY) {
+            return match crate::service::get(conn, name) {
+                Ok(s) => Ok(Some(crate::service::node_of(conn, &s)?)),
+                Err(_) => Ok(Some(UNBOUND.to_string())),
+            };
+        }
+    }
+    if kind != Some(iam::RUN) {
+        return Ok(None);
+    }
+    if let Some(t) = token {
+        let bound: Option<String> = conn
+            .query_row("SELECT node FROM tokens WHERE id=?1", [t], |r| r.get(0))
+            .optional()?
+            .flatten();
+        if bound.is_some() {
+            return Ok(bound);
+        }
+    }
+    let Some(run) = run else {
+        return Ok(None);
+    };
+    let sql = if context.is_some_and(|c| c.starts_with("task:")) {
+        "SELECT dispatcher FROM dispatch_runs WHERE run_id=?1"
+    } else {
+        "SELECT dispatcher FROM bot_runs WHERE id=?1"
+    };
+    Ok(conn
+        .query_row(sql, [run], |r| r.get::<_, String>(0))
+        .optional()?
+        .map(|d| of_dispatcher(&d)))
+}
+
 /// The node a live API key is bound to (`tokens.node`), if any.
 pub fn key_node(conn: &Connection, token: i64) -> Result<Option<String>> {
     Ok(conn
-        .query_row("SELECT node FROM tokens WHERE id=?1", [token], |r| r.get(0))
+        .query_row(
+            &format!(
+                "SELECT node FROM tokens WHERE id=?1 AND NOT {}",
+                iam::SERVICE_KEY
+            ),
+            [token],
+            |r| r.get(0),
+        )
         .optional()?
         .flatten())
 }
@@ -555,8 +609,12 @@ pub fn key_node(conn: &Connection, token: i64) -> Result<Option<String>> {
 /// store doc's §5).
 pub fn enrolled(conn: &Connection, node: &str, now: i64) -> Result<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tokens WHERE node=?1 AND kind='api_key'
-          AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2))",
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM tokens WHERE node=?1 AND kind='api_key'
+              AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)
+              AND NOT {})",
+            iam::SERVICE_KEY
+        ),
         params![node, now],
         |r| r.get(0),
     )?)
@@ -863,8 +921,11 @@ fn view(conn: &Connection, name: &str, bots: &[crate::bot::Bot]) -> Result<Node>
             name,
         )?,
         keys: conn.query_row(
-            "SELECT COUNT(*) FROM tokens WHERE node=?1 AND kind='api_key' AND revoked_at IS NULL
-              AND (expires_at IS NULL OR expires_at > ?2)",
+            &format!(
+                "SELECT COUNT(*) FROM tokens WHERE node=?1 AND kind='api_key' AND revoked_at IS NULL
+                  AND (expires_at IS NULL OR expires_at > ?2) AND NOT {}",
+                iam::SERVICE_KEY
+            ),
             params![principal, now],
             |r| r.get(0),
         )?,
@@ -1019,6 +1080,11 @@ fn place_unplaced(tx: &Transaction, node: &str) -> Result<Vec<String>> {
         "UPDATE bots SET node=?2 WHERE node=?1",
         params![DEFAULT, node],
     )?;
+    // Their services were stamped with the same placeholder (v62).
+    tx.execute(
+        "UPDATE services SET node=?2 WHERE node=?1",
+        params![DEFAULT, node],
+    )?;
     for n in &names {
         crate::info!("axe: bot {n} now lives on {node}, the only node");
     }
@@ -1160,10 +1226,11 @@ pub fn mint_key(tx: &Transaction, name: &str, by: &iam::By, now: i64) -> Result<
 /// Node `name`'s live keys but `keep`: (id, expires_at).
 pub fn keys(conn: &Connection, name: &str, now: i64) -> Result<Vec<i64>> {
     Ok(conn
-        .prepare(
+        .prepare(&format!(
             "SELECT id FROM tokens WHERE node=?1 AND kind='api_key' AND revoked_at IS NULL
-              AND (expires_at IS NULL OR expires_at > ?2) ORDER BY id",
-        )?
+              AND (expires_at IS NULL OR expires_at > ?2) AND NOT {} ORDER BY id",
+            iam::SERVICE_KEY
+        ))?
         .query_map(params![of_dispatcher(name), now], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
@@ -1399,6 +1466,7 @@ pub fn remove(
         if rest.is_empty() {
             bound.push((b.name, b.archived));
         } else if let Some(old) = set_allowed(&tx, &b.name, &rest)? {
+            crate::service::follow_nodes(&tx, &actor, &b.name, &old, &rest)?;
             // Its other allowed nodes keep it running (G3: never outside them).
             crate::bot::event(
                 &tx,
@@ -1425,6 +1493,12 @@ pub fn remove(
         iam::revoke(&tx, k, by, Some(&format!("node {name} removed")), now)?;
         out.revoked_keys.push(k);
     }
+    // Service API tokens minted on it (S3) and its service leases.
+    iam::revoke_services_on(&tx, &principal, now)?;
+    tx.execute(
+        "DELETE FROM work_leases WHERE work_kind=?1 AND node_id=?2",
+        params![crate::lease::SERVICE, name],
+    )?;
     out.closed_tunnels =
         crate::tunnel::close_on_node(&tx, &actor, name, &format!("node {name} removed"))?;
     tx.execute("DELETE FROM dispatcher WHERE id=?1", [name])?;

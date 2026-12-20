@@ -64,6 +64,14 @@ pub struct Push {
     pub pids: Mutex<HashMap<i64, u32>>,
     /// Bot runs the self-fence killed; the loop finishes them `fenced`.
     pub fenced: Mutex<HashSet<i64>>,
+    /// When the server last answered a services sync.
+    pub services_synced: Mutex<Instant>,
+    /// Live services under a lease fence: name -> process group. The node
+    /// loop refreshes it each tick.
+    pub service_pids: Mutex<HashMap<String, u32>>,
+    /// Services the self-fence killed since the last sync; the loop then
+    /// forgets them until the server declares them again.
+    pub services_fenced: Mutex<HashSet<String>>,
     /// The telemetry last queued, so only changes are sent.
     sent: Mutex<Option<Value>>,
     /// The socket connection: one more on each reconnect.
@@ -80,6 +88,9 @@ impl Default for Push {
             heard: Mutex::new(Instant::now()),
             pids: Mutex::default(),
             fenced: Mutex::default(),
+            services_synced: Mutex::new(Instant::now()),
+            service_pids: Mutex::default(),
+            services_fenced: Mutex::default(),
             sent: Mutex::default(),
             link: std::sync::atomic::AtomicU64::new(0),
         }
@@ -183,13 +194,15 @@ pub fn stale_fence(e: &anyhow::Error) -> bool {
 }
 
 /// The self-fence: while the server pushes to this node, kills every live
-/// bot run once the socket has heard nothing for [`self_fence`]. Runs on
-/// its own thread, so a node loop blocked on an unreachable server still
-/// fences.
+/// bot run once the socket has heard nothing for [`self_fence`]; in any
+/// mode, kills every service under a lease fence once no services sync has
+/// been answered for as long (store doc ST-2 B). Runs on its own thread, so
+/// a node loop blocked on an unreachable server still fences.
 pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
     let limit = self_fence();
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(500));
+        fence_services(&push, limit);
         if !push.on() {
             continue;
         }
@@ -217,6 +230,35 @@ pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
             unsafe {
                 libc::kill(-(pid as i32), libc::SIGKILL);
             }
+        }
+    }
+}
+
+/// Kills the fenced services once no services sync was answered for `limit`.
+fn fence_services(push: &Push, limit: Duration) {
+    let silent = push.services_synced.lock().unwrap().elapsed();
+    if silent < limit {
+        return;
+    }
+    let pids: Vec<(String, u32)> = push
+        .service_pids
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(k, p)| (k.clone(), *p))
+        .collect();
+    for (name, pid) in pids {
+        if !push.services_fenced.lock().unwrap().insert(name.clone()) {
+            continue;
+        }
+        axe_core::warn!(
+            "axe node: service {name}: no services sync for {}s; fencing it",
+            silent.as_secs()
+        );
+        // Each service is its own process group (`process_group(0)`).
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
         }
     }
 }

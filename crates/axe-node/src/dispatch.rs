@@ -344,6 +344,10 @@ pub struct Dispatcher {
     service_sync: Option<Instant>,
     /// The last service sync or notice failed; logged once per streak.
     service_sync_failed: bool,
+    /// When services last synced with the server (the self-fence clock,
+    /// store doc ST-2 B), and whether the node fenced them since.
+    service_sync_ok: Instant,
+    services_fenced: bool,
     /// A drain woke the owning bots: services keep running until then.
     services_warned_until: Option<Instant>,
     /// A server drain with `--stop-services` stopped the services; they
@@ -622,6 +626,8 @@ impl Dispatcher {
             service_notices: Vec::new(),
             service_sync: None,
             service_sync_failed: false,
+            service_sync_ok: Instant::now(),
+            services_fenced: false,
             services_warned_until: None,
             services_stopped_by_drain: false,
             node_sampler: node_metrics::Sampler::new(cfg.run_root()),
@@ -2774,6 +2780,7 @@ fn stop_notice_for(
         services: names.to_vec(),
         text,
         key: format!("{bot}:stop:{key}"),
+        ..Default::default()
     }
 }
 
@@ -2836,15 +2843,19 @@ pub(crate) fn run_token(store: &Store, body: serde_json::Value) -> Result<String
 fn service_minter(store: &Store) -> services::Minter {
     let client = store.client.clone();
     let journal = store.journal.clone();
-    Box::new(move |name: &str| {
+    Box::new(move |name: &str, fence: Option<i64>| {
         let (id, generation) = {
             let j = journal.lock().unwrap();
             (j.id.clone(), j.generation.clone())
         };
+        let mut body = json!({"id": id, "generation": generation, "service": name});
+        if let Some(f) = fence {
+            body["fence"] = json!(f);
+        }
         let v = client.send_timeout::<serde_json::Value>(
             "POST",
             "/api/dispatcher/service-token",
-            json!({"id": id, "generation": generation, "service": name}),
+            body,
             Some(Duration::from_secs(10)),
         )?;
         v["token"]
@@ -2894,7 +2905,8 @@ impl Dispatcher {
 
     /// Syncs services with the server (at most every `TICK`), supervises
     /// them and sends their notices. The server being unreachable changes
-    /// nothing that runs: the last declarations stay in force.
+    /// nothing that runs (the last declarations stay in force) except that
+    /// services under a lease fence stop after the self-fence time.
     fn services_tick(&mut self) {
         let now = Instant::now();
         if self
@@ -2906,7 +2918,8 @@ impl Dispatcher {
                 let j = self.store.journal.lock().unwrap();
                 (j.id.clone(), j.generation.clone())
             };
-            let body = json!({"id":id,"generation":generation,"statuses":self.services.statuses()});
+            let body = json!({"id":id,"generation":generation,"statuses":self.services.statuses(),
+                "fences":self.services.fences(),"leases":true});
             match self
                 .store
                 .client
@@ -2920,7 +2933,16 @@ impl Dispatcher {
                     if self.service_sync_failed {
                         axe_core::info!("axe node: services synced again");
                     }
+                    if self.services_fenced {
+                        axe_core::info!(
+                            "axe node: server reached again: fenced services start as it declares them"
+                        );
+                    }
                     self.service_sync_failed = false;
+                    self.service_sync_ok = now;
+                    self.services_fenced = false;
+                    *self.store.push.services_synced.lock().unwrap() = Instant::now();
+                    self.store.push.services_fenced.lock().unwrap().clear();
                     // A node draining to exit, or drained with its
                     // services stopped, starts no new service and
                     // restarts none for a changed definition.
@@ -2938,11 +2960,31 @@ impl Dispatcher {
                 }
             }
         }
+        // ST-2 B: services running under a lease fence stop once the server
+        // has been out of reach for the self-fence time, before their
+        // leases lapse on the server and their nodes may run them.
+        // The watcher thread kills them even while this loop is blocked on
+        // the server; here they are forgotten, so no restart policy runs
+        // them again before the server declares them.
+        let silent = now.duration_since(self.service_sync_ok);
+        let killed = !self.store.push.services_fenced.lock().unwrap().is_empty();
+        if !self.services_fenced && (killed || silent >= crate::push::self_fence()) {
+            let fenced = self.services.fence();
+            if !fenced.is_empty() {
+                axe_core::warn!(
+                    "axe node: no service sync for {}s: fenced (killed) {}",
+                    silent.as_secs(),
+                    fenced.join(", ")
+                );
+            }
+            self.services_fenced = true;
+        }
         // Every drain holds scheduled (cron) runs.
         let draining = self.draining();
         self.services.hold_runs(draining);
         self.drain_services(now);
         let notices = self.services.tick(now);
+        *self.store.push.service_pids.lock().unwrap() = self.services.fenced_pids();
         self.service_notices.extend(notices);
         self.send_service_notices();
     }
@@ -2975,11 +3017,22 @@ impl Dispatcher {
 
     /// Sends queued notices, oldest first; a failure keeps the rest queued.
     fn send_service_notices(&mut self) {
+        let id = self.store.journal.lock().unwrap().id.clone();
+        let fences = self.services.fences();
         while let Some(n) = self.service_notices.first() {
+            // It names this node and the fences its services run under
+            // (store doc S2b).
+            let mut sent = n.clone();
+            sent.id = Some(id.clone());
+            sent.fences = n
+                .services
+                .iter()
+                .filter_map(|s| fences.get(s).map(|f| (s.clone(), *f)))
+                .collect();
             match self.store.client.send_timeout::<Value>(
                 "POST",
                 "/api/dispatcher/service-notice",
-                serde_json::to_value(n).expect("notice serializes"),
+                serde_json::to_value(&sent).expect("notice serializes"),
                 Some(Duration::from_secs(10)),
             ) {
                 Ok(v) => {
@@ -3055,7 +3108,8 @@ impl Dispatcher {
         };
         let statuses = self.services.statuses();
         if !statuses.is_empty() {
-            let body = json!({"id":id,"generation":generation,"statuses":statuses});
+            let body = json!({"id":id,"generation":generation,"statuses":statuses,
+                "fences":self.services.fences(),"leases":true});
             let _ = self.store.client.send_timeout::<Value>(
                 "POST",
                 "/api/dispatcher/services",

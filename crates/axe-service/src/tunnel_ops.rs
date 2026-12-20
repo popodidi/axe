@@ -196,14 +196,9 @@ fn add(call: &Call) -> Result<Reply, ServiceError> {
     let now = prepare(call)?;
     let new: tunnel::NewTunnel = call.req.json()?;
     let actor = call.actor()?;
-    // The node that binds the target: its owner's (a bot's, or a task's owner bot's).
-    let owner = new.owner.as_str();
     let work = {
         let conn = call.host.conn(true);
-        match owner.strip_prefix("task:").map(str::parse::<i64>) {
-            Some(Ok(t)) => node_bind::task_node(&conn, t)?,
-            _ => node_bind::owner_node(&conn, Some(owner))?,
-        }
+        tunnel_node(&conn, call.caller, &new)?
     };
     let node = call.host.node_for_work(&work);
     let (default_ttl, caps) = call.host.tunnel_config();
@@ -217,6 +212,62 @@ fn add(call: &Call) -> Result<Reply, ServiceError> {
         now,
     )?;
     Reply::with(201, view(call, t))
+}
+
+/// The node that reaches a new tunnel's target (store doc
+/// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §1.3, ST-3 A):
+/// inside a run (a bot, task or service credential) the node the caller
+/// runs on, and a `--node` naming another is refused; outside one the
+/// `--node` named, one of the owner's allowed nodes (a task's: its pinned
+/// node once it ran), required when there are several, else the only one.
+fn tunnel_node(
+    conn: &axe_core::Connection,
+    caller: &crate::Caller,
+    new: &tunnel::NewTunnel,
+) -> Result<String, ServiceError> {
+    let owner = new.owner.as_str();
+    let named = new
+        .node
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(node_bind::parse_placement)
+        .transpose()?;
+    let here = node_bind::caller_node(
+        conn,
+        caller.token_id,
+        caller.token_kind.as_deref(),
+        caller.run_id,
+        caller.context_id.as_deref(),
+    )?;
+    if let Some(here) = here {
+        return match named {
+            Some(n) if n != here => Err(ServiceError::new(
+                403,
+                format!(
+                    "a tunnel opened from a run binds to the node the run is on ({here}); \
+                     --node {n} names another"
+                ),
+            )),
+            _ => Ok(here),
+        };
+    }
+    let allowed = match owner.strip_prefix("task:").map(str::parse::<i64>) {
+        Some(Ok(t)) => node_bind::task_nodes(conn, t)?,
+        _ => node_bind::owner_nodes(conn, Some(owner))?,
+    };
+    match named {
+        Some(n) => Ok(node_bind::check_allowed(&allowed, &n)?),
+        None if allowed.len() > 1 => Err(ServiceError::bad_request(format!(
+            "{owner} is allowed on {} nodes ({}): name the node that reaches the target with --node",
+            allowed.len(),
+            allowed.join(", ")
+        ))),
+        None => Ok(allowed
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| node_bind::UNBOUND.to_string())),
+    }
 }
 
 fn extend(call: &Call) -> Result<Reply, ServiceError> {

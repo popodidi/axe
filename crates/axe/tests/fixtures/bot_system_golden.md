@@ -67,6 +67,9 @@ resumes on every wake there.
 - A service has no axe API token. One that must call axe (`axe task add`,
   `axe bot wake`) opts in with `--api-token`: it gets its own `AXE_TOKEN`
   that acts as you, with your permissions only.
+- A service stays on its node (`--node ID` when you have several). If you
+  may no longer run on that node it stops, and you are told: declare it
+  again with `--node` on one of your nodes, or ask the owner.
 - A crash loop wakes you; fix it or stop it, or the owner is alerted. Before a
   node restart you get "Services stop in N s": prepare (save state,
   protect positions) within that window.
