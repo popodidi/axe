@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import type { HubAction } from "@axe-os/data-hub";
 import { flagsOf, isReadOnly, isVoice, refsOf } from "./api-types";
 import { parseFrame } from "./frames";
-import { InvalidPayload, validate } from "./ipc";
+import { HUB_ACTION_TYPES, InvalidPayload, validate } from "./ipc";
 import { chatWake, ruleText, rulesOf, workWake } from "./notify-rules";
 import { nodeSkew } from "../main/node/node-controller";
 import { joinCode, pairingLink, shortKey, validateProfile } from "./profiles";
@@ -151,5 +152,109 @@ describe("notification rules", () => {
     expect(r).toMatchObject({ chats: "mentions", observed: true, bots: { ci: "mute" }, escalations: true, newDone: true, services: true, routines: false });
     expect(r.other.map(ruleText)).toEqual(["task 12: done"]);
     expect([workWake(true, false), workWake(false, false), chatWake("all", true)]).toEqual([["escalated"], null, ["message", "mention", "observed"]]);
+  });
+});
+
+describe("hubAction validation", () => {
+  it("validates updateChat payloads and rejects invalid fields", () => {
+    expect(validate.hubAction({ type: "updateChat", chatId: 12, body: { archived: true } })).toEqual([
+      { type: "updateChat", chatId: 12, body: { archived: true } },
+    ]);
+    expect(validate.hubAction({ type: "updateChat", chatId: 12, body: { archived: false } })).toEqual([
+      { type: "updateChat", chatId: 12, body: { archived: false } },
+    ]);
+    expect(validate.hubAction({ type: "updateChat", chatId: 12, body: { title: "  Renamed thread  " } })).toEqual([
+      { type: "updateChat", chatId: 12, body: { title: "Renamed thread" } },
+    ]);
+    expect(validate.hubAction({ type: "updateChat", chatId: 12, body: { title: "a".repeat(200) } })).toEqual([
+      { type: "updateChat", chatId: 12, body: { title: "a".repeat(200) } },
+    ]);
+    expect(validate.hubAction({ type: "updateChat", chatId: 12, body: { title: "" } })).toEqual([
+      { type: "updateChat", chatId: 12, body: { title: "" } },
+    ]);
+    expect(validate.hubAction({ type: "updateChat", chatId: 12, body: { bot_wake: "all" } })).toEqual([
+      { type: "updateChat", chatId: 12, body: { bot_wake: "all" } },
+    ]);
+    expect(validate.hubAction({ type: "updateChat", chatId: 12, body: { bot_wake: "mention" } })).toEqual([
+      { type: "updateChat", chatId: 12, body: { bot_wake: "mention" } },
+    ]);
+    expect(
+      validate.hubAction({
+        type: "updateChat",
+        chatId: 12,
+        body: { title: "  Release triage ", bot_wake: "mention", archived: false },
+      }),
+    ).toEqual([
+      {
+        type: "updateChat",
+        chatId: 12,
+        body: { title: "Release triage", bot_wake: "mention", archived: false },
+      },
+    ]);
+
+    const badPayloads: unknown[] = [
+      { type: "updateChat", chatId: 0, body: { archived: true } },
+      { type: "updateChat", chatId: -5, body: { archived: true } },
+      { type: "updateChat", chatId: "12", body: { archived: true } },
+      { type: "updateChat", chatId: 12, body: null },
+      { type: "updateChat", chatId: 12, body: undefined },
+      { type: "updateChat", chatId: 12, body: "archived" },
+      { type: "updateChat", chatId: 12, body: [] },
+      { type: "updateChat", chatId: 12, body: {} },
+      { type: "updateChat", chatId: 12, body: { extra: 1 } },
+      { type: "updateChat", chatId: 12, body: { archived: true, unknown: "x" } },
+      { type: "updateChat", chatId: 12, body: { title: 42 } },
+      { type: "updateChat", chatId: 12, body: { title: "a".repeat(201) } },
+      { type: "updateChat", chatId: 12, body: { title: "line 1\nline 2" } },
+      { type: "updateChat", chatId: 12, body: { title: "line 1\rline 2" } },
+      { type: "updateChat", chatId: 12, body: { title: " ".repeat(1025) } },
+      { type: "updateChat", chatId: 12, body: { bot_wake: "always" } },
+      { type: "updateChat", chatId: 12, body: { bot_wake: "" } },
+      { type: "updateChat", chatId: 12, body: { bot_wake: true } },
+      { type: "updateChat", chatId: 12, body: { archived: "true" } },
+      { type: "updateChat", chatId: 12, body: { archived: 1 } },
+      { type: "toString" },
+      { type: "constructor" },
+      { type: "__proto__" },
+    ];
+    for (const payload of badPayloads) {
+      expect(() => validate.hubAction(payload), JSON.stringify(payload)).toThrow(InvalidPayload);
+    }
+  });
+
+  it("covers every HubAction type in @axe-os/data-hub", () => {
+    const formId = "a".repeat(32);
+    const samples: { [K in HubAction["type"]]: Extract<HubAction, { type: K }> } = {
+      sendMessage: { type: "sendMessage", chatId: 1, text: "hello", attachments: [], idempotencyKey: "k1" },
+      editMessage: { type: "editMessage", chatId: 1, msgId: 2, body: { text: "edited" } },
+      pressButton: { type: "pressButton", chatId: 1, msgId: 2, data: "ok", idempotencyKey: "k2" },
+      openThread: { type: "openThread", chatId: 1, msgId: 2 },
+      startThread: { type: "startThread", chatId: 1, text: "hi", attachments: [], idempotencyKey: "k3", title: "Topic" },
+      updateChat: { type: "updateChat", chatId: 1, body: { archived: true } },
+      pairChat: { type: "pairChat", bot: "cos" },
+      markRead: { type: "markRead", chatId: 1, seq: 5 },
+      loadOlderMessages: { type: "loadOlderMessages", chatId: 1, limit: 50 },
+      loadMessagesUntil: { type: "loadMessagesUntil", chatId: 1, targetId: 10, limit: 50 },
+      loadOlderRunLog: { type: "loadOlderRunLog", runId: 7 },
+      resetRunLog: { type: "resetRunLog", runId: 7 },
+      loadMoreChats: { type: "loadMoreChats", q: "ops", limit: 20 },
+      loadMoreThreads: { type: "loadMoreThreads", parentChatId: 1, limit: 20 },
+      loadMoreResources: { type: "loadMoreResources", q: "doc", limit: 10 },
+      createBot: { type: "createBot", bot: { name: "helper", agent: "claude-1", identity: "" } },
+      addRuntime: { type: "addRuntime", harness: "claude-code" },
+      installRuntime: { type: "installRuntime", harness: "claude-code" },
+      loginRuntime: { type: "loginRuntime", name: "claude-1", method: "oauth" },
+      submitForm: { type: "submitForm", formId, sealed: `sealed.v1.${formId}.abc123` },
+      setNodeStt: { type: "setNodeStt", node: "local", model: null },
+      installNodeStt: { type: "installNodeStt", node: "local", model: "whisper-tiny" },
+      cancelNodeStt: { type: "cancelNodeStt", node: "local", model: "whisper-tiny" },
+      removeNodeStt: { type: "removeNodeStt", node: "local", model: "whisper-tiny" },
+    };
+
+    expect([...HUB_ACTION_TYPES].sort()).toEqual(Object.keys(samples).sort());
+    for (const action of Object.values(samples)) {
+      const [validated] = validate.hubAction(action);
+      expect(validated.type).toBe(action.type);
+    }
   });
 });

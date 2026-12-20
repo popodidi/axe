@@ -326,6 +326,66 @@ describe("HubIpcBridge", () => {
     ).toMatchObject({ ok: false, status: 400 });
   });
 
+  it("routes updateChat hubAction end-to-end through validate.hubAction", async () => {
+    const rendererFile = "/app/out/renderer/index.html";
+    const APP = { url: `file://${rendererFile}` };
+    const handlers = new Map<string, (e: never, ...a: unknown[]) => unknown>();
+    const listeners = new Map<string, (e: never, ...a: unknown[]) => void>();
+    const updateChat = vi.fn(async (chatId: number, body: { title?: string; bot_wake?: string; archived?: boolean }) => ({
+      ok: true as const,
+      value: {
+        ...makeChat(chatId),
+        kind: "thread" as const,
+        parent_chat_id: 1,
+        root_message_id: 10,
+        title: body.title ?? `c${chatId}`,
+        policy: { bot_wake: body.bot_wake ?? "all" },
+        archived_at: body.archived ? "2026-12-20T00:00:00Z" : null,
+      },
+    }));
+    const hub = new AxeDataHub({ transport: makeTransport({ updateChat }) });
+    const hubBridge = new HubIpcBridge({ hub });
+    const drafts = new DraftStore(join(mkdtempSync(join(tmpdir(), "axe-hub-ipc-")), "drafts.json"));
+
+    registerIpc(
+      { handle: (c, fn) => void handlers.set(c, fn), on: (c, fn) => void listeners.set(c, fn) },
+      {
+        bridge: { state: { principal: "owner", maxBlobBytes: 100 } } as unknown as ClientBridge,
+        hub: hubBridge,
+        drafts,
+        profiles: { activator: { state: { activeId: "p1" } } } as unknown as ProfileDeps,
+        app: { rendererFile },
+        openExternal: async () => {},
+      },
+    );
+
+    const wc = new FakeWebContents(8);
+    const call = (ch: string, frame: unknown, ...args: unknown[]) =>
+      handlers.get(ch)!({ senderFrame: frame, sender: wc } as never, ...args);
+
+    // Archive thread
+    const archived = await call(CH.hubAction, APP, { type: "updateChat", chatId: 11, body: { archived: true } });
+    expect(archived).toMatchObject({ ok: true, value: { id: 11, archived_at: "2026-12-20T00:00:00Z" } });
+    expect(updateChat).toHaveBeenCalledWith(11, { archived: true });
+
+    // Rename thread (trimmed at IPC boundary)
+    const renamed = await call(CH.hubAction, APP, { type: "updateChat", chatId: 11, body: { title: "  Renamed thread  " } });
+    expect(renamed).toMatchObject({ ok: true, value: { id: 11, title: "Renamed thread" } });
+    expect(updateChat).toHaveBeenCalledWith(11, { title: "Renamed thread" });
+
+    // Invalid payloads rejected before reaching transport
+    expect(await call(CH.hubAction, APP, { type: "updateChat", chatId: 11, body: "bad" })).toMatchObject({ ok: false, status: 400 });
+    expect(await call(CH.hubAction, APP, { type: "updateChat", chatId: 11, body: { archived: "yes" } })).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+    expect(await call(CH.hubAction, APP, { type: "updateChat", chatId: 11, body: { title: "x".repeat(201) } })).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+    expect(updateChat).toHaveBeenCalledTimes(2);
+  });
+
   it("refreshes stale subscribed bots on window focus even when window was not hidden, and tracks hidden-window unread", async () => {
     const clock = new FakeClock();
     const listBots = vi.fn(async () => ({

@@ -5,7 +5,7 @@
  * Main runs on every payload before it touches the network or the disk.
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
-import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
+import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type ChatEditBody, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
 import type { HubAction, HubActionResult, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
@@ -528,6 +528,39 @@ export const validate = {
     else throw new InvalidPayload("edit: one of {text}, {react}, {delete: true}");
     return [id(chatId, "chatId"), id(msgId, "msgId"), out] as const;
   },
+  updateChat(chatId: unknown, body: unknown): readonly [number, ChatEditBody] {
+    const b = record(body, "body");
+    for (const k of Object.keys(b)) {
+      if (k !== "title" && k !== "bot_wake" && k !== "archived") {
+        throw new InvalidPayload(`body: unknown field ${k}`);
+      }
+    }
+    const out: ChatEditBody = {};
+    if (b.title !== undefined) {
+      if (typeof b.title !== "string" || b.title.length > 1024) {
+        throw new InvalidPayload("body.title: one line, at most 200 characters");
+      }
+      const trimmed = b.title.trim();
+      if (trimmed.length > 200 || /[\r\n]/.test(trimmed)) {
+        throw new InvalidPayload("body.title: one line, at most 200 characters");
+      }
+      out.title = trimmed;
+    }
+    if (b.bot_wake !== undefined) {
+      if (b.bot_wake !== "all" && b.bot_wake !== "mention") {
+        throw new InvalidPayload("body.bot_wake: all or mention");
+      }
+      out.bot_wake = b.bot_wake;
+    }
+    if (b.archived !== undefined) {
+      if (typeof b.archived !== "boolean") throw new InvalidPayload("body.archived: boolean");
+      out.archived = b.archived;
+    }
+    if (Object.keys(out).length === 0) {
+      throw new InvalidPayload("body: at least one of title, bot_wake, or archived");
+    }
+    return [id(chatId, "chatId"), out] as const;
+  },
   chatMsg(chatId: unknown, msgId: unknown) {
     return [id(chatId, "chatId"), id(msgId, "msgId")] as const;
   },
@@ -1047,147 +1080,10 @@ export const validate = {
   },
   hubAction(action: unknown): readonly [HubAction] {
     const r = record(action, "action");
-    switch (r.type) {
-      case "sendMessage": {
-        const [m] = validate.sendMessage(r);
-        return [{ type: "sendMessage", ...m }] as const;
-      }
-      case "editMessage": {
-        const [chatId, msgId, body] = validate.editMessage(r.chatId, r.msgId, r.body);
-        return [{ type: "editMessage", chatId, msgId, body }] as const;
-      }
-      case "pressButton": {
-        const [chatId, msgId, data, idempotencyKey] = validate.pressButton(r.chatId, r.msgId, r.data, r.idempotencyKey);
-        return [{ type: "pressButton", chatId, msgId, data, idempotencyKey }] as const;
-      }
-      case "openThread": {
-        const [chatId, msgId] = validate.chatMsg(r.chatId, r.msgId);
-        return [{ type: "openThread", chatId, msgId }] as const;
-      }
-      case "startThread": {
-        const [m] = validate.sendMessage(r);
-        let title: string | undefined;
-        if (r.title !== undefined) title = text(r.title, "title", 200);
-        return [{ type: "startThread", ...m, ...(title !== undefined ? { title } : {}) }] as const;
-      }
-      case "pairChat": {
-        const [bot] = validate.pairChat(r.bot);
-        return [{ type: "pairChat", bot }] as const;
-      }
-      case "markRead": {
-        const [chatId, seq] = validate.markRead(r.chatId, r.seq);
-        return [{ type: "markRead", chatId, seq }] as const;
-      }
-      case "loadOlderMessages": {
-        const chatId = id(r.chatId, "chatId");
-        const limit = optId(r.limit, "limit");
-        if (limit !== undefined && limit > 500) throw new InvalidPayload("limit: at most 500");
-        return [{ type: "loadOlderMessages", chatId, ...(limit !== undefined ? { limit } : {}) }] as const;
-      }
-      case "loadMessagesUntil": {
-        const chatId = id(r.chatId, "chatId");
-        const targetId = id(r.targetId, "targetId");
-        const limit = optId(r.limit, "limit");
-        if (limit !== undefined && limit > 500) throw new InvalidPayload("limit: at most 500");
-        return [{ type: "loadMessagesUntil", chatId, targetId, ...(limit !== undefined ? { limit } : {}) }] as const;
-      }
-      case "loadOlderRunLog": {
-        return [{ type: "loadOlderRunLog", runId: id(r.runId, "runId") }] as const;
-      }
-      case "resetRunLog": {
-        return [{ type: "resetRunLog", runId: id(r.runId, "runId") }] as const;
-      }
-      case "loadMoreChats": {
-        const q = text(r.q, "q", 200);
-        const limit = optId(r.limit, "limit");
-        if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
-        const chatKind = optChatKind(r.chatKind);
-        return [{ type: "loadMoreChats", q, ...(chatKind ? { chatKind } : {}), ...(limit !== undefined ? { limit } : {}) }] as const;
-      }
-      case "loadMoreThreads": {
-        const parentChatId = id(r.parentChatId, "parentChatId");
-        const q = r.q === undefined ? undefined : text(r.q, "q", 200);
-        let archived: boolean | undefined;
-        if (r.archived !== undefined) {
-          if (typeof r.archived !== "boolean") throw new InvalidPayload("archived: boolean");
-          archived = r.archived;
-        }
-        const limit = optId(r.limit, "limit");
-        if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
-        return [
-          {
-            type: "loadMoreThreads",
-            parentChatId,
-            ...(q !== undefined ? { q } : {}),
-            ...(archived !== undefined ? { archived } : {}),
-            ...(limit !== undefined ? { limit } : {}),
-          },
-        ] as const;
-      }
-      case "loadMoreResources": {
-        const q = text(r.q, "q", 200);
-        let kinds: ("bot" | "task" | "doc" | "blob")[] | undefined;
-        if (r.kinds !== undefined) {
-          if (!Array.isArray(r.kinds) || r.kinds.length > 4) throw new InvalidPayload("kinds: array of up to 4 kinds");
-          kinds = r.kinds.map((k) => {
-            if (k !== "bot" && k !== "task" && k !== "doc" && k !== "blob") {
-              throw new InvalidPayload("kinds: expected bot, task, doc, or blob");
-            }
-            return k;
-          });
-        }
-        const scope = r.scope === undefined ? undefined : text(r.scope, "scope", 64);
-        const limit = optId(r.limit, "limit");
-        if (limit !== undefined && limit > 25) throw new InvalidPayload("limit: at most 25");
-        return [
-          {
-            type: "loadMoreResources",
-            q,
-            ...(kinds ? { kinds } : {}),
-            ...(scope ? { scope } : {}),
-            ...(limit !== undefined ? { limit } : {}),
-          },
-        ] as const;
-      }
-      case "createBot": {
-        const [bot] = validate.createBot(r.bot);
-        return [{ type: "createBot", bot }] as const;
-      }
-      case "addRuntime": {
-        const [harness] = validate.harness(r.harness);
-        return [{ type: "addRuntime", harness }] as const;
-      }
-      case "installRuntime": {
-        const [harness] = validate.harness(r.harness);
-        return [{ type: "installRuntime", harness }] as const;
-      }
-      case "loginRuntime": {
-        const [rtName, how] = validate.loginRuntime(r.name, { method: r.method, ...(r.provider !== undefined ? { provider: r.provider } : {}) });
-        return [{ type: "loginRuntime", name: rtName, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}) }] as const;
-      }
-      case "submitForm": {
-        const [formId, sealed] = validate.submitForm(r.formId, r.sealed);
-        return [{ type: "submitForm", formId, sealed }] as const;
-      }
-      case "setNodeStt": {
-        const [node, model] = validate.setNodeStt(r.node, r.model);
-        return [{ type: "setNodeStt", node, model }] as const;
-      }
-      case "installNodeStt": {
-        const [node, model] = validate.nodeSttModel(r.node, r.model);
-        return [{ type: "installNodeStt", node, model }] as const;
-      }
-      case "cancelNodeStt": {
-        const [node, model] = validate.nodeSttModel(r.node, r.model);
-        return [{ type: "cancelNodeStt", node, model }] as const;
-      }
-      case "removeNodeStt": {
-        const [node, model] = validate.nodeSttModel(r.node, r.model);
-        return [{ type: "removeNodeStt", node, model }] as const;
-      }
-      default:
-        throw new InvalidPayload("action.type: unknown hub action");
+    if (typeof r.type !== "string" || !Object.prototype.hasOwnProperty.call(hubActionValidators, r.type)) {
+      throw new InvalidPayload("action.type: unknown hub action");
     }
+    return [hubActionValidators[r.type as HubAction["type"]](r)] as const;
   },
   componentLoadManifest(manifestRef: unknown): readonly [string] {
     if (typeof manifestRef !== "string" || !manifestRef.trim() || manifestRef.length > 512) {
@@ -1285,3 +1181,154 @@ export const validate = {
     ] as const;
   },
 };
+
+/**
+ * Compile-time exhaustive validator map for every `HubAction["type"]` in
+ * `@axe-os/data-hub`. Adding a new hub action without adding its validator here
+ * is a typecheck error.
+ */
+type HubActionValidators = {
+  [K in HubAction["type"]]: (r: Record<string, unknown>) => Extract<HubAction, { type: K }>;
+};
+
+const hubActionValidators: HubActionValidators = {
+  sendMessage(r) {
+    const [m] = validate.sendMessage(r);
+    return { type: "sendMessage", ...m };
+  },
+  editMessage(r) {
+    const [chatId, msgId, body] = validate.editMessage(r.chatId, r.msgId, r.body);
+    return { type: "editMessage", chatId, msgId, body };
+  },
+  pressButton(r) {
+    const [chatId, msgId, data, idempotencyKey] = validate.pressButton(r.chatId, r.msgId, r.data, r.idempotencyKey);
+    return { type: "pressButton", chatId, msgId, data, idempotencyKey };
+  },
+  openThread(r) {
+    const [chatId, msgId] = validate.chatMsg(r.chatId, r.msgId);
+    return { type: "openThread", chatId, msgId };
+  },
+  startThread(r) {
+    const [m] = validate.sendMessage(r);
+    let title: string | undefined;
+    if (r.title !== undefined) title = text(r.title, "title", 200);
+    return { type: "startThread", ...m, ...(title !== undefined ? { title } : {}) };
+  },
+  updateChat(r) {
+    const [chatId, body] = validate.updateChat(r.chatId, r.body);
+    return { type: "updateChat", chatId, body };
+  },
+  pairChat(r) {
+    const [bot] = validate.pairChat(r.bot);
+    return { type: "pairChat", bot };
+  },
+  markRead(r) {
+    const [chatId, seq] = validate.markRead(r.chatId, r.seq);
+    return { type: "markRead", chatId, seq };
+  },
+  loadOlderMessages(r) {
+    const chatId = id(r.chatId, "chatId");
+    const limit = optId(r.limit, "limit");
+    if (limit !== undefined && limit > 500) throw new InvalidPayload("limit: at most 500");
+    return { type: "loadOlderMessages", chatId, ...(limit !== undefined ? { limit } : {}) };
+  },
+  loadMessagesUntil(r) {
+    const chatId = id(r.chatId, "chatId");
+    const targetId = id(r.targetId, "targetId");
+    const limit = optId(r.limit, "limit");
+    if (limit !== undefined && limit > 500) throw new InvalidPayload("limit: at most 500");
+    return { type: "loadMessagesUntil", chatId, targetId, ...(limit !== undefined ? { limit } : {}) };
+  },
+  loadOlderRunLog(r) {
+    return { type: "loadOlderRunLog", runId: id(r.runId, "runId") };
+  },
+  resetRunLog(r) {
+    return { type: "resetRunLog", runId: id(r.runId, "runId") };
+  },
+  loadMoreChats(r) {
+    const q = text(r.q, "q", 200);
+    const limit = optId(r.limit, "limit");
+    if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
+    const chatKind = optChatKind(r.chatKind);
+    return { type: "loadMoreChats", q, ...(chatKind ? { chatKind } : {}), ...(limit !== undefined ? { limit } : {}) };
+  },
+  loadMoreThreads(r) {
+    const parentChatId = id(r.parentChatId, "parentChatId");
+    const q = r.q === undefined ? undefined : text(r.q, "q", 200);
+    let archived: boolean | undefined;
+    if (r.archived !== undefined) {
+      if (typeof r.archived !== "boolean") throw new InvalidPayload("archived: boolean");
+      archived = r.archived;
+    }
+    const limit = optId(r.limit, "limit");
+    if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
+    return {
+      type: "loadMoreThreads",
+      parentChatId,
+      ...(q !== undefined ? { q } : {}),
+      ...(archived !== undefined ? { archived } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    };
+  },
+  loadMoreResources(r) {
+    const q = text(r.q, "q", 200);
+    let kinds: ("bot" | "task" | "doc" | "blob")[] | undefined;
+    if (r.kinds !== undefined) {
+      if (!Array.isArray(r.kinds) || r.kinds.length > 4) throw new InvalidPayload("kinds: array of up to 4 kinds");
+      kinds = r.kinds.map((k) => {
+        if (k !== "bot" && k !== "task" && k !== "doc" && k !== "blob") {
+          throw new InvalidPayload("kinds: expected bot, task, doc, or blob");
+        }
+        return k;
+      });
+    }
+    const scope = r.scope === undefined ? undefined : text(r.scope, "scope", 64);
+    const limit = optId(r.limit, "limit");
+    if (limit !== undefined && limit > 25) throw new InvalidPayload("limit: at most 25");
+    return {
+      type: "loadMoreResources",
+      q,
+      ...(kinds ? { kinds } : {}),
+      ...(scope ? { scope } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    };
+  },
+  createBot(r) {
+    const [bot] = validate.createBot(r.bot);
+    return { type: "createBot", bot };
+  },
+  addRuntime(r) {
+    const [harness] = validate.harness(r.harness);
+    return { type: "addRuntime", harness };
+  },
+  installRuntime(r) {
+    const [harness] = validate.harness(r.harness);
+    return { type: "installRuntime", harness };
+  },
+  loginRuntime(r) {
+    const [rtName, how] = validate.loginRuntime(r.name, { method: r.method, ...(r.provider !== undefined ? { provider: r.provider } : {}) });
+    return { type: "loginRuntime", name: rtName, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}) };
+  },
+  submitForm(r) {
+    const [formId, sealed] = validate.submitForm(r.formId, r.sealed);
+    return { type: "submitForm", formId, sealed };
+  },
+  setNodeStt(r) {
+    const [node, model] = validate.setNodeStt(r.node, r.model);
+    return { type: "setNodeStt", node, model };
+  },
+  installNodeStt(r) {
+    const [node, model] = validate.nodeSttModel(r.node, r.model);
+    return { type: "installNodeStt", node, model };
+  },
+  cancelNodeStt(r) {
+    const [node, model] = validate.nodeSttModel(r.node, r.model);
+    return { type: "cancelNodeStt", node, model };
+  },
+  removeNodeStt(r) {
+    const [node, model] = validate.nodeSttModel(r.node, r.model);
+    return { type: "removeNodeStt", node, model };
+  },
+};
+
+export const HUB_ACTION_TYPES = Object.keys(hubActionValidators) as readonly HubAction["type"][];
