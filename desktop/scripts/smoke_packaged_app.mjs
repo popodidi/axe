@@ -362,7 +362,10 @@ export async function runPackagedSmoke(opts) {
     logStep(`launching packaged app ${executablePath}`);
     electronApp = await electron.launch({
       executablePath,
-      args: [],
+      // On headless macOS CI runners, Chromium's OSCrypt/safeStorage otherwise
+      // blocks the main process on a modal macOS Keychain prompt for ad-hoc
+      // signed bundles under a fresh temp HOME.
+      args: process.platform === "darwin" ? ["--use-mock-keychain"] : [],
       env,
       timeout: remainingMs(),
     });
