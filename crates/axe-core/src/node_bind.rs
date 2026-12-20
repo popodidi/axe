@@ -308,6 +308,13 @@ CREATE TABLE IF NOT EXISTS bot_nodes (
 /// `bots.node` such a binary writes.
 pub fn migrate_allowed(tx: &Transaction) -> Result<()> {
     tx.execute_batch(BOT_NODES)?;
+    // Rows a v59 binary left stale (it moved a bot by `bots.node` alone).
+    tx.execute(
+        "DELETE FROM bot_nodes WHERE bot_id IN (SELECT b.id FROM bots b
+           WHERE b.node IS NOT (SELECT n.node FROM bot_nodes n WHERE n.bot_id=b.id
+             ORDER BY n.position, n.node LIMIT 1))",
+        [],
+    )?;
     tx.execute(
         "INSERT OR IGNORE INTO bot_nodes(bot_id, node, position)
          SELECT id, node, 0 FROM bots WHERE node NOT IN (?1, ?2)",
