@@ -1,4 +1,4 @@
-// Math syntax for app/markdown.tsx: remark-math for `$$...$$` (inline or a
+// Math syntax for the shared Markdown (markdown.tsx): remark-math for `$$...$$` (inline or a
 // block) and ```math fences, plus single-dollar `$...$` inline math under a
 // stricter rule than remark-math's, so dollar amounts in prose stay text.
 // remark-math's own single-dollar mode pairs any two dollars ("$19 base and

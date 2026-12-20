@@ -1,5 +1,5 @@
 "use client";
-// Markdown math (app/markdown.tsx: `$...$`, `$$...$$`, ```math), typeset with
+// Markdown math (markdown.tsx: `$...$`, `$$...$$`, ```math), typeset with
 // KaTeX. KaTeX, its CSS and fonts are imported only when a formula mounts,
 // so docs without math load none of it. It runs on the sanitized source with
 // `trust: false` (no links, images or raw HTML commands). Until it renders,

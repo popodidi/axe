@@ -18,8 +18,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
+import type { Components } from "react-markdown";
 import {
   Alert,
   buildTranscript,
@@ -31,6 +30,7 @@ import {
   fullDate,
   fullTime,
   LiveDot,
+  Markdown,
   PaneSection,
   runtimeOf,
   size,
@@ -45,7 +45,7 @@ import {
 import type { TaskEvent, TaskRun } from "@axe-os/api-types";
 import type { RunLogSnapshot, RunMetaSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost } from "../../../shared/canvas/contract";
-import { canvasMarkdownUrlTransform } from "../markdown-media";
+import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownUrlTransform } from "../markdown-media";
 import styles from "./task-run-trace.module.css";
 
 type RunStateTone = "running" | "completed" | "unknown" | "failed";
@@ -178,16 +178,15 @@ const ConversationEntry = memo(
           {entry.kind === "message" ? (
             <>
               <h3 className={styles.role}>{entry.label}</h3>
-              <div className={styles.markdown}>
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
+              <Markdown
+                  body={entry.body}
+                  compact
+                  className={styles.markdown}
                   skipHtml
                   urlTransform={canvasMarkdownUrlTransform}
+                  allow={CANVAS_MARKDOWN_ALLOW}
                   components={mdComponents}
-                >
-                  {entry.body}
-                </ReactMarkdown>
-              </div>
+                />
             </>
           ) : entry.kind === "tool" ? (
             <details>
@@ -216,16 +215,15 @@ const ConversationEntry = memo(
           ) : entry.kind === "thinking" ? (
             <details>
               <summary>Thinking · available text</summary>
-              <div className={styles.markdown}>
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
+              <Markdown
+                  body={entry.body}
+                  compact
+                  className={styles.markdown}
                   skipHtml
                   urlTransform={canvasMarkdownUrlTransform}
+                  allow={CANVAS_MARKDOWN_ALLOW}
                   components={mdComponents}
-                >
-                  {entry.body}
-                </ReactMarkdown>
-              </div>
+                />
             </details>
           ) : entry.kind === "system" ? (
             <p className={styles.system}>
@@ -344,16 +342,15 @@ function PromptBox({
       {view === "raw" ? (
         <pre className={styles.codeBlock}>{file.text}</pre>
       ) : (
-        <div className={`${styles.promptRendered} ${styles.markdown}`}>
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            skipHtml
-            urlTransform={canvasMarkdownUrlTransform}
-            components={mdComponents}
-          >
-            {file.text}
-          </ReactMarkdown>
-        </div>
+        <Markdown
+          body={file.text}
+          compact
+          className={`${styles.promptRendered} ${styles.markdown}`}
+          skipHtml
+          urlTransform={canvasMarkdownUrlTransform}
+          allow={CANVAS_MARKDOWN_ALLOW}
+          components={mdComponents}
+        />
       )}
       {file.truncated && (
         <p className={styles.missing}>

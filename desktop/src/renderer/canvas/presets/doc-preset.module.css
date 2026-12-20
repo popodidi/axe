@@ -1,6 +1,6 @@
 /* Thin Desktop pane wrapper around the shared @axe-os/ui DocPageLayout.
-   All layout, TocRail/TocFold, metadata rail, and history timeline styles
-   come directly from @axe-os/ui (doc-page-layout.module.css + toc.module.css). */
+   All layout, TocRail/TocFold, metadata rail, history timeline and prose
+   styles come from @axe-os/ui (doc-page-layout, toc and the shared Markdown). */
 .root {
   display: flex;
   flex-direction: column;
@@ -8,96 +8,6 @@
   min-width: 0;
   min-height: 0;
   padding: var(--space-1) var(--space-2) var(--space-3);
-}
-
-.prose {
-  font-size: var(--text-body);
-  line-height: var(--lh-body);
-  color: var(--text-primary);
-}
-
-.prose h1,
-.prose h2,
-.prose h3 {
-  margin: var(--space-2) 0 var(--space-half);
-  font-weight: var(--weight-semibold);
-  color: var(--text-primary);
-  scroll-margin-top: var(--space-2);
-}
-
-.prose h1 {
-  font-size: var(--text-h2);
-  line-height: var(--lh-h2);
-}
-
-.prose h2 {
-  font-size: var(--text-h3);
-  line-height: var(--lh-h3);
-}
-
-.prose h3 {
-  font-size: var(--text-body);
-  line-height: var(--lh-body);
-}
-
-.prose p {
-  margin: 0 0 var(--space-1);
-}
-
-.prose a {
-  color: var(--link);
-  text-underline-offset: 0.16em;
-}
-
-.prose pre {
-  margin: 0 0 var(--space-1);
-  padding: var(--space-snug);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  overflow-x: auto;
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-}
-
-.prose code {
-  font-family: var(--font-mono);
-  font-size: 0.92em;
-}
-
-.prose img {
-  max-width: 100%;
-  height: auto;
-  border-radius: var(--radius-sm);
-}
-
-.prose table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  border-collapse: collapse;
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-label);
-  line-height: var(--lh-label);
-  font-variant-numeric: tabular-nums;
-}
-
-.prose th,
-.prose td {
-  padding: var(--space-1) var(--space-snug);
-  border-bottom: var(--border-subtle);
-  text-align: left;
-  vertical-align: top;
-}
-
-.prose th {
-  font-weight: var(--weight-semibold);
-  color: var(--text-secondary);
-}
-
-.prose ul,
-.prose ol {
-  margin: 0 0 var(--space-1);
-  padding-left: var(--space-3);
 }
 
 .folderFiles {

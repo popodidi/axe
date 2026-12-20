@@ -1,9 +1,9 @@
 // A GitHub alert blockquote (`> [!NOTE]` ...) in Markdown, drawn as a callout
 // box: an icon and label in the type's color over the type's tint
-// (lib/markdown-callouts.ts marks the blockquote).
+// (callouts.ts marks the blockquote).
 import type { ReactNode } from "react";
-import type { CalloutType } from "../../lib/markdown-callouts";
-import { cx } from "@axe-os/ui";
+import type { CalloutType } from "./callouts";
+import { cx } from "../components/cx";
 import styles from "./callout.module.css";
 
 const LABEL: Record<CalloutType, string> = {

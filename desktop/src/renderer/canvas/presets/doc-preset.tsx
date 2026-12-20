@@ -10,8 +10,7 @@
  * `doc.log`, `doc.comments`) — zero per-pane `fetch`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
+import type { Components } from "react-markdown";
 import {
   Alert,
   DocClipped,
@@ -24,6 +23,7 @@ import {
   formatBytes,
   fullDate,
   imageSrc,
+  Markdown,
   Skeleton,
   slugify,
   splitFrontmatter,
@@ -35,7 +35,7 @@ import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contrac
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
-import { CanvasMarkdownImage, canvasMarkdownUrlTransform } from "../markdown-media";
+import { CANVAS_MARKDOWN_ALLOW, CanvasMarkdownImage, canvasMarkdownUrlTransform } from "../markdown-media";
 import { CodeViewer } from "./code-viewer";
 import styles from "./doc-preset.module.css";
 
@@ -187,7 +187,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       return count ? `${base}-${count}` : base;
     };
 
-    const mdComponents: Components = {
+    const mdComponents: Omit<Components, "pre" | "code" | "blockquote"> = {
       h1: ({ children }) => <h1 id={nextHeadingId(children)}>{children}</h1>,
       h2: ({ children }) => <h2 id={nextHeadingId(children)}>{children}</h2>,
       h3: ({ children }) => <h3 id={nextHeadingId(children)}>{children}</h3>,
@@ -228,15 +228,15 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       const kind = docKind(filePath, content, contentType);
       if (kind === "markdown") {
         return (
-          <div className={styles.prose} data-doc-kind="markdown">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
+          <div data-doc-kind="markdown">
+            <Markdown
+              body={markdownText ?? content}
+              document
               skipHtml
               urlTransform={canvasMarkdownUrlTransform}
+              allow={CANVAS_MARKDOWN_ALLOW}
               components={mdComponents}
-            >
-              {markdownText ?? content}
-            </ReactMarkdown>
+            />
           </div>
         );
       }

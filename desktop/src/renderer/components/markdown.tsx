@@ -1,17 +1,18 @@
 /**
- * Message text as safe Markdown (GFM): headings, emphasis, lists, quotes,
- * tables, inline code and fenced code with a stable-width Copy. A single
- * newline is a line break, as in any chat (bullets typed one per line stay
- * on their lines). Raw HTML is
- * never rendered (`skipHtml`), images in text are shown as links, and every
- * link opens through Main's allow-list, never in the app. A `kind:id` word
- * that names one of the message's stored refs (`refs`) renders as an inline
- * ref chip (`renderRef`); inside a link or code it stays text.
+ * Message text through the shared Markdown renderer (@axe-os/ui `Markdown`,
+ * the portal's: GFM, callouts, math, Mermaid, highlighting, sanitized), with
+ * the chat's own behaviour: fenced code gets a stable-width Copy (through
+ * Main). A single newline is a line break, as in any chat (bullets typed one
+ * per line stay on their lines). Raw HTML is never rendered (`skipHtml`),
+ * images in text are shown as links, and every link opens through Main's
+ * allow-list, never in the app. A `kind:id` word that names one of the
+ * message's stored refs (`refs`) renders as an inline ref chip
+ * (`renderRef`); inside a link or code it stays text.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { refWords } from "../../shared/refs";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { defaultUrlTransform, type Components } from "react-markdown";
+import { CodeBlock as SharedCodeBlock, Markdown as SharedMarkdown, type MarkdownAllow } from "@axe-os/ui";
+import { REF_KINDS, refWords } from "../../shared/refs";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { isSafeAxeRefUrl } from "../canvas/markdown-media";
@@ -26,7 +27,7 @@ function textOf(node: ReactNode): string {
   return "";
 }
 
-function CodeBlock({ children }: { children?: ReactNode }) {
+function CodeBlock({ children, ...props }: ComponentProps<"pre">) {
   const api = useAxe();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -43,7 +44,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
       <button type="button" className={styles.copy} onClick={copy}>
         {copied ? "Copied" : "Copy"}
       </button>
-      <pre>{children}</pre>
+      <SharedCodeBlock {...props}>{children}</SharedCodeBlock>
     </div>
   );
 }
@@ -92,6 +93,10 @@ function remarkRefs(known: ReadonlySet<string>) {
   return () => (tree: MdNode) => walk(tree);
 }
 
+// Beyond the shared sanitizer's default: links to typed refs, and the ref
+// word marks remarkRefs leaves for `renderRef`.
+const CHAT_ALLOW: MarkdownAllow = { hrefProtocols: REF_KINDS, attributes: { span: ["dataAxeRef"] } };
+
 export function Markdown({
   text,
   refs,
@@ -116,7 +121,7 @@ export function Markdown({
       void api.openExternal(href);
     }
   };
-  const components: Components = {
+  const components: Omit<Components, "pre" | "code" | "blockquote"> = {
     a: ({ href, download, children }) => (
       <a
         href={href}
@@ -139,24 +144,24 @@ export function Markdown({
         {alt || "image"}
       </a>
     ),
-    pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
     span: ({ node, children, ...rest }) => {
       const ref = node?.properties?.dataAxeRef;
       if (typeof ref === "string" && renderRef) return <>{renderRef(ref)}</>;
       return <span {...rest}>{children}</span>;
     },
   };
-  const plugins = refs?.size && renderRef ? [remarkGfm, remarkBreaks, remarkRefs(refs)] : [remarkGfm, remarkBreaks];
+  const plugins = refs?.size && renderRef ? [remarkBreaks, remarkRefs(refs)] : [remarkBreaks];
   return (
-    <div className={styles.prose}>
-      <ReactMarkdown
-        remarkPlugins={plugins}
-        skipHtml
-        urlTransform={(url) => (isSafeAxeRefUrl(url) ? url.trim() : defaultUrlTransform(url))}
-        components={components}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
+    <SharedMarkdown
+      body={text}
+      compact
+      className={styles.prose}
+      remarkPlugins={plugins}
+      skipHtml
+      urlTransform={(url) => (isSafeAxeRefUrl(url) ? url.trim() : defaultUrlTransform(url))}
+      allow={CHAT_ALLOW}
+      components={components}
+      codeBlock={CodeBlock}
+    />
   );
 }
