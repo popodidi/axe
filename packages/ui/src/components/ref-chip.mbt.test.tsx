@@ -112,11 +112,26 @@ const cmds = [
       await leave(m, u);
     }),
   ),
-  fc.constant(
-    cmd("escape", "Esc", (m) => m.preview !== null, async (m, u) => {
-      m.preview = null;
-      await u.keyboard("{Escape}");
-    }),
+  // Esc closes an open preview. With none open it first opens chip i's
+  // (a 450ms hover of a found ref), so the transition is reached on every
+  // seed instead of only right after a long hover.
+  fc.nat(REFS.length - 1).map((i) =>
+    cmd(
+      "escape",
+      `Esc(${i})`,
+      (m) => m.preview !== null || (i < visible(m) && VIEWS[i]!.status === "found"),
+      async (m, u) => {
+        if (m.preview === null) {
+          await leave(m, u);
+          await u.hover(chip(i));
+          await wait(450);
+          Object.assign(m, { hovered: i, preview: i });
+          await eventually(() => expect(screen.getByRole("dialog").getAttribute("aria-label")).toBe(`Preview of ${REFS[i]}`));
+        }
+        m.preview = null;
+        await u.keyboard("{Escape}");
+      },
+    ),
   ),
   fc.nat(REFS.length - 1).map((i) =>
     cmd("click", `click(${i})`, (m) => i < visible(m), async (m, u) => {
@@ -139,7 +154,7 @@ describe("RefDock model", () => {
     `matches the model over ${cases.cases} seeded sequences (seed ${cases.seed})`,
     async () => {
       await runMbt(
-        fc.asyncProperty(mbtCommands(cases, cmds, { maxCommands: 10 }), async (seq) => {
+        fc.asyncProperty(mbtCommands(cases, cmds, { maxCommands: 20 }), async (seq) => {
           cov.sequence();
           const log: string[] = [];
           const { user } = mount(<Harness log={log} />);
