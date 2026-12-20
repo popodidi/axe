@@ -8,7 +8,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { expect } from "vitest";
-import type { Coverage, MbtConfig } from "../testing";
+import { mbtSeeds, type Coverage, type MbtConfig } from "../testing";
 
 // jsdom has no layout: a no-op ResizeObserver (Tabs re-places its
 // indicator on resize).
@@ -20,16 +20,17 @@ globalThis.ResizeObserver ??= class {
 
 /**
  * The suites' pinned default seed: a plain `npm test` (pull requests) is a
- * bounded deterministic run; AXE_MBT_SEED explores. Every run, pinned or
- * not, must cover each model fully.
+ * bounded deterministic run; AXE_MBT_SEED explores, and then runs this seed
+ * too (`mbtSeeds`), so every run must cover each model fully.
  */
 export const SEED = 20261214;
 
 /** The replay command printed with every seed. */
 export const COMMAND = "npm -w @axe-os/ui test";
 
-/** A per-model test timeout that scales with AXE_MBT_CASES. */
-export const timeoutFor = (config: MbtConfig, perCaseMs = 400) => Math.max(60_000, config.cases * perCaseMs);
+/** A per-model test timeout that scales with AXE_MBT_CASES and the seeds run (`mbtSeeds`). */
+export const timeoutFor = (config: MbtConfig, perCaseMs = 400) =>
+  Math.max(60_000, config.cases * perCaseMs) * mbtSeeds(config).length;
 
 /** Render one sequence's tree on a clean document. */
 export function mount(ui: ReactElement) {

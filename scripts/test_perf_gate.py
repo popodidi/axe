@@ -257,6 +257,38 @@ class TestPerfGateCompare(unittest.TestCase):
         v2 = perf_gate.compare_against_baseline(m_null, _make_baseline())
         self.assertEqual(v2["verdict"], "blocked_invalid")
 
+    def test_retake_only_for_overhead_alone(self) -> None:
+        """One retake is allowed only when overhead above the maximum is the sole problem."""
+        high = _make_manifest()
+        high["budgets_and_overhead"]["overhead_vs_control_pct"]["discovery"] = 42.5
+        self.assertIsNone(perf_gate.retake_reason(perf_gate.compare_against_baseline(high, _make_baseline())))
+
+        # A passing run, a missing control pass, a second validity error or a
+        # regressed blocking metric keep the verdict as it is.
+        self.assertIsNotNone(perf_gate.retake_reason(perf_gate.compare_against_baseline(_make_manifest(), _make_baseline())))
+        null = _make_manifest()
+        null["budgets_and_overhead"]["overhead_vs_control_pct"]["discovery"] = None
+        self.assertIsNotNone(perf_gate.retake_reason(perf_gate.compare_against_baseline(null, _make_baseline())))
+        env = _make_manifest()
+        env["budgets_and_overhead"]["overhead_vs_control_pct"]["discovery"] = 42.5
+        env["environment"]["gpu_backend"] = "Apple M3 Pro (Metal)"
+        self.assertIsNotNone(perf_gate.retake_reason(perf_gate.compare_against_baseline(env, _make_baseline())))
+        regressed = _make_manifest()
+        regressed["budgets_and_overhead"]["overhead_vs_control_pct"]["discovery"] = 42.5
+        regressed["metrics"]["main_loop_drift_ms"]["median"] = 42.0
+        regressed["metrics"]["main_loop_drift_ms"]["repeatability"] = {"reproduced": 4, "attempted": 5}
+        v = perf_gate.compare_against_baseline(regressed, _make_baseline())
+        self.assertEqual(v["verdict"], "blocked_invalid")
+        self.assertIn("regressed", perf_gate.retake_reason(v) or "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "verdict.json"
+            path.write_text(json.dumps(perf_gate.compare_against_baseline(high, _make_baseline())), encoding="utf-8")
+            self.assertEqual(perf_gate.main(["retake-eligible", "--verdict", str(path)]), 0)
+            path.write_text(json.dumps(v), encoding="utf-8")
+            self.assertEqual(perf_gate.main(["retake-eligible", "--verdict", str(path)]), 1)
+            self.assertEqual(perf_gate.main(["retake-eligible", "--verdict", str(Path(tmp) / "missing.json")]), 1)
+
     def test_blocks_on_environment_mismatch(self) -> None:
         m = _make_manifest()
         m["environment"]["gpu_backend"] = "Apple M3 Pro (Metal)"
