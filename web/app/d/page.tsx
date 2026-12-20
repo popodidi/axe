@@ -16,7 +16,7 @@ import { DocPage } from "../../components/dashboard/doc-page";
 import type { DocView } from "../../components/dashboard/doc-history";
 import { docPath, docPathFromUrl } from "../../lib/doc-link";
 import styles from "../../components/dashboard/doc-page.module.css";
-import { Alert, Skeleton, ThemeToggle, Wordmark } from "../../components/ui";
+import { Alert, AppMark, Skeleton, ThemeToggle, Wordmark } from "../../components/ui";
 
 function DocRoute() {
   const p = useSearchParams();
@@ -50,11 +50,12 @@ function DocRoute() {
   const home = server ? `/?${new URLSearchParams({ server })}` : "/";
   return (
     <main className={styles.page} data-doc-page>
-      {/* The wordmark back to the portal at the top left; the doc's
+      {/* The logo and wordmark back to the portal at the top left; the doc's
           Comments button and the portal's day/night toggle at the top
           right. */}
       <div className={styles.bar} data-doc-bar>
         <a href={home} className={styles.home} aria-label="Axe OS home">
+          <AppMark />
           <Wordmark />
         </a>
         <div className={styles.barEnd}>

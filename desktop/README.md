@@ -117,6 +117,16 @@ never hide chat).
 - Per profile (`profiles.json` `client`, `ProfilePatch`
   `companionSide`/`sideWidth`): the side from Settings → General, the width
   from dragging the side's inner edge.
+- Across reload and relaunch (`src/renderer/ui-state.ts`, schema-versioned,
+  per profile in `<userData>/ui-state.json` through Main's
+  `ProfileStateStore`, `src/main/profile-state-store.ts`, which also keeps the
+  canvas in `workspaces.json`): the form and `lastExpanded`, the chat and
+  thread, the Full chat list's collapsed state and the last Settings
+  section. The companion mounts only once both entries are applied, so a
+  reload does not show the default form first; a stored chat, thread or pane
+  that no longer resolves is dropped (`components/hud.tsx`,
+  `workspace-store.ts` `pruneLayout`). Open layers, drag state and remote
+  control prompts are never stored.
 - Tokens: `src/renderer/styles/desktop-tokens.css` (`--frame`,
   `--workspace-radius`, `--side-*`, `--shadow-companion`/`--shadow-docked`,
   `--companion-*`, and `--drive-ring`/`--drive-flash` for the driving
@@ -260,7 +270,7 @@ at another GitHub API (the end-to-end check's fake), prompting only.
 
 | Path | What |
 |---|---|
-| `src/main/` | Main: the window and its security (`security.ts`), the IPC boundary (`ipc.ts`), drafts on disk (`drafts.ts`), the `axe-blob:` protocol (`index.ts`) |
+| `src/main/` | Main: the window and its security (`security.ts`), the IPC boundary (`ipc.ts`), drafts on disk (`drafts.ts`), per-profile view state on disk (`profile-state-store.ts`), the `axe-blob:` protocol (`index.ts`) |
 | `src/main/client/` | `ClientBridge`: HTTP, the single chat WebSocket, the protocol handshake; `probe.ts`, the one-shot connection test. Imports nothing from `main/server`, `main/node` or `main/supervisor` |
 | `src/main/profile/` | `ProfileStore` (`profiles.json`, keys via `safeStorage`), `ProfileActivator` (one active profile), the part seams (`parts.ts`) and the active pointers |
 | `src/main/cli/` | `CliInstaller` (the `axe` link in PATH, manual CLI coexistence, stale repair, the administrator step) and the shell env |
@@ -272,7 +282,7 @@ at another GitHub API (the end-to-end check's fake), prompting only.
 | `src/main/settings.ts` | App settings (`settings.json`): theme, update channel (the companion's side and width are per profile, in `profiles.json`) |
 | `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
 | `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, TanStack Query (server data), Zustand (companion state) |
-| `build/` | The app icon (`icon.icns` on Apple's grid, `icon.ico`, `icons/` for Linux and the window icon), drawn from the Axe OS mark `web/app/icon.svg` by `node scripts/make_icons.mjs`; `src/main/app-icon.test.ts` fails when they drift |
+| `build/` | The app icon, Dark Graphite (`icon.icns` from the padded Dock art, `icon.ico`, `icons/` for Linux and the window icon), drawn from the brand art in `brand/` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon and the in-app logo tiles); `src/main/app-icon.test.ts` fails when they drift |
 | `src/shared/` | Wire types (type-only from `web/lib/api.ts`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |
 
 ## Checks

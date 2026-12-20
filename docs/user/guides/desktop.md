@@ -334,6 +334,16 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 | **Full** | the padded rounded full-area chat inset below the title bar with an animated left chat sidebar | **⌘⇧B** (**Ctrl+Shift+B**) or **Full-area chat** from Side or Hidden; **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Full was last active |
 | **Hidden** | chat truly hidden with no floating HUD bar, canvas gutter, or hit region; preserves active chat, thread, unsent draft, attachments, scroll position, `lastExpanded`, and side width | **⌘B** (**Ctrl+B**) or **Hide chat** from Side or Full; legacy persisted `pill`/`focus`/`card` state migrates safely here |
 
+- **Reload and relaunch:** a reload (**⌘R**) or quitting and reopening Axe
+  brings each profile back as you left it: the chat's form (Side, Full or
+  Hidden, and which one **⌘B** reopens), the open chat and thread, the Full
+  chat list collapsed or not, the canvas (tabs, active tab, splits and their
+  sizes, the item in each pane), the Settings section shown last, the side
+  and sidebar widths, and unsent drafts. Open layers (⌘K, a preview, a
+  popover, a reply, a recording, remote control prompts) start closed. A
+  chat, thread or pane that no longer exists is left out; the rest of the
+  layout stays.
+
 - In **Full** mode,
   the left chat sidebar displays two-line chat rows with two-letter monogram
   tiles, honest status/thread subtitles, and a bounded inline thread sublayer

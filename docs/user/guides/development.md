@@ -92,7 +92,9 @@ or publishing any release assets (rolling `edge` / `sha-*` builds in
   either dispatch against a clean candidate ref or re-anchor on the new SHA.
 - **Behavioral checks**: unchanged `.github/workflows/ci.yml` (`full: true`),
   Rust and TypeScript model-based tests with a reproducible fresh candidate
-  seed (`PROPTEST_RNG_SEED` and `AXE_MBT_SEED`), covering `axe-core`
+  seed (`PROPTEST_RNG_SEED` and `AXE_MBT_SEED`; each TypeScript suite also
+  reruns its pinned seed into the same coverage, so full coverage is asserted
+  without depending on the fresh seed reaching every rare branch), covering `axe-core`
   (`iam_mbt`, `bot_contexts_mbt`, `chat_mbt`, `task_lifecycle_mbt`,
   `services_routines_mbt`, `tunnel_mbt`), `axe-node` (`self_upgrade_mbt`),
   `axe` (`crates/axe/tests/node_isolation.rs`), `@axe-os/ui`, `@axe-os/data-hub`,
@@ -100,7 +102,10 @@ or publishing any release assets (rolling `edge` / `sha-*` builds in
   `test:electron` under `xvfb`), a native `macos-15` arm64 Rust and
   `test:macos` capability probe, and self-contained synthetic real-clock
   profiling (`web/perf/adapter.mjs`, `desktop/perf/adapter.mjs`,
-  `scripts/perf_gate.py`).
+  `scripts/perf_gate.py`). A measurement that is invalid only because the
+  profiler's overhead exceeded the baseline maximum is retaken once in the
+  same run (`perf_gate.py retake-eligible`), with both verdicts kept; any
+  other invalid measurement or a regressed metric still fails.
 - **Explicitly deferred coverage**: rendered Electron full-layer MBT,
   doc store/comments Rust MBT, and sealed forms Rust MBT remain explicitly
   listed under `deferred_not_yet_implemented` in `release-gate-evidence.json`.

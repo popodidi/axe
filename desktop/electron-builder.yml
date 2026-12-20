@@ -50,8 +50,9 @@ protocols:
   - name: Axe
     schemes:
       - axe-desktop
-# The app icon from the Axe OS mark: `node scripts/make_icons.mjs` draws
-# build/icon.icns (Apple's icon grid), icon.ico and icons/ (Linux).
+# The app icon, Dark Graphite: `node scripts/make_icons.mjs` draws
+# build/icon.icns (the padded Dock art), icon.ico and icons/ (Linux) from
+# brand/.
 mac:
   icon: build/icon.icns
   category: public.app-category.developer-tools

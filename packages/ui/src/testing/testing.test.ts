@@ -2,10 +2,11 @@
  * The shared MBT helpers apps build on: a failure prints a replay command
  * that reproduces the same shrunk sequence (seed, run path and the
  * commands' own replay path), the same seed gives the same sequence
- * fingerprint, and coverage counts a guard only once both branches ran.
+ * fingerprint, coverage counts a guard only once both branches ran, and an
+ * exploring seed also runs the suite's pinned seed into the same coverage.
  */
 import { describe, expect, it } from "vitest";
-import { Coverage, fc, mbtCommands, runMbt, type MbtConfig } from ".";
+import { Coverage, fc, mbtCommands, mbtConfig, mbtSeeds, runMbt, type MbtConfig } from ".";
 
 type M = { n: number };
 const inc = (cov: Coverage): fc.Command<M, M> => ({
@@ -84,5 +85,57 @@ describe("MBT helpers", () => {
     cov.guard("g", false);
     cov.fault("f", true);
     expect(cov.missing()).toEqual({ states: [], transitions: [], guards: [], invariants: [], faults: [] });
+  });
+  it("run the pinned seed after an exploring one, into the same coverage", () => {
+    const withEnv = (vars: Record<string, string | undefined>, f: () => void) => {
+      const old = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+      for (const [k, v] of Object.entries(vars)) if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+      try {
+        f();
+      } finally {
+        for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    };
+    withEnv({ AXE_MBT_SEED: undefined, AXE_MBT_CASES: undefined, AXE_MBT_PATH: undefined }, () => {
+      const pinned = mbtConfig({ seed: 11 });
+      expect(pinned.coverageSeed).toBeUndefined();
+      expect(mbtSeeds(pinned)).toEqual([11]);
+    });
+    withEnv({ AXE_MBT_SEED: "99", AXE_MBT_CASES: undefined, AXE_MBT_PATH: undefined }, () => {
+      const exploring = mbtConfig({ seed: 11 });
+      expect(mbtSeeds(exploring)).toEqual([99, 11]);
+      // No pinned seed (a fresh-seed suite) or the pinned seed itself: one run.
+      expect(mbtSeeds(mbtConfig())).toEqual([99]);
+      expect(mbtSeeds(mbtConfig({ seed: 99 }))).toEqual([99]);
+    });
+    withEnv({ AXE_MBT_SEED: "99", AXE_MBT_CASES: undefined, AXE_MBT_PATH: "3:1" }, () => {
+      // Replaying one shrunk case runs only that seed.
+      expect(mbtSeeds(mbtConfig({ seed: 11 }))).toEqual([99]);
+    });
+
+    // Both seeds' sequences land in one coverage; a failure still names its seed.
+    const seen: number[] = [];
+    const cov = new Coverage("seeds");
+    runMbt(
+      fc.property(fc.nat(), (n) => {
+        cov.sequence();
+        seen.push(n);
+      }),
+      { seed: 99, cases: 5, coverageSeed: 11 },
+    );
+    expect(cov.json({ seed: 99, cases: 5, coverageSeed: 11 }).sequences).toBe(10);
+    const one: number[] = [];
+    runMbt(fc.property(fc.nat(), (n) => void one.push(n)), { seed: 11, cases: 5 });
+    expect(seen.slice(5)).toEqual(one);
+    expect(() =>
+      runMbt(
+        fc.property(fc.constant(0), () => {
+          throw new Error("planted");
+        }),
+        { seed: 99, cases: 1, coverageSeed: 11 },
+      ),
+    ).toThrow(/AXE_MBT_SEED=99 /);
   });
 });

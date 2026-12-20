@@ -53,6 +53,7 @@ import { useProfiles, useTheme } from "./profiles";
 import { useWindowState } from "./window-state";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
 import { useRcUi } from "./rc-ui";
+import { companionPatch, parseUiState, pickUiState } from "./ui-state";
 import { RcAttributionBar, RcConsentDialog, RcDriveFrame, RcDrivePill, useRcDrive } from "./components/rc-drive";
 
 export function Providers({
@@ -218,7 +219,14 @@ function Shell() {
       return true;
     });
   }, []);
-  const openSettings = () => openAt();
+  /** The Settings section shown last (persisted per profile with the companion, `ui-state.ts`). */
+  const lastSectionRef = useRef<SettingsSection | null>(null);
+  const [lastSection, setLastSection] = useState<SettingsSection | null>(null);
+  const onSectionChange = useCallback((at: SettingsSection) => {
+    lastSectionRef.current = at;
+    setLastSection(at);
+  }, []);
+  const openSettings = () => openAt(lastSectionRef.current ?? undefined);
   // The voice menu's "Manage models…".
   useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
   // Native menu actions (e.g. Check for Updates…) open Settings on that section.
@@ -246,8 +254,11 @@ function Shell() {
     store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, cmdkIntent: null, preview: null });
   }, [activeId, store]);
 
-  // Hydrate and persist per-profile canvas layout/config/UI state via Main.
+  // Hydrate and persist per-profile canvas layout/config/UI state and the
+  // companion's view state (`ui-state.ts`) via Main. The companion mounts
+  // only once both are applied, so a reload never shows the default form first.
   const [hydratedProfileId, setHydratedProfileId] = useState<string | null>(null);
+  const saveUiRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!activeId) {
       workspace.getState().reset();
@@ -256,13 +267,36 @@ function Shell() {
     }
     let live = true;
     let hydrated = false;
-    void Promise.resolve(api.getWorkspace?.()).then((saved) => {
+    let lastUi = "";
+    void Promise.all([
+      Promise.resolve(api.getWorkspace?.()).catch(() => null),
+      Promise.resolve(api.getUiState?.()).catch(() => null),
+    ]).then(([saved, savedUi]) => {
       if (!live) return;
       workspace.getState().hydrate(saved ?? null);
       store.getState().clearCmdkIntent();
+      const ui = parseUiState(savedUi);
+      if (ui) store.setState(companionPatch(ui));
+      lastSectionRef.current = ui?.settingsSection ?? null;
+      setLastSection(lastSectionRef.current);
+      lastUi = JSON.stringify(pickUiState(store.getState(), lastSectionRef.current));
       hydrated = true;
       setHydratedProfileId(activeId);
     });
+    const saveUi = () => {
+      const next = pickUiState(store.getState(), lastSectionRef.current);
+      const encoded = JSON.stringify(next);
+      if (encoded === lastUi) return;
+      lastUi = encoded;
+      api.setUiState?.(next);
+    };
+    const unsubHud = store.subscribe((cur, prev) => {
+      if (!hydrated || cur === prev) return;
+      saveUi();
+    });
+    saveUiRef.current = () => {
+      if (hydrated) saveUi();
+    };
     let dirtyWorkspace = false;
     const unsub = workspace.subscribe((cur, prev) => {
       if (!hydrated) return;
@@ -292,9 +326,12 @@ function Shell() {
     return () => {
       live = false;
       unsub();
+      unsubHud();
       unsubDragEnd();
+      saveUiRef.current = () => {};
     };
   }, [activeId, api, workspace, store]);
+  useEffect(() => saveUiRef.current(), [lastSection]);
   const workspaceLoading = !!activeId && hydratedProfileId !== activeId;
   const resolvedTheme = useTheme(state?.app.theme);
   useClientSettings(active);
@@ -442,7 +479,7 @@ function Shell() {
         </>
       }
     >
-      {activeId && (
+      {activeId && !workspaceLoading && (
         <Hud
           key={activeId}
           profileId={activeId}
@@ -459,7 +496,7 @@ function Shell() {
         />
       )}
       <RcAttributionBar drive={drive} />
-      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} section={section} />
+      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} section={section} onSectionChange={onSectionChange} />
       {pair}
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
         <ProfileSetup keyStore={state.keyStore} first={false} onDone={() => setAdding(false)} />

@@ -9,7 +9,7 @@
  * message's stored refs (`refs`) renders as an inline ref chip
  * (`renderRef`); inside a link or code it stays text.
  */
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { defaultUrlTransform, type Components } from "react-markdown";
 import { CodeBlock as SharedCodeBlock, Markdown as SharedMarkdown, type MarkdownAllow } from "@axe-os/ui";
 import { REF_KINDS, refWords } from "../../shared/refs";
@@ -97,6 +97,54 @@ function remarkRefs(known: ReadonlySet<string>) {
 // word marks remarkRefs leaves for `renderRef`.
 const CHAT_ALLOW: MarkdownAllow = { hrefProtocols: REF_KINDS, attributes: { span: ["dataAxeRef"] } };
 
+type Activate = (href: string | undefined, download: boolean, mode: ChatClickMode) => void;
+type Handlers = { activate: Activate; renderRef?: (ref: string) => ReactNode };
+
+// The current render's callbacks, read by the module-level components below:
+// a cached message tree (`cacheKey`) never holds a stale closure.
+const HandlersContext = createContext<Handlers | null>(null);
+
+const components: Omit<Components, "pre" | "code" | "blockquote"> = {
+  a: function MarkdownLink({ href, download, children }) {
+    const h = useContext(HandlersContext);
+    return (
+      <a
+        href={href}
+        onClick={(e) => {
+          e.preventDefault();
+          h?.activate(href, Boolean(download), chatClickModeFromModifiers(e));
+        }}
+      >
+        {children}
+      </a>
+    );
+  },
+  img: function MarkdownImage({ alt, src }) {
+    const h = useContext(HandlersContext);
+    const url = typeof src === "string" ? src : undefined;
+    return (
+      <a
+        href={url}
+        onClick={(e) => {
+          e.preventDefault();
+          h?.activate(url, false, chatClickModeFromModifiers(e));
+        }}
+      >
+        {alt || "image"}
+      </a>
+    );
+  },
+  span: function MarkdownSpan({ node, children, ...rest }) {
+    const h = useContext(HandlersContext);
+    const ref = node?.properties?.dataAxeRef;
+    if (typeof ref === "string" && h?.renderRef) return <>{h.renderRef(ref)}</>;
+    return <span {...rest}>{children}</span>;
+  },
+};
+
+const urlTransform = (url: string) => (isSafeAxeRefUrl(url) ? url.trim() : defaultUrlTransform(url));
+const PLAIN_PLUGINS = [remarkBreaks];
+
 export function Markdown({
   text,
   refs,
@@ -110,7 +158,7 @@ export function Markdown({
 }) {
   const api = useAxe();
   const links = useLinkDispatch();
-  const activate = (href: string | undefined, download: boolean, mode: ChatClickMode) => {
+  const activate: Activate = (href, download, mode) => {
     if (!href) return;
     if (links) {
       void links.openLink(href, {
@@ -121,47 +169,24 @@ export function Markdown({
       void api.openExternal(href);
     }
   };
-  const components: Omit<Components, "pre" | "code" | "blockquote"> = {
-    a: ({ href, download, children }) => (
-      <a
-        href={href}
-        onClick={(e) => {
-          e.preventDefault();
-          activate(href, Boolean(download), chatClickModeFromModifiers(e));
-        }}
-      >
-        {children}
-      </a>
-    ),
-    img: ({ alt, src }) => (
-      <a
-        href={typeof src === "string" ? src : undefined}
-        onClick={(e) => {
-          e.preventDefault();
-          activate(typeof src === "string" ? src : undefined, false, chatClickModeFromModifiers(e));
-        }}
-      >
-        {alt || "image"}
-      </a>
-    ),
-    span: ({ node, children, ...rest }) => {
-      const ref = node?.properties?.dataAxeRef;
-      if (typeof ref === "string" && renderRef) return <>{renderRef(ref)}</>;
-      return <span {...rest}>{children}</span>;
-    },
-  };
-  const plugins = refs?.size && renderRef ? [remarkBreaks, remarkRefs(refs)] : [remarkBreaks];
+  const known = refs?.size && renderRef ? refs : undefined;
+  // Switching chats remounts every message: the key (ref set + text) lets it
+  // reuse the parsed tree instead of parsing them all in one long frame.
+  const cacheKey = known ? `${[...known].sort().join(" ")}\u0000${text}` : `\u0000${text}`;
   return (
-    <SharedMarkdown
-      body={text}
-      compact
-      className={styles.prose}
-      remarkPlugins={plugins}
-      skipHtml
-      urlTransform={(url) => (isSafeAxeRefUrl(url) ? url.trim() : defaultUrlTransform(url))}
-      allow={CHAT_ALLOW}
-      components={components}
-      codeBlock={CodeBlock}
-    />
+    <HandlersContext.Provider value={{ activate, renderRef }}>
+      <SharedMarkdown
+        body={text}
+        compact
+        className={styles.prose}
+        remarkPlugins={known ? [remarkBreaks, remarkRefs(known)] : PLAIN_PLUGINS}
+        skipHtml
+        urlTransform={urlTransform}
+        allow={CHAT_ALLOW}
+        components={components}
+        codeBlock={CodeBlock}
+        cacheKey={cacheKey}
+      />
+    </HandlersContext.Provider>
   );
 }

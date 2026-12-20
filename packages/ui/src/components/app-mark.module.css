@@ -1,0 +1,30 @@
+/* AppMark (app-mark.tsx): two stacked tiles, one shown per theme. */
+.mark {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+  width: 1.25em;
+  height: 1.25em;
+  vertical-align: middle;
+}
+
+.mark::before,
+.mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("../assets/axe-mark-dark.png") center / contain no-repeat;
+}
+
+.mark::after {
+  background-image: url("../assets/axe-mark-light.png");
+  opacity: 0;
+}
+
+:global(:root[data-theme="light"]) .mark::before {
+  opacity: 0;
+}
+
+:global(:root[data-theme="light"]) .mark::after {
+  opacity: 1;
+}

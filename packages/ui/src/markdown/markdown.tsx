@@ -5,8 +5,8 @@
 // Mermaid load only when a formula or diagram mounts. An app brings only its
 // own behaviour: links, images, ref chips, a code block with Copy, extra
 // remark plugins, through props.
-import { createContext, createElement, useContext, type ComponentProps, type ComponentType } from "react";
-import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type UrlTransform } from "react-markdown";
+import { createContext, createElement, useContext, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize, { defaultSchema, type Options as Schema } from "rehype-sanitize";
 import rehypeHighlight from "rehype-highlight";
@@ -169,7 +169,30 @@ export type MarkdownProps = {
   // Drop raw HTML instead of showing it as text.
   skipHtml?: boolean;
   allow?: MarkdownAllow;
+  // Reuse the rendered tree for the same key (with the same flags) instead
+  // of parsing again, e.g. when a chat remounts its messages. The caller
+  // guarantees the output is a pure function of the key: module-level
+  // `components` that read callbacks from context, plugins and `allow` fixed
+  // per key.
+  cacheKey?: string;
 };
+
+// Rendered trees by `cacheKey`: a bounded LRU.
+const RENDERED_MAX = 1000;
+const rendered = new Map<string, ReactNode>();
+
+function cachedRender(key: string, render: () => ReactNode): ReactNode {
+  const hit = rendered.get(key);
+  if (hit !== undefined) {
+    rendered.delete(key);
+    rendered.set(key, hit);
+    return hit;
+  }
+  const out = render();
+  rendered.set(key, out);
+  if (rendered.size > RENDERED_MAX) rendered.delete(rendered.keys().next().value as string);
+  return out;
+}
 
 export function Markdown({
   body,
@@ -183,29 +206,35 @@ export function Markdown({
   codeBlock: Pre = CodeBlock,
   skipHtml = false,
   allow,
+  cacheKey,
 }: MarkdownProps) {
+  const options: Options = {
+    remarkPlugins: [remarkGfm, remarkMathSafe, ...remarkPlugins],
+    rehypePlugins: [
+      // Sanitize first (after lowering URL schemes): callouts and math
+      // work on the sanitized tree.
+      rehypeLowerSchemes,
+      [rehypeSanitize, allow ? sanitizeSchema(allow) : DEFAULT_SCHEMA],
+      rehypeCallouts,
+      rehypeHighlightOnce,
+      ...(headingIds === undefined
+        ? []
+        : [[rehypeHeadingIds, { prefix: headingIds }] as [typeof rehypeHeadingIds, object]]),
+    ],
+    skipHtml,
+    urlTransform,
+    components: { ...DEFAULTS, ...components, ...SHARED },
+    children: body,
+  };
   return (
     <CodeBlockContext.Provider value={Pre}>
       <Prose compact={compact} document={document} className={className}>
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkMathSafe, ...remarkPlugins]}
-          rehypePlugins={[
-            // Sanitize first (after lowering URL schemes): callouts and math
-            // work on the sanitized tree.
-            rehypeLowerSchemes,
-            [rehypeSanitize, allow ? sanitizeSchema(allow) : DEFAULT_SCHEMA],
-            rehypeCallouts,
-            rehypeHighlightOnce,
-            ...(headingIds === undefined
-              ? []
-              : [[rehypeHeadingIds, { prefix: headingIds }] as [typeof rehypeHeadingIds, object]]),
-          ]}
-          skipHtml={skipHtml}
-          urlTransform={urlTransform}
-          components={{ ...DEFAULTS, ...components, ...SHARED }}
-        >
-          {body}
-        </ReactMarkdown>
+        {cacheKey === undefined ? (
+          <ReactMarkdown {...options} />
+        ) : (
+          // Called, not mounted: the synchronous ReactMarkdown has no hooks.
+          cachedRender(`${skipHtml ? 1 : 0}${headingIds ?? ""}\u0000${cacheKey}`, () => ReactMarkdown(options))
+        )}
       </Prose>
     </CodeBlockContext.Provider>
   );

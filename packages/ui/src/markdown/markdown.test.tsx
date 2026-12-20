@@ -154,4 +154,23 @@ describe("shared Markdown", () => {
     });
     await waitFor(() => expect(seen.at(-1)).toBe(true));
   });
+
+  it("reuses the parsed tree on remount for the same cacheKey, and parses without one", () => {
+    let parses = 0;
+    const counting = () => () => {
+      parses += 1;
+    };
+    const plugins = [counting];
+    const body = "Cached **bold** [link](https://example.com/cached)";
+    const first = render(<Markdown body={body} remarkPlugins={plugins} cacheKey="t-cache" />);
+    expect(screen.getByText("bold").tagName).toBe("STRONG");
+    first.unmount();
+    render(<Markdown body={body} remarkPlugins={plugins} cacheKey="t-cache" />);
+    expect(screen.getByRole("link", { name: "link" }).getAttribute("href")).toBe("https://example.com/cached");
+    expect(parses).toBe(1);
+    cleanup();
+    render(<Markdown body={body} remarkPlugins={plugins} />);
+    render(<Markdown body={body} remarkPlugins={plugins} />);
+    expect(parses).toBe(3);
+  });
 });

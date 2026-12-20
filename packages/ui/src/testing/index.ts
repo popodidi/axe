@@ -6,8 +6,15 @@
  * depth). Apps bring their own models, commands and drivers.
  *
  * Environment: AXE_MBT_CASES (generated sequences, default 100),
- * AXE_MBT_SEED (replay a run), AXE_MBT_PATH (replay one shrunk case) and
- * AXE_MBT_REPORT (a directory: each run writes <name>.json and <name>.md).
+ * AXE_MBT_SEED (explore or replay a run), AXE_MBT_PATH (replay one shrunk
+ * case) and AXE_MBT_REPORT (a directory: each run writes <name>.json and
+ * <name>.md).
+ *
+ * An exploring run (AXE_MBT_SEED other than the suite's pinned seed) also
+ * runs the pinned seed after it, into the same coverage (`mbtSeeds`): a
+ * fresh seed still fails on any model or invariant violation, while the
+ * rare branches the pinned seed is known to reach keep counting toward the
+ * full coverage every run asserts.
  */
 import * as fc from "fast-check";
 import { createHash } from "node:crypto";
@@ -26,6 +33,10 @@ export type MbtConfig = {
   /** The suite's pinned default seed and cases ran (no AXE_MBT_SEED or
    * AXE_MBT_CASES): a bounded deterministic run, as on pull requests. */
   pinned?: boolean;
+  /** The suite's pinned seed, run after an exploring `seed` into the same
+   * coverage (see `mbtSeeds`); unset when the run is pinned or replays one
+   * shrunk case. */
+  coverageSeed?: number;
   path?: string;
   replay?: string;
   reportDir?: string;
@@ -42,11 +53,13 @@ export function mbtConfig(defaults: { cases?: number; seed?: number } = {}): Mbt
   const cases = Number(e.AXE_MBT_CASES) || defaults.cases || 100;
   const fresh = (Date.now() ^ (Math.random() * 0x7fffffff)) | 0;
   const seed = e.AXE_MBT_SEED ? Number(e.AXE_MBT_SEED) : (defaults.seed ?? fresh);
+  const path = e.AXE_MBT_PATH || undefined;
   return {
     cases,
     seed,
     pinned: !e.AXE_MBT_SEED && !e.AXE_MBT_CASES && defaults.seed !== undefined,
-    path: e.AXE_MBT_PATH || undefined,
+    coverageSeed: defaults.seed !== undefined && seed !== defaults.seed && !path ? defaults.seed : undefined,
+    path,
     replay: e.AXE_MBT_REPLAY || undefined,
     reportDir: e.AXE_MBT_REPORT || undefined,
   };
@@ -195,6 +208,7 @@ export class Coverage {
     return {
       model: this.name,
       seed: config.seed,
+      coverageSeed: config.coverageSeed ?? null,
       cases: config.cases,
       sequences: this.sequences,
       steps: this.steps,
@@ -220,7 +234,7 @@ export class Coverage {
       "",
       `| Metric | Value |`,
       `|---|---|`,
-      `| Seed | \`${j.seed}\` |`,
+      `| Seed | \`${j.seed}\`${j.coverageSeed === null ? "" : ` (+ pinned \`${j.coverageSeed}\`)`} |`,
       `| Sequences (cases) | ${j.sequences} (${j.cases} requested) |`,
       `| Steps / max depth | ${j.steps} / ${j.maxDepth} |`,
       `| Sequence fingerprint | \`${j.fingerprint}\` |`,
@@ -262,10 +276,36 @@ export function replayCommand(config: MbtConfig, path?: string, command = "npm t
 }
 
 /**
- * Run a seeded fast-check property with the run's config: shrinking on, the
- * seed always printed, and on failure the replay command for the shrunk case.
+ * The seeds a run checks, in order: its own, then the suite's pinned
+ * `coverageSeed` when the run explores. For suites that call `fc.assert`
+ * themselves; `runMbt` uses it already.
+ */
+export function mbtSeeds(config: MbtConfig): number[] {
+  return config.coverageSeed === undefined || config.coverageSeed === config.seed
+    ? [config.seed]
+    : [config.seed, config.coverageSeed];
+}
+
+/**
+ * Run a seeded fast-check property with the run's config (and, on an
+ * exploring run, the suite's pinned seed after it: `mbtSeeds`): shrinking
+ * on, the seed always printed, and on failure the replay command for the
+ * shrunk case.
  */
 export function runMbt<T>(
+  property: fc.IProperty<T> | fc.IAsyncProperty<T>,
+  config: MbtConfig,
+  command?: string,
+): Promise<void> | void {
+  const [first, ...rest] = mbtSeeds(config).map((seed) => ({ ...config, seed, coverageSeed: undefined }));
+  const out = runOne(property, first!, command);
+  if (!rest.length) return out;
+  // An async property checks asynchronously on every seed, a sync one synchronously.
+  if (out instanceof Promise) return rest.reduce((p, c) => p.then(() => runOne(property, c, command)), out);
+  for (const c of rest) void runOne(property, c, command);
+}
+
+function runOne<T>(
   property: fc.IProperty<T> | fc.IAsyncProperty<T>,
   config: MbtConfig,
   command?: string,
