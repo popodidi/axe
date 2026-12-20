@@ -15,7 +15,7 @@
     "min_required_calibration_runs": 3,
     "calibration_status": "calibrated_hosted",
     "calibration_environment": "github-hosted-ubuntu-latest",
-    "calibration_note": "Calibrated from 3 GitHub-hosted ubuntu-latest (4-core software-xvfb) calibration probe runs (50574999435, 50582043714, 50583429253). Observed ranges: main_loop_drift_ms 1.107-1.407ms, ipc_local_batch_ms 0.3-0.7ms, input_delay_ms 0.2-0.2ms, renderer_loaf_ms 97.75-113.7ms (combined typing+WS and chat-switch/scroll window on software xvfb), idle_cpu_pct 8.665-15.228% of 1 core, post_gc_heap_slope_kb 52.273-55.536 kb/cycle, discovery overhead -0.66% to 0.0%."
+    "calibration_note": "Calibrated from 3 GitHub-hosted ubuntu-latest (4-core software-xvfb) calibration probe runs (50574999435, 50582043714, 50583429253). Observed ranges: main_loop_drift_ms 1.107-1.407ms, ipc_local_batch_ms 0.3-0.7ms, input_delay_ms 0.2-0.2ms, renderer_loaf_ms 97.75-113.7ms (combined typing+WS and chat-switch/scroll window on software xvfb), idle_cpu_pct 8.665-15.228% of 1 core, post_gc_heap_slope_kb 52.273-55.536 kb/cycle, discovery overhead -0.66% to 0.0%. renderer_loaf_ms recalibrated after the chat-switch markdown parse cache (#694) from 4 hosted probe runs on 2026-12-20 (50603570363, 50603580953 at fd3b3ec0; 50605162725, 50605173877 at 22599f28): 89.65, 86.4, 119.9, 107.3 ms, median 98.475 ms. The long frames are real main-thread work (a synchronous React render of every message when a chat is first shown), not an xvfb artifact."
   },
   "policy": {
     "max_discovery_overhead_pct": 15.0,
@@ -54,7 +54,7 @@
     "renderer_loaf_ms": {
       "status": "blocking",
       "unit": "ms",
-      "baseline_median": 98.5,
+      "baseline_median": 98.475,
       "abs_delta_threshold": 40.0,
       "rel_delta_pct": 25.0,
       "noise_floor": 90.0,
