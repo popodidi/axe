@@ -65,7 +65,9 @@ test("closing content is inert and unreachable by Tab during its exit", async ({
   const pane = page.locator(detail);
   await expect(page.locator(`${detail} h2[tabindex="-1"]`)).toBeVisible();
   await expect(pane).not.toHaveAttribute("data-phase", /.+/);
-  await page.clock.pauseAt(new Date());
+  // The page clock, not Node's: the page can read ahead of Node by a few ms,
+  // and pausing in its past throws.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   await page.getByRole("button", { name: /^Close Esc/ }).click();
   // Freeze the exit timer so the inert assertion cannot miss its 275ms window.
   await expect(pane).toHaveAttribute("inert", "");
@@ -93,7 +95,9 @@ test("a queued opening frame cannot reopen a closing pane", async ({ page }) => 
   await rowButton(page, 3).click();
   await expect.poll(() => page.evaluate(() => "releaseOpeningFrame" in window)).toBe(true);
   await page.clock.install();
-  await page.clock.pauseAt(new Date());
+  // The page clock, not Node's: the page can read ahead of Node by a few ms,
+  // and pausing in its past throws.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   await page.keyboard.press("Escape");
   const pane = page.locator(detail);
   await expect(pane).toHaveAttribute("data-phase", "closing");
