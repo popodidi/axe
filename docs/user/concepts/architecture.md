@@ -57,8 +57,10 @@ its pushed bot runs itself after 45 s with no word from the server
 lasts as long as its claim or its open run (an agent that moves its task
 on with `axe task wait` still ends its run at its fence). After a server
 restart, leases are not expired for 60 s while nodes reconnect and report
-their live runs (`reattach_runs`); on every reconnect the server ends the
-node's open task runs it no longer reports (`reconciled`). A node without the capability (an older release, or
+their live runs (`reattach_runs`); on every reconnect, and every 5 minutes
+on a live link, the server ends the node's open task runs it no longer
+reports (`reconciled`), so a run end the server never took heals without a
+node restart. A node without the capability (an older release, or
 `push_dispatch = false`) keeps polling, and the server keeps pushed work
 out of its polls.
 

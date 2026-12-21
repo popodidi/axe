@@ -99,7 +99,7 @@ describe("⌘K discoverable filters and atomic filter pills", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders compact primary suggestions (Bots, Threads, Tasks) plus keyboard-accessible More (Docs, Blobs)", async () => {
+  it("renders compact primary suggestions (Bots, Threads, Tasks) plus keyboard-accessible More (Docs, Blobs, Components)", async () => {
     const api = seedApi();
     const onClose = vi.fn();
     render(
@@ -125,9 +125,10 @@ describe("⌘K discoverable filters and atomic filter pills", () => {
     expect(moreBtn.getAttribute("aria-expanded")).toBe("true");
     const menu = screen.getByTestId("cmdk-more-menu");
     const menuItems = menu.querySelectorAll('[role="menuitemradio"]');
-    expect(menuItems).toHaveLength(2);
+    expect(menuItems).toHaveLength(3);
     expect(menu.textContent).toContain("Docs");
     expect(menu.textContent).toContain("Blobs");
+    expect(menu.textContent).toContain("Components");
 
     // Escape closes ONLY the More menu, not ⌘K.
     fireEvent.keyDown(menu, { key: "Escape" });

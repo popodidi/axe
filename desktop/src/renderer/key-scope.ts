@@ -11,11 +11,16 @@
  * 3. Global: app shortcuts (⌘K, ⌘B, ⌘⇧B, ⌘., ⌘T, ⌘W) act from any surface.
  *
  * Keys typed inside a native child view (a web pane) never reach the
- * renderer: the page gets them. When one does reach the renderer with no
+ * renderer: the page gets them, except the global app chords Main claims
+ * there (`isChildViewAppKey`: ⌘K, ⌘., pane focus and resize), which come
+ * back as `AppKeyEvent`s and replay as a window keydown (`replayAppKey`).
+ * When one does reach the renderer with no
  * element focused (the host took focus back after the view hid, or the
  * address bar blurred on Esc), it belongs to the surface the user last
  * engaged, so Esc after browsing never acts on the chat.
  */
+
+import type { AppKeyEvent } from "../shared/ipc";
 
 export type KeySurface = "chat" | "canvas";
 
@@ -76,6 +81,29 @@ export function trackKeySurface(win: Window = window): () => void {
     win.removeEventListener("pointerdown", note, true);
     win.removeEventListener("focusin", note, true);
   };
+}
+
+/**
+ * Replays an app chord Main claimed from a focused child view as a window
+ * `keydown`, so the global handlers (⌘K, ⌘., canvas focus/resize) act as
+ * they do for a key typed in the host (task 4282). Its target is the
+ * window: no text field, the canvas surface (the view reported its focus).
+ */
+export function replayAppKey(ev: AppKeyEvent, win: Window = window): void {
+  lastSurface = "canvas";
+  win.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: ev.key,
+      code: ev.code,
+      metaKey: ev.meta,
+      ctrlKey: ev.control,
+      shiftKey: ev.shift,
+      altKey: ev.alt,
+      repeat: ev.repeat,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
 }
 
 /** Test hook: forget the engaged surface. */

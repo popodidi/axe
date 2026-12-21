@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {
   addChoices,
   display,
@@ -17,6 +17,7 @@ import {
   type QuotaBar,
 } from "../../lib/runtimes";
 import { StatusPill } from "@axe-os/ui";
+import { inlineFields, sealInline, sealPath, type SealPath } from "../../lib/seal-inline";
 import { getJson } from "../../lib/store";
 import { errorText, portalWrite } from "../../lib/portal-write";
 import { age } from "../../lib/node";
@@ -27,6 +28,7 @@ import {
   CopyButton,
   Dialog,
   EmptyState,
+  Input,
   Panel,
   PanelHead,
   Select,
@@ -112,9 +114,12 @@ type Login = { runtime: RuntimeReport; started?: WebLogin; busy?: boolean; via?:
 /**
  * A login's steps (the Add runtime dialog's second stage, a row's Log in,
  * and the New Bot dialog's inline panel): the methods or providers, then
- * the sign-in link and code or the sealed form and its reply. A reply that
- * is not the form's sealed reply is marked invalid beside the box; a server
- * error stays in an alert so the owner can fix it and send again.
+ * the sign-in link and code, then the secret. Where the page can seal
+ * (`lib/seal-inline.ts`: Axe Desktop's pane, or a secure context) the form's
+ * fields sit in the dialog and are sealed before they are sent; otherwise
+ * the sealed form page's link and a box for its reply. A reply that is not
+ * the form's sealed reply is marked invalid beside the box; a server error
+ * stays in an alert so the owner can fix it and send again.
  */
 function LoginBody({
   base,
@@ -130,6 +135,8 @@ function LoginBody({
   onSending?: (sending: boolean) => void;
 }) {
   const [reply, setReply] = useState("");
+  const [path, setPath] = useState<SealPath>(() => sealPath());
+  const [values, setValues] = useState<Record<string, string>>({});
   const [invalid, setInvalid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -148,17 +155,26 @@ function LoginBody({
     setSending(on);
     onSending?.(on);
   };
+  // The form's fields, laid out here when this page can seal them.
+  const fields = useMemo(() => (form && path !== "form" ? inlineFields(form.link, form.form) : null), [form, path]);
+  const inline = path !== "form" && !!fields;
+  const filled = !!fields?.every((f) => !f.required || (values[f.name] ?? "") !== "");
   const send = async () => {
     if (!form) return;
-    const sealed = sealedFor(reply, form.form);
-    if (!sealed) {
-      setInvalid(`Paste the whole reply the form page made: it starts with sealed.v1.${form.form.slice(0, 8)}…`);
-      return;
-    }
+    let sealed: string | null;
     busy(true);
     setInvalid(null);
     setError(null);
     try {
+      if (inline) {
+        sealed = await sealInline(path, form.link, form.form, values, form.fingerprint);
+      } else {
+        sealed = sealedFor(reply, form.form);
+        if (!sealed) {
+          setInvalid(`Paste the whole reply the form page made: it starts with sealed.v1.${form.form.slice(0, 8)}…`);
+          return;
+        }
+      }
       const v = await write<{ state: string; error?: string | null }>(
         base,
         "POST",
@@ -224,8 +240,8 @@ function LoginBody({
           {provider && (
             <p>
               {provider.custom
-                ? "Give the server's base URL and its API key in the form."
-                : `Paste your ${provider.label} API key in the form.`}
+                ? `Give the server's base URL and its API key ${inline ? "below" : "in the form"}.`
+                : `Paste your ${provider.label} API key ${inline ? "below" : "in the form"}.`}
               {provider.console && (
                 <>
                   {" "}
@@ -253,7 +269,51 @@ function LoginBody({
             </p>
           )}
           {s.device && !s.device.url && <pre className={styles.output}>{s.device.output}</pre>}
-          {form && (
+          {form && inline && fields && (
+            <>
+              <p>
+                {s.device ? "Then paste the code the page shows below. " : provider ? "" : "Paste the secret below. "}
+                {path === "desktop" ? "Axe Desktop encrypts it" : "It is encrypted in your browser"} to the node&apos;s key
+                {form.fingerprint ? (
+                  <>
+                    {" "}
+                    (fingerprint <code>{form.fingerprint}</code>)
+                  </>
+                ) : null}{" "}
+                before it is sent, so the server never sees it.
+              </p>
+              {fields.map((f, i) => (
+                <label key={f.name} className={styles.reply}>
+                  <span>{f.label ? f.label[0].toUpperCase() + f.label.slice(1) : f.name}</span>
+                  <Input
+                    type={f.type === "secret" ? "password" : "text"}
+                    name={f.name}
+                    spellCheck={false}
+                    autoComplete="off"
+                    required={f.required}
+                    value={values[f.name] ?? ""}
+                    data-login-focus={i === 0 ? "" : undefined}
+                    onChange={(e) => {
+                      setValues((v) => ({ ...v, [f.name]: e.target.value }));
+                      setError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && filled && !sending) void send();
+                    }}
+                  />
+                </label>
+              ))}
+              <div className={styles.methods}>
+                <Button variant="primary" size="md" busy={sending} disabled={!sending && !filled} onClick={send}>
+                  Send to node
+                </Button>
+                <Button variant="ghost" size="md" disabled={sending} onClick={() => setPath("form")}>
+                  Use the sealed form page instead
+                </Button>
+              </div>
+            </>
+          )}
+          {form && !inline && (
             <>
               <p>
                 {s.device ? "Then paste the code the page shows into " : "Put the secret in "}

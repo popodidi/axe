@@ -39,6 +39,7 @@ import {
   type TouchScope,
   type TunnelsDetailSnapshot,
   type TunnelsListSnapshot,
+  type DocsListSnapshot,
   type ViewPatch,
   type ViewSnapshot,
   type ViewSnapshotFor,
@@ -138,6 +139,8 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
         retryable: false,
         error: null,
       };
+    case "docs.list":
+      return { kind: "docs.list", prefix: spec.prefix, status: "loading", docs: [], error: null };
     case "tasks.list":
       return { ...spec, status: "loading", tasks: [], total: 0, error: null };
     case "tunnels.list":
@@ -904,6 +907,12 @@ export function useHubTaskEvents(taskId: number | null) {
 export function useHubTasksList(state?: string) {
   const spec = useMemo<ViewSpec>(() => ({ kind: "tasks.list", ...(state ? { state } : {}) }), [state]);
   return useHubView(spec) as TasksListSnapshot;
+}
+
+/** Subscribes to `docs.list` (docs under `prefix`) via the Main-hosted data hub. */
+export function useHubDocsList(prefix: string | null) {
+  const spec = useMemo<ViewSpec | null>(() => (prefix ? { kind: "docs.list", prefix } : null), [prefix]);
+  return useHubView(spec) as DocsListSnapshot | null;
 }
 
 /** Subscribes to `tunnels.list` via the Main-hosted data hub. */

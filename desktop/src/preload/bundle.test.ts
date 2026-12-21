@@ -42,6 +42,7 @@ describe("preload bundle", () => {
 
     expect(byFile.has("index.cjs")).toBe(true);
     expect(byFile.has("component-sandbox.cjs")).toBe(true);
+    expect(byFile.has("browser-pane.cjs")).toBe(true);
 
     for (const [fileName, code] of byFile) {
       const specifiers = [...code.matchAll(REQUIRE_RE)].map((m) => m[1]);
@@ -69,5 +70,28 @@ describe("preload bundle", () => {
     });
     expect(Object.keys(exposed)).toEqual(["axe"]);
     expect(typeof (exposed.axe as Record<string, unknown>).getState).toBe("function");
+
+    // The browser panes' preload (the Control Plane's sealing bridge, task
+    // 4269) offers `axeDesktop.seal` only when Main allows this page.
+    for (const allowed of [true, false]) {
+      const paneExposed: Record<string, unknown> = {};
+      const invoke = vi.fn(async (channel: string) => (channel === "axe:pane-seal-allowed" ? allowed : { ok: true, sealed: "s", fingerprint: "f" }));
+      const paneRequire = (id: string) => {
+        if (id !== "electron") throw new Error(`module not found in sandboxed preload: ${id}`);
+        return { contextBridge: { exposeInMainWorld: (k: string, v: unknown) => void (paneExposed[k] = v) }, ipcRenderer: { invoke } };
+      };
+      const paneMod = { exports: {} };
+      vm.runInNewContext(byFile.get("browser-pane.cjs")!, { require: paneRequire, module: paneMod, exports: paneMod.exports });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(invoke).toHaveBeenCalledWith("axe:pane-seal-allowed");
+      if (!allowed) {
+        expect(paneExposed).toEqual({});
+        continue;
+      }
+      expect(Object.keys(paneExposed)).toEqual(["axeDesktop"]);
+      const seal = (paneExposed.axeDesktop as { seal: (r: unknown) => Promise<unknown> }).seal;
+      await expect(seal({ link: "l" })).resolves.toEqual({ ok: true, sealed: "s", fingerprint: "f" });
+      expect(invoke).toHaveBeenLastCalledWith("axe:pane-seal", { link: "l" });
+    }
   });
 });

@@ -147,7 +147,7 @@ describe("child WebContentsView close-pane interception", () => {
 
     // Unrelated key passes through untouched.
     const other = { preventDefault: vi.fn() };
-    fake.emitter.emit("before-input-event", other, { ...primaryChord, key: "k" });
+    fake.emitter.emit("before-input-event", other, { ...primaryChord, key: "c" });
     expect(other.preventDefault).not.toHaveBeenCalled();
     expect(onCloseActivePane).not.toHaveBeenCalled();
 

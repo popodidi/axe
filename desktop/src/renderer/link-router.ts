@@ -16,6 +16,10 @@
  *   `axe.browser` preset (Phase 2) through the same right-hand canvas split
  *   policy (unless an explicit `browserResolver` override handles them).
  *   `mailto:` and explicit external/download actions still use `openExternal`.
+ * - A store component manifest (`doc:components/<id>/manifest.json`, no
+ *   version) opened as a pane or tab mounts the component itself (⌘K pick,
+ *   ⌘-click, Preview Modal "Open in pane"); a normal click still previews the
+ *   manifest doc.
  */
 import type { AxeApi } from "../shared/ipc";
 import {
@@ -25,6 +29,7 @@ import {
   isControlPlaneUrl,
 } from "../shared/browser";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
+import { storeComponentIdFromPath, storeComponentRef } from "../shared/canvas/store-components";
 import { parseRef, portalPath } from "../shared/refs";
 import type { HudStore } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
@@ -304,9 +309,11 @@ function openPaneWithPlacement(
     originPaneId?: string | null;
     splitPlacement?: SplitPlacementOverride;
     newTab?: boolean;
+    manifestRef?: string;
   },
 ): { ok: true; paneId: string; position: "fill" | "right" | "bottom"; tabId?: string } | { ok: false; message: string } {
   const ws = workspace.getState();
+  const manifestRef = input.manifestRef ? { manifestRef: input.manifestRef } : {};
   if (input.splitPlacement) {
     const res = ws.splitPaneManual({
       targetPaneId: input.splitPlacement.anchorPaneId,
@@ -314,6 +321,7 @@ function openPaneWithPlacement(
       componentId: input.componentId,
       bindings: input.bindings,
       requireAnchor: true,
+      ...manifestRef,
     });
     if (!res.ok) return { ok: false, message: res.error.message };
     return { ok: true, paneId: res.value.pane.paneId, position: input.splitPlacement.position, tabId: workspace.getState().activeTabId };
@@ -322,6 +330,7 @@ function openPaneWithPlacement(
     const res = ws.openPaneInNewTab({
       componentId: input.componentId,
       bindings: input.bindings,
+      ...manifestRef,
     });
     if (!res.ok) return { ok: false, message: res.error.message };
     return { ok: true, paneId: res.value.pane.paneId, position: "fill", tabId: res.value.tab.id };
@@ -330,9 +339,46 @@ function openPaneWithPlacement(
     componentId: input.componentId,
     bindings: input.bindings,
     originPaneId: input.originPaneId,
+    ...manifestRef,
   });
   if (!res.ok) return { ok: false, message: res.error.message };
   return { ok: true, paneId: res.value.pane.paneId, position: res.value.position, tabId: workspace.getState().activeTabId };
+}
+
+/**
+ * Mounts store component `id` from its `components/<id>/manifest.json` doc:
+ * loads and validates the manifest in Main, registers it at Tier 2, and opens
+ * it with the usual placement. `null` when Main cannot load manifests (the
+ * browser lab), so the caller falls back to the doc viewer.
+ */
+async function openStoreComponent(
+  ctx: AppLinkContext,
+  id: string,
+  opts: AppLinkOptions,
+): Promise<DispatchOutcome | null> {
+  if (!ctx.api.componentLoadManifest) return null;
+  if (opts.splitPlacement && !hasPane(ctx.workspace.getState().root, opts.splitPlacement.anchorPaneId)) {
+    return { ok: false, reason: "open_failed", message: "Target split pane is no longer available" };
+  }
+  const ref = storeComponentRef(id);
+  const loaded = await ctx.api.componentLoadManifest(ref);
+  if (!loaded.ok) return { ok: false, reason: "open_failed", message: loaded.error };
+  if (loaded.value.id !== id) {
+    return { ok: false, reason: "open_failed", message: `manifest id ${loaded.value.id} does not match component ${id}` };
+  }
+  const registered = ctx.workspace.getState().registry.registerStore(loaded.value);
+  if (!registered.ok) return { ok: false, reason: "open_failed", message: registered.error.message };
+  const opened = openPaneWithPlacement(ctx.workspace, {
+    componentId: id,
+    bindings: {},
+    originPaneId: opts.originPaneId,
+    splitPlacement: opts.splitPlacement,
+    newTab: opts.newTab,
+    manifestRef: ref,
+  });
+  if (!opened.ok) return { ok: false, reason: "open_failed", message: opened.message };
+  revealCanvasFromFullChat(ctx.hud);
+  return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
 }
 
 /** Switches Full-Area Chat (`form: "full"`) to Side Chat (`form: "side"`) while preserving chat/draft/scroll. */
@@ -638,6 +684,11 @@ export async function dispatchAppLink(
         });
         return { ok: true, action: "preview", kind: "browser" };
       }
+    }
+    if (parsed.componentId === "axe.doc" && bindings.version === undefined) {
+      const storeId = storeComponentIdFromPath(String(bindings.path));
+      const mounted = storeId ? await openStoreComponent(ctx, storeId, opts) : null;
+      if (mounted) return mounted;
     }
     const opened = openPaneWithPlacement(ctx.workspace, {
       componentId: parsed.componentId,
