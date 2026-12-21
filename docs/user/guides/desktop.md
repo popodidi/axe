@@ -308,12 +308,16 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     counter, **⌘⌥←/→/↑/↓** or **⌘[** / **⌘]** for focus, **⌘⌃←/→/↑/↓** for
     5% keyboard resize, **⌘⇧Z** for non-destructive **canvas-only** pane zoom
     (keeping Side Chat visible; opening a link or split result restores the split
-    layout), **⌘T** (or **File → New Tab** / **+**) to create and select a fresh
-    blank canvas workspace tab (revealing the canvas alongside chat if Full-area
-    chat hid it), and **⌘W** (or **File → Close Pane**) to close the active
-    canvas pane — or, when the active tab is empty, close that empty tab and
-    select a neighbor while retaining a blank usable canvas when the last tab is
-    removed — without closing or hiding Axe (also when a browser or generated
+    layout), **⌘T** (or **File → New Tab** / **+**) to open global **⌘K**
+    search in new-tab mode: the result you pick opens in a new canvas tab
+    (revealing the canvas alongside chat if Full-area chat hid it), and
+    dismissing the search (**Esc** or a click outside) creates no tab; and
+    **⌘W** (or **File → Close Pane**) to close the active canvas pane. A canvas
+    tab is never left empty beside other tabs: closing a tab's last pane (by
+    you or by an agent) closes the tab and selects its neighbor, as in a
+    browser, while the only open tab stays as an empty canvas with its hints;
+    empty tabs beside others are also dropped when a saved workspace loads.
+    None of this closes or hides Axe (also when a browser or generated
     component view is focused, while respecting open modals and focused text
     inputs; UI view only, preserving underlying resources). Each canvas tab owns
     its own independent split-pane tree, focus, zoom, and preserved component
@@ -787,7 +791,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.zoom` | `paneId` or `null` | canvas-only zoomed pane in the active tab (`view`) |
 | `workspace.tabRail.placement` | `top`, `left`, `right`, `bottom` | canvas tab rail edge placement, persisted per profile (`view`) |
 | `workspace.tabRail.collapsed` | `true` \| `false` | collapsed icon-rail state for left/right vertical tab rails (`view`) |
-| `workspace.tab.create` (action) | optional `title`, `activate` | creates a fresh blank canvas workspace tab (`view`) |
+| `workspace.tab.create` (action) | optional `title`, `activate` | creates a fresh blank canvas workspace tab for the agent to fill; closing its last pane closes it again, and a new-tab pick or restart drops it if still empty (`view`) |
 | `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
 | `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |

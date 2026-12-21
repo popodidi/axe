@@ -148,6 +148,7 @@ export function Hud({
   const titlePopoverOpen = useHud((s) => s.titlePopoverOpen);
   const cmdk = useHud((s) => s.cmdk);
   const cmdkIntent = useHud((s) => s.cmdkIntent);
+  const cmdkNewTab = useHud((s) => s.cmdkNewTab);
   const preview = useHud((s) => s.preview);
   const connected = conn.status === "connected" || conn.status === "reconnecting";
   const chats = useHubChats();
@@ -836,12 +837,14 @@ export function Hud({
           fresh={fresh}
           activeDriver={drive?.driver ?? drive?.watcher ?? null}
           splitIntent={cmdkIntent ? { position: cmdkIntent.position } : null}
+          newTabIntent={!cmdkIntent && cmdkNewTab}
           onTakeOver={() => void api.rcTakeOver()}
           onClose={() => store.getState().setCmdk(false)}
           onPick={(i, pickOpts) => {
             const s = store.getState();
             const intent = s.cmdkIntent;
-            const openInNewTab = !intent && !!pickOpts?.newTab;
+            // ⌘T / File → New Tab / tab rail + open ⌘K in new-tab mode: the pick takes the ⌘↵ path.
+            const openInNewTab = !intent && (!!pickOpts?.newTab || s.cmdkNewTab);
             s.setCmdk(false);
 
             const isChatDestination = !i.url && !i.resource && !i.action && !i.controlPlane;

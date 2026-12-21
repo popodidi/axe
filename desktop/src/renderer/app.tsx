@@ -257,7 +257,7 @@ function Shell() {
     if (before === activeId) return;
     lastActive.current = activeId;
     if (!before) return;
-    store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, cmdkIntent: null, preview: null });
+    store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, cmdkIntent: null, cmdkNewTab: false, preview: null });
   }, [activeId, store]);
 
   // Hydrate and persist per-profile canvas layout/config/UI state and the

@@ -430,6 +430,7 @@ export function Cmdk({
   fresh = [],
   activeDriver = null,
   splitIntent = null,
+  newTabIntent = false,
   onTakeOver,
   onPick,
   onClose,
@@ -438,6 +439,8 @@ export function Cmdk({
   fresh?: BotSummary[];
   activeDriver?: { bot: string } | null;
   splitIntent?: { position: "right" | "bottom" } | null;
+  /** Opened by ⌘T / File → New Tab / tab rail +: every pick opens in a new canvas tab. */
+  newTabIntent?: boolean;
   onTakeOver?: () => void;
   onPick: (i: CmdkItem, opts?: CmdkPickOptions) => void;
   onClose: () => void;
@@ -733,7 +736,9 @@ export function Cmdk({
     ? splitIntent.position === "right"
       ? "Split right: global search"
       : "Split down: global search"
-    : "Global search";
+    : newTabIntent
+      ? "New tab: global search"
+      : "Global search";
   const moreFilterActive = activeFilterDef?.tier === "more";
 
   return (
@@ -769,6 +774,7 @@ export function Cmdk({
         aria-label={dialogLabel}
         data-testid="cmdk-panel"
         data-split-intent={splitIntent?.position}
+        data-new-tab-intent={newTabIntent || undefined}
       >
         <div ref={content} className={styles.content}>
           <div className={styles.searchRow}>
@@ -978,6 +984,10 @@ export function Cmdk({
               ) : active.action ? (
                 <span>
                   <kbd className={styles.kbd}>↵</kbd> Run command
+                </span>
+              ) : newTabIntent ? (
+                <span>
+                  <kbd className={styles.kbd}>↵</kbd> Open in new tab
                 </span>
               ) : (
                 <>
