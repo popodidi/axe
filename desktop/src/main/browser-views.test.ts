@@ -862,6 +862,10 @@ describe("browser pane user agent", () => {
 
   it("strips an app name with spaces (Axe Edge)", () => {
     expect(plainChromeUserAgent(mac.replace("Axe/", "Axe Edge/"))).toBe(plainChromeUserAgent(mac));
+    // Electron collapses the space: `AxeEdge/<ver>` reads as legacy Edge to sniffers matching `Edge/`.
+    const edge = mac.replace("Axe/0.13.0-edge.20261221", "AxeEdge/0.13.0-edge");
+    expect(edge).toContain("Edge/");
+    expect(plainChromeUserAgent(edge)).not.toContain("Edge/");
   });
 
   it("leaves a plain Chrome UA unchanged", () => {
