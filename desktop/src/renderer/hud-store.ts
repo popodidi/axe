@@ -14,8 +14,9 @@
  *   `hidden -> full`.
  * - `Cmd+.` / `Ctrl+.`: takes control back from an agent (`takeOver`).
  * - `Esc`: closes only the topmost layer, in this order: preview modal, ⌘K, a voice
- *   recording, a title popover, a reply being written (its quote chip), the
- *   thread, Full (returns to Side chat). Docked or hidden, Esc never hides chat.
+ *   recording, a title popover, a reply being written (its quote chip), a
+ *   focused thread (back beside the main chat), the thread, Full (returns to
+ *   Side chat). Docked or hidden, Esc never hides chat.
  * Each open layer also marks itself in the DOM with `data-axe-layer`.
  *
  * `composerFocus` is a chat (or thread) whose composer takes focus the
@@ -34,6 +35,13 @@
  * composer, and nothing is stored until the first send creates the thread
  * (then `openThread` takes over). Closing it, or opening another chat,
  * leaves nothing behind.
+ *
+ * `threadFocus` (task 4197): in Full, the thread bar's focus button gives
+ * the open thread the whole chat area; the main chat stays mounted under it
+ * (scroll and draft kept). Pressing it again, Esc or closing the thread
+ * returns to the side-by-side layout. It is kept with the open thread
+ * (`ui-state.ts`) and has no effect in Side, where the thread already
+ * replaces the main chat.
  */
 import { createContext, useContext } from "react";
 import type { ChatMessage } from "../shared/api-types";
@@ -45,7 +53,7 @@ export type Form = "hidden" | "full" | "side";
 export type ExpandedForm = "full" | "side";
 /** Legacy persisted or caller-supplied form names accepted for safe migration. */
 export type LegacyForm = Form | "pill" | "focus" | "card";
-export type Layer = "preview" | "cmdk" | "recording" | "title_popover" | "reply" | "thread" | "full";
+export type Layer = "preview" | "cmdk" | "recording" | "title_popover" | "reply" | "thread_focus" | "thread" | "full";
 export type PreviewModalItem =
   | { kind: "doc"; path: string; version?: string; target: string }
   | { kind: "task"; taskId: number; target: string }
@@ -93,6 +101,9 @@ export type HudState = {
   threadId: number | null;
   /** The root message (in chat `chatId`) of a thread being drafted. */
   threadDraft: number | null;
+  /** Full: the open thread takes the whole chat area, the main chat hidden
+   * (kept mounted). Ends when the thread closes or the chat changes. */
+  threadFocus: boolean;
   /** Full-area wide docked left sidebar collapsed state. */
   railCollapsed: boolean;
   /** Full-area narrow overlay left sidebar open state. */
@@ -134,6 +145,8 @@ export type HudState = {
   /** Opens a draft thread on message `root` of the current chat: nothing stored yet. */
   draftThread(root: number): void;
   closeThread(): void;
+  /** Full only: the open thread takes the whole chat area (true) or sits beside the main chat. */
+  setThreadFocus(on: boolean): void;
   /** Focuses chat (or thread) `id`'s composer once it renders; null drops it. */
   focusComposer(id: number | null): void;
   setCmdk(open: boolean): void;
@@ -177,6 +190,7 @@ export function createHud(init: HudInit = {}) {
     chatId: init.chatId ?? null,
     threadId: init.threadId ?? null,
     threadDraft: null,
+    threadFocus: false,
     railCollapsed: false,
     narrowRailOpen: false,
     titlePopoverOpen: false,
@@ -229,10 +243,11 @@ export function createHud(init: HudInit = {}) {
     setRailResizing: (railResizing) => set({ railResizing }),
     takeOver: () => false,
     setChat: (id) =>
-      set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, threadDraft: null, composerFocus: null, reply: null, titlePopoverOpen: false })),
+      set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, threadDraft: null, threadFocus: false, composerFocus: null, reply: null, titlePopoverOpen: false })),
     openThread: (id) => set({ threadId: id, threadDraft: null, titlePopoverOpen: false }),
     draftThread: (root) => set({ threadId: null, threadDraft: root, titlePopoverOpen: false }),
-    closeThread: () => set((s) => ({ threadId: null, threadDraft: null, ...(s.reply && s.reply.chat === s.threadId ? { reply: null } : {}) })),
+    closeThread: () => set((s) => ({ threadId: null, threadDraft: null, threadFocus: false, ...(s.reply && s.reply.chat === s.threadId ? { reply: null } : {}) })),
+    setThreadFocus: (on) => set((s) => (on && s.threadId === null && s.threadDraft === null ? {} : { threadFocus: on })),
     focusComposer: (composerFocus) => set({ composerFocus }),
     setCmdk: (open) => set((s) => ({ cmdk: open, cmdkIntent: null, ...(open && s.titlePopoverOpen ? { titlePopoverOpen: false } : {}) })),
     openCmdkForSplit: (anchorPaneId, position) =>
@@ -261,6 +276,8 @@ export function createHud(init: HudInit = {}) {
       if (s.titlePopoverOpen) return set({ titlePopoverOpen: false }), "title_popover";
       if (s.form === "hidden") return null;
       if (s.reply) return set({ reply: null }), "reply";
+      if (s.threadFocus && s.form === "full" && (s.threadId !== null || s.threadDraft !== null))
+        return set({ threadFocus: false }), "thread_focus";
       if (s.threadId !== null || s.threadDraft !== null) return s.closeThread(), "thread";
       if (s.form === "side") return null;
       return set({ form: "side", lastExpanded: "side", titlePopoverOpen: false, narrowRailOpen: false }), "full";

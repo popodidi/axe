@@ -110,16 +110,19 @@ export const SidebarGlyph = () => (
     <path d="M3.4 5.75h1.2M3.4 8h1.2M3.4 10.25h1.2" />
   </Svg>
 );
+/** The maximize / minimize pair (16-unit viewBox), shared with the thread bar's focus button. */
+export const EXPAND_PATH = "M9.5 3.25h3.25V6.5M12.75 3.25 8.75 7.25M6.5 12.75H3.25V9.5M3.25 12.75l4-4";
+export const RESTORE_PATH = "M10.25 2.75V6h3.25M13.5 2.75 10.25 6M5.75 13.25V10H2.5M2.5 13.25 5.75 10";
 /** Full area expand glyph (⌘⇧F). */
 export const ExpandGlyph = () => (
   <Svg>
-    <path d="M9.5 3.25h3.25V6.5M12.75 3.25 8.75 7.25M6.5 12.75H3.25V9.5M3.25 12.75l4-4" />
+    <path d={EXPAND_PATH} />
   </Svg>
 );
 /** Exit full area to side chat glyph (⌘⇧F). */
 export const RestoreGlyph = () => (
   <Svg>
-    <path d="M10.25 2.75V6h3.25M13.5 2.75 10.25 6M5.75 13.25V10H2.5M2.5 13.25 5.75 10" />
+    <path d={RESTORE_PATH} />
   </Svg>
 );
 /** Collapse companion to HUD pill glyph (—). */

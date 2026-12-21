@@ -175,3 +175,64 @@ describe("thread management: inline rename & archive controls", () => {
     expect(store.getState().threadId).toBeNull();
   });
 });
+
+describe("thread focus: the thread bar's focus button in Full (task 4197)", () => {
+  it("toggles the thread over the whole chat area, keeps the main chat mounted, and returns on Esc or close", async () => {
+    const { api, store } = setupWithThread("Focus topic");
+    Object.defineProperty(window, "innerWidth", { value: 1200, configurable: true });
+    render(<App api={api} hud={store} />);
+
+    const rail = await enterFullMode();
+    fireEvent.click(rail.querySelector<HTMLButtonElement>('button[data-thread-id="50"]')!);
+    const threadPane = await screen.findByRole("region", { name: "Thread" });
+    const surface = screen.getByTestId("chat-surface");
+    const primaryComposer = surface.querySelector('[data-pane="primary"] [data-composer-input]');
+    expect(primaryComposer).not.toBeNull();
+
+    // Next to archive and close: maximize, "Focus thread".
+    const btn = await within(threadPane).findByTestId("thread-focus-btn");
+    expect(btn.getAttribute("aria-label")).toBe("Focus thread");
+    expect(btn.getAttribute("title")).toBe("Focus thread");
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.nextElementSibling?.getAttribute("aria-label")).toBe("Close thread");
+    expect(surface.hasAttribute("data-thread-focus")).toBe(false);
+
+    fireEvent.click(btn);
+    await waitFor(() => expect(surface.hasAttribute("data-thread-focus")).toBe(true));
+    expect(store.getState().threadFocus).toBe(true);
+    expect(btn.getAttribute("aria-label")).toBe("Show main chat");
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    // The main chat stays mounted under the thread: its draft and scroll survive.
+    expect(surface.querySelector('[data-pane="primary"] [data-composer-input]')).toBe(primaryComposer);
+
+    // Pressing it again: side by side.
+    fireEvent.click(btn);
+    await waitFor(() => expect(surface.hasAttribute("data-thread-focus")).toBe(false));
+    expect(store.getState().threadId).toBe(50);
+
+    // Esc leaves focus first, the thread stays open.
+    fireEvent.click(btn);
+    await waitFor(() => expect(surface.hasAttribute("data-thread-focus")).toBe(true));
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(surface.hasAttribute("data-thread-focus")).toBe(false));
+    expect(store.getState().threadId).toBe(50);
+
+    // Closing the thread ends focus too.
+    fireEvent.click(btn);
+    await waitFor(() => expect(store.getState().threadFocus).toBe(true));
+    fireEvent.click(within(threadPane).getByRole("button", { name: "Close thread" }));
+    await waitFor(() => expect(store.getState()).toMatchObject({ threadId: null, threadFocus: false }));
+    expect(surface.querySelector('[data-pane="primary"] [data-composer-input]')).toBe(primaryComposer);
+  });
+
+  it("has no focus button in Side chat, where the thread already replaces the chat", async () => {
+    const { api, store } = setupWithThread("Side topic");
+    store.getState().toggleFull();
+    expect(store.getState().form).toBe("side");
+    store.getState().openThread(50);
+    render(<App api={api} hud={store} />);
+    const threadPane = await screen.findByRole("region", { name: "Thread" });
+    await within(threadPane).findByRole("button", { name: "Close thread" });
+    expect(within(threadPane).queryByTestId("thread-focus-btn")).toBeNull();
+  });
+});

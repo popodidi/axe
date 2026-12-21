@@ -325,14 +325,28 @@
   }
 }
 
+/* The native page view draws over the DOM, so the pane rim cannot clip it:
+   its slot sits inset in the rim with concentric corners, and Main rounds the
+   view to the same radius (CANVAS_NATIVE_VIEW_RADIUS). The ring around it is
+   the pane's own surface, continuous with the header. */
 .viewport {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  width: 100%;
+  margin: 0 var(--canvas-native-inset) var(--canvas-native-inset);
   overflow: hidden;
   background: var(--bg);
+  border-radius: var(--canvas-native-radius);
+}
+
+.root:not([data-overlay]) {
+  background: transparent;
+}
+
+/* The preview modal frames its view itself (preview-modal.module.css). */
+.root[data-overlay] .viewport {
+  margin: 0;
   border-radius: 0 0 var(--canvas-pane-radius) var(--canvas-pane-radius);
 }
 

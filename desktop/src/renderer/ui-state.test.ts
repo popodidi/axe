@@ -7,11 +7,12 @@ describe("ui-state (persisted companion and view state)", () => {
     const a = createHud({ chatId: 7 });
     a.getState().toggleFull();
     a.getState().openThread(9);
+    a.getState().setThreadFocus(true);
     a.getState().setRailCollapsed(true);
     const saved = JSON.parse(JSON.stringify(pickUiState(a.getState(), "general")));
     const parsed = parseUiState(saved);
     expect(parsed).toEqual({
-      companion: { form: "full", lastExpanded: "full", chatId: 7, threadId: 9, railCollapsed: true },
+      companion: { form: "full", lastExpanded: "full", chatId: 7, threadId: 9, threadFocus: true, railCollapsed: true },
       settingsSection: "general",
     });
     const b = createHud();
@@ -31,13 +32,15 @@ describe("ui-state (persisted companion and view state)", () => {
   it("never stores transient layers or a draft thread", () => {
     const a = createHud({ chatId: 3 });
     a.getState().draftThread(11);
+    a.getState().setThreadFocus(true);
     a.getState().setCmdk(true);
     a.getState().setPreview({ kind: "task", taskId: 1, target: "x" });
     a.getState().setTitlePopoverOpen(true);
     a.getState().setNarrowRailOpen(true);
     const saved = pickUiState(a.getState(), null);
     expect(saved.companion.threadId).toBeNull();
-    expect(Object.keys(saved.companion).sort()).toEqual(["chatId", "form", "lastExpanded", "railCollapsed", "threadId"]);
+    expect(saved.companion.threadFocus).toBe(false);
+    expect(Object.keys(saved.companion).sort()).toEqual(["chatId", "form", "lastExpanded", "railCollapsed", "threadFocus", "threadId"]);
     expect(JSON.stringify(saved)).not.toMatch(/cmdk|preview|popover|narrow|reply|recording|resizing/i);
   });
 
@@ -52,13 +55,15 @@ describe("ui-state (persisted companion and view state)", () => {
     expect(
       parseUiState({
         version: UI_STATE_VERSION,
-        companion: { form: "pill", lastExpanded: 3, chatId: -1, threadId: 5, railCollapsed: "yes" },
+        companion: { form: "pill", lastExpanded: 3, chatId: -1, threadId: 5, threadFocus: true, railCollapsed: "yes" },
         settingsSection: "nope",
       }),
     ).toEqual({
-      companion: { form: "side", lastExpanded: "side", chatId: null, threadId: null, railCollapsed: false },
+      companion: { form: "side", lastExpanded: "side", chatId: null, threadId: null, threadFocus: false, railCollapsed: false },
       settingsSection: null,
     });
+    // A save from before thread focus (task 4197) reads as not focused.
+    expect(parseUiState({ version: UI_STATE_VERSION, companion: { form: "full", chatId: 2, threadId: 4 } })?.companion.threadFocus).toBe(false);
     expect(parseUiState({ version: UI_STATE_VERSION, companion: "x" })?.companion.form).toBe("side");
   });
 });

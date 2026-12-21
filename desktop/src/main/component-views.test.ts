@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { AxeDataHub, type AxeTransport } from "@axe-os/data-hub";
 import { CANVAS_COMPONENT_SCHEMA_VERSION, type ComponentManifest } from "../shared/canvas/contract";
+import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
 import type { ComponentEvent, HostToSandboxMessage, SandboxToHostMessage } from "../shared/component-sandbox";
 import {
   ComponentViewManager,
@@ -49,6 +50,7 @@ class FakePort implements MessagePortLike {
 class FakeView implements ComponentViewLike {
   bounds = { x: 0, y: 0, width: 0, height: 0 };
   visible = false;
+  borderRadius: number | null = null;
   destroyed = false;
   loadedUrls: string[] = [];
   private listeners = new Map<string, ((...args: unknown[]) => void)[]>();
@@ -85,6 +87,9 @@ class FakeView implements ComponentViewLike {
   }
   setVisible(visible: boolean): void {
     this.visible = visible;
+  }
+  setBorderRadius(radius: number): void {
+    this.borderRadius = radius;
   }
   emitEvent(event: string, ...args: unknown[]): void {
     for (const l of this.listeners.get(event) ?? []) l(...args);
@@ -240,6 +245,8 @@ describe("ComponentViewManager", () => {
     });
     expect(mounted.ok).toBe(true);
     expect(attachedViews.has(view)).toBe(true);
+    // Native views draw over the DOM: the view is rounded to sit inside the pane rim (task 4200).
+    expect(view.borderRadius).toBe(CANVAS_NATIVE_VIEW_RADIUS);
     expect(view.loadedUrls).toEqual(["axe-component://sandbox/index.html"]);
     // Private views (`form.detail`, `chat.messages`) must be stripped by host authority.
     expect(mgr.inspect().views[0].authorizedViews).toEqual(["stats.cost", "doc.detail"]);

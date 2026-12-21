@@ -40,6 +40,7 @@ import {
   type HostToSandboxMessage,
   type SandboxToHostMessage,
 } from "../shared/component-sandbox";
+import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
 import type { Result } from "../shared/ipc";
 import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { matchChatShortcut, type ChatShortcutCommand } from "../shared/shortcuts";
@@ -72,6 +73,7 @@ export interface ComponentViewLike {
   webContents: ComponentWebContentsLike;
   setBounds(bounds: ComponentBounds): void;
   setVisible?(visible: boolean): void;
+  setBorderRadius?(radius: number): void;
 }
 
 export interface ComponentContentHostLike {
@@ -608,6 +610,8 @@ export class ComponentViewManager {
 
     const create = this.deps.createView ?? defaultCreateView;
     const view = create(partition, this.deps.preloadPath);
+    // Native views draw over the DOM, so round the view itself to sit inside the pane rim.
+    view.setBorderRadius?.(CANVAS_NATIVE_VIEW_RADIUS);
 
     const managed: ManagedComponentView = {
       paneId,

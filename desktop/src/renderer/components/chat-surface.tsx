@@ -41,6 +41,11 @@
  * A reply's quote (Reply, or a bot's `reply_to`) scrolls its own list to
  * the original the same way, loading older history until it is there.
  *
+ * Wide, with `onThreadFocus` (Full chat, task 4197), the thread bar has a
+ * focus toggle (maximize / minimize): focused, the thread covers the whole
+ * surface and the primary chat stays mounted under it, hidden, at its
+ * width (scroll and draft kept). Show in chat leaves focus first.
+ *
  * The thread pane opens and closes with the shared side-panel motion
  * (`@axe-os/ui` SlidePane): wide, the boundary moves; narrow, the pane
  * slides over the primary chat from the right. Reduced motion: at once.
@@ -60,8 +65,9 @@ import { BotPlacement } from "./bot-placement";
 import { cleanDisplayTitle } from "./cmdk";
 import { Composer } from "./composer";
 import { COMPOSER_PLACEHOLDER } from "./slash-commands";
-import { MessageView, type Decision } from "./message-view";
+import { MessageView, toggleMotion, type Decision } from "./message-view";
 import { RcDriveFrame } from "./rc-drive";
+import { EXPAND_PATH, RESTORE_PATH } from "./title-bar";
 import styles from "./chat-surface.module.css";
 
 /** Whether the window has focus and shows: only then does reading mark
@@ -174,6 +180,38 @@ function scrollLane(
   return null;
 }
 
+/**
+ * Holds the lane through a message's expand/collapse animation: anchoring off
+ * (the browser would chase a node under the moving edge), and on a fold the
+ * scroll top runs from `from` to `to` on the animation's own eased progress, so
+ * the two move in the same frame. Cancel restores anchoring at once.
+ */
+function followToggle(el: HTMLElement, anim: Animation, from: number, to: number, onDone: () => void): () => void {
+  el.style.overflowAnchor = "none";
+  let frame = 0;
+  let live = true;
+  const stop = () => {
+    if (!live) return;
+    live = false;
+    cancelAnimationFrame(frame);
+    el.style.overflowAnchor = "";
+  };
+  const tick = () => {
+    if (!live) return;
+    const moving = anim.playState === "running" || anim.playState === "paused";
+    const p = moving ? (anim.effect?.getComputedTiming().progress ?? 0) : 1;
+    if (from !== to) el.scrollTop = from + (to - from) * p;
+    if (p < 1) {
+      frame = requestAnimationFrame(tick);
+      return;
+    }
+    stop();
+    onDone();
+  };
+  frame = requestAnimationFrame(tick);
+  return stop;
+}
+
 /** The top of message `id` in `el`'s scroll coordinates (null when it is not there). */
 function messageTop(el: HTMLElement, id: number): number | null {
   const m = el.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
@@ -273,11 +311,15 @@ const MessageList = memo(function MessageList({
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(() => new Set());
   /** Pending expand/collapse scroll anchor so reading position stays stable. */
   const pendingToggle = useRef<{ id: number; expanded: boolean; prevScrollTop: number } | null>(null);
+  /** Stops the lane following a running expand/collapse animation. */
+  const stopFollow = useRef<(() => void) | null>(null);
   const list = q.data;
   const last = list?.[list.length - 1];
   const stopGlide = useCallback(() => {
     glide.current?.cancel();
     glide.current = null;
+    stopFollow.current?.();
+    stopFollow.current = null;
   }, []);
   const handleToggleExpand = useCallback(
     (id: number, nextExpanded: boolean) => {
@@ -302,23 +344,50 @@ const MessageList = memo(function MessageList({
     if (!toggle || !el) return;
     pendingToggle.current = null;
     const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    const node = el.querySelector(`[data-message-id="${toggle.id}"]`);
+    // Animated (CollapsibleContent started it before this effect): the lane follows it.
+    const motion = node ? toggleMotion(node) : null;
+    const prev = toggle.prevScrollTop;
+    const settle = () => {
+      lastTop.current = el.scrollTop;
+      const end = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX;
+      atEnd.current = end;
+      setAway(!end);
+      if (end) {
+        setUnseen(0);
+        firstUnseen.current = null;
+      }
+    };
+    const follow = (from: number, to: number) => {
+      if (motion) stopFollow.current = followToggle(el, motion.anim, from, to, settle);
+    };
     if (toggle.expanded) {
       // Expanding keeps the reader's current top position instead of jumping to the end.
-      el.scrollTop = Math.min(toggle.prevScrollTop, max);
+      el.scrollTop = Math.min(prev, max);
+      follow(el.scrollTop, el.scrollTop);
     } else {
       // Collapsing after scrolling down into a long message brings its top back into view.
       const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
       const mTop = messageTop(el, toggle.id);
-      el.scrollTop = mTop !== null && mTop < toggle.prevScrollTop ? Math.min(max, Math.max(0, mTop - pad)) : Math.min(toggle.prevScrollTop, max);
+      if (mTop !== null && mTop < prev) {
+        const top = Math.max(0, mTop - pad);
+        if (motion) {
+          // Animated, the toggle stays where it was pressed while the text folds
+          // up into it, unless that would leave the message's top above the lane.
+          el.scrollTop = prev;
+          follow(prev, Math.min(top, Math.max(0, prev + motion.delta)));
+        } else el.scrollTop = Math.min(max, top);
+      } else {
+        el.scrollTop = Math.min(prev, max);
+        follow(el.scrollTop, el.scrollTop);
+      }
     }
+    if (!motion) return settle();
+    // Mid-animation the lane is not at its end: nothing pins it there while the
+    // message grows or folds; settle() decides once the animation is done.
     lastTop.current = el.scrollTop;
-    const end = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX;
-    atEnd.current = end;
-    setAway(!end);
-    if (end) {
-      setUnseen(0);
-      firstUnseen.current = null;
-    }
+    atEnd.current = false;
+    setAway(el.scrollHeight + motion.delta - el.scrollTop - el.clientHeight >= AT_END_PX);
   }, [expandedIds]);
   const startArrival = useCallback(
     (el: HTMLElement, id: number | null, smooth: boolean) => {
@@ -481,12 +550,15 @@ const MessageList = memo(function MessageList({
         role="log"
         aria-label={inThread ? "Thread messages" : "Messages"}
         onWheel={() => {
+          // The reader takes over from a running expand/collapse follow.
+          stopFollow.current?.();
           if (glide.current !== null) {
             stopGlide();
             burst.current = null;
           }
         }}
         onTouchStart={() => {
+          stopFollow.current?.();
           if (glide.current !== null) {
             stopGlide();
             burst.current = null;
@@ -719,6 +791,15 @@ function ArchiveGlyph() {
   );
 }
 
+/** The thread bar's focus toggle: maximize when beside the chat, minimize when focused. */
+function FocusGlyph({ focused }: { focused: boolean }) {
+  return (
+    <svg className={styles.headerActionGlyph} viewBox="0 0 16 16" aria-hidden="true">
+      <path d={focused ? RESTORE_PATH : EXPAND_PATH} />
+    </svg>
+  );
+}
+
 function PencilGlyph() {
   return (
     <svg className={styles.threadTitlePen} viewBox="0 0 16 16" aria-hidden="true">
@@ -755,6 +836,10 @@ export type ChatSurfaceProps = {
   onChat: (id: number) => void;
   /** Expanded mode: render primary and thread panes as separate rounded cards with a gutter. */
   splitSurface?: boolean;
+  /** The open thread fills the surface, the primary chat hidden under it (wide only). */
+  threadFocus?: boolean;
+  /** Shows the thread bar's focus button (Full chat): toggles `threadFocus`. */
+  onThreadFocus?: (on: boolean) => void;
   /** Remote-control drive state (framed on split full-area chat surfaces). */
   drive?: RcDriveView;
   /** One-shot window touched flash for split full-area chat surfaces. */
@@ -783,6 +868,8 @@ export function ChatSurface({
   onCloseThread,
   onChat,
   splitSurface = false,
+  threadFocus = false,
+  onThreadFocus,
   drive,
   flashWindow = false,
 }: ChatSurfaceProps) {
@@ -816,6 +903,8 @@ export function ChatSurface({
     // Narrow, the thread covers the chat: back to it first.
     const resizer = surface.current?.querySelector<HTMLElement>('[data-testid="thread-resizer"]');
     if (resizer && getComputedStyle(resizer).display === "none") onCloseThread();
+    // Focused, the thread covers it too: back beside it.
+    else if (threadFocus) onThreadFocus?.(false);
     setJump((j) => ({ id, n: (j?.n ?? 0) + 1, chat: chat.id }));
   };
   const threadArchived = Boolean(shown?.thread?.archived_at);
@@ -952,6 +1041,7 @@ export function ChatSurface({
       data-thread={open ? "open" : "closed"}
       data-moving={motion.phase || undefined}
       data-split={splitSurface || undefined}
+      data-thread-focus={(open && threadFocus) || undefined}
       data-testid="chat-surface"
       ref={surface}
     >
@@ -1106,6 +1196,19 @@ export function ChatSurface({
                   data-testid="thread-archive-btn"
                 >
                   <ArchiveGlyph />
+                </button>
+              )}
+              {onThreadFocus && open && (
+                <button
+                  type="button"
+                  className={`${styles.headerAction} ${styles.focusAction}`}
+                  onClick={() => onThreadFocus(!threadFocus)}
+                  aria-label={threadFocus ? "Show main chat" : "Focus thread"}
+                  aria-pressed={threadFocus}
+                  title={threadFocus ? "Show main chat" : "Focus thread"}
+                  data-testid="thread-focus-btn"
+                >
+                  <FocusGlyph focused={threadFocus} />
                 </button>
               )}
               <button type="button" className={styles.close} onClick={onCloseThread} aria-label="Close thread" title="Close thread pane">

@@ -98,8 +98,10 @@ App-scoped shortcuts live in `src/shared/shortcuts.ts` (shared across Main
 search, ⌘B / Ctrl+B show/hide chat (from Side or Full: hides chat while
 preserving `lastExpanded`; from Hidden: restores `lastExpanded` and focuses
 composer), ⌘⇧B / Ctrl+Shift+B Side/Full (from Hidden: opens Full), ⌘.
-`takeOver`, Esc closes the topmost layer (Full returns to Side; docked/hidden
-never hide chat).
+`takeOver`, Esc closes the topmost layer (a focused thread returns beside
+the main chat, Full returns to Side; docked/hidden never hide chat). In Full,
+the thread bar's focus button (`threadFocus`) gives the open thread the whole
+chat area, the main chat kept mounted under it.
 
 - Geometry (`src/renderer/companion-geometry.ts`): Hidden sits off-edge beside
   `side` with zero workspace gutter and no hit region; Full fills the inset
@@ -121,7 +123,7 @@ never hide chat).
   per profile in `<userData>/ui-state.json` through Main's
   `ProfileStateStore`, `src/main/profile-state-store.ts`, which also keeps the
   canvas in `workspaces.json`): the form and `lastExpanded`, the chat and
-  thread, the Full chat list's collapsed state and the last Settings
+  thread (and its focus), the Full chat list's collapsed state and the last Settings
   section. The companion mounts only once both entries are applied, so a
   reload does not show the default form first; a stored chat, thread or pane
   that no longer resolves is dropped (`components/hud.tsx`,
