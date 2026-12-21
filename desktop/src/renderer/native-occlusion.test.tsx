@@ -122,6 +122,46 @@ describe("native pane occlusion", () => {
     await eventually(() => expect(api.browserOccluded).toBe(false));
   });
 
+  it("stays occluded while Full chat glides out after a hide, then reattaches; reduced motion at once (task 4259)", async () => {
+    const api = new MockApi();
+    const workspace = createWorkspaceStore();
+    const hud = createHud();
+    render(<App api={api} workspace={workspace} hud={hud} recorder={new FakeMic()} />);
+    await settle();
+    await dispatchAppLink("https://example.com/docs", { api, workspace, hud, serverHost: "127.0.0.1:8790", serverUrl: "http://127.0.0.1:8790" });
+    await eventually(() => expect(api.browserOccluded).toBe(false));
+    act(() => hud.getState().setForm("full"));
+    await eventually(() => expect(api.browserOccluded).toBe(true));
+
+    // The exiting Full chat still covers the canvas for one --companion-duration (275 ms fallback).
+    const hiddenAt = performance.now();
+    act(() => hud.getState().toggleChatVisibility());
+    await settle();
+    expect(hud.getState().form).toBe("hidden");
+    expect(api.browserOccluded).toBe(true);
+    await eventually(() => expect(api.browserOccluded).toBe(false));
+    expect(performance.now() - hiddenAt).toBeGreaterThanOrEqual(250);
+
+    // Showing again mid-glide keeps it occluded (Full is back).
+    act(() => hud.getState().toggleChatVisibility());
+    await eventually(() => expect(api.browserOccluded).toBe(true));
+    act(() => hud.getState().toggleChatVisibility());
+    act(() => hud.getState().toggleChatVisibility());
+    await settle();
+    expect(hud.getState().form).toBe("full");
+    await new Promise((r) => setTimeout(r, 320));
+    expect(api.browserOccluded).toBe(true);
+
+    // Reduced motion: nothing glides, so the pane comes back with the hide.
+    const mm = vi.spyOn(window, "matchMedia").mockImplementation(
+      (q: string) => ({ matches: q.includes("reduce"), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }) as MediaQueryList,
+    );
+    act(() => hud.getState().toggleChatVisibility());
+    await settle();
+    expect(api.browserOccluded).toBe(false);
+    mm.mockRestore();
+  });
+
   it("remounts a browser pane whose view Main evicted, at the page it last showed", async () => {
     const { api, paneId } = await withBrowserPane();
     const mounts = () => api.calls.filter((c) => c.method === "browserMount");

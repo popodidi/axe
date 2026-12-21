@@ -37,7 +37,7 @@ import {
   SunGlyph,
   TitleBar,
 } from "./components/title-bar";
-import { useWindowSize } from "./companion-motion";
+import { useFullExit, useWindowSize } from "./companion-motion";
 import shell from "./components/shell.module.css";
 import { workspaceInsets } from "./companion-geometry";
 import { emitWorkspaceWidthDelta, isResizeDragging, onResizeDragEnd } from "./resize-drag";
@@ -240,6 +240,7 @@ function Shell() {
   }, [draftStore, activeProfileKey]);
   const active = state?.profiles.find((p) => p.id === activeId);
   const form = useHud((s) => s.form);
+  const fullExit = useFullExit(form);
   const side = useHud((s) => s.side);
   const cmdk = useHud((s) => s.cmdk);
   const railCollapsed = useHud((s) => s.railCollapsed);
@@ -369,6 +370,7 @@ function Shell() {
   const nativeChildOccluded =
     upperModalOccluding ||
     form === "full" ||
+    fullExit ||
     !!preview ||
     (hasNativeChildPane && domOverlayOpen);
   useEffect(() => {

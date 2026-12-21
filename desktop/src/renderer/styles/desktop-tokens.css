@@ -97,6 +97,11 @@
   --companion-ease: var(--ease-layout);
   --companion-fade: var(--duration-feedback);
   --companion-fade-delay: 60ms;
+  /* Hiding from Full plays the enter backwards: the curves time-reversed,
+     the fade ending where the enter's begins. */
+  --companion-exit-ease: cubic-bezier(0.8, 0, 0.8, 0.2);
+  --companion-exit-fade-ease: cubic-bezier(1, 0, 0.8, 1);
+  --companion-exit-fade-delay: calc(var(--companion-duration) - var(--companion-fade) - var(--companion-fade-delay));
   --companion-radius-pill: 24px;
   --companion-radius-full: var(--companion-radius-side);
   --companion-radius-side: 16px;

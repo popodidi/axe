@@ -167,8 +167,11 @@ export function Hud({
   const titleTriggerRef = useRef<HTMLButtonElement>(null);
   const [refs] = useState(() => ({ frame, content, chat: card, resizer: resizerRef }));
   const win = useWindowSize();
-  useCompanionLayout(refs, form, side, store);
-  const isFull = form === "full";
+  // The form the chat face is laid out in: hidden keeps the last shown one,
+  // so the exit glides the same surface the enter brought in. What depends
+  // on the chat really showing (remote-control frames) follows `form`.
+  const shown = useCompanionLayout(refs, form, side, store);
+  const isFull = shown === "full";
   const isNarrowFull = win.w < FULL_RAIL_MIN_WIDTH;
   useEffect(() => {
     if (narrowRailOpen && (!isFull || !isNarrowFull)) {
@@ -718,8 +721,8 @@ export function Hud({
         splitSurface={isFull}
         threadFocus={isFull && threadFocus}
         onThreadFocus={isFull ? setThreadFocus : undefined}
-        drive={isFull ? drive : undefined}
-        flashWindow={isFull ? flashWindow : false}
+        drive={form === "full" ? drive : undefined}
+        flashWindow={form === "full" ? flashWindow : false}
       />
     );
   }
@@ -729,6 +732,7 @@ export function Hud({
     <div
       className={styles.stage}
       data-form={form}
+      data-shown={shown}
       data-side={side}
       data-resizing={resizing || undefined}
       data-rail-resizing={railResizing || undefined}
@@ -800,7 +804,7 @@ export function Hud({
             )}
             <div className={styles.main} data-chat={showsChat || undefined}>
               {body}
-              {isFull && !showsChat && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-main" primary />}
+              {form === "full" && !showsChat && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-main" primary />}
             </div>
           </div>
           {docked && <RcDriveFrame drive={drive} flash={flashCompanion} surface="companion" />}

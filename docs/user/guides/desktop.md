@@ -336,7 +336,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     configs, and bounded pane UI state
     persist per profile.
 - **Companion:** the chat, one surface in three presentation states that glide
-  smoothly (`desktop/src/renderer/hud-store.ts`, `companion-motion.ts`,
+  smoothly, in and out (hiding from Full glides the whole Full chat out, the
+  show played backwards) (`desktop/src/renderer/hud-store.ts`, `companion-motion.ts`,
   `shared/shortcuts.ts`):
 
 | Form | What it is | Get there |

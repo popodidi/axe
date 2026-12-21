@@ -117,7 +117,10 @@ left edge glides between the two on the compositor
   content is laid out at once at the new rect and moved there with a
   transform and a clip from where the frame is, so the chat never reflows
   mid-glide. The chat face fades on show/hide (160 ms, entering 60 ms late).
-  Reduced motion: 0 ms.
+  Hiding from Full plays the enter backwards: the face keeps its Full layout
+  (sidebar, split thread) while hidden, glides on the time-reversed curve and
+  fades over the end of the glide; native canvas panes stay occluded until it
+  is out. Reduced motion: 0 ms.
 - Per profile (`profiles.json` `client`, `ProfilePatch`
   `companionSide`/`sideWidth`): the side from Settings → General, the width
   from dragging the side's inner edge.
