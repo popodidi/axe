@@ -71,6 +71,9 @@ describe("multi-node contract (decision D, axe-multi-node-ux.md)", () => {
     const pair = `axe_p_${"A".repeat(42)}-`;
     expect(pairingLink(`axe-desktop://connect?server=axe.example.com&pair=${pair}`)).toEqual({ server: "https://axe.example.com", host: "axe.example.com", pair });
     expect(pairingLink(`axe-desktop://connect?server=axe.example.com&pair=${pair}&code=ABCD`)).toEqual({ server: "https://axe.example.com", host: "axe.example.com", pair, code: "ABCD" });
+    // Axe Edge's own scheme.
+    expect(pairingLink(`axe-desktop-edge://connect?server=axe.example.com&pair=${pair}`)).toEqual({ server: "https://axe.example.com", host: "axe.example.com", pair });
+    expect(pairingLink(`axe-desktop-beta://connect?server=axe.example.com&pair=${pair}`)).toBeNull();
     expect(pairingLink("axe-desktop://connect?server=axe.example.com&pair=axe_k_notapaircode")).toBeNull();
     expect(pairingLink(`axe-desktop://connect?server=axe.example.com&pair=${pair}x`)).toBeNull();
     // A LAN server may be plain http; the internet may not.

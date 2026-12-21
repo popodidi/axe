@@ -1486,13 +1486,22 @@ test("the doc page draws callouts and KaTeX math in the theme, safely", async ({
   await mockStore(page, true);
   await page.goto("/d/research/math.md?server=http://axe.test");
   const body = page.locator("article");
-  // One callout per type, with its label and the type's token color.
+  // One callout per type, with its label in the type's token color on its tint.
   const color = (name: string) =>
     page.evaluate((n) => {
       const el = document.createElement("div");
       el.style.color = `var(${n})`;
       document.body.append(el);
       const c = getComputedStyle(el).color;
+      el.remove();
+      return c;
+    }, name);
+  const background = (name: string) =>
+    page.evaluate((n) => {
+      const el = document.createElement("div");
+      el.style.backgroundColor = `var(${n})`;
+      document.body.append(el);
+      const c = getComputedStyle(el).backgroundColor;
       el.remove();
       return c;
     }, name);
@@ -1510,7 +1519,9 @@ test("the doc page draws callouts and KaTeX math in the theme, safely", async ({
       await expect(box.locator("p").first()).toHaveText(label);
       await expect(box).toContainText(`A ${type}.`);
       await expect(box.locator("svg")).toBeVisible();
-      expect(await box.evaluate((e) => getComputedStyle(e).borderLeftColor)).toBe(await color(token));
+      // A tinted rounded box, never a colored left edge (task 4260).
+      expect(await box.evaluate((e) => getComputedStyle(e).borderLeftWidth)).toBe("0px");
+      expect(await box.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(await background(`${token}-bg`));
       expect(await box.locator("p").first().evaluate((e) => getComputedStyle(e).color)).toBe(await color(token));
     }
   };

@@ -15,7 +15,7 @@
 .runList {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-half);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -25,25 +25,23 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-half);
-  padding: var(--space-snug) var(--space-1);
+  padding: var(--space-snug) var(--space-2);
+  border: 0;
   border-radius: var(--radius-md);
-  border: var(--border-subtle);
-  background: var(--surface-1);
+  background: var(--canvas-inset-bg);
   text-align: left;
   width: 100%;
   cursor: pointer;
-  color: inherit;
+  color: var(--text-primary);
   font: inherit;
-  transition: background var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+  transition: background-color var(--transition-hover);
 }
 
-.runRow:hover {
-  background: var(--surface-2);
-}
-
+/* Keyboard focus takes the hover fill, never a ring (axe-design.md). */
+.runRow:hover,
 .runRow:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
+  background: var(--canvas-inset-hover);
+  outline: none;
 }
 
 .runTop {
@@ -138,9 +136,15 @@
 
 .openHint {
   margin-left: auto;
-  color: var(--link);
+  color: var(--text-tertiary);
   font-size: var(--text-caption);
   white-space: nowrap;
+  transition: color var(--transition-hover);
+}
+
+.runRow:hover .openHint,
+.runRow:focus-visible .openHint {
+  color: var(--text-primary);
 }
 
 /* ---- Detailed Trace View ---- */
@@ -160,8 +164,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
-  padding-bottom: var(--space-1);
-  border-bottom: var(--border-subtle);
   min-width: 0;
 }
 
@@ -226,10 +228,9 @@
   display: grid;
   align-content: start;
   gap: var(--space-2);
-  padding: var(--space-snug);
+  padding: var(--space-snug) var(--space-2);
   border-radius: var(--radius-md);
-  border: var(--border-subtle);
-  background: var(--surface-nav);
+  background: var(--canvas-inset-bg);
   overflow: auto;
   min-width: 0;
   min-height: 0;
@@ -374,8 +375,7 @@
   margin: var(--space-half) 0 0;
   padding: var(--space-1);
   border-radius: var(--radius-sm);
-  background: var(--surface-1);
-  border: var(--border-subtle);
+  background: var(--canvas-inset-bg);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
@@ -536,8 +536,8 @@
 .promptRendered {
   padding: var(--space-1);
   border-radius: var(--radius-sm);
-  background: var(--surface-1);
-  border: var(--border-subtle);
+  /* Sits inside the inset details rail: one step back toward the pane. */
+  background: var(--surface-overlay);
   max-height: calc(var(--space-8) * 3);
   overflow: auto;
 }

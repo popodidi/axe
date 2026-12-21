@@ -144,7 +144,7 @@ test("Cmd/Ctrl+1..9 switch canvas tabs from the composer and from a focused brow
     await expect(tabs(page)).toHaveCount(0);
     await expect(page.getByTestId("canvas-empty")).toBeVisible();
 
-    // 2. Three tabs: 1 = browser fixture, 2 = alpha.md, 3 = empty.
+    // 2. Three tabs: 1 = browser fixture, 2 = alpha.md, 3 = the cos chat (⌘T picks in ⌘K before a tab exists).
     await axe.api("POST", `/api/chats/${chatId}/messages`, {
       text: `Open doc:notes/alpha.md and ${fixtureUrl}/fixture`,
       client: "test",
@@ -156,16 +156,21 @@ test("Cmd/Ctrl+1..9 switch canvas tabs from the composer and from a focused brow
     await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1, { timeout: 15_000 });
     await expect.poll(async () => (await browserPage(app)) !== null, { timeout: 10_000 }).toBe(true);
     await chord(app, "T", "host");
+    await expect(page.locator('[data-testid="cmdk-panel"][data-new-tab-intent]')).toBeVisible();
+    await page.getByRole("combobox").fill("doc:notes/alpha.md");
+    await expect(page.getByRole("option", { name: /alpha/i }).first()).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("combobox").press("Enter");
     await expect(tabs(page)).toHaveCount(2);
-    await page.locator("article").getByRole("button", { name: /alpha\.md/i }).first().click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-tab-id][data-active] [data-component-id="axe.doc"]')).toHaveCount(1, { timeout: 15_000 });
     await chord(app, "T", "host");
+    await expect(page.locator('[data-testid="cmdk-panel"][data-new-tab-intent]')).toBeVisible();
+    await page.locator('[role="option"]', { hasText: "cos" }).first().click();
     await expect(tabs(page)).toHaveCount(3);
     await expectActive(page, 2);
     await expect(tabs(page).first()).toHaveAttribute("title", /\((⌘|Ctrl\+)1\)$/);
 
     // 3. Composer focused: Cmd+1 / Cmd+2 / Cmd+9 switch; Cmd+5 does nothing; no digit is typed.
-    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    const composer = page.getByTestId("hud-card").getByRole("textbox", { name: "Message", exact: true });
     await composer.click();
     await chord(app, "1", "host");
     await expectActive(page, 0);

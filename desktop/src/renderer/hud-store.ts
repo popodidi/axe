@@ -134,6 +134,9 @@ export type HudState = {
   cmdk: boolean;
   /** Transient one-shot split placement intent for the current ⌘K invocation (cleared on commit/dismiss/reset). */
   cmdkIntent: CmdkPlacementIntent | null;
+  /** The current ⌘K invocation is a "new tab" pick (⌘T / File → New Tab / tab rail +): the
+   * picked item opens in a new canvas tab, and dismissing creates nothing. */
+  cmdkNewTab: boolean;
   composerFocus: number | null;
   preview: PreviewModalItem | null;
   recording: boolean;
@@ -173,7 +176,9 @@ export type HudState = {
   setCmdk(open: boolean): void;
   /** Opens global ⌘K search with a one-shot split placement intent anchored to `anchorPaneId`. */
   openCmdkForSplit(anchorPaneId: string, position: "right" | "bottom"): void;
-  /** Clears any active split placement intent without toggling ⌘K visibility. */
+  /** Opens global ⌘K search whose pick opens in a new canvas tab (`cmdkNewTab`). */
+  openCmdkForNewTab(): void;
+  /** Clears any active split or new-tab intent without toggling ⌘K visibility. */
   clearCmdkIntent(): void;
   toggleRail(narrow: boolean): void;
   setRailCollapsed(collapsed: boolean): void;
@@ -221,7 +226,7 @@ export function createHud(init: HudInit = {}) {
     railPage: null,
     titlePopoverOpen: false,
     cmdk: false,
-    cmdkIntent: null,
+    cmdkIntent: null, cmdkNewTab: false,
     composerFocus: null,
     preview: null,
     recording: false,
@@ -235,7 +240,7 @@ export function createHud(init: HudInit = {}) {
       set({
         form: "hidden",
         cmdk: false,
-        cmdkIntent: null,
+        cmdkIntent: null, cmdkNewTab: false,
         preview: null,
         titlePopoverOpen: false,
         narrowRailOpen: false,
@@ -275,14 +280,22 @@ export function createHud(init: HudInit = {}) {
     closeThread: () => set((s) => ({ threadId: null, threadDraft: null, threadFocus: false, ...(s.reply && s.reply.chat === s.threadId ? { reply: null } : {}) })),
     setThreadFocus: (on) => set((s) => (on && s.threadId === null && s.threadDraft === null ? {} : { threadFocus: on })),
     focusComposer: (composerFocus) => set({ composerFocus }),
-    setCmdk: (open) => set((s) => ({ cmdk: open, cmdkIntent: null, ...(open && s.titlePopoverOpen ? { titlePopoverOpen: false } : {}) })),
+    setCmdk: (open) => set((s) => ({ cmdk: open, cmdkIntent: null, cmdkNewTab: false, ...(open && s.titlePopoverOpen ? { titlePopoverOpen: false } : {}) })),
     openCmdkForSplit: (anchorPaneId, position) =>
       set((s) => ({
         cmdk: true,
         cmdkIntent: { anchorPaneId, position, token: ++intentToken },
+        cmdkNewTab: false,
         ...(s.titlePopoverOpen ? { titlePopoverOpen: false } : {}),
       })),
-    clearCmdkIntent: () => set({ cmdkIntent: null }),
+    openCmdkForNewTab: () =>
+      set((s) => ({
+        cmdk: true,
+        cmdkIntent: null,
+        cmdkNewTab: true,
+        ...(s.titlePopoverOpen ? { titlePopoverOpen: false } : {}),
+      })),
+    clearCmdkIntent: () => set({ cmdkIntent: null, cmdkNewTab: false }),
     toggleRail: (narrow) =>
       set((s) => (narrow ? { narrowRailOpen: !s.narrowRailOpen } : { railCollapsed: !s.railCollapsed })),
     setRailCollapsed: (railCollapsed) => set({ railCollapsed }),
@@ -299,7 +312,7 @@ export function createHud(init: HudInit = {}) {
     escape: () => {
       const s = get();
       if (s.preview) return set({ preview: null }), "preview";
-      if (s.cmdk) return set({ cmdk: false, cmdkIntent: null }), "cmdk";
+      if (s.cmdk) return set({ cmdk: false, cmdkIntent: null, cmdkNewTab: false }), "cmdk";
       if (s.recording) return set({ recording: false, cancelRecording: s.cancelRecording + 1 }), "recording";
       if (s.titlePopoverOpen) return set({ titlePopoverOpen: false }), "title_popover";
       if (s.form === "hidden") return null;

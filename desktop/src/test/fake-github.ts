@@ -13,7 +13,8 @@ import type { UpdateChannel } from "../shared/profiles";
 export const API = "https://api.github.test";
 export const DL = "https://github.test/popodidi/axe/releases/download";
 
-export type FakeRelease = { version: string; channel: UpdateChannel; schema: number | null; draft?: boolean };
+/** `asset`: the app files' prefix (default `Axe-Desktop`; Axe Edge's builds `Axe-Edge`). */
+export type FakeRelease = { version: string; channel: UpdateChannel; schema: number | null; draft?: boolean; asset?: string };
 export type GithubFault = "ok" | "rate_limited_403" | "rate_limited_429" | "server_error" | "network" | "malformed";
 
 export const tagOf = (r: Pick<FakeRelease, "version" | "channel">) => (r.channel === "beta" ? `v${r.version}` : "edge");
@@ -71,14 +72,15 @@ export class FakeGithub {
     return this.releases.map((r) => {
       const tag = tagOf(r);
       const base = `${this.dl}/${tag}`;
+      const app = r.asset ?? "Axe-Desktop";
       return {
         tag_name: tag,
         draft: r.draft ?? false,
         prerelease: r.channel === "edge",
         html_url: `${this.dl.replace(/\/download$/, "")}/tag/${tag}`,
         assets: [
-          { name: `Axe-Desktop-${r.version}-arm64.dmg`, browser_download_url: `${base}/Axe-Desktop-${r.version}-arm64.dmg` },
-          { name: `Axe-Desktop-${r.version}-arm64-mac.zip`, browser_download_url: `${base}/Axe-Desktop-${r.version}-arm64-mac.zip` },
+          { name: `${app}-${r.version}-arm64.dmg`, browser_download_url: `${base}/${app}-${r.version}-arm64.dmg` },
+          { name: `${app}-${r.version}-arm64-mac.zip`, browser_download_url: `${base}/${app}-${r.version}-arm64-mac.zip` },
           { name: `${r.channel}-mac.yml`, browser_download_url: `${base}/${r.channel}-mac.yml` },
           // Axe Core's assets ride along on every release.
           { name: `axe-${tag}-macos-aarch64.tar.gz`, browser_download_url: `${base}/axe-${tag}-macos-aarch64.tar.gz` },

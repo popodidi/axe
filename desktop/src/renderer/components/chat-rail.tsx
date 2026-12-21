@@ -1501,7 +1501,9 @@ function SidebarThreadsPage({
 
   useEffect(() => {
     if (phase === "open" && autoFocus) {
-      inputRef.current?.focus();
+      // The page is still sliding in from the right: a scrolling focus would
+      // scroll the rail viewport to it and skip the slide.
+      inputRef.current?.focus({ preventScroll: true });
     }
   }, [phase, autoFocus]);
 

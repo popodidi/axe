@@ -131,7 +131,7 @@ export function nodeText(m: TrayModel, p: ProfileView | undefined): string {
 export function cliText(m: TrayModel): string {
   const e = m.cli?.active;
   if (!e) return "Not in PATH";
-  return e.kind === "bundled" ? tilde(e.path, m.home) : `Manual ${tilde(e.path, m.home)}`;
+  return e.kind === "bundled" ? tilde(e.path, m.home) : e.kind === "app" ? `Axe's ${tilde(e.path, m.home)}` : `Manual ${tilde(e.path, m.home)}`;
 }
 
 /** Whether Desktop runs a local daemon for the active profile (or would:

@@ -14,6 +14,7 @@
  * offers the same reload instead of swapping the view mid-read.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Button } from "@axe-os/ui";
 import { nativeSlotBounds } from "../../../shared/browser";
 import {
   isStoreManifestUpdate,
@@ -313,15 +314,14 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
               {compState?.status === "crashed" ? "Component process stopped" : "Component error"}
             </div>
             <div className={styles.fallbackDetail}>{effectiveError ?? "Unable to render component."}</div>
-            <button
-              type="button"
-              className={styles.reloadBtn}
+            <Button
+              size="sm"
               data-testid={`generated-reload-${pane.paneId}`}
               disabled={reloading}
               onClick={() => void reload()}
             >
               Reload component
-            </button>
+            </Button>
           </div>
         )}
       </div>

@@ -14,8 +14,9 @@ import { InvalidPayload } from "./ipc";
  * - `manual`: anything else (a file, a Homebrew or cargo symlink, a broken
  *   link of someone else's). Desktop never changes it without an explicit
  *   switch, and then keeps a backup.
+ * - `app`: in Axe Edge, a symlink to the installed Axe's `axe` (`owner`).
  */
-export type CliKind = "bundled" | "stale" | "manual";
+export type CliKind = "bundled" | "stale" | "manual" | "app";
 
 export type CliEntry = {
   path: string;
@@ -39,6 +40,10 @@ export type CliStatus = {
   manual: boolean;
   /** An `axe` earlier on PATH hides Desktop's link. */
   shadow: { by: string; hides: string } | null;
+  /** Axe Edge with Axe (stable) installed: Axe's bundled `axe`. The `axe`
+   * in the user's shell is Axe's then; Axe Edge never links or repairs one
+   * (its agent runs use its own bundled `axe` either way). */
+  owner: string | null;
   /** The user link directory (`~/.local/bin`) and whether PATH has it. */
   userDir: string;
   userDirOnPath: boolean;
@@ -57,7 +62,9 @@ export type CliInstallOptions = {
 export type CliInstallResult =
   | { outcome: "installed" | "already" | "repaired"; path: string; backup?: string; offPath: boolean; status: CliStatus }
   /** A manual `axe` sits where the link would go: nothing changed. */
-  | { outcome: "manual_present"; path: string; status: CliStatus };
+  | { outcome: "manual_present"; path: string; status: CliStatus }
+  /** Axe Edge with Axe installed: `axe` is Axe's (`path`, its bundled one); nothing changed. */
+  | { outcome: "owned"; path: string; status: CliStatus };
 
 export function validateInstall(v: unknown): [CliInstallOptions] {
   if (v === undefined) return [{}];

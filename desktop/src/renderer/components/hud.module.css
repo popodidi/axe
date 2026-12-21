@@ -57,6 +57,11 @@
   background: transparent;
   box-shadow: none;
 }
+.stage[data-form="hidden"][data-shown="full"] .frame {
+  border: 0;
+  border-radius: var(--companion-radius-full);
+  background: transparent;
+}
 .stage[data-form="side"] .frame {
   border-radius: var(--companion-radius-side);
   box-shadow: var(--shadow-docked);
@@ -94,6 +99,15 @@
     visibility 0s linear 0s;
 }
 
+/* Hiding from Full mirrors the enter: the face stays opaque while the
+   surface starts to glide out and fades over the last part of the glide
+   (the enter fades in over the first part, after --companion-fade-delay). */
+.stage[data-form="hidden"][data-shown="full"] .face {
+  transition:
+    opacity var(--companion-fade) var(--companion-exit-fade-ease) var(--companion-exit-fade-delay),
+    visibility 0s linear calc(var(--companion-exit-fade-delay) + var(--companion-fade));
+}
+
 /* The chat face: Full and Side (hidden via .face when data-on is absent). */
 /* A transparent border the frame's edge shows through. */
 .card {
@@ -105,12 +119,12 @@
   border-radius: var(--companion-radius-side);
   overflow: hidden;
 }
-.stage[data-form="full"] .card {
+.stage[data-shown="full"] .card {
   border: 0;
   border-radius: var(--companion-radius-full);
   overflow: visible;
 }
-.stage[data-form="full"] .body {
+.stage[data-shown="full"] .body {
   gap: 0;
 }
 /* Animated wide docked sidebar slot (275ms layout clock; inner nav stays fixed
@@ -184,7 +198,7 @@
 .railOverlayWrap[data-open] nav[data-overlay] {
   transform: translateX(0);
 }
-.stage[data-form="full"] .main:not([data-chat]) {
+.stage[data-shown="full"] .main:not([data-chat]) {
   position: relative;
   border: var(--border-subtle);
   border-radius: var(--companion-radius-full);
@@ -192,7 +206,7 @@
   box-shadow: var(--shadow-docked);
   overflow: hidden;
 }
-.stage[data-form="full"] .notice {
+.stage[data-shown="full"] .notice {
   margin: 0 0 var(--frame);
 }
 .stage[data-form="side"] .card {

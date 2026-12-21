@@ -73,10 +73,12 @@ for (const by of ["enter", "click"] as const) {
     });
 
     // Cmd/Ctrl + pick of Read-only chat opens another new canvas tab with axe.chat and no composer.
+    // Two tabs in all: the first pick replaced the empty sole tab (no empty tab beside others).
     await openCmdk(page, "switcher");
     await pick(page, /Read-only/, by, "cos", true);
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
-    await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(3);
+    await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(2);
+    await expect(page.locator('[data-component-id="axe.chat"]')).toHaveCount(2);
   });
 
   test(`⌘K by ${by}: a chat the HUD does not list yet renders in its new canvas tab once it arrives`, async ({ page }) => {

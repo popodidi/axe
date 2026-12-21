@@ -26,41 +26,32 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  padding: var(--space-3);
+  padding: var(--space-4);
   height: 100%;
   text-align: center;
   color: var(--text-secondary);
-  font-size: var(--text-control);
-  line-height: var(--lh-control);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
 }
 
 .fallbackTitle {
   color: var(--text-primary);
-  font-weight: var(--weight-medium);
   font-size: var(--text-body);
+  line-height: var(--lh-body);
+  font-weight: var(--weight-semibold);
 }
 
 .fallbackDetail {
   max-width: 48ch;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
-.reloadBtn {
-  margin-top: var(--space-1);
-  min-height: var(--control-height-compact);
-  border: var(--border-subtle);
-  background: var(--surface-1);
-  color: var(--text-primary);
-  border-radius: var(--radius-sm);
-  padding: 0 var(--space-12px);
-  font: inherit;
-  font-size: var(--text-label);
-  cursor: pointer;
-  transition: background-color var(--transition-hover);
-}
-
-.reloadBtn:hover:not(:disabled) {
-  background: var(--surface-hover);
+.fallbackDetail code {
+  padding: 0 var(--space-half);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
 }
 
 /* Header controls projected through PaneHeaderSlot; same metrics as the
