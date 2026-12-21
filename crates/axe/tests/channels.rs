@@ -1779,3 +1779,60 @@ fn a_joined_node_fences_stale_copies_other_machines_and_second_links() {
     live.store(false, std::sync::atomic::Ordering::SeqCst);
     drop(server);
 }
+
+/// A Mac that joined when macOS nodes sent their host name as machine id
+/// (macOS changes it with the network: `mac` here, `macbook-pro` there)
+/// moves to its hardware id (`macos:<UUID>`) at its next register, which
+/// is pinned from then on: a later host name or another Mac is refused
+/// (task 4237).
+#[test]
+fn a_mac_pinned_by_its_host_name_moves_to_its_hardware_id() {
+    let rig = Rig::new();
+    let srv = rig.srv();
+    let owner = |method: &str, path: &str, body: Value| -> Value {
+        ureq::request(method, &format!("{}{path}", srv.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .send_json(body)
+            .unwrap_or_else(|e| panic!("{path}: {e}"))
+            .into_json()
+            .unwrap()
+    };
+    let code = owner("POST", "/api/nodes/join-codes", json!({"name": "mac"}));
+    let mut id = axe::node_identity::Identity::generate().unwrap();
+    let r = ureq::post(&format!("{}/api/nodes/join", srv.url)).send_json(json!({
+        "code": code["code"], "pubkey": id.pubkey(), "machine_id": "mac", "name": "mac"
+    }));
+    assert_eq!(r.map(|r| r.status()).ok(), Some(201));
+    id.name = Some("mac".into());
+    id.epoch = 1;
+    let register = |id: &axe::node_identity::Identity, machine: &str| {
+        signed(
+            srv,
+            "POST",
+            "/api/dispatcher/register",
+            id,
+            Some(
+                json!({"id": "mac", "generation": "", "protocol": 1, "machine_id": machine,
+                        "os": "macos", "arch": "aarch64", "instance": "i-1"}),
+            ),
+        )
+    };
+    let hw = "macos:0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
+    let (s, v) = register(&id, hw);
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        owner("GET", "/api/nodes/mac", Value::Null)["machine_id"],
+        hw
+    );
+    // Pinned to the hardware id now: a host name again, or another Mac, is
+    // another machine.
+    id.epoch = 2;
+    let (s, v) = register(&id, "macbook-pro");
+    assert_eq!(s, 409, "{v}");
+    let (s, v) = register(&id, "macos:11111111-2222-3333-4444-555555555555");
+    assert_eq!(s, 409, "{v}");
+    assert_eq!(
+        owner("GET", "/api/nodes/mac", Value::Null)["machine_id"],
+        hw
+    );
+}

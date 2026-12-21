@@ -391,6 +391,50 @@ fn a_joined_node_that_cannot_start_logs_why_and_exits_non_zero() {
         .find(|l| l.contains(" ERROR ") && l.contains("axe node: stopped: "))
         .unwrap_or_else(|| panic!("no exit reason in node.log: {log}"));
     assert!(why.contains("unauthorized"), "{why}");
+    // What it lacks is its slot, not an API key (task 4237).
+    assert!(
+        why.contains("the server does not take node gone's own key")
+            && why.contains("join this host again"),
+        "{why}"
+    );
+    assert!(!stderr.contains("to an API key"), "{stderr}");
+}
+
+/// A node whose identity file is gone (Desktop always names it,
+/// `AXE_NODE_IDENTITY`) and that has no API key says its identity file is
+/// missing, not only "set AXE_TOKEN" (task 4237).
+#[test]
+fn a_node_without_its_identity_file_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let cfg = node_config(&base, "server");
+    let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
+    let node_cfg = node_config(&base, "mac");
+    let logs = base.join("mac").join("log");
+    file_log(&node_cfg, &logs);
+    let (home, id) = (base.join("mac").join("home"), identity(&base, "mac"));
+    assert!(!id.exists());
+    let out = srv
+        .dispatcher(
+            &[],
+            &[
+                ("AXE_CONFIG", node_cfg.to_str().unwrap()),
+                ("AXE_NODE_IDENTITY", id.to_str().unwrap()),
+                ("AXE_TOKEN_FILE", "/nonexistent/axe-no-token"),
+                ("HOME", home.to_str().unwrap()),
+            ],
+        )
+        .wait();
+    assert!(!out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let want = format!(
+        "this node has no identity file ({}) and no API key",
+        id.display()
+    );
+    assert!(stderr.contains(&want), "{stderr}");
+    assert!(!stderr.contains("to an API key"), "{stderr}");
+    let log = std::fs::read_to_string(logs.join("node.log")).unwrap();
+    assert!(log.contains(&want), "{log}");
 }
 
 /// A TCP front for `to` that closes every connection until `open` is set,

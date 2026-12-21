@@ -9632,6 +9632,11 @@ struct NodeExe {
 /// (`axe node join`, `node_identity::path()`) signs each request with it
 /// and raises its reconnect epoch for this start; else `$AXE_TOKEN` or the
 /// token file. `$AXE_TOKEN` set wins over the identity.
+///
+/// A 401 then says what this node lacks: for a node by its own key, that
+/// the server no longer takes it (removed, key revoked); for a node with
+/// neither an identity nor an API key, that its identity file is missing
+/// (never only "set AXE_TOKEN": task 4237).
 fn node_client() -> Result<Client> {
     let client = Client::from_env("dispatcher".into());
     if std::env::var("AXE_TOKEN").is_ok_and(|t| !t.trim().is_empty()) {
@@ -9639,7 +9644,13 @@ fn node_client() -> Result<Client> {
     }
     let at = axe_core::node_identity::path();
     let Some(mut id) = axe_core::node_identity::Identity::load(&at)? else {
-        return Ok(client);
+        if client.token()?.is_some() {
+            return Ok(client);
+        }
+        return Ok(client.on_unauthorized(format!(
+            "this node has no identity file ({}) and no API key: join this host with              `axe node join <server> <code>` (Axe Desktop puts its node's file back at its              next start: Settings → Local Node → Retry), or set AXE_TOKEN or AXE_TOKEN_FILE              to a node key",
+            at.display()
+        )));
     };
     if id.name.is_none() {
         return Ok(client);
@@ -9657,7 +9668,14 @@ fn node_client() -> Result<Client> {
         id.name.as_deref().unwrap_or_default(),
         at.display()
     );
-    Ok(client.with_identity(id))
+    let hint = format!(
+        "the server does not take node {}'s own key ({}): the node was removed there or \
+         its key revoked: join this host again (`axe node join <server> <code>`; Axe \
+         Desktop joins again at its next start: Settings → Local Node → Retry)",
+        id.name.as_deref().unwrap_or_default(),
+        at.display()
+    );
+    Ok(client.with_identity(id).on_unauthorized(hint))
 }
 
 /// A panic in `axe node` is logged too, then reported as before.

@@ -565,7 +565,13 @@ kept encrypted with the other keys (`safeStorage`, the macOS Keychain); the
 node reads its working copy, `profiles/<id>/node/node-identity.json` (`0600`).
 The node asks for this Mac's host name; when the server already has a node of
 that name, it enrolls as `<name>-2` (then `-3`, …): an existing node is never
-taken over.
+taken over. The server pins this Mac by its hardware UUID (`macos:<UUID>`),
+which stays the same on every network; a node that joined when the pin was
+the host name moves to the UUID at its next connect. Each start first asks
+the server whether it still has the node: once it was removed there (`axe node
+rm`, **Nodes** in the portal), Desktop joins this Mac again as a new node
+(names are never reused, so it gets the next suffix). The node itself
+authenticates by its own key only: it needs no API key or `AXE_TOKEN`.
 
 Turning the node off (**Settings** → **Local Node**, then **Save & Reconnect**,
 or **Save** on an idle profile) asks
@@ -606,7 +612,12 @@ permission **Axe** has under **System Settings** → **Privacy & Security** →
 
 **When the node cannot start or connect:** **Status** reads
 `Failed to start`, with the node's exit status and the error it gave below
-it (for example status 1 and `unauthorized: …`). A node that
+it. A node whose key the server no longer takes reads
+`unauthorized: the server does not take node <name>'s own key (…): the node
+was removed there or its key revoked: join this host again`; **Retry**
+joins it again. A node whose `node-identity.json` is gone and that has no
+API key reads `unauthorized: this node has no identity file (…) and no API
+key`; **Retry** puts the file back from the Keychain. A node that
 cannot reach its server keeps trying (every 1 s, doubling up to 30 s) and
 reads `Not connected`, with the reason below it. For `No route to host (os
 error 65)` the reason adds where to allow Axe in Local Network

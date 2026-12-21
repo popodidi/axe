@@ -187,7 +187,13 @@ pub(super) fn check_register(st: &State, req: &Request, b: &serde_json::Value) -
     let meta = super::reading(|| node_bind::meta(&st.conn(), id))?;
     let given = b["machine_id"].as_str().map(str::trim).unwrap_or_default();
     if let Some(pinned) = meta.machine_id.as_deref() {
-        if !given.is_empty() && given != pinned {
+        if node_identity::moves_to_hardware_id(pinned, given) {
+            // A Mac pinned by its host name (which macOS changes with the
+            // network) now says its hardware id: pinned to that from now on
+            // (task 4237). Its key and reconnect epoch still prove it.
+            node_identity::repin_machine(&st.conn(), id, given)?;
+            axe_core::info!("axe server: node {id}: machine id {pinned} -> {given} (hardware id)");
+        } else if !given.is_empty() && given != pinned {
             let key = format!("machine:{id}:{given}");
             if first_conflict(st, &key) {
                 let text = format!(

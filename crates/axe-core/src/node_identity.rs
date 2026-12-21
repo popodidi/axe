@@ -225,10 +225,21 @@ pub fn check_pubkey(pubkey: &str) -> Result<()> {
     }
 }
 
-/// This host's machine id: `/etc/machine-id` (or D-Bus's copy), else the
-/// host name. A clone of a VM may share it; the reconnect epoch tells those
-/// apart.
+/// The prefix of a macOS machine id ([`machine_id`]): its hardware UUID.
+pub const MACOS_ID_PREFIX: &str = "macos:";
+
+/// This host's machine id: on macOS its hardware UUID (`macos:<UUID>`,
+/// `gethostuuid`); else `/etc/machine-id` (or D-Bus's copy), else the host
+/// name. A clone of a VM may share it; the reconnect epoch tells those
+/// apart. macOS once used the host name, which it changes with the network
+/// (`mac` on one, `macbook-pro` on another): a node joined with one was
+/// refused as another machine (task 4237; the server moves such a node to
+/// its hardware id, `nodes_api.rs` `check_register`).
 pub fn machine_id() -> String {
+    #[cfg(target_os = "macos")]
+    if let Some(id) = mac_hardware_uuid() {
+        return format!("{MACOS_ID_PREFIX}{id}");
+    }
     for p in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
         if let Ok(s) = std::fs::read_to_string(p) {
             let s = s.trim();
@@ -238,6 +249,44 @@ pub fn machine_id() -> String {
         }
     }
     host_name()
+}
+
+/// This Mac's hardware UUID (`gethostuuid`, as `IOPlatformUUID`), upper
+/// case and hyphenated; `None` when the kernel does not say.
+#[cfg(target_os = "macos")]
+fn mac_hardware_uuid() -> Option<String> {
+    let mut id = [0u8; 16];
+    let wait = libc::timespec {
+        tv_sec: 1,
+        tv_nsec: 0,
+    };
+    // SAFETY: `id` is the 16-byte buffer gethostuuid writes; `wait` lives
+    // for the call.
+    if unsafe { libc::gethostuuid(id.as_mut_ptr(), &wait) } != 0 || id == [0u8; 16] {
+        return None;
+    }
+    Some(
+        uuid::Uuid::from_bytes(id)
+            .hyphenated()
+            .to_string()
+            .to_ascii_uppercase(),
+    )
+}
+
+/// Whether a node pinned to machine id `pinned` that now says `given` is
+/// the same Mac moving from its host name (what macOS nodes sent before
+/// task 4237) to its hardware id ([`machine_id`]), not another machine.
+pub fn moves_to_hardware_id(pinned: &str, given: &str) -> bool {
+    given.starts_with(MACOS_ID_PREFIX) && !pinned.starts_with(MACOS_ID_PREFIX)
+}
+
+/// Pins node `name` to machine id `machine` ([`moves_to_hardware_id`]).
+pub fn repin_machine(conn: &Connection, name: &str, machine: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE nodes SET machine_id=?2 WHERE name=?1 AND state != 'removed'",
+        params![name, machine],
+    )?;
+    Ok(())
 }
 
 /// The host name, `node` when unknown: the default node name to join as.

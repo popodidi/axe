@@ -31,6 +31,7 @@ function setup(opts: { taken?: string[]; deleteStatus?: number; noJoinCodes?: bo
   const dir = mkdtempSync(join(tmpdir(), "axe-enroll-"));
   const store = new ProfileStore({ file: join(dir, "profiles.json"), root: join(dir, "profiles"), box: fakeBox() });
   const nodes = new Set(opts.taken ?? []);
+  const removed = new Set<string>();
   const codes = new Set<string>();
   const calls: { method: string; path: string; auth: string | null }[] = [];
   const joins: { server: string; code: string; name: string; file: string }[] = [];
@@ -49,7 +50,13 @@ function setup(opts: { taken?: string[]; deleteStatus?: number; noJoinCodes?: bo
     const m = /^\/api\/nodes\/([^/]+)$/.exec(u.pathname);
     if (m && init?.method === "DELETE") {
       if (opts.deleteStatus) return Response.json({ error: "node has bound bots; move them first" }, { status: opts.deleteStatus });
-      return nodes.has(m[1]!) ? Response.json({ removed: m[1] }) : Response.json({ error: "no such node" }, { status: 404 });
+      if (!nodes.has(m[1]!)) return Response.json({ error: "no such node" }, { status: 404 });
+      removed.add(m[1]!);
+      return Response.json({ removed: m[1] });
+    }
+    if (m && (init?.method ?? "GET") === "GET") {
+      if (!nodes.has(m[1]!)) return Response.json({ code: "not_found", error: `node ${m[1]} not found` }, { status: 404 });
+      return Response.json({ name: m[1], state: removed.has(m[1]!) ? "removed" : "active" });
     }
     return new Response("not found", { status: 404 });
   };
@@ -66,7 +73,7 @@ function setup(opts: { taken?: string[]; deleteStatus?: number; noJoinCodes?: bo
   const enroller = new NodeEnroller({ store, axe: "/Applications/Axe Desktop.app/Contents/Resources/bin/axe", env: async () => ({ HOME: dir, PATH: "/usr/bin" }), fetch, join: join_, hostName: () => "macbook-pro" });
   const remote = (apiKey: string | undefined = API_KEY, nodeKey?: string) =>
     store.create({ name: "Cloud", server: { mode: "remote", url: "https://me.axe-os.app", apiKey }, node: { enabled: true, nodeKey } });
-  return { dir, store, enroller, nodes, calls, joins, remote };
+  return { dir, store, enroller, nodes, removed, calls, joins, remote };
 }
 
 describe("NodeEnroller", () => {
@@ -93,6 +100,38 @@ describe("NodeEnroller", () => {
     await t.enroller.prepare(t.store.get(p.id)!);
     expect(t.joins).toHaveLength(1);
     expect([...t.nodes]).toEqual(["macbook-pro", "macbook-pro-2"]);
+  });
+
+  it("joins again as a new slot once its node was removed on the server, never before (task 4237)", async () => {
+    const t = setup();
+    const p = await t.enroller.prepare(t.remote());
+    expect(p.node.enrollment!.name).toBe("macbook-pro");
+    // A start asks the server first; while it has the node, nothing changes.
+    await t.enroller.prepare(t.store.get(p.id)!);
+    expect(t.calls.at(-1)).toEqual({ method: "GET", path: "/api/nodes/macbook-pro", auth: `Bearer ${API_KEY}` });
+    expect(t.joins).toHaveLength(1);
+    const first = readFileSync(identityFile(p.node.dir!), "utf8");
+    // The owner removed it (Portal → Nodes, `axe node rm`): its key is revoked.
+    t.removed.add("macbook-pro");
+    const got = await t.enroller.prepare(t.store.get(p.id)!);
+    expect(t.joins).toHaveLength(2);
+    expect(got.node.enrollment).toMatchObject({ name: "macbook-pro-2", requested: "macbook-pro" });
+    const now = JSON.parse(readFileSync(identityFile(p.node.dir!), "utf8")) as { name: string; key: string };
+    expect(now.name).toBe("macbook-pro-2");
+    expect(now.key).not.toBe((JSON.parse(first) as { key: string }).key);
+    // A server that does not know the name at all: gone too.
+    t.nodes.delete("macbook-pro-2");
+    await t.enroller.prepare(t.store.get(p.id)!);
+    expect(t.joins).toHaveLength(3);
+  });
+
+  it("keeps its enrollment when the server cannot say (unreachable, or no API key)", async () => {
+    const t = setup();
+    const p = await t.enroller.prepare(t.remote());
+    t.removed.add("macbook-pro");
+    const offline = new NodeEnroller({ store: t.store, axe: "/x/axe", env: async () => ({ HOME: t.dir, PATH: "/usr/bin" }), fetch: async () => { throw new TypeError("fetch failed"); }, join: async () => { throw new Error("no join"); } });
+    expect((await offline.prepare(t.store.get(p.id)!)).node.enrollment!.name).toBe("macbook-pro");
+    expect(existsSync(identityFile(p.node.dir!))).toBe(true);
   });
 
   it("puts a lost identity file back well above the epoch the node last used", async () => {

@@ -35,7 +35,13 @@ pub struct Client {
     identity: Option<std::sync::Arc<crate::node_identity::Identity>>,
     /// Sends no credential at all ([`Client::anonymous`]).
     anonymous: bool,
+    /// What a 401 tells to do ([`Client::on_unauthorized`]); `None`: set
+    /// an API key ([`API_KEY_HINT`]).
+    unauthorized: Option<std::sync::Arc<str>>,
 }
+
+/// What a 401 tells to do by default.
+pub const API_KEY_HINT: &str = "set AXE_TOKEN or AXE_TOKEN_FILE to an API key (`axe token create`, or `axe web login-link` and the portal's Access page)";
 
 /// `$AXE_RETRY_SECS`, else [`DEFAULT_RETRY_SECS`]; `0` disables retries.
 pub fn retry_budget() -> Duration {
@@ -67,6 +73,7 @@ impl Client {
             node: None,
             identity: None,
             anonymous: false,
+            unauthorized: None,
         }
     }
 
@@ -74,6 +81,13 @@ impl Client {
     /// time) instead of `$AXE_TOKEN` or the token file.
     pub fn with_identity(mut self, id: crate::node_identity::Identity) -> Client {
         self.identity = Some(std::sync::Arc::new(id));
+        self
+    }
+
+    /// Says `hint` on a 401 instead of [`API_KEY_HINT`] (a node by its own
+    /// key: an API key is not what it lacks).
+    pub fn on_unauthorized(mut self, hint: String) -> Client {
+        self.unauthorized = Some(hint.into());
         self
     }
 
@@ -503,7 +517,8 @@ impl Client {
                         code: Some(401),
                         ingress_unavailable: false,
                         message: format!(
-                            "{msg}: set AXE_TOKEN or AXE_TOKEN_FILE to an API key (`axe token create`, or `axe web login-link` and the portal's Access page)"
+                            "{msg}: {}",
+                            self.unauthorized.as_deref().unwrap_or(API_KEY_HINT)
                         ),
                         body,
                     }

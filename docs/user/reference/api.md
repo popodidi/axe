@@ -396,7 +396,9 @@ gives what its register since the server started said: `build`,
 `protocol` and its `host` name (the portal's title for a node whose name is
 a generated id; `null` from an older node). A joined node is
 fenced: a request signed with an epoch below the one held (a cloned VM or
-a restored backup) is refused, as is a register from another machine, and
+a restored backup) is refused, as is a register from another machine (a
+Mac's machine id is `macos:<hardware UUID>`; a Mac pinned by its host name,
+which older nodes sent, is moved to that at its next register), and
 a second control link while the live one answers a probe is refused (409)
 instead of replacing it; each conflict is told to the owner once.
 
