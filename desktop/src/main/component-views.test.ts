@@ -9,9 +9,10 @@ import { describe, expect, it, vi } from "vitest";
 import { AxeDataHub, type AxeTransport } from "@axe-os/data-hub";
 import { CANVAS_COMPONENT_SCHEMA_VERSION, type ComponentManifest } from "../shared/canvas/contract";
 import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
-import type { ComponentEvent, HostToSandboxMessage, SandboxToHostMessage } from "../shared/component-sandbox";
+import { COMPONENT_SANDBOX_CSP, type ComponentEvent, type HostToSandboxMessage, type SandboxToHostMessage } from "../shared/component-sandbox";
 import {
   ComponentViewManager,
+  sandboxAsset,
   type ComponentContentHostLike,
   type ComponentViewLike,
   type MessagePortLike,
@@ -342,6 +343,14 @@ describe("ComponentViewManager", () => {
     expect(blockedKinds).toContain("popup");
     expect(blockedKinds).toContain("capability");
 
+    // Per-pane diagnostics for workspace.pane.inspect: the running bundle and the newest 10 blocked events.
+    for (let i = 0; i < 12; i++) networkBlockedRef.fn?.(`https://evil.example/${i}`);
+    const diag = mgr.paneDiagnostics("pane_1");
+    expect(diag).toMatchObject({ status: "loading", error: null, entryRef: `blob:${sha}`, activeSubscriptions: 1 });
+    expect(diag?.blockedEvents).toHaveLength(10);
+    expect(diag?.blockedEvents.at(-1)?.detail).toBe("https://evil.example/11");
+    expect(mgr.paneDiagnostics("pane_missing")).toBeNull();
+
     // Crash recovery (`render-process-gone`) tears down port & subscriptions cleanly
     view.emitEvent("render-process-gone", {}, { reason: "crashed" });
     expect(port.closed).toBe(true);
@@ -353,5 +362,33 @@ describe("ComponentViewManager", () => {
     expect(mgr.inspect().views).toHaveLength(0);
     expect(events.some((e) => e.type === "destroyed" && e.paneId === "pane_1")).toBe(true);
     hub.dispose();
+  });
+});
+
+describe("axe-component://sandbox/ assets", () => {
+  it("serves the page, the Quiet tokens and the bootstrap, and nothing else", () => {
+    const page = sandboxAsset("axe-component://sandbox/index.html");
+    expect(page?.contentType).toMatch(/^text\/html/);
+    expect(page?.body).toContain('<link rel="stylesheet" href="axe-component://sandbox/tokens.css">');
+
+    const tokens = sandboxAsset("axe-component://sandbox/tokens.css");
+    expect(tokens?.contentType).toMatch(/^text\/css/);
+    // Both themes' Quiet surfaces, text tones and accents, keyed on <html data-theme>.
+    for (const name of ["--surface-overlay", "--surface-2", "--text-primary", "--text-secondary", "--border-color", "--accent-teal", "--radius-md", "--card-bg"]) {
+      expect(tokens?.body).toContain(`${name}:`);
+    }
+    expect(tokens?.body).toContain(':root[data-theme="light"]');
+    expect(tokens?.body).toContain("font-variant-numeric: tabular-nums");
+
+    expect(sandboxAsset("axe-component://sandbox/bootstrap.js")?.contentType).toMatch(/^text\/javascript/);
+    expect(sandboxAsset("axe-component://sandbox/other.css")).toBeNull();
+    expect(sandboxAsset("axe-component://elsewhere/tokens.css")).toBeNull();
+    expect(sandboxAsset("not a url")).toBeNull();
+  });
+
+  it("lets the sandbox load only its own stylesheet, never remote ones", () => {
+    expect(COMPONENT_SANDBOX_CSP).toContain("style-src 'self' 'unsafe-inline'");
+    expect(COMPONENT_SANDBOX_CSP).toContain("default-src 'none'");
+    expect(COMPONENT_SANDBOX_CSP).toContain("connect-src 'none'");
   });
 });

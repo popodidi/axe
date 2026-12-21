@@ -793,8 +793,8 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |
 | `workspace.pane.navigate` (action) | `paneId` + resource binding or browser `action` | navigates a pane or browser history (`view`) |
-| `workspace.pane.configure` (action) | `paneId`, `mode` (`patch`\|`replace`), optional `ifConfigRev`, `config`, `bindings`, `manifest`, `version` | live-updates config/bindings or remounts on version/manifest change with rollback on invalid config (`view`) |
-| `workspace.pane.inspect` (action) | `paneId` | read-only inspection of manifest metadata, `configRev`, authorized capabilities, and readiness (`view`) |
+| `workspace.pane.configure` (action) | `paneId`, `mode` (`patch`\|`replace`), optional `ifConfigRev`, `config`, `bindings`, `manifest`, `version` | live-updates config/bindings, or remounts when the version or the manifest's bundle (`entry.ref`) changes, so republishing a bundle at the same semver hot-remounts the pane; returns `applied` (`live`\|`remount`) and the pane's `entryRef`; rolls back on invalid config (`view`) |
+| `workspace.pane.inspect` (action) | `paneId` | read-only inspection of manifest metadata, `configRev`, authorized capabilities, and readiness; store (Tier-2) panes add sandbox diagnostics: `status` (`loading`, `ready`, `error`, `crashed`, or `unmounted` when no sandbox runs for the pane), `error` (load or runtime error text), `entryRef` (the running `blob:<sha256>` bundle) and `blockedEvents` (the newest 10 blocked network, navigation, popup or capability attempts) (`view`) |
 | `workspace.pane.close` (action) | `paneId` | closes the pane UI view only (never deletes server resources) (`view`) |
 | `workspace.batch` (action) | `ops` (1–8 workspace pane/tab/rail ops, `$0`..`$7` back-references), `atomic` | applies a bounded batch atomically as a single Undo entry (`view`) |
 | `workspace.screenshot` (action) | `target` (`app`\|`canvas`\|`companion`\|`pane:<id>`), `format`, `scale`, `maxWidth`, `maxHeight`, `waitReady` | captures a composite screenshot (main + child views) of the active visible tab to a private `axe blob` with sealed-form masking (returns `rc_occluded` for panes in inactive tabs); requires a separate explicit `screenshot` grant (`view`, `screenshot`) |
@@ -868,6 +868,28 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   blocking, and a host-authorized read-only `MessagePort` Shared Data Hub
   bridge. Desktop enforces host-owned trust tiers and rejects forged `axe.*`
   or `bundled` identities from store manifests.
+  - **Quiet styles:** the sandbox page loads
+    `axe-component://sandbox/tokens.css`, Desktop's own Quiet tokens
+    (`desktop/src/main/component-sandbox-tokens.ts`) keyed on
+    `<html data-theme>`, so a component styled with `var(--surface-2)`,
+    `var(--text-primary)`, `var(--text-secondary)`, `var(--border-color)`,
+    `var(--radius-md)`, `var(--space-1)` or `var(--accent-teal)` matches the
+    canvas in light and dark without shipping its own CSS; the body sits on
+    the pane surface with tabular numerals, and `var(--card-bg)` with
+    `var(--card-radius)` gives a rounded card that reads against it in both
+    themes.
+  - **Live dev loop:** upload a new bundle blob, point the manifest doc's
+    `entry.ref` at it (no semver bump needed), then
+    `axe rc do workspace.pane.configure paneId=<id> manifest=doc:<path>`:
+    the pane remounts in place, keeping its `paneId`, split, config, bindings
+    and UI state. `workspace.pane.inspect` then reports `status`, `error` and
+    `blockedEvents` for the new bundle.
+  - **Pane header:** a store pane has a **Reload** (↻) button that re-reads
+    its manifest doc and remounts the sandbox. When the manifest doc in the
+    store moves to a different bundle or version than the one on screen, a
+    quiet **Update available** pill appears beside it; clicking it reloads.
+    The pane never swaps itself mid-read, except through
+    `workspace.pane.configure` (`desktop/src/renderer/canvas/presets/generated-component-pane.tsx`).
 - `axe rc watch [PATH…]` streams an initial `snapshot` followed by
   revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
   lifecycle events, ending with `offline` if Desktop disconnects or
