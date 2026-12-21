@@ -27,7 +27,7 @@ reconcile. While the server is unreachable it
 admits nothing and keeps workers running; a node that cannot reach it at
 start keeps trying (1 s, doubling up to 30 s, each try a log warning)
 instead of exiting, and a node that stops before it connects logs why
-(`axe node: stopped: <cause>`) and exits non-zero. A node that finds unresolved
+(an `ERROR` line ending `stopped: <cause>`) and exits non-zero. A node that finds unresolved
 runs refuses to start until `axe node --reconcile-note '<note>'` escalates them;
 its error names that command and says whether the server's protocol is newer
 than the node's (then install a matching node first).

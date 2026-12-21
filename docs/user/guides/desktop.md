@@ -594,16 +594,16 @@ permission **Axe** has under **System Settings** → **Privacy & Security** →
 
 **When the node cannot start or connect:** **Status** reads
 `Failed to start`, with the node's exit status and the error it gave below
-it, for example `axe node exited (status 1): unauthorized: …`. A node that
+it (for example status 1 and `unauthorized: …`). A node that
 cannot reach its server keeps trying (every 1 s, doubling up to 30 s) and
 reads `Not connected`, with the reason below it. For `No route to host (os
 error 65)` the reason adds where to allow Axe in Local Network
 (`desktop/src/main/node/node-controller.ts`). The banner's **Copy** puts the
 error on the clipboard. The node writes whatever stops it to its own log,
-`profiles/<id>/node/log/node.log`, as an `ERROR` line
-`axe node: stopped: <cause>`, and exits non-zero. Each failed try to reach
-the server is a `WARN` line `axe node: server unreachable, retrying in Ns:
-<cause>`. What the node prints before its log opens (a config it cannot
+`profiles/<id>/node/log/node.log`, as an `ERROR` line ending
+`stopped: <cause>`, and exits non-zero. Each failed try to reach
+the server is a `WARN` line ending
+`server unreachable, retrying in Ns: <cause>`. What the node prints before its log opens (a config it cannot
 read) is in `launchd.log` beside it. Desktop unloads a node that does not
 stay up, so `launchctl print` then reports no `io.axe-os.node` service.
 
