@@ -164,7 +164,9 @@ export class ServerController implements ServerPart {
   async stale(p: Profile) {
     if (this.managed !== p.id || !this.o.supervisor) return false;
     const st = await this.o.supervisor.status("server");
-    return st.state !== "absent" && st.core !== (await this.o.core());
+    // Another build, or the same one from another app path (Axe Desktop.app
+    // renamed Axe.app): run it again from this app.
+    return st.state !== "absent" && (st.core !== (await this.o.core()) || (st.program !== undefined && st.program !== this.o.axe));
   }
 
   /** Whether Desktop runs this profile's server (not external, not remote). */

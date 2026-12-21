@@ -108,7 +108,7 @@ export class FakeSupervisor implements DaemonSupervisor {
     await flush(1);
     const p = this.procs.get(name);
     if (!p) return { state: "absent" };
-    return { state: p.running ? "running" : "exited", lastExit: p.lastExit, profile: p.spec.profile, core: p.spec.core, pid: p.running ? 4242 : undefined };
+    return { state: p.running ? "running" : "exited", lastExit: p.lastExit, profile: p.spec.profile, core: p.spec.core, program: p.spec.program, pid: p.running ? 4242 : undefined };
   }
 
   /** The daemon dies unexpectedly. */

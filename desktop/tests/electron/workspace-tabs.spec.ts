@@ -2,7 +2,8 @@
  * Real Electron end-to-end verification for Canvas Workspace Tabs, Four-Edge
  * Tab Rails, native Cmd/Ctrl-T & Cmd/Ctrl-W shortcuts, native child
  * `WebContentsView` hide/show across tab switches without reload, and Cmd-K
- * Owner Routing Amendment (chat3 #1443).
+ * Owner Routing Amendment (chat3 #1443); Cmd-T picks in Cmd-K before a tab
+ * exists, and closing a tab's last pane closes the tab beside others.
  *
  * Uses only synthetic local HTTP fixtures (no external network or internal hosts).
  * On headless Linux run under `xvfb-run -a`.
@@ -304,22 +305,23 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await expect.poll(async () => (await childViewInputCounts(app)).clicks, { timeout: 5_000 }).toBeGreaterThan(0);
     await expect.poll(async () => (await childViewInputCounts(app)).keys, { timeout: 5_000 }).toBeGreaterThan(0);
 
-    // 3. Press native Cmd/Ctrl-T -> creates & selects blank Tab 2, detaches Tab 1's native WebContentsView
-    //    without destroying/reloading it, and restores focus to the main window!
+    // 3. Press native Cmd/Ctrl-T -> opens Cmd-K in new-tab mode without creating a tab; picking beta.md
+    //    creates & selects Tab 2 with it, detaching Tab 1's native WebContentsView without destroying/reloading it.
     await app.evaluate(({ BrowserWindow }, mods) => {
       const w = BrowserWindow.getAllWindows()[0];
       w.webContents.sendInputEvent({ type: "keyDown", keyCode: "T", modifiers: mods });
       w.webContents.sendInputEvent({ type: "keyUp", keyCode: "T", modifiers: mods });
     }, INPUT_MOD);
+    await expect(page.locator('[data-testid="cmdk-panel"][data-new-tab-intent]')).toBeVisible();
+    await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(0);
+    await page.getByRole("combobox").fill("doc:notes/beta.md");
+    await expect(page.getByRole("option", { name: /Release Checklist|beta/ }).first()).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("combobox").press("Enter");
 
     await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(2);
-    await expect(page.getByTestId("canvas-empty")).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('[data-testid="canvas-workspace"] [data-component-id="axe.doc"]')).toBeVisible({ timeout: 10_000 });
     await expect.poll(() => attachedChildViewCount(app), { timeout: 5_000 }).toBe(0);
     await expect.poll(() => totalChildViewCount(app), { timeout: 5_000 }).toBe(0);
-
-    // Open beta.md in Tab 2 so both tabs are populated.
-    await page.getByRole("button", { name: /Release Checklist|notes\/beta\.md/ }).first().click({ modifiers: [PRIMARY_MOD] });
-    await expect(page.locator('[data-testid="canvas-workspace"] [data-component-id="axe.doc"]')).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('[data-testid="canvas-workspace"]')).toContainText("Release Checklist");
 
     // Real Electron inactive native-view isolation check on Tab 2:
@@ -452,22 +454,16 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await expect(page.getByRole("button", { name: "Switch chat (current: ops)" })).toBeVisible();
     await saveShot(app, page, "10-cmdk-new-tab-chat");
 
-    // 6. Native Cmd/Ctrl-W (outside editable composer) closes focused pane -> empty tab -> selects neighbor, and never closes Axe.
+    // 6. Native Cmd/Ctrl-W (outside editable composer) closes the chat tab's only pane, which closes that tab
+    //    (no empty tab beside others) and selects its neighbor, and never closes Axe.
     await page.locator('[data-testid^="pane-header-"]').last().click();
     await app.evaluate(({ BrowserWindow }, mods) => {
       const w = BrowserWindow.getAllWindows()[0];
       w.webContents.sendInputEvent({ type: "keyDown", keyCode: "W", modifiers: mods });
       w.webContents.sendInputEvent({ type: "keyUp", keyCode: "W", modifiers: mods });
     }, INPUT_MOD);
-    await expect(page.getByTestId("canvas-empty")).toBeVisible({ timeout: 5_000 });
-
-    // Second Cmd/Ctrl-W on empty tab closes that empty tab and selects neighbor.
-    await app.evaluate(({ BrowserWindow }, mods) => {
-      const w = BrowserWindow.getAllWindows()[0];
-      w.webContents.sendInputEvent({ type: "keyDown", keyCode: "W", modifiers: mods });
-      w.webContents.sendInputEvent({ type: "keyUp", keyCode: "W", modifiers: mods });
-    }, INPUT_MOD);
     await expect.poll(() => page.locator('[role="tab"][data-tab-id]').count(), { timeout: 5_000 }).toBe(tabCountBefore);
+    await expect(page.getByTestId("canvas-empty")).toHaveCount(0);
 
     await assertWindowAlive(app);
   } finally {

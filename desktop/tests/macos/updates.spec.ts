@@ -1,6 +1,6 @@
 /**
  * The packaged app's updates on a real Mac (axe-desktop-app.md §5 PR 5
- * Verify): `AXE_DESKTOP_APP=<path to Axe Desktop.app>` (a release build,
+ * Verify): `AXE_DESKTOP_APP=<path to Axe.app>` (a release build,
  * e.g. mounted from its `.dmg`; without it, the unpackaged build in out/).
  *
  * 1. Against a fake GitHub on loopback (`AXE_DESKTOP_UPDATE_API`) with a
@@ -17,7 +17,7 @@ import { _electron as electron, expect, test, type ElectronApplication } from "@
 import { createServer, type Server } from "node:http";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { UpdateState } from "../../src/shared/updates";
 import { FakeGithub } from "../../src/test/fake-github";
 
@@ -46,7 +46,7 @@ test.afterAll(() => new Promise<void>((ok) => server.close(() => ok())));
 async function launch(env: Record<string, string>): Promise<ElectronApplication> {
   const home = mkdtempSync(join(tmpdir(), "axe-desktop-updates-"));
   const app = await electron.launch({
-    ...(APP ? { executablePath: join(APP, "Contents", "MacOS", "Axe Desktop"), args: [] } : { args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])] }),
+    ...(APP ? { executablePath: join(APP, "Contents", "MacOS", basename(APP, ".app")), args: [] } : { args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])] }),
     env: {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
       HOME: home,

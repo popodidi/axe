@@ -59,7 +59,7 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
   const [cli] = useCli();
   // Unset until the user touches it: then the default follows the inspection.
   const [installPick, setInstall] = useState<boolean | null>(null);
-  const offerCli = first && cli !== null && cli.bundled !== null && cli.installed === null;
+  const offerCli = first && cli !== null && cli.bundled !== null && cli.installed === null && cli.owner === null;
   const installCli = offerCli && (installPick ?? !cli.manual);
 
   useEffect(() => {

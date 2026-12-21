@@ -92,12 +92,13 @@ describe("canvas hydrate with a missing pane target", () => {
     expect(b.getState().serialize()).toEqual(a.getState().serialize());
   });
 
-  it("an empty tab when every pane is gone; defaults on corrupt data", () => {
+  it("drops a tab when every pane is gone beside other tabs; defaults on corrupt data", () => {
     const ws = createWorkspaceStore();
     const broken = structuredClone(saved);
     broken.tabs[1].panes = { pane_3: pane("pane_3", "axe.gone", {}) };
     ws.getState().hydrate(broken);
-    expect(ws.getState().tabs[1].root).toBeNull();
+    expect(ws.getState().tabs.map((t) => t.id)).toEqual([broken.tabs[0].id]);
+    expect(ws.getState().root).not.toBeNull();
     ws.getState().hydrate("garbage");
     expect(ws.getState().tabs.map((t) => t.id)).toEqual(["tab_1"]);
     ws.getState().hydrate({ version: 3, tabs: [] });

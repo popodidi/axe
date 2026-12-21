@@ -1,91 +1,32 @@
-# Axe for macOS on Apple Silicon (axe-desktop-app.md §3.4, §3.7):
-# an arm64 .dmg to install and a .zip (the signed auto-update feed).
-#
-# Unsigned by default: `dist:mac` sets CSC_IDENTITY_AUTO_DISCOVERY=false
-# and `mac.identity` "-", so no identity is looked up and the whole bundle is
-# ad-hoc signed (every helper and framework, the resources sealed,
-# `codesign --verify --deep --strict` passes). Left to the linker's ad-hoc
-# signature alone, the app has no sealed resources and no bound Info.plist,
-# which macOS privacy checks such as Local Network do not track reliably.
-# The release workflows
-# (.github/workflows/build-desktop.yml) sign when the Developer ID secrets
-# exist: CSC_LINK / CSC_KEY_PASSWORD (from MAC_CSC_LINK /
-# MAC_CSC_KEY_PASSWORD) with discovery on, Hardened Runtime (electron-builder's
-# default entitlements: JIT, unsigned executable memory, library
-# validation off, for Electron), then `notarytool` notarization from
-# APPLE_API_KEY (the .p8 file), APPLE_API_KEY_ID and APPLE_API_ISSUER.
-#
-# The app's own `axe` (one binary: CLI, `axe server`, `axe node`) ships at
-# Contents/Resources/bin/axe. Build it first: `cargo build --release` at
-# the repository root (macOS arm64), then `npm -w desktop run dist:mac`.
-# `axe upgrade` refuses to replace it there (crates/axe/src/upgrade.rs);
-# the app updates it. Settings links it into PATH (src/main/cli/).
+# Axe (stable) for macOS on Apple Silicon: `Axe.app`, on the beta update
+# channel (v* releases, .github/workflows/release.yml). Everything else is
+# electron-builder.common.yml; Axe Edge, installed beside it, is
+# electron-builder.edge.yml.
+extends: ./electron-builder.common.yml
 appId: io.axe-os.desktop
-# Keep the on-disk bundle name (`Axe Desktop.app`) and unlocalized CFBundleName
-# (`Axe Desktop`) so upgrades replace `/Applications/Axe Desktop.app` in-place
-# (no second app) and Electron's `safeStorage` Keychain service (`Axe Desktop
-# Safe Storage`) + `userData` stay 100% continuous. The visible macOS display
-# name (`Axe`) is provided via `LSHasLocalizedDisplayName: true` + `InfoPlist.strings`
-# written by `afterPack` (scripts/after_pack.mjs).
-productName: Axe Desktop
-afterPack: ./scripts/after_pack.mjs
-copyright: Copyright © axe-os contributors
-directories:
-  output: dist
-  buildResources: build
-# electron-vite bundles Main, the preload and the renderer into out/
-# (their npm dependencies included): nothing from node_modules ships.
-files:
-  - out/**/*
-  - package.json
-  - "!**/node_modules/**"
-npmRebuild: false
-asar: true
-extraResources:
-  - from: ../target/release/axe
-    to: bin/axe
+# `Axe.app`. Installs from before were `Axe Desktop.app` (the same appId):
+# a signed update replaces that bundle where it is; the app keeps the
+# `Axe Desktop` userData folder and Keychain item either way
+# (src/main/app-identity.ts), so nothing needs signing in again.
+productName: Axe
 # `axe-desktop://connect?server=…&code=…` (Cloud Console, the Portal's
 # Connect Axe) opens the pairing dialog (src/main/index.ts).
 protocols:
   - name: Axe
     schemes:
       - axe-desktop
-# The app icon, Dark Graphite: `node scripts/make_icons.mjs` draws
+# The app icon, Light Porcelain: `node scripts/make_icons.mjs` draws
 # build/icon.icns (the padded Dock art), icon.ico and icons/ (Linux) from
 # brand/.
 mac:
   icon: build/icon.icns
-  category: public.app-category.developer-tools
-  target:
-    - target: dmg
-      arch: arm64
-    - target: zip
-      arch: arm64
-  hardenedRuntime: true
-  # electron-builder's default entitlements plus the microphone (voice
-  # input); the helpers inherit them.
-  entitlements: build/entitlements.mac.plist
-  entitlementsInherit: build/entitlements.mac.plist
-  minimumSystemVersion: "13.0"
-  extendInfo:
-    # Display "Axe" in Finder, Dock, Spotlight, Launchpad, and the macOS menu bar
-    # via InfoPlist.strings while keeping the on-disk bundle `Axe Desktop.app`.
-    LSHasLocalizedDisplayName: true
-    # Shown when macOS asks to allow Local Network access (macOS 15+): a
-    # server on the LAN (http://<host>.lan, 192.168.x.x) needs it.
-    NSLocalNetworkUsageDescription: Axe connects to axe servers on your local network.
-    # Shown when macOS asks to allow the microphone (voice input).
-    NSMicrophoneUsageDescription: Axe records your voice input and turns it into text on this Mac.
   # Keep the `Axe-Desktop-` artifact prefix so already-installed `Axe Desktop.app`
-  # clients discover and update to `Axe.app` on the existing GitHub Releases feed.
+  # clients discover and update to `Axe.app` on the existing GitHub Releases feed
+  # (src/main/updater/release-feed.ts).
   artifactName: Axe-Desktop-${version}-${arch}-mac.${ext}
+dmg:
+  artifactName: Axe-Desktop-${version}-${arch}.${ext}
 win:
   icon: build/icon.ico
 linux:
   icon: build/icons
-dmg:
-  artifactName: Axe-Desktop-${version}-${arch}.${ext}
-# The release workflows set the version, the update feed (a generic
-# provider at the GitHub release's download URL, channel beta or edge:
-# `<channel>-mac.yml`) and `extraMetadata.axeBuild` on the command line.
-publish: null

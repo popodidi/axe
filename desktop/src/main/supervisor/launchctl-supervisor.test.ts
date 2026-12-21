@@ -83,11 +83,13 @@ function fakeLaunchd(o: { drainTicks?: number } = {}) {
   return { jobs, calls, exec };
 }
 
-function setup(o: { drainTicks?: number } = {}) {
+const AXE = { prefix: "io.axe-os", bundleId: "io.axe-os.desktop" };
+
+function setup(o: { drainTicks?: number; app?: { prefix: string; bundleId: string } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "axe-launchctl-"));
   const d = fakeLaunchd(o);
   let t = 0;
-  const sup = new LaunchctlSupervisor({ uid: 501, agentsDir: join(dir, "LaunchAgents"), exec: d.exec, now: () => t, wait: async (ms) => void (t += ms), pollMs: 1000 });
+  const sup = new LaunchctlSupervisor({ uid: 501, agentsDir: join(dir, "LaunchAgents"), ...(o.app ?? AXE), exec: d.exec, now: () => t, wait: async (ms) => void (t += ms), pollMs: 1000 });
   return { dir, sup, ...d };
 }
 
@@ -121,7 +123,7 @@ describe("LaunchctlSupervisor", () => {
     // Paths are escaped, and the spec's profile and build read back.
     expect(text).toContain("a&amp;b &lt;c&gt;");
     expect(plistEnv(text, "AXE_CONFIG")).toBe(join(dir, "a&b <c>", "config.toml"));
-    expect(await sup.status("server")).toEqual({ state: "running", pid: 4242, lastExit: undefined, profile: "this-mac", core: "axe 0.11.0 (abc)" });
+    expect(await sup.status("server")).toEqual({ state: "running", pid: 4242, lastExit: undefined, profile: "this-mac", core: "axe 0.11.0 (abc)", program: "/Applications/Axe Desktop.app/Contents/Resources/bin/axe" });
   });
 
   it("replaces a loaded daemon: bootout, wait until launchd lets go, bootstrap", async () => {
@@ -180,11 +182,22 @@ describe("LaunchctlSupervisor", () => {
     const sup = new LaunchctlSupervisor({
       uid: 501,
       agentsDir: join(dir, "LaunchAgents"),
+      ...AXE,
       exec: async (a) => (a[0] === "print" ? { code: 113, stdout: "", stderr: "" } : { code: 5, stdout: "", stderr: "Bootstrap failed: 5: Input/output error" }),
     });
     await expect(sup.start(spec(dir))).rejects.toThrow("launchctl bootstrap");
-    expect(plist("io.axe-os.server", spec(dir))).toContain("<key>AXE_DESKTOP_CORE</key><string>axe 0.11.0 (abc)</string>");
+    expect(plist("io.axe-os.server", spec(dir), AXE.bundleId)).toContain("<key>AXE_DESKTOP_CORE</key><string>axe 0.11.0 (abc)</string>");
     // The app answers for it under Local Network privacy (task 4199).
-    expect(plist("io.axe-os.node", spec(dir))).toMatch(/<key>AssociatedBundleIdentifiers<\/key>\s*<array>\s*<string>io\.axe-os\.desktop<\/string>\s*<\/array>/);
+    expect(plist("io.axe-os.node", spec(dir), AXE.bundleId)).toMatch(/<key>AssociatedBundleIdentifiers<\/key>\s*<array>\s*<string>io\.axe-os\.desktop<\/string>\s*<\/array>/);
+  });
+
+  // Axe Edge's daemons live beside Axe's: their own labels and plists, its own bundle id.
+  it("Axe Edge runs its own LaunchAgents beside Axe's", async () => {
+    const { dir, sup, calls } = setup({ app: { prefix: "io.axe-os.edge", bundleId: "io.axe-os.desktop.edge" } });
+    expect(sup.label("node")).toBe("io.axe-os.edge.node");
+    expect(sup.plistPath("server")).toBe(join(dir, "LaunchAgents", "io.axe-os.edge.server.plist"));
+    await sup.start(spec(dir));
+    expect(calls).toContain(`bootstrap gui/501 ${join(dir, "LaunchAgents", "io.axe-os.edge.server.plist")}`);
+    expect(readFileSync(sup.plistPath("server"), "utf8")).toMatch(/<string>io\.axe-os\.desktop\.edge<\/string>/);
   });
 });

@@ -2,7 +2,9 @@
  * Model-Based Test (MBT) for multi-tab Canvas Workspace store:
  * randomized sequences of tab creation, selection, rename, close, independent
  * split trees/focus/zoom, four-edge rail placement, vertical rail collapse,
- * lossless v1 -> v2 migration, and serialize/hydrate restart round-trips.
+ * lossless v1 -> v2 migration, serialize/hydrate restart round-trips, and the
+ * empty-tab rule (only the sole tab may be empty; RC `createTab` is the one
+ * blank-tab entry, and such a tab gives way on a new-tab pick or restart).
  */
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtConfig, mbtSeeds } from "@axe-os/ui/testing";
@@ -16,6 +18,10 @@ import {
 
 type ModelTab = {
   id: string;
+  /** Created blank by `createTab` (RC), or the initial tab, and never held a pane. */
+  blank: boolean;
+  /** Emptied while it was the only tab (an RC `createTab` may add tabs beside it). */
+  emptiedSole?: boolean;
   title: string | null;
   paneIds: string[];
   focusedPaneId: string | null;
@@ -59,6 +65,7 @@ const cov = new Coverage("workspace-tabs", {
     "active_mirrors_match",
     "unique_pane_ids",
     "model_matches_real",
+    "no_emptied_tab_beside_others",
   ],
 });
 
@@ -107,12 +114,48 @@ function checkInvariants(m: Model, r: Real) {
     expect(s.tabs[i].zoomedPaneId).toBe(m.tabs[i].zoomedPaneId);
   }
   cov.invariant("model_matches_real");
+
+  // Beside others, an empty tab is only a blank RC-created one that never held a
+  // pane (until a pick or restart) or the sole tab RC tabs were added to, never
+  // one a pane close emptied (that close removes the tab: ClosePaneCmd).
+  if (m.tabs.length > 1) {
+    for (const t of m.tabs) {
+      if (t.paneIds.length === 0) expect(t.blank || t.emptiedSole).toBe(true);
+    }
+  }
+  cov.invariant("no_emptied_tab_beside_others");
+}
+
+/** Removes tab `idx` (2+ tabs); an active one hands over to the tab now at its index, else the previous. */
+function dropModelTab(m: Model, idx: number) {
+  const [gone] = m.tabs.splice(idx, 1);
+  if (m.activeTabId === gone.id) m.activeTabId = m.tabs[Math.min(idx, m.tabs.length - 1)].id;
+}
+
+/** Load rule: empty tabs go unless none other is left (then the saved active one, or the first, stays). */
+function dropModelEmptyTabs(m: Model) {
+  const activeIdx = m.tabs.findIndex((t) => t.id === m.activeTabId);
+  const kept = m.tabs.filter((t) => t.paneIds.length > 0);
+  if (kept.length === 0) {
+    m.tabs = [m.tabs[Math.max(activeIdx, 0)]];
+    m.activeTabId = m.tabs[0].id;
+    return;
+  }
+  if (m.tabs[activeIdx].paneIds.length === 0) {
+    const before = m.tabs.slice(0, activeIdx).filter((t) => t.paneIds.length > 0).length;
+    m.activeTabId = kept[Math.min(before, kept.length - 1)].id;
+  }
+  m.tabs = kept;
 }
 
 function syncModelFromReal(m: Model, r: Real) {
   const s = r.store.getState();
+  const prev = new Map(m.tabs.map((t) => [t.id, t]));
   m.tabs = s.tabs.map((t) => ({
     id: t.id,
+    // A tab new to the model and empty is the fresh blank the store keeps as the last tab.
+    blank: !t.root && (prev.get(t.id)?.blank ?? true),
+    emptiedSole: !t.root && (prev.get(t.id)?.emptiedSole ?? false),
     title: t.title,
     paneIds: collectPaneIds(t.root),
     focusedPaneId: t.focusedPaneId,
@@ -153,6 +196,7 @@ class CreateTabCmd extends TabCmd {
     const tab = r.store.getState().createTab({ title: this.title, activate: this.activate });
     m.tabs.push({
       id: tab.id,
+      blank: true,
       title: tab.title,
       paneIds: [],
       focusedPaneId: null,
@@ -235,7 +279,18 @@ class OpenPaneNewTabCmd extends TabCmd {
       bindings: { taskId: this.taskId },
     });
     expect(res.ok).toBe(true);
-    syncModelFromReal(m, r);
+    if (!res.ok) return;
+    // Empty tabs (the sole one, or blank RC ones) give way to the picked tab.
+    m.tabs = m.tabs.filter((t) => t.paneIds.length > 0);
+    m.tabs.push({
+      id: res.value.tab.id,
+      blank: false,
+      title: null,
+      paneIds: [res.value.pane.paneId],
+      focusedPaneId: res.value.pane.paneId,
+      zoomedPaneId: null,
+    });
+    m.activeTabId = res.value.tab.id;
   }
 }
 
@@ -246,8 +301,24 @@ class ClosePaneCmd extends TabCmd {
     return cur.paneIds.length > 0;
   };
   apply(m: Model, r: Real) {
+    const idx = m.tabs.findIndex((t) => t.id === m.activeTabId);
+    const lastPane = m.tabs[idx].paneIds.length === 1;
     expect(r.store.getState().closePane()).toBe(true);
+    if (lastPane && m.tabs.length > 1) {
+      // Closing a tab's last pane beside other tabs closes that tab.
+      dropModelTab(m, idx);
+      const expected = { tabs: m.tabs.map((t) => t.id), active: m.activeTabId };
+      syncModelFromReal(m, r);
+      expect({ tabs: m.tabs.map((t) => t.id), active: m.activeTabId }).toEqual(expected);
+      return;
+    }
     syncModelFromReal(m, r);
+    if (lastPane) {
+      // The only tab stays as an empty canvas.
+      expect(m.tabs).toHaveLength(1);
+      expect(m.tabs[0].paneIds).toEqual([]);
+      m.tabs[0].emptiedSole = true;
+    }
   }
 }
 
@@ -289,7 +360,9 @@ class RestartRoundtripCmd extends TabCmd {
     const fresh = createWorkspaceStore();
     fresh.getState().hydrate(snap);
     r.store = fresh;
-    // All tabs, activeTabId, pane layouts, focus, zoom, and tabRail survive restart identically.
+    // Tabs with panes, pane layouts, focus, zoom, and tabRail survive restart identically;
+    // empty tabs beside others are dropped on load.
+    dropModelEmptyTabs(m);
     checkInvariants(m, r);
   }
 }
@@ -354,7 +427,7 @@ describe("Canvas Workspace Tabs (MBT)", () => {
         const store = createWorkspaceStore();
         const s = store.getState();
         const model: Model = {
-          tabs: [{ id: s.activeTabId, title: null, paneIds: [], focusedPaneId: null, zoomedPaneId: null }],
+          tabs: [{ id: s.activeTabId, blank: true, title: null, paneIds: [], focusedPaneId: null, zoomedPaneId: null }],
           activeTabId: s.activeTabId,
           placement: "top",
           collapsed: false,

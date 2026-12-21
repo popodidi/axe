@@ -1,4 +1,9 @@
+/* Inline pills fill the body line box exactly (margin box = --lh-body) so a pill never grows the
+ * composer row, and pills on wrapped lines keep a 2px gap. */
 .host {
+  --pill-height: calc(var(--lh-body) - var(--space-2px));
+  --pill-margin-block: calc(var(--space-2px) / 2);
+
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
@@ -38,15 +43,16 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-4px);
-  vertical-align: middle;
+  vertical-align: top;
   max-width: min(calc(var(--space-8) * 3 + var(--space-6)), 85%);
   padding: 0 var(--space-6px);
-  margin: var(--space-2px);
+  margin: var(--pill-margin-block) var(--space-2px);
   border-radius: var(--radius-pill);
   background: var(--surface-2);
   border: var(--border-subtle);
   font-size: var(--text-control);
-  line-height: calc(var(--lh-control) - var(--space-2px));
+  height: var(--pill-height);
+  line-height: calc(var(--pill-height) - var(--space-2px));
   color: var(--text-primary);
   user-select: none;
   white-space: nowrap;
@@ -102,15 +108,16 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-4px);
-  vertical-align: middle;
+  vertical-align: top;
   padding: 0 var(--space-1) 0 var(--space-6px);
-  margin: var(--space-2px) var(--space-6px) var(--space-2px) 0;
+  margin: var(--pill-margin-block) var(--space-6px) var(--pill-margin-block) 0;
   border-radius: var(--radius-pill);
   background: var(--surface-selected);
   border: var(--border-subtle);
   font-size: var(--text-control);
   font-weight: var(--weight-medium);
-  line-height: calc(var(--lh-control) - var(--space-2px));
+  height: var(--pill-height);
+  line-height: calc(var(--pill-height) - var(--space-2px));
   color: var(--text-primary);
   user-select: none;
   white-space: nowrap;

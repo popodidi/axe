@@ -1117,7 +1117,7 @@ export function ChatSurface({
             />
           )}
         </div>
-        {splitSurface && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-primary" primary />}
+        {splitSurface && drive && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-primary" primary />}
       </div>
       {open && <ThreadResizer width={threadWidth} onWidth={resize} />}
       {focusMotion && <div ref={focusCap} className={styles.focusCap} aria-hidden="true" data-testid="thread-focus-cap" />}
@@ -1263,7 +1263,7 @@ export function ChatSurface({
               />
             )}
           </div>
-          {splitSurface && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-thread" />}
+          {splitSurface && drive && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-thread" />}
         </SlidePane>
       )}
     </section>

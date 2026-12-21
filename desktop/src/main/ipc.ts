@@ -691,7 +691,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     CH.detectLocalServer,
     guard(async (l: unknown) => {
       const [listen] = validateProfile.listenOpt(l);
-      return ok({ running: await P.detectLocal(listen) });
+      return ok({ running: await P.detectLocal(listen ?? P.store.listen) });
     }),
   );
   handle(

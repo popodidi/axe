@@ -14,6 +14,11 @@
  *   existing backup) before linking. A stale link is ours: `repair` and
  *   `install` replace it in one atomic rename.
  * - Shadowing: an `axe` earlier on PATH than Desktop's link is reported.
+ * - Axe owns `axe` (task 4217): Axe Edge (`owner`: the installed Axe's
+ *   bundled `axe`) links one only while Axe is not installed, and never
+ *   repairs or replaces one while it is; Axe repairs a link to Axe Edge
+ *   (another app's) to its own. There is no `axe-edge` command: each app's
+ *   agent runs use its own bundled `axe` (the node puts it first on PATH).
  */
 import { execFile } from "node:child_process";
 import { accessSync, constants, lstatSync, mkdirSync, readlinkSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync } from "node:fs";
@@ -68,6 +73,8 @@ export type InstallerOptions = {
   pathDirs: () => Promise<string[]> | string[];
   fs?: CliFs;
   admin?: AdminRunner;
+  /** Axe Edge: the installed Axe's bundled `axe`, or null while Axe is not installed. */
+  owner?: () => string | null;
   /** Temp link names (tests pin it). */
   random?: () => string;
 };
@@ -96,7 +103,7 @@ export class CliInstaller {
     return [join(this.systemDir, "axe"), join(this.userDir, "axe")];
   }
 
-  private classify(path: string, onPath: boolean): CliEntry | null {
+  private classify(path: string, onPath: boolean, owner: string | null): CliEntry | null {
     const kind = this.fs.lstat(path);
     if (kind === null) return null;
     if (kind === "dir") return this.spots.includes(path) ? { path, kind: "manual", onPath } : null;
@@ -105,6 +112,7 @@ export class CliInstaller {
     const real = this.fs.realpath(path);
     const mine = this.o.bundled ? this.fs.realpath(this.o.bundled) : null;
     if (mine && real === mine) return { path, kind: "bundled", target, onPath };
+    if (owner && real === owner) return { path, kind: "app", target, onPath };
     const abs = resolve(dirname(path), target);
     // A link into an app bundle that is gone, or not this app's.
     if (APP_LINK.test(abs) && (real === null || mine !== null)) return { path, kind: "stale", target, onPath };
@@ -113,6 +121,8 @@ export class CliInstaller {
   }
 
   async inspect(): Promise<CliStatus> {
+    const ownerAxe = this.o.owner?.() ?? null;
+    const owner = ownerAxe ? (this.fs.realpath(ownerAxe) ?? ownerAxe) : null;
     const dirs = [...new Set((await this.o.pathDirs()).filter((d) => d.startsWith("/")).map((d) => resolve(d)))];
     const entries: CliEntry[] = [];
     const seen = new Set<string>();
@@ -120,13 +130,13 @@ export class CliInstaller {
       const p = join(d, "axe");
       if (seen.has(p)) continue;
       seen.add(p);
-      const e = this.classify(p, true);
+      const e = this.classify(p, true, owner);
       if (e) entries.push(e);
     }
     for (const p of this.spots) {
       if (seen.has(p)) continue;
       seen.add(p);
-      const e = this.classify(p, false);
+      const e = this.classify(p, false, owner);
       if (e) entries.push(e);
     }
     const onPath = entries.filter((e) => e.onPath);
@@ -141,6 +151,7 @@ export class CliInstaller {
       installed: ours?.path ?? null,
       manual: entries.some((e) => e.kind === "manual"),
       shadow: active && oursOnPath && active.kind !== "bundled" ? { by: active.path, hides: oursOnPath.path } : null,
+      owner: ownerAxe,
       userDir: this.userDir,
       userDirOnPath,
       pathLine: `export PATH="${this.userDir.startsWith(this.o.home + "/") ? "$HOME" + this.userDir.slice(this.o.home.length) : this.userDir}:$PATH"`,
@@ -206,6 +217,7 @@ export class CliInstaller {
   async install(o: CliInstallOptions = {}): Promise<CliInstallResult> {
     const bundled = this.need();
     let st = await this.inspect();
+    if (st.owner) return { outcome: "owned", path: st.owner, status: st };
     const at = (p: string) => st.entries.find((e) => e.path === p);
     const done = async (outcome: "installed" | "already" | "repaired", path: string, backup?: string): Promise<CliInstallResult> => {
       st = await this.inspect();
@@ -248,6 +260,7 @@ export class CliInstaller {
     const bundled = this.need();
     const st = await this.inspect();
     const repaired: string[] = [];
+    if (st.owner) return { repaired, failed: [], status: st };
     const failed: { path: string; error: string }[] = [];
     for (const e of st.entries.filter((x) => x.kind === "stale")) {
       try {

@@ -14,19 +14,39 @@ you should see so a person or an agent can verify the install end to end.
 ## 1. Download and install the DMG
 
 Builds live on [GitHub Releases](https://github.com/popodidi/axe/releases),
-in the same releases as Axe Core (the `axe` binary), in two channels (`desktop/electron-builder.yml`, `.github/workflows/build-desktop.yml`):
+in the same releases as Axe Core (the `axe` binary), as two apps that install
+side by side (`desktop/electron-builder.yml`, `desktop/electron-builder.edge.yml`,
+`.github/workflows/build-desktop.yml`):
 
-| Channel | GitHub release | Asset |
-|---|---|---|
-| **Beta** | `vX.Y.Z` release (`Axe vX.Y.Z`) | `Axe-Desktop-X.Y.Z-arm64.dmg` |
-| **Edge** | the `edge` prerelease (`Axe edge`, the build of `main`'s head) | `Axe-Desktop-<version>-arm64.dmg` |
+| App | GitHub release | Asset | Installs as |
+|---|---|---|---|
+| **Axe** (tested releases) | `vX.Y.Z` release (`Axe vX.Y.Z`) | `Axe-Desktop-X.Y.Z-arm64.dmg` | `/Applications/Axe.app` |
+| **Axe Edge** (every `main` build) | the `edge` prerelease (`Axe edge`) | `Axe-Edge-<version>-arm64.dmg` | `/Applications/Axe Edge.app` |
 
-1. Download the `.dmg` for your chosen channel (Beta for tested releases; Edge
-   for the latest `main` build).
-2. Open the `.dmg` and drag **Axe** into `/Applications` (this replaces an existing installation in-place, preserving profiles, settings, and Keychain credentials).
+Each app keeps its own data (`~/Library/Application Support/Axe Desktop` and
+`.../Axe Edge`), Keychain item, `launchd` agents (`io.axe-os.*` and
+`io.axe-os.edge.*`), local server port (`8790` and `8791`) and pairing link
+scheme (`axe-desktop://` and `axe-desktop-edge://`); `desktop/src/main/app-identity.ts`
+lists them.
+
+1. Download the `.dmg` of the app you want (or both).
+2. Open the `.dmg` and drag the app into `/Applications`. A newer Axe replaces
+   the old one in place, keeping profiles, settings and Keychain credentials.
+   Axe was called `Axe Desktop.app` before: drag in `Axe.app`, open it once
+   (it keeps the same profiles, settings and keys and moves its local
+   daemons to the new app), then delete `Axe Desktop.app`. An `Axe Desktop.app`
+   you keep also goes on updating.
 3. Eject the mounted disk image.
 
-**What you should see:** **Axe** appears in `/Applications` (the underlying bundle path stays `/Applications/Axe Desktop.app` for in-place upgrade and Keychain continuity) and contains the bundled binary at `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+**What you should see:** **Axe** (and **Axe Edge**) appear in `/Applications`,
+each with its bundled binary at `<app>/Contents/Resources/bin/axe`; Axe Edge's
+icon is the dark one with the **EDGE** pill.
+
+**First launch of Axe Edge:** if an Axe on this Mac was set to the Edge update
+channel, Axe Edge asks **Import profiles from Axe?** **Import** copies its
+remote profiles (server URL, name and workspaces; API keys are re-entered,
+local profiles stay with Axe) and settings; **Start Fresh** skips it. It asks
+once (`desktop/src/main/edge-import.ts`).
 
 ## 2. First open (unsigned builds)
 
@@ -271,6 +291,10 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   binary split-tree of bundled `canvas.component.v1` presets (`axe.doc`,
   `axe.blob`, `axe.task`, `axe.chat`, `axe.browser`) backed by the shared
   Main-hosted data hub (`@axe-os/data-hub`):
+  - **One visual system:** every preset and the preview modal use the Quiet
+    tokens: rounded, padded, borderless surfaces (task metadata, run rows, run
+    details, blob previews, version history), status as a tinted pill, a dot or
+    text tone, and never a colored left border on a row, card or callout.
   - **Read-only viewers, browser/POC panes & preserved chat:** `axe.doc` (with
     the left `Contents` rail on wide panes and a collapsible `Contents`
     disclosure on narrow panes for Markdown docs, plus `Info | Comments`,
@@ -323,12 +347,16 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     counter, **⌘⌥←/→/↑/↓** or **⌘[** / **⌘]** for focus, **⌘⌃←/→/↑/↓** for
     5% keyboard resize, **⌘⇧Z** for non-destructive **canvas-only** pane zoom
     (keeping Side Chat visible; opening a link or split result restores the split
-    layout), **⌘T** (or **File → New Tab** / **+**) to create and select a fresh
-    blank canvas workspace tab (revealing the canvas alongside chat if Full-area
-    chat hid it), and **⌘W** (or **File → Close Pane**) to close the active
-    canvas pane — or, when the active tab is empty, close that empty tab and
-    select a neighbor while retaining a blank usable canvas when the last tab is
-    removed — without closing or hiding Axe (also when a browser or generated
+    layout), **⌘T** (or **File → New Tab** / **+**) to open global **⌘K**
+    search in new-tab mode: the result you pick opens in a new canvas tab
+    (revealing the canvas alongside chat if Full-area chat hid it), and
+    dismissing the search (**Esc** or a click outside) creates no tab; and
+    **⌘W** (or **File → Close Pane**) to close the active canvas pane. A canvas
+    tab is never left empty beside other tabs: closing a tab's last pane (by
+    you or by an agent) closes the tab and selects its neighbor, as in a
+    browser, while the only open tab stays as an empty canvas with its hints;
+    empty tabs beside others are also dropped when a saved workspace loads.
+    None of this closes or hides Axe (also when a browser or generated
     component view is focused, while respecting open modals and focused text
     inputs; UI view only, preserving underlying resources). Each canvas tab owns
     its own independent split-pane tree, focus, zoom, and preserved component
@@ -356,7 +384,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     configs, and bounded pane UI state
     persist per profile.
 - **Companion:** the chat, one surface in three presentation states that glide
-  smoothly (`desktop/src/renderer/hud-store.ts`, `companion-motion.ts`,
+  smoothly, in and out (hiding from Full glides the whole Full chat out, the
+  show played backwards) (`desktop/src/renderer/hud-store.ts`, `companion-motion.ts`,
   `shared/shortcuts.ts`):
 
 | Form | What it is | Get there |
@@ -524,7 +553,11 @@ axe upgrade
   the symlink path, and the menu bar shows `CLI: /usr/local/bin/axe` (or
   `CLI: ~/.local/bin/axe`).
 - `readlink "$(which axe)"` points to
-  `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+  `/Applications/Axe.app/Contents/Resources/bin/axe`.
+- The `axe` on your `PATH` is Axe's. Axe Edge links it only while Axe is not
+  installed; with Axe installed, Axe Edge's **CLI PATH** says Axe owns it, and
+  there is no `axe-edge` command. Each app's local node puts its own bundled
+  `axe` first on every agent run's `PATH`.
 - `axe --version` prints the bundled binary's version and commit.
 - `axe upgrade` leaves the binary untouched and exits 1 with
   "Error: axe is managed by Axe; update via Axe → Check for
@@ -615,7 +648,7 @@ profile is active at a time: switching to another profile stops this node.
 **Connect from a link:** `axe token pair` on the server's owner CLI (or
 **Nodes** > **Connect Axe** in the portal) prints a one-time
 `axe-desktop://connect?server=<url>&pair=<pairing code>` link: open it on
-the Mac. It opens **Connect to `<host>`?** in Desktop; **Connect profile**
+the Mac (change the scheme to `axe-desktop-edge://` to open it in Axe Edge). It opens **Connect to `<host>`?** in Desktop; **Connect profile**
 trades the pairing code for this Mac's own API key (`POST
 /api/tokens/pairing/redeem`, [API](../reference/api.md#credentials-and-permissions)),
 stores it like a typed key, creates a remote profile for that server and,
@@ -802,7 +835,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.zoom` | `paneId` or `null` | canvas-only zoomed pane in the active tab (`view`) |
 | `workspace.tabRail.placement` | `top`, `left`, `right`, `bottom` | canvas tab rail edge placement, persisted per profile (`view`) |
 | `workspace.tabRail.collapsed` | `true` \| `false` | collapsed icon-rail state for left/right vertical tab rails (`view`) |
-| `workspace.tab.create` (action) | optional `title`, `activate` | creates a fresh blank canvas workspace tab (`view`) |
+| `workspace.tab.create` (action) | optional `title`, `activate` | creates a fresh blank canvas workspace tab for the agent to fill; closing its last pane closes it again, and a new-tab pick or restart drops it if still empty (`view`) |
 | `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
 | `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
@@ -944,12 +977,14 @@ To remove Axe and all local state from a Mac:
          ~/Library/LaunchAgents/io.axe-os.node.plist
    ```
 
-3. **Remove the `axe` PATH symlink** (only if it points into `Axe Desktop.app` or `Axe.app`;
+   For Axe Edge, the labels are `io.axe-os.edge.server` and `io.axe-os.edge.node`.
+
+3. **Remove the `axe` PATH symlink** (only if it points into an Axe app;
    restore `axe.bak` if you previously switched from your own `axe`):
 
    ```sh
    for p in /usr/local/bin/axe ~/.local/bin/axe; do
-     if [ -L "$p" ] && readlink "$p" | grep -Eq "(Axe|Axe Desktop)\.app"; then
+     if [ -L "$p" ] && readlink "$p" | grep -Eq "(Axe|Axe Desktop|Axe Edge)\.app"; then
        rm -f "$p"
        [ -e "${p}.bak" ] && mv "${p}.bak" "$p"
      fi
@@ -959,7 +994,7 @@ To remove Axe and all local state from a Mac:
 4. **Remove the app bundle:**
 
    ```sh
-   rm -rf "/Applications/Axe Desktop.app"
+   rm -rf "/Applications/Axe.app" "/Applications/Axe Desktop.app" "/Applications/Axe Edge.app"
    ```
 
 5. **Remove app data** (optional — delete only if you do not want to keep local
@@ -967,7 +1002,7 @@ To remove Axe and all local state from a Mac:
    `profiles/<id>/server/axe.db` first if needed):
 
    ```sh
-   rm -rf ~/Library/Application\ Support/Axe\ Desktop
+   rm -rf ~/Library/Application\ Support/Axe\ Desktop ~/Library/Application\ Support/Axe\ Edge
    ```
 
 **What you should see:**
@@ -976,5 +1011,6 @@ To remove Axe and all local state from a Mac:
   not found, and `~/Library/LaunchAgents/io.axe-os.*.plist` does not exist.
 - `which axe` either returns nothing or resolves to your own manually installed
   `axe` (restored from `axe.bak` if applicable).
-- `/Applications/Axe Desktop.app` and (if step 5 was run)
-  `~/Library/Application Support/Axe Desktop` no longer exist.
+- `/Applications/Axe.app`, `/Applications/Axe Edge.app` and (if step 5 was
+  run) `~/Library/Application Support/Axe Desktop` and `.../Axe Edge` no
+  longer exist.

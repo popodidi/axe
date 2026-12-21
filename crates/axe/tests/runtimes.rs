@@ -12,13 +12,14 @@ use axe::db;
 use common::{Server, TOKEN};
 use serde_json::{json, Value};
 
-/// Fake CLI: logs `<task or bot> <mode> <runtime env>` to `$RT_OUT/calls`,
-/// then, per files in `$RT_OUT`: `fail` names a log to print before exit 1,
+/// Fake CLI: logs `<task or bot> <mode> <runtime env>` to `$RT_OUT/calls`
+/// and its `PATH` to `$RT_OUT/path`, then, per files in `$RT_OUT`: `fail` names a log to print before exit 1,
 /// `pending` leaves the task waiting an hour (its session stays), `sleep` waits a
 /// second; otherwise the task is done.
 const AGENT: &str = r#"
 out="$RT_OUT"
 printf '%s %s %s %s\n' "${AXE_TASK:-bot:$AXE_BOT}" "$1" "${CLAUDE_CONFIG_DIR:-default}" "${CODEX_HOME:-default}" >> "$out/calls"
+printf '%s\n' "$PATH" > "$out/path"
 [ -e "$out/sleep" ] && sleep 1
 if [ -e "$out/fail" ]; then cat "$(cat "$out/fail")"; exit 1; fi
 [ -n "$AXE_BOT" ] && exit 0
@@ -1039,4 +1040,35 @@ fn codex_runtimes_need_no_agent_entry() {
     std::fs::write(reg_dir.join("codex-9/runtime.toml"), CODEX).unwrap();
     let reg = axe::runtime::Registry::load(&cfg).unwrap();
     assert_eq!(reg.get("codex-9").unwrap().agent, "codex");
+}
+
+/// The node an app starts (`Axe Edge.app/Contents/Resources/bin/axe`) puts
+/// that app's bin directory first on every agent run's `PATH`, ahead of the
+/// node's own harness CLIs and whatever `PATH` it was given (task 4217).
+#[test]
+fn an_app_bundled_node_puts_its_own_bin_dir_first_on_the_run_path() {
+    let rig = Rig::new(&[("claude-1", CLAUDE, "")]);
+    let id = rig.add();
+    let bin = rig.dir.path().join("Axe Edge.app/Contents/Resources/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let axe = bin.join("axe");
+    // A copy, not a link: a link resolves to the build outside the bundle.
+    std::fs::copy(common::BIN, &axe).unwrap();
+    // Another `axe` earlier on the PATH the node was given loses too.
+    let other = rig.dir.path().join("other-bin");
+    std::fs::create_dir_all(&other).unwrap();
+    let given = format!("{}:{}", other.display(), std::env::var("PATH").unwrap());
+    let out = rig.out().display().to_string();
+    let o = rig
+        .srv
+        .node_cmd(&axe, &["--once"], &[("RT_OUT", &out), ("PATH", &given)])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(rig.task(id).state, "done");
+    let path = std::fs::read_to_string(rig.out().join("path")).unwrap();
+    let dirs: Vec<PathBuf> = std::env::split_paths(path.trim()).collect();
+    assert_eq!(dirs[0], bin.canonicalize().unwrap(), "{path}");
+    assert_eq!(dirs.iter().filter(|d| **d == dirs[0]).count(), 1, "{path}");
+    assert!(dirs.contains(&other), "{path}");
 }

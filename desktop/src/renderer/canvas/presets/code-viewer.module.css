@@ -71,7 +71,7 @@
   border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-secondary);
-  font-family: var(--font-sans);
+  font-family: var(--font-body);
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
   font-weight: var(--weight-medium);

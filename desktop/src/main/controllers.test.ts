@@ -93,6 +93,24 @@ describe("ServerController", () => {
     expect(await again.stale(b)).toBe(false);
   });
 
+  // An `Axe Desktop.app` updated in place keeps its path; one installed
+  // as `Axe.app` beside it runs its daemons again from the new path.
+  it("runs its daemons again from the renamed app (Axe Desktop.app to Axe.app)", async () => {
+    const t = setup();
+    const p = t.local("this-mac");
+    await t.server.start(p);
+    await t.node.start(p, { url: "http://127.0.0.1:8790" });
+    expect(await t.server.stale(p)).toBe(false);
+    expect(await t.node.stale(p)).toBe(false);
+    const moved = AXE.replace("Axe Desktop.app", "Axe.app");
+    const server = new ServerController({ fetch: t.fetch, supervisor: t.sup, axe: moved, core: t.core, env: t.env, clock: t.clock });
+    const node = new NodeController({ supervisor: t.sup, axe: moved, core: t.core, env: t.env, clock: t.clock });
+    expect(await server.start(p)).toBe("running");
+    expect(await node.start(p, { url: "http://127.0.0.1:8790" })).toBe("running");
+    expect(await server.stale(p)).toBe(true);
+    expect(await node.stale(p)).toBe(true);
+  });
+
   it("a crash loop fails the start with where its log is", async () => {
     const t = setup();
     t.sup.crashLoop = () => true;

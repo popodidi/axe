@@ -1712,6 +1712,7 @@ export function cliStatus(entries: CliEntry[]): CliStatus {
   return {
     bundled: BUNDLED,
     entries,
+    owner: null,
     active,
     installed: entries.find((e) => e.kind === "bundled")?.path ?? null,
     manual: entries.some((e) => e.kind === "manual"),

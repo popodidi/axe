@@ -195,7 +195,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
               <StatusIcon state="escalated" />
             </span>
             <span className={styles.calloutText}>
-              Awaiting owner action — read-only here. Resolve or approve in Chat or via CLI.
+              Awaiting owner action. Resolve it in chat.
             </span>
           </div>
         )}
