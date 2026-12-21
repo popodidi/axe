@@ -13,6 +13,11 @@
  * - Shifted shortcut is checked before unshifted so `Cmd+Shift+B` / `Ctrl+Shift+B`
  *   never double-fires as `Cmd+B` / `Ctrl+B`.
  * - Escape in full-area mode returns to side chat rather than hiding chat.
+ *
+ * Canvas tab shortcut behavior:
+ * - `Cmd+1` ... `Cmd+8` (macOS) / `Ctrl+1` ... `Ctrl+8` (Windows/Linux) select
+ *   the Nth canvas workspace tab; `Cmd+9` / `Ctrl+9` selects the last tab
+ *   (browser convention). A number beyond the open tab count does nothing.
  */
 
 export type ChatShortcutCommand = "toggle_chat_visibility" | "toggle_chat_layout";
@@ -104,4 +109,32 @@ export function matchChatShortcut(
   if (!isKeyB(input)) return null;
   if (input.shift) return "toggle_chat_layout";
   return "toggle_chat_visibility";
+}
+
+/** Canvas tab number from `Cmd+1` ... `Cmd+9`: 1-8 select that tab, 9 the last. */
+export type TabNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+
+/** Platform-correct keycap for a canvas tab number (`⌘1` / `Ctrl+1`). */
+export function tabNumberKeycap(n: TabNumber, platform?: string): string {
+  return isMacPlatform(platform) ? `⌘${n}` : `Ctrl+${n}`;
+}
+
+/**
+ * Matches `Cmd+1` ... `Cmd+9` (macOS) / `Ctrl+1` ... `Ctrl+9` (elsewhere),
+ * by physical digit row (`code` `Digit1`..`Digit9`) or by `key` `"1"`..`"9"`.
+ * Shift, Alt and the other primary modifier make it no match.
+ */
+export function matchTabNumberShortcut(
+  input: ShortcutKeyInput,
+  opts?: { platform?: string; allowEitherPrimaryMod?: boolean },
+): TabNumber | null {
+  if (input.alt || input.shift) return null;
+  const primary = opts?.allowEitherPrimaryMod
+    ? input.meta !== input.control
+    : isMacPlatform(opts?.platform)
+      ? input.meta && !input.control
+      : input.control && !input.meta;
+  if (!primary) return null;
+  const m = /^Digit([1-9])$/.exec(input.code ?? "") ?? /^([1-9])$/.exec(input.key);
+  return m ? (Number(m[1]) as TabNumber) : null;
 }

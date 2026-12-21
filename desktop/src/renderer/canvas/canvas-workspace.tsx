@@ -31,7 +31,7 @@ import {
 import { useAxe } from "../api";
 import { DotCanvas, reducedMotion as systemReducedMotion } from "../components/dot-canvas";
 import { HudContext, executeChatCommand, type Form, type HudStore } from "../hud-store";
-import { SHORTCUTS, shortcutKeycap } from "../../shared/shortcuts";
+import { SHORTCUTS, matchTabNumberShortcut, shortcutKeycap } from "../../shared/shortcuts";
 import { beginResizeDrag, endResizeDrag, isResizeDragging, onResizeDragEnd, onWorkspaceWidthDelta } from "../resize-drag";
 import { useWorkspace, useWorkspaceStore, type WorkspaceTab } from "../workspace-store";
 import { useCanvasBoxHost } from "./box-host";
@@ -52,6 +52,7 @@ import {
   confirmTabCloseIfDirty,
   createCanvasTabCommand,
   hasBlockingModal,
+  selectCanvasTabCommand,
 } from "./close-active-pane";
 import {
   CloseIcon,
@@ -1238,6 +1239,20 @@ export function CanvasWorkspace({
     });
   }, [api, store, hudStore, profileId, loading]);
 
+  // Canonical select-tab command from Main (Cmd/Ctrl+1..9 in the host window or a focused child view).
+  useEffect(() => {
+    if (!api.onSelectTab) return;
+    return api.onSelectTab((cmd) => {
+      selectCanvasTabCommand({
+        cmd,
+        store,
+        hudStore,
+        activeProfileId: profileId,
+        loading,
+      });
+    });
+  }, [api, store, hudStore, profileId, loading]);
+
   // Keyboard shortcuts for canvas tab creation, split, focus, resize, zoom, close.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1253,6 +1268,26 @@ export function CanvasWorkspace({
         (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
 
       const key = e.key.toLowerCase();
+
+      // ⌘1-⌘9 / Ctrl+1-Ctrl+9 fallback when running outside Electron Main (e.g. browser lab);
+      // works from text inputs too (composer). In Electron, Main intercepts it first.
+      const tabNumber = matchTabNumberShortcut(
+        { key: e.key, code: e.code, meta: e.metaKey, control: e.ctrlKey, shift: e.shiftKey, alt: e.altKey },
+        { allowEitherPrimaryMod: true },
+      );
+      if (tabNumber) {
+        e.preventDefault();
+        if (!e.repeat) {
+          selectCanvasTabCommand({
+            cmd: { tab: tabNumber, source: "shortcut", profileId },
+            store,
+            hudStore,
+            activeProfileId: profileId,
+            loading,
+          });
+        }
+        return;
+      }
 
       // ⌘T / Ctrl+T fallback when running outside Electron Main (e.g. browser lab).
       // In Electron, Main intercepts `before-input-event` with `preventDefault()` so this does not double-fire.

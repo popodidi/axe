@@ -17,7 +17,7 @@ import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction
 import type { ComponentManifest } from "./canvas/contract";
 import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneState } from "./component-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
-import type { ChatShortcutCommand } from "./shortcuts";
+import type { ChatShortcutCommand, TabNumber } from "./shortcuts";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
 export type { MessageEditBody, Result };
@@ -232,6 +232,8 @@ export type AxeApi = {
   onNewTab?(cb: (cmd: NewTabCommand) => void): () => void;
   /** Canonical app-scoped chat visibility/layout shortcut from Main (host window or focused child view). */
   onChatShortcut?(cb: (cmd: ChatShortcutEvent) => void): () => void;
+  /** Canonical select-canvas-tab command from Main (Cmd/Ctrl+1..9 in the host window or a focused child view). */
+  onSelectTab?(cb: (cmd: SelectTabCommand) => void): () => void;
   /** Moves native Electron keyboard focus back to the host window (e.g. when opening chat from a focused browser WebContentsView). */
   focusHost?(): void;
 
@@ -279,6 +281,15 @@ export type CloseActivePaneCommand = {
 export type NewTabCommand = {
   source: "menu" | "shortcut" | "child-view";
   /** Active profile at dispatch time (prevents cross-profile creation during switch). */
+  profileId: string | null;
+};
+
+/** Canonical select-canvas-tab command (Cmd/Ctrl+1..9) dispatched from Main to the renderer. */
+export type SelectTabCommand = {
+  /** 1-8 select that tab; 9 selects the last tab. */
+  tab: TabNumber;
+  source: "shortcut" | "child-view";
+  /** Active profile at dispatch time (prevents cross-profile switching during a profile switch). */
   profileId: string | null;
 };
 
@@ -394,6 +405,7 @@ export const CH = {
   closeActivePane: "axe:close-active-pane",
   newTab: "axe:new-tab",
   chatShortcut: "axe:chat-shortcut",
+  selectTab: "axe:select-tab",
   focusHost: "axe:focus-host",
   rcCall: "axe:rc-call",
   rcReply: "axe:rc-reply",

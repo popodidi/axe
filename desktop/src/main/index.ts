@@ -31,8 +31,8 @@ import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
-import { BLOB_SCHEME, CH, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SettingsSection } from "../shared/ipc";
-import { matchChatShortcut, type ChatShortcutCommand } from "../shared/shortcuts";
+import { BLOB_SCHEME, CH, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
+import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
 import { APP_DISPLAY_NAME, resolveUserDataPath } from "./app-identity";
 import { AppMenu, updateDialogSpec } from "./app-menu";
 import { isClosePaneShortcut, isNewTabShortcut } from "./close-pane-shortcut";
@@ -128,6 +128,7 @@ let localStt: LocalStt | undefined;
 let onCloseActivePaneShortcut: (() => void) | null = null;
 let onNewTabShortcut: (() => void) | null = null;
 let onChatShortcut: ((command: ChatShortcutCommand) => void) | null = null;
+let onSelectTabShortcut: ((tab: TabNumber) => void) | null = null;
 /** Set once Desktop is really quitting: closing the window then closes it. */
 let quitting = false;
 
@@ -229,6 +230,12 @@ function createWindow() {
       return;
     }
     if (input.type === "keyDown") {
+      const tab = matchTabNumberShortcut(input);
+      if (tab) {
+        e.preventDefault();
+        if (!input.isAutoRepeat) onSelectTabShortcut?.(tab);
+        return;
+      }
       const chatCmd = matchChatShortcut(input);
       if (chatCmd) {
         e.preventDefault();
@@ -475,6 +482,12 @@ app.whenReady().then(async () => {
     send(CH.chatShortcut, { command, source } satisfies ChatShortcutEvent);
   };
   onChatShortcut = (command) => dispatchChatShortcut(command, "shortcut");
+  const dispatchSelectTab = (tab: TabNumber, source: SelectTabCommand["source"]) => {
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    const profileId = activator.state.activeId ?? store.activeId ?? null;
+    send(CH.selectTab, { tab, source, profileId } satisfies SelectTabCommand);
+  };
+  onSelectTabShortcut = (tab) => dispatchSelectTab(tab, "shortcut");
   const focusMainIfActive = () => {
     if (win && !win.isDestroyed() && win.isFocused()) {
       win.webContents.focus();
@@ -682,6 +695,7 @@ app.whenReady().then(async () => {
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
     onNewTab: () => dispatchNewTab("child-view"),
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
+    onSelectTab: (tab) => dispatchSelectTab(tab, "child-view"),
     onFocusedViewDestroyed: focusMainIfActive,
   });
   componentViews = new ComponentViewManager({
@@ -705,6 +719,7 @@ app.whenReady().then(async () => {
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
     onNewTab: () => dispatchNewTab("child-view"),
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
+    onSelectTab: (tab) => dispatchSelectTab(tab, "child-view"),
     onFocusedViewDestroyed: focusMainIfActive,
   });
   if (hooks) {
