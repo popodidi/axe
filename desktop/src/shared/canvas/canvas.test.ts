@@ -7,7 +7,7 @@ import { createHud } from "../../renderer/hud-store";
 import { dispatchAppLink, parseAppLink } from "../../renderer/link-router";
 import { createWorkspaceStore } from "../../renderer/workspace-store";
 import { MockApi } from "../../test/mock-api";
-import { CANVAS_COMPONENT_SCHEMA_VERSION, validateManifest } from "./contract";
+import { CANVAS_COMPONENT_SCHEMA_VERSION, isStoreManifestUpdate, storeManifestDocPath, validateManifest } from "./contract";
 import { AXE_BROWSER_MANIFEST, AXE_DOC_MANIFEST, createDefaultRegistry, OPS_PULSE_CONTRACT_FIXTURE } from "./presets";
 import { collectPaneIds, computeMinCanvasSize, findDirectionalNeighbor } from "./split-tree";
 
@@ -127,6 +127,59 @@ describe("canvas.component.v1 unified contract", () => {
     });
     expect(invalid.ok).toBe(false);
     if (!invalid.ok) expect(invalid.error.code).toBe("rc_invalid");
+  });
+});
+
+describe("Tier-2 live dev: bundle SHA remount and store update detection", () => {
+  const NEXT_REF = `blob:${"a".repeat(64)}`;
+
+  it("stamps the pane's entryRef and remounts on a new bundle at the same semver", () => {
+    const registry = createDefaultRegistry();
+    expect(registry.registerStore(OPS_PULSE_CONTRACT_FIXTURE).ok).toBe(true);
+    const created = registry.createInstance("p1", "ops-pulse", {}, {}, "doc:components/ops-pulse/manifest.json");
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const pane = created.value;
+    expect(pane.entryRef).toBe(OPS_PULSE_CONTRACT_FIXTURE.entry.kind === "blob" ? OPS_PULSE_CONTRACT_FIXTURE.entry.ref : "");
+
+    // Config-only tweak stays live.
+    const live = registry.configureInstance(pane, { mode: "patch", config: { since: "7d" } });
+    expect(live.ok && live.value.applied).toBe("live");
+
+    // Same semver, new bundle: remount, and the new ref sticks.
+    const sameVersion = registry.configureInstance(pane, { mode: "patch", version: pane.version, entryRef: NEXT_REF });
+    expect(sameVersion.ok && sameVersion.value.applied).toBe("remount");
+    expect(sameVersion.ok && sameVersion.value.instance.entryRef).toBe(NEXT_REF);
+    if (!sameVersion.ok) return;
+
+    // Reloading the same manifest again is live (nothing changed).
+    const again = registry.configureInstance(sameVersion.value.instance, { mode: "patch", version: pane.version, entryRef: NEXT_REF });
+    expect(again.ok && again.value.applied).toBe("live");
+
+    // Bundled presets carry no entryRef.
+    const doc = registry.createInstance("d1", "axe.doc", { path: "a.md" });
+    expect(doc.ok && doc.value.entryRef).toBeUndefined();
+  });
+
+  it("parses doc manifest refs", () => {
+    expect(storeManifestDocPath("doc:components/x/manifest.json")).toBe("components/x/manifest.json");
+    expect(storeManifestDocPath(" doc: a.json ")).toBe("a.json");
+    expect(storeManifestDocPath("doc:")).toBeNull();
+    expect(storeManifestDocPath("blob:abc")).toBeNull();
+    expect(storeManifestDocPath(undefined)).toBeNull();
+  });
+
+  it("flags an update only for a valid same-id store manifest with a new bundle or version", () => {
+    const m = OPS_PULSE_CONTRACT_FIXTURE;
+    const doc = (patch: Record<string, unknown>) => JSON.stringify({ ...m, ...patch });
+    expect(isStoreManifestUpdate(m, JSON.stringify(m))).toBe(false);
+    expect(isStoreManifestUpdate(m, doc({ entry: { kind: "blob", ref: NEXT_REF } }))).toBe(true);
+    expect(isStoreManifestUpdate(m, doc({ version: "2.0.1" }))).toBe(true);
+    // A different component, a bundled claim, broken JSON or no doc: no pill.
+    expect(isStoreManifestUpdate(m, doc({ id: "other", entry: { kind: "blob", ref: NEXT_REF } }))).toBe(false);
+    expect(isStoreManifestUpdate(m, doc({ source: "bundled", entry: { kind: "blob", ref: NEXT_REF } }))).toBe(false);
+    expect(isStoreManifestUpdate(m, "{not json")).toBe(false);
+    expect(isStoreManifestUpdate(m, undefined)).toBe(false);
   });
 });
 

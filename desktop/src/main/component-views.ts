@@ -30,17 +30,20 @@ import {
   COMPONENT_SANDBOX_CSP,
   isTouchScopeAuthorized,
   MAX_COMPONENT_BUNDLE_BYTES,
+  MAX_INSPECT_BLOCKED_EVENTS,
   validateOpenResourceRef,
   validateTier2ViewSpec,
   type ComponentBlockedEvent,
   type ComponentBounds,
   type ComponentEvent,
   type ComponentMountOptions,
+  type ComponentPaneDiagnostics,
   type ComponentPaneState,
   type HostToSandboxMessage,
   type SandboxToHostMessage,
 } from "../shared/component-sandbox";
 import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
+import { SANDBOX_TOKENS_CSS } from "./component-sandbox-tokens";
 import type { Result } from "../shared/ipc";
 import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
@@ -163,27 +166,13 @@ const BLOB_REF_RE = /^blob:([0-9a-f]{64})$/;
 const DOC_REF_RE = /^doc:(.+)$/;
 
 const SANDBOX_HTML = `<!doctype html>
-<html>
+<html data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${COMPONENT_SANDBOX_CSP}">
-<style>
-  :root { color-scheme: dark light; }
-  html, body, #root {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    height: 100%;
-    overflow: auto;
-    box-sizing: border-box;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-    background: transparent;
-  }
-  body[data-theme="dark"] { color: #e8e8e8; background: #242424; }
-  body[data-theme="light"] { color: #1a1a1a; background: #ffffff; }
-</style>
+<link rel="stylesheet" href="axe-component://sandbox/tokens.css">
 </head>
-<body>
+<body data-theme="dark">
 <div id="root"></div>
 <script src="axe-component://sandbox/bootstrap.js"></script>
 </body>
@@ -224,6 +213,7 @@ const SANDBOX_BOOTSTRAP_JS = `(() => {
 
   function applyTheme(t) {
     env.theme = t === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", env.theme);
     document.body.setAttribute("data-theme", env.theme);
   }
 
@@ -406,6 +396,28 @@ const SANDBOX_BOOTSTRAP_JS = `(() => {
   window.postMessage({ type: "__axe_sandbox_ready__" }, "*");
 })();`;
 
+/** The static files `axe-component://sandbox/` serves; anything else is a 404. */
+export function sandboxAsset(url: string): { body: string; contentType: string } | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.hostname !== "sandbox") return null;
+  switch (u.pathname) {
+    case "/":
+    case "/index.html":
+      return { body: SANDBOX_HTML, contentType: "text/html; charset=utf-8" };
+    case "/tokens.css":
+      return { body: SANDBOX_TOKENS_CSS, contentType: "text/css; charset=utf-8" };
+    case "/bootstrap.js":
+      return { body: SANDBOX_BOOTSTRAP_JS, contentType: "text/javascript; charset=utf-8" };
+    default:
+      return null;
+  }
+}
+
 function defaultConfigurePartition(partition: string, onNetworkBlocked: (url: string) => void): void {
   const ses = session.fromPartition(partition);
   // Zero browser permissions (no mic, camera, geo, clipboard, notifications, etc.).
@@ -416,23 +428,11 @@ function defaultConfigurePartition(partition: string, onNetworkBlocked: (url: st
   // Serve only the static sandbox bootstrap over `axe-component://sandbox/`.
   try {
     ses.protocol.handle("axe-component", (req) => {
-      const u = new URL(req.url);
-      if (u.hostname === "sandbox" && (u.pathname === "/" || u.pathname === "/index.html")) {
-        return new Response(SANDBOX_HTML, {
+      const asset = sandboxAsset(req.url);
+      if (asset) {
+        return new Response(asset.body, {
           status: 200,
-          headers: {
-            "content-type": "text/html; charset=utf-8",
-            "content-security-policy": COMPONENT_SANDBOX_CSP,
-          },
-        });
-      }
-      if (u.hostname === "sandbox" && u.pathname === "/bootstrap.js") {
-        return new Response(SANDBOX_BOOTSTRAP_JS, {
-          status: 200,
-          headers: {
-            "content-type": "text/javascript; charset=utf-8",
-            "content-security-policy": COMPONENT_SANDBOX_CSP,
-          },
+          headers: { "content-type": asset.contentType, "content-security-policy": COMPONENT_SANDBOX_CSP },
         });
       }
       return new Response("Not Found", { status: 404 });
@@ -812,6 +812,19 @@ export class ComponentViewManager {
       });
     }
     return out;
+  }
+
+  /** Sandbox diagnostics for one pane, or null when Main has no view for it. */
+  paneDiagnostics(paneId: string): ComponentPaneDiagnostics | null {
+    const m = this.views.get(paneId);
+    if (!m) return null;
+    return {
+      status: m.state.status,
+      error: m.state.error,
+      entryRef: m.manifest.entry.kind === "blob" ? m.manifest.entry.ref : "",
+      blockedEvents: m.state.blockedEvents.slice(-MAX_INSPECT_BLOCKED_EVENTS),
+      activeSubscriptions: m.subs.size,
+    };
   }
 
   inspect(): ComponentViewDiagnostics {

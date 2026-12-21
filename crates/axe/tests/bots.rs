@@ -358,6 +358,105 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
     assert!(meta["files"]["unavailable"].is_string(), "{meta}");
 }
 
+/// SQLite VM steps `f` runs on `conn` (its progress handler).
+fn vm_steps(conn: &rusqlite::Connection, f: impl FnOnce()) -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let n = std::sync::Arc::new(AtomicU64::new(0));
+    let counter = std::sync::Arc::clone(&n);
+    conn.progress_handler(
+        1,
+        Some(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            false
+        }),
+    );
+    f();
+    conn.progress_handler(1, None::<fn() -> bool>);
+    n.load(Ordering::Relaxed)
+}
+
+/// The server's scheduler asks which bots are ready four times a second,
+/// and each Telegram typing loop asks for its live chats twice a second
+/// (task 4276: a live scheduler grew to a third of a core as one bot's
+/// contexts multiplied a scan of its every run). With no wake due, neither
+/// grows with the bot's run history or its number of contexts.
+#[test]
+fn ready_and_live_chats_do_not_grow_with_run_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
+    bot::create(&mut conn, &Actor::new("human"), &new_bot("b"), T0).unwrap();
+    let c = claim(&mut conn, "b", T0).unwrap();
+    finish(&conn, c.run, 0, T0 + 1);
+    let id: i64 = conn
+        .query_row("SELECT id FROM bots WHERE name='b'", [], |r| r.get(0))
+        .unwrap();
+    let at = bot::ts(T0);
+    // `contexts` more contexts, each with `runs` ended runs and a wake due
+    // a day later.
+    let grow = |conn: &rusqlite::Connection, contexts: usize, runs: usize| {
+        let conn = conn.unchecked_transaction().unwrap();
+        for _ in 0..contexts {
+            conn.execute(
+                "INSERT INTO bot_contexts (bot_id, context_key, channel, created_at)
+                 VALUES (?1, lower(hex(randomblob(8))), 'background', ?2)",
+                rusqlite::params![id, at],
+            )
+            .unwrap();
+            let ctx = conn.last_insert_rowid();
+            for _ in 0..runs {
+                conn.execute(
+                    "INSERT INTO bot_runs (bot_id, agent, mode, claim, dispatcher, generation,
+                       started_at, ended_at, context_id)
+                     VALUES (?1, 'fake', 'fresh', 'c', 'd', 'g', ?2, ?2, ?3)",
+                    rusqlite::params![id, at, ctx],
+                )
+                .unwrap();
+            }
+            conn.execute(
+                "INSERT INTO bot_wakes (bot_id, kind, key, due_at, created_at, actor, context_id)
+                 VALUES (?1, 'wake', lower(hex(randomblob(8))), ?2, ?3, 'human', ?4)",
+                rusqlite::params![id, bot::ts(T0 + 86_400), at, ctx],
+            )
+            .unwrap();
+        }
+        conn.commit().unwrap();
+    };
+    let steps = |conn: &rusqlite::Connection| {
+        let ready = vm_steps(conn, || {
+            assert!(bot::ready(conn, T0 + 60).unwrap().is_empty());
+            assert!(bot::ready_contexts_ms(conn, "b", (T0 + 60) * 1000)
+                .unwrap()
+                .is_empty());
+        });
+        let chats = vm_steps(conn, || {
+            assert!(axe::channel::live_chats(conn, "b").unwrap().is_empty());
+        });
+        (ready, chats)
+    };
+    grow(&conn, 4, 50);
+    let (ready, chats) = steps(&conn);
+    // Ten times the contexts and over a hundred times the runs.
+    grow(&conn, 36, 600);
+    let (ready_big, chats_big) = steps(&conn);
+    // Per context, a few index lookups: not one per run.
+    assert!(
+        ready_big < ready + 36 * 200,
+        "ready: {ready} -> {ready_big} VM steps"
+    );
+    assert!(
+        chats_big < chats + 36 * 50,
+        "live chats: {chats} -> {chats_big} VM steps"
+    );
+    // A due wake still makes the bot and its context ready.
+    assert_eq!(bot::ready(&conn, T0 + 86_400).unwrap(), ["b"]);
+    assert_eq!(
+        bot::ready_contexts_ms(&conn, "b", (T0 + 86_400) * 1000)
+            .unwrap()
+            .len(),
+        40
+    );
+}
+
 #[test]
 fn burst_debounce_delivers_one_run_and_caps_at_fifteen_seconds() {
     let dir = tempfile::tempdir().unwrap();

@@ -15,7 +15,7 @@ import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, 
 import type { UpdateState } from "./updates";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
 import type { ComponentManifest } from "./canvas/contract";
-import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneState } from "./component-sandbox";
+import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneDiagnostics, ComponentPaneState } from "./component-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import type { ChatShortcutCommand, TabNumber } from "./shortcuts";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
@@ -92,6 +92,8 @@ export type AxeApi = {
   // Main-managed isolated WebContentsView Tier-2 generated components (Phase 3).
   componentLoadManifest?(manifestRef: string): Promise<Result<ComponentManifest>>;
   componentMount?(paneId: string, opts: ComponentMountOptions): Promise<Result<ComponentPaneState>>;
+  /** Live sandbox diagnostics for a pane; `null` when Main has no view mounted for it. */
+  componentInspect?(paneId: string): Promise<Result<ComponentPaneDiagnostics | null>>;
   componentUpdateConfig?(paneId: string, next: { configRev: number; config: Record<string, unknown>; bindings: Record<string, unknown> }): void;
   componentUpdateEnv?(paneId: string, patch: { theme?: "dark" | "light"; reducedMotion?: boolean; focused?: boolean; visible?: boolean }): void;
   componentSetBounds?(paneId: string, bounds: ComponentBounds, visible: boolean): void;
@@ -329,6 +331,7 @@ export const CH = {
   browserEvent: "axe:browser-event",
   componentLoadManifest: "axe:component-load-manifest",
   componentMount: "axe:component-mount",
+  componentInspect: "axe:component-inspect",
   componentUpdateConfig: "axe:component-update-config",
   componentUpdateEnv: "axe:component-update-env",
   componentSetBounds: "axe:component-set-bounds",

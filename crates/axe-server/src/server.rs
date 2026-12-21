@@ -6054,7 +6054,13 @@ fn runtime_login(
         if let Some(e) = v["error"].as_str() {
             bail!("{e}");
         }
-        axe_core::info!("axe server: runtime {runtime}: device login started");
+        // A login already running on the node comes back as it is
+        // (`"resumed"`): its link and code still work.
+        let resumed = v["resumed"] == true;
+        axe_core::info!(
+            "axe server: runtime {runtime}: device login {}",
+            if resumed { "resumed" } else { "started" }
+        );
         let output = v["output"].as_str().unwrap_or("");
         let device = Some(device_view(output));
         let (text, form) = if v["code"] != true {
@@ -6084,6 +6090,12 @@ fn runtime_login(
                 ),
                 f,
             )
+        };
+        let text = match resumed {
+            true => format!(
+                "A sign-in of runtime {runtime} is already running: here it is again.\n\n{text}"
+            ),
+            false => text,
         };
         let LoginVia::Telegram {
             bot,
