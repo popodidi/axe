@@ -283,7 +283,7 @@ const opener = (m: Model, page: Page): Locator => {
 async function goTo(m: Model, page: Page, view: View) {
   if (m.view === view) return;
   await openView(page, viewLabel[view]);
-  await motion();
+  await motion(page);
   Object.assign(m, { view, task: null, bot: false });
 }
 
@@ -293,9 +293,16 @@ let running: MockServer | null = null;
  * Lets a pane open or close: the portal ends that motion on its own clock
  * (a frame, then a --duration-layout timer, 275 ms), so the paused clock
  * runs a frame and then past the timer, the page settling in between.
+ * React commits each phase, and arms its frame or timer, on the page's own
+ * schedule: one that lands after an advance here is armed on a clock that
+ * already moved past it. So the clock then runs on, a frame at a time,
+ * until no pane is mid-motion (at most 1 s).
  */
-async function motion() {
-  for (const ms of [20, 300]) await running!.sched!.advance(ms);
+async function motion(page: Page) {
+  const sched = running!.sched!;
+  for (const ms of [20, 300]) await sched.advance(ms);
+  const moving = page.locator("[data-slide-pane][data-phase]");
+  for (let ran = 0; ran < 1000 && (await moving.count()) > 0; ran += 20) await sched.advance(20);
 }
 
 /** The bot pane's Settings tab (where Archive lives), opened from the Bots list. */
@@ -314,7 +321,7 @@ async function openBotPane(m: Model, page: Page) {
   // The pane slides in like the task pane (slide-pane.tsx) on the page's
   // clock: run its motion only once it has mounted, or it stays closed.
   await expect(botPane(page)).toHaveAttribute("data-slide-pane", "inline");
-  await motion();
+  await motion(page);
   await botPane(page).getByRole("tab", { name: /settings/i }).click();
   await expect(archiveCard(page)).toBeVisible();
   m.bot = true;
@@ -336,8 +343,8 @@ abstract class Step implements fc.AsyncCommand<Model, Real> {
   private async step(m: Model, r: Real) {
     const from = stateOf(m);
     await this.act(m, r);
-    // Every step ends with the page's motion run out (a fixed amount of its clock).
-    await motion();
+    // Every step ends with the page's motion run out.
+    await motion(r.page);
     cov.transition(from, this.name, stateOf(m));
     if (m.width === 390) cov.state("phone");
     if (!m.streamUp) cov.state("stream:down");
