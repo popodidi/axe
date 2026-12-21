@@ -28,7 +28,7 @@
   padding: var(--space-snug) var(--space-2);
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--surface-1);
+  background: var(--canvas-inset-bg);
   text-align: left;
   width: 100%;
   cursor: pointer;
@@ -40,7 +40,7 @@
 /* Keyboard focus takes the hover fill, never a ring (axe-design.md). */
 .runRow:hover,
 .runRow:focus-visible {
-  background: var(--surface-hover);
+  background: var(--canvas-inset-hover);
   outline: none;
 }
 
@@ -230,7 +230,7 @@
   gap: var(--space-2);
   padding: var(--space-snug) var(--space-2);
   border-radius: var(--radius-md);
-  background: var(--surface-1);
+  background: var(--canvas-inset-bg);
   overflow: auto;
   min-width: 0;
   min-height: 0;
@@ -375,7 +375,7 @@
   margin: var(--space-half) 0 0;
   padding: var(--space-1);
   border-radius: var(--radius-sm);
-  background: var(--surface-1);
+  background: var(--canvas-inset-bg);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
@@ -536,7 +536,8 @@
 .promptRendered {
   padding: var(--space-1);
   border-radius: var(--radius-sm);
-  background: var(--surface-1);
+  /* Sits inside the inset details rail: one step back toward the pane. */
+  background: var(--surface-overlay);
   max-height: calc(var(--space-8) * 3);
   overflow: auto;
 }
