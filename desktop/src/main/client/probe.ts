@@ -20,7 +20,7 @@ import type { BridgeConfig } from "./client-bridge";
 import { withLocalNetworkHint } from "../local-network";
 
 /** Why a profile with no API key on this Mac cannot connect, and how to sign in. */
-export const NO_KEY = "No API key is stored for this profile on this Mac. Sign in again: paste an API key in Settings, or open a pairing link from axe token pair.";
+export const NO_KEY = "No API key is stored for this profile on this Mac. Sign in again: paste an API key in Settings, or open a pairing link from the server.";
 
 /** Features the HUD uses, by capability. */
 const WANTED = [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm];
