@@ -7,15 +7,27 @@
  * bridge, syncs DIP bounds/visibility, delivers live config updates without
  * remounting, and renders a calm recovery view if the sandbox process crashes
  * or fails to load.
+ *
+ * Live dev: a new bundle (`entry.ref`) remounts the pane even at the same
+ * semver. The header's Reload re-fetches the store manifest and remounts; when
+ * the manifest doc moves past the mounted bundle, an "Update available" pill
+ * offers the same reload instead of swapping the view mid-read.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@axe-os/ui";
 import { nativeSlotBounds } from "../../../shared/browser";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import {
+  isStoreManifestUpdate,
+  storeManifestDocPath,
+  type CanvasBoxHost,
+  type PaneInstance,
+} from "../../../shared/canvas/contract";
 import type { ComponentBounds, ComponentPaneState } from "../../../shared/component-sandbox";
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { noteChildViewFocus } from "../../key-scope";
+import { PaneHeaderSlot } from "../pane-header-slot";
+import { ReloadIcon } from "../pane-icons";
 import styles from "./generated-component-pane.module.css";
 
 function boundsEqual(a: ComponentBounds | null, b: ComponentBounds): boolean {
@@ -27,11 +39,15 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
   const workspace = useWorkspaceStore();
   const registered = workspace.getState().registry.get(pane.componentId);
   const manifest = registered?.manifest;
+  const entryRef = manifest?.entry.kind === "blob" ? manifest.entry.ref : undefined;
+  const manifestDocPath = storeManifestDocPath(pane.manifestRef);
 
   const [compState, setCompState] = useState<ComponentPaneState | null>(null);
   const [mountError, setMountError] = useState<string | null>(null);
   const [mountSeq, setMountSeq] = useState(0);
   const [visible, setVisible] = useState<boolean>(host.visible);
+  const [reloading, setReloading] = useState(false);
+  const [storeDocContent, setStoreDocContent] = useState<string | undefined>(undefined);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const lastBoundsRef = useRef<ComponentBounds | null>(null);
@@ -48,6 +64,50 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
   const effectiveError = missingManifestError ?? mountError ?? compState?.error ?? null;
   const hasError = !!effectiveError || compState?.status === "error" || compState?.status === "crashed";
   const shouldShowNative = visible && !hasError;
+
+  // Watch the store manifest doc so the header can offer a newer bundle.
+  useEffect(() => {
+    if (!manifestDocPath) return;
+    return host.hub.subscribe({ kind: "doc.detail", path: manifestDocPath }, (snap) => {
+      if (snap.status === "ready" && snap.doc) setStoreDocContent(snap.doc.content);
+    });
+  }, [host, manifestDocPath]);
+  const updateAvailable = !!manifest && isStoreManifestUpdate(manifest, storeDocContent);
+
+  // Re-fetch the store manifest (when the pane has one) and remount.
+  const reload = useCallback(async () => {
+    setReloading(true);
+    setMountError(null);
+    setCompState(null);
+    try {
+      if (pane.manifestRef && api.componentLoadManifest) {
+        const loaded = await api.componentLoadManifest(pane.manifestRef);
+        const ws = workspace.getState();
+        const failure = !loaded.ok
+          ? loaded.error
+          : loaded.value.id !== pane.componentId
+            ? `manifest id ${loaded.value.id} does not match component ${pane.componentId}`
+            : null;
+        if (failure || !loaded.ok) {
+          setMountError(failure ?? "Unable to load the component manifest.");
+          return;
+        }
+        const registeredNext = ws.registry.registerStore(loaded.value);
+        if (!registeredNext.ok) {
+          setMountError(registeredNext.error.message);
+          return;
+        }
+        ws.configurePane(pane.paneId, {
+          mode: "patch",
+          version: loaded.value.version,
+          ...(loaded.value.entry.kind === "blob" ? { entryRef: loaded.value.entry.ref } : {}),
+        });
+      }
+      setMountSeq((n) => n + 1);
+    } finally {
+      setReloading(false);
+    }
+  }, [api, pane.componentId, pane.manifestRef, pane.paneId, workspace]);
 
   // Forward live config/bindings updates without remounting.
   useEffect(() => {
@@ -154,9 +214,9 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
       mountedRef.current = false;
       api.componentDestroy?.(pane.paneId);
     };
-    // Intentionally remount ONLY when paneId, manifest entry/version, or explicit reload changes.
+    // Intentionally remount ONLY when paneId, manifest bundle/version, or explicit reload changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, pane.paneId, manifest?.id, manifest?.version, mountSeq]);
+  }, [api, pane.paneId, manifest?.id, manifest?.version, entryRef, mountSeq]);
 
   // Keep native `WebContentsView` bounds synced on resize/scroll/layout changes.
   // Hide synchronously before paint; defer hidden -> visible re-attach until after paint.
@@ -215,8 +275,38 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
     );
   }
 
+  const headerActions = (
+    <>
+      {updateAvailable && (
+        <button
+          type="button"
+          className={styles.updatePill}
+          data-testid={`generated-update-${pane.paneId}`}
+          title="A newer version is saved in the store. Reload to show it."
+          disabled={reloading}
+          onClick={() => void reload()}
+        >
+          <span className={styles.updateDot} aria-hidden="true" />
+          Update available
+        </button>
+      )}
+      <button
+        type="button"
+        className={styles.headerBtn}
+        data-testid={`generated-header-reload-${pane.paneId}`}
+        aria-label="Reload component"
+        title={pane.manifestRef ? "Reload from the store" : "Reload component"}
+        disabled={reloading}
+        onClick={() => void reload()}
+      >
+        <ReloadIcon className={styles.headerIcon} />
+      </button>
+    </>
+  );
+
   return (
     <div className={styles.root} data-testid={`generated-component-${pane.paneId}`} data-status={compState?.status ?? "loading"}>
+      <PaneHeaderSlot extraActions={headerActions} />
       <div ref={viewportRef} className={styles.viewport} data-testid={`generated-viewport-${pane.paneId}`}>
         {hasError && (
           <div className={styles.fallback} data-testid={`generated-error-${pane.paneId}`} role="alert">
@@ -227,11 +317,8 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
             <Button
               size="sm"
               data-testid={`generated-reload-${pane.paneId}`}
-              onClick={() => {
-                setMountError(null);
-                setCompState(null);
-                setMountSeq((n) => n + 1);
-              }}
+              disabled={reloading}
+              onClick={() => void reload()}
             >
               Reload component
             </Button>

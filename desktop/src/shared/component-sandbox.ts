@@ -9,9 +9,10 @@
 import type { TouchScope, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { ComponentManifest, PaneBadge, ReadinessState, RequestedCapability, ResourceOpenRef } from "./canvas/contract";
 
-/** Strict all-channel CSP enforced on every generated component sandbox. */
+/** Strict all-channel CSP enforced on every generated component sandbox
+ * (`'self'` styles: the Quiet `axe-component://sandbox/tokens.css`). */
 export const COMPONENT_SANDBOX_CSP =
-  "default-src 'none'; script-src 'self' blob:; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; navigate-to 'none'; frame-src 'none'";
+  "default-src 'none'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; navigate-to 'none'; frame-src 'none'";
 
 /** Max generated component JS bundle size loaded from `blob:<sha256>` (2 MiB). */
 export const MAX_COMPONENT_BUNDLE_BYTES = 2 * 1024 * 1024;
@@ -73,6 +74,20 @@ export type ComponentPaneState = {
   activeSubscriptions: number;
   pausedSubscriptions: number;
   blockedEvents: ComponentBlockedEvent[];
+};
+
+/** Most recent blocked events `workspace.pane.inspect` returns per pane. */
+export const MAX_INSPECT_BLOCKED_EVENTS = 10;
+
+/** Live sandbox diagnostics for one mounted pane (`workspace.pane.inspect`). */
+export type ComponentPaneDiagnostics = {
+  status: ComponentPaneStatus;
+  error: string | null;
+  /** The `blob:<sha256>` bundle the sandbox is running. */
+  entryRef: string;
+  /** Newest last, at most `MAX_INSPECT_BLOCKED_EVENTS`. */
+  blockedEvents: ComponentBlockedEvent[];
+  activeSubscriptions: number;
 };
 
 export type ComponentMountOptions = {

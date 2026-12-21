@@ -53,3 +53,99 @@
   font-family: var(--font-mono);
   font-size: var(--text-caption);
 }
+
+/* Header controls projected through PaneHeaderSlot; same metrics as the
+   shared pane actions (canvas-workspace.module.css .actionBtn). */
+.headerBtn {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--canvas-action-size);
+  height: var(--canvas-action-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover),
+    transform var(--transition-hover);
+}
+
+.headerBtn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.headerBtn:active:not(:disabled) {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  transform: scale(var(--press-scale));
+}
+
+.headerBtn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  box-shadow: var(--canvas-action-focus-edge);
+  outline: none;
+}
+
+.headerBtn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.headerIcon {
+  width: var(--canvas-action-icon);
+  height: var(--canvas-action-icon);
+  display: block;
+  flex: none;
+}
+
+/* Quiet status pill: a small dot and secondary text, no colored edge. */
+.updatePill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  height: var(--canvas-action-size);
+  padding: 0 var(--space-10px);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-selected);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover);
+}
+
+.updatePill:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+.updatePill:focus-visible {
+  box-shadow: var(--canvas-action-focus-edge);
+  outline: none;
+}
+
+.updatePill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.updateDot {
+  width: var(--space-6px);
+  height: var(--space-6px);
+  border-radius: var(--radius-pill);
+  background: var(--status-info);
+  flex: none;
+}
