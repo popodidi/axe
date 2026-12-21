@@ -115,6 +115,13 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
   const [addressFocused, setAddressFocused] = useState(false);
   const addressFocusedRef = useRef(false);
   const addressInputRef = useRef<HTMLInputElement>(null);
+  // Select the address once focus has committed its draft, before any later
+  // key is handled: a select deferred to the next frame (late under load)
+  // would swallow the first characters typed right after Cmd+L.
+  const [addressFocusSeq, setAddressFocusSeq] = useState(0);
+  useLayoutEffect(() => {
+    if (addressFocusSeq > 0 && addressFocusedRef.current) addressInputRef.current?.select();
+  }, [addressFocusSeq]);
   const [localBlocked, setLocalBlocked] = useState<string | null>(null);
   const [tunnelSnap, setTunnelSnap] = useState<TunnelsDetailSnapshot | null>(null);
   const [visible, setVisible] = useState<boolean>(host.visible);
@@ -539,11 +546,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
               setAddressFocused(true);
               const nextDraft = quietUrl.displayUrl || addressDraft;
               setAddressDraft(nextDraft);
-              requestAnimationFrame(() => {
-                if (addressFocusedRef.current) {
-                  addressInputRef.current?.select();
-                }
-              });
+              setAddressFocusSeq((n) => n + 1);
             }}
             onBlur={() => {
               addressFocusedRef.current = false;
