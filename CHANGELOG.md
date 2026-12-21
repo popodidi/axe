@@ -22,6 +22,8 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 - **`axe routine list --json`.** `axe routine list` now prints one line per routine (id, name, state, cron and zone, next run, owner, latest task, labels) like the other list commands; `--json` prints the JSON array it printed before, so scripts that parse its output add `--json`. See [Routine](https://github.com/popodidi/axe/blob/main/docs/user/primitives/routine.md).
 
+- **Renaming a chat or thread no longer bumps it.** A title change (the owner's, or a bot naming its thread) keeps the chat's last-activity time and its place in the list; only messages, member, wake and archive changes move it up. See [axe chat](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md#api).
+
 ## v0.15.0
 
 Upgrading from v0.14.0: the server moves the database from schema v57 to v58 in place on first open (v58 adds the shared metadata-only substring search index); back up first (`axe backup`). (#611)

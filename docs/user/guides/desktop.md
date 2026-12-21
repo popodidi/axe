@@ -357,7 +357,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   the left chat sidebar displays two-line chat rows with two-letter monogram
   tiles, honest status/thread subtitles, and a bounded inline thread sublayer
   (up to four threads beneath an expanded chat, sorted unread-first then by
-  last active time without promoting an already-read selected thread; unread
+  last active time (a new message, not a rename) without promoting an
+  already-read selected thread; unread
   dots mark unread threads separately from the raised selection pill). Opening
   an unread thread marks it read and clears its unread indicator immediately
   while holding its sidebar row in place until you navigate away, then smoothly

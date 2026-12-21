@@ -1222,7 +1222,8 @@ pub const PAGE_MAX: i64 = 200;
 /// A page of [`list`] for a switcher, ranked: the chats `who` is a member
 /// of (it can write there) first, then the read-only ones (the owner reading
 /// a bot-to-bot chat); within a rank by last activity (`updated_at`: a
-/// message, a rename, a member or archive change; newest first, ties by id).
+/// message, a member, wake or archive change, not a rename; newest first,
+/// ties by id).
 /// At most `limit` chats after `after`, optionally filtered to `kind`
 /// (`direct` or `thread`), and with `q` only the chats whose
 /// title, bot member's name or (a thread's) parent chat's title contains it,
@@ -1348,10 +1349,14 @@ pub fn set(
         }
         None => {}
     }
-    tx.execute(
-        "UPDATE chats SET updated_at=?2 WHERE id=?1",
-        params![id, ts(now)],
-    )?;
+    // A rename (the owner's, or a bot naming its thread) is not activity:
+    // the chat keeps its place in [`page`]. Other edits still bump it.
+    if e.bot_wake.is_some() || e.archived.is_some() {
+        tx.execute(
+            "UPDATE chats SET updated_at=?2 WHERE id=?1",
+            params![id, ts(now)],
+        )?;
+    }
     let c = load(&tx, who, id)?;
     tx.commit()?;
     sink.emit(CoreEvent::ChatChanged { chat: id });

@@ -199,7 +199,7 @@ hovering a chip for 400 ms shows its preview card
 `limit` and `cursor`, every chat by latest message; with any of them, one page
 of the chats the caller is a member of, then the ones it only reads (the
 owner's view of a bot-to-bot chat), each by last activity (`updated_at`,
-newest first), optionally restricted to `kind=direct` or `kind=thread`
+newest first; a rename does not count as activity), optionally restricted to `kind=direct` or `kind=thread`
 (capability `chat_kind_filter`; invalid values return 400), of at most `limit`
 chats (default 50, 1 to 200) whose title, bot member or (a thread's) parent
 title contains `q` (ASCII letters match either case), and `next`: the `cursor`

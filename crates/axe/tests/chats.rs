@@ -3477,6 +3477,58 @@ fn chat_page_parent_chat_id_and_thread_summary_rollup() {
     );
 }
 
+/// Renaming a thread is not activity: an owner rename and a bot naming its
+/// untitled thread (the auto-title path) keep its `updated_at` and its place
+/// in the list; a new message still moves it to the top.
+#[test]
+fn thread_rename_keeps_last_activity_and_position() {
+    let (_dir, mut c) = rig();
+    let sink = Collector::default();
+    let ch = chat::pair(&mut c, &sink, "owner", "a", T0).unwrap();
+    let r1 = post(&mut c, "owner", ch.id, "older topic", (T0 + 1) * 1000);
+    let r2 = post(&mut c, "owner", ch.id, "newer topic", (T0 + 2) * 1000);
+    let (old, _) = chat::thread(&mut c, &sink, "owner", ch.id, r1, T0 + 10).unwrap();
+    let (new, _) = chat::thread(&mut c, &sink, "owner", ch.id, r2, T0 + 20).unwrap();
+    let threads = |c: &Connection| all_pages_kind(c, "owner", Some("thread"), "", false, 50).0;
+    assert_eq!(threads(&c), vec![new.id, old.id]);
+
+    let rename = |c: &mut Connection, who: &str, id: i64, title: &str, at: i64| {
+        chat::set(
+            c,
+            &sink,
+            who,
+            id,
+            &ChatEdit {
+                title: Some(title.into()),
+                ..ChatEdit::default()
+            },
+            at,
+        )
+        .unwrap()
+    };
+    // The owner renames the older thread: same activity time, same place.
+    let renamed = rename(&mut c, "owner", old.id, "Older, renamed", T0 + 100);
+    assert_eq!(renamed.title, "Older, renamed");
+    assert_eq!(renamed.updated_at, old.updated_at);
+    assert_eq!(threads(&c), vec![new.id, old.id]);
+    // The bot names its untitled thread: the same holds.
+    let named = rename(&mut c, "bot:a", new.id, "Newer topic", T0 + 110);
+    assert_eq!(named.title, "Newer topic");
+    assert_eq!(named.updated_at, new.updated_at);
+    assert_eq!(threads(&c), vec![new.id, old.id]);
+    // The rename still reaches live clients.
+    assert!(sink
+        .take()
+        .iter()
+        .any(|e| matches!(e, CoreEvent::ChatChanged { chat } if *chat == old.id)));
+
+    // A new message in the older thread still bumps it.
+    post(&mut c, "owner", old.id, "follow-up", (T0 + 120) * 1000);
+    let bumped = chat::get(&c, "owner", old.id).unwrap();
+    assert!(bumped.updated_at > old.updated_at);
+    assert_eq!(threads(&c), vec![old.id, new.id]);
+}
+
 /// Thread title validation, permissions, optional title on first thread open
 /// (API + CLI `--thread-title`), retry/existing-thread preservation of manual
 /// titles, and generated bot protocol naming guidance.
