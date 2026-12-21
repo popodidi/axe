@@ -406,7 +406,7 @@ enum Cmd {
         #[command(subcommand)]
         command: DocCmd,
     },
-    /// Store canvas components for Axe Desktop: init, pack, publish, dev, list, rm
+    /// Canvas components for Axe Desktop: write, publish, live-preview
     ///
     /// A component is a bundle blob plus its manifest doc at
     /// components/<id>/manifest.json, shared with everyone on the instance
