@@ -718,3 +718,72 @@ proptest! {
         prop_assert_eq!(old, new, "setup {:?}\nmigrated rules {:?}", s, rules);
     }
 }
+
+/// A task's two-stage choice under an `--on`-only rule: Stage 1 took its
+/// node order (`owner=bot:x --on n1 --on n2`), Stage 2 the most specific
+/// rule with entries (`label=writing` over the default). Migrated, each
+/// subject's winning rule lists those entries in that node order.
+#[test]
+fn an_on_only_rule_keeps_the_node_order_of_every_rule_it_ordered() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v62.db");
+    {
+        let conn = db::open(&path).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE rules ADD COLUMN on_nodes TEXT;
+             ALTER TABLE bots ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude';
+             ALTER TABLE bots ADD COLUMN backup TEXT;",
+        )
+        .unwrap();
+        let rows = [
+            (
+                1,
+                json!({}),
+                json!([{"harness": "claude-code"}, {"harness": "codex"}]),
+                None,
+            ),
+            (
+                2,
+                json!({"label": "writing"}),
+                json!([{"harness": "codex"}, {"harness": "claude-code"}]),
+                None,
+            ),
+            (
+                3,
+                json!({"owner": "bot:x"}),
+                json!([]),
+                Some(json!(["node:n1", "node:n2"])),
+            ),
+        ];
+        for (id, m, u, on) in rows {
+            conn.execute(
+                "INSERT INTO rules(id, matcher, uses, priority, created_at, owner, on_nodes)
+                 VALUES (?1, ?2, ?3, 0, '2026-12-20T00:00:00Z', NULL, ?4)",
+                rusqlite::params![id, m.to_string(), u.to_string(), on.map(|o| o.to_string())],
+            )
+            .unwrap();
+        }
+        conn.pragma_update(None, "user_version", 62).unwrap();
+    }
+    let conn = db::open(&path).unwrap();
+    let rules = axe_core::rule::list(&conn).unwrap();
+    let pick = |owner: Option<&str>, labels: &[&str]| -> String {
+        let s = axe_core::rule::Subject {
+            owner: owner.map(str::to_string),
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            ..Default::default()
+        };
+        let r = axe_core::rule::select(&rules, &s).unwrap();
+        axe_core::rule::join_uses(&r.uses)
+    };
+    assert_eq!(
+        pick(Some("bot:x"), &["writing"]),
+        "n1/codex,n1/claude-code,n2/codex,n2/claude-code"
+    );
+    assert_eq!(
+        pick(Some("bot:x"), &[]),
+        "n1/claude-code,n1/codex,n2/claude-code,n2/codex"
+    );
+    assert_eq!(pick(None, &["writing"]), "codex,claude-code");
+    assert_eq!(pick(Some("bot:y"), &[]), "claude-code,codex");
+}

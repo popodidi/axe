@@ -8,7 +8,10 @@
 //!    target node in `--on` order (`label:` targets expand to the enrolled
 //!    nodes carrying the label now, `any` keeps the bare entries). An
 //!    `--on`-only rule takes the entries of the rule Stage 2 picked for its
-//!    match (merged into a rule with the same match, if any).
+//!    match (merged into a rule with the same match, if any), and each rule
+//!    with entries that Stage 2 picked over it for some of its subjects
+//!    (`label=writing` beside `owner=bot:x`) gets a rule for both matches,
+//!    its entries in that node order.
 //! 2. A `node=` / `node-label=` rule: its entries become tuples on that
 //!    node, first in the rule with the same match without the node key
 //!    (created when there is none).
@@ -107,6 +110,32 @@ fn label_nodes(want: &str, nodes: &[(String, Vec<String>)]) -> Vec<String> {
         .collect()
 }
 
+/// `base` on each node of Stage 1 targets `on`, in order (`any`: as
+/// written); `base` itself when no target names a node.
+fn on_order(on: &[String], base: &[Value], nodes: &[(String, Vec<String>)]) -> Vec<Value> {
+    let mut out = Vec::new();
+    for t in on {
+        match target_nodes(t, nodes) {
+            Some(ns) => {
+                for n in ns {
+                    for u in base {
+                        push_unique(&mut out, on_node(u, Some(&n)));
+                    }
+                }
+            }
+            None => {
+                for u in base {
+                    push_unique(&mut out, u.clone());
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        out = base.to_vec();
+    }
+    out
+}
+
 fn default_uses() -> Vec<Value> {
     vec![json!({"harness": crate::harness::DEFAULT_HARNESS})]
 }
@@ -165,6 +194,8 @@ pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
         false => Vec::new(),
     };
     let mut removed: Vec<i64> = Vec::new();
+    // Rules step 1 adds: (match, entries, priority).
+    let mut extra: Vec<(Map<String, Value>, Vec<Value>, i64)> = Vec::new();
 
     // 1. Stage 1 rules.
     let on_rules: Vec<i64> = rules
@@ -190,25 +221,35 @@ pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
                 removed.push(r.id);
             }
         }
-        let mut out = Vec::new();
-        for t in &r.on {
-            match target_nodes(t, &nodes) {
-                Some(ns) => {
-                    for n in ns {
-                        for u in &base {
-                            push_unique(&mut out, on_node(u, Some(&n)));
-                        }
-                    }
+        let out = on_order(&r.on, &base, &nodes);
+        // An `--on`-only rule ordered the nodes of every subject it
+        // matches, whichever rule Stage 2 then took: a rule with entries
+        // that also matches some of those subjects and names a key this
+        // one does not (`label=writing` beside `owner=bot:x`) gets a rule
+        // for both, its entries in this node order, so it still wins there.
+        if r.uses.is_empty() {
+            for w in rules.iter().filter(|w| {
+                w.id != r.id
+                    && w.on.is_empty()
+                    && !w.uses.is_empty()
+                    && !w.matcher.keys().any(|k| NODE_KEYS.contains(&k.as_str()))
+                    && w.matcher.contains_key("bot") == r.matcher.contains_key("bot")
+                    && w.matcher.keys().any(|k| !r.matcher.contains_key(k))
+                    && w.matcher
+                        .iter()
+                        .all(|(k, v)| r.matcher.get(k).is_none_or(|rv| rv == v))
+            }) {
+                let mut m = r.matcher.clone();
+                m.extend(w.matcher.clone());
+                if rules.iter().any(|o| o.matcher == m) || extra.iter().any(|(e, _, _)| *e == m) {
+                    continue;
                 }
-                None => {
-                    for u in &base {
-                        push_unique(&mut out, u.clone());
-                    }
-                }
+                extra.push((
+                    m,
+                    on_order(&r.on, &w.uses, &nodes),
+                    w.priority.max(r.priority),
+                ));
             }
-        }
-        if out.is_empty() {
-            out = base;
         }
         for row in rules.iter_mut().filter(|o| o.id == into) {
             row.uses = out.clone();
@@ -355,6 +396,26 @@ pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
                 )?;
             }
         }
+    }
+    for (m, uses, priority) in &extra {
+        tx.execute(
+            "INSERT INTO rules(matcher,uses,priority,created_at,owner) VALUES (?1,?2,?3,?4,NULL)",
+            params![
+                Value::Object(m.clone()).to_string(),
+                Value::Array(uses.clone()).to_string(),
+                priority,
+                db::now()
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        crate::rule::audit(
+            tx,
+            Some(id),
+            &actor,
+            "migrated",
+            &json!({"why": "v63: an --on rule's node order for a more specific rule's entries",
+                    "match": m, "use": uses}),
+        )?;
     }
     let _ = removed;
     if has_on {
