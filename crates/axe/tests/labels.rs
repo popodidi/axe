@@ -175,7 +175,7 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
     routine("r2", r#","owner":"bot:fixture","labels":["a"]"#);
     routine("r3", r#","owner":"bot:alpha""#);
     let routines = |args: &[&str]| {
-        let mut a = vec!["routine", "list"];
+        let mut a = vec!["routine", "list", "--json"];
         a.extend_from_slice(args);
         names(&srv.ok(&a), "name")
     };

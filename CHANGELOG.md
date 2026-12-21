@@ -18,6 +18,10 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **Housekeeping reclaims squash-merged task run folders.** A done task's run folder is no longer kept for "commits on no remote branch" when, after a bounded fetch of `origin/HEAD`'s branch, that content is already on it (a squash- or rebase-merged branch whose remote branch was deleted); `axe housekeeping --dry-run` says `content on origin/main` (`at <commit>`). Attachments saved to `.inbox` by `axe chat file` / `axe bot tg file` no longer keep a folder. See [Run workspaces](https://github.com/popodidi/axe/blob/main/docs/user/concepts/run-workspaces.md).
 - **The Portal uses the axe-os.io type.** Inter for text and DM Mono for code, ids and paths, served by the Portal itself; the "Axe OS" wordmark is set like the site's header (Inter Regular, tight, hairline stroke) and stands alone: the logo mark is only the app icon, so the Portal's navigation and doc pages and Axe's Set up and Settings show no logo tile.
 
+### Changes and fixes
+
+- **`axe routine list --json`.** `axe routine list` now prints one line per routine (id, name, state, cron and zone, next run, owner, latest task, labels) like the other list commands; `--json` prints the JSON array it printed before, so scripts that parse its output add `--json`. See [Routine](https://github.com/popodidi/axe/blob/main/docs/user/primitives/routine.md).
+
 ## v0.15.0
 
 Upgrading from v0.14.0: the server moves the database from schema v57 to v58 in place on first open (v58 adds the shared metadata-only substring search index); back up first (`axe backup`). (#611)

@@ -27,7 +27,8 @@ task, a scheduled [service](service.md).
 | `axe routine add --file r.json` | Create a routine; `--owner bot:<name>` (or the template's `owner`) names the active bot that owns it and its tasks, required from a shell (a bot's own is the default) |
 | `axe routine set ID --file r.json` | Replace its template (it keeps its owner unless `--owner` or the template's `owner` changes it) |
 | `axe routine add --file r.json --use claude-code:sonnet:low` | The harness, model and effort of the tasks it creates (the template's `use`; a task's own `--use` wins over both the routine's `use` and its legacy `model`/`effort` fields) |
-| `axe routine list` / `axe routine show ID` | See routines and their next run |
+| `axe routine list` / `axe routine show ID` | See routines and their next run: a line per routine (id, name, state, cron and zone, next run in UTC, owner, latest task, labels) |
+| `axe routine list --json` | The same routines as a JSON array, the `GET /api/routines` body (`show` and the other routine commands print JSON already) |
 | `axe routine list --owner bot:ops --label web --repo axe` | Only routines whose tasks have that owner, every label (repeat `--label`) and that repo |
 | `axe routine trigger ID --key K` | Fire it now; the same key returns the same task |
 | `axe routine pause ID` / `resume ID` / `rm ID` | Stop or retire it |

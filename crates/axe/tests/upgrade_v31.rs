@@ -274,7 +274,7 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
 
     // Routines: the template's project joins its labels; a trigger makes a
     // task with them.
-    let routines = json_of(&srv.ok(&["routine", "list"]));
+    let routines = json_of(&srv.ok(&["routine", "list", "--json"]));
     let by_id = |id: i64| {
         routines
             .as_array()

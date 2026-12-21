@@ -5378,6 +5378,42 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
     Ok(())
 }
 
+/// One `axe routine list` line: id, name, state, schedule, next run (UTC),
+/// owner, latest task and labels, tab-separated like `axe service list`.
+fn format_routine(r: &Value) -> String {
+    let s = |k: &str| r[k].as_str().unwrap_or("-").to_string();
+    let state = match (r["archived"] == true, r["enabled"] == true) {
+        (true, _) => "archived",
+        (false, true) => "active",
+        (false, false) => "paused",
+    };
+    let next = r["next_at"]
+        .as_i64()
+        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+        .map_or("-".into(), |t| t.format("%Y-%m-%dT%H:%MZ").to_string());
+    let mut line = format!(
+        "#{}\t{}\t{state}\t{} {}\tnext {next}\towner {}",
+        r["id"],
+        s("name"),
+        s("cron"),
+        s("timezone"),
+        s("owner"),
+    );
+    if let Some(t) = r["latest_task"].as_i64() {
+        line.push_str(&format!("\tlatest #{t}"));
+    }
+    let labels: Vec<&str> = r["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !labels.is_empty() {
+        line.push_str(&format!("\tlabels {}", labels.join(",")));
+    }
+    line
+}
+
 #[derive(Subcommand)]
 enum RoutineCmd {
     /// Every routine with its schedule and state
@@ -5392,6 +5428,9 @@ enum RoutineCmd {
         /// Only routines whose tasks work in this repo
         #[arg(long)]
         repo: Option<String>,
+        /// Print the routines as a JSON array
+        #[arg(long)]
+        json: bool,
     },
     /// One routine: its template, schedule and state
     Show { id: i64 },
@@ -10078,7 +10117,12 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             use axe_service::ops::routine as op;
             let c = client();
             let value: Value = match command {
-                RoutineCmd::List { owner, label, repo } => {
+                RoutineCmd::List {
+                    owner,
+                    label,
+                    repo,
+                    json,
+                } => {
                     let labels = label.join(",");
                     let mut q: Vec<(&str, &str)> = Vec::new();
                     if !labels.is_empty() {
@@ -10089,7 +10133,18 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                             q.push((k, v));
                         }
                     }
-                    c.get(&op::LIST.url(&[]), &q)?
+                    let v: Value = c.get(&op::LIST.url(&[]), &q)?;
+                    if !*json {
+                        let list = v.as_array().cloned().unwrap_or_default();
+                        if list.is_empty() {
+                            println!("no routines: add one with `axe routine add --file r.json`");
+                        }
+                        for r in &list {
+                            println!("{}", format_routine(r));
+                        }
+                        return Ok(());
+                    }
+                    v
                 }
                 RoutineCmd::Show { id } => c.get(&op::SHOW.url(&[&id.to_string()]), &[])?,
                 RoutineCmd::Add { file, uses, owner }

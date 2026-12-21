@@ -233,6 +233,27 @@ fn authenticated_api_and_cli() {
     let r: Value =
         serde_json::from_str(&s.ok(&["routine", "trigger", &id, "--key", "acceptance"])).unwrap();
     assert!(r["task_id"].is_number());
+    // `list` prints a line per routine; `--json` the API's array.
+    let line = s.ok(&["routine", "list"]);
+    assert!(
+        line.starts_with(&format!("#{id}\tAcceptance\tactive\t* * * * * UTC\tnext "))
+            && line.contains(&format!("\towner {}", common::OWNER))
+            && line.contains(&format!("\tlatest #{}", r["task_id"])),
+        "{line}"
+    );
+    let list: Value = serde_json::from_str(&s.ok(&["routine", "list", "--json"])).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["id"].to_string(), id);
+    assert_eq!(list[0]["name"], "Acceptance");
+    let none = s.ok(&["routine", "list", "--label", "absent"]);
+    assert!(none.starts_with("no routines"), "{none}");
+    assert_eq!(
+        s.ok(&["routine", "list", "--label", "absent", "--json"])
+            .trim(),
+        "[]"
+    );
+    s.ok(&["routine", "pause", &id]);
+    assert!(s.ok(&["routine", "list"]).contains("\tpaused\t"));
     for action in ["list", "show", "tasks", "log", "pause", "resume", "rm"] {
         let mut args = vec!["routine", action];
         if action != "list" {
