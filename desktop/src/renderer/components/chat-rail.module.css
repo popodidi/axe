@@ -804,13 +804,24 @@
   min-width: var(--unread-size);
   height: var(--unread-size);
   padding: 0 var(--space-4px);
+  position: relative;
   border-radius: var(--radius-lg);
   background: var(--status-info-bg);
   color: var(--status-info);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status-info) 32%, transparent);
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
+}
+/* A faint ring in the count's own tone, so the pill holds its shape on a light
+   rail (the style lint keeps colors to tokens, hence opacity, not color-mix). */
+.unread::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--status-info);
+  content: "";
+  opacity: 0.32;
+  pointer-events: none;
 }
 .hint,
 .ago {
