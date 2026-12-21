@@ -1068,8 +1068,8 @@ export type NodeSample = { at: number,
  */
 cpu_percent: number | null, 
 /**
- * CPU capacity in cores: a cgroup CPU limit, else the host's online
- * CPUs. Null from an older node.
+ * CPU capacity in cores: a cgroup CPU limit or `AXE_NODE_CPU_CORES`,
+ * the tighter, else the host's online CPUs. Null from an older node.
  */
 cpu_cores: number | null, 
 /**
