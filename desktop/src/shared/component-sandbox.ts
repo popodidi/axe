@@ -209,6 +209,9 @@ export function validateTier2ViewSpec(
           ...(typeof r.since === "string" ? { since: r.since } : {}),
           ...(typeof r.until === "string" ? { until: r.until } : {}),
           ...(typeof r.breakdown === "string" ? { breakdown: r.breakdown } : {}),
+          ...(typeof r.stepDays === "number" && Number.isSafeInteger(r.stepDays) && r.stepDays > 0
+            ? { stepDays: r.stepDays }
+            : {}),
         },
       };
     case "stats.history":
@@ -237,6 +240,13 @@ export function validateTier2ViewSpec(
         spec: {
           kind,
           ...(typeof r.state === "string" ? { state: r.state } : {}),
+          ...(typeof r.owner === "string" ? { owner: r.owner } : {}),
+          ...(typeof r.label === "string" ? { label: r.label } : {}),
+          ...(typeof r.node === "string" ? { node: r.node } : {}),
+          ...(typeof r.repo === "string" ? { repo: r.repo } : {}),
+          ...(typeof r.q === "string" ? { q: r.q } : {}),
+          ...(r.sort === "updated" || r.sort === "created" || r.sort === "id" ? { sort: r.sort } : {}),
+          ...(typeof r.limit === "number" && Number.isSafeInteger(r.limit) && r.limit > 0 ? { limit: r.limit } : {}),
         },
       };
     case "task.detail":

@@ -1,6 +1,6 @@
 /**
  * Bundled Axe component presets (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`,
- * `axe.browser`) registered under the unified `canvas.component.v1` contract,
+ * `axe.browser`, and the read-only overviews `axe.tasks` and `axe.cost`) registered under the unified `canvas.component.v1` contract,
  * plus the `ops-pulse` generated-component contract fixture proving shared
  * schema validation without shipping generated execution before Phase 3.
  */
@@ -162,12 +162,60 @@ export const AXE_BROWSER_MANIFEST: ComponentManifest = {
   defaults: { zoomFactor: 1 },
 };
 
+/** Task board (read-only): the task list with state counts, filters, search and sort. */
+export const AXE_TASKS_MANIFEST: ComponentManifest = {
+  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+  id: "axe.tasks",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Tasks",
+  entry: { kind: "bundled", preset: "axe.tasks" },
+  sizing: { minWidth: 320, minHeight: 240, preferredRatio: 0.5 },
+  requestedCapabilities: [{ view: "tasks.list", access: "read" }],
+  bindingsSchema: { type: "object", additionalProperties: false, properties: {} },
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      filter: { type: "string", enum: ["active", "escalated", "done", "all"] },
+      owner: { type: "string", maxLength: 128 },
+      label: { type: "string", maxLength: 128 },
+      sort: { type: "string", enum: ["updated", "created", "id"] },
+    },
+  },
+  defaults: { filter: "active", sort: "updated" },
+};
+
+/** Cost & usage (read-only): spend, a daily series and a breakdown over a time range. */
+export const AXE_COST_MANIFEST: ComponentManifest = {
+  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+  id: "axe.cost",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Cost & Usage",
+  entry: { kind: "bundled", preset: "axe.cost" },
+  sizing: { minWidth: 320, minHeight: 240, preferredRatio: 0.5 },
+  requestedCapabilities: [{ view: "stats.cost", access: "read" }],
+  bindingsSchema: { type: "object", additionalProperties: false, properties: {} },
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      range: { type: "string", enum: ["24h", "7d", "30d"] },
+      breakdown: { type: "string", enum: ["model", "runtime", "bot"] },
+    },
+  },
+  defaults: { range: "7d", breakdown: "model" },
+};
+
 export const BUNDLED_PRESETS: readonly ComponentManifest[] = [
   AXE_DOC_MANIFEST,
   AXE_BLOB_MANIFEST,
   AXE_TASK_MANIFEST,
   AXE_CHAT_MANIFEST,
   AXE_BROWSER_MANIFEST,
+  AXE_TASKS_MANIFEST,
+  AXE_COST_MANIFEST,
 ];
 
 /**

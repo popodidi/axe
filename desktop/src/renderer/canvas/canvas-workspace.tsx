@@ -87,6 +87,8 @@ const KIND_LABEL: Record<string, string> = {
   "axe.task": "Task",
   "axe.chat": "Chat",
   "axe.browser": "Browser",
+  "axe.tasks": "Tasks",
+  "axe.cost": "Cost",
 };
 
 function defaultTitle(pane: PaneInstance): string {
@@ -106,6 +108,10 @@ function defaultTitle(pane: PaneInstance): string {
       return typeof pane.bindings.tunnelId === "string"
         ? `Tunnel ${pane.bindings.tunnelId}`
         : String(pane.bindings.url ?? "Browser");
+    case "axe.tasks":
+      return "Overview";
+    case "axe.cost":
+      return "Usage";
     default:
       return pane.componentId;
   }

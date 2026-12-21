@@ -1,0 +1,281 @@
+/* `axe.cost` usage view: Quiet, borderless, rounded inset groups; one data
+   color (--chart-fill) with labels and values beside every bar. */
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-half) var(--space-2) var(--space-3);
+  container-type: inline-size;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* ---- Segmented control ---- */
+
+.segmented {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-quarter);
+  padding: var(--space-quarter);
+  border-radius: var(--radius-pill);
+  background: var(--canvas-inset-bg);
+}
+
+.segment {
+  padding: var(--pill-padding);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover);
+}
+
+.segment:hover,
+.segment:focus-visible {
+  color: var(--text-primary);
+  outline: none;
+}
+
+.segment[data-active] {
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+}
+
+/* Inside an inset group the segmented control steps back one more level. */
+.group .segmented {
+  background: var(--surface-overlay);
+}
+
+.group .segment[data-active] {
+  background: var(--surface-selected);
+}
+
+/* ---- Total ---- */
+
+.hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--canvas-inset-bg);
+}
+
+.heroMain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-quarter);
+  min-width: 0;
+}
+
+.heroLabel {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.heroValue {
+  font-size: var(--text-h1);
+  line-height: var(--lh-h1);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-quarter);
+}
+
+.fact dt {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.fact dd {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.note {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+/* ---- Groups (series, breakdown) ---- */
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-snug) var(--space-2) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--canvas-inset-bg);
+  min-width: 0;
+}
+
+.groupHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.peak {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.series {
+  display: block;
+  width: 100%;
+  height: var(--space-7);
+}
+
+.seriesBar {
+  fill: var(--chart-fill);
+  transition: opacity var(--transition-hover);
+}
+
+.series:hover .seriesBar {
+  opacity: 0.55;
+}
+
+.series:hover .seriesBar:hover {
+  opacity: 1;
+}
+
+.axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.bars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bar {
+  display: grid;
+  /* Fixed value columns keep every track the same width and start. */
+  grid-template-columns: minmax(6rem, 2fr) minmax(4rem, 3fr) 5.5rem 3.5ch;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+}
+
+.barKey {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.barTrack {
+  display: block;
+  width: 100%;
+  height: var(--space-compact);
+  border-radius: var(--radius-pill);
+  background: var(--surface-overlay);
+  overflow: hidden;
+}
+
+.barFill {
+  fill: var(--chart-fill);
+}
+
+.barValue {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.barShare {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+@container (width < 26rem) {
+  .bar {
+    grid-template-columns: minmax(0, 1fr) 5.5rem 3.5ch;
+  }
+
+  .barTrack {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+/* ---- States ---- */
+
+.stateBox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+}
+
+.empty {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  color: var(--text-secondary);
+}
