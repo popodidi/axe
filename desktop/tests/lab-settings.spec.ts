@@ -166,6 +166,21 @@ for (const scheme of ["dark", "light"] as const) {
     await expect(status).toHaveText("Update check failed");
     await expect(detail).toContainText("Rate limited by upstream release feed");
 
+    // Axe set to Edge by an earlier build: a pointer to Axe Edge, never "Up to date".
+    await page.evaluate(() => {
+      (window as unknown as LabApi).lab.api.setUpdates({
+        channel: "beta",
+        current: "0.16.0",
+        phase: "moved",
+        error: null,
+        release: { version: "0.17.0-edge.383.ab12cd3", channel: "edge", page: "https://github.com/popodidi/axe/releases/tag/edge", schema: null },
+      });
+    });
+    await expect(status).toHaveText("Edge builds now ship as Axe Edge");
+    await expect(detail).toContainText("Axe Edge v0.17.0-edge.383.ab12cd3 installs beside Axe");
+    await expect(dialog.getByRole("button", { name: "Download Axe Edge ↗" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
     // 4. Voice dropdowns: aligned widths matching input family, chevron centered, long label truncates, keyboard works.
     await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Voice" }).click();
     await settled(page);
