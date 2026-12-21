@@ -93,9 +93,10 @@ function computeStats(values) {
   return out;
 }
 
-// Extra renderer-latency windows pooled into renderer_loaf_ms and
-// input_delay_ms. One window yields about five long frames, so its median moves
-// by tens of ms between identical runs.
+// Extra renderer-latency windows for renderer_loaf_ms and input_delay_ms. One
+// window yields only a few long frames of mixed origin (app start, the first
+// chat render, smaller switch frames), so its median moves by tens of ms
+// between identical runs.
 const LATENCY_EXTRA_WINDOWS = 3;
 
 function linearSlope(xs, ys) {
@@ -1391,9 +1392,13 @@ async function runFullProfile(opts) {
           )
         : null;
     const idleCpuVal = discoveryRes.idleReport?.renderer_cdp_task_cpu_pct_1core ?? null;
-    const loafDurations = latencyWindows.flatMap((w) => w.loafDurations);
+    // renderer_loaf_ms is the median of the windows' own LoAF medians: the
+    // baseline is the median of single-window run medians, so this estimates
+    // the same quantity. A median over all windows' frames pooled instead
+    // jumps between the short and long frame groups with their mix.
+    const windowMedians = latencyWindows.map((w) => (w.loafDurations.length ? computeStats(w.loafDurations).median : 0));
+    const loafStats = { ...computeStats(windowMedians), window_medians: windowMedians };
     const inputDelays = latencyWindows.flatMap((w) => w.inputDelays);
-    const loafStats = loafDurations.length ? computeStats(loafDurations) : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
     const inputDelayStats = inputDelays.length ? computeStats(inputDelays) : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
 
     const manifest = {

@@ -113,8 +113,10 @@ gate, weekly minors and daily patches alike:
   `test:macos` capability probe, and self-contained synthetic real-clock
   profiling (`web/perf/adapter.mjs`, `desktop/perf/adapter.mjs`,
   `scripts/perf_gate.py`). Web profiler overhead is the median per-action
-  delta over three alternating control/discovery pass pairs, and Desktop
-  renderer latency pools four fresh-app windows. A measurement that is invalid
+  delta over three alternating control/discovery pass pairs. Desktop
+  renderer latency is measured in four fresh-app windows: input delay pools
+  them, and the long-frame metric is the median of the windows' own medians,
+  the quantity its baseline was calibrated on. A measurement that is invalid
   only because the profiler's overhead exceeded the baseline maximum is
   retaken once in the same run (`perf_gate.py retake-eligible`), with both
   verdicts kept; any other invalid measurement or a regressed metric still
