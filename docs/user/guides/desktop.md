@@ -969,8 +969,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     the pane surface with tabular numerals, and `var(--card-bg)` with
     `var(--card-radius)` gives a rounded card that reads against it in both
     themes.
-  - **Live dev loop:** upload a new bundle blob, point the manifest doc's
-    `entry.ref` at it (no semver bump needed), then
+  - **Live dev loop:** `axe component dev DIR` does this on every save
+    (see [From the CLI](#from-the-cli)). By hand: upload a new bundle blob,
+    point the manifest doc's `entry.ref` at it (no semver bump needed), then
     `axe rc do workspace.pane.configure paneId=<id> manifest=doc:<path>`:
     the pane remounts in place, keeping its `paneId`, split, config, bindings
     and UI state. `workspace.pane.inspect` then reports `status`, `error` and
@@ -1016,6 +1017,47 @@ owner, bots and task runs can all publish, read and iterate on them, and
   workspace, so on the next start the pane is dropped and its split
   collapses onto its neighbour, keeping the rest of the layout. Bundle
   blobs are immutable and stay.
+
+#### From the CLI
+
+`axe component` wraps those steps (`crates/axe/src/component.rs`):
+
+```sh
+axe component init ops-pulse          # manifest.json + index.js starter
+axe component dev ops-pulse           # publish, open a pane, remount on save
+axe component publish ops-pulse -m "first cut"
+axe component list
+axe component rm ops-pulse
+```
+
+- `axe component init DIR` writes a starter `manifest.json` (a store
+  `canvas.component.v1`; `--id`, default the folder name, and `--title`) and
+  `index.js`: a read-only list of active tasks styled only with the
+  sandbox's Quiet tokens. It never overwrites.
+- `axe component pack DIR` needs no server. It runs `--build CMD` in the
+  folder first when given (any bundler, such as
+  `esbuild src/main.ts --bundle --format=esm --outfile=index.js`), then
+  checks the entry (`--entry`, default `index.js`) is one self-contained ES
+  module with no imports (the sandbox has no network) of at most 2 MiB, and
+  the manifest passes Desktop's store checks, and writes `bundle.js` and the
+  manifest with `entry.ref` stamped as `blob:<sha256>` to `--out` (default
+  `dist`).
+- `axe component publish DIR` packs, uploads the bundle (`POST /api/blobs`)
+  and writes `components/<id>/manifest.json` (`-m` for the change message);
+  it prints the `doc:` ref to hand to a pane or a chat.
+- `axe component dev DIR` publishes, then opens the component in a canvas
+  pane through remote control (`workspace.pane.open`; `--pane ID` reloads
+  that pane instead), watches the folder (polling every `--interval` ms;
+  the output folder, `node_modules` and dot folders are skipped) and on each
+  change publishes and remounts the pane in place
+  (`workspace.pane.configure`), printing the pane's status and any error or
+  blocked request from `workspace.pane.inspect`. A failed build or pack is
+  printed and the watch goes on. It needs Axe Desktop connected for remote
+  control (`--client` with several); a task run is refused remote control,
+  so it publishes and hands over the ref instead.
+- `axe component list` shows each `components/<id>/manifest.json` with its
+  version, bundle and title, flagging an invalid one; `axe component rm ID`
+  is `axe doc rm components/<id>`.
 
 ## 6. Update channel and Check for Updates
 

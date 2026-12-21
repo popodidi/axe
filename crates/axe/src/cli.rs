@@ -406,6 +406,15 @@ enum Cmd {
         #[command(subcommand)]
         command: DocCmd,
     },
+    /// Store canvas components for Axe Desktop: init, pack, publish, dev, list, rm
+    ///
+    /// A component is a bundle blob plus its manifest doc at
+    /// components/<id>/manifest.json, shared with everyone on the instance
+    /// (the same permission as any doc); there is no other registry
+    Component {
+        #[command(subcommand)]
+        command: crate::component::ComponentCmd,
+    },
     /// The docs and skills a run gets from its scopes
     Context {
         #[command(subcommand)]
@@ -9347,7 +9356,15 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
     ),
     (
         "Store",
-        &["blob", "doc", "context", "workspace", "repo", "transcribe"],
+        &[
+            "blob",
+            "doc",
+            "component",
+            "context",
+            "workspace",
+            "repo",
+            "transcribe",
+        ],
     ),
     (
         "Ops and admin",
@@ -10074,6 +10091,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         }
         Cmd::Blob { command } => run_blob(&client(), command)?,
         Cmd::Doc { command } => run_doc(&client(), command)?,
+        Cmd::Component { command } => crate::component::run(&client, command)?,
         Cmd::Context {
             command: ContextCmd::Explain { id, bot, json },
         } => {

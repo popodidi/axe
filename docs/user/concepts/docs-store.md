@@ -69,7 +69,8 @@ manifest doc at `components/<id>/manifest.json` (a `canvas.component.v1`
 JSON whose `id` matches the folder) names its bundle as an immutable
 `blob:<sha256>`. They share the doc permission, so anyone who may write docs
 and blobs may publish one, `axe doc log` keeps each version, and
-`axe doc rm components/<id>` removes it. Desktop finds them by listing the
+`axe doc rm components/<id>` removes it; `axe component` (`init`, `pack`,
+`publish`, `dev`, `list`, `rm`) wraps these steps. Desktop finds them by listing the
 `components/` prefix (`GET /api/docs?prefix=components`) and offers them in
 **⌘K** ([Axe Desktop](../guides/desktop.md#store-components)).
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
