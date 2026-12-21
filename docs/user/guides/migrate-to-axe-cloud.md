@@ -373,3 +373,50 @@ node named `cloud`; add and sign in a runtime on it from the portal's
 **Runtimes** view, and move a bot there with
 `new_axe bot set <bot> --node cloud --why "..."`. Its run folders and secrets
 do not follow it from your machine.
+
+### Move everything onto the hosted node
+
+To retire your machine as a node, move its bots and services in this order.
+Keep your machine connected and idle afterwards as the rollback.
+
+1. **Runtimes first.** `bot set --node` is refused unless the target node has
+   the bot's primary **and** backup runtimes, so add and sign in every runtime
+   the bots use (`new_axe runtimes list` on both nodes). A static login (a
+   Claude setup token or an API key) can be signed in on both nodes; a
+   ChatGPT login for Codex rotates its refresh token, so sign it in fresh on
+   the hosted node rather than reusing your machine's.
+2. **Claude Code as root.** The hosted node runs its agents as root inside a
+   sandbox, and Claude Code refuses `--dangerously-skip-permissions` as root
+   unless `IS_SANDBOX=1` is set. Until the hosted image sets it, every Claude
+   run fails at once and the bot pauses after three failures. Wrap `claude` on
+   the node so it runs with `IS_SANDBOX=1`.
+3. **Files outside the run folders.** The node's home is `/root`, with run
+   folders under `/root/workspace/.runs`. Copy each bot's run folder
+   (`bot-<name>`, including its `.secrets`) and each service's folder, plus
+   anything the bots' notes, skills or scripts use outside them: tools in
+   `~/.local/bin`, state in `~/.local/state`, global CLIs (reinstall at the
+   same version), fonts or browser caches. A service command or script with
+   absolute paths (`/home/<user>/...`) needs those paths on the node: keep
+   service folders as real directories there (a `task-<id>` folder under the
+   node's own run folders can be reused by a new task with the same id) and
+   link bot folders to the node's. The node's Debian has no `curl`; install it
+   with `apt-get` before an npm package whose installer downloads with it.
+4. **Bots without services**, one at a time:
+   `new_axe bot set <bot> --node cloud --why "$WHY"`, then check its next run
+   succeeds (`new_axe bot show <bot>`: `failures: 0`).
+5. **A bot with services:** its services move with it and a running one
+   restarts on the node at once. For exactly one restart of a long-running
+   service, stop it, copy its folder once more, move the bot, then start it:
+
+```bash
+new_axe service stop <service>
+new_axe bot set <bot> --node cloud --why "$WHY"
+new_axe service start <service>
+```
+
+   Run these with the shell's stop-on-error (`set -e`): if the move is
+   refused, the service must not start again on your machine.
+
+**Verify:** `new_axe node list` shows your machine with no bots and no
+services and `cloud` with all of them; `new_axe service list --all` shows the
+same states as before; each bot answers one Telegram message.
