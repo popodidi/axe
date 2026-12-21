@@ -17,7 +17,8 @@
  * - Check for Updates (<channel>)… and, with an update, its action: Update
  *   Available (vX) — Download DMG ↗ (unsigned) or Update Ready (vX) —
  *   Restart to Install (signed); the icon then carries a badge
- *   (`app-tray.ts`). Quit Desktop (⌘Q: daemons keep running).
+ *   (`app-tray.ts`). Axe, for someone who chose Edge: Edge Builds Now Ship
+ *   as Axe Edge — Download ↗ (no badge). Quit Desktop (⌘Q: daemons keep running).
  */
 import type { MenuItemConstructorOptions } from "electron";
 import type { CliStatus } from "../../shared/cli";
@@ -217,6 +218,8 @@ export function trayMenu(m: TrayModel, act: TrayActions): MenuItemConstructorOpt
   if (u.nodeSkew) items.push(info("node-skew", `Local node paused: ${u.nodeSkew.host} needs protocol ${u.nodeSkew.need} — update Axe`));
   if (u.phase === "available" && u.release)
     items.push({ id: "update-download", label: `Update Available (v${u.release.version}) — Download DMG ↗`, click: () => act.downloadUpdate() });
+  if (u.phase === "moved" && u.release)
+    items.push({ id: "update-axe-edge", label: "Edge Builds Now Ship as Axe Edge — Download ↗", click: () => act.downloadUpdate() });
   if (u.phase === "ready" && u.release)
     items.push({ id: "update-install", label: `Update Ready (v${u.release.version}) — Restart to Install`, click: () => act.installUpdate() });
   items.push(

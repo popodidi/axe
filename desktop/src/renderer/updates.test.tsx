@@ -94,6 +94,22 @@ describe("Settings → Updates", () => {
     expect(screen.queryByTestId("update-banner")).toBeNull();
   });
 
+  it("Axe for someone who chose Edge: edge builds now ship as Axe Edge, with its DMG, no banner", async () => {
+    const api = new MockApi();
+    const edge: UpdateRelease = { version: "0.17.0-edge.383.ab12cd3", channel: "edge", page: "https://github.com/popodidi/axe/releases/tag/edge", schema: null };
+    api.setUpdates({ phase: "moved", release: edge });
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    expect(screen.queryByTestId("update-banner")).toBeNull();
+    const dialog = await openSettings(user, "Updates");
+    expect(within(dialog).getByTestId("update-channel").textContent).toBe("Stable");
+    expect(within(dialog).getByTestId("update-status").textContent).toBe("Edge builds now ship as Axe Edge");
+    expect(within(dialog).getByTestId("update-detail").textContent).toContain("Axe Edge v0.17.0-edge.383.ab12cd3 installs beside Axe and offers to bring your profiles over. Axe stays on releases (v0.12.0).");
+    expect(within(dialog).queryByRole("button", { name: "Download DMG ↗" })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Download Axe Edge ↗" }));
+    expect(api.calls.filter((c) => c.method === "downloadUpdate")).toHaveLength(1);
+  });
+
   it("a development build does not check", async () => {
     const api = new MockApi();
     api.setUpdates({ mode: "off", phase: "idle" });

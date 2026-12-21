@@ -2,7 +2,9 @@
  * Settings → Axe Desktop → Updates (axe-desktop-app.md §3.7): the app's
  * channel (Axe: releases; Axe Edge: every `main` build; no switch, the app
  * is the channel), what the last check found, Check Now, and the update's
- * action (Download DMG ↗, or Restart to install on a signed build). Axe
+ * action (Download DMG ↗, or Restart to install on a signed build; for
+ * someone who chose Edge, "Edge builds now ship as Axe Edge" with
+ * Download Axe Edge ↗ instead of "Up to date"). Axe
  * offers only releases inside the active profile's server range: a newer
  * one "is available once <host> updates"; a server outside the range says
  * who to update; another profile whose server stops below the offer is
@@ -34,6 +36,8 @@ export function updateText(s: UpdateState): string {
       return "Update ready";
     case "held":
       return "Update held";
+    case "moved":
+      return "Edge builds now ship as Axe Edge";
     case "error":
       return "Update check failed";
   }
@@ -53,6 +57,8 @@ export function updateDetail(s: UpdateState): string | null {
       return `v${r?.version} — restart to install`;
     case "held":
       return `v${r?.version} is not offered: its database schema (${s.held?.remote}) is older than this Mac's (${s.held?.local}), and axe databases only migrate forward. This build stays until a newer one ships.`;
+    case "moved":
+      return `Axe Edge v${r?.version} installs beside Axe and offers to bring your profiles over. Axe stays on releases (v${s.current}).`;
     case "error":
       return s.error;
     default:
@@ -139,6 +145,7 @@ export function UpdateSettings({ state }: { state: UpdateState | null }) {
           Check Now
         </Button>
         {state?.phase === "available" && <Button onClick={() => run(api.downloadUpdate())}>Download DMG ↗</Button>}
+        {state?.phase === "moved" && <Button onClick={() => run(api.downloadUpdate())}>Download Axe Edge ↗</Button>}
         {state?.phase === "ready" && (
           <Button variant="primary" onClick={() => run(api.installUpdate())}>
             Restart to install

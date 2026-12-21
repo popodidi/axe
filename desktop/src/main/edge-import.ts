@@ -51,9 +51,12 @@ function write(file: string, v: unknown) {
   renameSync(tmp, file);
 }
 
+/** Whether Axe Edge has run on this Mac (`dir`: its userData): it has profiles, or asked about importing. */
+export const edgeHasRun = (dir: string) => existsSync(join(dir, "profiles.json")) || existsSync(join(dir, MARK));
+
 /** What to offer: null when Axe Edge already has profiles or was asked, or Axe was not on edge or has no remote profile. */
 export function importPlan(o: { from: string; to: string }): ImportPlan | null {
-  if (existsSync(join(o.to, "profiles.json")) || existsSync(join(o.to, MARK))) return null;
+  if (edgeHasRun(o.to)) return null;
   const profiles = obj(read(join(o.from, "profiles.json")));
   const settings = obj(read(join(o.from, "settings.json")));
   const channel = settings.updateChannel ?? obj(profiles.app).updateChannel;

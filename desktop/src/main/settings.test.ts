@@ -36,7 +36,7 @@ describe("AppSettingsStore", () => {
     const file = join(dir, "b", "settings.json");
     const s = new AppSettingsStore(file, { legacy: () => store.legacyApp });
     expect(s.app).toEqual({ theme: "light", notifications: N, sttModel: null, rc: R });
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "light", notifications: N, sttModel: null, rc: R });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "light", notifications: N, sttModel: null, rc: R, updateChannel: "edge" });
     s.set({ theme: "dark" });
     // settings.json wins from now on.
     expect(new AppSettingsStore(file, { legacy: () => store.legacyApp }).app.theme).toBe("dark");
@@ -45,13 +45,30 @@ describe("AppSettingsStore", () => {
     expect(JSON.parse(readFileSync(profiles, "utf8")).app).toEqual(before.app);
   });
 
-  it("AXE_DESKTOP_CHANNEL names a channel or nothing; a stored channel is dropped", () => {
+  it("AXE_DESKTOP_CHANNEL names a channel or nothing; a stored channel is not an app setting", () => {
     const file = join(dir, "c", "settings.json");
     expect(new AppSettingsStore(file, { env: { AXE_DESKTOP_CHANNEL: "edge" } }).envChannel).toBe("edge");
     expect(new AppSettingsStore(file, { env: { AXE_DESKTOP_CHANNEL: "nightly" } }).envChannel).toBeNull();
     mkdirSync(join(dir, "c"));
     writeFileSync(file, JSON.stringify({ theme: "dark", updateChannel: "edge" }));
     expect(new AppSettingsStore(file).app).toEqual({ theme: "dark", notifications: N, sttModel: null, rc: R });
+  });
+
+  it("a stored channel is kept as the user's choice, on every write (Axe Edge's import reads it)", () => {
+    const file = join(dir, "kept", "settings.json");
+    mkdirSync(join(dir, "kept"));
+    writeFileSync(file, JSON.stringify({ theme: "dark", updateChannel: "edge" }));
+    const s = new AppSettingsStore(file);
+    expect(s.chosenChannel).toBe("edge");
+    s.set({ theme: "light" });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ theme: "light", updateChannel: "edge" });
+    expect(new AppSettingsStore(file).chosenChannel).toBe("edge");
+    // None stored, none written; a bad one is no choice.
+    const plain = join(dir, "kept", "plain.json");
+    new AppSettingsStore(plain).set({ theme: "dark" });
+    expect(JSON.parse(readFileSync(plain, "utf8"))).not.toHaveProperty("updateChannel");
+    writeFileSync(plain, JSON.stringify({ updateChannel: "nightly" }));
+    expect(new AppSettingsStore(plain).chosenChannel).toBeNull();
   });
 
   it("an unreadable file is kept aside; bad values fall back to defaults", () => {

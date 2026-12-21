@@ -148,6 +148,16 @@ export function updateDialogSpec(s: UpdateState): UpdateDialogSpec {
         defaultId: 0,
         cancelId: 0,
       };
+    case "moved":
+      return {
+        type: "info",
+        message: "Edge builds now ship as Axe Edge",
+        detail: `Axe Edge${s.release ? ` v${s.release.version}` : ""} installs beside Axe and offers to bring your profiles over. Axe stays on releases (v${s.current}).`,
+        buttons: ["Download Axe Edge", "Later"],
+        defaultId: 0,
+        cancelId: 1,
+        action: "download",
+      };
     case "error":
       return {
         type: "error",

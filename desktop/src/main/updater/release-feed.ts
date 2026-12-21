@@ -20,6 +20,10 @@
  * `<channel>-mac.yml` gives the database schema it ships
  * (`axeSchemaVersion`, added by .github/workflows/build-desktop.yml).
  *
+ * Axe also notes Axe Edge's build on `edge` (`axeEdge`), never as an
+ * update: Axe tells someone who chose Edge that edge builds now ship as
+ * Axe Edge (update-service.ts).
+ *
  * Axe offers only a release inside the active profile's server range
  * (`desktop_compat`, `[min, max)`; `range` below): a newer one waits for
  * the server (`latest` names it).
@@ -124,6 +128,7 @@ function rateLimited(res: Response, now: number): FeedError | null {
 export class ReleaseFeed {
   private etag: string | null = null;
   private cached: FeedRelease[] = [];
+  private edgeApp: FeedRelease[] = [];
   private fetched = false;
   private readonly api: string;
   private readonly repo: string;
@@ -159,7 +164,10 @@ export class ReleaseFeed {
       throw new FeedError("GitHub sent an unreadable release list", "malformed");
     }
     if (!Array.isArray(body)) throw new FeedError("GitHub sent an unreadable release list", "malformed");
-    this.cached = (body as GhRelease[]).map((r) => classify(r, this.opts.app)).filter((r): r is FeedRelease => r !== null);
+    const list = body as GhRelease[];
+    const of = (app: "stable" | "edge") => list.map((r) => classify(r, app)).filter((r): r is FeedRelease => r !== null);
+    this.cached = of(this.opts.app ?? "stable");
+    this.edgeApp = this.opts.app === "edge" ? [] : of("edge");
     this.etag = res.headers.get("etag");
     this.fetched = true;
     return this.cached;
@@ -174,6 +182,12 @@ export class ReleaseFeed {
    * from the list already fetched (no request); null when none. */
   latest(channel: UpdateChannel, current: string): string | null {
     return this.above(this.cached, channel, current, null)?.version ?? null;
+  }
+
+  /** Axe only: Axe Edge's newest build above `current`, from the list
+   * already fetched (no request); null when none, or for Axe Edge. */
+  axeEdge(current: string): FeedRelease | null {
+    return this.above(this.edgeApp, "edge", current, null);
   }
 
   /** The newest release above `current` that `channel` sees inside `range`

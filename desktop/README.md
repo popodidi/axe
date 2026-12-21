@@ -267,7 +267,10 @@ and image.yml) without publishing.
 
 The app is the channel: Axe follows `beta`, Axe Edge `edge`; there is no
 setting (`AXE_DESKTOP_CHANNEL=beta|edge` picks one for a development run).
-Beta sees `v*` releases; Edge sees those and the edge builds.
+Beta sees `v*` releases; Edge sees those and the edge builds. An Axe set
+to Edge by an earlier build (`settings.json` `updateChannel`, kept on
+write) shows **Edge builds now ship as Axe Edge** with Axe Edge's `.dmg`
+instead of **Up to date**, until Axe Edge has run (phase `moved`).
 
 Axe offers only a release inside the active profile's server range
 (`desktop_compat` on `GET /api/version`, `[min, max)`; none from an edge or

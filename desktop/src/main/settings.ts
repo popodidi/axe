@@ -4,7 +4,10 @@
  * voice input's speech model; written atomically). Earlier builds kept
  * them in `profiles.json` under `app`: that copy seeds a missing
  * `settings.json` once (`legacy`). An `updateChannel` earlier builds
- * stored is ignored: the app is the channel (Axe or Axe Edge).
+ * stored no longer picks the channel (the app is the channel: Axe or Axe
+ * Edge), but it is kept, unchanged on every write: `edge` means the user
+ * chose edge builds, so Axe points at Axe Edge (update-service.ts) and Axe
+ * Edge offers to import Axe's profiles (edge-import.ts).
  *
  * `AXE_DESKTOP_CHANNEL` (`beta` or `edge`) picks the update channel of a
  * development run (index.ts).
@@ -42,11 +45,20 @@ export class AppSettingsStore {
   /** `AXE_DESKTOP_CHANNEL`, when it names a channel. */
   readonly envChannel: UpdateChannel | null;
 
+  /** The `updateChannel` an earlier build stored, when it names a channel. */
+  get chosenChannel(): UpdateChannel | null {
+    return this.chosen;
+  }
+
+  private chosen: UpdateChannel | null = null;
+
   private load(legacy?: () => unknown): AppSettings {
     const f = this.file;
     if (f && existsSync(f)) {
       try {
-        return clean(JSON.parse(readFileSync(f, "utf8")));
+        const raw: unknown = JSON.parse(readFileSync(f, "utf8"));
+        this.chosen = channelOf((raw as Record<string, unknown> | null)?.updateChannel);
+        return clean(raw);
       } catch {
         // Unreadable: kept aside, defaults from here on.
         renameSync(f, `${f}.unreadable-${Date.now()}`);
@@ -54,6 +66,7 @@ export class AppSettingsStore {
       }
     }
     const old = legacy?.();
+    this.chosen = channelOf((old as Record<string, unknown> | null | undefined)?.updateChannel);
     const v = old ? clean(old) : { ...DEFAULT_APP };
     if (old && f) this.write(v);
     return v;
@@ -64,7 +77,7 @@ export class AppSettingsStore {
     if (!f) return;
     mkdirSync(dirname(f), { recursive: true, mode: 0o700 });
     const tmp = `${f}.tmp`;
-    writeFileSync(tmp, JSON.stringify(v, null, 2) + "\n");
+    writeFileSync(tmp, JSON.stringify(this.chosen ? { ...v, updateChannel: this.chosen } : v, null, 2) + "\n");
     renameSync(tmp, f);
   }
 

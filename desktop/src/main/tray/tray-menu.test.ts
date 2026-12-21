@@ -196,6 +196,11 @@ describe("menu bar menu", () => {
       expect(byId(m, "update-download")).toBeUndefined();
       expect(byId(m, "update-install")).toBeUndefined();
     }
+    const moved = trayMenu(model(REMOTE, {}, { update: { channel: "beta", phase: "moved", release: { ...release, channel: "edge", version: "0.13.0-edge.9.ab12cd3" }, mode: "unsigned" } }), act);
+    expect(byId(moved, "update-axe-edge")!.label).toBe("Edge Builds Now Ship as Axe Edge — Download ↗");
+    expect(byId(moved, "update-download")).toBeUndefined();
+    click(byId(moved, "update-axe-edge"));
+    expect(act.downloadUpdate).toHaveBeenCalledTimes(2);
     // Checking, or a development build: Check for Updates waits.
     expect(byId(trayMenu(model(REMOTE, {}, { update: { channel: "beta", phase: "checking", release: null, mode: "unsigned" } }), act), "updates")!.enabled).toBe(false);
     expect(byId(trayMenu(model(REMOTE, {}, { update: { channel: "beta", phase: "idle", release: null, mode: "off" } }), act), "updates")!.enabled).toBe(false);

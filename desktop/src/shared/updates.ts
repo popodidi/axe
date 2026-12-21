@@ -27,9 +27,12 @@ export type UpdateMode = "unsigned" | "signed" | "off";
  * - `ready`: signed, downloaded: "Restart to install".
  * - `held`: a newer version whose database schema is older than this
  *   Mac's data: not offered.
+ * - `moved`: Axe, for someone who chose Edge: nothing newer on releases,
+ *   and edge builds now ship as Axe Edge (`release` is Axe Edge's newest
+ *   build; "Download Axe Edge" opens its `.dmg`).
  * - `error`: the check failed (offline, GitHub's rate limit, a bad feed).
  */
-export type UpdatePhase = "idle" | "checking" | "up_to_date" | "available" | "downloading" | "ready" | "held" | "error";
+export type UpdatePhase = "idle" | "checking" | "up_to_date" | "available" | "downloading" | "ready" | "held" | "moved" | "error";
 
 export type UpdateRelease = {
   version: string;
@@ -56,7 +59,7 @@ export type UpdateState = {
   /** This app's version. */
   current: string;
   phase: UpdatePhase;
-  /** The newer release (available, downloading, ready, held). */
+  /** The newer release (available, downloading, ready, held), or Axe Edge's build (moved). */
   release: UpdateRelease | null;
   /** `held`: the schemas that keep it back. */
   held: { local: number; remote: number } | null;

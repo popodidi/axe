@@ -68,6 +68,20 @@ describe("release feed", () => {
     expect(await axe.newest("edge", "0.17.0")).toBeNull();
   });
 
+  it("Axe notes Axe Edge's newer build, never as its own update; Axe Edge notes none", async () => {
+    const gh = new FakeGithub();
+    gh.publish({ version: "0.15.0", channel: "beta", schema: 58 });
+    gh.publish({ version: "0.17.0-edge.383.ab12cd3", channel: "edge", schema: 60, asset: "Axe-Edge" });
+    const axe = feed(gh);
+    // Axe on Edge since the split: the edge release has nothing of Axe's.
+    expect(await axe.newest("edge", "0.16.0-edge.361.62b2996")).toBeNull();
+    expect(axe.axeEdge("0.16.0-edge.361.62b2996")).toMatchObject({ version: "0.17.0-edge.383.ab12cd3", channel: "edge", dmg: expect.stringContaining("/Axe-Edge-0.17.0-edge.383.ab12cd3-arm64.dmg") });
+    expect(axe.axeEdge("0.17.0")).toBeNull();
+    const edge = new ReleaseFeed({ app: "edge", fetch: (u, i) => gh.fetch(u, i), now: () => NOW, api: API });
+    await edge.releases();
+    expect(edge.axeEdge("0.16.0")).toBeNull();
+  });
+
   it("reads top-level scalars of a channel file", () => {
     const yml = "version: 0.12.0\nfiles:\n  - url: a.zip\n    version: nested\nreleaseDate: '2026-12-15T00:00:00.000Z'\naxeSchemaVersion: 52\n";
     expect(ymlScalar(yml, "version")).toBe("0.12.0");

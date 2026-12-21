@@ -1129,6 +1129,12 @@ every build of `main` (`edge`); Settings has no channel switch
 (`desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
 picks the channel of a development run only.
 
+Edge builds now ship as Axe Edge, so an Axe set to the Edge channel by an
+earlier build follows releases. Until Axe Edge has run on this Mac, Axe
+says so instead of **Up to date** (see below); Axe keeps that earlier
+choice in its `settings.json`, so Axe Edge still offers to import its
+profiles.
+
 Axe offers only a release inside the active profile's server range: a
 release server publishes `desktop_compat` (`min`, `max`: Axe versions
 `>= min` and `< max`) on `GET /api/version`; an edge (`sha-<commit>`) or
@@ -1148,6 +1154,11 @@ from the release list already fetched. Axe Edge ignores ranges.
 - **Settings** → **Updates** → **Status** transitions through **Checking…** to
   one of:
   - **Up to date (v…)** when you are on the newest build for that channel.
+  - **Edge builds now ship as Axe Edge** in Axe set to the Edge channel by
+    an earlier build, when nothing newer is on releases and Axe Edge has a
+    newer build: **Download Axe Edge ↗** in Settings (also in the menu bar,
+    with no badge or banner) opens its `.dmg`. Install it beside Axe; its first
+    launch offers to import your profiles. It shows until Axe Edge has run.
   - **v… is available: download the DMG and drag Axe into Applications**
     on an unsigned build, with a **Download DMG ↗** button in Settings, an
     **Update available (v…)** — **Download DMG ↗** banner at the top of the workspace, a `•`

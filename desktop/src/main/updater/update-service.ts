@@ -33,6 +33,13 @@
  * `setNodeSkew`) makes the update required: the banner says so and checks
  * at once, and keeps saying so until the skew is gone.
  *
+ * Edge builds ship as their own app, Axe Edge, beside Axe. On Axe the
+ * channel is always releases; someone who chose Edge in an earlier build
+ * (`toAxeEdge`) and has nothing newer on releases is told so (`moved`):
+ * "Edge builds now ship as Axe Edge" with Axe Edge's newest build
+ * (`download()` opens its `.dmg`), never "Up to date". It stops once Axe
+ * Edge has run on this Mac (index.ts).
+ *
  * A failed check (offline, GitHub's rate limit, a bad feed) keeps an offer
  * already made, says what failed and tries again: after the rate limit
  * resets, or in 30 minutes.
@@ -41,7 +48,7 @@ import { inRange, rangeFit, type DesktopRange } from "../../shared/desktop-compa
 import type { UpdateChannel } from "../../shared/profiles";
 import { compareVersions } from "../../shared/semver";
 import { UPDATE_IDLE, type ServerRange, type UpdateMode, type UpdateRelease, type UpdateState } from "../../shared/updates";
-import { FeedError, type Candidate } from "./release-feed";
+import { FeedError, type Candidate, type FeedRelease } from "./release-feed";
 
 export const CHECK_EVERY_MS = 6 * 60 * 60_000;
 export const RETRY_MS = 30 * 60_000;
@@ -77,7 +84,12 @@ export type UpdateDeps = {
     newest(channel: UpdateChannel, current: string, range?: DesktopRange | null, opts?: { cached?: boolean }): Promise<Candidate | null>;
     /** The newest version above `current` in any range, from the last fetch. */
     latest?(channel: UpdateChannel, current: string): string | null;
+    /** Axe: Axe Edge's newest build above `current`, from the last fetch. */
+    axeEdge?(current: string): FeedRelease | null;
   };
+  /** Axe: whether to point at Axe Edge (the user chose Edge, and Axe Edge
+   * has not run on this Mac). Axe Edge leaves it out. */
+  toAxeEdge?: () => boolean;
   /** The active profile's server range and the other profiles' last seen
    * ones (a server with no `desktop_compat` is left out: unbounded). */
   servers?: () => { active: ServerRange | null; others: ServerRange[] };
@@ -242,9 +254,13 @@ export class UpdateService {
       elsewhere: offered ? others.filter((o) => compareVersions(offered, o.range.max) >= 0) : [],
     });
     if (!found) {
+      const edge = this.movedTo(current);
       // A downloaded update stays ready (it was verified) even if the feed lost it.
       if (this.s.phase === "ready") this.set({ checkedAt, error: null });
-      else {
+      else if (edge) {
+        this.offer = { ...edge, schema: null };
+        this.set({ phase: "moved", release: release(this.offer), held: null, error: null, checkedAt });
+      } else {
         this.offer = null;
         this.set({ phase: "up_to_date", release: null, held: null, error: null, checkedAt });
       }
@@ -281,14 +297,19 @@ export class UpdateService {
     return this.state;
   }
 
+  /** Axe Edge's newer build when Axe points at it (`toAxeEdge`), else null. */
+  private movedTo(current: string): FeedRelease | null {
+    return this.d.toAxeEdge?.() ? (this.d.feed.axeEdge?.(current) ?? null) : null;
+  }
+
   /** Resolves once no check is running (tests). */
   async whenIdle(): Promise<void> {
     while (this.inflight) await this.inflight.catch(() => {});
   }
 
-  /** "Download DMG ↗": opens the offered release's `.dmg` in the browser. */
+  /** "Download DMG ↗" (or "Download Axe Edge ↗" when `moved`): opens the offered `.dmg` in the browser. */
   async download(): Promise<void> {
-    if (this.s.phase !== "available" || !this.offer) throw new UpdateError("No update to download", 409);
+    if ((this.s.phase !== "available" && this.s.phase !== "moved") || !this.offer) throw new UpdateError("No update to download", 409);
     await this.d.openExternal(this.offer.dmg);
   }
 

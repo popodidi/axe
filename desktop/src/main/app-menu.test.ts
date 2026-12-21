@@ -303,6 +303,13 @@ describe("updateDialogSpec", () => {
       type: "warning",
       message: "Update held (v0.20.0)",
     });
+    expect(updateDialogSpec(state({ phase: "moved", release: { ...RELEASE, version: "0.21.0-edge.9.ab12cd3", channel: "edge" } }))).toMatchObject({
+      type: "info",
+      message: "Edge builds now ship as Axe Edge",
+      detail: "Axe Edge v0.21.0-edge.9.ab12cd3 installs beside Axe and offers to bring your profiles over. Axe stays on releases (v0.19.0).",
+      action: "download",
+      buttons: ["Download Axe Edge", "Later"],
+    });
     expect(updateDialogSpec(state({ phase: "error", error: "network down" }))).toMatchObject({
       type: "error",
       message: "Update check failed",
