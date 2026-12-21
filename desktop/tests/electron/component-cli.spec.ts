@@ -16,6 +16,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } fro
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { axeBinary, LocalAxe } from "./axe-server";
+import { sandboxEval } from "./sandbox";
 
 const axe = new LocalAxe();
 
@@ -46,11 +47,7 @@ async function shot(name: string) {
 }
 
 async function sandboxText(app: ElectronApplication, selector: string): Promise<string> {
-  return app.evaluate(async ({ webContents }, sel) => {
-    const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith("axe-component://sandbox/"));
-    if (!wc) return "";
-    return String(await wc.executeJavaScript(`document.querySelector(${JSON.stringify(sel)})?.textContent ?? ""`));
-  }, selector);
+  return (await sandboxEval<string>(app, `document.querySelector(${JSON.stringify(selector)})?.textContent ?? ""`)) ?? "";
 }
 
 /** The test's own RC calls toast ("You (CLI) …"); keep them out of the frames. */
@@ -147,10 +144,7 @@ test("axe component dev opens a store component and remounts it on save", async 
 
     // Light theme.
     expect(rc("set", "settings.theme=light").ok).toBe(true);
-    await expect.poll(() => app.evaluate(async ({ webContents }) => {
-      const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith("axe-component://sandbox/"));
-      return wc ? String(await wc.executeJavaScript(`document.documentElement.dataset.theme`)) : "";
-    }), { timeout: 10_000 }).toBe("light");
+    await expect.poll(async () => (await sandboxEval<string>(app, "document.documentElement.dataset.theme")) ?? "", { timeout: 10_000 }).toBe("light");
     await hideRcToasts(page);
     await page.waitForTimeout(400);
     await shot("02-light-starter");

@@ -11,12 +11,13 @@
  * `xvfb-run -a`. With `AXE_LIVE_DEV_FBDIR` (an `Xvfb -fbdir` directory) and
  * `AXE_LIVE_DEV_SHOTS_DIR`, each step copies the real X framebuffer (XWD).
  */
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { _electron as electron, expect, test, type Page } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { axeBinary, LocalAxe } from "./axe-server";
+import { sandboxEval } from "./sandbox";
 
 const axe = new LocalAxe();
 const MANIFEST_PATH = "components/live-pulse/manifest.json";
@@ -112,13 +113,6 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(() => axe.stop());
-
-async function sandboxEval<T>(app: ElectronApplication, expr: string): Promise<T | null> {
-  return app.evaluate(async ({ webContents }, js) => {
-    const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith("axe-component://sandbox/"));
-    return wc ? ((await wc.executeJavaScript(js)) as T) : null;
-  }, expr);
-}
 
 function inspect(paneId: string): Record<string, unknown> {
   const r = rc("do", "workspace.pane.inspect", `paneId=${paneId}`, "--json");
