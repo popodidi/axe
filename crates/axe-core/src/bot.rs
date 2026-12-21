@@ -2449,20 +2449,34 @@ pub fn change_in(
     get(conn, name)
 }
 
-/// SQL: context `c` of bot `b` is ready at `?1` ([`ts_ms`]; due times
-/// compare through `julianday()`, as message wakes' carry milliseconds): the
-/// bot is active, the context has no live run, the bot runs fewer than its
-/// `max_concurrent_runs`, and the context has a due wake.
+/// SQL: bot `b` may start a run at `?1` ([`ts_ms`]): it is active, runs
+/// fewer than its `max_concurrent_runs`, and no postponed wake holds it.
 /// A wake a model-API outage returned and postponed (redelivered, due later) holds
 /// the whole bot until its retry time; no other wake is redelivered into the future.
-const READY: &str = "b.state='active'
- AND c.live_run_id IS NULL
+/// The run count reads every run the bot ever had (no index on `ended_at`),
+/// so it is checked once per bot and only for a bot with a [`CONTEXT_DUE`]
+/// context: the scheduler asks several times a second (task 4276).
+const BOT_READY: &str = "b.state='active'
  AND (SELECT COUNT(*) FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL)
    < b.max_concurrent_runs
- AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.context_id=c.id AND w.run_id IS NULL
-   AND julianday(w.due_at)<=julianday(?1))
  AND NOT EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL
    AND w.redelivered=1 AND julianday(w.due_at)>julianday(?1))";
+
+/// SQL: context `c` has no live run and a wake due at `?1` (due times
+/// compare through `julianday()`, as message wakes' carry milliseconds).
+/// With [`BOT_READY`] of its bot, the context is ready.
+const CONTEXT_DUE: &str = "c.live_run_id IS NULL
+ AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.context_id=c.id AND w.run_id IS NULL
+   AND julianday(w.due_at)<=julianday(?1))";
+
+/// Whether bot `name` may start a run at `now_ms` ([`BOT_READY`]).
+fn bot_ready(conn: &Connection, name: &str, now_ms: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        &format!("SELECT EXISTS (SELECT 1 FROM bots b WHERE b.name=?2 AND {BOT_READY})"),
+        params![ts_ms(now_ms), name],
+        |r| r.get(0),
+    )?)
+}
 
 /// SQL order of ready contexts: one with a due owner message (or press)
 /// first, then the earliest due wake.
@@ -2481,8 +2495,8 @@ pub fn ready(conn: &Connection, now: i64) -> Result<Vec<String>> {
 pub fn ready_ms(conn: &Connection, now_ms: i64) -> Result<Vec<String>> {
     Ok(conn
         .prepare(&format!(
-            "SELECT b.name FROM bots b WHERE EXISTS (SELECT 1 FROM bot_contexts c
-               WHERE c.bot_id=b.id AND {READY}) ORDER BY b.id"
+            "SELECT b.name FROM bots b WHERE CASE WHEN EXISTS (SELECT 1 FROM bot_contexts c
+               WHERE c.bot_id=b.id AND {CONTEXT_DUE}) THEN {BOT_READY} ELSE 0 END ORDER BY b.id"
         ))?
         .query_map(params![ts_ms(now_ms)], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
@@ -2490,13 +2504,17 @@ pub fn ready_ms(conn: &Connection, now_ms: i64) -> Result<Vec<String>> {
 
 /// The ready contexts of bot `name` at `now_ms`, in claim order (keys).
 pub fn ready_contexts_ms(conn: &Connection, name: &str, now_ms: i64) -> Result<Vec<String>> {
-    Ok(conn
+    let due: Vec<String> = conn
         .prepare(&format!(
             "SELECT c.context_key FROM bot_contexts c JOIN bots b ON b.id=c.bot_id
-             WHERE b.name=?2 AND {READY} ORDER BY {READY_ORDER}"
+             WHERE b.name=?2 AND {CONTEXT_DUE} ORDER BY {READY_ORDER}"
         ))?
         .query_map(params![ts_ms(now_ms), name], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
+        .collect::<rusqlite::Result<_>>()?;
+    if due.is_empty() || !bot_ready(conn, name, now_ms)? {
+        return Ok(Vec::new());
+    }
+    Ok(due)
 }
 
 /// A stored message, as wakes and the inbox show it.
@@ -2881,7 +2899,7 @@ pub fn claim_context_ms(
         .query_row(
             &format!(
                 "SELECT b.id, c.id FROM bot_contexts c JOIN bots b ON b.id=c.bot_id
-                 WHERE b.name=?2 AND (?3 IS NULL OR c.context_key=?3) AND {READY}
+                 WHERE b.name=?2 AND (?3 IS NULL OR c.context_key=?3) AND {CONTEXT_DUE}
                    AND NOT EXISTS (SELECT 1 FROM work_leases l WHERE l.work_kind='bot_context'
                      AND l.work_id=CAST(c.id AS TEXT) AND l.node_id!=?4)
                    AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.context_id=c.id
@@ -2896,6 +2914,9 @@ pub fn claim_context_ms(
     let Some((bot_id, ctx)) = ready else {
         return Ok(None);
     };
+    if !bot_ready(tx, name, now_ms)? {
+        return Ok(None);
+    }
     let mut b = get(tx, name)?;
     if let Some(a) = agent {
         b.agent = a.to_string();
