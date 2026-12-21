@@ -175,7 +175,8 @@ function checkOk(m: Model, cached = false) {
 function checkFailed(m: Model, f: Fault, gh: FakeGithub) {
   // The list was read; its channel file was not.
   if (f === "yml_mismatch") m.fetched = [...m.published];
-  if (!offering(m.phase)) {
+  const outOfRange = m.channel === "beta" && m.phase !== "ready" && m.release !== null && !inRange(m.release.version, m.range);
+  if (!offering(m.phase) || outOfRange) {
     m.phase = "error";
     m.release = null;
   }

@@ -218,7 +218,10 @@ export class UpdateService {
       const fe = e instanceof FeedError ? e : null;
       const message = fe?.kind === "rate_limited" ? "GitHub's rate limit: checking again when it resets" : e instanceof Error ? e.message : String(e);
       const retry = fe?.kind === "rate_limited" && fe.retryAt ? Math.min(Math.max(fe.retryAt, now + MIN_RETRY_MS), now + CHECK_EVERY_MS) : now + RETRY_MS;
-      if (offering) this.set({ error: message, checkedAt: new Date(now).toISOString() });
+      // An offer outlives a failed check only inside the active server's range
+      // (a profile switch may have moved it); a downloaded update always stays.
+      const kept = this.s.phase === "ready" || !range || !this.s.release || inRange(this.s.release.version, range);
+      if (offering && kept) this.set({ error: message, checkedAt: new Date(now).toISOString() });
       else {
         this.offer = null;
         this.set({ phase: "error", release: null, held: null, error: message, checkedAt: new Date(now).toISOString() });
@@ -232,7 +235,10 @@ export class UpdateService {
     if (!cached || this.timer === null) this.schedule(now + CHECK_EVERY_MS);
     const checkedAt = new Date(now).toISOString();
     const latest = range ? (this.d.feed.latest?.(channel, current) ?? null) : null;
-    const offered = found?.version ?? (this.s.phase === "ready" ? this.s.release?.version : null);
+    const local = this.d.localSchema();
+    const held = found !== null && found.schema !== null && local !== null && found.schema < local;
+    // A ready update stays unless a found, unheld release replaces it.
+    const offered = this.s.phase === "ready" && (!found || held) ? this.s.release?.version : found?.version;
     const capped =
       active && latest && !inRange(latest, active.range) && (!offered || compareVersions(latest, offered) > 0)
         ? { latest, host: active.host, max: active.range.max }
@@ -250,8 +256,7 @@ export class UpdateService {
       }
       return this.state;
     }
-    const local = this.d.localSchema();
-    if (found.schema !== null && local !== null && found.schema < local) {
+    if (held && found.schema !== null && local !== null) {
       if (this.s.phase !== "ready") {
         this.offer = null;
         this.set({ phase: "held", release: release(found), held: { local, remote: found.schema }, error: null, checkedAt });
