@@ -304,6 +304,15 @@ cmd=["sh","-c","sleep 30"]
     ]);
     let mut d = s.dispatcher(&[], &[]);
     wait(|| s.get("/api/runs")[0]["started_at"].is_string());
+    // The server records the run before the node journals it open; a crash
+    // in between leaves a clean journal, so wait for the journal entry.
+    let journal = worker.join("logs/.dispatcher/journal.json");
+    wait(|| {
+        std::fs::read(&journal)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .is_some_and(|j| j["logs"]["1"]["finished"] == false)
+    });
     // A crash leaves the claim and run unresolved on the server. The run
     // (`sleep 30`) outlasts any slow poll above, so it is still in flight
     // here: one that ended first leaves a clean journal or no claim.

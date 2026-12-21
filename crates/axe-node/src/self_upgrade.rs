@@ -667,13 +667,16 @@ impl Upgrader {
 /// for a build without one (it refuses the flag), or one that does not
 /// answer within [`PROBE_TIMEOUT`].
 pub fn handoff_level(exe: &Path) -> u32 {
-    let child = std::process::Command::new(exe)
-        .args(["node", "--handoff-level"])
-        .env_remove(HANDOFF_ENV)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    // A build just staged can still be open for writing in a forked child
+    // (ETXTBSY); the spawn retries that briefly instead of reading level 0.
+    let child = axe_core::harness_cli::spawn(
+        std::process::Command::new(exe)
+            .args(["node", "--handoff-level"])
+            .env_remove(HANDOFF_ENV)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null()),
+    );
     let Ok(mut child) = child else { return 0 };
     let deadline = Instant::now() + PROBE_TIMEOUT;
     loop {

@@ -487,7 +487,7 @@ impl Store {
 /// Spawns `cmd`, retrying for up to a second while its program is still
 /// open for writing somewhere (ETXTBSY): an install finishing the file, or
 /// a process forked while it was written and not yet exec'd.
-fn spawn(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+pub fn spawn(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     const ETXTBSY: i32 = 26;
     let mut tries = 0;
     loop {
