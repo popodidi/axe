@@ -117,6 +117,9 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
   const [localBlocked, setLocalBlocked] = useState<string | null>(null);
   const [tunnelSnap, setTunnelSnap] = useState<TunnelsDetailSnapshot | null>(null);
   const [visible, setVisible] = useState<boolean>(host.visible);
+  // Bumped when Main evicts this pane's view (a profile switch or client
+  // reconnect tears every view down) so the pane mounts a fresh one.
+  const [mountSeq, setMountSeq] = useState(0);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const lastBoundsRef = useRef<BrowserBounds | null>(null);
@@ -221,6 +224,8 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
         if (nextZoom !== zoomFactorRef.current) {
           applyZoom(nextZoom, { fromNative: true });
         }
+      } else if (ev.type === "destroyed" && ev.evicted && ev.paneId === pane.paneId) {
+        setMountSeq((n) => n + 1);
       } else if (ev.type === "zoom_shortcut") {
         if (isBrowserPaneZoomTarget(pane.paneId, host.focused)) {
           triggerZoomAction(ev.action);
@@ -276,9 +281,11 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
     const bounds = measureBounds();
     lastBoundsRef.current = bounds;
     mountedRef.current = true;
+    // A remount after an eviction reopens the page the pane last showed.
+    const lastUrl = bindings.tunnelId ? undefined : browserState?.url;
     void api
       .browserMount(pane.paneId, {
-        url: bindings.url,
+        url: lastUrl || bindings.url,
         tunnelId: bindings.tunnelId,
         zoomFactor,
         bounds,
@@ -302,9 +309,9 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
       mountedRef.current = false;
       api.browserDestroy?.(pane.paneId);
     };
-    // Mount once per paneId; subsequent target/zoom updates use navigate/setZoom.
+    // Mount once per paneId (and again after an eviction); subsequent target/zoom updates use navigate/setZoom.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, pane.paneId]);
+  }, [api, pane.paneId, mountSeq]);
 
   // Navigate when bindings change after initial mount.
   const prevTargetRef = useRef<{ url?: string; tunnelId?: string }>(initialBindings);

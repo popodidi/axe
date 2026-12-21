@@ -65,7 +65,9 @@ export type BrowserEvent =
   | { type: "focus"; paneId: string }
   | { type: "escape"; paneId: string }
   | { type: "zoom_shortcut"; action: BrowserZoomAction }
-  | { type: "destroyed"; paneId: string };
+  /** `evicted`: Main dropped the view itself (`destroyAll` on a client
+   * reconnect); the pane, if still mounted, mounts a new one. */
+  | { type: "destroyed"; paneId: string; evicted?: boolean };
 
 export type BrowserMountOptions = {
   url?: string;

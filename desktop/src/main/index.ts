@@ -359,8 +359,9 @@ app.whenReady().then(async () => {
     client: {
       disconnect: () => {
         center.reset();
-        browserViews?.destroyAll();
-        componentViews?.destroyAll();
+        // Evicted: panes still on the canvas mount fresh views on the new connection.
+        browserViews?.destroyAll(true);
+        componentViews?.destroyAll(true);
         hub.setConnected(false);
         hub.reset();
         bridge.stop();

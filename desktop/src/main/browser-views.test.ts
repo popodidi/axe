@@ -250,6 +250,18 @@ describe("BrowserViewManager", () => {
     mgr.reconcilePanes(new Set());
     expect(createdViews[2].webContents.destroyed).toBe(true);
     expect(events.some((e) => e.type === "destroyed" && e.paneId === "pane_3")).toBe(true);
+    // A renderer-driven teardown and a profile switch are not evictions.
+    expect(events.some((e) => e.type === "destroyed" && e.evicted)).toBe(false);
+
+    // A client reconnect evicts every view: the renderer remounts the panes it still shows.
+    await mgr.mount("pane_4", { url: "https://example.com/c", bounds: { x: 10, y: 20, width: 500, height: 400 }, visible: true });
+    mgr.destroyAll(true);
+    expect(createdViews[3].webContents.destroyed).toBe(true);
+    expect(events.at(-1)).toEqual({ type: "destroyed", paneId: "pane_4", evicted: true });
+    // Quitting is not.
+    await mgr.mount("pane_5", { url: "https://example.com/d", bounds: { x: 10, y: 20, width: 500, height: 400 }, visible: true });
+    mgr.destroyAll();
+    expect(events.at(-1)).toEqual({ type: "destroyed", paneId: "pane_5" });
   });
 
   it("blocks disallowed schemes/popups, forwards safe new-window targets, and performs tunnel auth handoff", async () => {

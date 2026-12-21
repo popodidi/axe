@@ -94,6 +94,10 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
         host.setState(ev.uiState);
       } else if (ev.type === "focus" && ev.paneId === pane.paneId) {
         workspace.getState().focusPane(pane.paneId);
+      } else if (ev.type === "destroyed" && ev.evicted && ev.paneId === pane.paneId) {
+        // Main dropped the view (client reconnect): mount a fresh one.
+        setCompState(null);
+        setMountSeq((n) => n + 1);
       }
     });
   }, [api, host, pane.paneId, workspace]);
