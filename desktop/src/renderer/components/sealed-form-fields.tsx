@@ -4,12 +4,12 @@
  * multi-line box, `code` a one-time-code input, `choice` a select and
  * `file` a picker with drag and drop (read in the renderer only when
  * sealing, never uploaded). Each field shows its format problem as typed.
- * The values live in the parent, which seals them (`sealing.ts`).
+ * The values live in the parent, which seals them (`shared/sealing.ts`).
  */
 import type { Field } from "@axe/sealed-form";
 import { Button, Input } from "@axe-os/ui";
 import { useId, useRef, useState } from "react";
-import { typedProblem, type FormValue } from "../sealing";
+import { typedProblem, type FormValue } from "../../shared/sealing";
 import styles from "./sealed-form-fields.module.css";
 
 /** The page's default caps (`DEFAULT_MAX` in `@axe/sealed-form`). */

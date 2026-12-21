@@ -237,6 +237,20 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Browser ↗** in a browser pane toolbar) still opens the portal in your system
   browser, the other route to [What to set up next](progressive-setup.md).
 
+#### The Control Plane in a pane
+
+A runtime sign-in in the Control Plane seals its code or key through
+Desktop, so it needs no form page even on a plain `http` server, which gives
+the page no WebCrypto
+([Runtimes from the portal](runtimes-from-the-portal.md)). Each browser
+pane loads a small preload (`desktop/src/preload/browser-pane.ts`) that asks
+Main whether the page may seal; only the main frame of the connected
+server's Control Plane origin gets `window.axeDesktop.seal`, and Main checks
+the sender again on every call (`desktop/src/main/pane-seal.ts`). Main
+verifies the form's signed spec and seals the values with the same code as
+first-run setup (`desktop/src/shared/sealing.ts`); only the sealed reply goes
+back to the page, which sends it to the server. Other pages get nothing.
+
 ### The window: chrome, workspace and companion
 
 The window has three layers (`desktop/src/renderer/app.tsx`):
@@ -286,7 +300,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     wraps the existing chat surface with sending preserved. `axe.browser` hosts
     the authenticated Control Plane, ordinary websites, and `tunnel:` POCs in
     Main-managed isolated `WebContentsView`s (`persist:axe-browser-<profile>`,
-    zero hub/privileged IPC in external web pages) with a unified single-row
+    zero hub/privileged IPC in external web pages; the Control Plane alone may
+    seal a sign-in through Desktop, [below](#the-control-plane-in-a-pane)) with a unified single-row
     pane header combining back/forward/reload (stop while loading), a quiet
     unfocused address display (HTTPS/HTTP indicator, clear domain, dimmer
     clipped path) that reveals the full editable URL on focus (**Enter** to

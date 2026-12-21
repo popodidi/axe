@@ -21,7 +21,7 @@ import { useEffect, useState } from "react";
 import type { FormCard, FormState } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
 import { useHubForm } from "../hub-client";
-import { complete, keyTrust, openFormLink, sealForm, trustKey, type FormValue, type OpenedForm } from "../sealing";
+import { complete, keyTrust, openFormLink, sealForm, trustKey, type FormValue, type OpenedForm } from "../../shared/sealing";
 import styles from "./sealed-form-card.module.css";
 import { SealedFormFields } from "./sealed-form-fields";
 

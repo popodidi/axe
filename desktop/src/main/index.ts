@@ -47,6 +47,7 @@ import { envProfile } from "./config";
 import { DraftStore } from "./drafts";
 import { MAX_UI_STATE_BYTES, ProfileStateStore } from "./profile-state-store";
 import { BrowserViewManager } from "./browser-views";
+import { registerPaneSeal } from "./pane-seal";
 import { ComponentViewManager } from "./component-views";
 import { applyNativeTheme, attachWindowChrome, computeWindowState, windowChromeOptions, type WindowChromeHandle } from "./window-chrome";
 import { profilesState, registerIpc } from "./ipc";
@@ -697,7 +698,9 @@ app.whenReady().then(async () => {
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
     onSelectTab: (tab) => dispatchSelectTab(tab, "child-view"),
     onFocusedViewDestroyed: focusMainIfActive,
+    preloadPath: join(import.meta.dirname, "../preload/browser-pane.cjs"),
   });
+  registerPaneSeal(ipcMain, { isPane: (sender) => browserViews.isPaneContents(sender), getServerUrl: () => bridge.serverUrl });
   componentViews = new ComponentViewManager({
     hub,
     fetchDoc: async (path, version) => {

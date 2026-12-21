@@ -6,8 +6,11 @@
  * - Each profile uses its own persistent Electron session partition
  *   (`persist:axe-browser-<profileId>`), strictly isolated from `defaultSession`
  *   and from other profiles.
- * - Every `WebContentsView` uses `WEB_PREFERENCES` with NO preload script:
- *   external web content never sees `window.axe`, hub IPC, Node, or bearer tokens.
+ * - Every `WebContentsView` uses `WEB_PREFERENCES`; its only preload is the
+ *   sealing bridge (`preloadPath`, `preload/browser-pane.ts`), which offers
+ *   the connected server's Control Plane `window.axeDesktop.seal` and nothing
+ *   else: external web content never sees `window.axe`, hub IPC, Node, or
+ *   bearer tokens.
  * - `defaultSession`'s strict renderer CSP is never weakened.
  * - Host-controlled scheme allowlist (`http:`/`https:` only, no embedded creds)
  *   enforced on initial load, `will-navigate`, `will-redirect`, and
@@ -129,8 +132,10 @@ export interface BrowserViewManagerDeps {
   onSelectTab?: (tab: TabNumber) => void;
   /** Called after destroying a focused child view so Main can restore host window focus. */
   onFocusedViewDestroyed?: () => void;
+  /** The panes' preload (`preload/browser-pane.cjs`: the Control Plane's sealing bridge); none without. */
+  preloadPath?: string;
   /** Injectable factory for unit tests; defaults to real Electron `WebContentsView`. */
-  createView?: (partition: string) => BrowserViewLike;
+  createView?: (partition: string, preloadPath?: string) => BrowserViewLike;
   /** Injectable session hardening hook; defaults to Electron `session.fromPartition`. */
   configurePartition?: (partition: string) => void;
   /** Injectable cookie & webRequest partition controller; defaults to Electron `session.fromPartition`. */
@@ -291,12 +296,14 @@ function createDefaultPartitionController(
   };
 }
 
-function defaultCreateView(partition: string): BrowserViewLike {
-  // Explicitly NO preload script: external web has zero hub/privileged IPC.
+function defaultCreateView(partition: string, preloadPath?: string): BrowserViewLike {
+  // No app preload: external web has zero hub/privileged IPC. The sealing
+  // bridge's preload asks Main before it offers the page anything.
   return new WebContentsView({
     webPreferences: {
       ...WEB_PREFERENCES,
       partition,
+      ...(preloadPath ? { preload: preloadPath } : {}),
     },
   }) as unknown as BrowserViewLike;
 }
@@ -405,7 +412,7 @@ export class BrowserViewManager {
         this.configuredPartitions.add(partition);
       }
       const create = this.deps.createView ?? defaultCreateView;
-      const view = create(partition);
+      const view = create(partition, this.deps.preloadPath);
       const zoomFactor = clampBrowserZoom(opts.zoomFactor ?? 1);
       const bounds = opts.bounds ?? EMPTY_BOUNDS;
       const visible = opts.visible ?? true;
@@ -701,6 +708,15 @@ export class BrowserViewManager {
   }
 
   /** Returns the pane ID of the currently focused visible browser child view, if any. */
+  /** Whether `contents` are a live pane's web contents (the sealing bridge's sender check). */
+  isPaneContents(contents: unknown): boolean {
+    if (!contents) return false;
+    for (const m of this.views.values()) {
+      if (m.view.webContents === contents && !m.view.webContents.isDestroyed()) return true;
+    }
+    return false;
+  }
+
   getFocusedPaneId(): string | null {
     for (const m of this.views.values()) {
       if (m.attached && m.state.visible && !m.view.webContents.isDestroyed() && m.view.webContents.isFocused?.()) {
