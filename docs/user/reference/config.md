@@ -287,6 +287,7 @@ no runtime, tasks and bot wakes wait ([Runtimes](../concepts/runtimes.md)).
 | Server address (clients) | `http://127.0.0.1:8790` | `$AXE_SERVER` |
 | Listen address | `127.0.0.1:8790` | `axe server --listen`, `axe mono --listen` |
 | Admission hold (node host) | `~/.local/state/axe/admission-hold.json` | `$AXE_ADMISSION_HOLD` |
+| Node CPU and memory capacity (Stats › Node, `[resources]` admission) | the node's cgroup v2 limits, else the host's CPUs and memory | `$AXE_NODE_CPU_CORES` (cores, `1.5` allowed) and `$AXE_NODE_MEMORY_BYTES` cap them, read when `axe node` starts; a tighter cgroup limit still wins ([Architecture](../concepts/architecture.md)) |
 | Agent logs and node journal | `~/.local/state/axe/logs` | `log_dir` |
 | Process logs with `[log] output = "file"` | `~/.local/state/axe/log` | `[log] dir` |
 | Harness CLIs the node installs ([Runtimes](../concepts/runtimes.md), Installed) | `~/.local/state/axe/clis` | `cli_dir`; `$AXE_CLI_DIR` wins |

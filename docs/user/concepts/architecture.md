@@ -206,6 +206,12 @@ and CPU usage on Linux and macOS. Linux uses `MemAvailable` from
 (including speculative pages), inactive pages and purgeable pages. It
 excludes wired and compressed memory. Both platforms measure CPU usage
 over `cpu_window_seconds` using changes in the host's cumulative CPU ticks.
+Memory and CPU are measured against the node's capacity, the same as
+Stats › Node below: under a cgroup memory limit, available is that limit
+less its working set; under `AXE_NODE_MEMORY_BYTES`, that limit less the
+host's used memory; under `AXE_NODE_CPU_CORES` below the host's cores (and
+no tighter cgroup CPU limit), CPU busy is the host's busy cores as a share
+of that limit.
 
 **Node observability.** The node samples CPU (cores in use of its capacity:
 a cgroup CPU limit, as in a pod, else the host's cores), memory (used of a
@@ -221,6 +227,12 @@ picks a node on `GET /api/node/metrics` (else the primary node) and
 `sample_seconds` (default 15) sets its interval and `0` is refused. The web Stats › Node tab
 shows CPU in cores, memory and disk used in GiB and network in bytes per second and charts them in the viewer's local time (`GET /api/node/metrics`); when the server has [tunnels](../primitives/tunnel.md) on, a Tunnel traffic chart sits next to Network and open tunnels join the Running by kind chart and the Running now by kind table (`GET /api/node/tunnels`, `GET /api/tunnels`; tunnel requests are charted in the Tunnels view), then the runtimes; the Telegram owner command `/node`
 shows the latest sample.
+A sandbox that hides its pod's cgroup limits (gVisor, as on an Axe Cloud
+hosted node) sees its sandbox's CPUs and memory instead; `AXE_NODE_CPU_CORES`
+(cores, fractional allowed) and `AXE_NODE_MEMORY_BYTES`, read when
+`axe node` starts, cap capacity there, and a tighter cgroup limit still
+wins. Axe Cloud sets both from the hosted node's plan. Disk is always the
+filesystem holding the run folders (`run_root`).
 
 **Rollouts.** SIGUSR1 starts a bounded drain: nothing new is admitted, and
 after `drain_abort_seconds` unprotected task runs are stopped and requeued on

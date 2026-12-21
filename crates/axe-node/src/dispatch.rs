@@ -567,10 +567,14 @@ impl Dispatcher {
         let url = store.client.base().to_string();
         let minter = service_minter(&store);
         let cfg_forms_path = cfg.forms.key_path();
+        let limits = node_metrics::Limits::from_env();
+        if let Some(l) = limits.summary() {
+            axe_core::info!("axe node: capacity limits from the environment: {l}");
+        }
         let gate = cfg
             .resources
             .clone()
-            .map(|r| Gate::new(r, cfg.resources_path()));
+            .map(|r| Gate::new(r, cfg.resources_path()).with_limits(limits));
         let admission = match &gate {
             Some(g) => g.handle(),
             None => admission::handle(None),
@@ -630,7 +634,7 @@ impl Dispatcher {
             services_fenced: false,
             services_warned_until: None,
             services_stopped_by_drain: false,
-            node_sampler: node_metrics::Sampler::new(cfg.run_root()),
+            node_sampler: node_metrics::Sampler::new(cfg.run_root()).with_limits(limits),
             next_sample: Instant::now(),
             bot_control_at: None,
             up: crate::self_upgrade::Upgrader::new(

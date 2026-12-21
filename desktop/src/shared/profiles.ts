@@ -48,7 +48,6 @@ export type RcSettings = {
 export const DEFAULT_RC: RcSettings = { enabled: true, allowedBots: [], mutedBots: [], screenshotAllowedBots: [] };
 export type AppSettings = {
   theme: Theme;
-  updateChannel: UpdateChannel;
   notifications: NotificationPrefs;
   /** Voice input's speech model on this Mac (`null`: this Mac's node's model, else the default; `shared/stt.ts`). */
   sttModel: string | null;
@@ -59,7 +58,7 @@ export type AppSettingsPatch = Partial<Omit<AppSettings, "notifications" | "rc">
   notifications?: Partial<NotificationPrefs>;
   rc?: Partial<RcSettings>;
 };
-export const DEFAULT_APP: AppSettings = { theme: "system", updateChannel: "beta", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC };
+export const DEFAULT_APP: AppSettings = { theme: "system", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC };
 
 function cleanBotList(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
@@ -205,7 +204,7 @@ export type ProfilePatch = {
  * Mac with (the API key is then typed). */
 export type PairingRequest = { server: string; host: string; code?: string; pair?: string };
 
-export type ProbeStatus = "connected" | "offline" | "unauthorized" | "client_too_old" | "server_too_old";
+export type ProbeStatus = "connected" | "offline" | "unauthorized" | "client_too_old" | "server_too_old" | "use_stable";
 export type ProbeResult = {
   status: ProbeStatus;
   host: string;
@@ -428,7 +427,7 @@ export const validateProfile = {
   },
   app(v: unknown) {
     const r = record(v, "settings");
-    only(r, "settings", ["theme", "updateChannel", "notifications", "sttModel", "rc"]);
+    only(r, "settings", ["theme", "notifications", "sttModel", "rc"]);
     const p: AppSettingsPatch = {};
     if (r.sttModel !== undefined) {
       if (r.sttModel !== null && (typeof r.sttModel !== "string" || !MODEL_ID.test(r.sttModel))) throw new InvalidPayload("sttModel: a speech model id or null");
@@ -437,10 +436,6 @@ export const validateProfile = {
     if (r.theme !== undefined) {
       if (r.theme !== "system" && r.theme !== "dark" && r.theme !== "light") throw new InvalidPayload("theme: system, dark or light");
       p.theme = r.theme;
-    }
-    if (r.updateChannel !== undefined) {
-      if (r.updateChannel !== "beta" && r.updateChannel !== "edge") throw new InvalidPayload("updateChannel: beta or edge");
-      p.updateChannel = r.updateChannel;
     }
     if (r.notifications !== undefined) {
       const n = record(r.notifications, "notifications");

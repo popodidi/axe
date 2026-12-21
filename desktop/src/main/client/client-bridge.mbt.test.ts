@@ -4,7 +4,8 @@
  * against a fake axe server at the transport (fetch and the WebSocket) on a
  * virtual clock. The server's behavior is a generated dimension: version
  * skew (compatible, partial capabilities, 426, client too old, server too
- * old, 401), the server going down and up, socket drops with 1006, 4000 and
+ * old, 401, and for this bridge, Axe Edge's, a stable server on another
+ * protocol), the server going down and up, socket drops with 1006, 4000 and
  * 4004, a half-open socket (silent, never closed: found by the heartbeat or
  * by a wake), duplicate and out-of-order frames, and writes that fail with 5xx or
  * a lost connection before they succeed. After every step:
@@ -17,7 +18,8 @@
  * - a write retried after a fault reuses its idempotency key: the server
  *   stores at most one message per key;
  * - the state is the model's: connected (degraded, not blocked, when a
- *   capability is missing), offline, unauthorized, client/server too old.
+ *   capability is missing), offline, unauthorized, client/server too old,
+ *   use Axe (stable).
  */
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
@@ -28,7 +30,7 @@ import { ClientBridge, DEAD_MS, WAKE_MS, type Timers, type WsLike } from "./clie
 const config = mbtConfig({ cases: 150, seed: 20261215 });
 const COMMAND = "npm -w axe-desktop test";
 const ALL = [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm];
-type Version = "ok" | "partial" | "426" | "client_too_old" | "server_too_old" | "401";
+type Version = "ok" | "partial" | "426" | "client_too_old" | "server_too_old" | "use_stable" | "401";
 
 class Clock implements Timers {
   now = 0;
@@ -153,6 +155,9 @@ class FakeServer {
           return v(4, 3);
         case "server_too_old":
           return v(1, 0);
+        case "use_stable":
+          // A release server on protocol 2: Axe Edge speaks NODE_PROTOCOL.
+          return Response.json({ version: "0.16.2", commit: null, build: { version: "0.16.2", commit: null, artifact: "v0.16.2" }, protocol: 2, min_protocol: 0, capabilities: ALL });
         case "426":
           return Response.json({ code: "upgrade_required", error: "upgrade", min_protocol: 3 }, { status: 426 });
         case "401":
@@ -187,7 +192,7 @@ const frame = (m: Msg) => ({
 
 type Model = { server: 0 | 1; version: Version[]; up: boolean[]; status: string };
 /** States that wait for the user (Retry, a new key, an update): no auto-retry. */
-const sticky = (s: string) => s === "unauthorized" || s === "client_too_old" || s === "server_too_old";
+const sticky = (s: string) => s === "unauthorized" || s === "client_too_old" || s === "server_too_old" || s === "use_stable";
 /** A handshake ran: the state follows the server. */
 const handshake = (m: Model) => void (m.status = expectedStatus(m));
 type Real = {
@@ -200,11 +205,11 @@ type Real = {
 };
 
 const cov = new Coverage("client-bridge", {
-  states: ["connected", "offline", "unauthorized", "client_too_old", "server_too_old", "reconnecting"],
+  states: ["connected", "offline", "unauthorized", "client_too_old", "server_too_old", "use_stable", "reconnecting"],
   transitions: ["post", "drop", "half_open", "wake", "send", "switch", "version", "down", "up", "stale", "retry"],
   guards: ["capabilities:threads"],
   invariants: ["protocol_header", "one_socket", "ordered_no_dups", "no_gaps", "no_stale_profile", "idempotent_writes", "state"],
-  faults: ["half_open_heartbeat", "half_open_wake", "drop_1006", "resync_4000", "revoked_4004", "server_down", "write_500", "write_lost", "dup_frame", "426", "401", "client_too_old", "server_too_old", "partial"],
+  faults: ["half_open_heartbeat", "half_open_wake", "drop_1006", "resync_4000", "revoked_4004", "server_down", "write_500", "write_lost", "dup_frame", "426", "401", "client_too_old", "server_too_old", "use_stable", "partial"],
 });
 
 function expectedStatus(m: Model) {
@@ -213,6 +218,7 @@ function expectedStatus(m: Model) {
   if (v === "401") return "unauthorized";
   if (v === "426" || v === "client_too_old") return "client_too_old";
   if (v === "server_too_old") return "server_too_old";
+  if (v === "use_stable") return "use_stable";
   return "connected";
 }
 
@@ -469,7 +475,7 @@ const commands = [
   fc.constant(new Wake()),
   fc.constant(new Down()),
   fc.constant(new Up()),
-  fc.constantFrom<Version>("ok", "ok", "partial", "426", "client_too_old", "server_too_old", "401").map((v) => new SetVersion(v)),
+  fc.constantFrom<Version>("ok", "ok", "partial", "426", "client_too_old", "server_too_old", "use_stable", "401").map((v) => new SetVersion(v)),
   fc.constant(new Retry()),
   fc.array(fc.constantFrom<"500" | "net">("500", "net"), { maxLength: 3 }).map((f) => new Send(f)),
   fc.constant(new Switch()),
@@ -498,6 +504,8 @@ describe("ClientBridge (MBT)", () => {
             }) as unknown as typeof fetch,
             openWs: (url, headers) => byOrigin(url).open(url, headers),
             timers: clock,
+            // Axe Edge: a stable server only on its own protocol.
+            app: { kind: "edge", version: "0.17.0-edge.1.abc1234" },
           },
         );
         real.bridge.onEvent((e) => {

@@ -545,7 +545,7 @@ rail has two groups:
 | Group | Sections | Saves |
 |---|---|---|
 | **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Speech-to-Text & Notification Rules at once |
-| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
+| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
 for the profile shown. Picking another profile in the rail only shows its
@@ -1059,18 +1059,23 @@ axe component rm ops-pulse
   version, bundle and title, flagging an invalid one; `axe component rm ID`
   is `axe doc rm components/<id>`.
 
-## 6. Update channel and Check for Updates
+## 6. Updates and Check for Updates
 
-Update settings live in `~/Library/Application Support/Axe Desktop/settings.json`
-(`updateChannel`, default `beta`; `desktop/src/main/settings.ts`,
-`desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
-overrides the channel for a single launch.
+The app is the channel: **Axe** follows `v*` releases and **Axe Edge**
+every build of `main` (`edge`); Settings has no channel switch
+(`desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
+picks the channel of a development run only.
+
+Axe offers only a release inside the active profile's server range: a
+release server publishes `desktop_compat` (`min`, `max`: Axe versions
+`>= min` and `< max`) on `GET /api/version`; an edge (`sha-<commit>`) or
+older server publishes none and bounds nothing
+(`desktop/src/shared/desktop-compat.ts`). Switching profiles decides again
+from the release list already fetched. Axe Edge ignores ranges.
 
 1. Open **Settings** from the profile menu → **Updates**
    (`desktop/src/renderer/components/update-settings.tsx`).
-2. Under **Channel**, choose **Beta** (`v*` releases) or **Edge** (releases
-   plus every `main` build).
-3. Click **Check Now**, choose **Axe** → **Check for Updates…** in the
+2. Click **Check Now**, choose **Axe** → **Check for Updates…** in the
    macOS application menu (directly below **About**), or click **Check for
    Updates (Beta)…** / **Check for Updates (Edge)…** in the menu bar. Both menu
    items use the same update check, bring the window forward if hidden, and open
@@ -1088,10 +1093,24 @@ overrides the channel for a single launch.
   - **v… is ready: restart to install** on a signed build, with
     **Restart to install** in Settings and the banner, and
     **Update Ready (v…) — Restart to Install** in the menu bar.
-  - A schema-hold message if you switch **Edge** → **Beta** and the latest Beta
-    has an older database schema than your local `axe.db` (axe databases only
-    migrate forward, so Desktop keeps the current build until a newer release
-    ships).
+  - **Up to date for <host> (<version>). Axe <newer> is available once
+    <host> updates.** when a newer release is past the active server's range:
+    Axe waits for the server.
+  - A schema-hold message when the newest release has an older database
+    schema than your local `axe.db` (axe databases only migrate forward, so
+    Desktop keeps the current build until a newer release ships).
+  - With several profiles on different servers, the active profile's server
+    decides; an offer newer than another profile's server supports names
+    that profile (update that server before switching to it).
+- Outside the active server's range Axe does not connect, and the chat
+  panel says who to update
+  (`desktop/src/renderer/components/conn-state.tsx`):
+  - **Update Axe to connect to <host>** (the server needs a newer Axe):
+    **Download update** fetches the release the server works with.
+  - **Update server <host> to connect** (Axe is newer than the server
+    supports): **Upgrade guide ↗** or **Switch profile**.
+  - In Axe Edge, **Use Axe (stable) for <host>** when a release server
+    speaks another protocol: **Open in Axe** or **Download Axe ↗**.
 - After upgrading the app while local daemons are running on an older bundled
   `axe`, idle daemons restart automatically; if the local node has active runs,
   a banner shows **Core update ready** with a **Restart now** button

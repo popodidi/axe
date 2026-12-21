@@ -1,7 +1,8 @@
 /**
  * settings.json: app-level settings apart from profiles, seeded once from
- * the `app` object earlier builds kept in profiles.json, and the update
- * channel overridden by AXE_DESKTOP_CHANNEL.
+ * the `app` object earlier builds kept in profiles.json, and
+ * AXE_DESKTOP_CHANNEL read for a development run; a stored update channel
+ * is ignored (the app is the channel).
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,11 +20,11 @@ describe("AppSettingsStore", () => {
   it("defaults, saves and reloads", () => {
     const file = join(dir, "a", "settings.json");
     const s = new AppSettingsStore(file);
-    expect(s.app).toEqual({ theme: "system", updateChannel: "beta", notifications: N, sttModel: null, rc: R });
+    expect(s.app).toEqual({ theme: "system", notifications: N, sttModel: null, rc: R });
     expect(existsSync(file)).toBe(false);
-    expect(s.set({ updateChannel: "edge" })).toEqual({ theme: "system", updateChannel: "edge", notifications: N, sttModel: null, rc: R });
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "system", updateChannel: "edge", notifications: N, sttModel: null, rc: R });
-    expect(new AppSettingsStore(file).channel()).toEqual({ channel: "edge", from: "settings" });
+    expect(s.set({ theme: "dark" })).toEqual({ theme: "dark", notifications: N, sttModel: null, rc: R });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "dark", notifications: N, sttModel: null, rc: R });
+    expect(new AppSettingsStore(file).app.theme).toBe("dark");
   });
 
   it("seeds from profiles.json's app once, and leaves profiles.json as it was", () => {
@@ -34,24 +35,23 @@ describe("AppSettingsStore", () => {
     const store = new ProfileStore({ file: profiles, root: join(dir, "b", "profiles"), box: memoryBox() });
     const file = join(dir, "b", "settings.json");
     const s = new AppSettingsStore(file, { legacy: () => store.legacyApp });
-    expect(s.app).toEqual({ theme: "light", updateChannel: "edge", notifications: N, sttModel: null, rc: R });
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "light", updateChannel: "edge", notifications: N, sttModel: null, rc: R });
-    s.set({ updateChannel: "beta" });
+    expect(s.app).toEqual({ theme: "light", notifications: N, sttModel: null, rc: R });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "light", notifications: N, sttModel: null, rc: R });
+    s.set({ theme: "dark" });
     // settings.json wins from now on.
-    expect(new AppSettingsStore(file, { legacy: () => store.legacyApp }).app.updateChannel).toBe("beta");
+    expect(new AppSettingsStore(file, { legacy: () => store.legacyApp }).app.theme).toBe("dark");
     // A profile write keeps the old object untouched.
     store.create({ name: "x", server: { mode: "remote", url: "https://a.example" }, node: { enabled: false } });
     expect(JSON.parse(readFileSync(profiles, "utf8")).app).toEqual(before.app);
   });
 
-  it("AXE_DESKTOP_CHANNEL overrides the channel, not the stored setting; junk is ignored", () => {
+  it("AXE_DESKTOP_CHANNEL names a channel or nothing; a stored channel is dropped", () => {
     const file = join(dir, "c", "settings.json");
-    const s = new AppSettingsStore(file, { env: { AXE_DESKTOP_CHANNEL: "edge" } });
-    expect(s.channel()).toEqual({ channel: "edge", from: "env" });
-    s.set({ updateChannel: "beta" });
-    expect(s.app.updateChannel).toBe("edge");
-    expect(s.stored.updateChannel).toBe("beta");
-    expect(new AppSettingsStore(file, { env: { AXE_DESKTOP_CHANNEL: "nightly" } }).channel()).toEqual({ channel: "beta", from: "settings" });
+    expect(new AppSettingsStore(file, { env: { AXE_DESKTOP_CHANNEL: "edge" } }).envChannel).toBe("edge");
+    expect(new AppSettingsStore(file, { env: { AXE_DESKTOP_CHANNEL: "nightly" } }).envChannel).toBeNull();
+    mkdirSync(join(dir, "c"));
+    writeFileSync(file, JSON.stringify({ theme: "dark", updateChannel: "edge" }));
+    expect(new AppSettingsStore(file).app).toEqual({ theme: "dark", notifications: N, sttModel: null, rc: R });
   });
 
   it("an unreadable file is kept aside; bad values fall back to defaults", () => {
@@ -59,10 +59,10 @@ describe("AppSettingsStore", () => {
     const file = join(sub, "settings.json");
     new AppSettingsStore(file).set({ theme: "dark" });
     writeFileSync(file, "{nope");
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", updateChannel: "beta", notifications: N, sttModel: null, rc: R });
+    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", notifications: N, sttModel: null, rc: R });
     expect(readdirSync(sub).some((f) => f.startsWith("settings.json.unreadable-"))).toBe(true);
     writeFileSync(file, JSON.stringify({ theme: "neon", updateChannel: "stable", sttModel: "../evil" }));
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", updateChannel: "beta", notifications: N, sttModel: null, rc: R });
+    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", notifications: N, sttModel: null, rc: R });
   });
 
   it("notification prefs merge on a change; bad ones fall back one by one", () => {

@@ -6,13 +6,19 @@
 //!   unprivileged users, as `df` reports "Avail");
 //! - memory: percent available from Linux `/proc/meminfo` (`MemAvailable`
 //!   over `MemTotal`) or macOS Mach VM statistics (free including speculative,
-//!   inactive and purgeable pages divided by physical memory);
+//!   inactive and purgeable pages divided by physical memory). The total is
+//!   the node's memory capacity ([`crate::node_metrics::memory_use`]): under
+//!   the tightest cgroup `memory.max`, available is that limit less its
+//!   working set; under `AXE_NODE_MEMORY_BYTES`, that limit less the host's
+//!   used memory;
 //! - cpu: busy share of aggregate ticks (Linux `/proc/stat` or macOS
 //!   `HOST_CPU_LOAD_INFO`) between samples at least `cpu_window_seconds`
 //!   apart on a monotonic clock. Busy is
 //!   every field except `idle` and `iowait`; `guest`/`guest_nice` are already in
 //!   `user`/`nice` and are not added again. Fields that move backwards (iowait
-//!   can) count as zero.
+//!   can) count as zero. Under `AXE_NODE_CPU_CORES` below the host's CPUs (and
+//!   no tighter cgroup CPU limit), the busy cores are a share of that limit
+//!   (at most 100%).
 //!
 //! Each signal is `clear`, `constrained` or `unknown`. A clear signal becomes
 //! constrained strictly past its pause threshold (disk/memory below, cpu above);
@@ -41,6 +47,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::config::Resources;
+use crate::node_metrics::{cpu_capacity, memory_use, Cgroup, CpuCapacity, Limits};
 
 #[cfg(any(target_os = "macos", test))]
 mod macos;
@@ -90,6 +97,16 @@ pub trait Probe: Send {
     fn memory(&mut self) -> Result<Memory>;
     fn cpu(&mut self) -> Result<CpuTimes>;
 
+    /// The host's online CPUs; `None` when unknown.
+    fn host_cores(&mut self) -> Option<u32> {
+        None
+    }
+
+    /// cgroup v2 limits on the node's own cgroup path (none by default).
+    fn cgroup(&mut self) -> Cgroup {
+        Cgroup::default()
+    }
+
     fn disk_available(&mut self, path: &Path) -> Result<u64> {
         use std::os::unix::ffi::OsStrExt;
         let c = std::ffi::CString::new(path.as_os_str().as_bytes())
@@ -114,6 +131,14 @@ impl Probe for LinuxProbe {
 
     fn cpu(&mut self) -> Result<CpuTimes> {
         parse_proc_stat(&std::fs::read_to_string("/proc/stat")?)
+    }
+
+    fn host_cores(&mut self) -> Option<u32> {
+        crate::node_metrics::host_cores()
+    }
+
+    fn cgroup(&mut self) -> Cgroup {
+        crate::node_metrics::read_cgroup()
     }
 }
 
@@ -356,6 +381,7 @@ struct Signal {
 pub struct Gate {
     cfg: Resources,
     path: PathBuf,
+    limits: Limits,
     probe: Box<dyn Probe>,
     clock: Box<dyn Clock>,
     emit: Box<dyn FnMut(&str) + Send>,
@@ -405,6 +431,7 @@ impl Gate {
         Gate {
             cfg,
             path,
+            limits: Limits::default(),
             probe,
             clock,
             emit: Box::new(|line| crate::info!("{line}")),
@@ -421,6 +448,13 @@ impl Gate {
             samples: 0,
             published,
         }
+    }
+
+    /// Measures memory and CPU against `limits` ([`Limits`]) where no
+    /// cgroup limit is tighter.
+    pub fn with_limits(mut self, limits: Limits) -> Gate {
+        self.limits = limits;
+        self
     }
 
     /// Replaces the journal writer (stderr) for transition lines.
@@ -512,15 +546,30 @@ impl Gate {
             .disk_available(&self.path)
             .map(|b| b as f64)
             .map_err(|e| format!("{e:#}"));
-        let memory = self
-            .probe
-            .memory()
-            .map(|m| 100.0 * m.available_kib as f64 / m.total_kib as f64)
-            .map_err(|e| format!("{e:#}"));
+        let cg = self.probe.cgroup();
+        let host = self.probe.memory();
+        let memory = match memory_use(&cg, &self.limits, host.as_ref().ok().copied()) {
+            Some((Some(used), total)) if total > 0 => {
+                Ok(100.0 * total.saturating_sub(used) as f64 / total as f64)
+            }
+            _ => Err(match host {
+                Err(e) => format!("{e:#}"),
+                Ok(_) => "cgroup memory usage unreadable".into(),
+            }),
+        };
+        let cores = self.probe.host_cores();
         let cpu = match self.probe.cpu() {
             Ok(t) => {
                 self.cpu.push_back((now, t));
-                self.cpu_reading(now)
+                self.cpu_reading(now).map(|busy| {
+                    // Busy host cores as a share of a tighter node limit.
+                    match (cpu_capacity(&cg, &self.limits, cores), cores) {
+                        (Some(CpuCapacity::Limit(l)), Some(h)) if l > 0.0 => {
+                            (busy * f64::from(h) / l).min(100.0)
+                        }
+                        _ => busy,
+                    }
+                })
             }
             Err(e) => Err(format!("unavailable: {e:#}")),
         };

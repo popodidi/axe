@@ -4,6 +4,7 @@
  * state; nothing here carries a URL the renderer could open: "Download DMG"
  * and "Restart to install" are calls into Main.
  */
+import type { DesktopRange, RangeFit } from "./desktop-compat";
 import type { UpdateChannel } from "./profiles";
 
 /**
@@ -18,13 +19,14 @@ export type UpdateMode = "unsigned" | "signed" | "off";
 /**
  * - `idle`: not checked yet.
  * - `checking`: a check is running.
- * - `up_to_date`: nothing newer on the channel.
+ * - `up_to_date`: nothing newer on the channel inside the active server's
+ *   range (`capped` names a newer one that waits for the server).
  * - `available`: a newer release (unsigned: "Download DMG"; signed: its
  *   download failed, so the DMG is offered instead).
  * - `downloading`: signed, the update downloads in the background.
  * - `ready`: signed, downloaded: "Restart to install".
  * - `held`: a newer version whose database schema is older than this
- *   Mac's data (an `edge` → `beta` switch): not offered.
+ *   Mac's data: not offered.
  * - `error`: the check failed (offline, GitHub's rate limit, a bad feed).
  */
 export type UpdatePhase = "idle" | "checking" | "up_to_date" | "available" | "downloading" | "ready" | "held" | "error";
@@ -44,11 +46,13 @@ export type UpdateRelease = {
  * `axe`). `version`: the bundled `axe` it runs. */
 export type NodeSkew = { host: string; need: number; have: number; version: string };
 
+/** A profile's server and the Axe versions it works with (`desktop_compat`). */
+export type ServerRange = { profile: string; host: string; range: DesktopRange };
+
 export type UpdateState = {
   mode: UpdateMode;
+  /** The app's channel: Axe follows releases (`beta`), Axe Edge `edge`. */
   channel: UpdateChannel;
-  /** `env`: `AXE_DESKTOP_CHANNEL` sets the channel; Settings cannot change it. */
-  channelFrom: "settings" | "env";
   /** This app's version. */
   current: string;
   phase: UpdatePhase;
@@ -62,12 +66,20 @@ export type UpdateState = {
   nextCheckAt: string | null;
   /** The local node waits for this update (shown even with nothing offered). */
   nodeSkew: NodeSkew | null;
+  /** Axe: the active profile's server range and where this app sits in it;
+   * null when the server publishes none (unbounded) or for Axe Edge. */
+  server: (ServerRange & { fit: RangeFit }) | null;
+  /** A newer release than the offer (or than this app) that waits for the
+   * active server: `latest` is past its range. */
+  capped: { latest: string; host: string; max: string } | null;
+  /** Other profiles whose server stops below the offered release: shown as
+   * a footnote, they never hold the update back. */
+  elsewhere: ServerRange[];
 };
 
 export const UPDATE_IDLE = (mode: UpdateMode, channel: UpdateChannel, current: string): UpdateState => ({
   mode,
   channel,
-  channelFrom: "settings",
   current,
   phase: "idle",
   release: null,
@@ -76,6 +88,9 @@ export const UPDATE_IDLE = (mode: UpdateMode, channel: UpdateChannel, current: s
   checkedAt: null,
   nextCheckAt: null,
   nodeSkew: null,
+  server: null,
+  capped: null,
+  elsewhere: [],
 });
 
 /** Whether the menu bar shows its badge: something to download or install. */

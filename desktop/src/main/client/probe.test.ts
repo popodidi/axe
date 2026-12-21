@@ -4,7 +4,7 @@
  * protocol header on every request, and no key in any result.
  */
 import { describe, expect, it } from "vitest";
-import { CAP } from "../../shared/protocol";
+import { CAP, NODE_PROTOCOL } from "../../shared/protocol";
 import { networkReason, probeServer } from "./probe";
 
 const KEY = "axe_live_SECRET_probe";
@@ -40,9 +40,34 @@ describe("probeServer", () => {
     expect(await probe(server({ down: true }))).toMatchObject({ status: "offline", detail: "Can't reach axe.example.com (fetch failed)" });
     expect(await probe(server({ slow: true }), KEY, 5)).toMatchObject({ status: "offline", detail: "axe.example.com did not answer in time" });
     expect(await probe(server({ version: Response.json({ code: "upgrade_required", error: "upgrade required" }, { status: 426 }) }))).toMatchObject({ status: "client_too_old" });
-    expect(await probe(server({ version: Response.json({ version: "0.13.0", protocol: 4, min_protocol: 3 }) }))).toMatchObject({ status: "client_too_old", detail: expect.stringContaining("requires protocol ≥ 3") });
-    expect(await probe(server({ version: Response.json({ version: "0.10.0", protocol: 1, min_protocol: 0 }) }))).toMatchObject({ status: "server_too_old", detail: expect.stringContaining("Update the server to continue") });
+    expect(await probe(server({ version: Response.json({ version: "0.13.0", protocol: 4, min_protocol: 3 }) }))).toMatchObject({ status: "client_too_old", detail: expect.stringContaining("requires protocol 3 or newer") });
+    expect(await probe(server({ version: Response.json({ version: "0.10.0", protocol: 1, min_protocol: 0 }) }))).toMatchObject({ status: "server_too_old", detail: expect.stringContaining("Update the server or switch profiles") });
     expect(await probe(server({ chats: 426 }))).toMatchObject({ status: "client_too_old" });
+  });
+
+  it("checks Axe against the server's desktop_compat and Axe Edge against a stable server's protocol", async () => {
+    const stable = (v: string, protocol = 3) =>
+      server({ version: Response.json({ version: v, protocol, min_protocol: 0, build: { version: v, commit: null, artifact: `v${v}` }, desktop_compat: { min: "0.15.0", max: "0.17.0", recommended: "0.16.2" } }) });
+    const as = (kind: "stable" | "edge", version: string | null, s: ReturnType<typeof server>) => probeServer({ serverUrl: "https://axe.example.com", bearerToken: KEY }, s.fetch, 8000, { kind, version });
+    // Axe: inside [min, max) connects; below and at or past it does not.
+    expect(await as("stable", "0.16.0", stable("0.16.2"))).toMatchObject({ status: "connected" });
+    expect(await as("stable", "0.15.0", stable("0.16.2"))).toMatchObject({ status: "connected" });
+    expect(await as("stable", "0.14.9", stable("0.16.2"))).toMatchObject({ status: "client_too_old", detail: "axe.example.com requires Axe 0.15.0 or newer (you have 0.14.9)." });
+    expect(await as("stable", "0.17.0", stable("0.16.2"))).toMatchObject({
+      status: "server_too_old",
+      detail: "Axe 0.17.0 is newer than axe.example.com supports (up to 0.17.0). Update the server or switch profiles.",
+    });
+    // A development run (no version) and an edge server (no range) are not bounded.
+    expect(await as("stable", null, stable("0.16.2"))).toMatchObject({ status: "connected" });
+    expect(await as("stable", "0.30.0", server({ version: Response.json({ version: "0.17.0", protocol: 3, min_protocol: 0, build: { version: "0.17.0", commit: null, artifact: "sha-abc" } }) }))).toMatchObject({ status: "connected" });
+    // Axe Edge: a stable server on its own protocol connects, on another it is Axe's.
+    expect(await as("edge", "0.17.0-edge.4.abc1234", stable("0.16.2", NODE_PROTOCOL))).toMatchObject({ status: "connected" });
+    expect(await as("edge", "0.17.0-edge.4.abc1234", stable("0.16.2", NODE_PROTOCOL - 1))).toMatchObject({
+      status: "use_stable",
+      detail: `axe.example.com runs stable 0.16.2 (protocol ${NODE_PROTOCOL - 1}); Axe Edge speaks protocol ${NODE_PROTOCOL}. Open this server in Axe, or upgrade axe.example.com to edge.`,
+    });
+    // ... and an edge server on any protocol it overlaps.
+    expect(await as("edge", "0.17.0-edge.4.abc1234", server({ version: Response.json({ version: "0.17.0", protocol: 2, min_protocol: 0, build: { version: "0.17.0", commit: null, artifact: "sha-abc" } }) }))).toMatchObject({ status: "connected" });
   });
 
   it("names why a request failed instead of a bare can't reach", async () => {
