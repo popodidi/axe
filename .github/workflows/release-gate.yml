@@ -246,6 +246,7 @@ jobs:
         run: |
           set -euo pipefail
           npm ci
+          node scripts/install_electron.mjs
           npm -w web run build
           cargo build --locked -p axe-os
       - name: Run real Electron E2E suite under xvfb
@@ -288,6 +289,7 @@ jobs:
           arch="$(uname -m)"
           cores="$(sysctl -n hw.ncpu)"
           npm ci
+          node scripts/install_electron.mjs
           cargo build --locked --release -p axe-os
           set +e
           AXE_BIN="$PWD/target/release/axe" npm -w desktop run test:macos >"$RUNNER_TEMP/test-macos.log" 2>&1
@@ -364,6 +366,7 @@ jobs:
           set -euo pipefail
           command -v xvfb-run >/dev/null || { echo "::error::xvfb-run unavailable"; exit 1; }
           npm ci
+          node scripts/install_electron.mjs
           PROFILE_BUILD=1 npm -w web run build
           cd web && npx playwright install chromium && cd ..
           cargo build --locked -p axe-os

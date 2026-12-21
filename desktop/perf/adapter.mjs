@@ -144,7 +144,14 @@ function freePort() {
   });
 }
 
+// One stderr line per step, so a stalled run shows where it stopped.
+const T0 = Date.now();
+function progress(msg) {
+  process.stderr.write(`perf ${((Date.now() - T0) / 1000).toFixed(1)}s ${msg}\n`);
+}
+
 async function startScratchAxe({ seedMessages = 100 } = {}) {
+  progress("scratch: start");
   const bin = resolveAxeBinary();
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -242,6 +249,7 @@ async function startScratchAxe({ seedMessages = 100 } = {}) {
       });
     },
     async stop() {
+      progress("scratch: stop");
       try {
         proc.kill("SIGINT");
       } catch {
@@ -419,6 +427,7 @@ export function workloads() {
 
 /** Contract Hook 3: launch(mode) */
 export async function launch(mode, { scratch, runId, seededDefect = false }) {
+  progress(`launch: ${mode}`);
   const userData = mkdtempSync(join(os.tmpdir(), "axe-desktop-ud-"));
   const driverOriginNs = Number(process.hrtime.bigint());
   const app = await electron.launch({
@@ -508,6 +517,7 @@ export async function launch(mode, { scratch, runId, seededDefect = false }) {
     });
   }
 
+  progress(`launch: ${mode} ready`);
   return {
     mode,
     app,
@@ -629,6 +639,7 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
   const inputDelays = [];
 
   // 1. Typing under concurrent live WebSocket bot stream (+ Main-loop drift & local IPC batch probes)
+  progress(`${mode}: typing`);
   let streamSeq = 0;
   let streamActive = true;
   const streamLoop = (async () => {
@@ -729,6 +740,7 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
   }
 
   // 2. Seeded chat navigation & Cmd/Ctrl+K switcher
+  progress(`${mode}: chat switch`);
   for (let i = 0; i < 4; i++) {
     const targetBot = i % 2 === 0 ? "ops" : "cos";
     const act = await executeAction(ctx, { actionId: `chat:switch:${targetBot}`, type: "switch_chat", botName: targetBot });
@@ -746,6 +758,7 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
   await executeAction(ctx, { actionId: "chat:scroll", type: "scroll_chat" });
 
   // Drain LoAF + Event Timing
+  progress(`${mode}: drain`);
   if (mode !== "control") {
     const drained = await drainPageObservers(ctx.page);
     for (const loaf of drained.loafs) {
@@ -781,6 +794,7 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
   if (windowOnly) return { actions, observations, rendererLatency: { loafDurations, inputDelays } };
 
   // 3. Repeated mount/unmount cycles (Cmd/Ctrl+K + thread pane) with boundary GC ONLY
+  progress(`${mode}: mount cycles`);
   const cycleSnapshots = [];
   if (mode !== "control") {
     await ctx.cdp.send("HeapProfiler.enable");
@@ -832,6 +846,7 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
   }
 
   // 4. Idle dwell: per-process Electron app.getAppMetrics() + CDP TaskDuration delta
+  progress(`${mode}: idle dwell`);
   let idleReport = null;
   if (mode !== "control" && idleSeconds > 0) {
     await ctx.page.waitForTimeout(500);
@@ -1014,8 +1029,10 @@ export async function replay(recipe) {
 /** Contract Hook 7: cleanup(ctx) */
 export async function cleanup(ctx) {
   if (!ctx) return;
+  progress(`cleanup: ${ctx.mode ?? "scratch"}`);
   try {
     if (ctx.app) await ctx.app.close();
+    progress("cleanup: app closed");
   } catch {
     // ignore
   }
