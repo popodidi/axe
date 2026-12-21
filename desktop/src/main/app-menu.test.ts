@@ -186,7 +186,7 @@ describe("AppMenu + UpdateService integration", () => {
     const updates = new UpdateService({
       mode: "unsigned",
       current: "0.19.0",
-      channel: () => ({ channel: "beta", from: "settings" }),
+      channel: "beta",
       feed: { newest },
       localSchema: () => 55,
       clock: fakeClock(),
@@ -240,7 +240,7 @@ describe("AppMenu + UpdateService integration", () => {
     const updates = new UpdateService({
       mode: "signed",
       current: "0.19.0",
-      channel: () => ({ channel: "beta", from: "settings" }),
+      channel: "beta",
       feed: { newest },
       localSchema: () => 55,
       updater,

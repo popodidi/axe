@@ -198,7 +198,7 @@ export class MockApi implements AxeApi {
     this.profiles = {
       profiles: [localView("this-mac", "This Mac")],
       activation: { activeId: "this-mac", phase: "ready", server: "external", node: "unmanaged" },
-      app: { theme: "system", updateChannel: "beta", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null, rc: { ...DEFAULT_RC, allowedBots: [], mutedBots: [] } },
+      app: { theme: "system", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null, rc: { ...DEFAULT_RC, allowedBots: [], mutedBots: [] } },
       keyStore: "keychain",
     };
     this.hub = new AxeDataHub({
@@ -1412,7 +1412,6 @@ export class MockApi implements AxeApi {
           },
         },
       });
-      if (patch.updateChannel && patch.updateChannel !== this.updates.channel) this.setUpdates({ ...UPDATE_IDLE(this.updates.mode, patch.updateChannel, this.updates.current) });
       return { ok: true as const, value: this.profiles.app };
     });
   }

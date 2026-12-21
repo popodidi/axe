@@ -74,7 +74,7 @@ describe("Axe Edge's first-launch import", () => {
     expect(new ProfileStateStore(join(t.to, "workspaces.json")).get("this-mac")).toBeNull();
     expect(new ProfileStateStore(join(t.to, "ui-state.json")).get("hlab")).toEqual({ companion: "side" });
     const settings = new AppSettingsStore(join(t.to, "settings.json"));
-    expect(settings.stored).toMatchObject({ theme: "dark", updateChannel: "edge" });
+    expect(settings.app).toMatchObject({ theme: "dark" });
     expect(JSON.parse(readFileSync(join(t.to, MARK), "utf8"))).toEqual({ at: "2026-12-21T00:00:00.000Z", from: t.from, imported: ["hlab"] });
     expect(importPlan(t)).toBeNull();
     // A local profile made now is Axe Edge's own, on its own port.

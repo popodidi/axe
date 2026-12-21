@@ -40,6 +40,8 @@ export function probeMessage(r: ProbeResult): string {
       return r.detail ?? "This Desktop is too old for the server";
     case "server_too_old":
       return r.detail ?? "The server is too old for this Desktop";
+    case "use_stable":
+      return r.detail ?? `Use Axe (stable) for ${r.host}`;
     default:
       return r.detail ?? `Can't reach ${r.host}`;
   }

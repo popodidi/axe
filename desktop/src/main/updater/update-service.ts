@@ -3,8 +3,16 @@
  * interface for both modes.
  *
  * It checks the release feed (GitHub Releases, `release-feed.ts`) for the
- * update channel on launch, every 6 hours and on request, and picks the
- * newest release above the running version (never a lower one).
+ * app's channel (Axe: releases; Axe Edge: `edge`) on launch, every 6 hours
+ * and on request, and picks the newest release above the running version
+ * (never a lower one).
+ *
+ * Axe offers only a release inside the active profile's server range
+ * (`desktop_compat`, `servers`): a newer one is `capped` until that server
+ * updates. Another profile's server never holds an update back: when its
+ * range stops below the offer, the offer names it (`elsewhere`). A profile
+ * switch (`serverChanged`) decides again from the list already fetched.
+ * Axe Edge ignores ranges (it follows `main`; `desktop-compat.ts`).
  *
  * - Unsigned (the default until Apple Developer secrets exist): the offer
  *   is "Update available — Download DMG ↗" (`download()` opens the `.dmg`
@@ -16,10 +24,10 @@
  *   a downloaded update on quit (never an older one: downgrades are off).
  *   A failed download falls back to the DMG offer.
  *
- * Switching channels starts over (a check on the new channel; a result for
- * the old one is dropped). A newer release whose database schema is older
- * than this Mac's data (`localSchema`, e.g. `edge` → `beta`) is `held`,
- * never offered: axe migrations run forward only.
+ * A newer release whose database schema is older than this Mac's data
+ * (`localSchema`) is `held`, never offered: axe migrations run forward only.
+ * A downloaded update stays ready across a profile switch: it was inside
+ * the active range when it downloaded.
  *
  * A local node paused by its server's `min_protocol` (HTTP 426,
  * `setNodeSkew`) makes the update required: the banner says so and checks
@@ -29,8 +37,10 @@
  * already made, says what failed and tries again: after the rate limit
  * resets, or in 30 minutes.
  */
+import { inRange, rangeFit, type DesktopRange } from "../../shared/desktop-compat";
 import type { UpdateChannel } from "../../shared/profiles";
-import { UPDATE_IDLE, type UpdateMode, type UpdateRelease, type UpdateState } from "../../shared/updates";
+import { compareVersions } from "../../shared/semver";
+import { UPDATE_IDLE, type ServerRange, type UpdateMode, type UpdateRelease, type UpdateState } from "../../shared/updates";
 import { FeedError, type Candidate } from "./release-feed";
 
 export const CHECK_EVERY_MS = 6 * 60 * 60_000;
@@ -61,9 +71,16 @@ export type UpdateDeps = {
   mode: UpdateMode;
   /** This app's version. */
   current: string;
-  /** The channel and where it comes from (Settings, or `AXE_DESKTOP_CHANNEL`). */
-  channel: () => { channel: UpdateChannel; from: "settings" | "env" };
-  feed: { newest(channel: UpdateChannel, current: string): Promise<Candidate | null> };
+  /** The app's channel (Axe `beta`, Axe Edge `edge`). */
+  channel: UpdateChannel;
+  feed: {
+    newest(channel: UpdateChannel, current: string, range?: DesktopRange | null, opts?: { cached?: boolean }): Promise<Candidate | null>;
+    /** The newest version above `current` in any range, from the last fetch. */
+    latest?(channel: UpdateChannel, current: string): string | null;
+  };
+  /** The active profile's server range and the other profiles' last seen
+   * ones (a server with no `desktop_compat` is left out: unbounded). */
+  servers?: () => { active: ServerRange | null; others: ServerRange[] };
   /** The newest axe database schema on this Mac, or null when unknown. */
   localSchema: () => number | null;
   /** Signed mode only. */
@@ -98,8 +115,7 @@ export class UpdateService {
 
   constructor(private readonly d: UpdateDeps) {
     this.clock = d.clock ?? realClock;
-    const c = d.channel();
-    this.s = { ...UPDATE_IDLE(d.mode, c.channel, d.current), channelFrom: c.from };
+    this.s = UPDATE_IDLE(d.mode, d.channel, d.current);
   }
 
   get state(): UpdateState {
@@ -150,37 +166,52 @@ export class UpdateService {
     if (skew && !cur && this.s.phase !== "checking" && this.s.phase !== "downloading" && this.s.phase !== "ready") void this.check();
   }
 
-  /** The channel setting (or its override) changed: start over on the new channel. */
-  channelChanged() {
-    const c = this.d.channel();
-    if (c.channel === this.s.channel && c.from === this.s.channelFrom) return;
+  /** Axe Edge follows `main`: no server range applies. */
+  private ranged() {
+    return this.d.channel === "beta";
+  }
+
+  private servers(): { active: ServerRange | null; others: ServerRange[] } {
+    const s = this.d.servers?.() ?? { active: null, others: [] };
+    return this.ranged() ? s : { active: null, others: [] };
+  }
+
+  /** The active profile, or a server's range, changed: decide again from
+   * the release list already fetched (no request to GitHub). */
+  serverChanged() {
+    if (this.d.mode === "off" || !this.ranged()) return;
+    const active = this.servers().active;
+    const cur = this.s.server;
+    if (JSON.stringify(active) === JSON.stringify(cur && { profile: cur.profile, host: cur.host, range: cur.range })) return;
     this.gen++;
     this.inflight = null;
-    this.offer = null;
-    this.stop();
-    this.set({ ...UPDATE_IDLE(this.d.mode, c.channel, this.d.current), channelFrom: c.from, nodeSkew: this.s.nodeSkew });
-    if (this.d.mode !== "off") void this.check();
+    // What waited for the old server says nothing about the new one.
+    this.set({ capped: null });
+    void this.check(true);
   }
 
   /** Checks now (launch, the 6-hour timer, Check for Updates). A check already running is joined. */
-  check(): Promise<UpdateState> {
+  check(cached = false): Promise<UpdateState> {
     if (this.d.mode === "off") return Promise.resolve(this.state);
     if (this.inflight) return this.inflight;
     const gen = this.gen;
-    const p = this.run(gen).finally(() => {
+    const p = this.run(gen, cached).finally(() => {
       if (this.inflight === p) this.inflight = null;
     });
     this.inflight = p;
     return p;
   }
 
-  private async run(gen: number): Promise<UpdateState> {
+  private async run(gen: number, cached: boolean): Promise<UpdateState> {
     const offering = this.s.phase === "available" || this.s.phase === "downloading" || this.s.phase === "ready";
     if (!offering) this.set({ phase: "checking" });
     const { channel, current } = { channel: this.s.channel, current: this.d.current };
+    const { active, others } = this.servers();
+    const range = active?.range ?? null;
+    this.set({ server: active ? { ...active, fit: rangeFit(current, active.range) } : null });
     let found: Candidate | null;
     try {
-      found = await this.d.feed.newest(channel, current);
+      found = await this.d.feed.newest(channel, current, range, { cached });
     } catch (e) {
       if (gen !== this.gen) return this.state;
       const now = this.clock.now();
@@ -197,8 +228,19 @@ export class UpdateService {
     }
     if (gen !== this.gen) return this.state;
     const now = this.clock.now();
-    this.schedule(now + CHECK_EVERY_MS);
+    // A profile switch decides from the last fetch: the 6-hour timer stands.
+    if (!cached || this.timer === null) this.schedule(now + CHECK_EVERY_MS);
     const checkedAt = new Date(now).toISOString();
+    const latest = range ? (this.d.feed.latest?.(channel, current) ?? null) : null;
+    const offered = found?.version ?? (this.s.phase === "ready" ? this.s.release?.version : null);
+    const capped =
+      active && latest && !inRange(latest, active.range) && (!offered || compareVersions(latest, offered) > 0)
+        ? { latest, host: active.host, max: active.range.max }
+        : null;
+    this.set({
+      capped,
+      elsewhere: offered ? others.filter((o) => compareVersions(offered, o.range.max) >= 0) : [],
+    });
     if (!found) {
       // A downloaded update stays ready (it was verified) even if the feed lost it.
       if (this.s.phase === "ready") this.set({ checkedAt, error: null });

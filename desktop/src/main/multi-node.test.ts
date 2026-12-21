@@ -22,6 +22,7 @@ import { ProfileActivator } from "./profile/profile-activator";
 import { ProfileStore, type Profile } from "./profile/profile-store";
 import { AppSettingsStore } from "./settings";
 import { UpdateService } from "./updater/update-service";
+import type { ServerRange } from "../shared/updates";
 
 const rendererFile = "/app/out/renderer/index.html";
 const APP = { url: `file://${rendererFile}` };
@@ -264,13 +265,14 @@ describe("426 and the update service", () => {
     b.stop();
   });
 
-  it("a node skew is kept, checks at once, and survives a channel switch", async () => {
+  it("a node skew is kept, checks at once, and survives a profile switch", async () => {
     let checks = 0;
-    let channel: "beta" | "edge" = "beta";
+    let active: ServerRange | null = null;
     const svc = new UpdateService({
       mode: "unsigned",
       current: "0.19.4",
-      channel: () => ({ channel, from: "settings" }),
+      channel: "beta",
+      servers: () => ({ active, others: [] }),
       feed: { newest: async () => (checks++, null) },
       localSchema: () => null,
       openExternal: () => {},
@@ -286,8 +288,8 @@ describe("426 and the update service", () => {
     svc.setNodeSkew({ ...skew });
     await svc.whenIdle();
     expect(checks).toBe(1);
-    channel = "edge";
-    svc.channelChanged();
+    active = { profile: "cloud", host: "me.axe-os.app", range: { min: "0.18.0", max: "0.20.0", recommended: "0.19.5" } };
+    svc.serverChanged();
     await svc.whenIdle();
     expect(svc.state.nodeSkew).toEqual(skew);
     svc.setNodeSkew(null);

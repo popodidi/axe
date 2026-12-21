@@ -48,7 +48,8 @@ import {
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
 import type { ConnState, MessageEditBody, PlacementOf, Result } from "../../shared/ipc";
-import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
+import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, maxBlobBytes } from "../../shared/protocol";
+import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
 import { sttFrom, type SttView } from "../../shared/stt";
 
@@ -102,6 +103,10 @@ export type BridgeDeps = {
   /** This build's version, sent as `client_version` beside [`CLIENT`] so a
    * bot's wake line reads `via axe_desktop_app <version>`. */
   clientVersion?: string;
+  /** Which app connects and its version: Axe connects only inside a
+   * server's `desktop_compat`, Axe Edge to a stable server only on its own
+   * protocol (`desktop-compat.ts`). Absent: the protocol overlap alone. */
+  app?: AppGate | null;
 };
 
 export const RESYNC = 4000;
@@ -161,7 +166,7 @@ export class ClientBridge {
 
   constructor(cfg: BridgeConfig, deps: BridgeDeps) {
     this.cfg = cfg;
-    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, clientVersion: "", ...deps };
+    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, clientVersion: "", app: null, ...deps };
     this.state = this.blank("connecting");
   }
 
@@ -407,7 +412,7 @@ export class ClientBridge {
   }
 
   private toState(status: ConnState["status"], detail?: string) {
-    if (status === "unauthorized" || status === "client_too_old" || status === "server_too_old") {
+    if (status === "unauthorized" || status === "client_too_old" || status === "server_too_old" || status === "use_stable") {
       this.clearTimer();
       this.closeWs();
       this.epoch++;
@@ -461,16 +466,10 @@ export class ClientBridge {
       minProtocol: ver.min_protocol ?? 0,
       capabilities: Array.isArray(ver.capabilities) ? ver.capabilities.filter((c) => typeof c === "string") : [],
       maxBlobBytes: maxBlobBytes(ver),
+      desktopCompat: rangeOf(ver.desktop_compat),
     });
-    const c = compat(ver);
-    if (!c.ok) {
-      return this.toState(
-        c.reason,
-        c.reason === "client_too_old"
-          ? `Server ${this.state.host} requires protocol ≥ ${c.need} (Desktop speaks ${DESKTOP_PROTOCOL})`
-          : `Server ${this.state.host} runs older protocol ${c.have} (${ver.version}); Desktop needs ≥ ${DESKTOP_PROTOCOL}. Update the server to continue.`,
-      );
-    }
+    const no = refusal(ver, this.state.host, this.deps.app);
+    if (no) return this.toState(no.status, no.detail);
     this.openSocket(epoch);
   }
 

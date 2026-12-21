@@ -4,6 +4,7 @@
  * may leave the app through `shell.openExternal`.
  */
 import { BLOB_SCHEME } from "../shared/ipc";
+import { OPEN_STABLE } from "../shared/desktop-compat";
 
 export const WEB_PREFERENCES = {
   sandbox: true,
@@ -82,6 +83,8 @@ export function allowedExternal(url: string, serverUrl: string): boolean {
   }
   if (u.username || u.password) return false;
   if (u.protocol === "https:") return true;
+  // Axe Edge's "Open in Axe" (desktop-compat.ts): launches Axe, nothing else.
+  if (url === OPEN_STABLE) return true;
   if (u.protocol !== "http:") return false;
   let s: URL;
   try {

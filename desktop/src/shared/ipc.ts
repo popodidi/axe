@@ -13,6 +13,7 @@ import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
+import type { DesktopRange } from "./desktop-compat";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
 import type { ComponentManifest } from "./canvas/contract";
 import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneDiagnostics, ComponentPaneState } from "./component-sandbox";
@@ -30,7 +31,9 @@ export type ConnStatus =
   | "offline"
   | "unauthorized"
   | "client_too_old"
-  | "server_too_old";
+  | "server_too_old"
+  /** Axe Edge and a release server on another protocol: Axe's server. */
+  | "use_stable";
 
 export type ConnState = {
   status: ConnStatus;
@@ -47,6 +50,9 @@ export type ConnState = {
    * paused until Desktop updates. 0 when unknown. */
   minProtocol: number;
   maxBlobBytes: number | null;
+  /** The Axe versions the server works with (`desktop_compat`); null or
+   * absent: unbounded (`desktop-compat.ts`). */
+  desktopCompat?: DesktopRange | null;
   /** Plain-language detail for a non-happy state. */
   detail?: string;
 };

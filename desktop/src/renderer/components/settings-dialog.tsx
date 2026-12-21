@@ -539,7 +539,7 @@ export function SettingsDialog({
             {section === "updates" && (
               <Panel aria-label="Desktop updates">
                 <PanelHead label="Desktop updates" />
-                <UpdateSettings state={updates} channel={state.app.updateChannel} />
+                <UpdateSettings state={updates} />
               </Panel>
             )}
           </div>
