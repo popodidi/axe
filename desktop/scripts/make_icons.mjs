@@ -1,21 +1,25 @@
 // `node desktop/scripts/make_icons.mjs`: every fixed Axe icon, drawn from
-// the Graphite brand sources (popodidi/axe task 4161).
+// the Graphite brand source and the vector mark (popodidi/axe tasks 4161,
+// 4217).
 //
 // Sources:
 // - desktop/brand/graphite-dark-dock.png: Dark Graphite on Apple's icon
 //   grid (the padded Dock art, its body inset with a soft shadow, 1024 px).
-// - desktop/brand/graphite-dark.png: the square Dark Graphite art (1024 px).
-// - web/app/icon.svg: the double blade as a vector (the Portal's favicon;
-//   it follows the browser's colour scheme on its own).
+// - web/app/icon.svg: the double blade as a vector (the Portal's favicon).
+//
+// From them, at 1024 px (`porcelainArt`): Axe's Light Porcelain Dock art
+// and Axe Edge's Dark Porcelain Dock art with its EDGE pill.
 //
 // Outputs (paths from the repo root):
-// - desktop/build/icon.icns (macOS, 16-1024 px) from the Dock art.
-// - desktop/build/icon.ico (Windows, 16-256 px) and icons/<n>x<n>.png
-//   (Linux, and the window icon on Linux and Windows, src/main/index.ts)
-//   from the square Dark art.
-// - web/app/favicon.ico and apple-icon.png: the flat dark tile drawn from
-//   the vector (anti-aliased by 16 subsamples per pixel row, exact along
-//   x), crisp at 16 px; the touch icon fills its square (iOS rounds it).
+// - desktop/build/icon.icns (Axe, macOS, 16-1024 px), icon.ico (Windows,
+//   16-256 px) and icons/<n>x<n>.png (Linux, and the window icon on Linux
+//   and Windows, src/main/index.ts) from the Light Porcelain art.
+// - desktop/build/icon-edge.icns (Axe Edge, electron-builder.edge.yml) from
+//   the Dark Porcelain art.
+// - web/app/favicon.ico and apple-icon.png: the flat Porcelain tile drawn
+//   from the vector (anti-aliased by 16 subsamples per pixel row, exact
+//   along x), crisp at 16 px, a hairline rim on the rounded favicon; the
+//   touch icon fills its square (iOS rounds it).
 // - desktop/src/main/tray/icons/<look>.png and <look>@2x.png: the menu bar
 //   icon (16 and 32 px) from the vector, a macOS Template image (black,
 //   alpha only; macOS tints it for a light or dark menu bar, so it can
@@ -36,7 +40,6 @@ export const ROOT = join(HERE, "../..");
 export const MARK_SVG = join(ROOT, "web/app/icon.svg");
 export const ART = {
   dock: join(ROOT, "desktop/brand/graphite-dark-dock.png"),
-  dark: join(ROOT, "desktop/brand/graphite-dark.png"),
 };
 
 /** The macOS icon's sizes in px (icns type, px). @type {[string, number][]} */
@@ -57,9 +60,10 @@ export const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
 export const PNG_SIZES = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
 export const FAVICON_SIZES = [16, 24, 32, 48, 64];
 export const APPLE_ICON_SIZE = 180;
-/** The flat tile (brand marks/favicon-dark.svg): blade on body, rx 112/512. */
-const TILE_BODY = [0x18, 0x18, 0x18];
-const TILE_BLADE = [0xed, 0xed, 0xed];
+/** The flat Porcelain tile (web/app/icon.svg): blade on body, rx 112/512, a hairline rim. */
+export const TILE_BODY = [0xf4, 0xf4, 0xf4];
+export const TILE_BLADE = [0x20, 0x20, 0x20];
+export const TILE_RIM = [0xd8, 0xd8, 0xd8];
 
 // ---- The mark -------------------------------------------------------------
 
@@ -121,6 +125,33 @@ function roundedSquare(x0, y0, side, r) {
       pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
     }
   return pts;
+}
+
+/** A rounded rectangle (w x h, corner radius r). */
+function roundedSquareRect(x0, y0, w, h, r) {
+  const pts = [];
+  const corners = [
+    [x0 + w - r, y0 + r, -Math.PI / 2],
+    [x0 + w - r, y0 + h - r, 0],
+    [x0 + r, y0 + h - r, Math.PI / 2],
+    [x0 + r, y0 + r, Math.PI],
+  ];
+  for (const [cx, cy, a0] of corners)
+    for (let k = 0; k <= 90; k++) {
+      const a = a0 + (k / 90) * (Math.PI / 2);
+      pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+    }
+  return pts;
+}
+
+/** A superellipse |x - cx|^n + |y - cy|^n = a^n as a polygon. */
+function superellipse(cx, cy, a, n) {
+  return Array.from({ length: 1024 }, (_, k) => {
+    const t = (k * Math.PI) / 512;
+    const c = Math.cos(t);
+    const s = Math.sin(t);
+    return [cx + a * Math.sign(c) * Math.abs(c) ** (2 / n), cy + a * Math.sign(s) * Math.abs(s) ** (2 / n)];
+  });
 }
 
 /** A circle as a polygon. */
@@ -327,9 +358,12 @@ export function resample({ w, h, px }, size) {
   return out;
 }
 
-/** The flat tile: the blade on a rounded (or, for iOS, full) square body. */
+/** The flat tile: the blade on a rounded (with a hairline rim) or, for iOS, full square body. */
 export function tilePixels(size, glyph, rounded) {
   const body = rounded ? rasterize(size, [roundedSquare(0, 0, size, (size * 112) / 512)]) : null;
+  // The rim: 8/512 of the side, at least 3/4 px so it shows at 16 px.
+  const w = Math.max(0.75, size / 64);
+  const inner = rounded ? rasterize(size, [roundedSquare(w, w, size - 2 * w, (size * 112) / 512 - w)]) : null;
   const s = size / 512;
   const blade = rasterize(
     size,
@@ -338,12 +372,233 @@ export function tilePixels(size, glyph, rounded) {
   const rgba = new Uint8Array(size * size * 4);
   for (let i = 0; i < size * size; i++) {
     const a = body ? body[i] : 1;
+    const r = body ? Math.max(0, a - inner[i]) : 0;
     const m = Math.min(blade[i], a);
-    // Blade over body; the colour is unpremultiplied by the body's alpha.
-    for (let j = 0; j < 3; j++) rgba[i * 4 + j] = a > 0 ? Math.round(TILE_BODY[j] + (TILE_BLADE[j] - TILE_BODY[j]) * (m / a)) : 0;
+    // Rim, then blade, over the body; the colour unpremultiplied by the body's alpha.
+    for (let j = 0; j < 3; j++) {
+      const under = a > 0 ? TILE_BODY[j] + (TILE_RIM[j] - TILE_BODY[j]) * (r / a) : 0;
+      rgba[i * 4 + j] = a > 0 ? Math.round(under + (TILE_BLADE[j] - under) * (m / a)) : 0;
+    }
     rgba[i * 4 + 3] = Math.round(255 * a);
   }
   return rgba;
+}
+
+// ---- Porcelain (task 4217) -----------------------------------------------
+//
+// Both apps' Dock art comes from the Dark Graphite Dock art and the vector
+// mark, at 1024 px. The blade layer is the art's own sculpted silver blades,
+// cut out by the vector mark (mapped onto the art, widened to keep the rim);
+// the body is the art's with the blades filled in from around them.
+// - Axe: Light Porcelain. An off-white body (light at the top, a little
+//   darker at the bottom, a fine grain), a hairline rim, and the blades
+//   turned dark graphite (their shading kept) over a soft shadow.
+// - Axe Edge: Dark Porcelain. The dark body with the same grain, the
+//   blades a little smaller and higher, and a dark glass EDGE pill below.
+
+/** The art's 1024 px canvas, and where the 512 px mark sits on it. */
+const ART_SIZE = 1024;
+const MARK_SCALE = 602 / (443.5845 - 68.4155);
+/** Axe Edge: the blades' scale and lift, and the pill (px at 1024). */
+const EDGE_BLADES = { scale: 0.9, lift: 44 };
+/** The art's body: a superellipse (|x|^n + |y|^n = a^n) about its centre. */
+const ART_BODY = { a: 412, n: 4.8 };
+const EDGE_PILL = { cx: 512, cy: 836, w: 264, h: 84, border: 3, cap: 32, track: 0.55 };
+const PILL_FILL = [0x26, 0x26, 0x26];
+const PILL_LINE = [0x52, 0x52, 0x52];
+const PILL_TEXT = [0xed, 0xed, 0xed];
+
+/** A deterministic grain in -0.5..0.5 (an integer hash of the pixel). */
+function grain(x, y) {
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return (((h ^ (h >>> 16)) >>> 0) % 1024) / 1023 - 0.5;
+}
+
+/** A box blur (radius r, three passes: close to a Gaussian) of a size x size plane. */
+function blur(size, plane, r) {
+  let a = Float64Array.from(plane);
+  let b = new Float64Array(a.length);
+  const pass = (src, dst, horizontal) => {
+    for (let line = 0; line < size; line++) {
+      let sum = 0;
+      const at = (i) => src[horizontal ? line * size + Math.min(size - 1, Math.max(0, i)) : Math.min(size - 1, Math.max(0, i)) * size + line];
+      for (let i = -r; i <= r; i++) sum += at(i);
+      for (let i = 0; i < size; i++) {
+        dst[horizontal ? line * size + i : i * size + line] = sum / (2 * r + 1);
+        sum += at(i + r + 1) - at(i - r);
+      }
+    }
+  };
+  for (let k = 0; k < 3; k++) {
+    pass(a, b, true);
+    pass(b, a, false);
+  }
+  return a;
+}
+
+/** The largest value within r px (a square window) of each pixel. */
+function dilate(size, plane, r) {
+  const tmp = new Float32Array(plane.length);
+  const out = new Float32Array(plane.length);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      let m = 0;
+      for (let i = Math.max(0, x - r); i <= Math.min(size - 1, x + r); i++) m = Math.max(m, plane[y * size + i]);
+      tmp[y * size + x] = m;
+    }
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      let m = 0;
+      for (let i = Math.max(0, y - r); i <= Math.min(size - 1, y + r); i++) m = Math.max(m, tmp[i * size + x]);
+      out[y * size + x] = m;
+    }
+  return out;
+}
+
+/** Bilinear sample of a plane (or of channel `c` of RGBA) at (x, y), 0 outside. */
+function sample(size, plane, x, y, stride = 1, c = 0) {
+  const x0 = Math.floor(x - 0.5);
+  const y0 = Math.floor(y - 0.5);
+  const fx = x - 0.5 - x0;
+  const fy = y - 0.5 - y0;
+  const v = (i, j) => (i < 0 || j < 0 || i >= size || j >= size ? 0 : plane[(j * size + i) * stride + c]);
+  return (v(x0, y0) * (1 - fx) + v(x0 + 1, y0) * fx) * (1 - fy) + (v(x0, y0 + 1) * (1 - fx) + v(x0 + 1, y0 + 1) * fx) * fy;
+}
+
+/** A thick elliptical arc from angle a0 to a1 (radians, y down). */
+function arc(cx, cy, rx, ry, w, a0, a1) {
+  const n = 48;
+  const outer = [];
+  const inner = [];
+  for (let k = 0; k <= n; k++) {
+    const a = a0 + ((a1 - a0) * k) / n;
+    outer.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
+    inner.push([cx + (rx - w) * Math.cos(a), cy + (ry - w) * Math.sin(a)]);
+  }
+  return [...outer, ...inner.reverse()];
+}
+
+const rect = (x0, y0, x1, y1) => [
+  [x0, y0],
+  [x1, y0],
+  [x1, y1],
+  [x0, y1],
+];
+
+/** "EDGE" in tracked caps, as polygons: cap height h, top-left at (x, y); returns [polys, width]. */
+export function edgeWord(x, y, h, track) {
+  const w = 0.17 * h;
+  const polys = [];
+  const letter = {
+    E: (x0) => {
+      const r = x0 + 0.6 * h;
+      polys.push(rect(x0, y, x0 + w, y + h), rect(x0 + w, y, r, y + w), rect(x0 + w, y + (h - w) / 2, r - 0.06 * h, y + (h + w) / 2), rect(x0 + w, y + h - w, r, y + h));
+      return 0.6 * h;
+    },
+    D: (x0) => {
+      // A stem, straight runs, and a bowl: half an ellipse.
+      const width = 0.7 * h;
+      const rx = 0.42 * h;
+      const cx = x0 + width - rx;
+      polys.push(rect(x0, y, x0 + w, y + h), rect(x0 + w, y, cx, y + w), rect(x0 + w, y + h - w, cx, y + h));
+      polys.push(arc(cx, y + h / 2, rx, h / 2, w, -Math.PI / 2, Math.PI / 2));
+      return width;
+    },
+    G: (x0) => {
+      const width = 0.76 * h;
+      const cx = x0 + width / 2;
+      const cy = y + h / 2;
+      polys.push(arc(cx, cy, width / 2, h / 2, w, 0, (Math.PI * 7) / 4));
+      polys.push(rect(cx + 0.02 * h, cy - w / 2 + 0.04 * h, cx + width / 2, cy + w / 2 + 0.04 * h));
+      polys.push(rect(cx + width / 2 - w, cy, cx + width / 2, cy + 0.3 * h));
+      return width;
+    },
+  };
+  let at = x;
+  [..."EDGE"].forEach((c, k) => {
+    if (k) at += track * h;
+    at += letter[c](at);
+  });
+  // One winding for every part, so overlaps add up (nonzero) and never cancel.
+  const area = (p) => p.reduce((a, [x0, y0], k) => a + x0 * p[(k + 1) % p.length][1] - p[(k + 1) % p.length][0] * y0, 0);
+  return [polys.map((p) => (area(p) < 0 ? [...p].reverse() : p)), at - x];
+}
+
+/** The two apps' 1024 px Dock art from the Dark Graphite Dock art and the mark. */
+export function porcelainArt(dock, glyph) {
+  const n = ART_SIZE;
+  if (dock.w !== n || dock.h !== n) throw new Error(`Dock art: ${dock.w}x${dock.h}, not ${n} px`);
+  const px = dock.px;
+  const blades = dilate(n, rasterize(n, glyph.map((p) => p.map(([x, y]) => [n / 2 + (x - 256) * MARK_SCALE, n / 2 + (y - 256) * MARK_SCALE]))), 2);
+  const inside = new Float64Array(n * n);
+  for (let i = 0; i < n * n; i++) inside[i] = px[i * 4 + 3] === 255 ? 1 : 0;
+  // The blades with the shading they cast on the body around them.
+  const halo = blur(n, dilate(n, blades, 18), 6).map((v) => (v < 1e-3 ? 0 : Math.min(1, v * 1.5)));
+  // The body under them, its colour from around them.
+  const keep = inside.map((v, i) => v * (1 - halo[i]));
+  const den = blur(n, keep, 40);
+  const body = [0, 1, 2].map((c) => {
+    const num = blur(n, keep.map((v, i) => v * px[i * 4 + c]), 40);
+    return num.map((v, i) => (halo[i] > 0 && den[i] > 1e-3 ? v / den[i] : px[i * 4 + c]));
+  });
+  // Axe's body is drawn anew (anti-aliased; the art's edge is dark).
+  const shape = rasterize(n, [superellipse(n / 2, n / 2, ART_BODY.a, ART_BODY.n)]);
+  const rimIn = rasterize(n, [superellipse(n / 2, n / 2, ART_BODY.a - 2.5, ART_BODY.n)]);
+  const shadow = blur(n, blades, 10);
+  const top = n / 2 - ART_BODY.a;
+  const bottom = n / 2 + ART_BODY.a;
+
+  const light = new Uint8Array(n * n * 4);
+  const edge = new Uint8Array(n * n * 4);
+  const s = EDGE_BLADES.scale;
+  const pill = EDGE_PILL;
+  const capsule = rasterize(n, [roundedSquareRect(pill.cx - pill.w / 2, pill.cy - pill.h / 2, pill.w, pill.h, pill.h / 2)]);
+  const capsuleIn = rasterize(n, [roundedSquareRect(pill.cx - pill.w / 2 + pill.border, pill.cy - pill.h / 2 + pill.border, pill.w - 2 * pill.border, pill.h - 2 * pill.border, pill.h / 2 - pill.border)]);
+  const [, wordW] = edgeWord(0, 0, pill.cap, pill.track);
+  const word = rasterize(n, edgeWord(pill.cx - wordW / 2, pill.cy - pill.cap / 2, pill.cap, pill.track)[0]);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      const o = i * 4;
+      const g = grain(x, y);
+      // Axe: Light Porcelain over the art's soft shadow (black; at the
+      // edge of the art's body, as dark as the shadow just outside it).
+      const under = inside[i] ? 0.13 : Math.min(0.13, px[o + 3] / 255);
+      const cov = shape[i];
+      if (cov > 0) {
+        const t = Math.min(1, Math.max(0, (y - top) / (bottom - top)));
+        let base = 0xfa - 0x0e * t + 1.6 * g;
+        base = base + (0xd8 - base) * (cov - rimIn[i]);
+        base *= 1 - 0.16 * sample(n, shadow, x + 0.5, y + 0.5 - 10);
+        const a = blades[i];
+        const l = (px[o] + px[o + 1] + px[o + 2]) / 3;
+        const k = Math.min(1, Math.max(0, (l - 0x48) / (0xe0 - 0x48)));
+        const blade = [0x1e + 0x3c * k, 0x1e + 0x3c * k, 0x21 + 0x3c * k];
+        const alpha = cov + under * (1 - cov);
+        for (let j = 0; j < 3; j++) light[o + j] = Math.round(Math.min(255, Math.max(0, ((base * (1 - a) + blade[j] * a) * cov) / alpha)));
+        light[o + 3] = Math.round(255 * alpha);
+      } else light[o + 3] = Math.round(255 * under);
+      // Axe Edge: Dark Porcelain, the blades smaller and higher, the pill.
+      if (!inside[i]) {
+        for (let j = 0; j < 4; j++) edge[o + j] = px[o + j];
+        continue;
+      }
+      const sx = n / 2 + (x + 0.5 - n / 2) / s;
+      const sy = n / 2 + (y + 0.5 - n / 2 + EDGE_BLADES.lift) / s;
+      const ea = sample(n, halo, sx, sy);
+      const c = capsule[i];
+      for (let j = 0; j < 3; j++) {
+        let v = body[j][i] + 1.6 * g;
+        if (ea > 0) v = v * (1 - ea) + sample(n, px, sx, sy, 4, j) * ea;
+        const fill = PILL_LINE[j] + (PILL_FILL[j] - PILL_LINE[j]) * capsuleIn[i];
+        v = v * (1 - c) + fill * c;
+        v = v * (1 - word[i]) + PILL_TEXT[j] * word[i];
+        edge[o + j] = Math.round(Math.min(255, Math.max(0, v)));
+      }
+      edge[o + 3] = 255;
+    }
+  return { light: { w: n, h: n, px: light }, edge: { w: n, h: n, px: edge } };
 }
 
 /** The menu bar icon's looks (src/main/tray/tray-menu.ts `TrayLook`) and sizes. */
@@ -384,13 +639,14 @@ export function trayPixels(look, size, glyph) {
 /** Every icon file, by path from the repo root. */
 export function iconFiles(svg = readFileSync(MARK_SVG, "utf8"), art = ART) {
   const glyph = markPolygons(svg);
-  const src = Object.fromEntries(Object.entries(art).map(([k, path]) => [k, decodePng(readFileSync(path))]));
+  const src = porcelainArt(decodePng(readFileSync(art.dock)), glyph);
   const cache = new Map();
   const artPng = (k, n) => cache.get(`${k}${n}`) ?? cache.set(`${k}${n}`, png(n, resample(src[k], n))).get(`${k}${n}`);
   const files = new Map();
-  files.set("desktop/build/icon.icns", icns(ICNS_TYPES.map(([type, n]) => [type, artPng("dock", n)])));
-  files.set("desktop/build/icon.ico", ico(ICO_SIZES.map((n) => [n, artPng("dark", n)])));
-  for (const n of PNG_SIZES) files.set(`desktop/build/icons/${n}x${n}.png`, artPng("dark", n));
+  files.set("desktop/build/icon.icns", icns(ICNS_TYPES.map(([type, n]) => [type, artPng("light", n)])));
+  files.set("desktop/build/icon-edge.icns", icns(ICNS_TYPES.map(([type, n]) => [type, artPng("edge", n)])));
+  files.set("desktop/build/icon.ico", ico(ICO_SIZES.map((n) => [n, artPng("light", n)])));
+  for (const n of PNG_SIZES) files.set(`desktop/build/icons/${n}x${n}.png`, artPng("light", n));
   files.set("web/app/favicon.ico", ico(FAVICON_SIZES.map((n) => [n, png(n, tilePixels(n, glyph, true))])));
   files.set("web/app/apple-icon.png", png(APPLE_ICON_SIZE, tilePixels(APPLE_ICON_SIZE, glyph, false)));
   for (const look of TRAY_LOOKS)
