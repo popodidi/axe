@@ -137,10 +137,11 @@ test("short messages stay unchanged; long bot and own messages collapse, guard c
     await expect(toggle).toHaveText("Show less");
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(clip).not.toHaveAttribute("data-collapsed");
-    await expect(msg.getByTestId("message-text-fade")).toHaveCount(0);
+    // The fade stays mounted and fades out with the height animation.
+    await expect(msg.getByTestId("message-text-fade")).not.toHaveAttribute("data-shown");
+    await expect(msg.getByTestId("message-text-fade")).toHaveCSS("opacity", "0");
 
-    const expandedBox = await content.boundingBox();
-    expect(expandedBox!.height).toBeGreaterThan(collapsedBox!.height + 200);
+    await expect.poll(async () => (await content.boundingBox())!.height).toBeGreaterThan(collapsedBox!.height + 200);
 
     const expandedFocus = await content.evaluate((el, t) => {
       const bottomLink = el.querySelector<HTMLAnchorElement>(`a[href="https://example.com/${t}/bottom"]`)!;
@@ -213,6 +214,7 @@ test("expanding keeps reading position stable (never jumps to bottom), preserves
   expect(scrolledDown).toBeGreaterThan(afterExpand + 100);
   await toggle.click();
   await expect(toggle).toHaveText("Show more");
+  await page.waitForTimeout(400);
   const topOffset = await mainLane(page).evaluate((el, mid) => {
     const m = el.querySelector<HTMLElement>(`[data-message-id="${mid}"]`)!;
     return { top: m.offsetTop - el.scrollTop, pad: parseFloat(getComputedStyle(el).paddingTop) };
@@ -471,4 +473,141 @@ test("image-heavy messages collapse independently in threads", async ({ page }) 
   await rootInThread.getByTestId("message-expand-toggle").click();
   await expect(rootInThread.getByTestId("message-expand-toggle")).toHaveText("Show less");
   await expect(rootInMain.getByTestId("message-expand-toggle")).toHaveText("Show more");
+});
+
+/** Samples `fn` on every frame for `ms` (rAF-paced, in the page). */
+const sampleFrames = <T,>(page: Page, ms: number, fn: string) =>
+  page.evaluate(
+    ([dur, body]) =>
+      new Promise<T[]>((resolve) => {
+        const read = new Function(body as string) as () => T;
+        const out: T[] = [];
+        const start = performance.now();
+        const tick = () => {
+          out.push(read());
+          if (performance.now() - start < (dur as number)) requestAnimationFrame(tick);
+          else resolve(out);
+        };
+        requestAnimationFrame(tick);
+      }),
+    [ms, fn] as const,
+  );
+
+test("Show more / Show less animate height, fade and chevron together; the toggle keeps its width and stays put on a fold", async ({ page }) => {
+  await openHistory(page);
+  const id = await say(page, 1, "bot:cos", longHandoff("motion"));
+  const msg = mainLane(page).locator(`[data-message-id="${id}"]`);
+  const toggle = msg.getByTestId("message-expand-toggle");
+  const content = msg.getByTestId("message-text-content");
+  await expect(toggle).toBeVisible();
+  await expect.poll(() => mainLane(page).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+  const cap = (await content.boundingBox())!.height;
+  const width = (await toggle.boundingBox())!.width;
+
+  // Expand, frozen mid-way: the box is between the cap and its full height, the
+  // fade is part-way out, the chevron part-way round; nothing inside reflows.
+  const lineTop = () => content.evaluate((el) => el.querySelector("p")!.getBoundingClientRect().width);
+  const proseWidth = await lineTop();
+  await toggle.click();
+  const mid = await content.evaluate((el) => {
+    const anims = el.getAnimations();
+    for (const a of document.getAnimations()) {
+      a.pause();
+      a.currentTime = 100;
+    }
+    const chevron = el.closest("article")!.querySelector('[data-testid="message-expand-toggle"] span')!;
+    return {
+      count: anims.length,
+      height: el.getBoundingClientRect().height,
+      full: el.scrollHeight,
+      fade: Number(getComputedStyle(el.parentElement!.querySelector('[data-testid="message-text-fade"]')!).opacity),
+      chevron: getComputedStyle(chevron).transform,
+    };
+  });
+  expect(mid.count).toBe(1);
+  expect(mid.height).toBeGreaterThan(cap + 20);
+  expect(mid.height).toBeLessThan(mid.full - 20);
+  expect(mid.fade).toBeGreaterThan(0.02);
+  expect(mid.fade).toBeLessThan(0.98);
+  expect(mid.chevron).not.toBe("none");
+  expect(await lineTop()).toBe(proseWidth);
+  await page.evaluate(() => document.getAnimations().forEach((a) => a.finish()));
+  await expect(toggle).toHaveText("Show less");
+  // The label swap keeps the button's width (sized to the wider label).
+  expect((await toggle.boundingBox())!.width).toBe(width);
+
+  // Scroll so the message's top is above the lane, then fold: the toggle stays
+  // in view on every frame and ends where it was pressed (± a pixel) or lower.
+  await toggle.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const laneBox = (await mainLane(page).boundingBox())!;
+  const before = (await toggle.boundingBox())!.y;
+  expect(await mainLane(page).evaluate((el, mid) => el.querySelector<HTMLElement>(`[data-message-id="${mid}"]`)!.offsetTop < el.scrollTop, id)).toBe(true);
+  await toggle.click();
+  const ys = await sampleFrames<number>(
+    page,
+    400,
+    `return document.querySelector('[data-pane="primary"] [data-message-id="${id}"] [data-testid="message-expand-toggle"]').getBoundingClientRect().y`,
+  );
+  for (const y of ys) {
+    expect(y).toBeGreaterThanOrEqual(laneBox.y);
+    expect(y).toBeLessThanOrEqual(laneBox.y + laneBox.height - 20);
+  }
+  expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(2);
+  expect(Math.abs(ys[ys.length - 1]! - before)).toBeLessThan(2);
+  await expect(msg.getByTestId("message-text-clip")).toHaveAttribute("data-collapsed", "true");
+  expect((await content.boundingBox())!.height).toBeCloseTo(cap, 0);
+  // Clipped content is inert at the end of the fold.
+  expect(await content.evaluate((el) => el.querySelector('a[href="https://example.com/motion/bottom"]')!.hasAttribute("inert"))).toBe(true);
+  expect((await toggle.boundingBox())!.width).toBe(width);
+});
+
+test("reduced motion expands and collapses at once with no animation", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openHistory(page);
+  const id = await say(page, 1, "bot:cos", longHandoff("reduced"));
+  const msg = mainLane(page).locator(`[data-message-id="${id}"]`);
+  const toggle = msg.getByTestId("message-expand-toggle");
+  const content = msg.getByTestId("message-text-content");
+  await expect(toggle).toBeVisible();
+  const cap = (await content.boundingBox())!.height;
+  await toggle.click();
+  const after = await content.evaluate((el) => ({ anims: el.getAnimations().length, height: el.getBoundingClientRect().height, full: el.scrollHeight }));
+  expect(after.anims).toBe(0);
+  expect(after.height).toBeCloseTo(after.full, 0);
+  await expect(msg.getByTestId("message-text-fade")).toHaveCSS("opacity", "0");
+  await toggle.click();
+  expect(await content.evaluate((el) => el.getAnimations().length)).toBe(0);
+  expect((await content.boundingBox())!.height).toBeCloseTo(cap, 0);
+  expect(await content.evaluate((el) => el.querySelector('a[href="https://example.com/reduced/bottom"]')!.hasAttribute("inert"))).toBe(true);
+});
+
+test("pressing again mid-animation reverses from where the box is, and the lane lets go after", async ({ page }) => {
+  await openHistory(page);
+  const id = await say(page, 1, "bot:cos", longHandoff("interrupt"));
+  const msg = mainLane(page).locator(`[data-message-id="${id}"]`);
+  const toggle = msg.getByTestId("message-expand-toggle");
+  const content = msg.getByTestId("message-text-content");
+  await expect(toggle).toBeVisible();
+  const cap = (await content.boundingBox())!.height;
+  await toggle.click();
+  // Freeze the expand part-way, then press Show less: the fold starts from the mid height.
+  const midHeight = await content.evaluate((el) => {
+    for (const a of el.getAnimations()) {
+      a.pause();
+      a.currentTime = 80;
+    }
+    return el.getBoundingClientRect().height;
+  });
+  expect(midHeight).toBeGreaterThan(cap + 20);
+  await toggle.click();
+  const start = await content.evaluate((el) => {
+    const anims = el.getAnimations();
+    return { count: anims.length, from: parseFloat(String((anims[0]!.effect as KeyframeEffect).getKeyframes()[0]!.maxHeight)) };
+  });
+  expect(start.count).toBe(1);
+  expect(Math.abs(start.from - midHeight)).toBeLessThan(2);
+  await expect(toggle).toHaveText("Show more");
+  await expect.poll(async () => (await content.boundingBox())!.height).toBeCloseTo(cap, 0);
+  await expect.poll(() => mainLane(page).evaluate((el) => el.style.overflowAnchor)).toBe("");
+  expect(await content.evaluate((el) => el.getAnimations().length)).toBe(0);
 });

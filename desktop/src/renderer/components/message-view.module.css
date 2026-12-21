@@ -134,6 +134,12 @@
   height: var(--message-collapse-fade);
   background: linear-gradient(to bottom, transparent, var(--bubble-bg));
   pointer-events: none;
+  opacity: 0;
+  /* In step with the height animation (CollapsibleContent). */
+  transition: opacity var(--duration-disclosure) var(--ease-layout);
+}
+.textFade[data-shown] {
+  opacity: 1;
 }
 .expandToggle {
   display: inline-flex;
@@ -155,6 +161,24 @@
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
+}
+.chevron {
+  display: inline-flex;
+  transition: transform var(--duration-disclosure) var(--ease-layout);
+}
+.chevron[data-open] {
+  transform: rotate(180deg);
+}
+.toggleLabel {
+  display: inline-grid;
+}
+.toggleLabel > span,
+.toggleLabel::after {
+  grid-area: 1 / 1;
+}
+.toggleLabel::after {
+  content: attr(data-alt);
+  visibility: hidden;
 }
 .expandToggle:is(:hover, :focus-visible) {
   background: var(--surface-3);

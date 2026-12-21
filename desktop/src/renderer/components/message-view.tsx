@@ -30,6 +30,7 @@ import { chatClickModeFromModifiers, type ChatClickMode } from "../link-router";
 import {
   memo,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -330,7 +331,6 @@ const ICONS = {
   ),
   check: <path d="m3 8.5 3.2 3L13 4.5" />,
   chevronDown: <path d="m4 6 4 4 4-4" />,
-  chevronUp: <path d="m4 10 4-4 4 4" />,
   more: (
     <>
       <circle cx="3.5" cy="8" r=".6" />
@@ -392,11 +392,15 @@ function measureClippedFocus(container: HTMLElement): ClippedFocusPlan[] {
   if (nodes.length === 0) return [];
   if (container.scrollTop !== 0) container.scrollTop = 0;
   const clip = container.getBoundingClientRect();
-  if (clip.bottom <= 0) return [];
+  // Mid-collapse the box is still taller than its cap: what ends up clipped
+  // goes inert now, not when the fold finishes.
+  const cap = container.parentElement?.querySelector<HTMLElement>(":scope > [data-collapse-cap]")?.offsetHeight ?? 0;
+  const bottom = cap > 0 ? Math.min(clip.bottom, clip.top + cap) : clip.bottom;
+  if (bottom <= 0) return [];
   const plan: ClippedFocusPlan[] = [];
   for (const el of nodes) {
     const r = el.getBoundingClientRect();
-    plan.push({ el, clipped: r.bottom > clip.bottom + 1 || r.top >= clip.bottom - 2 });
+    plan.push({ el, clipped: r.bottom > bottom + 1 || r.top >= bottom - 2 });
   }
   return plan;
 }
@@ -462,6 +466,29 @@ function scheduleClippedFocusSync(container: HTMLElement) {
   });
 }
 
+/** A running expand/collapse height animation and how much it changes the box
+ * (negative when folding), read by the message list to hold its scroll. */
+export type ToggleMotion = { anim: Animation; delta: number };
+const toggleMotions = new WeakMap<HTMLElement, ToggleMotion>();
+
+/** The expand/collapse animation running inside message element `root`, if any. */
+export function toggleMotion(root: Element): ToggleMotion | null {
+  const el = root.querySelector<HTMLElement>('[data-testid="message-text-content"]');
+  const motion = el ? toggleMotions.get(el) : undefined;
+  return motion && motion.anim.playState !== "finished" && motion.anim.playState !== "idle" ? motion : null;
+}
+
+/** The shared disclosure timing (an ease-out over --duration-disclosure), or null
+ * for an instant change: reduced motion zeroes the token, jsdom lacks animate(). */
+function disclosureTiming(el: HTMLElement): KeyframeAnimationOptions | null {
+  if (typeof el.animate !== "function") return null;
+  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
+  const css = getComputedStyle(el);
+  const duration = parseFloat(css.getPropertyValue("--duration-disclosure"));
+  if (!(duration > 0)) return null;
+  return { duration, easing: css.getPropertyValue("--ease-layout").trim() || "ease-out" };
+}
+
 /** Wraps long rendered message content (prose, transcript, and attachments/image
  * galleries) behind a viewport-responsive height cap with a soft fade and
  * accessible Show more / Show less toggle. Sealed forms, ref cards and bot
@@ -483,6 +510,9 @@ function CollapsibleContent({
   const innerRef = useRef<HTMLDivElement>(null);
   const guardedRef = useRef(false);
   const collapsedRef = useRef(false);
+  /** The box height when the toggle was pressed: the next commit animates from it. */
+  const fromRef = useRef<number | null>(null);
+  const animRef = useRef<Animation | null>(null);
   const [fit, setFit] = useState<"measure" | "short" | "long">("measure");
 
   const measure = useCallback(() => {
@@ -537,6 +567,40 @@ function CollapsibleContent({
     };
   }, [contentKey, measure]);
 
+  // Expand/collapse: the box's max-height runs from where it was (the cap, its
+  // full height, or mid-way when interrupted) to its new layout, while the
+  // content keeps its width, so nothing inside reflows. Runs before paint.
+  useLayoutEffect(() => {
+    const from = fromRef.current;
+    fromRef.current = null;
+    const el = contentRef.current;
+    if (from === null || !el) return;
+    animRef.current?.cancel();
+    animRef.current = null;
+    const timing = disclosureTiming(el);
+    if (!timing) return;
+    const to = el.getBoundingClientRect().height;
+    if (Math.abs(to - from) < 1) return;
+    const anim = el.animate(
+      [
+        { maxHeight: `${from}px`, overflow: "hidden" },
+        { maxHeight: `${to}px`, overflow: "hidden" },
+      ],
+      timing,
+    );
+    animRef.current = anim;
+    toggleMotions.set(el, { anim, delta: to - from });
+    const settle = () => {
+      if (toggleMotions.get(el)?.anim === anim) toggleMotions.delete(el);
+      if (animRef.current !== anim) return;
+      animRef.current = null;
+      if (collapsedRef.current) scheduleClippedFocusSync(el);
+    };
+    anim.addEventListener("finish", settle);
+    anim.addEventListener("cancel", settle);
+  }, [collapsed]);
+  useEffect(() => () => animRef.current?.cancel(), []);
+
   useLayoutEffect(() => {
     collapsedRef.current = collapsed;
     const el = contentRef.current;
@@ -589,7 +653,7 @@ function CollapsibleContent({
         data-measuring={measuring || undefined}
         data-testid="message-text-clip"
       >
-        <span ref={capRef} className={styles.collapseCap} aria-hidden="true" />
+        <span ref={capRef} className={styles.collapseCap} aria-hidden="true" data-collapse-cap="" />
         <div
           ref={contentRef}
           id={contentId}
@@ -602,7 +666,7 @@ function CollapsibleContent({
             {children}
           </div>
         </div>
-        {collapsed && <div className={styles.textFade} aria-hidden="true" data-testid="message-text-fade" />}
+        {collapsible && <div className={styles.textFade} data-shown={collapsed || undefined} aria-hidden="true" data-testid="message-text-fade" />}
       </div>
       {collapsible && (
         <button
@@ -611,10 +675,18 @@ function CollapsibleContent({
           aria-expanded={expanded}
           aria-controls={contentId}
           data-testid="message-expand-toggle"
-          onClick={() => onToggle(!expanded)}
+          onClick={() => {
+            fromRef.current = contentRef.current?.getBoundingClientRect().height ?? null;
+            onToggle(!expanded);
+          }}
         >
-          <Icon name={expanded ? "chevronUp" : "chevronDown"} />
-          <span>{expanded ? "Show less" : "Show more"}</span>
+          <span className={styles.chevron} data-open={expanded || undefined}>
+            <Icon name="chevronDown" />
+          </span>
+          {/* Sized to the wider of both labels, so the button keeps its width. */}
+          <span className={styles.toggleLabel} data-alt={expanded ? "Show more" : "Show less"}>
+            <span>{expanded ? "Show less" : "Show more"}</span>
+          </span>
         </button>
       )}
     </>

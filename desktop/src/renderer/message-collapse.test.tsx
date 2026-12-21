@@ -58,7 +58,7 @@ describe("long message collapsing", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.getAttribute("aria-controls")).toBe(longContent.id);
     expect(within(longEl).getByTestId("message-text-clip").dataset.collapsed).toBe("true");
-    expect(within(longEl).getByTestId("message-text-fade")).toBeTruthy();
+    expect(within(longEl).getByTestId("message-text-fade").dataset.shown).toBe("true");
 
     // Ref cards and bot decision buttons stay outside the clipped container and reachable;
     // attachments are included in the collapsible content so tall galleries are height-capped too.
@@ -78,7 +78,8 @@ describe("long message collapsing", () => {
     expect(toggle.textContent).toContain("Show less");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(within(longEl).getByTestId("message-text-clip").dataset.collapsed).toBeUndefined();
-    expect(within(longEl).queryByTestId("message-text-fade")).toBeNull();
+    // The fade stays mounted and fades out (CSS opacity) with the height animation.
+    expect(within(longEl).getByTestId("message-text-fade").dataset.shown).toBeUndefined();
 
     // Re-collapse via Show less.
     await app.user.click(toggle);
