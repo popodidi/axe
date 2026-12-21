@@ -377,7 +377,7 @@ fn vm_steps(conn: &rusqlite::Connection, f: impl FnOnce()) -> u64 {
 
 /// The server's scheduler asks which bots are ready four times a second,
 /// and each Telegram typing loop asks for its live chats twice a second
-/// (task 4276: hlab's scheduler grew to a third of a core as one bot's
+/// (task 4276: a live scheduler grew to a third of a core as one bot's
 /// contexts multiplied a scan of its every run). With no wake due, neither
 /// grows with the bot's run history or its number of contexts.
 #[test]
