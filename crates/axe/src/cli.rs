@@ -9621,6 +9621,15 @@ fn node_client() -> Result<Client> {
     Ok(client.with_identity(id))
 }
 
+/// A panic in `axe node` is logged too, then reported as before.
+fn node_panics_to_log() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        axe_core::error!("axe node: panic: {info}");
+        prev(info);
+    }));
+}
+
 /// `axe node`'s body, until `stop` (or, with `once`, one pass). `client`
 /// is the server to work for; `None` is `$AXE_SERVER`. `exe`: the node may
 /// re-exec itself (not `axe mono`).
@@ -10237,7 +10246,14 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
-            run_node(&cfg, *once, reconcile_note.as_deref(), None, stop, exe)?;
+            node_panics_to_log();
+            // Whatever stops the node also goes to its log (a supervisor
+            // such as Desktop's LaunchAgent keeps stderr apart); `main`
+            // prints it to stderr and exits non-zero.
+            if let Err(e) = run_node(&cfg, *once, reconcile_note.as_deref(), None, stop, exe) {
+                axe_core::error!("axe node: stopped: {e:#}");
+                return Err(e);
+            }
         }
         Cmd::Config => {
             let cfg_path = config::default_path()?;

@@ -36,6 +36,9 @@ export interface NodePart {
   stale(p: Profile): Promise<boolean>;
   /** Task and bot runs the profile's node has in flight now. */
   activeRuns(p: Profile): Promise<number>;
+  /** Why the profile's node failed (its exit status and last error), while
+   * it stands failed. */
+  failure?(p: Profile): Promise<string | undefined>;
 }
 
 export interface ClientPart {

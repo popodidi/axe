@@ -4,7 +4,8 @@
  * node that failed beside a working server, or no active profile at all
  * (the active one was deleted), or a core update waiting for the local
  * node's runs to finish. One calm line and its recovery action (a long
- * one is cut, whole on hover: activation-banner.module.css).
+ * one is cut, whole on hover: activation-banner.module.css); a failure's
+ * text has Copy (the strip drags the window, so it cannot be selected).
  */
 import type { ProfilesState } from "../../shared/profiles";
 import { useAxe } from "../api";
@@ -42,6 +43,10 @@ export function ActivationBanner({ state, onSettings }: { state: ProfilesState; 
   return (
     <div className={styles.banner} role="alert" data-testid="activation" data-phase={a.phase}>
       <span title={a.error}>{a.error}</span>
+      {/* In the window's drag strip the text cannot be selected: Copy. */}
+      <button type="button" className={styles.action} onClick={() => void api.copyText(a.error!)}>
+        Copy
+      </button>
       {retry && (
         <button type="button" className={styles.action} onClick={() => void api.switchProfile(retry)}>
           Retry

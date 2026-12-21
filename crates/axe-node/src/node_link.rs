@@ -263,7 +263,7 @@ impl Store {
             bail!("{}", unresolved_journal(&path, server.as_ref().ok()));
         }
         let check: Value = match adopt.is_empty() {
-            true => client.send("POST", "/api/dispatcher/recovery", json!({"id":journal.id}))?,
+            true => recovery_check(&client, &journal.id, &stop)?,
             false => json!({}),
         };
         if check["unresolved"] == true {
@@ -397,6 +397,30 @@ impl Store {
         let mut j = self.journal.lock().unwrap();
         j.bot_logs.insert(run, LocalLog { path, finished });
         save(&self.path, &j)
+    }
+}
+
+/// The server's recovery check at start (the node's first request). An
+/// unreachable server is waited out, each try logged, until `stop`: a node
+/// waits for its server rather than exit, and on macOS a launchd agent
+/// whose local network connection is refused and that exits at once never
+/// gets the Local Network prompt (Apple TN3179, FB16131937; task 4199).
+fn recovery_check(client: &Client, id: &str, stop: &AtomicBool) -> Result<Value> {
+    let mut delay = 1;
+    loop {
+        match client.send("POST", "/api/dispatcher/recovery", json!({"id": id})) {
+            Err(e) if crate::client::retryable(&e) && !stop.load(Ordering::SeqCst) => {
+                axe_core::warn!("axe node: server unreachable, retrying in {delay}s: {e:#}");
+                for _ in 0..delay * 10 {
+                    if stop.load(Ordering::SeqCst) {
+                        return Err(e);
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                delay = (delay * 2).min(30);
+            }
+            r => return r,
+        }
     }
 }
 

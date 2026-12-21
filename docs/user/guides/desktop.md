@@ -584,6 +584,29 @@ node with that code and asks for the API key when the server needs one.
 `ed25519:xxxx…xxxx (Keychain)` and **Status** `Connected · N active runs`;
 the node is listed by `axe node list` on the server.
 
+**Local Network access:** a server on your LAN (`http://<host>.lan`,
+`192.168.x.x`) needs macOS's Local Network permission (macOS 15+), which
+applies to `launchd` agents too. Desktop runs the node under its own
+executable (`node/launch-node.cjs`, `ELECTRON_RUN_AS_NODE`) and names the app
+in the agent's plist (`AssociatedBundleIdentifiers`), so the node uses the
+permission **Axe** has under **System Settings** → **Privacy & Security** →
+**Local Network** (`desktop/src/main/supervisor/launchctl-supervisor.ts`).
+
+**When the node cannot start or connect:** **Status** reads
+`Failed to start`, with the node's exit status and the error it gave below
+it, for example `axe node exited (status 1): unauthorized: …`. A node that
+cannot reach its server keeps trying (every 1 s, doubling up to 30 s) and
+reads `Not connected`, with the reason below it. For `No route to host (os
+error 65)` the reason adds where to allow Axe in Local Network
+(`desktop/src/main/node/node-controller.ts`). The banner's **Copy** puts the
+error on the clipboard. The node writes whatever stops it to its own log,
+`profiles/<id>/node/log/node.log`, as an `ERROR` line
+`axe node: stopped: <cause>`, and exits non-zero. Each failed try to reach
+the server is a `WARN` line `axe node: server unreachable, retrying in Ns:
+<cause>`. What the node prints before its log opens (a config it cannot
+read) is in `launchd.log` beside it. Desktop unloads a node that does not
+stay up, so `launchctl print` then reports no `io.axe-os.node` service.
+
 **When the server is newer than this Desktop:** the bundled `axe` never
 replaces itself inside the app (`crates/axe-node/src/self_upgrade.rs`). When
 the server needs a newer protocol than the local node speaks (HTTP 426), the

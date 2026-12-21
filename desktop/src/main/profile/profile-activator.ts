@@ -235,7 +235,7 @@ export class ProfileActivator {
     this.step("swap_pointers", target?.id ?? null);
     this.d.pointers(target ?? null);
     this.d.store.setActive(target?.id ?? null);
-    this.set({ activeId: target?.id ?? null, server: "off", node: "off" });
+    this.set({ activeId: target?.id ?? null, server: "off", node: "off", nodeError: undefined });
     if (!target) return this.set({ phase: "idle", step: undefined, target: undefined });
     if (this.pending) {
       // Interrupted: a newer request takes over from here.
@@ -271,7 +271,7 @@ export class ProfileActivator {
       } catch (e) {
         await this.stopNode();
         nodeError = `Local node: ${message(e)}`;
-        this.set({ node: "failed" });
+        this.set({ node: "failed", nodeError: message(e) });
       }
     }
     if (this.pending || this.closed) return this.set({ phase: this.closed ? "idle" : "switching", step: undefined });
@@ -298,7 +298,7 @@ export class ProfileActivator {
     const parts: Partial<Activation> = {};
     // A server Desktop ran is stopped now; a remote or external one is not.
     if (!this.running.server && (this.state.server === "running" || this.state.server === "failed")) parts.server = "stopped";
-    if (!this.running.node && cur?.node.enabled) parts.node = "stopped";
+    if (!this.running.node && cur?.node.enabled) Object.assign(parts, { node: "stopped", nodeError: undefined });
     // Quitting once stopped: no reconnect.
     if (cur && !this.closed && !(quit && stopped)) {
       this.step("connect_client", cur.id);
@@ -325,6 +325,12 @@ export class ProfileActivator {
     const patch: Partial<Activation> = {};
     if (server !== this.state.server) patch.server = server;
     if (node !== this.state.node) patch.node = node;
+    // Why a node failed after it started (launchd restarts it), or why one
+    // that runs is not connected yet.
+    const trouble = n?.id === id && (node === "failed" || node === "running") ? await this.d.node.failure?.(n) : undefined;
+    const nodeError = node === "failed" ? (trouble ?? this.state.nodeError) : node === "running" ? trouble : this.state.nodeError;
+    if (gen !== this.gen || this.busy || this.closed) return;
+    if (nodeError !== this.state.nodeError) patch.nodeError = nodeError;
     if ((runs || undefined) !== this.state.runs) patch.runs = runs || undefined;
     if (core?.runs !== this.state.core?.runs) patch.core = core;
     if (Object.keys(patch).length) this.set(patch);
