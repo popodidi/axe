@@ -9702,6 +9702,14 @@ fn run_node(
     // Runs, logins and probes find the node's own harness CLIs
     // first (task 2735); set before any thread starts.
     crate::harness_cli::put_first_on_path(&cfg.cli_dir().join("bin"));
+    // A node an app starts (Axe.app, Axe Edge.app) puts that app's own
+    // `axe` before everything: its runs never call another install's.
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| crate::self_upgrade::app_bin_dir(&e))
+    {
+        crate::harness_cli::put_first_on_path(&dir);
+    }
     config::deprecated::warn(cfg, "axe node");
     let path = exe.as_ref().map(|e| e.exe.clone());
     let handoff = exe.as_ref().and_then(|e| e.handoff.clone());

@@ -111,7 +111,6 @@ test("Full chat and a 2-tab canvas with a 2-pane split survive reload and relaun
   try {
     const alpha = page.getByRole("button", { name: /Architecture Overview|notes\/alpha\.md/ }).first();
     const beta = page.getByRole("button", { name: /Release Checklist|notes\/beta\.md/ }).first();
-    const gamma = page.getByRole("button", { name: /Runbook|notes\/gamma\.md/ }).first();
     await expect(alpha).toBeVisible({ timeout: 15_000 });
 
     // Tab 1: two doc panes side by side.
@@ -122,10 +121,13 @@ test("Full chat and a 2-tab canvas with a 2-pane split survive reload and relaun
     const offer = page.getByTestId("notify-offer");
     if (await offer.isVisible().catch(() => false)) await offer.getByRole("button", { name: /Not now|Dismiss/i }).click();
 
-    // Tab 2 (⌘T), with a third doc; then back to Tab 1 so the active tab is not the last made.
+    // Tab 2 (⌘T picks first in ⌘K), with a third doc; then back to Tab 1 so the active tab is not the last made.
     await page.keyboard.press(`${PRIMARY_MOD}+t`);
+    await expect(page.locator('[data-testid="cmdk-panel"][data-new-tab-intent]')).toBeVisible();
+    await page.getByRole("combobox").fill("doc:notes/gamma.md");
+    await expect(page.getByRole("option", { name: /Runbook|gamma/ }).first()).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("combobox").press("Enter");
     await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(2);
-    await gamma.click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-testid^="canvas-tab-panel-"][data-active] [data-component-id="axe.doc"]')).toHaveCount(1, { timeout: 15_000 });
     await page.locator('[role="tab"][data-tab-id]').first().click();
     await expect(page.locator('[role="tab"][data-tab-id]').first()).toHaveAttribute("aria-selected", "true");

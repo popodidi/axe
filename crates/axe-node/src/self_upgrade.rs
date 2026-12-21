@@ -206,6 +206,15 @@ pub fn desktop_managed(exe: &Path) -> bool {
     })
 }
 
+/// The bin directory of an app that ships `exe` (Axe.app or Axe Edge.app:
+/// `Contents/Resources/bin`), or `None` for a binary outside an app bundle.
+/// The node an app starts puts it first on `PATH`, so every agent run calls
+/// that app's own `axe` (task 4217).
+pub fn app_bin_dir(exe: &Path) -> Option<PathBuf> {
+    let exe = exe.canonicalize().ok()?;
+    desktop_managed(&exe).then(|| exe.parent().map(Path::to_path_buf))?
+}
+
 /// [`desktop_managed`] for a path that may not be canonical yet.
 fn in_app_bundle(exe: &Path) -> bool {
     desktop_managed(exe) || exe.canonicalize().is_ok_and(|c| desktop_managed(&c))

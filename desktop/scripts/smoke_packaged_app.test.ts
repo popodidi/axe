@@ -1,9 +1,13 @@
+import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildCleanEnv,
   createLogBuffer,
   evaluateSmokeObservations,
   findFatalStderrLines,
+  onlyApp,
   parseArgs,
   redactDiagnostics,
 } from "./smoke_packaged_app.mjs";
@@ -102,6 +106,16 @@ describe("smoke_packaged_app", () => {
     expect(failures.some((f) => f.includes("expected isolated userData"))).toBe(true);
   });
 
+  it("finds the one app in a mounted dmg: Axe.app or Axe Edge.app", () => {
+    for (const name of ["Axe.app", "Axe Edge.app"]) {
+      const dir = mkdtempSync(join(tmpdir(), "axe-smoke-dmg-"));
+      mkdirSync(join(dir, name));
+      symlinkSync("/Applications", join(dir, "Applications"));
+      expect(onlyApp(dir)).toBe(join(dir, name));
+    }
+    expect(() => onlyApp(mkdtempSync(join(tmpdir(), "axe-smoke-dmg-")))).toThrow("expected one app");
+  });
+
   it("buildCleanEnv strips credentials and isolates HOME and userData", () => {
     const env = buildCleanEnv({
       homeDir: "/tmp/h",
@@ -120,6 +134,7 @@ describe("smoke_packaged_app", () => {
     expect(env.HOME).toBe("/tmp/h");
     expect(env.AXE_DESKTOP_USER_DATA).toBe("/tmp/u");
     expect(env.AXE_DESKTOP_SUPERVISOR).toBe("none");
+    expect(env.AXE_DESKTOP_IMPORT_FROM).toBe("/tmp/h/no-axe");
     expect("GITHUB_TOKEN" in env).toBe(false);
     expect("MAC_CSC_LINK" in env).toBe(false);
     expect("APPLE_API_KEY" in env).toBe(false);

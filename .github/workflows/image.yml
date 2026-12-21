@@ -18,9 +18,10 @@ run-name: image ${{ github.ref_name }}${{ github.ref != 'refs/heads/main' && ' (
 #     install.sh and a default `axe upgrade` keep to v* releases; `axe
 #     upgrade --channel edge` (or `[upgrade] channel = "edge"`) installs it
 #     (crates/axe/src/upgrade.rs).
-#   - Axe Desktop on the edge update channel (job desktop,
-#     build-desktop.yml, around the macos job's binary): the .dmg, the .zip
-#     and its .blockmap, edge-mac.yml (desktop/src/main/updater/).
+#   - Axe Edge (`Axe Edge.app`, installed beside Axe) on the edge update
+#     channel (job desktop, build-desktop.yml, around the macos job's
+#     binary): Axe-Edge-<version>-arm64.dmg, the .zip and its .blockmap,
+#     edge-mac.yml (desktop/src/main/updater/).
 #   Its one version, `<next minor>-edge.<run>.<sha>` (job edge-version), opens
 #   the notes and is Axe Desktop's version. Axe Core's binaries keep the crate
 #   version plus the commit in `axe --version` (crates/axe-core/build.rs):
@@ -183,8 +184,8 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Axe edge $version" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # Axe Desktop on the edge channel, around the macos job's binary; its feed
-  # is the `edge` prerelease.
+  # Axe Edge, around the macos job's binary; its feed is the `edge`
+  # prerelease.
   desktop:
     needs: [edge-version, macos]
     uses: ./.github/workflows/build-desktop.yml
@@ -264,8 +265,8 @@ jobs:
             (cd "$dist" && sha256sum "$bin" > "$bin.sha256")
             assets+=("$dist/$bin" "$dist/$bin.sha256")
           done
-          # Axe Desktop (job desktop), built for this commit.
-          desktop=(Axe-Desktop-"$EDGE_VERSION"-arm64.dmg Axe-Desktop-"$EDGE_VERSION"-arm64-mac.zip Axe-Desktop-"$EDGE_VERSION"-arm64-mac.zip.blockmap edge-mac.yml)
+          # Axe Edge (job desktop), built for this commit.
+          desktop=(Axe-Edge-"$EDGE_VERSION"-arm64.dmg Axe-Edge-"$EDGE_VERSION"-arm64-mac.zip Axe-Edge-"$EDGE_VERSION"-arm64-mac.zip.blockmap edge-mac.yml)
           for f in "${desktop[@]}"; do
             cp "$RUNNER_TEMP/desktop/$f" "$dist/$f"
             assets+=("$dist/$f")
@@ -283,9 +284,9 @@ jobs:
             cat "$dist"/*.sha256
             echo '```'
             echo
-            echo "## Axe"
+            echo "## Axe Edge"
             echo
-            echo "Axe for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$EDGE_VERSION-arm64.dmg\` and drag Axe into Applications (replaces an existing installation in-place, preserving profiles, settings, and Keychain credentials). Axe on the Edge channel (Settings → Updates) finds newer builds by itself."
+            echo "Axe Edge for macOS on Apple Silicon: open \`Axe-Edge-$EDGE_VERSION-arm64.dmg\` and drag Axe Edge into Applications. It installs beside Axe (its own profiles, settings, Keychain item, local daemons and port 8791) and finds newer edge builds by itself. Used an earlier edge build of Axe? On first launch Axe Edge offers to import its profiles."
             echo
             echo '```'
             (cd "$dist" && sha256sum "${desktop[@]}")

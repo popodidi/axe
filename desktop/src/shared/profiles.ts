@@ -307,10 +307,12 @@ export function shortKey(pubkey: string): string {
   return `ed25519:${hex.slice(0, 4)}…${hex.slice(-4)}`;
 }
 
-export const PAIRING_SCHEME = "axe-desktop";
+/** Axe's and Axe Edge's pairing link schemes (src/main/app-identity.ts). */
+export const PAIRING_SCHEMES = ["axe-desktop", "axe-desktop-edge"];
 
 /** An `axe-desktop://connect?server=<url or host>&pair=<pairing code>`
- * link (or `&code=<join code>`, or both), checked like anything typed: a
+ * link (Axe Edge's: `axe-desktop-edge://connect?…`) (or `&code=<join
+ * code>`, or both), checked like anything typed: a
  * bare host means `https://`; the URL passes `serverUrl`; nothing else in
  * the link is used. Null: not one. */
 export function pairingLink(link: string): PairingRequest | null {
@@ -320,7 +322,7 @@ export function pairingLink(link: string): PairingRequest | null {
   } catch {
     return null;
   }
-  if (u.protocol !== `${PAIRING_SCHEME}:` || u.hostname !== "connect" || link.length > 4096) return null;
+  if (!PAIRING_SCHEMES.some((s) => u.protocol === `${s}:`) || u.hostname !== "connect" || link.length > 4096) return null;
   const raw = u.searchParams.get("server")?.trim();
   const code = u.searchParams.get("code");
   const pair = u.searchParams.get("pair");
@@ -420,8 +422,9 @@ export const validateProfile = {
       },
     ] as const;
   },
+  /** Undefined: the app's own default (Axe 127.0.0.1:8790, Axe Edge 127.0.0.1:8791). */
   listenOpt(v: unknown) {
-    return [v === undefined ? DEFAULT_LISTEN : listen(v)] as const;
+    return [v === undefined ? undefined : listen(v)] as const;
   },
   app(v: unknown) {
     const r = record(v, "settings");

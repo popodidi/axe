@@ -180,7 +180,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-tertiary);
-  font-weight: var(--weight-normal);
+  font-weight: var(--weight-regular);
 }
 
 .headerBadge {
@@ -204,23 +204,22 @@
 
 .tunnelBadge {
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
   font-weight: var(--weight-medium);
-  text-transform: uppercase;
-  letter-spacing: var(--tracking-label);
-  padding: var(--space-2px) var(--space-6px);
-  border-radius: var(--radius-xs);
+  padding: var(--pill-padding);
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   color: var(--text-primary);
   flex-shrink: 0;
 }
 
 .tunnelBadge[data-state="open"] {
-  color: var(--status-ok);
+  color: var(--status-success);
 }
 
 .tunnelBadge[data-state="expired"],
 .tunnelBadge[data-state="closed"] {
-  color: var(--status-warn);
+  color: var(--status-warning);
 }
 
 .tunnelMeta {
@@ -237,10 +236,10 @@
   justify-content: space-between;
   gap: var(--space-1);
   margin: 0 var(--space-10px) var(--space-6px);
-  padding: var(--space-4px) var(--space-1);
-  border-radius: var(--radius-xs);
+  padding: var(--space-half) var(--space-snug);
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
-  color: var(--status-warn);
+  color: var(--status-warning);
   font-size: var(--text-caption);
   min-width: 0;
   flex-shrink: 0;
@@ -252,8 +251,8 @@
   justify-content: space-between;
   gap: var(--space-1);
   margin: 0 var(--space-10px) var(--space-6px);
-  padding: var(--space-4px) var(--space-1);
-  border-radius: var(--radius-xs);
+  padding: var(--space-half) var(--space-snug);
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
   color: var(--text-secondary);
   font-size: var(--text-caption);
@@ -262,7 +261,7 @@
 }
 
 .authBar[data-tone="error"] {
-  color: var(--status-warn);
+  color: var(--status-warning);
 }
 
 .authText {

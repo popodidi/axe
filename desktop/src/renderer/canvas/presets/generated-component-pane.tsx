@@ -9,6 +9,7 @@
  * or fails to load.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Button } from "@axe-os/ui";
 import { nativeSlotBounds } from "../../../shared/browser";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import type { ComponentBounds, ComponentPaneState } from "../../../shared/component-sandbox";
@@ -223,9 +224,8 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
               {compState?.status === "crashed" ? "Component process stopped" : "Component error"}
             </div>
             <div className={styles.fallbackDetail}>{effectiveError ?? "Unable to render component."}</div>
-            <button
-              type="button"
-              className={styles.reloadBtn}
+            <Button
+              size="sm"
               data-testid={`generated-reload-${pane.paneId}`}
               onClick={() => {
                 setMountError(null);
@@ -234,7 +234,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
               }}
             >
               Reload component
-            </button>
+            </Button>
           </div>
         )}
       </div>

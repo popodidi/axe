@@ -206,6 +206,10 @@
   /* Thread focus motion: how far past the card its moving clip keeps (the
      docked shadow's reach, thread-focus-motion.ts). */
   --focus-cap-tail: 48px;
+  /* Canvas inset surfaces (task metadata, run rows, run details, previews):
+     borderless, one step off the pane in either theme, like a bot bubble. */
+  --canvas-inset-bg: var(--surface-1);
+  --canvas-inset-hover: var(--surface-hover);
   /* Message bubbles: solid, one step off the card in either theme. */
   --bubble-own: var(--surface-3);
   --bubble-bot: var(--surface-1);
@@ -360,6 +364,8 @@
   --preview-modal-shadow: 0 24px 64px rgba(0, 0, 0, 0.16), 0 4px 14px rgba(0, 0, 0, 0.08);
   --preview-modal-scrim: rgba(0, 0, 0, 0.24);
   --bubble-bot: var(--surface-2);
+  --canvas-inset-bg: var(--surface-2);
+  --canvas-inset-hover: var(--surface-selected);
   --reply-bubble-bg: var(--surface-nav);
   --reply-bubble-hover: var(--surface-selected);
   --reply-bubble-border: 1px solid #0000000d;

@@ -203,10 +203,33 @@ node's key in the renderer with the shared `@axe/sealed-form` module
 crosses IPC (`validate.submitForm`). With bots but no chat, the companion opens one
 (one bot) or shows the Bot Picker.
 
+## Axe and Axe Edge
+
+One codebase, two apps that install side by side (Chrome and Chrome
+Canary): **Axe** (`Axe.app`, v* releases) and **Axe Edge** (`Axe Edge.app`,
+every `main` push). `src/main/app-identity.ts` holds what differs: bundle
+id, userData folder, Keychain item, LaunchAgent labels, local port (8790 /
+8791), URL scheme (`axe-desktop://` / `axe-desktop-edge://`), update feed;
+`electron-builder.yml` and `electron-builder.edge.yml` extend
+`electron-builder.common.yml` with the packaging side, and
+`scripts/dist_mac.mjs --edge` stamps `axeBuild.app`. `AXE_DESKTOP_EDGE=1`
+runs a development build as Axe Edge.
+
+Axe was `Axe Desktop.app` before: it keeps that userData folder and its
+Keychain item (`axe-desktop Safe Storage`), and runs its daemons again when
+the app's path changes. On its first launch Axe Edge offers to import the
+remote profiles of an edge-channel Axe (`src/main/edge-import.ts`;
+`AXE_DESKTOP_IMPORT_FROM` points tests elsewhere).
+
 ## The `axe` command
 
 The app bundles its own `axe` at `Contents/Resources/bin/axe`
-(`electron-builder.yml` `extraResources`, from `target/release/axe`).
+(`electron-builder.common.yml` `extraResources`, from `target/release/axe`);
+the node it starts puts that directory first on every agent run's `PATH`
+(`crates/axe/src/cli.rs` `run_node`). The `axe` in the user's shell is
+Axe's: Axe Edge links one only while Axe is not installed
+(`AXE_DESKTOP_STABLE_AXE` overrides where it looks), and there is no
+`axe-edge`.
 `CliInstaller` (`src/main/cli/cli-installer.ts`) links it into PATH from the
 First-Run footer ("Install `axe` command in PATH") or Settings → App &
 Client → CLI PATH: `/usr/local/bin/axe`, else `~/.local/bin/axe` when that is
@@ -230,8 +253,8 @@ two update channels:
 
 | Channel | Built by | GitHub release | Version | Feed |
 |---|---|---|---|---|
-| `beta` | `.github/workflows/release.yml` on a `v*` tag (job `desktop`, around the `macos` job's `axe-macos-aarch64`) | the `Axe vX.Y.Z` release, beside Axe Core's assets | the tag's | `beta-mac.yml` |
-| `edge` | `.github/workflows/image.yml` on every `main` push (job `desktop`) | the rolling prerelease `edge` (`Axe edge`), beside Axe Core's edge assets, replaced by each build | `<crate minor + 1>.0-edge.<run>.<sha>` (the `.dmg`'s name) | `edge-mac.yml` |
+| `beta` (Axe) | `.github/workflows/release.yml` on a `v*` tag (job `desktop`, around the `macos` job's `axe-macos-aarch64`) | the `Axe vX.Y.Z` release, beside Axe Core's assets | the tag's | `beta-mac.yml` |
+| `edge` (Axe Edge) | `.github/workflows/image.yml` on every `main` push (job `desktop`) | the rolling prerelease `edge` (`Axe edge`), beside Axe Core's edge assets, replaced by each build | `<crate minor + 1>.0-edge.<run>.<sha>` (the `.dmg`'s name) | `edge-mac.yml` |
 
 Both build with `.github/workflows/build-desktop.yml`: the `.dmg`, the
 `.zip` (+ `.blockmap`) and `<channel>-mac.yml`, which also carries
@@ -286,7 +309,7 @@ at another GitHub API (the end-to-end check's fake), prompting only.
 | `src/main/settings.ts` | App settings (`settings.json`): theme, update channel (the companion's side and width are per profile, in `profiles.json`) |
 | `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
 | `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, TanStack Query (server data), Zustand (companion state) |
-| `build/` | The app icon, Dark Graphite (`icon.icns` from the padded Dock art, `icon.ico`, `icons/` for Linux and the window icon), drawn from the brand art in `brand/` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |
+| `build/` | The app icons: Axe in Light Porcelain (`icon.icns`, `icon.ico`, `icons/` for Linux and the window icon) and Axe Edge in Dark Porcelain with its EDGE pill (`icon-edge.icns`), drawn from the brand art in `brand/` and `web/app/icon.svg` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |
 | `src/shared/` | Wire types (type-only from `web/lib/api.ts`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |
 
 ## Checks
@@ -299,7 +322,7 @@ npm -w desktop run build
 cd desktop && npx playwright install chromium && npm run test:browser   # browser lab
 xvfb-run -a npm -w desktop run test:electron   # needs target/debug/axe (or AXE_BIN), openssl and certutil (NSS); drop xvfb-run with a display
 # updates.spec.ts alone needs no axe: npx electron-vite build && xvfb-run -a npx playwright test --config playwright.electron.config.ts tests/electron/updates.spec.ts
-cargo build --release --locked -p axe-os && npm -w desktop run dist:mac   # on an Apple Silicon Mac: dist/Axe-Desktop-<version>-arm64.dmg and -arm64-mac.zip, ad-hoc signed (scripts/dist_mac.mjs)
+cargo build --release --locked -p axe-os && npm -w desktop run dist:mac   # on an Apple Silicon Mac: dist/Axe-Desktop-<version>-arm64.dmg (Axe.app) and -arm64-mac.zip, ad-hoc signed (scripts/dist_mac.mjs); `-- --edge`: Axe Edge, dist/Axe-Edge-<version>-arm64.dmg
 ```
 
 `npm test` runs the model-based suites (`*.mbt.test.ts[x]`, `@axe-os/ui/testing`:

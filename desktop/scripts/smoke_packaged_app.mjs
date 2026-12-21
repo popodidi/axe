@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 /**
- * Packaged Axe Desktop smoke check (macOS distribution gate).
+ * Packaged Axe smoke check (macOS distribution gate).
  *
- * Launches the actual packaged `Axe Desktop.app` (directly via `--app` or
- * mounted read-only from `--dmg`) with a clean temporary HOME and
+ * Launches the actual packaged `Axe.app` or `Axe Edge.app` (directly via
+ * `--app`, also under another bundle name such as an updated
+ * `Axe Desktop.app`, or the one app in a `--dmg` mounted read-only; its
+ * executable is Info.plist's `CFBundleExecutable`) with a clean temporary
+ * HOME and
  * `AXE_DESKTOP_USER_DATA`, zero real user data, and an allowlisted environment
  * with no production credentials.
  *
@@ -24,9 +27,9 @@
  *      mounted DMG. Captures safe diagnostic logs on failure.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const DEFAULT_TIMEOUT_MS = 60_000;
@@ -86,6 +89,19 @@ export function findFatalStderrLines(stderr) {
 }
 
 /** Build a clean, credential-free allowlisted environment for the smoke launch. */
+/** An app bundle's executable name: Info.plist's CFBundleExecutable (macOS), else the bundle's name. */
+export function executableOf(app) {
+  const r = spawnSync("/usr/bin/plutil", ["-extract", "CFBundleExecutable", "raw", "-o", "-", join(app, "Contents", "Info.plist")], { encoding: "utf8" });
+  return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : basename(app, ".app");
+}
+
+/** The one `.app` in a mounted dmg. */
+export function onlyApp(dir) {
+  const apps = readdirSync(dir).filter((n) => n.endsWith(".app"));
+  if (apps.length !== 1) throw new Error(`expected one app in ${dir}, found ${apps.length ? apps.join(", ") : "none"}`);
+  return join(dir, apps[0]);
+}
+
 export function buildCleanEnv({ homeDir, userDataDir, tmpDir, baseEnv = process.env }) {
   return {
     PATH: baseEnv.PATH ?? "/usr/bin:/bin",
@@ -95,6 +111,8 @@ export function buildCleanEnv({ homeDir, userDataDir, tmpDir, baseEnv = process.
     AXE_DESKTOP_USER_DATA: userDataDir,
     AXE_DESKTOP_SUPERVISOR: "none",
     AXE_DESKTOP_UPDATE_API: "http://127.0.0.1:9",
+    // Axe Edge never offers to import a real Axe's profiles here.
+    AXE_DESKTOP_IMPORT_FROM: join(homeDir, "no-axe"),
     ELECTRON_ENABLE_LOGGING: "1",
   };
 }
@@ -300,7 +318,7 @@ export async function runPackagedSmoke(opts) {
   const logStep = (msg) => console.error(`[smoke +${Date.now() - startedAt}ms] ${msg}`);
 
   if (!opts.app && !opts.dmg) {
-    throw new Error("must provide either --app <path/to/Axe Desktop.app> or --dmg <path/to/file.dmg>");
+    throw new Error("must provide either --app <path/to/Axe.app> or --dmg <path/to/file.dmg>");
   }
 
   let mountDir = "";
@@ -334,11 +352,11 @@ export async function runPackagedSmoke(opts) {
       if (!existsSync(dmgPath)) throw new Error(`DMG not found: ${dmgPath}`);
       logStep(`mounting DMG ${dmgPath}`);
       mountDir = mountDmg(dmgPath);
-      appBundlePath = join(mountDir, "Axe Desktop.app");
+      appBundlePath = onlyApp(mountDir);
       logStep(`mounted DMG at ${mountDir}`);
     }
 
-    const executablePath = join(appBundlePath, "Contents", "MacOS", "Axe Desktop");
+    const executablePath = join(appBundlePath, "Contents", "MacOS", executableOf(appBundlePath));
     if (!existsSync(executablePath)) {
       throw new Error(`packaged executable not found: ${executablePath}`);
     }
@@ -587,6 +605,7 @@ export async function runPackagedSmoke(opts) {
   const summary = {
     passed,
     durationMs,
+    app: appBundlePath ? basename(appBundlePath, ".app") : null,
     appVersion: mainMeta?.version ?? null,
     isPackaged: mainMeta?.isPackaged ?? null,
     windowAxeKeys: rendererMeta?.windowAxeKeyCount ?? 0,
@@ -604,7 +623,7 @@ export async function runPackagedSmoke(opts) {
 
   if (opts.summaryFile) {
     const line = passed
-      ? `Packaged app smoke: passed (Axe Desktop ${summary.appVersion}, isPackaged=${summary.isPackaged}, window.axe=${summary.windowAxeKeys} keys, first screen visible in ${durationMs}ms)\n`
+      ? `Packaged app smoke: passed (${summary.app} ${summary.appVersion}, isPackaged=${summary.isPackaged}, window.axe=${summary.windowAxeKeys} keys, first screen visible in ${durationMs}ms)\n`
       : `Packaged app smoke: FAILED (${failures.join("; ")})\n`;
     writeFileSync(opts.summaryFile, line, { flag: "a", encoding: "utf8" });
   }
@@ -616,7 +635,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
     console.log(
-      "Usage: node scripts/smoke_packaged_app.mjs (--app <Axe Desktop.app> | --dmg <file.dmg>) [--expect-version <ver>] [--timeout-ms <ms>] [--diagnostics-dir <dir>] [--summary-file <file>]",
+      "Usage: node scripts/smoke_packaged_app.mjs (--app <Axe.app> | --dmg <file.dmg>) [--expect-version <ver>] [--timeout-ms <ms>] [--diagnostics-dir <dir>] [--summary-file <file>]",
     );
     process.exit(0);
   }

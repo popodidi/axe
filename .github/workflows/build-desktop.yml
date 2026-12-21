@@ -1,9 +1,12 @@
 name: build-desktop
 
-# Axe Desktop for macOS arm64 (desktop/, electron-builder.yml), one release
-# of one update channel: Axe-Desktop-<version>-arm64.dmg (to install),
-# Axe-Desktop-<version>-arm64-mac.zip (+ .blockmap, the signed auto-update
-# payload) and <channel>-mac.yml (the feed: version, the zip's sha512, and
+# Axe Desktop for macOS arm64 (desktop/), one release of one update channel,
+# and the channel names the app: beta builds Axe (`Axe.app`,
+# electron-builder.yml) as Axe-Desktop-<version>-arm64.dmg, edge builds Axe
+# Edge (`Axe Edge.app`, electron-builder.edge.yml, installed beside Axe) as
+# Axe-Edge-<version>-arm64.dmg. Each with <prefix>-<version>-arm64-mac.zip
+# (+ .blockmap, the signed auto-update payload) and <channel>-mac.yml (the
+# feed: version, the zip's sha512, and
 # axeSchemaVersion, the axe database schema the bundled `axe` ships, which
 # the app's UpdateService checks before offering it). The app bundles the
 # calling run's `axe-macos-aarch64` binary (build-macos.yml), and its feed
@@ -85,7 +88,21 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
-          case "$CHANNEL" in beta|edge) ;; *) echo "::error::channel $CHANNEL: beta or edge"; exit 1 ;; esac
+          # The channel's app: what it is called, its files, bundle id, URL
+          # scheme and icon (desktop/src/main/app-identity.ts).
+          case "$CHANNEL" in
+            beta) app="Axe" prefix="Axe-Desktop" id="io.axe-os.desktop" scheme="axe-desktop" icon="icon.icns" flag= ;;
+            edge) app="Axe Edge" prefix="Axe-Edge" id="io.axe-os.desktop.edge" scheme="axe-desktop-edge" icon="icon-edge.icns" flag=--edge ;;
+            *) echo "::error::channel $CHANNEL: beta or edge"; exit 1 ;;
+          esac
+          {
+            echo "APP_NAME=$app"
+            echo "PREFIX=$prefix"
+            echo "BUNDLE_ID=$id"
+            echo "SCHEME=$scheme"
+            echo "ICON=$icon"
+            echo "APP_FLAG=$flag"
+          } >> "$GITHUB_ENV"
           # An artifact loses the mode bits.
           chmod 755 target/release/axe
           target/release/axe --version
@@ -97,7 +114,7 @@ jobs:
           fi
           echo "SCHEMA=$schema" >> "$GITHUB_ENV"
           echo "SIGNED=$signed" >> "$GITHUB_ENV"
-          echo "Axe $VERSION ($CHANNEL, schema $schema, signed $signed) for release $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$app $VERSION ($CHANNEL, schema $schema, signed $signed) for release $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package
         env:
           MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -120,7 +137,7 @@ jobs:
           else
             unset APPLE_API_KEY_ID APPLE_API_ISSUER
           fi
-          npm -w desktop run dist:mac -- --publish never $force \
+          npm -w desktop run dist:mac -- $APP_FLAG --publish never $force \
             -c.extraMetadata.version="$VERSION" \
             -c.extraMetadata.axeBuild.schema="$SCHEMA" \
             -c.extraMetadata.axeBuild.signed="$SIGNED" \
@@ -133,8 +150,8 @@ jobs:
         run: |
           set -euo pipefail
           dist=desktop/dist
-          dmg="$dist/Axe-Desktop-$VERSION-arm64.dmg"
-          zip="$dist/Axe-Desktop-$VERSION-arm64-mac.zip"
+          dmg="$dist/$PREFIX-$VERSION-arm64.dmg"
+          zip="$dist/$PREFIX-$VERSION-arm64-mac.zip"
           yml="$dist/$CHANNEL-mac.yml"
           ls -l "$dist"
           test -f "$dmg" && test -f "$zip" && test -f "$zip.blockmap" && test -f "$yml"
@@ -157,31 +174,21 @@ jobs:
           mnt=$(mktemp -d)
           hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
           trap 'hdiutil detach "$mnt" >/dev/null || true' EXIT
-          app="$mnt/Axe Desktop.app"
-          # Unlocalized Info.plist keeps `Axe Desktop` so Finder replaces
-          # `/Applications/Axe Desktop.app` in-place (no second app) and
-          # Electron's `safeStorage` Keychain service (`Axe Desktop Safe Storage`)
-          # stays continuous; `LSHasLocalizedDisplayName` + `InfoPlist.strings`
-          # display "Axe" across macOS Finder, Dock, Spotlight and menu bar.
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" = "Axe Desktop"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Contents/Info.plist")" = "Axe Desktop"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = "Axe Desktop"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :LSHasLocalizedDisplayName' "$app/Contents/Info.plist")" = "true"
+          # The one app on the disk image, `Axe.app` or `Axe Edge.app`
+          # (installed side by side): its name everywhere, its own bundle id.
+          test "$(cd "$mnt" && ls -d *.app)" = "$APP_NAME.app"
+          app="$mnt/$APP_NAME.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" = "$APP_NAME"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Contents/Info.plist")" = "$APP_NAME"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = "$APP_NAME"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$VERSION"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = io.axe-os.desktop
-          swift - "$app" <<'SWIFT'
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = "$BUNDLE_ID"
+          swift - "$app" "$APP_NAME" <<'SWIFT'
           import Foundation
-          let appPath = CommandLine.arguments[1]
-          guard let bundle = Bundle(path: appPath) else { fatalError("cannot open bundle at \(appPath)") }
-          let unlocalized = bundle.infoDictionary?["CFBundleName"] as? String
-          let localizedName = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
-          let localizedDisplay = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
-          let finderDisplay = FileManager.default.displayName(atPath: appPath)
-          print("macOS display verification: unlocalized=\(unlocalized ?? "nil") localizedName=\(localizedName ?? "nil") localizedDisplay=\(localizedDisplay ?? "nil") finderDisplay=\(finderDisplay)")
-          precondition(unlocalized == "Axe Desktop", "unlocalized CFBundleName must stay Axe Desktop for safeStorage continuity")
-          precondition(localizedName == "Axe", "localized CFBundleName must be Axe")
-          precondition(localizedDisplay == "Axe", "localized CFBundleDisplayName must be Axe")
-          precondition(finderDisplay == "Axe", "Finder displayName must be Axe")
+          let (path, want) = (CommandLine.arguments[1], CommandLine.arguments[2])
+          let shown = FileManager.default.displayName(atPath: path)
+          print("Finder shows \(shown)")
+          precondition(shown == want, "Finder must show \(want)")
           SWIFT
           test "$("$app/Contents/Resources/bin/axe" --version)" = "$(target/release/axe --version)"
           # macOS asks for Local Network access with this text (a LAN server).
@@ -190,12 +197,16 @@ jobs:
           # gives the microphone only with the audio-input entitlement.
           /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist"
           codesign -d --entitlements - "$app" 2>&1 | grep -q 'com.apple.security.device.audio-input'
-          # axe-desktop://connect links open the pairing dialog.
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app/Contents/Info.plist")" = axe-desktop
-          # The app icon (Dock, ⌘Tab, Finder, About) is the Axe OS mark
-          # (desktop/scripts/make_icons.mjs), not Electron's default.
+          # Its own scheme's links (axe-desktop://connect, Axe Edge's
+          # axe-desktop-edge://connect) open its pairing dialog: only that one.
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app/Contents/Info.plist")" = "$SCHEME"
+          for k in :CFBundleURLTypes:1 :CFBundleURLTypes:0:CFBundleURLSchemes:1; do
+            if /usr/libexec/PlistBuddy -c "Print $k" "$app/Contents/Info.plist" >/dev/null 2>&1; then echo "::error::$APP_NAME claims a second URL scheme ($k)"; exit 1; fi
+          done
+          # The app icon (Dock, ⌘Tab, Finder, About): Axe's Light Porcelain or
+          # Axe Edge's Dark Porcelain (desktop/scripts/make_icons.mjs).
           icon="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")"
-          cmp "$app/Contents/Resources/${icon%.icns}.icns" desktop/build/icon.icns
+          cmp "$app/Contents/Resources/${icon%.icns}.icns" "desktop/build/$ICON"
           # Signed or ad-hoc, the whole bundle is sealed (not the linker's
           # bare ad-hoc signature: "code has no resources").
           codesign --verify --deep --strict --verbose=2 "$app"
@@ -204,26 +215,41 @@ jobs:
             spctl --assess --type execute --verbose "$app"
             xcrun stapler validate "$app"
           else
-            codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^Identifier=io\.axe-os\.desktop$'
+            codesign -dv --verbose=4 "$app" 2>&1 | grep -Fx "Identifier=$BUNDLE_ID"
             codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^Signature=adhoc$'
             codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^Sealed Resources version=2 '
           fi
-          unzip -l "$zip" | grep -q 'Axe Desktop.app/Contents/Resources/bin/axe'
+          unzip -l "$zip" | grep -qF "$APP_NAME.app/Contents/Resources/bin/axe"
           out="$RUNNER_TEMP/desktop-$CHANNEL"
           mkdir -p "$out"
           cp "$dmg" "$zip" "$zip.blockmap" "$yml" "$out/"
           (cd "$out" && shasum -a 256 *) | tee -a "$GITHUB_STEP_SUMMARY"
           echo "OUT=$out" >> "$GITHUB_ENV"
       - name: Smoke-launch packaged app
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           set -euo pipefail
           node desktop/scripts/smoke_packaged_app.mjs \
-            --dmg "$OUT/Axe-Desktop-$VERSION-arm64.dmg" \
+            --dmg "$OUT/$PREFIX-$VERSION-arm64.dmg" \
             --expect-version "$VERSION" \
             --timeout-ms 60000 \
             --diagnostics-dir "$RUNNER_TEMP/desktop-smoke-diagnostics" \
             --summary-file "$GITHUB_STEP_SUMMARY"
+          # Axe installs from before are `Axe Desktop.app`; a signed update
+          # replaces that bundle where it is, under its old name: it runs
+          # from there too.
+          if [ "$CHANNEL" = beta ]; then
+            mnt=$(mktemp -d)
+            hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$OUT/$PREFIX-$VERSION-arm64.dmg" >/dev/null
+            ditto "$mnt/Axe.app" "$RUNNER_TEMP/renamed/Axe Desktop.app"
+            hdiutil detach "$mnt" >/dev/null
+            node desktop/scripts/smoke_packaged_app.mjs \
+              --app "$RUNNER_TEMP/renamed/Axe Desktop.app" \
+              --expect-version "$VERSION" \
+              --timeout-ms 60000 \
+              --diagnostics-dir "$RUNNER_TEMP/desktop-smoke-diagnostics/renamed" \
+              --summary-file "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

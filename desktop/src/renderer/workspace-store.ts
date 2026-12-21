@@ -11,6 +11,11 @@
  * `zoomedPaneId` always mirror the active tab so all existing single-canvas
  * callers and RC pane operations target the active tab seamlessly.
  *
+ * Only the sole tab may be empty: closing a tab's last pane (user or RC) closes
+ * the tab while others are open, and hydration drops empty tabs unless none
+ * other remains. New tabs come from a pick (`openPaneInNewTab`); `createTab`
+ * (RC `workspace.tab.create`) is the one blank-tab entry.
+ *
  * Transient state (`readiness`, `titles`) is never persisted.
  */
 import { createContext, useContext } from "react";
@@ -116,7 +121,7 @@ export type WorkspaceState = {
   /** Transient per-pane title/badge across all tabs (never persisted). */
   titles: Record<string, PaneTitle>;
 
-  /** Creates a fresh blank canvas workspace tab (selected by default). */
+  /** Creates a fresh blank canvas workspace tab (selected by default); RC `workspace.tab.create` only, for an agent to fill. */
   createTab(opts?: { title?: string | null; activate?: boolean }): WorkspaceTab;
   /** Switches to an existing tab by ID without remounting/reloading surviving tabs. */
   selectTab(tabId: string): boolean;
@@ -173,7 +178,7 @@ export type WorkspaceState = {
   setPaneReadiness(paneId: string, state: ReadinessState, detail?: string): void;
   setPaneTitle(paneId: string, title: string, badge?: PaneBadge): void;
 
-  /** Closes a pane (UI view only; collapses tree, restores focus/zoom cleanly). */
+  /** Closes a pane (UI view only; collapses tree, restores focus/zoom cleanly); closing a tab's last pane closes the tab unless it is the only one. */
   closePane(paneId?: string | null): boolean;
 
   focusPane(paneId: string | null): void;
@@ -240,6 +245,24 @@ function getActiveTab(tabs: WorkspaceTab[], activeTabId: string): WorkspaceTab {
 
 function replaceTab(tabs: WorkspaceTab[], updated: WorkspaceTab): WorkspaceTab[] {
   return tabs.map((t) => (t.id === updated.id ? updated : t));
+}
+
+/** A tab with no pane: allowed only as the sole tab (no empty canvas tab beside others). */
+function isEmptyTab(tab: WorkspaceTab): boolean {
+  return !tab.root;
+}
+
+/**
+ * Removes the tab at `idx` from a list of 2+ tabs; when it was active, the
+ * neighbour at the same index (or the previous one when it was last) becomes
+ * active, as in a browser.
+ */
+function withoutTab(tabs: WorkspaceTab[], idx: number, activeTabId: string): { tabs: WorkspaceTab[]; active: WorkspaceTab } {
+  const closingId = tabs[idx].id;
+  const nextTabs = tabs.filter((t) => t.id !== closingId);
+  const nextActiveId =
+    activeTabId === closingId ? (nextTabs[Math.min(idx, nextTabs.length - 1)] ?? nextTabs[0]).id : activeTabId;
+  return { tabs: nextTabs, active: getActiveTab(nextTabs, nextActiveId) };
 }
 
 function isValidPlacement(v: unknown): v is TabRailPlacement {
@@ -408,14 +431,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         return true;
       }
 
-      const nextTabs = s.tabs.filter((t) => t.id !== targetId);
-      let nextActiveId = s.activeTabId;
-      if (s.activeTabId === targetId) {
-        // Select neighbor: prefer previous tab when closing the last tab, else next tab at same index.
-        const neighbor = nextTabs[Math.min(idx, nextTabs.length - 1)] ?? nextTabs[0];
-        nextActiveId = neighbor.id;
-      }
-      const nextActive = getActiveTab(nextTabs, nextActiveId);
+      const { tabs: nextTabs, active: nextActive } = withoutTab(s.tabs, idx, s.activeTabId);
       set({
         tabs: nextTabs,
         activeTabId: nextActive.id,
@@ -469,7 +485,8 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         zoomedPaneId: null,
       };
       set({
-        tabs: [...s.tabs, tab],
+        // The new tab is never beside an empty one: an empty (sole or RC-created) tab gives way.
+        tabs: [...s.tabs.filter((t) => !isEmptyTab(t)), tab],
         activeTabId: tab.id,
         ...mirrorActiveTab(tab),
       });
@@ -706,6 +723,22 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         lastActivePaneId: nextLastActive,
         zoomedPaneId: nextZoomed,
       };
+      if (isEmptyTab(updated) && s.tabs.length > 1) {
+        // No empty canvas tab beside others: closing a tab's last pane closes the tab.
+        const { tabs: nextTabs, active: nextActive } = withoutTab(
+          s.tabs,
+          s.tabs.findIndex((t) => t.id === ownerTab.id),
+          s.activeTabId,
+        );
+        set({
+          tabs: nextTabs,
+          activeTabId: nextActive.id,
+          ...mirrorActiveTab(nextActive),
+          readiness: nextReadiness,
+          titles: nextTitles,
+        });
+        return true;
+      }
       set({
         tabs: replaceTab(s.tabs, updated),
         ...(ownerTab.id === s.activeTabId ? mirrorActiveTab(updated) : {}),
@@ -895,7 +928,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
 
       const usedTabIds = new Set<string>();
       const usedPaneIds = new Set<string>();
-      const cleanTabs: WorkspaceTab[] = [];
+      const loadedTabs: WorkspaceTab[] = [];
 
       for (const rawTab of r.tabs) {
         if (!rawTab || typeof rawTab !== "object") continue;
@@ -903,17 +936,26 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         const candidateId = typeof t.id === "string" && t.id.trim() ? t.id.trim() : nextId("tab", usedTabIds);
         const tabId = usedTabIds.has(candidateId) ? nextId("tab", usedTabIds) : candidateId;
         usedTabIds.add(tabId);
-        cleanTabs.push(hydrateTabFields(s.registry, t, tabId, normalizeTabTitle(t.title), usedPaneIds));
+        loadedTabs.push(hydrateTabFields(s.registry, t, tabId, normalizeTabTitle(t.title), usedPaneIds));
       }
 
+      // Drop empty tabs (saved empty, or every pane gone) unless nothing else is left;
+      // a dropped active tab hands over to its neighbour, as on close.
+      const cleanTabs = loadedTabs.filter((t) => !isEmptyTab(t));
+      const rawActiveIdx = loadedTabs.findIndex((t) => t.id === r.activeTabId);
+      let activeTabId: string;
       if (cleanTabs.length === 0) {
-        cleanTabs.push(makeEmptyTab("tab_1"));
+        const kept = loadedTabs[Math.max(rawActiveIdx, 0)] ?? makeEmptyTab("tab_1");
+        cleanTabs.push(kept);
+        activeTabId = kept.id;
+      } else if (rawActiveIdx < 0) {
+        activeTabId = cleanTabs[0].id;
+      } else {
+        const nonEmptyBefore = loadedTabs.slice(0, rawActiveIdx).filter((t) => !isEmptyTab(t)).length;
+        activeTabId = isEmptyTab(loadedTabs[rawActiveIdx])
+          ? cleanTabs[Math.min(nonEmptyBefore, cleanTabs.length - 1)].id
+          : loadedTabs[rawActiveIdx].id;
       }
-
-      const activeTabId =
-        typeof r.activeTabId === "string" && cleanTabs.some((t) => t.id === r.activeTabId)
-          ? r.activeTabId
-          : cleanTabs[0].id;
 
       const rawRail = r.tabRail && typeof r.tabRail === "object" ? (r.tabRail as Record<string, unknown>) : {};
       const tabRail: TabRailConfig = {

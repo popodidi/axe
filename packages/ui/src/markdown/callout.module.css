@@ -1,12 +1,12 @@
-/* A Markdown callout (callout.tsx): a colored left rule and tint per type. */
+/* A Markdown callout (callout.tsx): a rounded tinted surface per type; the
+   type shows in the icon and title tone, never as a colored edge. */
 .callout {
   --callout: var(--status-info);
   --callout-bg: var(--status-info-bg);
 
-  border-left: var(--space-quarter) solid var(--callout);
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  border-radius: var(--radius-md);
   background: var(--callout-bg);
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-snug) var(--space-2);
   color: var(--text-primary);
 }
 

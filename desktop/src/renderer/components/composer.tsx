@@ -75,7 +75,7 @@ export const MODEL_READY = "The speech model is ready: click the microphone or h
 export const TOO_SHORT = "Too short to transcribe: hold for at least a second";
 export const NO_SOUND = "No sound from the microphone: check it in the voice options or in System Settings > Privacy & Security > Microphone";
 export const NO_SPEECH = "No speech heard: nothing was added";
-/** Single-line editor host is ~29px (21px line-height + 8px padding; ~32px with inline pills);
+/** Single-line editor host is ~29px (21px line-height + 8px padding; inline pills fit the line box);
  *  two lines is >= 48px. Observing past 38px avoids thrash and catches wrapped text cleanly. */
 const MULTILINE_HEIGHT_PX = 38;
 const now = () => Date.now();
