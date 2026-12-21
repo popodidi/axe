@@ -431,6 +431,8 @@ fn a_reattach_report_ends_the_runs_the_node_no_longer_runs() {
     add_task(&srv);
     n.telemetry(1, 0);
     let (_, gone) = pushed_run(&srv, &mut n, 2);
+    // Past the (zeroed) grace: it counts whole seconds since the run started.
+    std::thread::sleep(Duration::from_secs(2));
     n.send(
         json!({"kind":"reattach_runs","runs":[{"kind":"task","run":kept,"fence":f1}],
         "open_tasks":[kept]}),
