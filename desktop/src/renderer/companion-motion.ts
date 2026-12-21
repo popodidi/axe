@@ -98,11 +98,14 @@ export function useCompanionLayout(refs: CompanionRefs, form: Form, side: Compan
       const radius = Number.isFinite(parsedRadius) ? parsedRadius : RADIUS[form];
       place(frame, target);
       place(content, target);
-      const start = flipFrom({ x: b.left, y: b.top, w: b.width, h: b.height }, target, radius);
+      // Hiding from Full: the Full face shrinks into the off-edge box as it leaves
+      // (the show grows out of it), so its clip starts outside that box.
+      const exit = form === "hidden" && shown === "full";
+      const start = flipFrom({ x: b.left, y: b.top, w: b.width, h: b.height }, target, radius, { overflow: exit });
       anim.current?.cancel();
       anim.current = content.animate(
         [start, { transform: "translate(0px, 0px)", clipPath: `inset(0px 0px 0px 0px round ${RADIUS[form]}px)` }],
-        { duration: ms("--companion-duration", 275), easing: token(form === "hidden" && shown === "full" ? "--companion-exit-ease" : "--companion-ease") || "ease" },
+        { duration: ms("--companion-duration", 275), easing: token(exit ? "--companion-exit-ease" : "--companion-ease") || "ease" },
       );
       const a = anim.current;
       a.onfinish = () => {

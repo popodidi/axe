@@ -38,11 +38,28 @@ async function frames(page: Page, act: () => Promise<void>, ms = 420): Promise<F
 
 /** Frames where the face is clearly visible while away from its resting place. */
 const visibleInMotion = (fs: Frame[], rest: number) => fs.filter((f) => f.op > 0.5 && Math.abs(f.x - rest) > 16 && f.x < 1440 - 16);
-/** How long (ms) the face is seen moving: first to last such frame. */
-const seenMoving = (fs: Frame[], rest: number) => {
-  const v = visibleInMotion(fs, rest);
-  return v.length < 2 ? 0 : v[v.length - 1].t - v[0].t;
-};
+
+const GLIDE = 275;
+/**
+ * Toggles chat and samples the face (left edge, opacity) at fixed points of
+ * the glide: every animation and transition is paused and seeked, so the
+ * samples do not depend on how many frames headless Chromium paints.
+ */
+async function seekGlide(page: Page, at: number[]) {
+  await page.keyboard.press("ControlOrMeta+b");
+  const out = await page.evaluate((times) => {
+    const anims = document.getAnimations();
+    anims.forEach((a) => a.pause());
+    const card = document.querySelector<HTMLElement>('[data-testid="hud-card"]')!;
+    return times.map((t) => {
+      anims.forEach((a) => (a.currentTime = t));
+      return { x: card.getBoundingClientRect().left, op: Number(getComputedStyle(card).opacity) };
+    });
+  }, at);
+  await page.evaluate(() => document.getAnimations().forEach((a) => a.finish()));
+  await settled(page);
+  return out;
+}
 const cardX = async (page: Page) => {
   await settled(page);
   return Math.round((await page.getByTestId("hud-card").boundingBox())!.x);
@@ -74,7 +91,7 @@ test("hide from Full glides the Full surface out like show glides it in; show re
   expect(hide.every((f) => f.rail)).toBe(true);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-shown", "full");
   // It moves while still visible, then ends faded and off the edge.
-  expect(seenMoving(hide, rest)).toBeGreaterThanOrEqual(60);
+  expect(visibleInMotion(hide, rest).length).toBeGreaterThanOrEqual(1);
   await settled(page);
   expect(await page.getByTestId("hud-card").evaluate((el) => getComputedStyle(el).opacity)).toBe("0");
   expect(await cardX(page)).toBeGreaterThan(rest + 400);
@@ -85,11 +102,24 @@ test("hide from Full glides the Full surface out like show glides it in; show re
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
   expect(await cardX(page)).toBe(Math.round(rest));
   expect(show.at(-1)!.op).toBe(1);
-  // Symmetric: the exit is seen moving about as long as the enter.
-  const hideSeen = seenMoving(hide, rest);
-  const showSeen = seenMoving(show, rest);
-  expect(hideSeen).toBeGreaterThanOrEqual(showSeen * 0.6);
-  expect(showSeen).toBeGreaterThanOrEqual(hideSeen * 0.6);
+  expect(visibleInMotion(show, rest).length).toBeGreaterThanOrEqual(1);
+
+  // Symmetric: the exit at t is where the enter is at GLIDE - t (same
+  // duration, time-reversed curves, mirrored fade window).
+  const at = [25, 70, 110, 140, 180, 220, 250];
+  const out = await seekGlide(page, at);
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "hidden");
+  const back = await seekGlide(page, at.map((t) => GLIDE - t));
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+  at.forEach((t, i) => {
+    expect(Math.abs(out[i].x - back[i].x), `left edge at ${t} ms`).toBeLessThan(3);
+    expect(Math.abs(out[i].op - back[i].op), `opacity at ${t} ms`).toBeLessThan(0.03);
+  });
+  // ...and the face is seen in motion: opaque while it starts out, gone before it leaves.
+  expect(out[0].op).toBe(1);
+  expect(out[2].x - rest).toBeGreaterThan(16);
+  expect(out[2].op).toBeGreaterThan(0.9);
+  expect(out.at(-1)!.op).toBeLessThan(0.05);
 
   await expect(composer(page)).toContainText("Keep this draft through the glide");
   expect(await page.evaluate(() => (window as unknown as Lab).lab.hud.getState().chatId)).toBe(chatId);

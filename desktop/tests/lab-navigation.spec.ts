@@ -1007,6 +1007,11 @@ test("thread page slides in and out from the right, reverses mid-flight, and is 
   await page.waitForTimeout(320);
   const railW = (await page.getByTestId("chat-rail").boundingBox())!.width;
   const between = (x: number | null) => x !== null && x > 4 && x < railW - 4;
+  const settledX = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('[data-testid="sidebar-threads-page"]')!;
+      return Math.round(el.getBoundingClientRect().left - document.querySelector('[data-testid="chat-rail"]')!.getBoundingClientRect().left);
+    });
 
   // Open: the page starts off the right edge and glides in; focus lands on the
   // search box without scrolling the rail viewport (that skipped the slide).
@@ -1015,13 +1020,13 @@ test("thread page slides in and out from the right, reverses mid-flight, and is 
   const shown = open.filter((f) => f.x !== null);
   expect(shown[0].x).toBeGreaterThan(railW - 4);
   expect(shown.filter((f) => between(f.x)).length).toBeGreaterThanOrEqual(4);
-  expect(Math.round(shown[shown.length - 1].x!)).toBe(0);
+  await expect.poll(settledX).toBe(0);
   await expect(page.getByTestId("sidebar-threads-search")).toBeFocused();
 
   // Back: glides out to the right, then unmounts.
   const close = await pageFrames(page, () => page.getByTestId("sidebar-threads-back").click());
   expect(close.filter((f) => between(f.x)).length).toBeGreaterThanOrEqual(4);
-  expect(close[close.length - 1].x).toBeNull();
+  await expect(page.getByTestId("sidebar-threads-page")).toHaveCount(0);
   await expect(page.getByTestId("all-threads-1")).toBeFocused();
 
   // Rapid toggle: Back mid-slide reverses from where the page is; reopening lands fully in.
@@ -1036,8 +1041,7 @@ test("thread page slides in and out from the right, reverses mid-flight, and is 
   expect(rapid.every((f) => f.scroll === 0)).toBe(true);
   await expect(page.getByTestId("sidebar-threads-page")).toHaveCount(0);
   await page.getByTestId("all-threads-1").click();
-  await page.waitForTimeout(360);
-  expect(Math.round((await pageFrames(page, async () => {}, 40)).at(-1)!.x!)).toBe(0);
+  await expect.poll(settledX).toBe(0);
   await page.getByTestId("sidebar-threads-back").click();
   await expect(page.getByTestId("sidebar-threads-page")).toHaveCount(0);
 
