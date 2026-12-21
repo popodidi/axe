@@ -53,7 +53,7 @@ import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
 import { sttFrom, type SttView } from "../../shared/stt";
 import { withLocalNetworkHint } from "../local-network";
-import { networkReason } from "./probe";
+import { NO_KEY, networkReason } from "./probe";
 
 export type BridgeConfig = { serverUrl: string; bearerToken?: string };
 
@@ -419,7 +419,9 @@ export class ClientBridge {
       this.closeWs();
       this.epoch++;
     }
-    this.set({ status, detail });
+    // No key at all (an imported profile: keys stay with the app that made them).
+    if (status === "unauthorized" && !this.cfg.bearerToken) this.set({ status, keyless: true, detail: NO_KEY });
+    else this.set({ status, detail, keyless: undefined });
   }
 
   /** A write retried on network errors and 5xx with the same body (and so

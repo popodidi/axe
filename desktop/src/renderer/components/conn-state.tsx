@@ -1,5 +1,5 @@
 /** The non-happy states inside the HUD: one calm message and its recovery
- * actions. Distinct: offline, rejected key, Axe too old for the server
+ * actions. Distinct: offline, rejected key (or none stored: sign in), Axe too old for the server
  * (update Axe), server too old for Axe (update the server or switch
  * profiles), Axe Edge on a stable server of another protocol (use Axe;
  * shared/desktop-compat.ts), still connecting. */
@@ -32,10 +32,10 @@ export function ConnStateView({ state, onSettings }: { state: ConnState; onSetti
       title = `Can't reach ${state.host || "the server"}`;
       break;
     case "unauthorized":
-      title = "The server rejected this API key";
+      title = state.keyless ? `Sign in to ${host}` : "The server rejected this API key";
       action = (
         <button type="button" className={styles.action} onClick={() => (onSettings ? onSettings() : void api.retry())}>
-          Update API Key
+          {state.keyless ? "Add API Key" : "Update API Key"}
         </button>
       );
       break;

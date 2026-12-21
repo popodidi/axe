@@ -55,6 +55,9 @@ export type ConnState = {
   desktopCompat?: DesktopRange | null;
   /** Plain-language detail for a non-happy state. */
   detail?: string;
+  /** `unauthorized` with no API key stored for the profile (an imported
+   * profile signs in again): the HUD says "Sign in", not "rejected". */
+  keyless?: boolean;
 };
 
 export type WindowState = {

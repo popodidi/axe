@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { BLOB_LINK_TTL, ClientBridge } from "./client-bridge";
+import { NO_KEY } from "./probe";
 
 function bridge(reply: () => Response) {
   const seen: { url: string; method?: string; headers: Record<string, string> }[] = [];
@@ -440,5 +441,22 @@ describe("ClientBridge services, node metrics, goals and routines", () => {
     expect(await b.listGoals()).toEqual({ ok: false, status: 403, error: "forbidden" });
     expect(await b.getServiceLog("web")).toEqual({ ok: false, status: 403, error: "forbidden" });
     expect(await b.getNodeMetrics()).toEqual({ ok: false, status: 403, error: "forbidden" });
+  });
+});
+
+describe("ClientBridge with no API key (an imported profile)", () => {
+  const unauthorized = (async () => Response.json({ error: "missing bearer token" }, { status: 401 })) as unknown as typeof globalThis.fetch;
+  const openWs = () => {
+    throw new Error("no socket");
+  };
+
+  it("a 401 says to sign in again, not that a key was rejected", async () => {
+    const keyless = new ClientBridge({ serverUrl: "https://axe.example.com" }, { fetch: unauthorized, openWs });
+    await keyless.listBots();
+    expect(keyless.state).toMatchObject({ status: "unauthorized", keyless: true, detail: NO_KEY });
+    const keyed = new ClientBridge({ serverUrl: "https://axe.example.com", bearerToken: "t" }, { fetch: unauthorized, openWs });
+    await keyed.listBots();
+    expect(keyed.state).toMatchObject({ status: "unauthorized", detail: "missing bearer token" });
+    expect(keyed.state.keyless).toBeUndefined();
   });
 });

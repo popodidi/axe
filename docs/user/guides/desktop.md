@@ -46,7 +46,11 @@ icon is the dark one with the **EDGE** pill.
 channel, Axe Edge asks **Import profiles from Axe?** **Import** copies its
 remote profiles (server URL, name and workspaces; API keys are re-entered,
 local profiles stay with Axe) and settings; **Start Fresh** skips it. It asks
-once (`desktop/src/main/edge-import.ts`).
+once (`desktop/src/main/edge-import.ts`). An imported profile has no key yet:
+the chat panel reads **Sign in to `<host>`** with **Add API Key** (opens
+Settings to paste one), or open a pairing link from `axe token pair` (see
+[Connect from a link](#5b-a-local-node-on-a-remote-server); the
+`axe-desktop-edge://` scheme opens it in Axe Edge).
 
 ## 2. First open (unsigned builds)
 

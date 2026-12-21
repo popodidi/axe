@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { CAP, NODE_PROTOCOL } from "../../shared/protocol";
-import { networkReason, probeServer } from "./probe";
+import { NO_KEY, networkReason, probeServer } from "./probe";
 
 const KEY = "axe_live_SECRET_probe";
 
@@ -37,6 +37,8 @@ describe("probeServer", () => {
     expect(ok.seen.map((q) => q.path)).toEqual(["/healthz", "/api/version", "/api/chats"]);
 
     expect(await probe(server({}), "wrong")).toMatchObject({ status: "unauthorized" });
+    // No key at all (an imported profile): sign in again.
+    expect(await probe(server({}), "")).toMatchObject({ status: "unauthorized", detail: NO_KEY });
     expect(await probe(server({ down: true }))).toMatchObject({ status: "offline", detail: "Can't reach axe.example.com (fetch failed)" });
     expect(await probe(server({ slow: true }), KEY, 5)).toMatchObject({ status: "offline", detail: "axe.example.com did not answer in time" });
     expect(await probe(server({ version: Response.json({ code: "upgrade_required", error: "upgrade required" }, { status: 426 }) }))).toMatchObject({ status: "client_too_old" });

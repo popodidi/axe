@@ -321,6 +321,15 @@ describe("Recovery", () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await eventually(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
 
+    // No key stored (an imported profile): sign in, not "rejected".
+    act(() => api.setConn({ status: "unauthorized", keyless: true, detail: "No API key is stored for this profile on this Mac." }));
+    await screen.findByText(/^Sign in to /);
+    expect(screen.queryByText("The server rejected this API key")).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Add API Key" }));
+    await screen.findByRole("dialog", { name: "Settings" });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+
     act(() => api.setProfiles({ activation: { activeId: "this-mac", phase: "failed", server: "failed", node: "off", error: "Server: the daemon exited at once" } }));
     const banner = await screen.findByTestId("activation");
     expect(banner.textContent).toContain("Server: the daemon exited at once");

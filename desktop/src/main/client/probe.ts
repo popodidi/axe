@@ -19,6 +19,9 @@ import { refusal, type AppGate } from "../../shared/desktop-compat";
 import type { BridgeConfig } from "./client-bridge";
 import { withLocalNetworkHint } from "../local-network";
 
+/** Why a profile with no API key on this Mac cannot connect, and how to sign in. */
+export const NO_KEY = "No API key is stored for this profile on this Mac. Sign in again: paste an API key in Settings, or open a pairing link from `axe token pair`.";
+
 /** Features the HUD uses, by capability. */
 const WANTED = [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm];
 
@@ -82,7 +85,7 @@ export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fe
   }
   try {
     const v = await get("/api/version");
-    if (v.status === 401) return { ...out, status: "unauthorized", detail: "The server rejected this API key" };
+    if (v.status === 401) return { ...out, status: "unauthorized", detail: cfg.bearerToken ? "The server rejected this API key" : NO_KEY };
     if (v.status === 426) return { ...out, status: "client_too_old", detail: `Server ${host} requires a newer Desktop: ${await errorOf(v)}` };
     if (!v.ok) return { ...out, detail: `${host} answered HTTP ${v.status} for its version` };
     const ver = (await v.json()) as ServerVersion;
@@ -93,7 +96,7 @@ export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fe
     const no = refusal(ver, host, app);
     if (no) return { ...out, status: no.status, detail: no.detail };
     const chats = await get("/api/chats");
-    if (chats.status === 401) return { ...out, status: "unauthorized", detail: "The server rejected this API key" };
+    if (chats.status === 401) return { ...out, status: "unauthorized", detail: cfg.bearerToken ? "The server rejected this API key" : NO_KEY };
     if (chats.status === 426) return { ...out, status: "client_too_old", detail: await errorOf(chats) };
     if (!chats.ok) return { ...out, detail: `${host} answered HTTP ${chats.status}` };
   } catch (e) {
