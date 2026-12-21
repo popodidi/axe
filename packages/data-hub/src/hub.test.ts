@@ -1156,6 +1156,17 @@ describe("AxeDataHub", () => {
     expect(hub.snapshot({ kind: "chat.threads", parentChatId: 1, limit: 10 }).chats.find((c) => c.id === 11)?.title).toBe("Renamed topic");
     expect(hub.snapshot({ kind: "chats.search", q: "Renamed", chatKind: "thread", limit: 10 }).chats.some((c) => c.id === 11)).toBe(true);
 
+    // A rename by someone else (a bot naming an untitled thread) arrives as a
+    // chat_changed event and shows live, without a reload.
+    hub.applyEvent({
+      type: "chat_changed",
+      chat_id: 11,
+      chat: { ...structuredClone(thread), title: "Bot named topic" },
+    });
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 11)?.title).toBe("Bot named topic");
+    expect(hub.snapshot({ kind: "chat.threads", parentChatId: 1, limit: 10 }).chats.find((c) => c.id === 11)?.title).toBe("Bot named topic");
+    thread.title = "Bot named topic";
+
     // Archive removes from non-archived thread slice, search slice, decrements parent summary, and clears root pill.
     const arch = await hub.action({ type: "updateChat", chatId: 11, body: { archived: true } });
     expect(arch.ok).toBe(true);

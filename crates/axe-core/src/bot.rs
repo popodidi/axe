@@ -2751,6 +2751,10 @@ pub struct Claimed {
     /// The title of the run's `axe_chat` chat (an `axe_chat:<id>` context).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_title: Option<String>,
+    /// The run's `axe_chat` chat is a thread still on its default title
+    /// that the bot may rename: the prompt asks it to name the thread.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat_untitled: bool,
     /// The other bots in the run's `axe_chat` chat (`bot:<name>`); none: a
     /// chat with the owner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3047,12 +3051,14 @@ pub fn claimed_run(conn: &Connection, run: i64) -> Result<Claimed> {
     let chat = context
         .as_ref()
         .and_then(|c| crate::messaging::chat_of_key(&c.1));
-    let (chat_title, chat_bots) = match chat {
+    let me = format!("bot:{}", b.name);
+    let (chat_title, chat_bots, chat_untitled) = match chat {
         Some(chat) => (
             crate::messaging::title(conn, chat)?,
-            crate::messaging::other_bots(conn, chat, &format!("bot:{}", b.name))?,
+            crate::messaging::other_bots(conn, chat, &me)?,
+            crate::messaging::untitled_for(conn, chat, &me)?,
         ),
-        None => (None, Vec::new()),
+        None => (None, Vec::new(), false),
     };
     let (node, prev_node) = run_nodes(conn, run)?;
     Ok(Claimed {
@@ -3069,6 +3075,7 @@ pub fn claimed_run(conn: &Connection, run: i64) -> Result<Claimed> {
         other_contexts,
         chat_title,
         chat_bots,
+        chat_untitled,
         rc_clients: Vec::new(),
         fence: run_fence(conn, run)?,
         node,
@@ -4037,6 +4044,14 @@ pub fn node_lines(c: &Claimed, node: &str, secrets: &[String]) -> Option<String>
 }
 
 /// The user prompt of a run: its wakes only.
+/// The run's thread when it still needs a title ([`Claimed::chat_untitled`]).
+fn in_thread_untitled(c: &Claimed) -> Option<i64> {
+    if !c.chat_untitled {
+        return None;
+    }
+    c.context.as_deref().and_then(crate::messaging::chat_of_key)
+}
+
 pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
     let mut s = format!(
         "Run {} ({}). Wakes:",
@@ -4064,6 +4079,11 @@ pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
         s.push_str("\n- (none)");
     }
     s.push_str(&open_cards_text(&c.open_cards));
+    if let Some(t) = in_thread_untitled(c) {
+        s.push_str(&format!(
+            "\nUntitled thread {t}: name it in 2-5 words with `axe chat set {t} --title '...'`."
+        ));
+    }
     if let Some(line) = &c.other_contexts {
         s.push('\n');
         s.push_str(line);
@@ -4427,8 +4447,9 @@ pub fn messaging_section(facts: &Facts) -> String {
                  that thread. When opening a new thread, you can give it a short, \
                  descriptive title with `--thread-title`: e.g. \
                  `axe chat send --thread 812 --thread-title 'Canvas rollout' 'text'` \
-                 (optional; omit to derive from the root message; never overwrites an \
-                 existing thread's title). A wake line `in thread <T>` belongs to thread T \
+                 (optional; never overwrites an existing thread's title). A thread opened \
+                 without one is untitled: a run there says `Untitled thread <T>`; name it \
+                 then with `axe chat set <T> --title '...'`. A wake line `in thread <T>` belongs to thread T \
                  (either its opening root message or a reply inside T); stay in that \
                  thread for its follow-ups with `axe chat send 'text'` (or \
                  `axe chat send <T> ...` from another context) and read it with \

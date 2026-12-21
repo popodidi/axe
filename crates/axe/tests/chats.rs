@@ -3648,6 +3648,10 @@ fn thread_titles_permissions_validation_and_create_retry() {
         section.contains("never overwrites an existing thread's title"),
         "protocol missing non-overwrite guidance:\n{section}"
     );
+    assert!(
+        section.contains("`Untitled thread <T>`") && section.contains("axe chat set <T> --title"),
+        "protocol missing the untitled-thread hint:\n{section}"
+    );
 
     // End-to-end CLI `axe chat send --thread <msg> --thread-title <title>` through server.
     let sdir = tempfile::tempdir().unwrap();
@@ -4670,4 +4674,130 @@ fn atomic_send_and_thread_real_bot_context_idempotency_races_and_guards() {
         archived_parent_err.to_string().contains("archived"),
         "{archived_parent_err:#}"
     );
+}
+
+/// Task 4203: a thread opened without a title is marked `title_auto`; a bot
+/// woken there is asked to name it until anyone sets a title.
+#[test]
+fn untitled_threads_ask_the_bot_for_a_title_once() {
+    let (_dir, mut c) = rig();
+    let sink = Collector::default();
+    let ch = chat::pair(&mut c, &sink, "owner", "a", T0).unwrap();
+    assert!(!ch.policy.title_auto, "a direct chat is never untitled");
+    let rename = |c: &mut Connection, who: &str, id: i64, t: &str| {
+        chat::set(
+            c,
+            &chat::NoopSink,
+            who,
+            id,
+            &ChatEdit {
+                title: Some(t.into()),
+                ..ChatEdit::default()
+            },
+            T0 + 50,
+        )
+        .unwrap()
+    };
+
+    // The owner opens a thread with no title: default title, marked auto,
+    // and the mark is on the API's chat JSON.
+    let root = post(
+        &mut c,
+        "owner",
+        ch.id,
+        "please look into the flaky deploy step",
+        T0 * 1000,
+    );
+    let (th, _) = chat::thread(&mut c, &sink, "owner", ch.id, root, T0 + 1).unwrap();
+    assert_eq!(th.title, "please look into the flaky deploy step");
+    assert!(th.policy.title_auto);
+    assert_eq!(
+        serde_json::to_value(&th).unwrap()["policy"]["title_auto"],
+        true
+    );
+    post(&mut c, "owner", th.id, "details here", (T0 + 2) * 1000);
+
+    // The bot's run there carries the hint, naming the thread.
+    let key = format!("axe_chat:{}", th.id);
+    let r = claim(&mut c, "a", &key, (T0 + 60) * 1000).unwrap();
+    assert!(r.chat_untitled);
+    let hint = format!(
+        "Untitled thread {t}: name it in 2-5 words with `axe chat set {t} --title '...'`.",
+        t = th.id
+    );
+    let p = bot::render_prompt(&r, false);
+    assert!(p.contains(&hint), "{p}");
+    // A run whose thread has a title: no hint.
+    let mut titled = r.clone();
+    titled.chat_untitled = false;
+    assert!(!bot::render_prompt(&titled, false).contains("Untitled thread"));
+
+    // The bot names it: the mark is gone, so it is never asked again; the
+    // policy's wake setting stays.
+    let named = rename(&mut c, "bot:a", th.id, "Flaky deploy step");
+    assert!(!named.policy.title_auto);
+    assert_eq!(named.policy.bot_wake, th.policy.bot_wake);
+    assert!(serde_json::to_value(&named).unwrap()["policy"]
+        .get("title_auto")
+        .is_none());
+    assert!(!chat::untitled_for(&c, th.id, "bot:a").unwrap());
+
+    // The owner renames another untitled thread first: the bot is never
+    // prompted there.
+    let root2 = post(&mut c, "owner", ch.id, "second topic", (T0 + 3) * 1000);
+    let (th2, _) = chat::thread(&mut c, &sink, "owner", ch.id, root2, T0 + 4).unwrap();
+    assert!(chat::untitled_for(&c, th2.id, "bot:a").unwrap());
+    rename(&mut c, "owner", th2.id, "Owner's name");
+    assert!(!chat::untitled_for(&c, th2.id, "bot:a").unwrap());
+    assert!(!chat::get(&c, "owner", th2.id).unwrap().policy.title_auto);
+
+    // An explicit title on creation is never marked (both create paths).
+    let root3 = post(&mut c, "owner", ch.id, "third topic", (T0 + 5) * 1000);
+    let (th3, _) =
+        chat::thread_with_title(&mut c, &sink, "owner", ch.id, root3, Some("Named"), T0 + 6)
+            .unwrap();
+    assert!(!th3.policy.title_auto);
+    let atomic = |c: &mut Connection, text: &str, title: Option<&str>| {
+        chat::post_and_thread(
+            c,
+            &chat::NoopSink,
+            "owner",
+            ch.id,
+            &Post {
+                text: text.into(),
+                client: "headless_cli".into(),
+                ..Post::default()
+            },
+            title,
+            (T0 + 7) * 1000,
+        )
+        .unwrap()
+        .0
+        .thread
+    };
+    assert!(
+        !atomic(&mut c, "fourth", Some("Named too"))
+            .policy
+            .title_auto
+    );
+    let auto = atomic(&mut c, "fifth topic", None);
+    assert!(auto.policy.title_auto);
+    assert_eq!(auto.title, "fifth topic");
+
+    // Only a bot that may rename it is asked: not a non-member, and not once
+    // archived.
+    assert!(!chat::untitled_for(&c, auto.id, "bot:b").unwrap());
+    chat::set(
+        &mut c,
+        &chat::NoopSink,
+        "owner",
+        auto.id,
+        &ChatEdit {
+            archived: Some(true),
+            ..ChatEdit::default()
+        },
+        T0 + 60,
+    )
+    .unwrap();
+    assert!(!chat::untitled_for(&c, auto.id, "bot:a").unwrap());
 }

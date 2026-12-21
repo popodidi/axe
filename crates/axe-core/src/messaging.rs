@@ -285,6 +285,12 @@ pub fn send_tg_message(
 pub struct Policy {
     /// `all` or `mention`.
     pub bot_wake: String,
+    /// A thread still carries its default title (cut from its root
+    /// message): a bot woken there is asked to name it. Any explicit title
+    /// (on create or with `set`) clears it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub title_auto: bool,
 }
 
 impl Policy {
@@ -294,7 +300,11 @@ impl Policy {
             .as_str()
             .map(str::to_string)
             .unwrap_or_else(|| default_wake(kind).to_string());
-        Policy { bot_wake }
+        let title_auto = v["title_auto"].as_bool() == Some(true);
+        Policy {
+            bot_wake,
+            title_auto,
+        }
     }
 }
 
@@ -1325,7 +1335,7 @@ pub fn set(
         }
         check_title(trimmed)?;
         tx.execute(
-            "UPDATE chats SET title=?2 WHERE id=?1",
+            "UPDATE chats SET title=?2, policy=json_remove(policy,'$.title_auto') WHERE id=?1",
             params![id, trimmed],
         )?;
     }
@@ -1572,6 +1582,41 @@ fn default_thread_title(text: &str, root: i64) -> String {
     }
 }
 
+/// A new thread's title and stored policy: the explicit title, or the
+/// default one marked `title_auto` (a bot woken there names it).
+fn thread_title_policy(
+    explicit: Option<String>,
+    root_text: &str,
+    root: i64,
+    parent: &Policy,
+) -> (String, String) {
+    match explicit {
+        Some(t) => (t, json!({"bot_wake": parent.bot_wake}).to_string()),
+        None => (
+            default_thread_title(root_text, root),
+            json!({"bot_wake": parent.bot_wake, "title_auto": true}).to_string(),
+        ),
+    }
+}
+
+/// Whether bot `who` should be asked to name chat `chat`: a live thread
+/// still on its default title ([`Policy::title_auto`]) that `who` may
+/// rename.
+pub fn untitled_for(conn: &Connection, chat: i64, who: &str) -> Result<bool> {
+    if !is_member(conn, chat, who)? {
+        return Ok(false);
+    }
+    let c = load(conn, who, chat)?;
+    if c.kind != THREAD || !c.policy.title_auto || c.archived_at.is_some() {
+        return Ok(false);
+    }
+    let rename = ChatEdit {
+        title: Some(String::new()),
+        ..ChatEdit::default()
+    };
+    Ok(check_set(conn, &c, who, &rename).is_ok())
+}
+
 /// Like [`thread`], with an optional explicit `title` used only when creating
 /// a new thread (ignored if an active thread already exists, so retries never
 /// overwrite a manually edited title). Rejects if the existing thread on
@@ -1620,19 +1665,12 @@ pub fn thread_with_title(
         bail!("message {root} is deleted");
     }
     let at = ts(now);
-    let title = explicit_title.unwrap_or_else(|| default_thread_title(&m.text, root));
+    let (title, policy) = thread_title_policy(explicit_title, &m.text, root, &parent.policy);
     tx.execute(
         "INSERT INTO chats (title, kind, created_by, policy, created_at, updated_at,
            parent_chat_id, root_message_id)
          VALUES (?1,'thread',?2,?3,?4,?4,?5,?6)",
-        params![
-            title,
-            who,
-            json!({"bot_wake": parent.policy.bot_wake}).to_string(),
-            at,
-            chat,
-            root
-        ],
+        params![title, who, policy, at, chat, root],
     )?;
     let id = tx.last_insert_rowid();
     for x in &parent.members {
@@ -2297,19 +2335,12 @@ pub fn post_and_thread_from(
         params![chat, who, root_id],
     )?;
     let at = ts(now);
-    let thread_title = explicit_title.unwrap_or_else(|| default_thread_title(&p.text, root_id));
+    let (thread_title, policy) = thread_title_policy(explicit_title, &p.text, root_id, &c.policy);
     tx.execute(
         "INSERT INTO chats (title, kind, created_by, policy, created_at, updated_at,
            parent_chat_id, root_message_id)
          VALUES (?1,'thread',?2,?3,?4,?4,?5,?6)",
-        params![
-            thread_title,
-            who,
-            json!({"bot_wake": c.policy.bot_wake}).to_string(),
-            at,
-            chat,
-            root_id
-        ],
+        params![thread_title, who, policy, at, chat, root_id],
     )?;
     let thread_id = tx.last_insert_rowid();
     for x in &c.members {

@@ -923,7 +923,13 @@ export type Policy = {
 /**
  * `all` or `mention`.
  */
-bot_wake: string, };
+bot_wake: string, 
+/**
+ * A thread still carries its default title (cut from its root
+ * message): a bot woken there is asked to name it. Any explicit title
+ * (on create or with `set`) clears it.
+ */
+title_auto?: boolean, };
 
 export type ChatMessage = { 
 /**

@@ -60,6 +60,13 @@ context, never in the parent chat), use `axe chat send --new-thread 7 'text'`
 (optional `--thread-title 'Short title'`, or `POST /api/chats/<id>/threads`
 returning `{"message": ..., "thread": ...}`). `axe chat log` marks a message
 that has an active thread (`[thread 9: 3 replies]`) and `axe chat log 9` reads it.
+A thread opened without a title takes the first 80 characters of its root
+message and is marked untitled (`policy.title_auto: true` on the chat). A bot
+woken there that may rename it gets `Untitled thread 9: name it in 2-5 words
+with axe chat set 9 --title '...'` in its run prompt, so its first reply
+names the thread. Any explicit title (on creation, or `axe chat set --title`
+by the owner or a bot, from Desktop too) clears the mark, so a bot names a
+thread at most once and never overwrites a title someone set.
 Archiving a thread (`axe chat archive 9` or `PATCH /api/chats/9` with
 `{"archived": true}`) keeps its history readable (`axe chat list --archived`,
 `axe chat show 9`, `axe chat log 9`), hides it from normal lists, counts,
