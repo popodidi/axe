@@ -45,10 +45,13 @@ import styles from "./runtimes.module.css";
 
 /** How often the view refetches: logins and installs finish on the node. */
 const REFRESH_MS = 5000;
+/** How often while a runtime just added is not ready to sign in yet (the
+ * node's report lists it, or its CLI finishes installing, within seconds). */
+const WAITING_MS = 1000;
 
 const write = portalWrite;
 
-function useRuntimes(base: string, node: string | null, enabled = true) {
+function useRuntimes(base: string, node: string | null, enabled = true, waiting = false) {
   const [state, setState] = useState<{ data?: RuntimesView; error?: string } | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -61,12 +64,12 @@ function useRuntimes(base: string, node: string | null, enabled = true) {
           if (!c.signal.aborted) setState((s) => ({ data: s?.data, error: String(e) }));
         });
     void load();
-    const timer = setInterval(load, REFRESH_MS);
+    const timer = setInterval(load, waiting ? WAITING_MS : REFRESH_MS);
     return () => {
       c.abort();
       clearInterval(timer);
     };
-  }, [base, node, tick, enabled]);
+  }, [base, node, tick, enabled, waiting]);
   return { state, reload: useCallback(() => setTick((n) => n + 1), []) };
 }
 
@@ -306,6 +309,43 @@ function LoginBody({
   );
 }
 
+/**
+ * The sign-in stage before its choices: what the node is doing for the
+ * runtime just added (task 4271). Its report is due in a second or two; the
+ * first add of a tool installs its CLI first, which takes longer and says
+ * so; a failed install says why.
+ */
+function Waiting({
+  row,
+  name,
+  tool,
+  where,
+}: {
+  row?: { report: RuntimeReport; error: string | null };
+  name: string;
+  tool?: string;
+  where: string;
+}) {
+  const state = row?.report.state;
+  if (state === "not_installed")
+    return (
+      <Alert>
+        The {tool ?? display(name)} CLI could not be installed on {where}
+        {row?.error ? `: ${row.error}` : "."} Cancel the add, or install it from its row and log in there.
+      </Alert>
+    );
+  const text =
+    state === "installing"
+      ? `Installing the ${tool ?? display(name)} CLI on ${where}. The first ${tool ?? display(name)} runtime installs it; the sign-in choices appear here when it is ready, usually within a minute.`
+      : `Getting ${display(name)} ready on ${where}…`;
+  return (
+    <div className={styles.steps}>
+      <p className={styles.muted}>{text}</p>
+      <Skeleton label={text} lines={2} />
+    </div>
+  );
+}
+
 /** The inline login panel (the New Bot dialog's runtime step). */
 function LoginPanel({
   base,
@@ -402,7 +442,9 @@ export function Runtimes({
   const at = node !== undefined ? node : several ? (picked ?? nodes[0].name) : null;
   // An offline node's runtimes cannot be read; its group says so.
   const offline = !!group && !group.node.connected;
-  const { state, reload } = useRuntimes(base, at, !offline);
+  // A runtime just added, until it can sign in (its login opens then).
+  const [added, setAdded] = useState<string | null>(null);
+  const { state, reload } = useRuntimes(base, at, !offline, !!added);
   // Outcomes go to the app-wide toast stack (errors assertively).
   const toast = useToast();
   const copy = useCopy();
@@ -417,7 +459,6 @@ export function Runtimes({
   // The runtime the remove dialog names; kept while the dialog closes.
   const [removing, setRemoving] = useState<string | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
-  const [added, setAdded] = useState<string | null>(null);
   // The Add runtime dialog (Settings only).
   const [stage, setStage] = useState<Stage | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -511,9 +552,12 @@ export function Runtimes({
     }
   };
   // A runtime just added opens its login (the choice of method or
-  // provider) once the node reports it: derived state, set while rendering.
+  // provider) once the node reports it ready to sign in: derived state, set
+  // while rendering. The first add of a tool installs its CLI first (task
+  // 4271): it waits through `installing`, and stops waiting if the install
+  // fails (`not_installed`; the dialog says why).
   const fresh = added ? rows.find((x) => x.report.name === added) : undefined;
-  if (fresh) {
+  if (fresh && (fresh.actions.login || fresh.report.state !== "installing")) {
     setAdded(null);
     if (fresh.actions.login && !login) setLogin({ runtime: fresh.report });
   }
@@ -864,7 +908,7 @@ export function Runtimes({
             </>
           ) : stage?.stage === "login" ? (
             !login || login.runtime.name !== stage.name ? (
-              <Skeleton label={`Getting ${display(stage.name)} ready on the node…`} lines={2} />
+              <Waiting row={staged} name={stage.name} tool={staged?.tool} where={onWhich ? onWhich.slice(4) : "the node"} />
             ) : (
               <LoginBody
                 key={`${login.runtime.name}:${login.started?.form?.form ?? login.started?.device?.url ?? ""}`}

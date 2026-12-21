@@ -26,7 +26,10 @@ a phone each runtime is a card with the same facts and actions:
   <tool>* (`POST /api/runtimes`): the next free name with its own login
   directory, waiting for its first login. A failed add stays in the dialog
   with the error and *Retry add <tool>*. The dialog then signs it in (*Sign
-  in to <runtime>*, the login below). The runtime is added once its first
+  in to <runtime>*, the login below). The first runtime of a tool whose CLI
+  is not installed waits for its install there: the dialog says "Installing
+  the <tool> CLI on <node>" and offers the sign-in choices once the CLI is
+  ready, or says why the install failed. The runtime is added once its first
   login passes: until then *Cancel add*, Esc or the close button removes it
   (`DELETE /api/runtimes/<name>?pending=1`, refused and kept once the login
   passed). Leaving the view with the dialog open cancels it too, unless a
@@ -87,7 +90,10 @@ response carries what the owner opens:
 - A device login: `device`, the sign-in `url` and, for Codex, the one-time
   `code` the CLI printed (`output` has the whole text). Claude's web sign-in
   and Antigravity's Google sign-in also return a `form` for the code the
-  sign-in page shows.
+  sign-in page shows. A device login started again while it still runs
+  (the dialog closed and opened, an answer that came too late) returns that
+  login, its link and code (and a new form for the code), with `text`
+  starting "A sign-in of runtime <name> is already running".
 
 Without `"via"`, the login is sent through Telegram from `bot` as before
 (`axe runtimes login <runtime> --method <m> --bot <b>`).
