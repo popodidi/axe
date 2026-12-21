@@ -18,6 +18,23 @@ export type BrowserBounds = {
  */
 export const CANVAS_NATIVE_VIEW_RADIUS = 4;
 
+/**
+ * DIP bounds for a native view laid over a DOM slot rect. Snaps each edge to
+ * a whole DIP rather than the origin and size separately, so a slot at a
+ * half-pixel offset (a split's second pane) never pushes the view's far edge a
+ * DIP past the slot into the rim inset.
+ */
+export function nativeSlotBounds(r: { left: number; top: number; right: number; bottom: number }): BrowserBounds {
+  const x = Math.max(0, Math.round(r.left));
+  const y = Math.max(0, Math.round(r.top));
+  return {
+    x,
+    y,
+    width: Math.max(0, Math.round(r.right) - x),
+    height: Math.max(0, Math.round(r.bottom) - y),
+  };
+}
+
 /** Corner radius (DIP) of the preview modal's browser view. */
 export const OVERLAY_NATIVE_VIEW_RADIUS = 10;
 

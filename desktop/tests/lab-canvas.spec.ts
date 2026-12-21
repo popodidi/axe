@@ -839,3 +839,77 @@ test("axe.browser native view slot sits inset in the rounded pane rim in split, 
     await page.waitForTimeout(400);
   }
 });
+
+// Task 4211: the bounds Main gives a native page view are the pane body (the
+// viewport slot) minus the rim inset, edge for edge, in a bottom split (whose
+// lower pane sits at a half-pixel offset), mid-drag of a split gutter and
+// after a window resize. A view that stops short leaves a strip under the
+// page; one that overshoots covers the rim inset.
+test("axe.browser native view bounds equal the pane body minus the inset in a bottom split, mid-drag and after a resize", async ({ page }) => {
+  await openCanvasLab(page);
+  const hud = page.getByTestId("hud");
+  await hud.getByRole("link", { name: "Release Checklist" }).click({ modifiers: ["Meta"] });
+  await hud.getByRole("link", { name: "External Docs" }).click({ modifiers: ["Meta"] });
+  await hud.getByRole("link", { name: "Live POC" }).click({ modifiers: ["Meta"] });
+  await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(2);
+
+  const measure = () =>
+    page.evaluate(() => {
+      const calls = (window as unknown as { lab: { api: { calls: { method: string; args: unknown[] }[] } } }).lab.api.calls;
+      const inset = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--canvas-native-inset"));
+      return Array.from(document.querySelectorAll<HTMLElement>('[data-component-id="axe.browser"]')).map((pane) => {
+        const paneId = pane.dataset.paneId!;
+        const last = [...calls].reverse().find((c) => (c.method === "browserSetBounds" || c.method === "browserMount") && c.args[0] === paneId);
+        const b = (last?.method === "browserSetBounds" ? last.args[1] : (last?.args[1] as { bounds?: unknown } | undefined)?.bounds) as
+          | { x: number; y: number; width: number; height: number }
+          | undefined;
+        const p = pane.getBoundingClientRect();
+        const v = pane.querySelector<HTMLElement>('[data-testid^="browser-viewport-"]')!.getBoundingClientRect();
+        return {
+          inset,
+          bounds: b ? { left: b.x, top: b.y, right: b.x + b.width, bottom: b.y + b.height } : null,
+          body: { left: v.left, top: v.top, right: v.right, bottom: v.bottom },
+          rim: { left: p.left + inset, right: p.right - inset, bottom: p.bottom - inset },
+        };
+      });
+    });
+
+  // Every edge of the view is the body's edge snapped to a whole DIP (within
+  // half a DIP), and the body itself reaches the rim inset on three sides.
+  const fits = (all: Awaited<ReturnType<typeof measure>>) =>
+    all.length === 2 &&
+    all.every(
+      (m) =>
+        m.inset > 0 &&
+        m.bounds !== null &&
+        (["left", "top", "right", "bottom"] as const).every((k) => Math.abs(m.bounds![k] - m.body[k]) <= 0.5) &&
+        (["left", "right", "bottom"] as const).every((k) => Math.abs(m.body[k] - m.rim[k]) <= 0.01),
+    );
+  const check = async (label: string) => {
+    await expect.poll(async () => fits(await measure()), { message: label }).toBe(true);
+  };
+
+  // Doc | (External Docs over Live POC): the two web panes are a bottom split.
+  await check("bottom split");
+  const [upper, lower] = await measure();
+  expect(lower.body.top).toBeGreaterThan(upper.body.bottom);
+
+  // Mid-drag of each gutter, pointer still held, to a half-pixel position.
+  for (const direction of ["horizontal", "vertical"] as const) {
+    const g = (await page.locator(`[data-direction="${direction}"]`).first().boundingBox())!;
+    const cx = g.x + g.width / 2;
+    const cy = g.y + g.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(direction === "horizontal" ? cx - 97.5 : cx, direction === "vertical" ? cy + 61.5 : cy, { steps: 6 });
+    await check(`mid-drag ${direction}`);
+    await page.mouse.up();
+    await check(`after drag ${direction}`);
+  }
+
+  // Window resize, shorter and narrower, then taller.
+  await page.setViewportSize({ width: 1301, height: 817 });
+  await check("after shrink");
+  await page.setViewportSize({ width: 1600, height: 1003 });
+  await check("after grow");
+});

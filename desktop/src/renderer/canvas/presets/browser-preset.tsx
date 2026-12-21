@@ -16,6 +16,7 @@ import {
   formatQuietBrowserUrl,
   isControlPlaneUrl,
   matchBrowserZoomShortcut,
+  nativeSlotBounds,
   stepBrowserZoom,
   validateBrowserUrl,
   type BrowserBounds,
@@ -260,13 +261,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
   const measureBounds = useCallback((): BrowserBounds => {
     const el = viewportRef.current;
     if (!el) return { x: 0, y: 0, width: 0, height: 0 };
-    const r = el.getBoundingClientRect();
-    return {
-      x: Math.max(0, Math.round(r.left)),
-      y: Math.max(0, Math.round(r.top)),
-      width: Math.max(0, Math.round(r.width)),
-      height: Math.max(0, Math.round(r.height)),
-    };
+    return nativeSlotBounds(el.getBoundingClientRect());
   }, []);
 
   // Mount the Main-managed WebContentsView and destroy it on unmount.
