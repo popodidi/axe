@@ -92,6 +92,8 @@ export type StoreOptions = {
   /** Where profile directories are allocated (`<root>/<id>/{server,node}`). */
   root: string;
   box: SecretBox;
+  /** A new local server's address (default `127.0.0.1:8790`; Axe Edge's `127.0.0.1:8791`). */
+  listen?: string;
   /** A random suffix for ids and token refs (tests pin it). */
   random?: () => string;
 };
@@ -107,6 +109,11 @@ export class ProfileStore {
 
   get file() {
     return this.opts.file;
+  }
+
+  /** A new local server's address. */
+  get listen() {
+    return this.opts.listen ?? DEFAULT_LISTEN;
   }
 
   private load(): File {
@@ -214,7 +221,7 @@ export class ProfileStore {
     if (d.profiles.some((p) => p.id === id)) id = `${id.slice(0, 54)}-${this.random()}`;
     const server: Profile["server"] =
       input.server.mode === "local"
-        ? { mode: "local", dir: join(this.opts.root, id, "server"), listen: input.server.listen ?? DEFAULT_LISTEN, auth: false }
+        ? { mode: "local", dir: join(this.opts.root, id, "server"), listen: input.server.listen ?? this.listen, auth: false }
         : { mode: "remote", url: input.server.url, tokenRef: input.server.apiKey ? this.seal(d, input.server.apiKey) : undefined };
     const node: Profile["node"] = input.node.enabled
       ? { enabled: true, dir: join(this.opts.root, id, "node"), tokenRef: input.node.nodeKey ? this.seal(d, input.node.nodeKey) : undefined }

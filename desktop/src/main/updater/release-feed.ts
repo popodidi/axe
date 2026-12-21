@@ -3,15 +3,19 @@
  * host; axe-desktop-app.md §3.7), read with the public REST API. Each
  * release holds both products, Axe Core and Axe Desktop:
  *
- * - `beta`: a `v*` release (`.github/workflows/release.yml`) carrying
- *   `Axe-Desktop-<version>-arm64.dmg` and `beta-mac.yml`; its version is
- *   the tag's.
+ * - `beta`: a `v*` release (`.github/workflows/release.yml`) carrying Axe
+ *   (`Axe.app`) as `Axe-Desktop-<version>-arm64.dmg` and `beta-mac.yml`;
+ *   its version is the tag's.
  * - `edge`: the one rolling `edge` prerelease (`.github/workflows/image.yml`)
- *   carrying `Axe-Desktop-<version>-arm64.dmg` and `edge-mac.yml`; its
- *   version, `<next minor>-edge.<run>.<sha>`, is the `.dmg`'s.
+ *   carrying Axe Edge (`Axe Edge.app`) as `Axe-Edge-<version>-arm64.dmg`
+ *   and `edge-mac.yml`; its version, `<next minor>-edge.<run>.<sha>`, is
+ *   the `.dmg`'s. Older edge releases carried the one app as
+ *   `Axe-Desktop-<version>-arm64.dmg`.
  *
- * The `beta` channel sees beta releases; `edge` sees both (a release
- * outranks the edge builds before it). The newest one above the running
+ * Each app reads only its own files (`app`): Axe Edge only Axe Edge's on
+ * `edge`; Axe the `Axe-Desktop-` (or `Axe-`) ones, so on its `beta`
+ * channel it sees beta releases and on `edge` also the older edge builds
+ * of the one app (a release outranks the edge builds before it). The newest one above the running
  * version is the candidate (never a lower one: no downgrades); its
  * `<channel>-mac.yml` gives the database schema it ships
  * (`axeSchemaVersion`, added by .github/workflows/build-desktop.yml).
@@ -50,6 +54,8 @@ export class FeedError extends Error {
 }
 
 export type FeedOptions = {
+  /** Which app reads the feed (default Axe, `stable`). */
+  app?: "stable" | "edge";
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
   now: () => number;
   /** The API base (tests point it at a fake). */
@@ -62,28 +68,28 @@ type GhRelease = { tag_name?: unknown; draft?: unknown; html_url?: unknown; asse
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
-const EDGE_DMG_RE = /^Axe(?:-Desktop)?-(\d+\.\d+\.\d+-edge\..+)-arm64\.dmg$/;
-const dmgNames = (version: string) => [`Axe-${version}-arm64.dmg`, `Axe-Desktop-${version}-arm64.dmg`];
+const EDGE_DMG_RE = { stable: /^Axe(?:-Desktop)?-(\d+\.\d+\.\d+-edge\..+)-arm64\.dmg$/, edge: /^Axe-Edge-(\d+\.\d+\.\d+-edge\..+)-arm64\.dmg$/ };
+const dmgNames = (version: string, app: "stable" | "edge") => (app === "edge" ? [`Axe-Edge-${version}-arm64.dmg`] : [`Axe-${version}-arm64.dmg`, `Axe-Desktop-${version}-arm64.dmg`]);
 
-/** The Desktop release a GitHub release is, if any. */
-export function classify(r: GhRelease): FeedRelease | null {
+/** The Desktop release a GitHub release is for `app` (default Axe), if any. */
+export function classify(r: GhRelease, app: "stable" | "edge" = "stable"): FeedRelease | null {
   if (r.draft === true) return null;
   const tag = str(r.tag_name);
   const assets = Array.isArray(r.assets) ? (r.assets as GhAsset[]) : [];
   const url = (pred: (n: string) => boolean) => str(assets.find((a) => pred(str(a.name)))?.browser_download_url);
   let channel: UpdateChannel;
   let version: string;
-  if (/^v\d/.test(tag)) {
+  if (/^v\d/.test(tag) && app === "stable") {
     channel = "beta";
     version = tag.slice(1);
   } else if (tag === "edge") {
     channel = "edge";
-    const dmgs = [...new Set(assets.map((a) => EDGE_DMG_RE.exec(str(a.name))?.[1]).filter((v): v is string => !!v))];
+    const dmgs = [...new Set(assets.map((a) => EDGE_DMG_RE[app].exec(str(a.name))?.[1]).filter((v): v is string => !!v))];
     if (dmgs.length !== 1) return null;
     version = dmgs[0];
   } else return null;
   if (!parseSemver(version)) return null;
-  const names = dmgNames(version);
+  const names = dmgNames(version, app);
   const dmg = names.map((want) => url((n) => n === want)).find(Boolean) ?? "";
   const yml = url((n) => n === `${channel}-mac.yml`);
   if (!dmg || !yml) return null;
@@ -144,7 +150,7 @@ export class ReleaseFeed {
       throw new FeedError("GitHub sent an unreadable release list", "malformed");
     }
     if (!Array.isArray(body)) throw new FeedError("GitHub sent an unreadable release list", "malformed");
-    this.cached = (body as GhRelease[]).map(classify).filter((r): r is FeedRelease => r !== null);
+    this.cached = (body as GhRelease[]).map((r) => classify(r, this.opts.app)).filter((r): r is FeedRelease => r !== null);
     this.etag = res.headers.get("etag");
     return this.cached;
   }
