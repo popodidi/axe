@@ -6,15 +6,17 @@
  * feed (electron-builder.yml, electron-builder.edge.yml).
  *
  * A packaged build knows from its build info (`axeBuild.app`, stamped by
- * scripts/dist_mac.mjs); `AXE_DESKTOP_APP` (`stable` or `edge`) sets it for
- * a development run or a test.
+ * scripts/dist_mac.mjs); `AXE_DESKTOP_EDGE` (`1` Axe Edge, `0` Axe) sets it
+ * for a development run or a test.
  *
  * Stable continuity across the rename from `Axe Desktop.app` to `Axe.app`:
  * its `userData` stays `~/Library/Application Support/Axe Desktop`, and its
- * Keychain item stays `Axe Desktop Safe Storage`: Electron names that item
- * after the app's name when its main message loop starts, which is after
- * the main script ran, so a packaged stable app sets its name to
- * `Axe Desktop` first (`keychainName`) and every saved key still opens.
+ * Keychain item stays `axe-desktop Safe Storage`. Electron names that item
+ * after the app's name (package.json `productName`, else `name`:
+ * `axe-desktop`, electron/shell/browser/app_package.cc) when its main
+ * message loop starts, after the main script ran. Axe keeps that name, so
+ * every saved key still opens; a packaged Axe Edge renames itself first
+ * (`keychainName`) and gets an item of its own.
  */
 import { join } from "node:path";
 import type { UpdateChannel } from "../shared/profiles";
@@ -48,7 +50,7 @@ export const STABLE: AppIdentity = {
   name: "Axe",
   bundleId: "io.axe-os.desktop",
   userDataDir: "Axe Desktop",
-  keychainName: "Axe Desktop",
+  keychainName: "axe-desktop",
   scheme: "axe-desktop",
   labelPrefix: "io.axe-os",
   listen: "127.0.0.1:8790",
@@ -69,10 +71,12 @@ export const EDGE: AppIdentity = {
   asset: "Axe-Edge",
 };
 
-/** The app from `AXE_DESKTOP_APP`, else the build's `axeBuild.app`; stable by default. */
+/** The app from `AXE_DESKTOP_EDGE` (`1` or `0`), else the build's `axeBuild.app`; Axe by default. */
 export function appIdentity(o: { env?: string; build?: string | null }): AppIdentity {
-  const v = o.env?.trim() || o.build || "stable";
-  return v === "edge" ? EDGE : STABLE;
+  const env = o.env?.trim();
+  if (env === "1") return EDGE;
+  if (env === "0") return STABLE;
+  return o.build === "edge" ? EDGE : STABLE;
 }
 
 export type UserDataOptions = {

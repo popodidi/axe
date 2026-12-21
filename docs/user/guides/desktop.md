@@ -14,19 +14,39 @@ you should see so a person or an agent can verify the install end to end.
 ## 1. Download and install the DMG
 
 Builds live on [GitHub Releases](https://github.com/popodidi/axe/releases),
-in the same releases as Axe Core (the `axe` binary), in two channels (`desktop/electron-builder.yml`, `.github/workflows/build-desktop.yml`):
+in the same releases as Axe Core (the `axe` binary), as two apps that install
+side by side (`desktop/electron-builder.yml`, `desktop/electron-builder.edge.yml`,
+`.github/workflows/build-desktop.yml`):
 
-| Channel | GitHub release | Asset |
-|---|---|---|
-| **Beta** | `vX.Y.Z` release (`Axe vX.Y.Z`) | `Axe-Desktop-X.Y.Z-arm64.dmg` |
-| **Edge** | the `edge` prerelease (`Axe edge`, the build of `main`'s head) | `Axe-Desktop-<version>-arm64.dmg` |
+| App | GitHub release | Asset | Installs as |
+|---|---|---|---|
+| **Axe** (tested releases) | `vX.Y.Z` release (`Axe vX.Y.Z`) | `Axe-Desktop-X.Y.Z-arm64.dmg` | `/Applications/Axe.app` |
+| **Axe Edge** (every `main` build) | the `edge` prerelease (`Axe edge`) | `Axe-Edge-<version>-arm64.dmg` | `/Applications/Axe Edge.app` |
 
-1. Download the `.dmg` for your chosen channel (Beta for tested releases; Edge
-   for the latest `main` build).
-2. Open the `.dmg` and drag **Axe** into `/Applications` (this replaces an existing installation in-place, preserving profiles, settings, and Keychain credentials).
+Each app keeps its own data (`~/Library/Application Support/Axe Desktop` and
+`.../Axe Edge`), Keychain item, `launchd` agents (`io.axe-os.*` and
+`io.axe-os.edge.*`), local server port (`8790` and `8791`) and pairing link
+scheme (`axe-desktop://` and `axe-desktop-edge://`); `desktop/src/main/app-identity.ts`
+lists them.
+
+1. Download the `.dmg` of the app you want (or both).
+2. Open the `.dmg` and drag the app into `/Applications`. A newer Axe replaces
+   the old one in place, keeping profiles, settings and Keychain credentials.
+   Axe was called `Axe Desktop.app` before: drag in `Axe.app`, open it once
+   (it keeps the same profiles, settings and keys and moves its local
+   daemons to the new app), then delete `Axe Desktop.app`. An `Axe Desktop.app`
+   you keep also goes on updating.
 3. Eject the mounted disk image.
 
-**What you should see:** **Axe** appears in `/Applications` (the underlying bundle path stays `/Applications/Axe Desktop.app` for in-place upgrade and Keychain continuity) and contains the bundled binary at `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+**What you should see:** **Axe** (and **Axe Edge**) appear in `/Applications`,
+each with its bundled binary at `<app>/Contents/Resources/bin/axe`; Axe Edge's
+icon is the dark one with the **EDGE** pill.
+
+**First launch of Axe Edge:** if an Axe on this Mac was set to the Edge update
+channel, Axe Edge asks **Import profiles from Axe?** **Import** copies its
+remote profiles (server URL, name and workspaces; API keys are re-entered,
+local profiles stay with Axe) and settings; **Start Fresh** skips it. It asks
+once (`desktop/src/main/edge-import.ts`).
 
 ## 2. First open (unsigned builds)
 
@@ -498,7 +518,11 @@ axe upgrade
   the symlink path, and the menu bar shows `CLI: /usr/local/bin/axe` (or
   `CLI: ~/.local/bin/axe`).
 - `readlink "$(which axe)"` points to
-  `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+  `/Applications/Axe.app/Contents/Resources/bin/axe`.
+- The `axe` on your `PATH` is Axe's. Axe Edge links it only while Axe is not
+  installed; with Axe installed, Axe Edge's **CLI PATH** says Axe owns it, and
+  there is no `axe-edge` command. Each app's local node puts its own bundled
+  `axe` first on every agent run's `PATH`.
 - `axe --version` prints the bundled binary's version and commit.
 - `axe upgrade` leaves the binary untouched and exits 1 with
   "Error: axe is managed by Axe; update via Axe → Check for
@@ -583,7 +607,7 @@ profile is active at a time: switching to another profile stops this node.
 **Connect from a link:** `axe token pair` on the server's owner CLI (or
 **Nodes** > **Connect Axe** in the portal) prints a one-time
 `axe-desktop://connect?server=<url>&pair=<pairing code>` link: open it on
-the Mac. It opens **Connect to `<host>`?** in Desktop; **Connect profile**
+the Mac (change the scheme to `axe-desktop-edge://` to open it in Axe Edge). It opens **Connect to `<host>`?** in Desktop; **Connect profile**
 trades the pairing code for this Mac's own API key (`POST
 /api/tokens/pairing/redeem`, [API](../reference/api.md#credentials-and-permissions)),
 stores it like a typed key, creates a remote profile for that server and,
@@ -907,12 +931,14 @@ To remove Axe and all local state from a Mac:
          ~/Library/LaunchAgents/io.axe-os.node.plist
    ```
 
-3. **Remove the `axe` PATH symlink** (only if it points into `Axe Desktop.app` or `Axe.app`;
+   For Axe Edge, the labels are `io.axe-os.edge.server` and `io.axe-os.edge.node`.
+
+3. **Remove the `axe` PATH symlink** (only if it points into an Axe app;
    restore `axe.bak` if you previously switched from your own `axe`):
 
    ```sh
    for p in /usr/local/bin/axe ~/.local/bin/axe; do
-     if [ -L "$p" ] && readlink "$p" | grep -Eq "(Axe|Axe Desktop)\.app"; then
+     if [ -L "$p" ] && readlink "$p" | grep -Eq "(Axe|Axe Desktop|Axe Edge)\.app"; then
        rm -f "$p"
        [ -e "${p}.bak" ] && mv "${p}.bak" "$p"
      fi
@@ -922,7 +948,7 @@ To remove Axe and all local state from a Mac:
 4. **Remove the app bundle:**
 
    ```sh
-   rm -rf "/Applications/Axe Desktop.app"
+   rm -rf "/Applications/Axe.app" "/Applications/Axe Desktop.app" "/Applications/Axe Edge.app"
    ```
 
 5. **Remove app data** (optional — delete only if you do not want to keep local
@@ -930,7 +956,7 @@ To remove Axe and all local state from a Mac:
    `profiles/<id>/server/axe.db` first if needed):
 
    ```sh
-   rm -rf ~/Library/Application\ Support/Axe\ Desktop
+   rm -rf ~/Library/Application\ Support/Axe\ Desktop ~/Library/Application\ Support/Axe\ Edge
    ```
 
 **What you should see:**
@@ -939,5 +965,6 @@ To remove Axe and all local state from a Mac:
   not found, and `~/Library/LaunchAgents/io.axe-os.*.plist` does not exist.
 - `which axe` either returns nothing or resolves to your own manually installed
   `axe` (restored from `axe.bak` if applicable).
-- `/Applications/Axe Desktop.app` and (if step 5 was run)
-  `~/Library/Application Support/Axe Desktop` no longer exist.
+- `/Applications/Axe.app`, `/Applications/Axe Edge.app` and (if step 5 was
+  run) `~/Library/Application Support/Axe Desktop` and `.../Axe Edge` no
+  longer exist.

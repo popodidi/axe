@@ -11,7 +11,7 @@ export default defineConfig({
     build: {
       ...(profileBuild ? { sourcemap: "hidden" as const } : {}),
       // Bundled, not left in node_modules: the packaged app ships only out/
-      // (electron-builder.yml).
+      // (electron-builder.common.yml).
       externalizeDeps: { exclude: ["ws", "electron-updater", "ajv", "@axe-os/api-types", "@axe-os/data-hub"] },
       rollupOptions: { input: { index: resolve(import.meta.dirname, "src/main/index.ts") } },
     },

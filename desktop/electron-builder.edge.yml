@@ -1,0 +1,21 @@
+# Axe Edge: the edge build of Axe as its own app (electron-builder.common.yml),
+# installed beside Axe (Chrome and Chrome Canary): `Axe Edge.app`, its own
+# bundle id, URL scheme, icon (Dark Porcelain with an EDGE pill) and release
+# files. In the app it has its own userData folder, Keychain item,
+# LaunchAgents and local port (src/main/app-identity.ts; scripts/dist_mac.mjs
+# stamps `axeBuild.app: edge`). Published on the rolling `edge` prerelease
+# (.github/workflows/image.yml).
+extends: ./electron-builder.common.yml
+appId: io.axe-os.desktop.edge
+productName: Axe Edge
+# `axe-desktop-edge://connect?…` opens Axe Edge's pairing dialog;
+# `axe-desktop://` stays Axe's.
+protocols:
+  - name: Axe Edge
+    schemes:
+      - axe-desktop-edge
+mac:
+  icon: build/icon-edge.icns
+  artifactName: Axe-Edge-${version}-${arch}-mac.${ext}
+dmg:
+  artifactName: Axe-Edge-${version}-${arch}.${ext}

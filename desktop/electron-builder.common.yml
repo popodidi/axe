@@ -1,0 +1,64 @@
+# What Axe (electron-builder.yml) and Axe Edge (electron-builder.edge.yml)
+# share: macOS on Apple Silicon (axe-desktop-app.md §3.4, §3.7), an arm64
+# .dmg to install and a .zip (the signed auto-update feed). Each app's file
+# extends this one with its identity: appId, productName, the URL scheme,
+# the icon and the release files' names. scripts/dist_mac.mjs builds either
+# (`--edge`).
+#
+# Unsigned by default: `dist:mac` sets CSC_IDENTITY_AUTO_DISCOVERY=false
+# and `mac.identity` "-", so no identity is looked up and the whole bundle is
+# ad-hoc signed (every helper and framework, the resources sealed,
+# `codesign --verify --deep --strict` passes). Left to the linker's ad-hoc
+# signature alone, the app has no sealed resources and no bound Info.plist,
+# which macOS privacy checks such as Local Network do not track reliably.
+# The release workflows
+# (.github/workflows/build-desktop.yml) sign when the Developer ID secrets
+# exist: CSC_LINK / CSC_KEY_PASSWORD (from MAC_CSC_LINK /
+# MAC_CSC_KEY_PASSWORD) with discovery on, Hardened Runtime (electron-builder's
+# default entitlements: JIT, unsigned executable memory, library
+# validation off, for Electron), then `notarytool` notarization from
+# APPLE_API_KEY (the .p8 file), APPLE_API_KEY_ID and APPLE_API_ISSUER.
+#
+# The app's own `axe` (one binary: CLI, `axe server`, `axe node`) ships at
+# Contents/Resources/bin/axe. Build it first: `cargo build --release` at
+# the repository root (macOS arm64), then `npm -w desktop run dist:mac`.
+# `axe upgrade` refuses to replace it there (crates/axe/src/upgrade.rs);
+# the app updates it. Settings links it into PATH (src/main/cli/).
+copyright: Copyright © axe-os contributors
+directories:
+  output: dist
+  buildResources: build
+# electron-vite bundles Main, the preload and the renderer into out/
+# (their npm dependencies included): nothing from node_modules ships.
+files:
+  - out/**/*
+  - package.json
+  - "!**/node_modules/**"
+npmRebuild: false
+asar: true
+extraResources:
+  - from: ../target/release/axe
+    to: bin/axe
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch: arm64
+    - target: zip
+      arch: arm64
+  hardenedRuntime: true
+  # electron-builder's default entitlements plus the microphone (voice
+  # input); the helpers inherit them.
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  minimumSystemVersion: "13.0"
+  extendInfo:
+    # Shown when macOS asks to allow Local Network access (macOS 15+): a
+    # server on the LAN (http://<host>.lan, 192.168.x.x) needs it.
+    NSLocalNetworkUsageDescription: Axe connects to axe servers on your local network.
+    # Shown when macOS asks to allow the microphone (voice input).
+    NSMicrophoneUsageDescription: Axe records your voice input and turns it into text on this Mac.
+# The release workflows set the version, the update feed (a generic
+# provider at the GitHub release's download URL, channel beta or edge:
+# `<channel>-mac.yml`) and `extraMetadata.axeBuild` on the command line.
+publish: null

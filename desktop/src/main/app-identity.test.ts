@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EDGE, STABLE, appIdentity, resolveUserDataPath, stableAxeCandidates } from "./app-identity";
@@ -5,13 +6,14 @@ import { EDGE, STABLE, appIdentity, resolveUserDataPath, stableAxeCandidates } f
 const appData = "/Users/me/Library/Application Support";
 
 describe("app-identity", () => {
-  it("is Axe unless the build or AXE_DESKTOP_APP says edge", () => {
+  it("is Axe unless the build or AXE_DESKTOP_EDGE says edge", () => {
     expect(appIdentity({})).toBe(STABLE);
     expect(appIdentity({ build: "stable" })).toBe(STABLE);
     expect(appIdentity({ build: "edge" })).toBe(EDGE);
-    expect(appIdentity({ env: "edge" })).toBe(EDGE);
-    expect(appIdentity({ env: "stable", build: "edge" })).toBe(STABLE);
+    expect(appIdentity({ env: "1" })).toBe(EDGE);
+    expect(appIdentity({ env: "0", build: "edge" })).toBe(STABLE);
     expect(appIdentity({ env: " ", build: "edge" })).toBe(EDGE);
+    expect(appIdentity({ env: "/Applications/Axe.app" })).toBe(STABLE);
   });
 
   it("Axe and Axe Edge share nothing on this Mac", () => {
@@ -22,7 +24,9 @@ describe("app-identity", () => {
   // An `Axe Desktop.app` updated to `Axe.app` keeps its profiles, settings
   // and Keychain item (no re-pairing).
   it("Axe keeps the Axe Desktop userData folder and Keychain item across the rename", () => {
-    expect(STABLE).toMatchObject({ name: "Axe", bundleId: "io.axe-os.desktop", keychainName: "Axe Desktop", scheme: "axe-desktop", labelPrefix: "io.axe-os", listen: "127.0.0.1:8790" });
+    // The Keychain item is named after package.json's name, as before.
+    expect(JSON.parse(readFileSync(join(import.meta.dirname, "../../package.json"), "utf8")).name).toBe(STABLE.keychainName);
+    expect(STABLE).toMatchObject({ name: "Axe", bundleId: "io.axe-os.desktop", keychainName: "axe-desktop", scheme: "axe-desktop", labelPrefix: "io.axe-os", listen: "127.0.0.1:8790" });
     expect(resolveUserDataPath({ isPackaged: true, appDataDir: appData, id: STABLE })).toBe(join(appData, "Axe Desktop"));
     expect(resolveUserDataPath({ isPackaged: true, appDataDir: appData, id: EDGE })).toBe(join(appData, "Axe Edge"));
   });

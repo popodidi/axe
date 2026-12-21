@@ -90,9 +90,10 @@ protocol.registerSchemesAsPrivileged([
 
 // Axe or Axe Edge (app-identity.ts): side by side, nothing shared.
 const build = readBuildInfo(app.getAppPath());
-const id = appIdentity({ env: process.env.AXE_DESKTOP_APP, build: build.app });
+const id = appIdentity({ env: process.env.AXE_DESKTOP_EDGE, build: build.app });
 // Before the main loop names the Keychain item after the app: Axe keeps
-// `Axe Desktop Safe Storage` across the rename to Axe.app.
+// `axe-desktop Safe Storage` across the rename to Axe.app, Axe Edge gets
+// `Axe Edge Safe Storage`.
 if (app.isPackaged && app.getName() !== id.keychainName) app.setName(id.keychainName);
 // Tests and parallel runs keep their state apart; packaged builds use the
 // app's own folder (Axe keeps the `Axe Desktop` one: profiles and settings
@@ -360,7 +361,7 @@ app.whenReady().then(async () => {
     changed: () => notificationsChanged(),
   });
   if (hooks) hooks.notifications = center;
-  // The packaged app's own axe (electron-builder.yml extraResources);
+  // The packaged app's own axe (electron-builder.common.yml extraResources);
   // a development run may name one with AXE_DESKTOP_BUNDLED_AXE.
   const bundled = app.isPackaged ? join(process.resourcesPath, "bin", "axe") : process.env.AXE_DESKTOP_BUNDLED_AXE || null;
   const axe = bundled && existsSync(bundled) ? bundled : null;
