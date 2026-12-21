@@ -91,6 +91,22 @@ describe("applyRc", () => {
     expect(bad.ok).toBe(false);
   });
 
+  it("workspace.pane.open accepts the axe.runs and axe.attention overviews with their config", async () => {
+    const store = createHud({ form: "side" });
+    const ws = createWorkspaceStore();
+    const api = { updateProfile: vi.fn(async () => ({ ok: true as const, value: {} as never })) };
+    const open = (component: string, config: Record<string, unknown>) =>
+      applyRc({ op: "act", name: "workspace.pane.open", args: { component, config } }, store, api, "p1", undefined, ws);
+    expect((await open("axe.runs", { filter: "failed", source: "task" })).ok).toBe(true);
+    expect((await open("axe.attention", { since: "30d" })).ok).toBe(true);
+    expect(Object.values(ws.getState().panes).map((p) => [p.componentId, p.config])).toEqual([
+      ["axe.runs", { filter: "failed", source: "task" }],
+      ["axe.attention", { since: "30d" }],
+    ]);
+    expect((await open("axe.runs", { filter: "stuck" })).ok).toBe(false);
+    expect((await open("axe.attention", { since: "1y" })).ok).toBe(false);
+  });
+
   it("saves the side and width with the active profile", async () => {
     const { store, api, saved } = setup();
     const r = await applyRc({ op: "apply", patch: { "companion.side": "left", "companion.width": 500 } }, store, api, "p1");

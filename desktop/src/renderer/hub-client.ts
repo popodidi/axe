@@ -140,6 +140,10 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
       };
     case "tasks.list":
       return { ...spec, status: "loading", tasks: [], total: 0, error: null };
+    case "runs.list":
+      return { ...spec, status: "loading", runs: [], error: null };
+    case "asks.list":
+      return { ...spec, status: "loading", asks: [], error: null };
     case "tunnels.list":
       return { kind: "tunnels.list", status: "loading", tunnels: [], error: null };
     case "tunnels.detail":

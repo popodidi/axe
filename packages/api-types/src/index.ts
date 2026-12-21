@@ -6,6 +6,7 @@
  * still type-check.
  */
 import type {
+  BotRun as WireBotRun,
   Chat as WireChat,
   ChatMessage as WireMessage,
   DepRef as WireDepRef,
@@ -499,6 +500,35 @@ export type Task = WireTask;
 export type TaskSummary = WireTaskSummary;
 export type TaskEvent = WireEvent;
 export type TaskRun = WireRun;
+/** A bot run (`GET /api/bot-runs`). */
+export type BotRun = WireBotRun;
+/**
+ * An ask (`GET /api/asks`): an escalation or a card that asked the owner
+ * something, with its category and retro rating. Not in the generated
+ * bindings; fields a newer server adds are optional.
+ */
+export type Ask = {
+  id: string;
+  /** `escalation` or `card`. */
+  kind: string;
+  /** `approval`, `decision`, `choice`, `confirm`, `digest`, `access`, `stuck` or `other`. */
+  category: string;
+  bot: string | null;
+  labels: string[];
+  task: number | null;
+  at: string;
+  summary: string;
+  /** What the owner was asked: an escalation's `blocked:` line, a card's first line. */
+  question: string;
+  rating: string | null;
+  rated_by: string | null;
+  rated_at: string | null;
+  accepted?: boolean;
+  rec?: string;
+  rec_why?: string;
+  rec_by?: string;
+  rec_at?: string;
+};
 export type RunLogLine = {
   start: number;
   end: number;

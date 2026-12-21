@@ -89,6 +89,8 @@ const KIND_LABEL: Record<string, string> = {
   "axe.browser": "Browser",
   "axe.tasks": "Tasks",
   "axe.cost": "Cost",
+  "axe.runs": "Runs",
+  "axe.attention": "Attention",
 };
 
 function defaultTitle(pane: PaneInstance): string {
@@ -112,6 +114,10 @@ function defaultTitle(pane: PaneInstance): string {
       return "Overview";
     case "axe.cost":
       return "Usage";
+    case "axe.runs":
+      return "Activity";
+    case "axe.attention":
+      return "Waiting on you";
     default:
       return pane.componentId;
   }
