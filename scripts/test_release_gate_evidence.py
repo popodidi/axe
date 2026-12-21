@@ -154,6 +154,24 @@ class ReleaseGateEvidenceTests(unittest.TestCase):
         self.assertEqual(ev["overall_verdict"], "fail")
         self.assertTrue(any("electron_e2e" in e for e in errs))
 
+        # A gate without the compat-n1 job (older callers) must fail
+        jobs = {k: "success" for k in rge.REQUIRED_GATE_JOBS if k != "compat_n1"}
+        ev, errs = rge.build_evidence(
+            identity=_make_identity(),
+            github_sha=SHA_A,
+            run_id=10,
+            run_attempt=1,
+            event_name="workflow_dispatch",
+            workflow_ref="ref",
+            dispatch_token="t1",
+            jobs=jobs,
+            web_verdict=_make_perf_verdict(),
+            desktop_verdict=_make_perf_verdict(),
+            macos_capability=_make_macos_cap(),
+        )
+        self.assertEqual(ev["overall_verdict"], "fail")
+        self.assertTrue(any("'compat_n1'" in e for e in errs))
+
         # Invalid perf verdict (wrong SHA) must fail
         _, errs2 = rge.build_evidence(
             identity=_make_identity(SHA_A),

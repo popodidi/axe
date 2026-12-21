@@ -19,6 +19,15 @@ run-name: release-gate ${{ inputs.candidate_sha != '' && inputs.candidate_sha ||
 #   - Self-contained synthetic real-clock profiling (web/perf + desktop/perf
 #     --gate-mode + scripts/perf_gate.py) with raw traces deleted before exit;
 #     a measurement invalid only by profiler overhead is retaken once.
+#   - N-1 minor compatibility (compat-n1, scripts/compat_n1.sh): the previous
+#     minor's public v<X>.<Y-1>.0 release writes a database that the candidate
+#     migrates, then that release's node and CLI work against the candidate.
+#
+# Every release tag runs this whole gate, the weekly minor (vX.Y.0, cut as
+# release/vX.Y) and each daily patch (vX.Y.Z, cherry-picks on that branch)
+# alike. A tag's candidate must be on its release/vX.Y branch, and a manual
+# run's on main or a release/v* branch (scripts/release_branch.py; until the
+# first release branch exists, a tag from main still passes).
 #
 # Stage 1 vs Stage 2 (P4) coverage boundary is emitted explicitly in the
 # sanitized release-gate-evidence.json artifact. Rolling edge (image.yml) is
@@ -44,7 +53,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_sha:
-        description: Exact 40-hex candidate commit SHA on main to validate
+        description: Exact 40-hex candidate commit SHA on main or a release/v* branch to validate
         type: string
         required: true
       mbt_seed:
@@ -101,14 +110,15 @@ jobs:
           ref: ${{ steps.req.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify candidate SHA, main ancestry, and compute identity
+      - name: Verify candidate SHA, release-branch ancestry, and compute identity
         id: ident
         run: |
           set -euo pipefail
           target="${{ steps.req.outputs.sha }}"
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            git merge-base --is-ancestor "$target" origin/main \
-              || { echo "::error::$target is not on origin/main"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            python3 scripts/release_branch.py check-dispatch --sha "$target"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            python3 scripts/release_branch.py check-source --sha "$target" --version "$GITHUB_REF_NAME"
           fi
           python3 scripts/release_gate_evidence.py compute-identity \
             --repo-root . \
@@ -426,8 +436,54 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # The N-1 minor contract: the candidate against the previous minor's
+  # public v<X>.<Y-1>.0 Linux release (its .sha256 checked), in a scratch HOME
+  # on loopback (scripts/compat_n1.sh).
+  compat-n1:
+    needs: candidate-meta
+    if: needs.candidate-meta.outputs.reuse_valid != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate-meta.outputs.candidate_sha }}
+          persist-credentials: false
+      - name: Verify checked-out SHA
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          test "$actual" = "${{ needs.candidate-meta.outputs.candidate_sha }}"
+      - name: Download the previous minor's release
+        env:
+          VERSION: ${{ needs.candidate-meta.outputs.crate_version }}
+        run: |
+          set -euo pipefail
+          IFS=. read -r major minor _ <<< "${VERSION%%-*}"
+          if [ "$minor" -eq 0 ]; then
+            echo "::error::no previous minor for $VERSION"
+            exit 1
+          fi
+          prev="v$major.$((minor - 1)).0" dir="$RUNNER_TEMP/previous"
+          asset="axe-$prev-linux-x86_64.tar.gz"
+          mkdir -p "$dir" && cd "$dir"
+          for f in "$asset" "$asset.sha256"; do
+            curl -fsSL --retry 3 -o "$f" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$prev/$f"
+          done
+          sha256sum -c "$asset.sha256"
+          tar -xzf "$asset" axe
+          ./axe --version
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Build the candidate
+        run: cargo build --locked -p axe-os
+      - name: Previous minor against the candidate
+        run: scripts/compat_n1.sh target/debug/axe "$RUNNER_TEMP/previous/axe"
+
   gate-verdict:
-    needs: [candidate-meta, ci, mbt-fresh-seed, electron-e2e, macos-probe, perf-gate]
+    needs: [candidate-meta, ci, mbt-fresh-seed, electron-e2e, macos-probe, perf-gate, compat-n1]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -492,6 +548,7 @@ jobs:
             --electron-result "${{ needs.electron-e2e.result }}" \
             --macos-result "${{ needs.macos-probe.result }}" \
             --perf-result "${{ needs.perf-gate.result }}" \
+            --compat-result "${{ needs.compat-n1.result }}" \
             "${extra[@]}" \
             --out "$RUNNER_TEMP/release-gate-evidence.json"
       - uses: actions/upload-artifact@v4

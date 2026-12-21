@@ -62,6 +62,7 @@ REQUIRED_GATE_JOBS = (
     "electron_e2e",
     "macos_probe",
     "perf_gate",
+    "compat_n1",
 )
 
 # API job names in release-gate.yml that must conclude "success" (no skipped/cancelled).
@@ -76,6 +77,7 @@ REQUIRED_API_JOB_PREFIXES = (
     "electron-e2e",
     "macos-probe",
     "perf-gate",
+    "compat-n1",
 )
 
 STAGE1_COVERAGE = {
@@ -90,6 +92,7 @@ STAGE1_COVERAGE = {
         "electron_e2e (desktop test:electron under xvfb on ubuntu-latest)",
         "macos_probe (macos-15 arm64 native Rust tests + desktop test:macos capability probe)",
         "perf_gate (web/perf + desktop/perf real-clock synthetic --gate-mode with perf_gate.py baseline verdict)",
+        "compat_n1 (scripts/compat_n1.sh: previous minor's v<X>.<Y-1>.0 release database migrates under the candidate; its node and CLI run against the candidate server)",
     ],
     "deferred_not_yet_implemented": [
         "rendered_electron_full_layer_mbt",
@@ -602,6 +605,7 @@ def _cmd_build_evidence(args: argparse.Namespace) -> int:
         "electron_e2e": args.electron_result,
         "macos_probe": args.macos_result,
         "perf_gate": args.perf_result,
+        "compat_n1": args.compat_result,
     }
     evidence, errors = build_evidence(
         identity=identity,
@@ -707,6 +711,7 @@ def main(argv: list[str] | None = None) -> int:
     p_be.add_argument("--electron-result", default="missing")
     p_be.add_argument("--macos-result", default="missing")
     p_be.add_argument("--perf-result", default="missing")
+    p_be.add_argument("--compat-result", default="missing")
     p_be.add_argument("--web-verdict", type=Path, default=None)
     p_be.add_argument("--desktop-verdict", type=Path, default=None)
     p_be.add_argument("--macos-capability", type=Path, default=None)

@@ -78,7 +78,17 @@ is known (`crates/axe-core/build.rs`).
 Tagged `v*` releases (`.github/workflows/release.yml`) run the reusable
 Stage 1 candidate gate (`.github/workflows/release-gate.yml`) before building
 or publishing any release assets (rolling `edge` / `sha-*` builds in
-`.github/workflows/image.yml` remain unchanged):
+`.github/workflows/image.yml` remain unchanged). Every tag runs the whole
+gate, weekly minors and daily patches alike:
+
+- **Release branches** (`scripts/release_branch.py`): a minor `vX.Y.0` is cut
+  from `main` as `release/vX.Y`, and its patches `vX.Y.Z` are cherry-picks on
+  that branch. A tag must be on its `release/vX.Y` (until the first
+  `release/v*` branch exists, a tag from `main` still passes), and a manual
+  gate run's candidate on `main` or a `release/v*` branch. A tag and every
+  pull request into `release/v*` (`ci.yml` job `backport-safety`) keep the
+  branch's `vX.Y.0` `SCHEMA_VERSION`, `PROTOCOL` and `MIN_PROTOCOL`: schema
+  and protocol changes ship only in a new minor.
 
 - **Candidate identity & safe reuse** (`scripts/release_gate_evidence.py`):
   explicitly checks out and verifies the requested 40-hex candidate SHA, binds
@@ -106,6 +116,10 @@ or publishing any release assets (rolling `edge` / `sha-*` builds in
   profiler's overhead exceeded the baseline maximum is retaken once in the
   same run (`perf_gate.py retake-eligible`), with both verdicts kept; any
   other invalid measurement or a regressed metric still fails.
+- **N-1 minor compatibility** (`compat-n1`, `scripts/compat_n1.sh`): the
+  previous minor's public `v<X>.<Y-1>.0` Linux release writes a database
+  that the candidate server migrates to its `SCHEMA_VERSION`, then that
+  release's node and CLI run a task against the candidate server.
 - **Explicitly deferred coverage**: rendered Electron full-layer MBT,
   doc store/comments Rust MBT, and sealed forms Rust MBT remain explicitly
   listed under `deferred_not_yet_implemented` in `release-gate-evidence.json`.

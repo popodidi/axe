@@ -21,8 +21,12 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # real-clock profiling (reusing verified pre-tag evidence when exact candidate
 # SHA, lockfiles, workflow, perf config and crate version match within 24h;
 # failing closed to a full inline gate otherwise). Nothing is built or
-# published unless it passes, and nothing is published unless the tagged commit
-# is on main. Each binary
+# published unless it passes, and nothing is gated, built or published unless
+# the `source` job passes: the tagged commit is on its release branch
+# (`vX.Y.Z` on `release/vX.Y`; tags from main pass only until the first
+# release/v* branch exists) and keeps the branch's `vX.Y.0` SCHEMA_VERSION,
+# PROTOCOL and MIN_PROTOCOL (scripts/release_branch.py). Weekly minors and
+# daily patches run the same full gate. Each binary
 # embeds skills/axe (`axe skill install`); `axe upgrade` downloads the binary
 # tarball for its platform and checks it against `<asset>.sha256`.
 # The release notes open with the tag's "What's new" section from
@@ -33,7 +37,8 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # is retried with a new tag.
 #
 # Pushing a `release-dry-run/<name>` branch is a dry run of the same path at
-# that commit: the gate, the image build (`--load`), its smoke test, asset
+# that commit: the source checks (reported, never failing, for the crate
+# version's release branch), the gate, the image build (`--load`), its smoke test, asset
 # packaging, and identity verification, with nothing pushed or published.
 # On a `v*` tag, the exact smoke-tested image is promoted to GHCR without
 # rebuilding, strictly after smoke-testing and asset verification succeed.
@@ -57,8 +62,34 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  gate:
+  # Where the tag comes from, before anything runs: its release branch, with
+  # the branch's frozen schema and protocol levels.
+  source:
     if: github.repository == 'popodidi/axe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Every branch and tag, for the release-branch checks.
+          fetch-depth: 0
+      - name: Tagged commit is on its release branch, schema and protocol frozen
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version=$REF_NAME mode=()
+          else
+            version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/axe/Cargo.toml", "rb"))["package"]["version"])')
+            mode=(--report-only)
+          fi
+          python3 scripts/release_branch.py "${mode[@]}" check-source --sha "$GITHUB_SHA" --version "$version"
+          python3 scripts/release_branch.py "${mode[@]}" backport-safety --head "$GITHUB_SHA" --version "$version"
+
+  gate:
+    needs: source
     uses: ./.github/workflows/release-gate.yml
     with:
       candidate_sha: ${{ github.sha }}
@@ -116,13 +147,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          # All branches, for the on-main check.
-          fetch-depth: 0
-      - name: Tagged commit is on main
-        if: env.PUBLISH == 'true'
-        run: |
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
-            || { echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main"; exit 1; }
       - uses: dtolnay/rust-toolchain@stable
       - name: Tag matches the crate version
         env:

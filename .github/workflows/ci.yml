@@ -12,6 +12,9 @@ name: ci
 # the Rust checks, so they run on the embedded dashboard as releases ship it,
 # and always runs the web and desktop jobs.
 # Pushes to main run nothing: the pull request's run covers the merged code.
+# A pull request into a release branch (release/vX.Y, the weekly release
+# train's patch line) also runs backport-safety: it keeps the branch's vX.Y.0
+# SCHEMA_VERSION, PROTOCOL and MIN_PROTOCOL (scripts/release_branch.py).
 on:
   pull_request:
   workflow_call:
@@ -107,6 +110,21 @@ jobs:
         run: python3 scripts/release_notes.py
       - name: Release gate and profiling helper tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+  backport-safety:
+    if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'release/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The branch's vX.Y.0 tag.
+          fetch-depth: 0
+      - name: Schema and protocol frozen on the release branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 scripts/release_branch.py backport-safety --head HEAD --branch "$BASE_REF"
 
   form-page:
     runs-on: ubuntu-latest

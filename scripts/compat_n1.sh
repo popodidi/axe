@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# The N-1 minor contract for a candidate `axe` (release-gate.yml, job
+# compat-n1): a database written by the previous minor's release opens and
+# migrates under the candidate, and that release's node and CLI work against
+# the candidate server. Disposable state in a scratch HOME on loopback; no
+# network beyond 127.0.0.1.
+#
+# 1. The previous release's server, node and CLI run a stub task (its
+#    database is the fixture, at that release's schema).
+# 2. The candidate server opens the same database: it migrates to this
+#    checkout's SCHEMA_VERSION (crates/axe-core/src/db.rs) and the first task
+#    reads back.
+# 3. The previous release's node and CLI run a second stub task against the
+#    candidate server, and `GET /api/version` serves the node's protocol.
+#
+# Usage: scripts/compat_n1.sh <candidate-axe> <previous-axe>
+set -euo pipefail
+
+new=$(realpath "${1:?usage: compat_n1.sh <candidate-axe> <previous-axe>}")
+old=$(realpath "${2:?usage: compat_n1.sh <candidate-axe> <previous-axe>}")
+root=$(cd "$(dirname "$0")/.." && pwd)
+schema=$(sed -n 's/^const SCHEMA_VERSION: i64 = \([0-9]*\);/\1/p' "$root/crates/axe-core/src/db.rs")
+test -n "$schema" || { echo "FAIL: no SCHEMA_VERSION in crates/axe-core/src/db.rs" >&2; exit 1; }
+
+work=$(mktemp -d)
+pid=
+cleanup() {
+  if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+mkdir -p "$work/home" "$work/old" "$work/new"
+# Each binary alone in its own PATH dir: the stub agent calls `axe`, and that
+# must be the same release as the node running it.
+ln -s "$old" "$work/old/axe"
+ln -s "$new" "$work/new/axe"
+port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+url=http://127.0.0.1:$port
+db=$work/home/.local/share/axe/axe.db
+
+fail() { echo "FAIL: $*" >&2; for f in "$work"/*.log; do [ -f "$f" ] && { echo "== $f" >&2; tail -n 40 "$f" >&2; }; done; exit 1; }
+# with <old|new> <args...>: that release's `axe` in a clean environment.
+with() {
+  local which=$1; shift
+  env -i HOME="$work/home" PATH="$work/$which:/usr/bin:/bin" AXE_SERVER="$url" axe "$@"
+}
+serve() {
+  local which=$1
+  # env execs axe, so $! is the server itself.
+  env -i HOME="$work/home" PATH="$work/$which:/usr/bin:/bin" \
+    "$work/$which/axe" server --no-auth --listen "127.0.0.1:$port" > "$work/server-$which.log" 2>&1 &
+  pid=$!
+  for _ in $(seq 60); do
+    kill -0 "$pid" 2>/dev/null || fail "the $which server exited"
+    curl -fsS "$url/healthz" > /dev/null 2>&1 && return 0
+    sleep 1
+  done
+  fail "the $which server is not healthy after 60 s"
+}
+stop() { kill "$pid"; wait "$pid" 2>/dev/null || true; pid=; }
+user_version() { python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("PRAGMA user_version").fetchone()[0])' "$db"; }
+# stub_task <which> <title>: add a stub task, run one node pass, expect done.
+stub_task() {
+  local which=$1 title=$2 id state
+  id=$(with "$which" task add --owner bot:cos --label compat --title "$title" --agent stub) \
+    || fail "$which CLI: task add"
+  id=$(printf '%s\n' "$id" | grep -Eo '[0-9]+' | head -n 1)
+  with "$which" node --once > "$work/node-$which.log" 2>&1 || fail "$which node --once"
+  state=$(with "$which" task show "$id" | sed -n 's/^state: //p')
+  test "$state" = done || fail "$which node: task $id is '$state', not done"
+  echo "$id"
+}
+
+echo "previous: $(with old --version)  candidate: $(with new --version)  schema: $schema"
+with old init > /dev/null
+
+# 1. The fixture: the previous release's own database.
+serve old
+with old bot add cos > /dev/null || fail "old CLI: bot add"
+old_protocol=$(curl -fsS "$url/api/version" | python3 -c 'import json, sys; print(json.load(sys.stdin)["protocol"])')
+first=$(stub_task old "written by the previous release")
+stop
+before=$(user_version)
+echo "ok: previous release wrote schema $before (task $first done)"
+test "$before" -le "$schema" || fail "previous schema $before is newer than the candidate's $schema"
+
+# 2. The candidate server migrates it.
+serve new
+after=$(user_version)
+test "$after" = "$schema" || fail "candidate left schema $after, not $schema"
+state=$(with new task show "$first" | sed -n 's/^state: //p')
+test "$state" = done || fail "candidate CLI: task $first is '$state' after the migration"
+echo "ok: candidate migrated schema $before -> $after; task $first reads back"
+
+# 3. The previous node and CLI against the candidate server.
+# The candidate serves the previous release's protocol level.
+curl -fsS "$url/api/version" | python3 -c '
+import json, sys
+v, p = json.load(sys.stdin), int(sys.argv[1])
+lo, hi = v["min_protocol"], v["protocol"]
+assert lo <= p <= hi, f"protocol {p} outside {lo}..{hi}"
+print(f"ok: candidate serves protocols {lo}..{hi}, previous release speaks {p}")
+' "$old_protocol" || fail "candidate does not serve protocol $old_protocol"
+second=$(stub_task old "run by the previous node on the candidate server")
+with old task list --all > /dev/null || fail "old CLI: task list"
+echo "ok: previous node ran task $second on the candidate server; previous CLI reads it"
+stop
+echo "compat-n1 ok"
