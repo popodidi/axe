@@ -48,7 +48,7 @@ import {
 } from "../shared/browser";
 import type { Result } from "../shared/ipc";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
-import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
+import { isChildViewAppKey, isClosePaneShortcut, isFocusAddressShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { WEB_PREFERENCES } from "./security";
 
 export interface BrowserWebContentsLike {
@@ -63,6 +63,7 @@ export interface BrowserWebContentsLike {
   stop(): void;
   isDestroyed(): boolean;
   isFocused?(): boolean;
+  focus?(): void;
   capturePage?(rect?: Electron.Rectangle): Promise<NativeImage>;
   close?: () => void;
   destroy?: () => void;
@@ -127,6 +128,10 @@ export interface BrowserViewManagerDeps {
   onChatShortcut?: (command: ChatShortcutCommand) => void;
   /** Dispatched when the user presses Cmd/Ctrl+1..9 while a browser child view is focused. */
   onSelectTab?: (tab: TabNumber) => void;
+  /** An app chord (`isChildViewAppKey`: Cmd/Ctrl+K, Cmd/Ctrl+., pane focus/resize) pressed in a focused page. */
+  onAppKey?: (input: BeforeInputLike) => void;
+  /** Cmd/Ctrl+L in a focused page: Main moves keyboard focus to the host so its address field can take it. */
+  focusHost?: () => void;
   /** Called after destroying a focused child view so Main can restore host window focus. */
   onFocusedViewDestroyed?: () => void;
   /** Injectable factory for unit tests; defaults to real Electron `WebContentsView`. */
@@ -596,6 +601,10 @@ export class BrowserViewManager {
         }
         return this.authenticateControlPlanePane(managed, currentUrl);
       }
+      case "focus":
+        // Keyboard focus back to the page; nothing about the page changed.
+        wc.focus?.();
+        return { ok: true, value: managed.state };
       case "stop":
         wc.stop();
         managed.state = { ...managed.state, loading: false };
@@ -1199,6 +1208,20 @@ export class BrowserViewManager {
           if (!inp.isAutoRepeat) {
             this.deps.onChatShortcut?.(chatCmd);
           }
+          return;
+        }
+        // Overlay (preview modal) views paint above the app's layers: they keep Escape/Cmd-W only.
+        if (!managed.overlay && isFocusAddressShortcut(inp)) {
+          (e as { preventDefault(): void }).preventDefault();
+          if (!inp.isAutoRepeat) {
+            this.deps.focusHost?.();
+            this.deps.emit({ type: "focus_address", paneId });
+          }
+          return;
+        }
+        if (!managed.overlay && isChildViewAppKey(inp)) {
+          (e as { preventDefault(): void }).preventDefault();
+          this.deps.onAppKey?.(inp);
           return;
         }
       }

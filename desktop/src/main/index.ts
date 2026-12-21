@@ -31,12 +31,12 @@ import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
-import { BLOB_SCHEME, CH, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
+import { BLOB_SCHEME, CH, type AppKeyEvent, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
 import { STABLE, appIdentity, resolveUserDataPath, stableAxeCandidates } from "./app-identity";
 import { declineImport, importDetail, importPlan, runImport } from "./edge-import";
 import { AppMenu, updateDialogSpec } from "./app-menu";
-import { isClosePaneShortcut, isNewTabShortcut } from "./close-pane-shortcut";
+import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { bridgeTransport } from "./hub/bridge-transport";
@@ -521,6 +521,24 @@ app.whenReady().then(async () => {
       win.webContents.focus();
     }
   };
+  // An app chord from a focused child view (task 4282): the renderer replays
+  // it as a window keydown. ⌘K's palette types in the host, so the host takes
+  // keyboard focus first; held pane focus/resize arrows repeat, the rest not.
+  const dispatchAppKey = (input: BeforeInputLike) => {
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    const arrow = input.key.startsWith("Arrow");
+    if (input.isAutoRepeat && !arrow) return;
+    if (!arrow) focusMainIfActive();
+    send(CH.appKey, {
+      key: input.key,
+      code: input.code ?? "",
+      meta: input.meta,
+      control: input.control,
+      shift: input.shift,
+      alt: input.alt,
+      repeat: !!input.isAutoRepeat,
+    } satisfies AppKeyEvent);
+  };
   const updateAppMenu = () => {
     appMenu?.update({
       appName: id.name,
@@ -729,6 +747,8 @@ app.whenReady().then(async () => {
     onNewTab: () => dispatchNewTab("child-view"),
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
     onSelectTab: (tab) => dispatchSelectTab(tab, "child-view"),
+    onAppKey: dispatchAppKey,
+    focusHost: focusMainIfActive,
     onFocusedViewDestroyed: focusMainIfActive,
   });
   componentViews = new ComponentViewManager({
@@ -753,6 +773,7 @@ app.whenReady().then(async () => {
     onNewTab: () => dispatchNewTab("child-view"),
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
     onSelectTab: (tab) => dispatchSelectTab(tab, "child-view"),
+    onAppKey: dispatchAppKey,
     onFocusedViewDestroyed: focusMainIfActive,
   });
   if (hooks) {

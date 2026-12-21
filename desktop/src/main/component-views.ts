@@ -42,7 +42,7 @@ import {
 } from "../shared/component-sandbox";
 import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
 import type { Result } from "../shared/ipc";
-import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
+import { isChildViewAppKey, isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
 import { WEB_PREFERENCES } from "./security";
 
@@ -92,6 +92,8 @@ export interface ComponentViewManagerDeps {
   /** Dispatched when the user presses Cmd/Ctrl-T while a generated component view is focused. */
   onNewTab?: () => void;
   onChatShortcut?: (command: ChatShortcutCommand) => void;
+  /** An app chord (`isChildViewAppKey`: Cmd/Ctrl+K, Cmd/Ctrl+., pane focus/resize) pressed in a focused component. */
+  onAppKey?: (input: BeforeInputLike) => void;
   /** Dispatched when the user presses Cmd/Ctrl+1..9 while a generated component view is focused. */
   onSelectTab?: (tab: TabNumber) => void;
   /** Called after destroying a focused child view so Main can restore host window focus. */
@@ -907,6 +909,11 @@ export class ComponentViewManager {
           if (!inp.isAutoRepeat) {
             this.deps.onChatShortcut?.(chatCmd);
           }
+          return;
+        }
+        if (isChildViewAppKey(inp)) {
+          (e as { preventDefault(): void }).preventDefault();
+          this.deps.onAppKey?.(inp);
         }
       }
     });

@@ -55,6 +55,7 @@ import { microphone, RecorderContext, type Recorder } from "./recorder";
 import { useRcUi } from "./rc-ui";
 import { companionPatch, parseUiState, pickUiState } from "./ui-state";
 import { useOverlayCoversCanvas } from "./native-occlusion";
+import { replayAppKey } from "./key-scope";
 import { RcAttributionBar, RcConsentDialog, RcDriveFrame, RcDrivePill, useRcDrive } from "./components/rc-drive";
 
 export function Providers({
@@ -232,6 +233,8 @@ function Shell() {
   useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
   // Native menu actions (e.g. Check for Updates…) open Settings on that section.
   useEffect(() => api.onOpenSettings((at) => openAt(at)), [api, openAt]);
+  // App chords pressed in a focused web or component pane (⌘K and friends).
+  useEffect(() => api.onAppKey?.((ev) => replayAppKey(ev)), [api]);
   const [adding, setAdding] = useState(false);
   const activeId = state?.activation.activeId;
   const activeProfileKey = activeId ?? "none";

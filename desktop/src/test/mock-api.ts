@@ -15,7 +15,7 @@ import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from ".
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
-import type { AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
+import type { AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
@@ -147,6 +147,7 @@ export class MockApi implements AxeApi {
   private eventCbs = new Set<(e: BridgeEvent) => void>();
   private hubPatchCbs = new Set<(p: ViewPatch) => void>();
   private browserEventCbs = new Set<(e: BrowserEvent) => void>();
+  private appKeyCbs = new Set<(e: AppKeyEvent) => void>();
   browserViews = new Map<string, BrowserPaneState>();
   private browserOverlayIds = new Set<string>();
   browserOccluded = false;
@@ -629,6 +630,14 @@ export class MockApi implements AxeApi {
       const next: BrowserPaneState = { ...cur, attached: !occluded && cur.visible, visible: !occluded && cur.visible };
       this.browserViews.set(id, next);
     }
+  }
+  onAppKey(cb: (ev: AppKeyEvent) => void): () => void {
+    this.appKeyCbs.add(cb);
+    return () => void this.appKeyCbs.delete(cb);
+  }
+  /** Main forwarding an app chord pressed in a focused child view (task 4282). */
+  emitAppKey(ev: AppKeyEvent): void {
+    for (const cb of this.appKeyCbs) cb(ev);
   }
   onBrowserEvent(cb: (event: BrowserEvent) => void): () => void {
     this.browserEventCbs.add(cb);

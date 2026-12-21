@@ -313,8 +313,10 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     zero hub/privileged IPC in external web pages) with a unified single-row
     pane header combining back/forward/reload (stop while loading), a quiet
     unfocused address display (HTTPS/HTTP indicator, clear domain, dimmer
-    clipped path) that reveals the full editable URL on focus (**Enter** to
-    navigate, **Esc** to restore), keyboard per-pane zoom (**⌘+** / **⌘=**,
+    clipped path) that reveals the full editable URL on focus (**⌘L** /
+    **Ctrl+L** from the page focuses and selects it, as in a web browser;
+    **Enter** navigates and **Esc** restores it, each handing the keyboard back
+    to the page), keyboard per-pane zoom (**⌘+** / **⌘=**,
     **⌘-**, **⌘0**; **Ctrl** on Linux/Windows, `50%–200%` without zooming the
     rest of the app), origin-scoped Control Plane session handoff with sign-in
     recovery, read-only tunnel metadata/expiry states, host-controlled
@@ -324,7 +326,13 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     narrow widths), and automatic modal/overlay occlusion hiding so dialogs,
     ⌘K, and RC consent are never obscured (the page steps aside only while a
     dialog or menu actually covers the canvas, and reloads in place after a
-    profile **Retry** or reconnect).
+    profile **Retry** or reconnect). App shortcuts work while a web page (the
+    Control Plane included) or a generated component has focus: **⌘K**,
+    **⌘B**, **⌘⇧B**, **⌘T**, **⌘W**, **⌘1**–**⌘9**, **⌘.**,
+    **⌘⌥←/→/↑/↓** and **⌘⌃←/→/↑/↓** (**Ctrl** on Linux/Windows) act on the
+    app and never reach the page. Every other key is the page's, including
+    **⌘D**, **⌘[** / **⌘]** and **⌘⇧Z**, which the app leaves to a focused
+    page as it does to a text field.
   - **Pane interactions & persistence:** drag split gutters to resize (double-click
     for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** (or the pane header
     split buttons) to open global **⌘K** search and place the chosen resource to

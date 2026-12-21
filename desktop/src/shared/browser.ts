@@ -38,7 +38,8 @@ export function nativeSlotBounds(r: { left: number; top: number; right: number; 
 /** Corner radius (DIP) of the preview modal's browser view. */
 export const OVERLAY_NATIVE_VIEW_RADIUS = 10;
 
-export type BrowserNavAction = "back" | "forward" | "reload" | "stop" | "authenticate";
+/** `focus`: give keyboard focus back to the page (Escape or Enter in the address field). */
+export type BrowserNavAction = "back" | "forward" | "reload" | "stop" | "authenticate" | "focus";
 
 export type ControlPlaneAuthState = {
   status: "authenticated" | "signed_out" | "error";
@@ -92,6 +93,8 @@ export type BrowserEvent =
   | { type: "new_window"; paneId: string; url: string }
   | { type: "focus"; paneId: string }
   | { type: "escape"; paneId: string }
+  /** `Cmd+L` / `Ctrl+L` in the page: focus and select the pane's address field. */
+  | { type: "focus_address"; paneId: string }
   | { type: "zoom_shortcut"; action: BrowserZoomAction }
   /** `evicted`: Main dropped the view itself (`destroyAll` on a client
    * reconnect); the pane, if still mounted, mounts a new one. */
