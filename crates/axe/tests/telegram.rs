@@ -9407,8 +9407,15 @@ fn telegram_recovery_active_run_blocks_primary_allows_backup() {
         .db()
         .query_row("SELECT id FROM bots WHERE name='cos'", [], |r| r.get(0))
         .unwrap();
-    axe::rule::put_bot_target(&tg.db(), &db::Actor::new("human"), "cos", "claude-1", axe::rule::Put::Primary, "t")
-        .unwrap();
+    axe::rule::put_bot_target(
+        &tg.db(),
+        &db::Actor::new("human"),
+        "cos",
+        "claude-1",
+        axe::rule::Put::Primary,
+        "t",
+    )
+    .unwrap();
     tg.db()
         .execute(
             "UPDATE bots SET session_agent='claude-1', session_id='sess-live' WHERE id=?1",
@@ -9538,7 +9545,11 @@ fn telegram_recovery_rule_precedence_and_isolation() {
         rules_after.contains("codex-1, claude-code:opus:high"),
         "{rules_before}\n---\n{rules_after}"
     );
-    let line = |s: &str| s.lines().find(|l| l.contains("label=writing")).map(str::to_string);
+    let line = |s: &str| {
+        s.lines()
+            .find(|l| l.contains("label=writing"))
+            .map(str::to_string)
+    };
     assert_eq!(line(&rules_after), line(&rules_before));
     let other_after = tg.srv().get("/api/bots/other");
     assert_eq!(

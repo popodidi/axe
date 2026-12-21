@@ -2911,11 +2911,16 @@ fn allowed_nodes_are_the_ceiling_and_a_first_claim_pins_the_task() {
             "POST",
             "/api/rules",
             key,
-            Some(json!({"rule": {"match": {"bot": "x"}, "use": [{"node": "b", "harness": "codex"}]}})),
+            Some(
+                json!({"rule": {"match": {"bot": "x"}, "use": [{"node": "b", "harness": "codex"}]}}),
+            ),
         );
         assert_eq!(s, 403, "{v}");
         let e = v["error"].as_str().unwrap();
-        assert!(e.contains("node b is not one of bot x's allowed nodes (a, c)"), "{e}");
+        assert!(
+            e.contains("node b is not one of bot x's allowed nodes (a, c)"),
+            "{e}"
+        );
         assert!(e.contains("axe bot set x --allow-node b"), "{e}");
     }
     let (s, v) = call(
@@ -2923,12 +2928,19 @@ fn allowed_nodes_are_the_ceiling_and_a_first_claim_pins_the_task() {
         "POST",
         "/api/rules",
         TOKEN,
-        Some(json!({"rule": {"match": {"bot": "x"}, "use": [{"node": "c", "harness": "codex"}, {"harness": "codex"}]}})),
+        Some(
+            json!({"rule": {"match": {"bot": "x"}, "use": [{"node": "c", "harness": "codex"}, {"harness": "codex"}]}}),
+        ),
     );
     assert_eq!(s, 200, "{v}");
     // The two-stage keys are gone: a node= match is refused as removed,
     // and the API takes no `node` match field.
-    let e = fails(&srv, &["rule", "add", "--match", "bot=x", "--match", "node=b", "--use", "codex"]);
+    let e = fails(
+        &srv,
+        &[
+            "rule", "add", "--match", "bot=x", "--match", "node=b", "--use", "codex",
+        ],
+    );
     assert!(e.contains("match key \"node\" was removed"), "{e}");
     let (s, v) = call(
         &srv,
@@ -2940,7 +2952,14 @@ fn allowed_nodes_are_the_ceiling_and_a_first_claim_pins_the_task() {
     assert_eq!(s, 400, "{v}");
     // A shared rule's tuple on b is dropped for x at resolve time: explain
     // shows it filtered and never chooses it.
-    srv.ok(&["rule", "add", "--match", "label=ceiling", "--use", "b/codex"]);
+    srv.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "label=ceiling",
+        "--use",
+        "b/codex",
+    ]);
     srv.ok(&["task", "set", &xt.to_string(), "--label", "ceiling"]);
     let explained = srv.ok(&["rule", "explain", "--task", &xt.to_string()]);
     assert!(

@@ -695,7 +695,8 @@ fn work_spills_over_its_allowed_nodes_and_a_pinned_task_holds() {
     // Both have room: allowed order prefers n1...
     n2.telemetry(0, 0);
     n1.telemetry(0, 1);
-    assert!(n1.gets("dispatch_bot", 10).is_some(), "n1 first");
+    let offer = n1.gets("dispatch_bot", 10).expect("n1 first");
+    n1.answer(&offer, "busy");
     // ...until a rule lists its (node, runtime) tuples: n2's first.
     for n in [&n1, &n2] {
         n.report_runtimes(&srv, &[("botrun", true)]);
@@ -713,17 +714,24 @@ fn work_spills_over_its_allowed_nodes_and_a_pinned_task_holds() {
     n1.telemetry(0, 1);
     n2.telemetry(0, 1);
     let explain = srv.ok(&["rule", "explain", "--bot", "b1"]);
-    assert!(explain.contains("* n2/botrun (live) from n2/botrun"), "{explain}");
+    assert!(
+        explain.contains("* n2/botrun (live) from n2/botrun"),
+        "{explain}"
+    );
     // n1's status (live or full) follows its last offer; it comes second.
     assert!(explain.contains("  n1/botrun ("), "{explain}");
     assert!(explain.contains("chosen: n2/botrun"), "{explain}");
-    assert!(n2.gets("dispatch_bot", 10).is_some(), "n2 first now");
+    let offer = n2.gets("dispatch_bot", 10).expect("n2 first now");
+    n2.answer(&offer, "busy");
     // Every runtime on n2 out: it falls over to n1's tuple.
     n2.report_runtimes(&srv, &[("botrun", false)]);
+    n1.telemetry(0, 1);
+    n2.telemetry(0, 1);
+    assert!(n1.gets("dispatch_bot", 10).is_some(), "n1 when n2 is out");
+    // n1 shows `full` while that offer is in flight, `live` otherwise.
     let explain = srv.ok(&["rule", "explain", "--bot", "b1"]);
     assert!(explain.contains("  n2/botrun (out: "), "{explain}");
-    assert!(explain.contains("chosen: n1/botrun"), "{explain}");
-    assert!(n1.gets("dispatch_bot", 10).is_some(), "n1 when n2 is out");
+    assert!(explain.contains("n1/botrun ("), "{explain}");
     n2.report_runtimes(&srv, &[("botrun", true)]);
     // The bot may list tuples on its own allowed nodes itself.
     let bot_key = {

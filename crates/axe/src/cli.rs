@@ -8784,9 +8784,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                         "bot {name}: backup runtime {n}; tried right after {}",
                         b.agent
                     ),
-                    (None, Some(next)) => println!(
-                        "bot {name}: backup removed; its rule tries {next} next"
-                    ),
+                    (None, Some(next)) => {
+                        println!("bot {name}: backup removed; its rule tries {next} next")
+                    }
                     (None, None) => println!("bot {name}: no backup runtime"),
                 }
             }

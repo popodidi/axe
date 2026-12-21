@@ -80,7 +80,13 @@ export type Run = { id: number, task_id: number, agent: string, mode: string, se
  */
 end_reason: string | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, };
 
-export type Bot = { id: number, name: string, agent: string, identity: string, conduct: string, notes: string, 
+export type Bot = { id: number, name: string, 
+/**
+ * Derived: its first choice, the target of the first entry of the rule
+ * naming it ([`crate::rule::first_targets`]), else the default agent.
+ * On a claimed run, the runtime it runs on.
+ */
+agent: string, identity: string, conduct: string, notes: string, 
 /**
  * Retired and unused. Still served because older CLIs and dispatchers
  * require the field when they parse a bot.
@@ -137,10 +143,8 @@ retro?: RetroConfig,
  */
 rotation?: Rotation, 
 /**
- * The runtime the bot runs on while its own ([`Bot::agent`], the
- * primary) is unhealthy (`bots.backup`, the bot layer of
- * [`crate::runtime_config`]; each change is also a `backup` event).
- * `None`: no backup.
+ * Derived: the next different target in the rule naming it after
+ * [`Bot::agent`] ([`crate::rule::first_targets`]). `None`: none.
  */
 backup?: string, 
 /**

@@ -245,7 +245,9 @@ fn rule_prefers_the_named_runtime_and_uses_its_harness_arguments() {
     let shown = rig.srv.ok(&["rule", "explain", "--task", &id.to_string()]);
     // A harness entry stands for each of its runtimes on the node.
     assert!(
-        shown.contains("/codex-1 (") && shown.contains("/codex-2 (") && shown.contains("from codex"),
+        shown.contains("/codex-1 (")
+            && shown.contains("/codex-2 (")
+            && shown.contains("from codex"),
         "{shown}"
     );
     rig.dispatch();

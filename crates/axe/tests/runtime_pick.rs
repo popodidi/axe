@@ -1151,7 +1151,10 @@ fn a_wake_use_list_picks_the_bot_run_and_falls_back_to_its_rule() {
     rig.add_bot("claude-1");
     rig.dispatch_once();
     let (rt, rule, args) = rig.bot_pick().unwrap();
-    assert_eq!((rt.as_str(), args), ("claude-1", vec!["--model".to_string(), "sonnet".into()]));
+    assert_eq!(
+        (rt.as_str(), args),
+        ("claude-1", vec!["--model".to_string(), "sonnet".into()])
+    );
     assert_eq!(rule, "rule:1 (bot=b)");
 
     rig.ok(&[

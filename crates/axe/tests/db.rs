@@ -1855,6 +1855,7 @@ fn v45_binds_bots_to_the_lease_node_in_place() {
     // default, which the first node to register takes.
     let fresh = dir.path().join("f.db");
     let c = db::open(&fresh).unwrap();
+    c.execute_batch(OLD_BOT_RUNTIMES).unwrap();
     c.execute_batch(
         "INSERT INTO bots (name, state, created_at, updated_at, node)
           VALUES ('a','active','x','x','x');

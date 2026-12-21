@@ -1129,14 +1129,23 @@ fn the_pause_names_an_error_only_when_every_failed_run_had_it() {
 fn a_bot_without_a_runtime_waits_and_runs_once_one_is_added() {
     let rig = Rig::new(1);
     rig.create(json!({}));
-    axe::rule::put_bot_target(&rig.db(), &Actor::new("human"), "b", "claude-1", axe::rule::Put::Primary, "t")
-        .unwrap();
+    axe::rule::put_bot_target(
+        &rig.db(),
+        &Actor::new("human"),
+        "b",
+        "claude-1",
+        axe::rule::Put::Primary,
+        "t",
+    )
+    .unwrap();
     // More single passes than the failures that pause a bot.
     for _ in 0..4 {
         let out = rig.dispatcher(true, "exit0").wait();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
-            err.contains("bot b held: rule:1 (bot=b): no configured agent for any use entry (claude-1)"),
+            err.contains(
+                "bot b held: rule:1 (bot=b): no configured agent for any use entry (claude-1)"
+            ),
             "{err}"
         );
     }
@@ -1196,8 +1205,15 @@ fn fail_for_missing_runtime(rig: &Rig) {
 fn paused_for_missing_runtime_resumes_when_given_one() {
     let rig = Rig::new(1);
     rig.create(json!({}));
-    axe::rule::put_bot_target(&rig.db(), &Actor::new("human"), "b", "claude-1", axe::rule::Put::Primary, "t")
-        .unwrap();
+    axe::rule::put_bot_target(
+        &rig.db(),
+        &Actor::new("human"),
+        "b",
+        "claude-1",
+        axe::rule::Put::Primary,
+        "t",
+    )
+    .unwrap();
     fail_for_missing_runtime(&rig);
     assert_eq!(rig.bot()["attention"], true);
     assert!(rig
@@ -1230,8 +1246,15 @@ fn paused_for_missing_runtime_resumes_when_given_one() {
     );
 
     // The owner's pause is not lifted by a runtime change.
-    axe::rule::put_bot_target(&rig.db(), &Actor::new("human"), "b", "claude-1", axe::rule::Put::Primary, "t")
-        .unwrap();
+    axe::rule::put_bot_target(
+        &rig.db(),
+        &Actor::new("human"),
+        "b",
+        "claude-1",
+        axe::rule::Put::Primary,
+        "t",
+    )
+    .unwrap();
     rig.srv
         .ok(&["bot", "wake", "b", "--now", "--note", "again"]);
     fail_for_missing_runtime(&rig);
@@ -1250,8 +1273,15 @@ fn paused_by_failures_stays_paused_on_runtime_change() {
     let d = rig.dispatcher(false, "fail");
     wait_for("paused", 30, || rig.bot()["state"] == "paused");
     drop(d);
-    axe::rule::put_bot_target(&rig.db(), &Actor::new("human"), "b", "claude-1", axe::rule::Put::Primary, "t")
-        .unwrap();
+    axe::rule::put_bot_target(
+        &rig.db(),
+        &Actor::new("human"),
+        "b",
+        "claude-1",
+        axe::rule::Put::Primary,
+        "t",
+    )
+    .unwrap();
     rig.srv
         .ok(&["bot", "set", "b", "--agent", "fake", "--why", "w"]);
     assert_eq!(rig.bot()["state"], "paused");

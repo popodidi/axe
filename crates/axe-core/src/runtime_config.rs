@@ -90,16 +90,18 @@ impl Layers {
     pub fn of_bot_on(conn: &Connection, name: &str, node: Option<&str>) -> Result<Layers> {
         let subject = crate::rule::bot_subject(conn, name)?;
         let rules = crate::rule::list(conn)?;
-        let b = crate::bot::get(conn, name)?;
+        // Its id only: the scheduler asks for every ready bot each tick, and
+        // `bot::get` counts its runs.
+        let id: i64 = conn.query_row("SELECT id FROM bots WHERE name=?1", [name], |r| r.get(0))?;
         let session = match node {
-            Some(n) => crate::bot_context::last_session_on(conn, b.id, n)?,
+            Some(n) => crate::bot_context::last_session_on(conn, id, n)?,
             None => None,
         };
         Ok(Layers {
             rule: crate::rule::select(&rules, &subject).cloned(),
             session,
             task_agent: None,
-            uses: crate::bot::next_wake_uses(conn, b.id, crate::remote::epoch())?,
+            uses: crate::bot::next_wake_uses(conn, id, crate::remote::epoch())?,
         }
         .on(node))
     }

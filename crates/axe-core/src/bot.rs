@@ -1300,7 +1300,14 @@ pub fn edit(
                 // A bot with no rule of its own gets one holding its
                 // primary first, so the backup lands after it.
                 if crate::rule::bot_rule(&tx, name)?.is_none() {
-                    crate::rule::put_bot_target(&tx, actor, name, primary, crate::rule::Put::Prepend, &note)?;
+                    crate::rule::put_bot_target(
+                        &tx,
+                        actor,
+                        name,
+                        primary,
+                        crate::rule::Put::Prepend,
+                        &note,
+                    )?;
                 }
                 crate::rule::put_bot_target(&tx, actor, name, n, crate::rule::Put::Backup, &note)?;
             }

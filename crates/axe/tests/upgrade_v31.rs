@@ -332,7 +332,14 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
 
     // Rules keep their label.
     let rules = json_of(&srv.ok(&["rule", "list", "--json"]));
-    assert_eq!(rules[0]["match"], json!({"label": "truenorth"}));
+    assert!(
+        rules
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["match"] == json!({"label": "truenorth"})),
+        "{rules}"
+    );
 
     // The board: the bot's stored line, the escalated task.
     let board = srv.get("/api/bots/cos/board");
