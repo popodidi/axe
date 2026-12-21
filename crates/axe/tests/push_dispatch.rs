@@ -275,6 +275,26 @@ fn fenced(srv: &Server, run: i64) -> bool {
     bot_run(srv, run).1.as_deref() == Some("fenced")
 }
 
+/// A node with no room is offered nothing (the scheduler does not even look
+/// up the ready work then, task 4276) and gets the work once it tells room.
+#[test]
+fn a_full_node_gets_work_once_it_tells_room() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let mut n = Node::connect(&srv);
+    n.telemetry(0, 0);
+    add_task(&srv);
+    assert!(
+        n.gets("dispatch_task", 2).is_none(),
+        "offered to a full node"
+    );
+    n.telemetry(1, 0);
+    let offer = n
+        .gets("dispatch_task", 10)
+        .expect("offered once it has room");
+    assert_eq!(offer["work"]["id"], 1, "{offer}");
+}
+
 /// A refused offer is offered again under a higher fence; a claim or run
 /// operation naming the old fence is refused, the current one applies.
 #[test]

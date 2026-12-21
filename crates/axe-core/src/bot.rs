@@ -3590,6 +3590,8 @@ pub fn shrink_after(
 }
 
 /// Live runs of this node that must be killed: (run, `pause` | `stop`).
+/// The scheduler asks for each push node every tick: open runs come from
+/// the contexts' run slots ([`OPEN_RUNS`]), not a scan of every run.
 pub fn control(
     conn: &Connection,
     dispatcher: &str,
@@ -3598,8 +3600,9 @@ pub fn control(
     Ok(conn
         .prepare(
             "SELECT r.id, CASE WHEN b.state='paused' THEN 'pause' ELSE 'stop' END
-             FROM bot_runs r JOIN bots b ON b.id=r.bot_id
-             WHERE r.ended_at IS NULL AND r.dispatcher=?1 AND r.generation=?2
+             FROM bots b CROSS JOIN bot_contexts x CROSS JOIN bot_runs r
+             WHERE x.bot_id=b.id AND r.id=x.live_run_id AND r.ended_at IS NULL
+               AND r.dispatcher=?1 AND r.generation=?2
                AND (b.state='paused' OR r.stop_requested=1)",
         )?
         .query_map(params![dispatcher, generation], |r| {

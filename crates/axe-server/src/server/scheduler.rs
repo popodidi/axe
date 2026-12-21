@@ -423,7 +423,15 @@ fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Resul
 /// Offers each ready unit of work to the first of its candidate nodes that
 /// fits ([`place`]).
 fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
-    let ready = reading(|| lease::ready(&st.conn(), remote::epoch_ms()))?;
+    // A kind no push node has room for would not be offered ([`place`]),
+    // so it is not looked up: a full node otherwise costs every tick the
+    // ready tasks' lookup (task 4276).
+    let tasks = nodes.iter().any(|n| has_room(st, n, true, lease::TASK));
+    let bots = nodes.iter().any(|n| has_room(st, n, false, lease::BOT));
+    if !tasks && !bots {
+        return Ok(());
+    }
+    let ready = reading(|| lease::ready_of(&st.conn(), remote::epoch_ms(), tasks, bots))?;
     for r in ready {
         let Some(node) = place(st, nodes, &r, now)? else {
             continue;
