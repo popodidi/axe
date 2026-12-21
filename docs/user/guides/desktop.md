@@ -171,7 +171,9 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   gives the thread the whole chat area as one rounded card, with the main
   chat kept as it was underneath (draft, scroll and selection). **Show main
   chat** (the same button), **Esc** or closing the thread returns to the
-  side-by-side layout. In **Side** the thread already replaces the main chat,
+  side-by-side layout. The card grows over the main chat and shrinks back
+  smoothly (`desktop/src/renderer/thread-focus-motion.ts`; at once under
+  reduced motion). In **Side** the thread already replaces the main chat,
   so it has no focus button.
 - Very long sent messages — including tall attachment and image galleries
   as well as prose (both yours and a bot's, in main chats and threads) —
@@ -342,7 +344,12 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     four edges (**top**, **left**, **right**, **bottom**), persisted per
     profile; **left** and **right** rails collapse into a compact icon rail with
     tooltips and an expand control, and tabs can be renamed inline (double-click
-    or **F2**) or closed explicitly with unsaved-work guards. Use **⌘⇧W**
+    or **F2**) or closed explicitly with unsaved-work guards. **⌘1**–**⌘8**
+    (**Ctrl+1**–**Ctrl+8**) select the first to eighth tab and **⌘9**
+    (**Ctrl+9**) the last tab, as in a browser (a number beyond the open tab
+    count does nothing; a tab's tooltip shows its shortcut); they work from the
+    composer and from focused browser or generated component panes, and reveal
+    the canvas alongside chat if Full-area chat hid it. Use **⌘⇧W**
     (**File → Close Window**) or the window close button to hide/close the
     window, and **⌘Q** to quit. When the active tab canvas
     is empty (including after closing the last pane, and outside Full-area chat),
@@ -407,12 +414,13 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   arrow keys) to set its width from 320 to 560 px; the width is saved with the
   profile.
 - **Esc** closes only the topmost thing: the Preview Modal, ⌘K, a voice recording,
-  a pushed sidebar thread page, a narrow chat-list drawer, a local title
-  popover, a reply quote, a focused thread (back beside the main chat), the
+  a local title popover, a pushed sidebar thread page, a narrow chat-list
+  drawer, a reply quote, a focused thread (back beside the main chat), the
   thread, and then **Full** (returning to **Side**
   chat rather than hiding chat). Docked (**Side**) or **Hidden**, Esc never
   hides chat.
-- **⌘B** (**Ctrl+B**) and **⌘⇧B** (**Ctrl+Shift+B**) are app-scoped
+- **⌘B** (**Ctrl+B**), **⌘⇧B** (**Ctrl+Shift+B**) and **⌘1**–**⌘9**
+  (**Ctrl+1**–**Ctrl+9**, canvas tabs) are app-scoped
   (never system-global) and work consistently from focused composers, popovers,
   and embedded browser panes (`WebContentsView`) while preserving browser text
   input and other browser shortcuts.
@@ -593,7 +601,13 @@ kept encrypted with the other keys (`safeStorage`, the macOS Keychain); the
 node reads its working copy, `profiles/<id>/node/node-identity.json` (`0600`).
 The node asks for this Mac's host name; when the server already has a node of
 that name, it enrolls as `<name>-2` (then `-3`, …): an existing node is never
-taken over.
+taken over. The server pins this Mac by its hardware UUID (`macos:<UUID>`),
+which stays the same on every network; a node that joined when the pin was
+the host name moves to the UUID at its next connect. Each start first asks
+the server whether it still has the node: once it was removed there (`axe node
+rm`, **Nodes** in the portal), Desktop joins this Mac again as a new node
+(names are never reused, so it gets the next suffix). The node itself
+authenticates by its own key only: it needs no API key or `AXE_TOKEN`.
 
 Turning the node off (**Settings** → **Local Node**, then **Save & Reconnect**,
 or **Save** on an idle profile) asks
@@ -634,7 +648,12 @@ permission **Axe** has under **System Settings** → **Privacy & Security** →
 
 **When the node cannot start or connect:** **Status** reads
 `Failed to start`, with the node's exit status and the error it gave below
-it (for example status 1 and `unauthorized: …`). A node that
+it. A node whose key the server no longer takes reads
+`unauthorized: the server does not take node <name>'s own key (…): the node
+was removed there or its key revoked: join this host again`; **Retry**
+joins it again. A node whose `node-identity.json` is gone and that has no
+API key reads `unauthorized: this node has no identity file (…) and no API
+key`; **Retry** puts the file back from the Keychain. A node that
 cannot reach its server keeps trying (every 1 s, doubling up to 30 s) and
 reads `Not connected`, with the reason below it. For `No route to host (os
 error 65)` the reason adds where to allow Axe in Local Network

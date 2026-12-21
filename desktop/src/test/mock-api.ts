@@ -15,7 +15,7 @@ import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from ".
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
-import type { AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, PlacementOf, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
+import type { AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
@@ -1521,6 +1521,14 @@ export class MockApi implements AxeApi {
   }
   emitNewTab(cmd: NewTabCommand) {
     for (const cb of this.newTabCbs) cb(cmd);
+  }
+  private selectTabCbs = new Set<(cmd: SelectTabCommand) => void>();
+  onSelectTab(cb: (cmd: SelectTabCommand) => void) {
+    this.selectTabCbs.add(cb);
+    return () => void this.selectTabCbs.delete(cb);
+  }
+  emitSelectTab(cmd: SelectTabCommand) {
+    for (const cb of this.selectTabCbs) cb(cmd);
   }
   private rcCbs = new Set<(id: number, call: RcUiCall) => void>();
   private rcDriveCbs = new Set<(view: RcDriveView) => void>();

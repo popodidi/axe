@@ -17,7 +17,10 @@
  * and the node reads its working copy, `node/node-identity.json` (0600,
  * `AXE_NODE_IDENTITY`).
  *
- * An enrolled node is never enrolled again: each start records the file's
+ * An enrolled node is never enrolled again while its server has it: each
+ * start first asks the server (`GET /api/nodes/<name>`, with the profile's
+ * API key) and joins again, as a new slot, only when it was removed there
+ * (its key no longer works; task 4237). Each start records the file's
  * reconnect epoch, or puts the sealed identity back if its file is gone, at
  * the highest epoch Desktop saw plus [`RESTORE_MARGIN`] (launchd may have
  * restarted the node, raising its epoch, while Desktop was not looking; the
@@ -143,6 +146,14 @@ export class NodeEnroller {
     if (e) {
       if (p.server.mode !== "remote" || origin(e.server) !== origin(p.server.url))
         throw new EnrollError(`it is enrolled as ${e.name} on ${new URL(e.server).host}: turn it off and remove it there first`);
+      if (await this.removedOnServer(p, e.name)) {
+        // Its slot is gone (removed on the server: its key no longer
+        // works), so the node would only be refused: join again as a new
+        // slot (task 4237).
+        this.d.store.dropEnrollment(p.id);
+        rmSync(file, { force: true });
+        return this.enroll(this.d.store.get(p.id) ?? p, p.server.url, file);
+      }
       this.materialize(p, file);
       return this.d.store.get(p.id) ?? p;
     }
@@ -212,6 +223,16 @@ export class NodeEnroller {
     }
     const error = (value as { error?: unknown } | null)?.error;
     return { status: res.status, value, error: typeof error === "string" ? error : `HTTP ${res.status}` };
+  }
+
+  /** Whether the server says enrolled node `name` is gone (404, or
+   * `removed`). Without the profile's API key, or unreachable, it cannot
+   * say: false. */
+  private async removedOnServer(p: Profile, name: string): Promise<boolean> {
+    if (p.server.mode !== "remote" || !p.server.tokenRef) return false;
+    const r = await this.call(p, "GET", `/api/nodes/${encodeURIComponent(name)}`);
+    if (r.status === 404) return (r.value as { code?: unknown } | null)?.code === "not_found";
+    return r.status === 200 && (r.value as { state?: unknown } | null)?.state === "removed";
   }
 
   /** A join code, or null from a server without join codes (it runs as before). */

@@ -33,7 +33,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useToast } from "@axe-os/ui";
 import { useCompanionLayout, useWindowSize } from "../companion-motion";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
-import { clampRailWidth, clampWidth, executeChatCommand, focusActiveChatComposer } from "../hud-store";
+import { clampRailWidth, clampWidth, executeChatCommand, focusActiveChatComposer, overlayLayerOpen } from "../hud-store";
 import { isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
@@ -393,7 +393,8 @@ export function Hud({
         e.preventDefault();
         store.getState().takeOver();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
-        if (railOverlay) {
+        // The narrow chat list closes after any layer drawn over it.
+        if (railOverlay && !overlayLayerOpen(store.getState())) {
           e.preventDefault();
           store.getState().setNarrowRailOpen(false);
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="chat-list-toggle"]')?.focus());

@@ -356,7 +356,8 @@
 }
 /* The wide layout's boundary: a hairline with a generous hit area that
    brightens on hover and focus. */
-.resizer {
+.resizer,
+.focusCap {
   display: none;
 }
 .note {
@@ -507,24 +508,66 @@
     display: inline-flex;
   }
   /* Focused (task 4197): the thread covers the whole surface, a rounded
-     card on its own in Full. The primary chat keeps its place and width
-     under it (scroll, draft and selection kept), hidden from pointer, Tab
-     and screen readers, as narrow. */
-  .surface[data-thread="open"][data-thread-focus] .primary,
-  .surface[data-thread-focus] .resizer {
+     card on its own in Full. The primary chat keeps its place and split
+     width under it (scroll, draft and selection kept, never reflowed),
+     hidden from pointer, Tab and screen readers, as narrow; while the card
+     grows over it (task 4245) it holds, visible. */
+  .surface[data-thread="open"][data-thread-focus]:not([data-focus-motion]) .primary,
+  .surface[data-thread-focus]:not([data-focus-motion]) .resizer {
     visibility: hidden;
   }
-  .surface[data-thread-focus] .thread,
-  .surface[data-thread-focus] .thread[data-phase] {
+  .surface:is([data-thread-focus], [data-focus-motion]) .primary {
+    flex: none;
+    width: calc(100% - clamp(var(--thread-min), var(--thread-chosen, var(--thread-width)), min(var(--thread-max), calc(100% - var(--primary-min)))));
+  }
+  .surface[data-split]:is([data-thread-focus], [data-focus-motion]) .primary {
+    width: calc(100% - var(--frame) - clamp(var(--thread-min), var(--thread-chosen, var(--thread-width)), min(var(--thread-max), calc(100% - var(--primary-min)))));
+  }
+  /* Its own stacking context while it shows under the moving card: its
+     header (z-index 4) never paints over the thread. */
+  .surface[data-focus-motion] .primary {
+    isolation: isolate;
+  }
+  .surface:is([data-thread-focus], [data-focus-motion]) .thread,
+  .surface:is([data-thread-focus], [data-focus-motion]) .thread[data-phase] {
     position: absolute;
     inset: 0;
     z-index: 3;
     width: auto;
+  }
+  .surface[data-thread-focus] .thread {
     /* As wide as the chat it covers: the chat's lane and composer insets. */
     --composer-inset: var(--composer-inset-wide);
   }
   .surface[data-thread-focus] .thread .stream {
     padding-inline: var(--lane-pad);
+  }
+  /* Shrinking back (task 4245): the card still covers the surface, its
+     content already at the split width against the right edge, so nothing
+     moves when the split takes over. */
+  .surface[data-focus-motion="out"] .thread > .threadInner {
+    flex: none;
+    align-self: flex-end;
+    width: var(--focus-inner-w);
+  }
+  /* The moving left end of the card (thread-focus-motion.ts): the card's
+     edge, corners and shadow, clipped to one corner radius on the right
+     where the thread's own clip takes over. */
+  .focusCap {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 3;
+    width: calc(var(--companion-radius-full) + var(--focus-cap-tail));
+    border: var(--border-subtle);
+    border-radius: var(--companion-radius-full);
+    background: var(--surface-overlay);
+    box-shadow: var(--shadow-docked);
+    clip-path: inset(calc(-1 * var(--focus-cap-tail)) var(--focus-cap-tail) calc(-1 * var(--focus-cap-tail)) calc(-1 * var(--focus-cap-tail)));
+    display: block;
+    pointer-events: none;
+    will-change: transform;
   }
 }
 

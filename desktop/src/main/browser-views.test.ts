@@ -435,6 +435,44 @@ describe("BrowserViewManager", () => {
     expect(received).toEqual(["toggle_chat_visibility", "toggle_chat_layout"]);
   });
 
+  it("forwards Cmd/Ctrl+1..9 from a focused browser pane (Control Plane, Grafana) so the page never sees them", async () => {
+    const createdViews: FakeView[] = [];
+    const received: number[] = [];
+    const mgr = new BrowserViewManager({
+      getActiveProfileId: () => "prof_1",
+      getServerUrl: () => "http://127.0.0.1:8790",
+      requestTunnelAuthHandoff: async () => ({ ok: false, status: 404, error: "nope" }),
+      emit: () => {},
+      onSelectTab: (tab) => received.push(tab),
+      createView: (partition) => {
+        const v = new FakeView(partition);
+        createdViews.push(v);
+        return v;
+      },
+      configurePartition: () => {},
+    });
+    await mgr.mount("pane_a", { url: "https://grafana.example/d/1", visible: true, bounds: { x: 0, y: 0, width: 400, height: 300 } });
+    const mod = process.platform === "darwin" ? { meta: true, control: false } : { meta: false, control: true };
+    const wc = createdViews[0].webContents;
+
+    for (let n = 1; n <= 9; n++) {
+      const p = vi.fn();
+      wc.emit("before-input-event", { preventDefault: p }, { type: "keyDown", key: String(n), code: `Digit${n}`, ...mod, shift: false, alt: false });
+      expect(p).toHaveBeenCalledTimes(1);
+    }
+    // Auto-repeat is swallowed but not re-dispatched; keyUp, plain digits and Shift pass through to the page.
+    const rep = vi.fn();
+    wc.emit("before-input-event", { preventDefault: rep }, { type: "keyDown", key: "2", code: "Digit2", ...mod, shift: false, alt: false, isAutoRepeat: true });
+    expect(rep).toHaveBeenCalledTimes(1);
+    const plain = vi.fn();
+    wc.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "1", code: "Digit1", meta: false, control: false, shift: false, alt: false });
+    wc.emit("before-input-event", { preventDefault: plain }, { type: "keyUp", key: "1", code: "Digit1", ...mod, shift: false, alt: false });
+    wc.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "!", code: "Digit1", ...mod, shift: true, alt: false });
+    expect(plain).not.toHaveBeenCalled();
+
+    expect(received).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
   it("validates Control Plane Set-Cookie parsing and origin/subframe cookie non-disclosure", () => {
     expect(canonicalOrigin("http://axe.test:8790/tasks/1")).toBe("http://axe.test:8790");
     expect(canonicalOrigin("http://user:pass@axe.test/")).toBeNull();

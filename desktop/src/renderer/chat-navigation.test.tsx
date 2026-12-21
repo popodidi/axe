@@ -372,6 +372,75 @@ describe("Desktop chat navigation, sidebar page, ordering, resize, and animation
     expect(hud.getState().form).toBe("full");
   });
 
+  it("closes a preview modal, ⌘K or title popover over the thread page on the first Escape, then the page on the next", async () => {
+    const mock = setupMockWithThreads();
+    const hud = createHud({ form: "full", chatId: 1 });
+    render(<App api={mock} hud={hud} />);
+    fireEvent.click(await screen.findByTestId("all-threads-1"));
+    await screen.findByTestId("sidebar-threads-page");
+
+    // Preview modal opened from chat, focus left in the thread page filter.
+    screen.getByTestId("sidebar-threads-search").focus();
+    act(() => hud.getState().setPreview({ kind: "task", taskId: 7, target: "task:7" }));
+    await screen.findByTestId("preview-modal");
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
+    expect(hud.getState().preview).toBeNull();
+    expect(screen.getByTestId("sidebar-threads-page")).toBeTruthy();
+    expect(hud.getState().railPage).not.toBeNull();
+
+    // The same Escape pressed inside the page (its own key handler) also yields.
+    act(() => hud.getState().setPreview({ kind: "task", taskId: 7, target: "task:7" }));
+    await screen.findByTestId("preview-modal");
+    fireEvent.keyDown(screen.getByTestId("sidebar-threads-search"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
+    expect(screen.getByTestId("sidebar-threads-page")).toBeTruthy();
+
+    // ⌘K over the page closes first.
+    act(() => hud.getState().setCmdk(true));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(hud.getState().cmdk).toBe(false);
+    expect(screen.getByTestId("sidebar-threads-page")).toBeTruthy();
+
+    // A title popover over the page closes first.
+    fireEvent.click(screen.getByTestId("chat-title-trigger"));
+    const popover = await screen.findByTestId("scoped-thread-popover");
+    fireEvent.keyDown(popover, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("scoped-thread-popover")).toBeNull());
+    expect(screen.getByTestId("sidebar-threads-page")).toBeTruthy();
+
+    // Nothing left over the page: Escape pops it, Full stays.
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("sidebar-threads-page")).toBeNull(), { timeout: 1000 });
+    expect(hud.getState().railPage).toBeNull();
+    expect(hud.getState().form).toBe("full");
+  });
+
+  it("closes a preview modal over the narrow chat list overlay before the list", async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 700;
+    try {
+      const mock = setupMockWithThreads();
+      const hud = createHud({ form: "full", chatId: 1 });
+      render(<App api={mock} hud={hud} />);
+      await screen.findByTestId("chat-surface");
+      act(() => hud.getState().setNarrowRailOpen(true));
+      await screen.findByTestId("all-threads-1");
+      act(() => hud.getState().setPreview({ kind: "task", taskId: 7, target: "task:7" }));
+      await screen.findByTestId("preview-modal");
+
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
+      expect(hud.getState().narrowRailOpen).toBe(true);
+
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(hud.getState().narrowRailOpen).toBe(false);
+      expect(hud.getState().form).toBe("full");
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
   it("keeps the all-threads page, filter and selected thread across Full <-> Side and hide -> show; Home stays Home", async () => {
     const mock = setupMockWithThreads();
     const hud = createHud({ form: "full", chatId: 1 });

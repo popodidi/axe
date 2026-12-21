@@ -6,14 +6,19 @@
  *   active tab is empty. Never closes the app window.
  * - `createCanvasTabCommand`: creates and selects a fresh blank canvas tab and
  *   reveals the canvas alongside chat (`full` -> `side`) if Full-area chat hid it.
+ * - `selectCanvasTabCommand`: `Cmd/Ctrl+1..8` selects the Nth tab, `Cmd/Ctrl+9`
+ *   the last; a number beyond the open tab count does nothing. Works from text
+ *   inputs (composer) and focused child views, and reveals a canvas hidden by
+ *   Full-area chat when it switches.
  *
  * Shared by:
- * - Main IPC (`window.axe.onCloseActivePane`, `window.axe.onNewTab`: native File
- *   menu, Main `before-input-event` Cmd/Ctrl-W & Cmd/Ctrl-T, and focused child
+ * - Main IPC (`window.axe.onCloseActivePane`, `window.axe.onNewTab`,
+ *   `window.axe.onSelectTab`: native File menu, Main `before-input-event`
+ *   Cmd/Ctrl-W, Cmd/Ctrl-T & Cmd/Ctrl+1..9, and focused child
  *   `WebContentsView`s)
  * - Renderer `keydown` fallback (when running outside Electron Main, e.g. browser lab)
  */
-import type { CloseActivePaneCommand, NewTabCommand } from "../../shared/ipc";
+import type { CloseActivePaneCommand, NewTabCommand, SelectTabCommand } from "../../shared/ipc";
 import { collectPaneIds, hasPane } from "../../shared/canvas/split-tree";
 import type { Form, HudStore } from "../hud-store";
 import type { WorkspaceStoreApi } from "../workspace-store";
@@ -122,6 +127,32 @@ export function createCanvasTabCommand(opts: {
   if (hasBlockingModal(doc)) return false;
 
   store.getState().createTab({ activate: true });
+
+  // Reveal canvas alongside chat if full-chat hid it.
+  if (hudStore && hudStore.getState().form === "full") {
+    hudStore.getState().setForm("side");
+  }
+  return true;
+}
+
+export function selectCanvasTabCommand(opts: {
+  cmd: SelectTabCommand;
+  store: WorkspaceStoreApi;
+  hudStore?: HudStore | null;
+  activeProfileId: string | null;
+  loading: boolean;
+  doc?: Document;
+}): boolean {
+  const { cmd, store, hudStore, activeProfileId, loading, doc = document } = opts;
+
+  if (loading) return false;
+  if (cmd.profileId !== null && cmd.profileId !== activeProfileId) return false;
+  if (hasBlockingModal(doc)) return false;
+
+  const s = store.getState();
+  const target = cmd.tab === 9 ? s.tabs[s.tabs.length - 1] : s.tabs[cmd.tab - 1];
+  if (!target) return false;
+  if (target.id !== s.activeTabId) s.selectTab(target.id);
 
   // Reveal canvas alongside chat if full-chat hid it.
   if (hudStore && hudStore.getState().form === "full") {

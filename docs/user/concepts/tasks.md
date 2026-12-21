@@ -20,7 +20,7 @@ what changed.
 
 | State | Meaning |
 |---|---|
-| `pending` | Eligible to run; the node claims it and starts or resumes its session |
+| `pending` | Eligible to run; a node takes it (pushed by the server, or claimed when polling) and starts or resumes its session |
 | `in_progress` | A session is working on it |
 | `escalated` | A hold for a human decision; resumes only when set back to `pending` (or `axe task approve`) |
 | `blocked` | A non-human external wait; also resumed explicitly |

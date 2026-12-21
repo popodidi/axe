@@ -82,6 +82,10 @@ class FakeView implements ComponentViewLike {
     },
   };
 
+  emit(event: string, ...args: unknown[]): void {
+    for (const l of this.listeners.get(event) ?? []) l(...args);
+  }
+
   setBounds(bounds: { x: number; y: number; width: number; height: number }): void {
     this.bounds = bounds;
   }
@@ -194,6 +198,51 @@ describe("ComponentViewManager", () => {
       expect(tampered.status).toBe(409);
       expect(tampered.error).toMatch(/integrity mismatch/i);
     }
+    hub.dispose();
+  });
+
+  it("forwards Cmd/Ctrl+1..9 from a focused generated component view", async () => {
+    const hub = makeHub();
+    const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
+    const sha = sha256Hex(code);
+    let view!: FakeView;
+    const received: number[] = [];
+    const mgr = new ComponentViewManager({
+      hub,
+      fetchDoc: async () => ({ ok: false, status: 404, error: "unused" }),
+      fetchBlobBytes: async (s) => (s === sha ? { ok: true, value: Buffer.from(code, "utf8") } : { ok: false, status: 404, error: "missing" }),
+      preloadPath: "/fake/component-sandbox.cjs",
+      emit: () => {},
+      onSelectTab: (tab) => received.push(tab),
+      createView: () => {
+        view = new FakeView();
+        return view;
+      },
+      configurePartition: () => {},
+      createChannel: () => ({ port1: new FakePort(), port2: {} }),
+    });
+    mgr.attachWindow({ addChildView: () => {}, removeChildView: () => {} });
+    const mounted = await mgr.mount("pane_1", {
+      manifest: makeManifest(code),
+      configRev: 1,
+      config: { since: "7d" },
+      bindings: {},
+      theme: "dark",
+      reducedMotion: false,
+      focused: true,
+      visible: true,
+      bounds: { x: 0, y: 0, width: 400, height: 300 },
+    });
+    expect(mounted.ok).toBe(true);
+    const mod = process.platform === "darwin" ? { meta: true, control: false } : { meta: false, control: true };
+    const p = vi.fn();
+    view.emit("before-input-event", { preventDefault: p }, { type: "keyDown", key: "3", code: "Digit3", ...mod, shift: false, alt: false });
+    view.emit("before-input-event", { preventDefault: p }, { type: "keyDown", key: "9", code: "Digit9", ...mod, shift: false, alt: false });
+    expect(p).toHaveBeenCalledTimes(2);
+    const plain = vi.fn();
+    view.emit("before-input-event", { preventDefault: plain }, { type: "keyDown", key: "3", code: "Digit3", meta: false, control: false, shift: false, alt: false });
+    expect(plain).not.toHaveBeenCalled();
+    expect(received).toEqual([3, 9]);
     hub.dispose();
   });
 

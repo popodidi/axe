@@ -24,6 +24,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Changes and fixes
 
+- **Axe Desktop's local node keeps its node on a Mac that changes networks.** A Mac node's machine id is now its hardware UUID (`macos:<UUID>`) instead of its host name, which macOS changes with the network: a Desktop node that joined on one network was refused as "another machine" on another. The server moves a node pinned by its host name to the UUID at its next connect. A node whose key the server no longer takes (removed, key revoked) now says so instead of asking for `AXE_TOKEN`, as does one whose identity file is missing, and Desktop joins this Mac again on **Retry** once its node was removed on the server. See [Axe Desktop](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md#5b-a-local-node-on-a-remote-server).
 - **`axe routine list --json`.** `axe routine list` now prints one line per routine (id, name, state, cron and zone, next run, owner, latest task, labels) like the other list commands; `--json` prints the JSON array it printed before, so scripts that parse its output add `--json`. See [Routine](https://github.com/popodidi/axe/blob/main/docs/user/primitives/routine.md).
 
 - **Renaming a chat or thread no longer bumps it.** A title change (the owner's, or a bot naming its thread) keeps the chat's last-activity time and its place in the list; only messages, member, wake and archive changes move it up. See [axe chat](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md#api).

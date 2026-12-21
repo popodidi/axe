@@ -101,7 +101,9 @@ composer), ⌘⇧B / Ctrl+Shift+B Side/Full (from Hidden: opens Full), ⌘.
 `takeOver`, Esc closes the topmost layer (a focused thread returns beside
 the main chat, Full returns to Side; docked/hidden never hide chat). In Full,
 the thread bar's focus button (`threadFocus`) gives the open thread the whole
-chat area, the main chat kept mounted under it.
+chat area, the main chat kept mounted under it at its split width; the card's
+left edge glides between the two on the compositor
+(`src/renderer/thread-focus-motion.ts`).
 
 - Geometry (`src/renderer/companion-geometry.ts`): Hidden sits off-edge beside
   `side` with zero workspace gutter and no hit region; Full fills the inset

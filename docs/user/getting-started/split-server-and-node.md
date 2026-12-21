@@ -13,8 +13,9 @@ first task with no model, and a bot created from the CLI. `axe <command>
 
 The starter config adds a `stub` agent for the model-free task below, with
 its runtime (`~/.config/axe/runtimes/stub/runtime.toml`), and
-has the node check for new tasks every 5 seconds (`poll_seconds`; 60
-without it):
+sets the node's tick to 5 seconds (`poll_seconds`; 60 without it); the
+server pushes ready tasks to the node
+([Architecture](../concepts/architecture.md)):
 
 ```sh
 axe init      # writes ~/.config/axe/config.toml with a `stub` agent (no model) and its runtime
@@ -62,8 +63,8 @@ that node; `axe node list` shows each node, and `axe bot add --file F --node
 laptop` (or `axe bot set NAME --node laptop --why …`) puts a bot's work
 there ([Nodes](../reference/api.md#nodes)). With one node, `bot add` and
 `runtimes add` need no `--node`; with several, they name the node, and a
-bot uses only the runtimes of its own node
-([Node binding](../reference/api.md#node-binding)). `axe bot list`,
+bot's work runs only on its allowed nodes (`axe bot set NAME --allow-node
+ID`), with their runtimes ([Node binding](../reference/api.md#node-binding)). `axe bot list`,
 `axe service list` and `axe tunnel list` show each one's node and take
 `--node ID`; `axe runtimes list` shows every node's runtimes, grouped.
 Replacing a machine is `axe node migrate OLD NEW --why …` (`--dry-run`

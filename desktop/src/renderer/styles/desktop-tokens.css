@@ -203,6 +203,9 @@
   --thread-max: 720px;
   --primary-min: 360px;
   --resizer-hit: 9px;
+  /* Thread focus motion: how far past the card its moving clip keeps (the
+     docked shadow's reach, thread-focus-motion.ts). */
+  --focus-cap-tail: 48px;
   /* Message bubbles: solid, one step off the card in either theme. */
   --bubble-own: var(--surface-3);
   --bubble-bot: var(--surface-1);
