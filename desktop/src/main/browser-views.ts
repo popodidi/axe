@@ -6,8 +6,11 @@
  * - Each profile uses its own persistent Electron session partition
  *   (`persist:axe-browser-<profileId>`), strictly isolated from `defaultSession`
  *   and from other profiles.
- * - Every `WebContentsView` uses `WEB_PREFERENCES` with NO preload script:
- *   external web content never sees `window.axe`, hub IPC, Node, or bearer tokens.
+ * - Every `WebContentsView` uses `WEB_PREFERENCES`; its only preload is the
+ *   sealing bridge (`preloadPath`, `preload/browser-pane.ts`), which offers
+ *   the connected server's Control Plane `window.axeDesktop.seal` and nothing
+ *   else: external web content never sees `window.axe`, hub IPC, Node, or
+ *   bearer tokens.
  * - `defaultSession`'s strict renderer CSP is never weakened.
  * - Host-controlled scheme allowlist (`http:`/`https:` only, no embedded creds)
  *   enforced on initial load, `will-navigate`, `will-redirect`, and
@@ -48,7 +51,7 @@ import {
 } from "../shared/browser";
 import type { Result } from "../shared/ipc";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
-import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
+import { isChildViewAppKey, isClosePaneShortcut, isFocusAddressShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { WEB_PREFERENCES } from "./security";
 
 export interface BrowserWebContentsLike {
@@ -63,6 +66,7 @@ export interface BrowserWebContentsLike {
   stop(): void;
   isDestroyed(): boolean;
   isFocused?(): boolean;
+  focus?(): void;
   capturePage?(rect?: Electron.Rectangle): Promise<NativeImage>;
   close?: () => void;
   destroy?: () => void;
@@ -127,10 +131,16 @@ export interface BrowserViewManagerDeps {
   onChatShortcut?: (command: ChatShortcutCommand) => void;
   /** Dispatched when the user presses Cmd/Ctrl+1..9 while a browser child view is focused. */
   onSelectTab?: (tab: TabNumber) => void;
+  /** An app chord (`isChildViewAppKey`: Cmd/Ctrl+K, Cmd/Ctrl+., pane focus/resize) pressed in a focused page. */
+  onAppKey?: (input: BeforeInputLike) => void;
+  /** Cmd/Ctrl+L in a focused page: Main moves keyboard focus to the host so its address field can take it. */
+  focusHost?: () => void;
   /** Called after destroying a focused child view so Main can restore host window focus. */
   onFocusedViewDestroyed?: () => void;
+  /** The panes' preload (`preload/browser-pane.cjs`: the Control Plane's sealing bridge); none without. */
+  preloadPath?: string;
   /** Injectable factory for unit tests; defaults to real Electron `WebContentsView`. */
-  createView?: (partition: string) => BrowserViewLike;
+  createView?: (partition: string, preloadPath?: string) => BrowserViewLike;
   /** Injectable session hardening hook; defaults to Electron `session.fromPartition`. */
   configurePartition?: (partition: string) => void;
   /** Injectable cookie & webRequest partition controller; defaults to Electron `session.fromPartition`. */
@@ -291,12 +301,14 @@ function createDefaultPartitionController(
   };
 }
 
-function defaultCreateView(partition: string): BrowserViewLike {
-  // Explicitly NO preload script: external web has zero hub/privileged IPC.
+function defaultCreateView(partition: string, preloadPath?: string): BrowserViewLike {
+  // No app preload: external web has zero hub/privileged IPC. The sealing
+  // bridge's preload asks Main before it offers the page anything.
   return new WebContentsView({
     webPreferences: {
       ...WEB_PREFERENCES,
       partition,
+      ...(preloadPath ? { preload: preloadPath } : {}),
     },
   }) as unknown as BrowserViewLike;
 }
@@ -405,7 +417,7 @@ export class BrowserViewManager {
         this.configuredPartitions.add(partition);
       }
       const create = this.deps.createView ?? defaultCreateView;
-      const view = create(partition);
+      const view = create(partition, this.deps.preloadPath);
       const zoomFactor = clampBrowserZoom(opts.zoomFactor ?? 1);
       const bounds = opts.bounds ?? EMPTY_BOUNDS;
       const visible = opts.visible ?? true;
@@ -596,6 +608,10 @@ export class BrowserViewManager {
         }
         return this.authenticateControlPlanePane(managed, currentUrl);
       }
+      case "focus":
+        // Keyboard focus back to the page; nothing about the page changed.
+        wc.focus?.();
+        return { ok: true, value: managed.state };
       case "stop":
         wc.stop();
         managed.state = { ...managed.state, loading: false };
@@ -701,6 +717,15 @@ export class BrowserViewManager {
   }
 
   /** Returns the pane ID of the currently focused visible browser child view, if any. */
+  /** Whether `contents` are a live pane's web contents (the sealing bridge's sender check). */
+  isPaneContents(contents: unknown): boolean {
+    if (!contents) return false;
+    for (const m of this.views.values()) {
+      if (m.view.webContents === contents && !m.view.webContents.isDestroyed()) return true;
+    }
+    return false;
+  }
+
   getFocusedPaneId(): string | null {
     for (const m of this.views.values()) {
       if (m.attached && m.state.visible && !m.view.webContents.isDestroyed() && m.view.webContents.isFocused?.()) {
@@ -1199,6 +1224,20 @@ export class BrowserViewManager {
           if (!inp.isAutoRepeat) {
             this.deps.onChatShortcut?.(chatCmd);
           }
+          return;
+        }
+        // Overlay (preview modal) views paint above the app's layers: they keep Escape/Cmd-W only.
+        if (!managed.overlay && isFocusAddressShortcut(inp)) {
+          (e as { preventDefault(): void }).preventDefault();
+          if (!inp.isAutoRepeat) {
+            this.deps.focusHost?.();
+            this.deps.emit({ type: "focus_address", paneId });
+          }
+          return;
+        }
+        if (!managed.overlay && isChildViewAppKey(inp)) {
+          (e as { preventDefault(): void }).preventDefault();
+          this.deps.onAppKey?.(inp);
           return;
         }
       }

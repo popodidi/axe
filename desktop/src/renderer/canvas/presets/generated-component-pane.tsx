@@ -12,6 +12,11 @@
  * semver. The header's Reload re-fetches the store manifest and remounts; when
  * the manifest doc moves past the mounted bundle, an "Update available" pill
  * offers the same reload instead of swapping the view mid-read.
+ *
+ * Removal: when the manifest doc leaves the store (`docs.list` on its path
+ * comes back empty), the pane hides the view and shows a calm "removed"
+ * state; the workspace then leaves the cached manifest out of what it saves,
+ * so the next start prunes the pane and collapses its split.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@axe-os/ui";
@@ -48,6 +53,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
   const [visible, setVisible] = useState<boolean>(host.visible);
   const [reloading, setReloading] = useState(false);
   const [storeDocContent, setStoreDocContent] = useState<string | undefined>(undefined);
+  const [removed, setRemoved] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const lastBoundsRef = useRef<ComponentBounds | null>(null);
@@ -63,7 +69,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
   const missingManifestError = !manifest ? `Manifest for component ${pane.componentId} is not registered.` : null;
   const effectiveError = missingManifestError ?? mountError ?? compState?.error ?? null;
   const hasError = !!effectiveError || compState?.status === "error" || compState?.status === "crashed";
-  const shouldShowNative = visible && !hasError;
+  const shouldShowNative = visible && !hasError && !removed;
 
   // Watch the store manifest doc so the header can offer a newer bundle.
   useEffect(() => {
@@ -72,7 +78,25 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
       if (snap.status === "ready" && snap.doc) setStoreDocContent(snap.doc.content);
     });
   }, [host, manifestDocPath]);
-  const updateAvailable = !!manifest && isStoreManifestUpdate(manifest, storeDocContent);
+  const updateAvailable = !removed && !!manifest && isStoreManifestUpdate(manifest, storeDocContent);
+
+  // Watch whether the manifest doc is still in the store (Topic::Docs refreshes it).
+  useEffect(() => {
+    if (!manifestDocPath) return;
+    return host.hub.subscribe({ kind: "docs.list", prefix: manifestDocPath }, (snap) => {
+      if (snap.status === "ready") setRemoved(!snap.docs.some((d) => d.path === manifestDocPath));
+    });
+  }, [host, manifestDocPath]);
+  useEffect(() => {
+    workspace.getState().setStoreComponentRemoved(pane.componentId, removed);
+    if (removed) {
+      host.setReadiness("stale", "Removed from the store");
+      host.setTitle(manifest?.title ?? pane.componentId, { text: "Removed", tone: "neutral" });
+    } else if (manifest && mountedRef.current) {
+      host.setReadiness("ready");
+      host.setTitle(manifest.title, { text: `v${manifest.version}`, tone: "info" });
+    }
+  }, [host, manifest, pane.componentId, removed, workspace]);
 
   // Re-fetch the store manifest (when the pane has one) and remount.
   const reload = useCallback(async () => {
@@ -275,7 +299,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
     );
   }
 
-  const headerActions = (
+  const headerActions = removed ? null : (
     <>
       {updateAvailable && (
         <button
@@ -308,7 +332,21 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
     <div className={styles.root} data-testid={`generated-component-${pane.paneId}`} data-status={compState?.status ?? "loading"}>
       <PaneHeaderSlot extraActions={headerActions} />
       <div ref={viewportRef} className={styles.viewport} data-testid={`generated-viewport-${pane.paneId}`}>
-        {hasError && (
+        {removed && (
+          <div className={styles.fallback} data-testid={`generated-removed-${pane.paneId}`} role="status">
+            <div className={styles.removedCard}>
+              <div className={styles.removedTitle}>
+                <span className={styles.removedDot} aria-hidden="true" />
+                Removed from the store
+              </div>
+              <div className={styles.fallbackDetail}>
+                {manifest?.title ?? pane.componentId} is no longer saved. This pane closes the next time Desktop starts; the
+                rest of the canvas stays as it is.
+              </div>
+            </div>
+          </div>
+        )}
+        {!removed && hasError && (
           <div className={styles.fallback} data-testid={`generated-error-${pane.paneId}`} role="alert">
             <div className={styles.fallbackTitle}>
               {compState?.status === "crashed" ? "Component process stopped" : "Component error"}

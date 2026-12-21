@@ -257,6 +257,20 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Browser ↗** in a browser pane toolbar) still opens the portal in your system
   browser, the other route to [What to set up next](progressive-setup.md).
 
+#### The Control Plane in a pane
+
+A runtime sign-in in the Control Plane seals its code or key through
+Desktop, so it needs no form page even on a plain `http` server, which gives
+the page no WebCrypto
+([Runtimes from the portal](runtimes-from-the-portal.md)). Each browser
+pane loads a small preload (`desktop/src/preload/browser-pane.ts`) that asks
+Main whether the page may seal; only the main frame of the connected
+server's Control Plane origin gets `window.axeDesktop.seal`, and Main checks
+the sender again on every call (`desktop/src/main/pane-seal.ts`). Main
+verifies the form's signed spec and seals the values with the same code as
+first-run setup (`desktop/src/shared/sealing.ts`); only the sealed reply goes
+back to the page, which sends it to the server. Other pages get nothing.
+
 ### The window: chrome, workspace and companion
 
 The window has three layers (`desktop/src/renderer/app.tsx`):
@@ -311,11 +325,14 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     wraps the existing chat surface with sending preserved. `axe.browser` hosts
     the authenticated Control Plane, ordinary websites, and `tunnel:` POCs in
     Main-managed isolated `WebContentsView`s (`persist:axe-browser-<profile>`,
-    zero hub/privileged IPC in external web pages) with a unified single-row
+    zero hub/privileged IPC in external web pages; the Control Plane alone may
+    seal a sign-in through Desktop, [below](#the-control-plane-in-a-pane)) with a unified single-row
     pane header combining back/forward/reload (stop while loading), a quiet
     unfocused address display (HTTPS/HTTP indicator, clear domain, dimmer
-    clipped path) that reveals the full editable URL on focus (**Enter** to
-    navigate, **Esc** to restore), keyboard per-pane zoom (**⌘+** / **⌘=**,
+    clipped path) that reveals the full editable URL on focus (**⌘L** /
+    **Ctrl+L** from the page focuses and selects it, as in a web browser;
+    **Enter** navigates and **Esc** restores it, each handing the keyboard back
+    to the page), keyboard per-pane zoom (**⌘+** / **⌘=**,
     **⌘-**, **⌘0**; **Ctrl** on Linux/Windows, `50%–200%` without zooming the
     rest of the app), origin-scoped Control Plane session handoff with sign-in
     recovery, read-only tunnel metadata/expiry states, host-controlled
@@ -325,7 +342,13 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     narrow widths), and automatic modal/overlay occlusion hiding so dialogs,
     ⌘K, and RC consent are never obscured (the page steps aside only while a
     dialog or menu actually covers the canvas, and reloads in place after a
-    profile **Retry** or reconnect).
+    profile **Retry** or reconnect). App shortcuts work while a web page (the
+    Control Plane included) or a generated component has focus: **⌘K**,
+    **⌘B**, **⌘⇧B**, **⌘T**, **⌘W**, **⌘1**–**⌘9**, **⌘.**,
+    **⌘⌥←/→/↑/↓** and **⌘⌃←/→/↑/↓** (**Ctrl** on Linux/Windows) act on the
+    app and never reach the page. Every other key is the page's, including
+    **⌘D**, **⌘[** / **⌘]** and **⌘⇧Z**, which the app leaves to a focused
+    page as it does to a text field.
   - **Read-only overviews** (`desktop/src/renderer/canvas/presets/`), opened
     from **⌘K** (**Tasks**, **Cost & Usage**) or with `workspace.pane.open`,
     with no action buttons (chat stays where you change things):
@@ -463,21 +486,26 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   companion is full-area, docked left/right, hidden, or resized) over a scrim;
   selecting a normal chat, thread, or bot reveals chat when hidden (while canvas
   `axe.chat` panes stay independent), and blocking app dialogs stay above it.
-  - Type any text to search bots, threads, chats, tasks, docs, blobs,
-    **Control Plane**, and the **Tasks** and **Cost & Usage** overviews
-    (typing `tasks`, `board`, `cost` or `usage` offers them; choosing one
-    focuses the one already open in the tab, else opens it beside the
-    focused pane, or in a new tab with **⌘↵** / **⌘-click**) together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
-    metadata-only search, including `#<id>` task lookups), or pick a filter from
-    the quiet filter row below the input (**Bots**, **Threads**, **Tasks**, plus
-    **More** for **Docs** and **Blobs**) or type a leading prefix
-    (case-insensitive, singular or plural):
+  - Type any text to search bots, threads, chats, tasks, docs, blobs, store
+    components, **Control Plane**, and the **Tasks** and **Cost & Usage**
+    overviews (typing `tasks`, `board`, `cost` or `usage` offers them; choosing
+    one focuses the one already open in the tab, else opens it beside the
+    focused pane, or in a new tab with **⌘↵** / **⌘-click**) together (backed
+    by permission-scoped `GET /api/chats` and `GET /api/search` metadata-only
+    search, including `#<id>` task lookups, and the `components/` doc
+    listing), or pick a filter from the quiet filter row below the input
+    (**Bots**, **Threads**, **Tasks**, plus **More** for **Docs**, **Blobs**
+    and **Components**) or type a leading prefix (case-insensitive, singular
+    or plural):
     - `bot:` / `bots:` lists bot/direct chats (including bots with no chat yet).
     - `thread:` / `threads:` lists threads and searches thread titles and
       parent-bot context.
     - `task:` / `tasks:` lists tasks (including `#<id>` lookup).
     - `doc:` / `docs:` lists docs.
     - `blob:` / `blobs:` lists blobs.
+    - `component:` / `components:` lists the store components (see
+      [Store components](#store-components) below) by title and id; picking
+      one mounts it in a canvas pane (**⌘Enter** for a new tab).
   - Selecting a suggestion or typing a recognized prefix at filter position
     commits an atomic filter pill ahead of an independent free-text query;
     selecting another filter replaces the active pill. Press **Backspace** at
@@ -924,8 +952,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   `rc_occluded`, and images (capped at 8 MiB) are uploaded directly to the
   private `axe blob` store.
 - **Generated canvas components (`canvas.component.v1`):** store-hosted
-  components (`doc:canvas/components/<id>.json` referencing an immutable
-  `blob:<sha256>` entry) run in isolated out-of-process `WebContentsView`s on
+  components (a manifest doc such as `doc:components/<id>/manifest.json`
+  referencing an immutable `blob:<sha256>` entry; see
+  [Store components](#store-components)) run in isolated out-of-process `WebContentsView`s on
   ephemeral partitions with strict all-channel CSP, outbound network/navigation
   blocking, and a host-authorized read-only `MessagePort` Shared Data Hub
   bridge. Desktop enforces host-owned trust tiers and rejects forged `axe.*`
@@ -956,6 +985,37 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
   lifecycle events, ending with `offline` if Desktop disconnects or
   `rc_ended` if the watcher's lease ends.
+
+### Store components
+
+A component saved for everyone on the instance lives in the store as two
+things: its bundle, an immutable blob (`axe blob add bundle.js`), and its manifest doc at
+`components/<id>/manifest.json` whose `entry.ref` is `blob:<sha256>` and
+whose `id` matches the folder (`axe doc set components/<id>/manifest.json manifest.json`).
+There is no component registry or table on the server: the docs and blobs
+carry the same permission as any other doc (`doc.rw`, `blob.rw`), so the
+owner, bots and task runs can all publish, read and iterate on them, and
+`axe doc log` keeps every version (`desktop/src/shared/canvas/store-components.ts`).
+
+- **Discovery:** Desktop lists `GET /api/docs?prefix=components` through its
+  data hub (`docs.list`, refreshed whenever the server reports a docs
+  change), reads each `components/<id>/manifest.json` and keeps the valid
+  `canvas.component.v1` store manifests; they show in **⌘K** under the
+  **Components** filter and in unfiltered search
+  (`desktop/src/renderer/canvas/store-components.ts`).
+- **Opening:** picking one in **⌘K**, **⌘-clicking** a
+  `doc:components/<id>/manifest.json` ref, or **Open in pane** / **New tab**
+  in the Preview Modal of that ref mounts the component itself (a plain
+  click still previews the manifest doc, and other docs in the folder open
+  as docs). The pane keeps the ref as its manifest, so **Reload** and
+  **Update available** follow later saves (`desktop/src/renderer/link-router.ts`).
+- **Removal:** `axe doc rm components/<id>` takes the manifest out of the
+  store (its history stays). An open pane then hides the component and
+  shows a calm **Removed** state with no actions; it comes back by itself
+  if the manifest returns. Desktop stops saving that component with the
+  workspace, so on the next start the pane is dropped and its split
+  collapses onto its neighbour, keeping the rest of the layout. Bundle
+  blobs are immutable and stay.
 
 ## 6. Updates and Check for Updates
 

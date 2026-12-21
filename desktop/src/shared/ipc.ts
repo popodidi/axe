@@ -242,6 +242,8 @@ export type AxeApi = {
   onChatShortcut?(cb: (cmd: ChatShortcutEvent) => void): () => void;
   /** Canonical select-canvas-tab command from Main (Cmd/Ctrl+1..9 in the host window or a focused child view). */
   onSelectTab?(cb: (cmd: SelectTabCommand) => void): () => void;
+  /** An app chord Main claimed from a focused child view, to replay as a window `keydown`. */
+  onAppKey?(cb: (ev: AppKeyEvent) => void): () => void;
   /** Moves native Electron keyboard focus back to the host window (e.g. when opening chat from a focused browser WebContentsView). */
   focusHost?(): void;
 
@@ -302,6 +304,19 @@ export type SelectTabCommand = {
 };
 
 /** Canonical app-scoped chat visibility/layout shortcut dispatched from Main to the renderer. */
+/** An app chord pressed in a focused child view (web page, Control Plane,
+ * generated component) that Main claimed for the app (`isChildViewAppKey`);
+ * the renderer replays it as a window `keydown` (task 4282). */
+export type AppKeyEvent = {
+  key: string;
+  code: string;
+  meta: boolean;
+  control: boolean;
+  shift: boolean;
+  alt: boolean;
+  repeat: boolean;
+};
+
 export type ChatShortcutEvent = {
   command: ChatShortcutCommand;
   source: "shortcut" | "child-view";
@@ -416,6 +431,7 @@ export const CH = {
   chatShortcut: "axe:chat-shortcut",
   selectTab: "axe:select-tab",
   focusHost: "axe:focus-host",
+  appKey: "axe:app-key",
   rcCall: "axe:rc-call",
   rcReply: "axe:rc-reply",
   rcState: "axe:rc-state",
@@ -906,6 +922,11 @@ export const validate = {
         const version = r.version === undefined ? undefined : text(r.version, "version", 128);
         return [{ kind: "doc.comments", path, ...(version ? { version } : {}) }] as const;
       }
+      case "docs.list": {
+        const prefix = text(r.prefix, "prefix", 512);
+        if (!prefix) throw new InvalidPayload("prefix: required");
+        return [{ kind: "docs.list", prefix }] as const;
+      }
       case "blob.meta": {
         const sha256 = text(r.sha256, "sha256", 64).toLowerCase();
         if (!SHA.test(sha256)) throw new InvalidPayload("sha256: 64 hex digits");
@@ -1044,8 +1065,8 @@ export const validate = {
   },
   browserAction(paneId: unknown, action: unknown): readonly [string, BrowserNavAction] {
     const [pid] = validate.browserPaneId(paneId);
-    if (action !== "back" && action !== "forward" && action !== "reload" && action !== "stop" && action !== "authenticate") {
-      throw new InvalidPayload("action: back, forward, reload, stop, or authenticate");
+    if (action !== "back" && action !== "forward" && action !== "reload" && action !== "stop" && action !== "authenticate" && action !== "focus") {
+      throw new InvalidPayload("action: back, forward, reload, stop, authenticate, or focus");
     }
     return [pid, action] as const;
   },
