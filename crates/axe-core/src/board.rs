@@ -1516,21 +1516,372 @@ pub fn escape(s: &str) -> String {
 }
 
 /// Text of Telegram HTML: tags dropped, the common entities decoded.
+/// Only recognized tag shapes go (see [`HTML_TAGS`]): a bare `<` in
+/// text (`a < b`) stays.
 pub(crate) fn strip_html(s: &str) -> String {
+    decode_entities(&drop_tags(s))
+}
+
+/// The tags [`strip_html`] drops: Telegram's and common HTML ones.
+/// Anything else between `<` and `>` (`Vec<String>`, `a < b > c`) is text.
+const HTML_TAGS: &[&str] = &[
+    "a",
+    "abbr",
+    "b",
+    "blockquote",
+    "br",
+    "code",
+    "del",
+    "details",
+    "div",
+    "em",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "i",
+    "img",
+    "ins",
+    "kbd",
+    "li",
+    "mark",
+    "ol",
+    "p",
+    "pre",
+    "q",
+    "s",
+    "small",
+    "span",
+    "strike",
+    "strong",
+    "sub",
+    "summary",
+    "sup",
+    "table",
+    "tbody",
+    "td",
+    "tg-emoji",
+    "tg-spoiler",
+    "th",
+    "thead",
+    "tr",
+    "u",
+    "ul",
+];
+
+/// Block tags: dropped as a line break so words on either side stay apart.
+const BLOCK_TAGS: &[&str] = &[
+    "blockquote",
+    "br",
+    "details",
+    "div",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "li",
+    "ol",
+    "p",
+    "pre",
+    "summary",
+    "table",
+    "tr",
+    "ul",
+];
+
+/// `s` with each recognized tag ([`HTML_TAGS`]) removed; the text
+/// between tags (a link's text) stays, entities untouched.
+fn drop_tags(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut in_tag = false;
-    for c in s.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' if in_tag => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
+    let mut rest = s;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        match tag_len(rest) {
+            Some((len, block)) => {
+                if block {
+                    out.push('\n');
+                }
+                rest = &rest[len..];
+            }
+            None => {
+                out.push('<');
+                rest = &rest[1..];
+            }
         }
     }
-    out.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&amp;", "&")
+    out.push_str(rest);
+    out
+}
+
+/// The byte length of the tag `s` starts with (`<b>`, `</a>`,
+/// `<a href="x">`, `<br/>`) and whether it is a block tag; None when
+/// `s` does not start with a recognized tag.
+fn tag_len(s: &str) -> Option<(usize, bool)> {
+    let b = s.as_bytes();
+    let mut i = 1;
+    if b.get(i) == Some(&b'/') {
+        i += 1;
+    }
+    let start = i;
+    while b
+        .get(i)
+        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'-')
+    {
+        i += 1;
+    }
+    let name = s[start..i].to_ascii_lowercase();
+    if !HTML_TAGS.contains(&name.as_str()) {
+        return None;
+    }
+    match b.get(i) {
+        Some(b'>') => return Some((i + 1, BLOCK_TAGS.contains(&name.as_str()))),
+        Some(b'/') if b.get(i + 1) == Some(&b'>') => {
+            return Some((i + 2, BLOCK_TAGS.contains(&name.as_str())))
+        }
+        Some(c) if c.is_ascii_whitespace() => {}
+        _ => return None,
+    }
+    // Attributes, up to the closing `>` outside quotes; a `<` or a line
+    // break before it means this was text.
+    let mut quote = None;
+    while let Some(&c) = b.get(i) {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, b'"' | b'\'') => quote = Some(c),
+            (None, b'>') => return Some((i + 1, BLOCK_TAGS.contains(&name.as_str()))),
+            (None, b'<' | b'\n') => return None,
+            (None, _) => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `s` with HTML entities decoded in one pass (`&amp;lt;` is `&lt;`):
+/// `&lt; &gt; &amp; &quot; &apos; &nbsp;` and numeric ones (`&#39;`,
+/// `&#x2014;`). An unknown or malformed one stays as written.
+fn decode_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let end = rest[1..]
+            .char_indices()
+            .take(10)
+            .find(|(_, c)| *c == ';')
+            .map(|(j, _)| j + 1);
+        let decoded = end.and_then(|e| entity(&rest[1..e]).map(|c| (c, e)));
+        match decoded {
+            Some((c, e)) => {
+                out.push(c);
+                rest = &rest[e + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn entity(name: &str) -> Option<char> {
+    Some(match name {
+        "lt" => '<',
+        "gt" => '>',
+        "amp" => '&',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => ' ',
+        _ => {
+            let n = name.strip_prefix('#')?;
+            let code = match n.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => n.parse().ok()?,
+            };
+            return char::from_u32(code).filter(|c| *c != '\0');
+        }
+    })
+}
+
+/// The longest message [`plain_text`] reads, in chars: previews are far
+/// shorter, and this bounds the work on a huge message.
+const PLAIN_INPUT_CAP: usize = 8192;
+
+/// A chat message (Telegram-style HTML or Markdown) as plain text, for
+/// one-line previews such as notification bodies: recognized HTML tags
+/// dropped (a link keeps its text), Markdown links and images as their
+/// text, emphasis, code, heading, blockquote and fence markers removed,
+/// MarkdownV2 escapes (`\.`) undone, then entities decoded. Bullet
+/// markers and line breaks stay; callers flatten whitespace.
+pub fn plain_text(s: &str) -> String {
+    let s = match s.char_indices().nth(PLAIN_INPUT_CAP) {
+        Some((i, _)) => &s[..i],
+        None => s,
+    };
+    let html = drop_tags(s);
+    let mut lines = Vec::new();
+    let mut fenced = false;
+    for line in html.lines() {
+        let t = line.trim_start();
+        if t.starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            lines.push(line.to_string());
+            continue;
+        }
+        let mut t = t;
+        loop {
+            let hashes = t.len() - t.trim_start_matches('#').len();
+            if (1..=6).contains(&hashes)
+                && t[hashes..].chars().next().is_none_or(char::is_whitespace)
+            {
+                t = t[hashes..].trim_start();
+            } else if let Some(q) = t.strip_prefix('>') {
+                t = q.trim_start();
+            } else {
+                break;
+            }
+        }
+        lines.push(inline_plain(&t.chars().collect::<Vec<_>>()));
+    }
+    decode_entities(&lines.join("\n"))
+}
+
+/// One line of Markdown without its inline markup (see [`plain_text`]).
+fn inline_plain(c: &[char]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        // MarkdownV2 escape: `\.` is `.`.
+        if c[i] == '\\' && c.get(i + 1).is_some_and(|n| n.is_ascii_punctuation()) {
+            out.push(c[i + 1]);
+            i += 2;
+            continue;
+        }
+        // Code span: its content verbatim.
+        if c[i] == '`' {
+            let n = c[i..].iter().take_while(|&&x| x == '`').count();
+            let close = (i + n..c.len()).find(|&j| {
+                c[j..].iter().take_while(|&&x| x == '`').count() == n && (j == 0 || c[j - 1] != '`')
+            });
+            match close {
+                Some(j) => {
+                    out.extend(&c[i + n..j]);
+                    i = j + n;
+                }
+                None => {
+                    out.extend(&c[i..i + n]);
+                    i += n;
+                }
+            }
+            continue;
+        }
+        // Link `[t](u)` or image `![t](u)`: its text.
+        let at = if c[i] == '!' && c.get(i + 1) == Some(&'[') {
+            i + 1
+        } else {
+            i
+        };
+        if c[at] == '[' {
+            if let Some((text, end)) = md_link(c, at) {
+                out.push_str(&inline_plain(text));
+                i = end;
+                continue;
+            }
+        }
+        // Autolink `<https://…>`: the URL.
+        if c[i] == '<' {
+            let rest: String = c[i + 1..].iter().take(8).collect();
+            if rest.starts_with("http://") || rest.starts_with("https://") {
+                if let Some(j) = (i + 1..c.len())
+                    .take_while(|&j| !c[j].is_whitespace())
+                    .find(|&j| c[j] == '>')
+                {
+                    out.extend(&c[i + 1..j]);
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        // Emphasis: a marker pair around non-blank text.
+        if let Some((m, j)) = ["**", "__", "~~", "*", "_", "~"]
+            .iter()
+            .find_map(|m| emphasis(c, i, m).map(|j| (m.chars().count(), j)))
+        {
+            out.push_str(&inline_plain(&c[i + m..j]));
+            i = j + m;
+            continue;
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    out
+}
+
+/// `[text](url)` at `c[i]`: its text and the index after it.
+fn md_link(c: &[char], i: usize) -> Option<(&[char], usize)> {
+    let mut depth = 0;
+    let close = (i..c.len()).find(|&j| {
+        match c[j] {
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            _ => {}
+        }
+        depth == 0
+    })?;
+    if c.get(close + 1) != Some(&'(') {
+        return None;
+    }
+    let mut depth = 0;
+    let end = (close + 1..c.len()).find(|&j| {
+        match c[j] {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        depth == 0
+    })?;
+    Some((&c[i + 1..close], end + 1))
+}
+
+/// Where the emphasis `m` opened at `c[i]` closes: the opener is followed
+/// by non-blank text, the closer preceded by it; a one-char marker also
+/// sits on a word boundary and not inside a longer run (`snake_case`,
+/// `2 * 3`, `**` are text).
+fn emphasis(c: &[char], i: usize, m: &str) -> Option<usize> {
+    let m: Vec<char> = m.chars().collect();
+    let n = m.len();
+    let is = |j: usize| c.get(j..j + n) == Some(&m[..]);
+    let single = n == 1;
+    let other = |j: Option<usize>| j.and_then(|j| c.get(j)).copied();
+    let opens = is(i)
+        && other(Some(i + n)).is_some_and(|x| !x.is_whitespace())
+        && (!single
+            || (other(i.checked_sub(1)).is_none_or(|x| !x.is_alphanumeric() && x != m[0])
+                && other(Some(i + 1)) != Some(m[0])));
+    if !opens {
+        return None;
+    }
+    (i + n + 1..c.len()).find(|&j| {
+        is(j)
+            && !c[j - 1].is_whitespace()
+            && (!single
+                || (c[j - 1] != m[0]
+                    && other(Some(j + 1)).is_none_or(|x| !x.is_alphanumeric() && x != m[0])))
+    })
 }
 
 pub fn utf16(s: &str) -> usize {

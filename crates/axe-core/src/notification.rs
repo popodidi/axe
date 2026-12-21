@@ -258,7 +258,9 @@ pub fn settle(conn: &Connection, delivery: i64, outcome: &str) -> Result<()> {
 /// The longest body Telegram sends; a longer one is cut with an ellipsis.
 pub const TELEGRAM_BODY_CAP: usize = 1000;
 
-/// The text Telegram sends for `n`: its title, then its body.
+/// The text Telegram sends for `n`: its title, then its body. It goes
+/// without a `parse_mode`, so the plain body ([`preview`]) needs no
+/// escaping: a `<` or `&` in it shows as written.
 pub fn telegram_text(n: &Notification) -> String {
     let body = n.body.trim();
     if body.is_empty() {
@@ -585,6 +587,13 @@ fn title_case(s: &str) -> String {
     }
 }
 
+/// A notification body from message or user text: plain text
+/// ([`crate::board::plain_text`]: no HTML tags, entities or Markdown
+/// markers), on one line, cut at `cap` chars.
+fn preview(text: &str, cap: usize) -> String {
+    flat(&crate::board::plain_text(text), cap)
+}
+
 fn flat(text: &str, cap: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match flat.char_indices().nth(cap) {
@@ -629,7 +638,7 @@ pub(crate) fn task_event(
             origin_channel: String::new(),
             source_ref: format!("task:{task_id}"),
             title: format!("{} · task #{task_id}", title_case(event)),
-            body: flat(title, PREVIEW_CAP),
+            body: preview(title, PREVIEW_CAP),
             severity: if matches!(event, "escalated" | "blocked") {
                 "high"
             } else {
@@ -667,7 +676,7 @@ pub(crate) fn source_event(
             origin_channel: String::new(),
             source_ref: format!("{kind}:{id}"),
             title: format!("{} · {name}", title_case(event)),
-            body: flat(line, PREVIEW_CAP),
+            body: preview(line, PREVIEW_CAP),
             severity: if matches!(event, "failed" | "crash_loop") {
                 "high"
             } else {
@@ -751,7 +760,7 @@ pub(crate) fn message_posted(conn: &Connection, chat: i64, id: i64) -> Result<()
             origin_channel: crate::messaging::context_key(chat),
             source_ref: format!("chat:{chat}:{id}"),
             title,
-            body: flat(&text, PREVIEW_CAP),
+            body: preview(&text, PREVIEW_CAP),
             severity: if event == "mention" { "high" } else { "normal" },
             data: json!({"chat_id": chat, "message_id": id, "parent_chat_id": parent,
                 "sender": sender}),
@@ -788,5 +797,96 @@ mod tests {
         assert_eq!(title_case(""), "");
         assert_eq!(flat("a\n b   c", 10), "a b c");
         assert_eq!(flat("abcdef", 3), "abc...");
+    }
+
+    #[test]
+    fn previews_are_plain_text() {
+        let cases = [
+            (
+                r#"Queued: <a href="https://example.com/tasks/7">thread focus button</a> (full-screen ...)"#,
+                "Queued: thread focus button (full-screen ...)",
+            ),
+            // Nested tags, block tags between words, a self-closed one.
+            (
+                "<b>Done <i>with <code>x</code></i></b><br/>next<br>line",
+                "Done with x next line",
+            ),
+            ("<blockquote>quoted</blockquote>after", "quoted after"),
+            // Entities, decoded once.
+            (
+                "a &lt;b&gt; &amp; &quot;c&quot; &#39;d&#39; &#x2014; &#8212; &amp;lt;",
+                "a <b> & \"c\" 'd' \u{2014} \u{2014} &lt;",
+            ),
+            ("AT&T &unknown; & 5 &#0;", "AT&T &unknown; & 5 &#0;"),
+            // Plain text with angle brackets stays.
+            ("a < b > c", "a < b > c"),
+            ("Vec<String> and x<y", "Vec<String> and x<y"),
+            (r#"<a href="x" unclosed"#, r#"<a href="x" unclosed"#),
+            // Markdown.
+            (
+                "see [the docs](https://example.com/a_(b)) now",
+                "see the docs now",
+            ),
+            ("![alt text](https://example.com/i.png)", "alt text"),
+            ("<https://example.com/x>", "https://example.com/x"),
+            (
+                "**bold** __strong__ *it* _em_ ~~gone~~ `code_x` ``a`b``",
+                "bold strong it em gone code_x a`b",
+            ),
+            ("**bold _and it_**", "bold and it"),
+            (
+                "# Title\n## Sub\n> quoted\n>> deeper",
+                "Title Sub quoted deeper",
+            ),
+            ("```rust\nlet *a* = 1;\n```\nafter", "let *a* = 1; after"),
+            (
+                "- item one\n* item two\n1. three",
+                "- item one * item two 1. three",
+            ),
+            (r"Done\. See task\-7\!", "Done. See task-7!"),
+            // Not emphasis.
+            (
+                "snake_case_name 2 * 3 * 4 a*b ** x",
+                "snake_case_name 2 * 3 * 4 a*b ** x",
+            ),
+            ("#hashtag and C#", "#hashtag and C#"),
+            ("~/a and ~/b", "~/a and ~/b"),
+            // Markup written as entities stays text.
+            ("&#42;not it&#42; &lt;b&gt;", "*not it* <b>"),
+        ];
+        for (input, want) in cases {
+            assert_eq!(preview(input, PREVIEW_CAP), want, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn preview_cut_keeps_whole_chars() {
+        let text = format!("<b>{}</b>", "é漢🙂".repeat(200));
+        let p = preview(&text, PREVIEW_CAP);
+        assert_eq!(p.chars().count(), PREVIEW_CAP + 3);
+        assert!(p.starts_with("é漢🙂") && p.ends_with("..."));
+        // Past the input bound: still a whole-char cut.
+        let huge = "🙂".repeat(20_000);
+        assert_eq!(preview(&huge, 5), "🙂🙂🙂🙂🙂...");
+    }
+
+    #[test]
+    fn telegram_keeps_plain_angle_brackets() {
+        let n = Notification {
+            id: 1,
+            principal: OWNER.into(),
+            kind: "chat.message".into(),
+            origin_channel: String::new(),
+            source_ref: String::new(),
+            title: "bot".into(),
+            body: preview("<b>a</b> &lt; b &amp;&amp; c > d", PREVIEW_CAP),
+            severity: "normal".into(),
+            data: json!({}),
+            created_at: String::new(),
+            read_at: None,
+            read_seq: None,
+            archived_at: None,
+        };
+        assert_eq!(telegram_text(&n), "bot\na < b && c > d");
     }
 }

@@ -461,6 +461,20 @@ fn chat_messages_notify_and_reading_the_chat_reads_them() {
     assert_eq!(msg.data["chat_id"], ca);
     assert_eq!(msg.data["message_id"], m1);
     assert_eq!(mention.data["message_id"], m3);
+    // A bot's HTML or Markdown message previews as plain text.
+    post(
+        &mut c,
+        "bot:a",
+        ca,
+        "Queued: <a href=\"https://example.com/tasks/7\">thread focus button</a> \
+         (full-screen ...)\n**Next**: see [docs](https://example.com) &amp; `x`",
+    );
+    assert_eq!(
+        all_of(&c)[0].body,
+        "Queued: thread focus button (full-screen ...) Next: see docs & x"
+    );
+    c.execute("DELETE FROM notifications WHERE id=?1", [all_of(&c)[0].id])
+        .unwrap();
     // A pending delivery of the first is dropped when it is read.
     c.execute(
         "INSERT INTO notification_deliveries (notification_id, sink, due_at)

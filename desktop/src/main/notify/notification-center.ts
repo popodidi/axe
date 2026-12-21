@@ -19,6 +19,7 @@ import type { AxeNotification, NotifCursor } from "../../shared/api-types";
 import type { BridgeEvent } from "../../shared/frames";
 import type { Result } from "../../shared/ipc";
 import type { NotificationPrefs } from "../../shared/profiles";
+import { plainText } from "./plain-text";
 
 export const COALESCE_MS = 2500;
 /** How many jump rows the menu bar lists. */
@@ -63,12 +64,16 @@ export function chatTarget(n: AxeNotification): ChatTarget | null {
   return parent === null ? { chatId: chat, threadId: null } : { chatId: parent, threadId: chat };
 }
 
-/** One banner for a group: one notification as written, a chat burst as a count. */
+/**
+ * One banner for a group: one notification as written, a chat burst as a
+ * count. Bodies show as plain text (`plainText`): rows stored before the
+ * server sent plain bodies may hold HTML or Markdown.
+ */
 export function bannerOf(group: AxeNotification[], prefs: Pick<NotificationPrefs, "preview" | "sound">): BannerSpec {
   const last = group[group.length - 1];
   const silent = prefs.sound === "silent";
-  if (!isChat(last)) return { title: last.title, body: last.body, silent };
-  const preview = prefs.preview ? last.body : "";
+  if (!isChat(last)) return { title: last.title, body: plainText(last.body), silent };
+  const preview = prefs.preview ? plainText(last.body) : "";
   if (group.length === 1) return { title: last.title, body: preview || (last.kind === "chat.mention" ? "Mentioned you" : "New message"), silent };
   const count = `${group.length} new messages`;
   return { title: last.title, body: preview ? `${count} · ${preview}` : count, silent };
