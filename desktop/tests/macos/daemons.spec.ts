@@ -309,3 +309,53 @@ test("an external axe on a local profile's port is attached and never stopped", 
   expect(spawnSync("/bin/kill", ["-0", String(external.pid)]).status).toBe(0);
   note(`external axe ${external.pid} attached, still running after Stop, Restart and ⌘Q`);
 });
+
+test("a node that cannot start, or cannot reach its server, says why in Settings → Local Node (task 4199)", async () => {
+  const { app, page } = await launch();
+  await ready(page, "external", "off");
+  const shots = process.env.AXE_MACOS_EVIDENCE ? dirname(process.env.AXE_MACOS_EVIDENCE) : userData;
+  const settings = async (name: string) => {
+    await page.getByRole("button", { name: /^Profile: / }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Local Node" }).click();
+    const node = dialog.getByTestId("local-node");
+    await node.screenshot({ path: join(shots, `${name}.png`) });
+    const text = (await node.textContent()) ?? "";
+    await page.keyboard.press("Escape");
+    return text;
+  };
+
+  // A config it cannot read: it exits before its log opens.
+  const broken = await createProfile(page, { name: "Broken Node", server: { mode: "remote", url: EXT }, node: { enabled: true } });
+  seed(broken);
+  writeFileSync(join(broken.node.dir!, "config.toml"), "workspace_root = [\n");
+  await switchTo(page, broken.id);
+  const failed = await ready(page, "remote", "failed");
+  note(`broken node: ${failed.nodeError}`);
+  expect(failed.nodeError).toMatch(/^axe node exited \(status 1\): config .*TOML parse error/);
+  const shown = await settings("node-failed");
+  expect(shown).toContain("Failed to start");
+  expect(shown).toContain(failed.nodeError!);
+  expect(job("node").loaded).toBe(false);
+
+  // A server it cannot reach: it keeps trying, under the app's executable.
+  const away = await createProfile(page, { name: "Away", server: { mode: "remote", url: "http://127.0.0.1:1" }, node: { enabled: true } });
+  seed(away);
+  await switchTo(page, away.id);
+  await ready(page, "remote", "running");
+  const node = job("node");
+  const plist = readFileSync(join(AGENTS, "io.axe-os.node.plist"), "utf8");
+  expect(plist).toContain("<key>AssociatedBundleIdentifiers</key>");
+  expect(plist).toContain("launch-node.cjs");
+  const waiting = await until("the reason it is not connected", () => activation(page), (a) => a.node === "running" && !!a.nodeError, 60_000);
+  note(`away node ${node.pid}: ${waiting.nodeError}`);
+  expect(waiting.nodeError).toContain("cannot reach axe server at http://127.0.0.1:1");
+  const away2 = await settings("node-not-connected");
+  expect(away2).toContain("Not connected");
+  await app.evaluate(async () => {
+    await (globalThis as unknown as { __axeDesktop: { activator: { stopDaemons(): Promise<unknown> } } }).__axeDesktop.activator.stopDaemons();
+  });
+  expect(job("node").loaded).toBe(false);
+  await quit(app);
+});

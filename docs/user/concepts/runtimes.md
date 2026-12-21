@@ -304,8 +304,10 @@ recorded under the Gemini API model the slug runs, `google/<model>` without
 the effort suffix (`gemini-4-neon-high` is `google/gemini-4-neon`;
 `usage::antigravity_model`), or `google/gemini-4-neon`, the default on a paid
 plan, when the rule names no model. `agy` reports no cost, so axe prices the
-tokens from its table's `google/*` rows (Google's Gemini API prices): on a
-Google sign-in that is an API-price estimate, not what the plan bills. The
+tokens from its table's `google/*` rows (Google's Gemini API prices, and
+Anthropic's Claude API prices for a Claude model such as
+`google/claude-sonnet-5-5`): on a Google sign-in that is an API-price
+estimate, not what the plan bills. A model with no row is unpriced, not $0. The
 meter is none for now. Failures come from the
 `result` and its `AGY_ERROR` line: 401 or a run that is not signed in (it
 waits 60 s for a sign-in, then fails) is a login failure, 429 and 5xx (after

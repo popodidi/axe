@@ -662,7 +662,11 @@ export class BrowserViewManager {
     return this.setZoom(paneId, stepBrowserZoom(managed.state.zoomFactor, action));
   }
 
-  destroy(paneId: string): void {
+  /** `evicted`: Main tears the view down on its own (`destroyAll(true)` on a
+   * client reconnect), not at the renderer's request; a pane still on the canvas
+   * mounts a fresh one. A profile switch is not an eviction: the new
+   * profile's workspace mounts its own panes. */
+  destroy(paneId: string, evicted = false): void {
     const managed = this.views.get(paneId);
     if (!managed) return;
     this.views.delete(paneId);
@@ -691,7 +695,7 @@ export class BrowserViewManager {
     if (managed.overlay) {
       this.syncAllVisibility();
     }
-    this.deps.emit({ type: "destroyed", paneId });
+    this.deps.emit(evicted ? { type: "destroyed", paneId, evicted } : { type: "destroyed", paneId });
   }
 
   /** Returns the pane ID of the currently focused visible browser child view, if any. */
@@ -704,9 +708,10 @@ export class BrowserViewManager {
     return null;
   }
 
-  destroyAll(): void {
+  /** `evicted`: see `destroy`; quitting or a closed window is not one. */
+  destroyAll(evicted = false): void {
     for (const paneId of [...this.views.keys()]) {
-      this.destroy(paneId);
+      this.destroy(paneId, evicted);
     }
   }
 

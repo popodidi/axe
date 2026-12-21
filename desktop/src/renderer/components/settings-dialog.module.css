@@ -572,6 +572,14 @@
 .status[data-state="failed"] {
   color: var(--status-danger);
 }
+.status[data-state="waiting"] {
+  color: var(--status-warning);
+}
+/* Why the node failed or is not connected: selectable, to copy. */
+.reason {
+  user-select: text;
+  cursor: text;
+}
 
 /* A narrow window: the rail becomes a strip above the pane. */
 @media settingsStack {

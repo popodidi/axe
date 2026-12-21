@@ -9,6 +9,7 @@
  * or fails to load.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { nativeSlotBounds } from "../../../shared/browser";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import type { ComponentBounds, ComponentPaneState } from "../../../shared/component-sandbox";
 import { useAxe } from "../../api";
@@ -38,13 +39,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
   const measureBounds = useCallback((): ComponentBounds => {
     const el = viewportRef.current;
     if (!el) return { x: 0, y: 0, width: 0, height: 0 };
-    const r = el.getBoundingClientRect();
-    return {
-      x: Math.max(0, Math.round(r.left)),
-      y: Math.max(0, Math.round(r.top)),
-      width: Math.max(0, Math.round(r.width)),
-      height: Math.max(0, Math.round(r.height)),
-    };
+    return nativeSlotBounds(el.getBoundingClientRect());
   }, []);
 
   const missingManifestError = !manifest ? `Manifest for component ${pane.componentId} is not registered.` : null;
@@ -94,6 +89,10 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
         host.setState(ev.uiState);
       } else if (ev.type === "focus" && ev.paneId === pane.paneId) {
         workspace.getState().focusPane(pane.paneId);
+      } else if (ev.type === "destroyed" && ev.evicted && ev.paneId === pane.paneId) {
+        // Main dropped the view (client reconnect): mount a fresh one.
+        setCompState(null);
+        setMountSeq((n) => n + 1);
       }
     });
   }, [api, host, pane.paneId, workspace]);

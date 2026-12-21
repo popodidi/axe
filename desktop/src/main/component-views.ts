@@ -729,7 +729,9 @@ export class ComponentViewManager {
     this.syncViewVisibility(managed);
   }
 
-  destroy(paneId: string): void {
+  /** `evicted`: Main tears the view down on its own (client reconnect), not
+   * at the renderer's request; a pane still on the canvas mounts a fresh one. */
+  destroy(paneId: string, evicted = false): void {
     const managed = this.views.get(paneId);
     if (!managed) return;
     this.views.delete(paneId);
@@ -756,7 +758,7 @@ export class ComponentViewManager {
     if (wasFocused) {
       this.deps.onFocusedViewDestroyed?.();
     }
-    this.deps.emit({ type: "destroyed", paneId });
+    this.deps.emit(evicted ? { type: "destroyed", paneId, evicted } : { type: "destroyed", paneId });
   }
 
   /** Returns the pane ID of the currently focused visible component child view, if any. */
@@ -769,9 +771,10 @@ export class ComponentViewManager {
     return null;
   }
 
-  destroyAll(): void {
+  /** `evicted`: see `destroy`; quitting or a closed window is not one. */
+  destroyAll(evicted = false): void {
     for (const paneId of [...this.views.keys()]) {
-      this.destroy(paneId);
+      this.destroy(paneId, evicted);
     }
   }
 

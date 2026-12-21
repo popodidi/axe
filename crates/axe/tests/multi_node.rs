@@ -86,6 +86,16 @@ pause_wake_seconds = 1
     cfg
 }
 
+/// Logs the node of config `cfg` to `<dir>/node.log`, as Desktop does.
+fn file_log(cfg: &Path, dir: &Path) {
+    let mut text = std::fs::read_to_string(cfg).unwrap();
+    text.push_str(&format!(
+        "[log]\noutput = \"file\"\ndir = {:?}\n",
+        dir.to_str().unwrap()
+    ));
+    std::fs::write(cfg, text).unwrap();
+}
+
 /// The identity file of node `name` under `base`.
 fn identity(base: &Path, name: &str) -> PathBuf {
     base.join(name).join("node-identity.json")
@@ -339,6 +349,121 @@ impl<'a> FakeNode<'a> {
         }
         ok(self.srv, "POST", "/api/dispatcher/admission", Some(body))
     }
+}
+
+/// A joined node the server no longer takes (here: removed) exits at its
+/// first request with a non-zero status and says why in its own log, not
+/// only on stderr: Desktop's LaunchAgent keeps stderr apart (task 4199).
+#[test]
+fn a_joined_node_that_cannot_start_logs_why_and_exits_non_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let cfg = node_config(&base, "server");
+    let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
+    let code = ok(&srv, "POST", "/api/nodes/join-codes", Some(json!({})));
+    let out = join(&srv, &base, "gone", code["code"].as_str().unwrap(), "gone");
+    assert!(out.status.success(), "{out:?}");
+    srv.ok(&["node", "rm", "gone"]);
+
+    // Its log in a file, as Desktop writes its config.
+    let node_cfg = node_config(&base, "gone");
+    let logs = base.join("gone").join("log");
+    file_log(&node_cfg, &logs);
+    let (home, id) = (base.join("gone").join("home"), identity(&base, "gone"));
+    let out = srv
+        .dispatcher(
+            &[],
+            &[
+                ("AXE_CONFIG", node_cfg.to_str().unwrap()),
+                ("AXE_NODE_IDENTITY", id.to_str().unwrap()),
+                ("AXE_TOKEN_FILE", "/nonexistent/axe-no-token"),
+                ("HOME", home.to_str().unwrap()),
+            ],
+        )
+        .wait();
+    assert!(!out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("unauthorized"), "{stderr}");
+    let log = std::fs::read_to_string(logs.join("node.log")).unwrap();
+    assert!(log.contains("by its own key"), "{log}");
+    let why = log
+        .lines()
+        .find(|l| l.contains(" ERROR ") && l.contains("axe node: stopped: "))
+        .unwrap_or_else(|| panic!("no exit reason in node.log: {log}"));
+    assert!(why.contains("unauthorized"), "{why}");
+}
+
+/// A TCP front for `to` that closes every connection until `open` is set,
+/// then forwards it: a server the node cannot reach yet.
+fn gate(to: &str) -> (String, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let open = std::sync::Arc::new(AtomicBool::new(false));
+    let (flag, to) = (open.clone(), to.trim_start_matches("http://").to_string());
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            if !flag.load(Ordering::SeqCst) {
+                continue;
+            }
+            let Ok(up) = TcpStream::connect(&to) else {
+                continue;
+            };
+            for (mut a, mut b) in [(c.try_clone().unwrap(), up.try_clone().unwrap()), (up, c)] {
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut a, &mut b);
+                    let _ = b.shutdown(std::net::Shutdown::Write);
+                });
+            }
+        }
+    });
+    (url, open)
+}
+
+/// A joined node whose server it cannot reach at start (on macOS: Local
+/// Network privacy refusing Desktop's LaunchAgent) keeps trying and says
+/// why in its log, instead of exiting at once; it connects once it can
+/// (task 4199).
+#[test]
+fn a_joined_node_waits_for_a_server_it_cannot_reach_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let cfg = node_config(&base, "server");
+    let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
+    let code = ok(&srv, "POST", "/api/nodes/join-codes", Some(json!({})));
+    let out = join(&srv, &base, "mac", code["code"].as_str().unwrap(), "mac");
+    assert!(out.status.success(), "{out:?}");
+    let (url, open) = gate(&srv.url);
+    let node_cfg = node_config(&base, "mac");
+    let logs = base.join("mac").join("log");
+    file_log(&node_cfg, &logs);
+    let (home, id) = (base.join("mac").join("home"), identity(&base, "mac"));
+    let mut node = srv.dispatcher(
+        &[],
+        &[
+            ("AXE_CONFIG", node_cfg.to_str().unwrap()),
+            ("AXE_NODE_IDENTITY", id.to_str().unwrap()),
+            ("AXE_TOKEN_FILE", "/nonexistent/axe-no-token"),
+            ("AXE_SERVER", url.as_str()),
+            ("HOME", home.to_str().unwrap()),
+        ],
+    );
+    wait("a logged retry", 30, || {
+        ok(&srv, "GET", "/api/nodes/mac", None)["connected"] == false
+            && std::fs::read_to_string(logs.join("node.log"))
+                .is_ok_and(|l| l.contains("server unreachable, retrying"))
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(node.0.try_wait().unwrap().is_none(), "the node exited");
+    open.store(true, std::sync::atomic::Ordering::SeqCst);
+    wait("mac to connect", 60, || {
+        ok(&srv, "GET", "/api/nodes/mac", None)["connected"] == true
+    });
+    // As the node its key speaks for (never a new id while unreachable).
+    let log = std::fs::read_to_string(logs.join("node.log")).unwrap();
+    assert!(!log.contains("ERROR"), "{log}");
+    sigterm(&mut node);
 }
 
 fn healthy() -> Value {

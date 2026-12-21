@@ -239,7 +239,8 @@ export function SettingsDialog({
   const keyPlace = state.keyStore === "keychain" ? "macOS Keychain" : state.keyStore === "keyring" ? "the system keyring" : "this Mac's key store";
   const status = (part: "server" | "node") => (isActive ? partText(part === "server" ? a.server : a.node, part) : "Idle: nothing runs for an inactive profile");
   const runs = a.runs ?? 0;
-  const nodeStatus = isActive && a.node === "running" ? `Connected · ${runs} active run${runs === 1 ? "" : "s"}` : status("node");
+  // A running node with a reason is still trying to reach its server.
+  const nodeStatus = isActive && a.node === "running" ? (a.nodeError ? "Not connected" : `Connected · ${runs} active run${runs === 1 ? "" : "s"}`) : status("node");
   const profileView = isProfileSection(section);
 
   const connection = (
@@ -365,8 +366,15 @@ export function SettingsDialog({
       )}
       {p.node.enabled && (
         <Row label="Status">
-          <span className={styles.status} data-state={isActive ? a.node : "idle"}>
-            {nodeStatus}
+          <span className={styles.statusStack}>
+            <span className={styles.status} data-state={isActive ? (a.node === "running" && a.nodeError ? "waiting" : a.node) : "idle"}>
+              {nodeStatus}
+            </span>
+            {isActive && (a.node === "failed" || a.node === "running") && a.nodeError && (
+              <span className={`${styles.statusMeta} ${styles.reason}`} data-testid="node-error">
+                {a.nodeError}
+              </span>
+            )}
           </span>
         </Row>
       )}

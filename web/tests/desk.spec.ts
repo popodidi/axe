@@ -146,8 +146,10 @@ test("dependency waits and holds retain status and bidirectional links", async (
   expect(await px(deps.locator("p"))).toBe("13px");
   expect(await px(titles.first())).toBe("13px");
   expect(await px(deps.getByText("Blocked by", { exact: true }))).toBe("12px");
-  const [a, b] = await Promise.all([titles.nth(0).boundingBox(), titles.nth(1).boundingBox()]);
-  expect(a!.x).toBe(b!.x);
+  // The pane slides in on the real clock: measure both rows at rest, in one frame.
+  await expect(detail).not.toHaveAttribute("data-phase", /.+/);
+  const [a, b] = await titles.evaluateAll((els) => els.slice(0, 2).map((e) => e.getBoundingClientRect().x));
+  expect(a).toBe(b);
   await blockedBy.getByRole("button", { name: "#21" }).click();
   await expect(detail.locator("h2").first()).toHaveText(
     "Build dependency dashboard",

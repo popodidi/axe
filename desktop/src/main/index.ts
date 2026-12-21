@@ -350,7 +350,9 @@ app.whenReady().then(async () => {
   const envOf = () =>
     (daemonEnv ??= loginShellPath().then((dirs) => ({ HOME: homedir(), PATH: [...(axe ? [dirname(axe)] : []), ...dirs.filter((d) => d !== (axe && dirname(axe)))].join(delimiter) })));
   const servers = new ServerController({ fetch: fetcher, supervisor, axe, core: coreOf, env: envOf });
-  const nodes = new NodeController({ supervisor, axe, core: coreOf, env: envOf });
+  // launchd runs the node under the app's own executable, so macOS Local
+  // Network privacy applies the app's permission to it (task 4199).
+  const nodes = new NodeController({ supervisor, axe, core: coreOf, env: envOf, host: supervisor ? process.execPath : null });
   const enroller = new NodeEnroller({ store, axe, env: envOf, fetch: (u, init) => fetcher(u, init) });
   activator = new ProfileActivator({
     store,
@@ -359,8 +361,9 @@ app.whenReady().then(async () => {
     client: {
       disconnect: () => {
         center.reset();
-        browserViews?.destroyAll();
-        componentViews?.destroyAll();
+        // Evicted: panes still on the canvas mount fresh views on the new connection.
+        browserViews?.destroyAll(true);
+        componentViews?.destroyAll(true);
         hub.setConnected(false);
         hub.reset();
         bridge.stop();

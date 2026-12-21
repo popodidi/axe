@@ -674,7 +674,7 @@ const fn deepseek_peak(price: Price) -> [(Window, Price); 2] {
 ///
 /// - `openai/*`: OpenAI API Standard-tier prices (short context, the
 ///   30-minute cache write), from <https://developers.openai.com/api/docs/pricing>
-///   on 2026-11-30. Codex's context window (258,400 tokens on gpt-6-astra)
+///   on 2026-11-30 (gpt-6.3-astra on 2026-12-21). Codex's context window (258,400 tokens on gpt-6-astra)
 ///   stays inside the short tier. Like Claude's `costUSD`, an API-price
 ///   estimate, not what a ChatGPT plan bills; Fast mode
 ///   (`service_tier = "priority"`) bills more and is not reflected.
@@ -690,8 +690,13 @@ const fn deepseek_peak(price: Price) -> [(Window, Price); 2] {
 ///   3.8 and 3.6 Flash double from 2027-01-01, as that page announces.
 ///   Antigravity on a Google sign-in bills plan quota, not these prices:
 ///   like Claude's `costUSD` on a plan, an API-price estimate.
+/// - `google/claude-*`: a Claude model Antigravity runs, at Anthropic's
+///   Claude API prices (base input, cache hits, 5-minute cache writes,
+///   output) from <https://platform.claude.com/docs/en/about-claude/pricing>
+///   on 2026-12-21; the same API-price estimate.
 pub const PRICES: &[PriceRow] = &[
     // model, input, cached input, cache write, output
+    fixed("openai/gpt-6.3-astra", 8.00, 0.40, 10.00, 40.00),
     fixed("openai/gpt-6.2-astra", 8.00, 0.40, 10.00, 40.00),
     fixed("openai/gpt-6.2-sol", 2.00, 0.10, 2.50, 10.00),
     fixed("openai/gpt-6-astra", 10.00, 1.00, 12.50, 50.00),
@@ -731,6 +736,7 @@ pub const PRICES: &[PriceRow] = &[
     gemini_2027("google/gemini-3.8-flash"),
     gemini_2027("google/gemini-3.6-flash"),
     fixed("google/gemini-3.5-flash-lite", 0.30, 0.03, 0.30, 2.50),
+    fixed("google/claude-sonnet-5-5", 2.00, 0.10, 2.50, 10.00),
 ];
 
 /// Gemini 3.8 and 3.6 Flash: $0.75 input, $0.075 cached, $3.75 output
@@ -1244,6 +1250,12 @@ struct Bucket {
     /// sub-calls. Its cost is real, so the row is never "no runs".
     #[serde(skip_serializing_if = "is_zero")]
     sub_runs: i64,
+    /// Runs with known usage that spent tokens on a model with no price
+    /// ([`unpriced`]): `cost` leaves them out, so it is a lower bound and a
+    /// zero is "unpriced", not $0. On a `model` row, the runs (and sub-runs)
+    /// that used that model unpriced.
+    #[serde(skip_serializing_if = "is_zero")]
+    unpriced_runs: i64,
     cost: f64,
     input: i64,
     output: i64,
@@ -1254,6 +1266,14 @@ struct Bucket {
 
 fn is_zero(n: &i64) -> bool {
     *n == 0
+}
+
+/// Spend on a model with no price: tokens but no cost, because its tool
+/// reported none and neither [`PRICES`] nor its provider had one (a Codex
+/// run whose transcript is gone, a model newer than the table). Shown as
+/// "unpriced", never as $0.
+pub fn unpriced(d: &Totals) -> bool {
+    d.cost <= 0.0 && d.input + d.output + d.cache_read + d.cache_write > 0
 }
 
 impl Bucket {
@@ -2020,6 +2040,7 @@ pub fn cost_stats(
             .max_by(|a, b| a.1 .1.cost.total_cmp(&b.1 .1.cost))
             .map(|(i, _)| i);
         let run_cost: f64 = spend.iter().map(|(_, d)| d.cost).sum();
+        let run_unpriced = i64::from(spend.iter().any(|(_, d)| unpriced(d)));
         if done_in_window {
             let t = task_spend.entry(run.task.unwrap_or_default()).or_default();
             if known {
@@ -2059,6 +2080,7 @@ pub fn cost_stats(
                 .entry(value.clone())
                 .or_default();
             b.count(known);
+            b.unpriced_runs += run_unpriced;
             for (_, d) in &spend {
                 b.spend(d);
             }
@@ -2078,12 +2100,14 @@ pub fn cost_stats(
             } else {
                 b.sub_runs += 1;
             }
+            b.unpriced_runs += i64::from(unpriced(d));
             b.spend(d);
         }
         if step_days.is_some() {
             let i = series.partition_point(|b| b.end <= run.ended);
             let bucket = &mut series[i];
             bucket.totals.count(known);
+            bucket.totals.unpriced_runs += run_unpriced;
             if let Some(m) = main.filter(|_| known) {
                 for (dim, key) in [("model", &spend[m].0), ("agent", &run.agent)] {
                     let r = bucket
@@ -2128,7 +2152,9 @@ pub fn cost_stats(
         }
         let agent = coverage_by_agent.entry(run.agent).or_default();
         agent.count(known);
+        agent.unpriced_runs += run_unpriced;
         total.count(known);
+        total.unpriced_runs += run_unpriced;
         for (_, d) in &spend {
             total.spend(d);
         }
@@ -2196,6 +2222,7 @@ pub fn cost_stats(
             "runs": total.runs,
             "known": total.known_runs,
             "unknown": total.unknown_runs,
+            "unpriced": total.unpriced_runs,
             "unknown_reasons": reasons,
             "by_agent": list(&coverage_by_agent),
         },

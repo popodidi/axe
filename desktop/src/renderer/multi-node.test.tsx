@@ -43,6 +43,28 @@ describe("Settings → Local Node on a remote profile", () => {
     expect(within(node).queryByLabelText("Node key")).toBeNull();
   });
 
+  it("says why the node failed or is not connected, and the banner copies the error (task 4199)", async () => {
+    const api = await enrolledRemote();
+    const why = "axe node exited (status 1): cannot reach axe server at http://axe.hlab: Connect error: No route to host (os error 65)";
+    api.setProfiles({ activation: { ...api.profiles.activation, node: "failed", nodeError: why, error: `Local node: ${why}` } });
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("activation")).toBeTruthy());
+    const banner = screen.getByTestId("activation");
+    await user.click(within(banner).getByRole("button", { name: "Copy" }));
+    expect(api.clipboard[0]).toBe(`Local node: ${why}`);
+    const node = within(await openSettings(user, "Local Node")).getByTestId("local-node");
+    expect(node.textContent).toContain("Failed to start");
+    expect(within(node).getByTestId("node-error").textContent).toBe(why);
+    // Running, still trying to reach its server.
+    await act(async () => api.setProfiles({ activation: { ...api.profiles.activation, node: "running", nodeError: "No route to host (os error 65)", error: undefined } }));
+    expect(node.textContent).toContain("Not connected");
+    expect(node.textContent).not.toContain("Connected · ");
+    expect(within(node).getByTestId("node-error").textContent).toBe("No route to host (os error 65)");
+    await act(async () => api.setProfiles({ activation: { ...api.profiles.activation, node: "running", nodeError: undefined } }));
+    expect(node.textContent).toContain("Connected · 0 active runs");
+    expect(within(node).queryByTestId("node-error")).toBeNull();
+  });
+
   it("turning it off drains and keeps it enrolled by default", async () => {
     const api = await enrolledRemote();
     const { user } = mountApp(api);

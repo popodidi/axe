@@ -333,8 +333,10 @@ class ViewLogs extends Cmd {
   name = "view_logs";
   check = (m: Readonly<Model>) => m.stage === "local_failed";
   async apply(_m: Model, r: Real) {
+    const before = r.api.calls.length;
     await r.app.user.click(within(card()).getByRole("button", { name: "View Logs" }));
-    expect(r.api.calls.at(-1)).toEqual({ method: "revealDir", args: ["this-mac", "node"] });
+    // Not calls.at(-1): a background poll (bots, nodes) may land after the click's call.
+    expect(r.api.calls.slice(before)).toContainEqual({ method: "revealDir", args: ["this-mac", "node"] });
   }
 }
 
@@ -534,8 +536,9 @@ class OpenSignIn extends Cmd {
   name = "open_sign_in";
   check = (m: Readonly<Model>) => m.stage === "signin_code" || m.stage === "signin_device";
   async apply(m: Model, r: Real) {
+    const before = r.api.calls.length;
     await r.app.user.click(within(card()).getByRole("button", { name: "Open Sign-In ↗" }));
-    expect(r.api.calls.at(-1)).toEqual({ method: "openExternal", args: [HARNESSES.find((h) => h.harness === m.harness)!.device.url] });
+    expect(r.api.calls.slice(before)).toContainEqual({ method: "openExternal", args: [HARNESSES.find((h) => h.harness === m.harness)!.device.url] });
   }
 }
 
@@ -610,12 +613,48 @@ const setupArb = fc.record({
   missing: fc.subarray(["codex", "antigravity", "opencode"]),
   earlier: fc.constantFrom("none", "none", "unfinished", "ready"),
 });
+type Setup = { local: boolean; online: boolean; missing: string[]; earlier: "none" | "unfinished" | "ready" };
+
+/** The mock server and the model for a generated setup, before the app mounts. */
+function arrange(setup: Setup): { api: MockApi; model: Model } {
+  const api = new MockApi(new Map(), false);
+  if (!setup.local)
+    api.setProfiles({
+      profiles: [{ id: "remote", name: "axe.example.com", server: { mode: "remote", url: "https://axe.example.com", hasKey: true }, node: { enabled: false }, client: {} }],
+      activation: { activeId: "remote", phase: "ready", server: "remote", node: "off" },
+    });
+  api.nodes = setup.online ? [{ name: "mac", state: "active", connected: true }] : [];
+  api.notInstalled = new Set(setup.missing);
+  const runtimes: Rt[] = setup.earlier === "none" ? [] : [{ name: "claude-1", harness: "claude", ready: setup.earlier === "ready" }];
+  api.runtimes = runtimes.map((r) => runtimeOf(r.harness, r.name, r.ready));
+  const model: Model = {
+    local: setup.local,
+    online: setup.online,
+    stage: !setup.online ? "wait" : runtimes.some((r) => r.ready) ? "bot" : "pick",
+    notInstalled: [...setup.missing],
+    runtimes,
+    harness: null,
+    runtime: null,
+    how: null,
+    armed: "ok",
+    badReason: null,
+    probeFails: false,
+    purged: false,
+    typed: null,
+    adds: 0,
+    installs: 0,
+    logins: 0,
+    submits: 0,
+  };
+  return { api, model };
+}
 
 describe("Onboarding: waiting for a node and Step 1, runtime sign-in (MBT)", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -627,35 +666,7 @@ describe("Onboarding: waiting for a node and Step 1, runtime sign-in (MBT)", () 
       await runMbt(
         fc.asyncProperty(setupArb, mbtCommands(config, commands, { maxCommands: 24, size: "+2" }), async (setup, cmds) => {
           cov.sequence();
-          const api = new MockApi(new Map(), false);
-          if (!setup.local)
-            api.setProfiles({
-              profiles: [{ id: "remote", name: "axe.example.com", server: { mode: "remote", url: "https://axe.example.com", hasKey: true }, node: { enabled: false }, client: {} }],
-              activation: { activeId: "remote", phase: "ready", server: "remote", node: "off" },
-            });
-          api.nodes = setup.online ? [{ name: "mac", state: "active", connected: true }] : [];
-          api.notInstalled = new Set(setup.missing);
-          const runtimes: Rt[] = setup.earlier === "none" ? [] : [{ name: "claude-1", harness: "claude", ready: setup.earlier === "ready" }];
-          api.runtimes = runtimes.map((r) => runtimeOf(r.harness, r.name, r.ready));
-          const model: Model = {
-            local: setup.local,
-            online: setup.online,
-            stage: !setup.online ? "wait" : runtimes.some((r) => r.ready) ? "bot" : "pick",
-            notInstalled: [...setup.missing],
-            runtimes,
-            harness: null,
-            runtime: null,
-            how: null,
-            armed: "ok",
-            badReason: null,
-            probeFails: false,
-            purged: false,
-            typed: null,
-            adds: 0,
-            installs: 0,
-            logins: 0,
-            submits: 0,
-          };
+          const { api, model } = arrange(setup);
           const real: Real = { api, app: mountApp(api) };
           await settle();
           cov.transition("start", "mount", model.stage);
@@ -677,4 +688,36 @@ describe("Onboarding: waiting for a node and Step 1, runtime sign-in (MBT)", () 
     },
     Math.max(240_000, config.cases * 5000),
   );
+
+  // After the MBT: its coverage is the generated runs' alone.
+  it("shows a re-added runtime's failure even in the same node second as the dropped one's", async () => {
+    // Node failure timestamps are whole seconds. The view can still show the
+    // dropped runtime under the same name; its failure must not hide the new one.
+    vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 20, 12, 0, 0, 300));
+    const { api, model } = arrange({ local: true, online: true, missing: [], earlier: "none" });
+    const real: Real = { api, app: mountApp(api) };
+    await settle();
+    await check(model, real);
+    const claude = HARNESSES.findIndex((h) => h.harness === "claude");
+    const apiKey = howsOf("claude").findIndex((h) => h.method === "api_key");
+    for (const cmd of [
+      new Pick(claude),
+      new Method(apiKey),
+      new ArmProbe(),
+      new Type("valid"),
+      new Submit(),
+      new ArmForm("forged"),
+      new StartAgain(),
+      new Purge(),
+      new StartAgain(),
+      new ArmProbe(),
+      new Type("valid"),
+      new Submit(),
+    ]) {
+      expect(cmd.check(model)).toBe(true);
+      await cmd.run(model, real);
+    }
+    expect(model.stage).toBe("failed");
+    expect(model.adds).toBe(2);
+  });
 });

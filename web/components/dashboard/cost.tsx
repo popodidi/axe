@@ -16,6 +16,7 @@ import {
   periodGap,
   ratioLines,
   reasonLabel,
+  rowCost,
   rowLabel,
   share,
   splitBars,
@@ -95,7 +96,7 @@ function Breakdown({ group, stats }: { group: CostGroup; stats: CostStats }) {
           {rows.map((r) => (
             <tr key={r.key}>
               <Td primary>{rowLabel(r)}</Td>
-              <Td numeric>{usd(r.cost)}</Td>
+              <Td numeric>{rowCost(r)}</Td>
               <Td numeric>{share(r.cost, stats.total.cost)}</Td>
               <Td numeric>{r.unknown_runs}</Td>
             </tr>
@@ -464,8 +465,12 @@ export function Cost({
           <section className={styles.kpis} aria-label="Key figures">
             <Kpi
               label="Estimated cost"
-              value={usd(stats.total.cost)}
-              detail="API-price estimate of known runs"
+              value={rowCost(stats.total)}
+              detail={
+                stats.coverage.unpriced
+                  ? `API-price estimate of known runs; ${stats.coverage.unpriced} on a model with no price left out`
+                  : "API-price estimate of known runs"
+              }
             />
             <Kpi
               label="Runs with usage"

@@ -13,6 +13,7 @@ import {
   periodGap,
   ratioLines,
   reasonLabel,
+  rowCost,
   rowLabel,
   share,
   splitBars,
@@ -74,6 +75,12 @@ describe("cost view helpers", () => {
     expect(share(1, 0)).toBe("0%");
     expect(tokenTick(150_000_000)).toBe("150M");
     expect(tokenTick(1_500_000_000)).toBe("1.5B");
+  });
+  it("shows a model with no price as unpriced, never $0", () => {
+    expect(rowCost({ cost: 0 })).toBe("$0.00");
+    expect(rowCost({ cost: 1.5, unpriced_runs: 0 })).toBe("$1.50");
+    expect(rowCost({ cost: 0, unpriced_runs: 3 })).toBe("unpriced");
+    expect(rowCost({ cost: 1.5, unpriced_runs: 1 })).toBe("$1.50+");
   });
   it("labels known and unforeseen unknown reasons", () => {
     expect(reasonLabel("log_missing")).toBe("log no longer exists");

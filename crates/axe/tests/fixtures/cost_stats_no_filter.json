@@ -577,6 +577,7 @@
     "known": 5,
     "runs": 8,
     "unknown": 3,
+    "unpriced": 0,
     "unknown_reasons": {
       "no_result": 2,
       "not_recorded": 1

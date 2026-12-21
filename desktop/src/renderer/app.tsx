@@ -54,6 +54,7 @@ import { useWindowState } from "./window-state";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
 import { useRcUi } from "./rc-ui";
 import { companionPatch, parseUiState, pickUiState } from "./ui-state";
+import { useOverlayCoversCanvas } from "./native-occlusion";
 import { RcAttributionBar, RcConsentDialog, RcDriveFrame, RcDrivePill, useRcDrive } from "./components/rc-drive";
 
 export function Providers({
@@ -345,7 +346,8 @@ function Shell() {
   // Layer-3/4 modal & floating-overlay occlusion guard for native `WebContentsView`s:
   // Native Electron views paint above DOM, so hide them whenever a modal dialog,
   // menu/popover, RC consent prompt, lightbox, ⌘K search, or floating/full companion
-  // covers the canvas. Only attach the DOM observer while a browser pane is mounted
+  // covers the canvas. DOM dialogs and menus count only when rendered over the canvas
+  // (native-occlusion.ts). Only attach the DOM observer while a browser pane is mounted
   // so chat-heavy views incur zero MutationObserver overhead.
   const hasNativeChildPane = useWorkspace((s) =>
     s.tabs.some((tab) =>
@@ -356,30 +358,7 @@ function Shell() {
       }),
     ),
   );
-  const [domOverlayOpen, setDomOverlayOpen] = useState(false);
-  useEffect(() => {
-    if (!hasNativeChildPane || typeof document === "undefined" || typeof MutationObserver === "undefined") return;
-    let queued = false;
-    const check = () => {
-      queued = false;
-      const found = !!document.querySelector(
-        '[role="dialog"], [role="alertdialog"], [role="menu"], [data-base-ui-backdrop]',
-      );
-      setDomOverlayOpen(found);
-    };
-    const schedule = () => {
-      if (queued) return;
-      queued = true;
-      queueMicrotask(check);
-    };
-    check();
-    const mo = new MutationObserver(schedule);
-    mo.observe(document.body, { childList: true, subtree: true });
-    return () => {
-      mo.disconnect();
-      setDomOverlayOpen(false);
-    };
-  }, [hasNativeChildPane]);
+  const domOverlayOpen = useOverlayCoversCanvas(hasNativeChildPane);
   const upperModalOccluding =
     !activeId ||
     cmdk ||

@@ -5,12 +5,13 @@
  * servers left alone, adopting their own daemons, crash loops, the node's
  * journal, drain versus force, and attach-only without a supervisor.
  */
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FakeSupervisor, autoClock } from "../test/fake-supervisor";
-import { NodeController, journalRuns } from "./node/node-controller";
+import { LAUNCHER, NodeController, journalRuns, lastError, waiting, withHint } from "./node/node-controller";
 import type { Profile } from "./profile/profile-store";
 import { ServerController } from "./server/server-controller";
 
@@ -147,6 +148,64 @@ describe("NodeController", () => {
     expect(t.sup.loaded("node")!.spec.env.AXE_TOKEN_FILE).toBe(join(dir, "token"));
   });
 
+  it("runs the node under the app's executable as its child, so macOS attributes it to the app (task 4199)", async () => {
+    const t = setup();
+    const host = "/Applications/Axe Desktop.app/Contents/MacOS/Axe Desktop";
+    const node = new NodeController({ supervisor: t.sup, axe: AXE, core: t.core, env: t.env, clock: t.clock, host });
+    const p = t.local("hlab");
+    expect(await node.start(p, { url: "http://axe.hlab" })).toBe("running");
+    const spec = t.sup.loaded("node")!.spec;
+    const dir = join(t.dir, "hlab", "node");
+    expect(spec.program).toBe(host);
+    expect(spec.args).toEqual([join(dir, "launch-node.cjs"), AXE, "node"]);
+    expect(spec.env.ELECTRON_RUN_AS_NODE).toBe("1");
+    expect(readFileSync(join(dir, "launch-node.cjs"), "utf8")).toBe(LAUNCHER);
+  });
+
+  it("the launcher runs its command as a child: its env without ELECTRON_RUN_AS_NODE, its stdio, its exit status, signals passed on", () => {
+    const dir = mkdtempSync(join(tmpdir(), "axe-launcher-"));
+    const launcher = join(dir, "launch-node.cjs");
+    writeFileSync(launcher, LAUNCHER);
+    const run = (script: string) =>
+      spawnSync(process.execPath, [launcher, "/bin/sh", "-c", script], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8", timeout: 20_000 });
+    const r = run('echo "run-as-node=${ELECTRON_RUN_AS_NODE:-unset}"; echo oops >&2; exit 3');
+    expect(r.status).toBe(3);
+    expect(r.stdout).toBe("run-as-node=unset\n");
+    expect(r.stderr).toBe("oops\n");
+    const missing = spawnSync(process.execPath, [launcher, join(dir, "no-such-axe"), "node"], { encoding: "utf8" });
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain(`Error: cannot start ${join(dir, "no-such-axe")}`);
+  }, 30_000);
+
+  it("the launcher passes SIGUSR1 (a drain) to the node, which exits 0 once drained", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "axe-launcher-"));
+    const launcher = join(dir, "launch-node.cjs");
+    writeFileSync(launcher, LAUNCHER);
+    const child = spawn(process.execPath, [launcher, "/bin/sh", "-c", 'trap "echo drained; exit 0" USR1; echo ready; while :; do sleep 0.1; done'], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    const exited = new Promise<number | null>((res) => child.on("exit", (code) => res(code)));
+    await new Promise<void>((res) => child.stdout!.on("data", (b: Buffer) => ((out += String(b)), out.includes("ready") && res())));
+    child.kill("SIGUSR1");
+    expect(await exited).toBe(0);
+    expect(out).toBe("ready\ndrained\n");
+  }, 30_000);
+
+  it("a running node still trying to reach its server says why, with what to do on macOS", async () => {
+    const t = setup();
+    const p = t.local("hlab");
+    expect(await t.node.start(p, { url: "http://axe.hlab" })).toBe("running");
+    expect(await t.node.failure(p)).toBeUndefined();
+    const log = join(t.dir, "hlab", "node", "log", "node.log");
+    const why = "cannot reach axe server at http://axe.hlab: http://axe.hlab/api/dispatcher/recovery: Connection Failed: Connect error: No route to host (os error 65)";
+    writeFileSync(log, `2026-12-21T00:46:53.100Z INFO axe::cli: axe node: node mac by its own key (x), reconnect epoch 1\n2026-12-21T00:46:53.200Z WARN axe_node::node_link: axe node: server unreachable, retrying in 2s: ${why}\n`);
+    expect(waiting(join(t.dir, "hlab", "node"))).toBe(why);
+    expect(await t.node.failure(p)).toBe(`${why}. macOS refused a local network connection: allow Axe in System Settings → Privacy & Security → Local Network`);
+    // Connected since: nothing to say.
+    writeFileSync(log, `${readFileSync(log, "utf8")}2026-12-21T00:46:55.000Z INFO axe_node::node_link: axe node: sealed form key SHA256:x (y)\n`);
+    expect(await t.node.failure(p)).toBeUndefined();
+    expect(withHint("unauthorized")).toBe("unauthorized");
+  });
+
   it("counts the journal's unfinished task and bot runs while it runs, and drains or forces", async () => {
     const t = setup();
     const p = t.local("this-mac");
@@ -174,6 +233,44 @@ describe("NodeController", () => {
     const p = t.local("this-mac");
     await expect(t.node.start(p, { url: "http://127.0.0.1:8790" })).rejects.toThrow(`axe node exited (status 1); see ${join(t.dir, "this-mac", "node", "log")}`);
     expect(await t.node.status(p)).toBe("failed");
+  });
+
+  it("a node that exits at once fails its start with its status and the error it gave (task 4199)", async () => {
+    const t = setup();
+    const p = t.local("this-mac");
+    const log = join(t.dir, "this-mac", "node", "log");
+    mkdirSync(log, { recursive: true });
+    // An earlier start's error is not this one's.
+    writeFileSync(join(log, "node.log"), "2026-12-21T00:40:00.000Z ERROR axe::cli: axe node: stopped: an old reason\n");
+    const write = (f: string, line: string) => writeFileSync(join(log, f), `${readFileSync(join(log, f), "utf8")}${line}\n`);
+    writeFileSync(join(log, "launchd.log"), "");
+    // It logs its start, then why it stops, and exits 1.
+    t.sup.crashLoop = () => {
+      write("node.log", "2026-12-21T00:46:53.100Z INFO axe::cli: axe node: node mac by its own key (x), reconnect epoch 1");
+      write("node.log", "2026-12-21T00:46:53.200Z ERROR axe::cli: axe node: stopped: unauthorized: set AXE_TOKEN or AXE_TOKEN_FILE to an API key");
+      write("launchd.log", "Error: unauthorized: set AXE_TOKEN or AXE_TOKEN_FILE to an API key");
+      return true;
+    };
+    await expect(t.node.start(p, { url: "https://axe.example" })).rejects.toThrow("axe node exited (status 1): unauthorized: set AXE_TOKEN or AXE_TOKEN_FILE to an API key");
+    expect(await t.node.failure(p)).toBe("axe node exited (status 1): unauthorized: set AXE_TOKEN or AXE_TOKEN_FILE to an API key");
+  });
+
+  it("reads why a node stopped from its log, else from what it printed before its log opened", () => {
+    const dir = mkdtempSync(join(tmpdir(), "axe-node-error-"));
+    const log = join(dir, "log");
+    mkdirSync(log);
+    expect(lastError(dir)).toBeUndefined();
+    writeFileSync(join(log, "launchd.log"), "Error: config /x/config.toml\n\nCaused by:\n    TOML parse error at line 1, column 19\n      |\n    1 | workspace_root = [\n");
+    expect(lastError(dir)).toBe("config /x/config.toml: TOML parse error at line 1, column 19");
+    writeFileSync(join(log, "launchd.log"), "Error: unauthorized: set AXE_TOKEN\n");
+    expect(lastError(dir)).toBe("unauthorized: set AXE_TOKEN");
+    writeFileSync(join(log, "launchd.log"), "thread 'main' panicked at src/x.rs:1:1:\nboom\n");
+    expect(lastError(dir)).toBe("boom");
+    writeFileSync(join(log, "node.log"), "2026-12-21T00:46:53.200Z ERROR axe::cli: axe node: panic: panicked at src/x.rs:1:1:\n");
+    expect(lastError(dir)).toBe("axe node: panic: panicked at src/x.rs:1:1:");
+    // Only what this start wrote.
+    const marks = { node: statSync(join(log, "node.log")).size, launchd: statSync(join(log, "launchd.log")).size };
+    expect(lastError(dir, marks)).toBeUndefined();
   });
 
   it("stops what a previous Desktop loaded for the profile, and adopts it when running", async () => {

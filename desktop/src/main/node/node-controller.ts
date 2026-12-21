@@ -24,12 +24,23 @@
  *
  * Without a supervisor or a bundled `axe` an enabled node is `unmanaged`.
  *
+ * With `host` (the app's own executable) launchd runs that executable as
+ * plain Node (`ELECTRON_RUN_AS_NODE`) with [`LAUNCHER`], which runs
+ * `axe node` as its child: macOS (15+) Local Network privacy, which does
+ * not exempt launchd agents, then attributes the node to the app and
+ * applies the app's permission. Run directly, the node on a LAN server
+ * gets "No route to host" and no prompt (Apple TN3179; task 4199).
+ *
+ * A node that exits while starting fails the start with its exit status
+ * and the error it gave ([`lastError`]): its own log's last `ERROR` line,
+ * else what it printed (`log/launchd.log`).
+ *
  * The bundled `axe` never replaces itself (`auto_upgrade = "off"`, and the
  * node refuses a swap inside the app bundle): when the server's
  * `min_protocol` passes the node's level ([`nodeSkew`]) the node pauses
  * and Desktop's update banner asks for a Desktop update.
  */
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ConnState } from "../../shared/ipc";
 import type { PartStatus } from "../../shared/profiles";
@@ -49,6 +60,9 @@ export type NodeControllerOptions = {
    * see, with the bundled `axe` first. */
   env: () => Promise<BaseEnv>;
   clock?: Clock;
+  /** The app's own executable, which runs the node as its child (see
+   * above); without it launchd runs `axe` directly. */
+  host?: string | null;
   /** How long a started node must stay up to count as started. */
   settleMs?: number;
   /** How long a drain may take before the stop gives up (the node aborts
@@ -78,6 +92,26 @@ auto_upgrade = "off"
 `;
 }
 
+/** The node's launcher (`node/launch-node.cjs`), run by the app's
+ * executable as plain Node: `axe node` as its child, the signals launchd
+ * and Desktop send passed on (SIGTERM stops it, SIGUSR1 drains it), its
+ * exit status as its own. Its stdio is the node's. */
+export const LAUNCHER = `// Written by Axe Desktop at each node start: edits are lost.
+"use strict";
+const { spawn } = require("node:child_process");
+const { constants } = require("node:os");
+const [bin, ...args] = process.argv.slice(2);
+const env = { ...process.env };
+delete env.ELECTRON_RUN_AS_NODE;
+const child = spawn(bin, args, { stdio: "inherit", env });
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP", "SIGUSR1"]) process.on(sig, () => child.kill(sig));
+child.on("error", (e) => {
+  console.error("Error: cannot start " + bin + ": " + e.message);
+  process.exit(1);
+});
+child.on("exit", (code, sig) => process.exit(code ?? 128 + (constants.signals[sig] ?? 0)));
+`;
+
 /** Whether the active profile's local node is below its server's
  * `min_protocol` (the server answers its work with HTTP 426 and it
  * pauses): only Desktop's update brings a newer node. */
@@ -99,8 +133,84 @@ export function journalRuns(file: string): number {
   }
 }
 
+/** Where the node's two logs end now (bytes), so a failure reads only what
+ * this start wrote. */
+export type LogMarks = { node: number; launchd: number };
+
+const size = (f: string) => {
+  try {
+    return statSync(f).size;
+  } catch {
+    return 0;
+  }
+};
+
+/** The lines of `file` from byte `from` (at most its last 64 KiB). */
+function linesFrom(file: string, from = 0): string[] {
+  const end = size(file);
+  const start = Math.max(from > end ? 0 : from, end - 64 * 1024);
+  if (end <= start) return [];
+  const buf = Buffer.alloc(end - start);
+  const fd = openSync(file, "r");
+  try {
+    readSync(fd, buf, 0, buf.length, start);
+  } finally {
+    closeSync(fd);
+  }
+  return buf.toString("utf8").split("\n").map((l) => l.trim()).filter(Boolean);
+}
+
+export function logMarks(dir: string): LogMarks {
+  return { node: size(join(dir, "log", "node.log")), launchd: size(join(dir, "log", "launchd.log")) };
+}
+
+/** Why the node in `dir` stopped, from what it wrote since `since`: the
+ * last error in its own log (`axe node: stopped: <cause>`, a panic), else
+ * the last error it printed before its log opened (`Error: <cause>` in
+ * launchd.log, its stderr), else stderr's last line. */
+export function lastError(dir: string, since?: LogMarks): string | undefined {
+  const logged = linesFrom(join(dir, "log", "node.log"), since?.node)
+    .map((l) => / ERROR [^ ]+: (.*)$/.exec(l)?.[1])
+    .filter((m): m is string => !!m);
+  const own = logged.at(-1);
+  if (own) return own.replace(/^axe node: stopped: /, "");
+  const printed = linesFrom(join(dir, "log", "launchd.log"), since?.launchd);
+  const at = printed.findLastIndex((l) => l.startsWith("Error: ") || l.startsWith("axe: "));
+  if (at < 0) return printed.at(-1);
+  // anyhow's report: `Error: <context>`, then `Caused by:` and the cause.
+  const cause = printed[at + 1] === "Caused by:" ? printed[at + 2] : undefined;
+  return `${printed[at].replace(/^Error: /, "")}${cause ? `: ${cause.replace(/^\d+: /, "")}` : ""}`;
+}
+
+/** Why a node that runs is not connected: its log's last line says it is
+ * still trying to reach its server (`server unreachable, retrying`). */
+export function waiting(dir: string, since?: LogMarks): string | undefined {
+  const last = linesFrom(join(dir, "log", "node.log"), since?.node).at(-1);
+  return last ? / WARN [^ ]+: axe node: server unreachable, retrying in \d+s: (.*)$/.exec(last)?.[1] : undefined;
+}
+
+/** `reason` with what to do when it is macOS refusing a local network
+ * connection (EHOSTUNREACH, Local Network privacy). */
+export function withHint(reason: string): string {
+  if (!/No route to host|os error 65\b/.test(reason)) return reason;
+  return `${reason}. macOS refused a local network connection: allow Axe in System Settings → Privacy & Security → Local Network`;
+}
+
+/** The node exited while starting: its status and the reason it gave. */
+export class NodeStartError extends Error {
+  constructor(
+    readonly status: number | undefined,
+    readonly reason: string | undefined,
+    logDir: string,
+  ) {
+    super(`axe node exited${status !== undefined ? ` (status ${status})` : ""}${reason ? `: ${withHint(reason)}` : `; see ${logDir}`}`);
+  }
+}
+
 export class NodeController implements NodePart {
   private managed: string | null = null;
+  /** Where the logs ended when this Desktop last started the node. */
+  private marks: LogMarks | undefined;
   private readonly clock: Clock;
 
   constructor(private readonly o: NodeControllerOptions) {
@@ -120,12 +230,21 @@ export class NodeController implements NodePart {
       // Its own key, once enrolled (the file exists only then).
       AXE_NODE_IDENTITY: identityFile(n.dir),
     };
+    const host = this.o.host;
+    let program = this.o.axe!;
+    let args = ["node"];
+    if (host) {
+      const launcher = join(n.dir, "launch-node.cjs");
+      writeFileSync(launcher, LAUNCHER, { mode: 0o600 });
+      env.ELECTRON_RUN_AS_NODE = "1";
+      [program, args] = [host, [launcher, this.o.axe!, "node"]];
+    }
     return {
       name: "node",
       profile: p.id,
       core: await this.o.core(),
-      program: this.o.axe!,
-      args: ["node"],
+      program,
+      args,
       env,
       cwd: n.dir,
       log: join(n.dir, "log", "launchd.log"),
@@ -151,11 +270,26 @@ export class NodeController implements NodePart {
     for (const d of ["log", "runtimes", "cli", "worktrees"]) mkdirSync(join(n.dir, d), { recursive: true, mode: 0o700 });
     writeOnce(join(n.dir, "config.toml"), nodeConfig(n.dir));
     this.managed = p.id;
+    this.marks = logMarks(n.dir);
     await sup.start(await this.spec(p, n, server));
     await this.clock.wait(this.o.settleMs ?? 3000);
     const now = await sup.status("node");
     if (now.state === "running") return "running";
-    throw new Error(`axe node exited${now.lastExit !== undefined ? ` (status ${now.lastExit})` : ""}; see ${join(n.dir, "log")}`);
+    throw new NodeStartError(now.lastExit, lastError(n.dir, this.marks), join(n.dir, "log"));
+  }
+
+  /** What is wrong with this profile's node: why it failed (status and
+   * last error) while it stands failed, or why it is not connected while it
+   * runs and still tries to reach its server. */
+  async failure(p: Profile): Promise<string | undefined> {
+    if (!p.node.enabled || !this.o.supervisor || this.managed !== p.id) return undefined;
+    const st = await this.o.supervisor.status("node");
+    if (st.state === "running") {
+      const why = waiting(p.node.dir, this.marks);
+      return why ? withHint(why) : undefined;
+    }
+    if (st.state !== "exited" || st.lastExit === 0) return undefined;
+    return new NodeStartError(st.lastExit, lastError(p.node.dir, this.marks), join(p.node.dir, "log")).message;
   }
 
   /** Stops the node Desktop runs for this profile (started, adopted, or

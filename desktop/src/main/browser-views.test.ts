@@ -9,6 +9,7 @@ import {
   isControlPlaneLoginUrl,
   isControlPlaneUrl,
   matchBrowserZoomShortcut,
+  nativeSlotBounds,
   parseControlPlaneSetCookie,
   parseTunnelAuthRedirect,
   shouldSendControlPlaneCookie,
@@ -148,6 +149,21 @@ class FakeHost implements ContentViewHostLike {
   }
 }
 
+describe("nativeSlotBounds", () => {
+  // Task 4211: a split's second pane sits at a half-pixel offset. Rounding the
+  // origin and size separately pushed the view's bottom (or right) edge a DIP
+  // past the slot, into the rim inset; snapping each edge keeps it flush.
+  it("snaps each edge so the view never extends past its DOM slot", () => {
+    const slot = { left: 19, top: 523.5, right: 1033, bottom: 881 };
+    const b = nativeSlotBounds(slot);
+    expect(b).toEqual({ x: 19, y: 524, width: 1014, height: 357 });
+    expect(b.y + b.height).toBe(881);
+    expect(nativeSlotBounds({ left: 533.5, top: 119, right: 1032.5, bottom: 881 })).toEqual({ x: 534, y: 119, width: 499, height: 762 });
+    expect(nativeSlotBounds({ left: 15, top: 83, right: 15, bottom: 83 })).toEqual({ x: 15, y: 83, width: 0, height: 0 });
+    expect(nativeSlotBounds({ left: -3, top: -2, right: 10, bottom: 8 })).toEqual({ x: 0, y: 0, width: 10, height: 8 });
+  });
+});
+
 describe("shared/browser URL & tunnel helpers", () => {
   it("enforces http/https-only allowlist without embedded credentials", () => {
     expect(validateBrowserUrl("https://example.com/path?a=1#top").ok).toBe(true);
@@ -256,6 +272,18 @@ describe("BrowserViewManager", () => {
     mgr.reconcilePanes(new Set());
     expect(createdViews[2].webContents.destroyed).toBe(true);
     expect(events.some((e) => e.type === "destroyed" && e.paneId === "pane_3")).toBe(true);
+    // A renderer-driven teardown and a profile switch are not evictions.
+    expect(events.some((e) => e.type === "destroyed" && e.evicted)).toBe(false);
+
+    // A client reconnect evicts every view: the renderer remounts the panes it still shows.
+    await mgr.mount("pane_4", { url: "https://example.com/c", bounds: { x: 10, y: 20, width: 500, height: 400 }, visible: true });
+    mgr.destroyAll(true);
+    expect(createdViews[3].webContents.destroyed).toBe(true);
+    expect(events.at(-1)).toEqual({ type: "destroyed", paneId: "pane_4", evicted: true });
+    // Quitting is not.
+    await mgr.mount("pane_5", { url: "https://example.com/d", bounds: { x: 10, y: 20, width: 500, height: 400 }, visible: true });
+    mgr.destroyAll();
+    expect(events.at(-1)).toEqual({ type: "destroyed", paneId: "pane_5" });
   });
 
   it("blocks disallowed schemes/popups, forwards safe new-window targets, and performs tunnel auth handoff", async () => {

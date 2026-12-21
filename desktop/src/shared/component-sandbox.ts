@@ -93,7 +93,9 @@ export type ComponentEvent =
   | { type: "open_resource"; paneId: string; ref: ResourceOpenRef }
   | { type: "ui_state"; paneId: string; uiState: Record<string, unknown> }
   | { type: "focus"; paneId: string }
-  | { type: "destroyed"; paneId: string };
+  /** `evicted`: Main dropped the view itself (`destroyAll` on a client
+   * reconnect); the pane, if still mounted, mounts a new one. */
+  | { type: "destroyed"; paneId: string; evicted?: boolean };
 
 /** Messages sent from Main host -> sandboxed component over MessagePort. */
 export type HostToSandboxMessage =

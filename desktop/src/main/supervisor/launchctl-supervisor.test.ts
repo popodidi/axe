@@ -184,5 +184,7 @@ describe("LaunchctlSupervisor", () => {
     });
     await expect(sup.start(spec(dir))).rejects.toThrow("launchctl bootstrap");
     expect(plist("io.axe-os.server", spec(dir))).toContain("<key>AXE_DESKTOP_CORE</key><string>axe 0.11.0 (abc)</string>");
+    // The app answers for it under Local Network privacy (task 4199).
+    expect(plist("io.axe-os.node", spec(dir))).toMatch(/<key>AssociatedBundleIdentifiers<\/key>\s*<array>\s*<string>io\.axe-os\.desktop<\/string>\s*<\/array>/);
   });
 });

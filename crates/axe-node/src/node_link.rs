@@ -160,20 +160,26 @@ impl Store {
         stop: Arc<AtomicBool>,
         reconcile: Option<&str>,
     ) -> Result<Self> {
-        Self::open_adopting(cfg, client, stop, reconcile, &[])
+        Self::open_adopting(cfg, client, stop, reconcile, &[], false)
     }
 
     /// `open_with` in a process that adopts task runs `adopt` across a
     /// self-upgrade re-exec: the journal's open runs must be exactly those
     /// (they are still running, as this process's children), and the server
-    /// is not asked whether it holds open runs (it holds those).
+    /// is not asked whether it holds open runs (it holds those). With
+    /// `wait` (a long-running node) an unreachable server is waited out
+    /// ([`until_reachable`]); without it, it is an error.
     pub fn open_adopting(
         cfg: &crate::config::Config,
         client: Client,
         stop: Arc<AtomicBool>,
         reconcile: Option<&str>,
         adopt: &[i64],
+        wait: bool,
     ) -> Result<Self> {
+        // Without `wait`, a flag that stands set: one try, no wait.
+        let never = AtomicBool::new(true);
+        let wait_stop: &AtomicBool = if wait { stop.as_ref() } else { &never };
         use fs2::FileExt;
         let dir = cfg.log_dir().join(".dispatcher");
         std::fs::create_dir_all(&dir)?;
@@ -187,7 +193,7 @@ impl Store {
             .context("another node uses this journal")?;
         let path = dir.join("journal.json");
         // A node key names its node (`axe node add`): the node is that id.
-        let bound = key_node(&client);
+        let bound = key_node(&client, wait_stop)?;
         let mut journal: Journal = if path.exists() {
             serde_json::from_slice(&std::fs::read(&path)?)?
         } else {
@@ -263,7 +269,13 @@ impl Store {
             bail!("{}", unresolved_journal(&path, server.as_ref().ok()));
         }
         let check: Value = match adopt.is_empty() {
-            true => client.send("POST", "/api/dispatcher/recovery", json!({"id":journal.id}))?,
+            true => until_reachable(wait_stop, || {
+                client.send(
+                    "POST",
+                    "/api/dispatcher/recovery",
+                    json!({"id": journal.id}),
+                )
+            })?,
             false => json!({}),
         };
         if check["unresolved"] == true {
@@ -397,6 +409,30 @@ impl Store {
         let mut j = self.journal.lock().unwrap();
         j.bot_logs.insert(run, LocalLog { path, finished });
         save(&self.path, &j)
+    }
+}
+
+/// `call` (a request at the node's start), an unreachable server waited
+/// out, each try logged, until `stop`: a node waits for its server rather
+/// than exit, and on macOS a launchd agent whose local network connection
+/// is refused and that exits at once never gets the Local Network prompt
+/// (Apple TN3179, FB16131937; task 4199).
+fn until_reachable<T>(stop: &AtomicBool, mut call: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut delay = 1;
+    loop {
+        match call() {
+            Err(e) if crate::client::retryable(&e) && !stop.load(Ordering::SeqCst) => {
+                axe_core::warn!("axe node: server unreachable, retrying in {delay}s: {e:#}");
+                for _ in 0..delay * 10 {
+                    if stop.load(Ordering::SeqCst) {
+                        return Err(e);
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                delay = (delay * 2).min(30);
+            }
+            r => return r,
+        }
     }
 }
 
@@ -825,16 +861,19 @@ impl Store {
 /// The node id (without `node:`) the client's key speaks for (`GET
 /// /api/node/identity`, a key from `axe node add`); `None` for the legacy
 /// token, an unbound key, or a server before node lifecycle.
-fn key_node(client: &Client) -> Option<String> {
-    let v: Value = client
-        .clone()
-        .fail_fast(Duration::from_secs(5))
-        .get("/api/node/identity", &[])
-        .ok()?;
-    v["node"]
+fn key_node(client: &Client, stop: &AtomicBool) -> Result<Option<String>> {
+    let client = client.clone().fail_fast(Duration::from_secs(5));
+    // Unreachable, it cannot say: waited out, never a guess (a node by its
+    // own key would take a new id the server then refuses).
+    let v = match until_reachable(stop, || client.get::<Value>("/api/node/identity", &[])) {
+        Ok(v) => v,
+        Err(e) if crate::client::retryable(&e) => return Err(e),
+        Err(_) => return Ok(None),
+    };
+    Ok(v["node"]
         .as_str()
         .and_then(axe_core::node_bind::dispatcher_of)
-        .map(String::from)
+        .map(String::from))
 }
 
 #[cfg(test)]

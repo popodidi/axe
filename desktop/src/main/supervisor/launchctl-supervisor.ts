@@ -12,6 +12,12 @@
  * The plist records the spec's profile and build as the environment
  * variables `AXE_DESKTOP_PROFILE` and `AXE_DESKTOP_CORE`; `status` reads
  * them back from the file.
+ *
+ * `AssociatedBundleIdentifiers` names the app as the agent's responsible
+ * code: macOS (15+) Local Network privacy, which does not exempt launchd
+ * agents, then applies the app's own Local Network permission to the
+ * daemon. Without it a node on a LAN server (`http://axe.hlab`) gets
+ * "No route to host" and no prompt (Apple TN3179; task 4199).
  */
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -19,6 +25,8 @@ import { join } from "node:path";
 import { DrainTimeout, type DaemonName, type DaemonSpec, type DaemonStatus, type DaemonSupervisor, type StopOptions } from "./daemon-supervisor";
 
 export const LABEL_PREFIX = "io.axe-os";
+/** Axe Desktop's bundle id (electron-builder.yml `appId`). */
+export const APP_BUNDLE_ID = "io.axe-os.desktop";
 /** launchd's exit status for "Could not find service". */
 const NOT_FOUND = 113;
 /** Seconds launchd waits after SIGTERM before SIGKILL. */
@@ -47,6 +55,10 @@ export function plist(label: string, s: DaemonSpec): string {
 <plist version="1.0">
 <dict>
   <key>Label</key>${str(label)}
+  <key>AssociatedBundleIdentifiers</key>
+  <array>
+    ${str(APP_BUNDLE_ID)}
+  </array>
   <key>ProgramArguments</key>
   <array>
 ${[s.program, ...s.args].map((a) => `    ${str(a)}`).join("\n")}

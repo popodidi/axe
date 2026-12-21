@@ -1531,6 +1531,84 @@ fn gemini_models_are_priced_from_googles_table() {
     assert!(usage::price_at("google/gemini-pro-orchestrator-neon", 0).is_none());
 }
 
+/// Models that ran at $0 before they had a row (task 4213): Codex on
+/// gpt-6.3-astra (developers.openai.com/api/docs/pricing, 2026-12-21) and
+/// Claude Sonnet 5.5 through Antigravity, at Anthropic's Claude API prices
+/// (platform.claude.com/docs/en/about-claude/pricing, 2026-12-21).
+#[test]
+fn gpt_6_3_astra_and_sonnet_on_antigravity_are_priced() {
+    let p = |k: &str| {
+        let p = usage::price_at(k, 0).unwrap();
+        (p.input, p.cached, p.cache_write, p.output)
+    };
+    assert_eq!(p("openai/gpt-6.3-astra"), (8.00, 0.40, 10.00, 40.00));
+    assert_eq!(
+        usage::openai_price("gpt-6.3-astra"),
+        usage::price_at("openai/gpt-6.3-astra", 0)
+    );
+    assert_eq!(
+        usage::antigravity_model("claude-sonnet-5-5"),
+        "google/claude-sonnet-5-5"
+    );
+    assert_eq!(p("google/claude-sonnet-5-5"), (2.00, 0.10, 2.50, 10.00));
+    // An Antigravity run on it is priced when the server records it.
+    let (_d, c) = open();
+    seed_runs(&c, 1);
+    started(&c, 1, "2026-12-21T00:00:00Z");
+    let m = "google/claude-sonnet-5-5";
+    record(&c, 1, &known("s", &[(m, totals(1_000, 0.0))]));
+    near(
+        row(&c, 1, m).2,
+        priced(&totals(1_000, 0.0), (2.00, 0.10, 2.50, 10.00)),
+    );
+    assert!(stats(&c)["total"].get("unpriced_runs").is_none());
+}
+
+/// A model with tokens but no price is "unpriced": counted per run in every
+/// row it touches and in coverage, so a zero cost never reads as $0.
+#[test]
+fn a_model_with_no_price_is_counted_unpriced_not_zero() {
+    let (_d, c) = open();
+    seed_runs(&c, 3);
+    record(&c, 1, &known("s1", &[("m1", totals(10, 1.0))]));
+    // A run on a model nothing prices, and one that mixes it with a priced one.
+    record(&c, 2, &known("s2", &[("acme/new", totals(10, 0.0))]));
+    record(
+        &c,
+        3,
+        &known(
+            "s3",
+            &[("m1", totals(5, 2.0)), ("acme/new", totals(5, 0.0))],
+        ),
+    );
+    assert!(usage::unpriced(&totals(10, 0.0)));
+    assert!(!usage::unpriced(&totals(10, 1.0)));
+    assert!(
+        !usage::unpriced(&Totals::default()),
+        "no tokens is no spend"
+    );
+    let s = stats(&c);
+    assert_eq!(s["total"]["cost"].as_f64(), Some(3.0));
+    assert_eq!(s["total"]["unpriced_runs"], 2, "{s}");
+    assert_eq!(s["coverage"]["unpriced"], 2, "{s}");
+    let model = |k: &str| {
+        s["breakdowns"]["model"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == k)
+            .unwrap()
+            .clone()
+    };
+    let new = model("acme/new");
+    assert_eq!(new["cost"].as_f64(), Some(0.0));
+    assert_eq!(new["unpriced_runs"], 2, "{new}");
+    assert!(model("m1").get("unpriced_runs").is_none());
+    // A run-level row counts the run once.
+    let agent = &s["breakdowns"]["agent"][0];
+    assert_eq!(agent["unpriced_runs"], 2, "{agent}");
+}
+
 /// An Antigravity run is priced by hand from its steps' tokens: input
 /// without the cached ones, cached reads, output with thinking.
 #[test]

@@ -482,7 +482,12 @@ test("Control Plane opens authenticated in embedded WebContentsView with exact-o
       const child = (win.contentView.children as unknown as { webContents?: Electron.WebContents }[]).find(
         (c) => c.webContents && c.webContents.id !== win.webContents.id,
       );
-      await child?.webContents?.loadURL(targetUrl);
+      // Main's re-auth answers the 401 with a new load; this one then rejects
+      // with ERR_ABORTED if it had not settled yet (as browser-views.ts treats it).
+      // The recovery itself is checked below.
+      await child?.webContents?.loadURL(targetUrl).catch((e: unknown) => {
+        if (!/ERR_ABORTED|\(-3\)/.test(String(e))) throw e;
+      });
     }, `${cp.url}/`);
 
     await expect
