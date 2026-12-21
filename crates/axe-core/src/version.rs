@@ -92,6 +92,48 @@ pub struct Version {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub max_blob_bytes: Option<u64>,
+    /// The Axe Desktop releases this server works with ([`desktop_compat`]);
+    /// absent from a `sha-<commit>` build and from servers before it, which
+    /// a client reads as unbounded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub desktop_compat: Option<DesktopCompat>,
+}
+
+/// The Axe Desktop versions a server works with: the half-open interval
+/// `[min, max)` (`>= min` and `< max`), and the release to offer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DesktopCompat {
+    /// The oldest compatible Desktop version.
+    pub min: String,
+    /// The first Desktop version past the range.
+    pub max: String,
+    /// The Desktop version to offer: the server's own.
+    pub recommended: String,
+}
+
+/// The Desktop range of a release build (`v<M>.<N>.<z>`): the previous
+/// minor up to, not including, the next one (`[M.(N-1).0, M.(N+1).0)`), and
+/// its own version recommended. `None` for any other build (`sha-<commit>`,
+/// a pre-release tag).
+pub fn desktop_compat(build: &Build) -> Option<DesktopCompat> {
+    let v = build.artifact.strip_prefix('v')?;
+    let mut parts = v.split('.').map(|p| {
+        (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| p.parse::<u64>().ok())
+            .flatten()
+    });
+    let (Some(Some(major)), Some(Some(minor)), Some(Some(patch)), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    Some(DesktopCompat {
+        min: format!("{major}.{}.0", minor.saturating_sub(1)),
+        max: format!("{major}.{}.0", minor + 1),
+        recommended: format!("{major}.{minor}.{patch}"),
+    })
 }
 
 /// This binary's build. `$AXE_BUILD_ARTIFACT` (for tests and rehearsals
@@ -146,6 +188,7 @@ pub fn same_build(a: &Build, b: &Build) -> bool {
 /// This build's version facts, with `min_protocol` the level it serves down to.
 pub fn version_at(min_protocol: u32) -> Version {
     let build = build();
+    let desktop_compat = desktop_compat(&build);
     Version {
         version: build.version.clone(),
         commit: build.commit.clone(),
@@ -154,6 +197,7 @@ pub fn version_at(min_protocol: u32) -> Version {
         min_protocol,
         capabilities: CAPABILITIES.iter().map(|c| c.to_string()).collect(),
         max_blob_bytes: None,
+        desktop_compat,
     }
 }
 
@@ -275,6 +319,40 @@ mod tests {
             Some(_) => {}
             None => assert_eq!(b.artifact, format!("v{}", env!("CARGO_PKG_VERSION"))),
         }
+    }
+
+    #[test]
+    fn desktop_compat_spans_the_previous_and_this_minor() {
+        let at = |artifact: &str| {
+            desktop_compat(&Build {
+                version: String::new(),
+                commit: None,
+                artifact: artifact.to_string(),
+            })
+        };
+        assert_eq!(
+            at("v0.16.2"),
+            Some(DesktopCompat {
+                min: "0.15.0".into(),
+                max: "0.17.0".into(),
+                recommended: "0.16.2".into(),
+            })
+        );
+        let first = at("v0.0.3").unwrap();
+        assert_eq!((first.min.as_str(), first.max.as_str()), ("0.0.0", "0.1.0"));
+        for none in [
+            "sha-abc123",
+            "v0.16.0-rc.1",
+            "v0.16",
+            "v0.16.x",
+            "0.16.0",
+            "v0.16.0.1",
+        ] {
+            assert_eq!(at(none), None, "{none}");
+        }
+        let v = serde_json::to_value(version_at(0)).unwrap();
+        let release = v["build"]["artifact"].as_str().unwrap().starts_with('v');
+        assert_eq!(v.get("desktop_compat").is_some(), release);
     }
 
     #[test]

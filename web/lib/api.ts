@@ -984,7 +984,13 @@ capabilities: Array<string>,
 /**
  * The largest blob the server takes (`POST /api/blobs`), when known.
  */
-max_blob_bytes?: number, };
+max_blob_bytes?: number, 
+/**
+ * The Axe Desktop releases this server works with ([`desktop_compat`]);
+ * absent from a `sha-<commit>` build and from servers before it, which
+ * a client reads as unbounded.
+ */
+desktop_compat?: DesktopCompat, };
 
 export type ServerBuild = { 
 /**
@@ -1001,6 +1007,20 @@ commit: string | null,
  * `ghcr.io/popodidi/axe:sha-<commit>`; `build.rs`).
  */
 artifact: string, };
+
+export type DesktopCompat = { 
+/**
+ * The oldest compatible Desktop version.
+ */
+min: string, 
+/**
+ * The first Desktop version past the range.
+ */
+max: string, 
+/**
+ * The Desktop version to offer: the server's own.
+ */
+recommended: string, };
 
 export type NodeSeries = { 
 /**

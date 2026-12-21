@@ -66,6 +66,7 @@ fn bindings() -> String {
         messaging::ThreadSummary::decl(&cfg),
         version::Version::decl(&cfg),
         version::Build::decl(&cfg),
+        version::DesktopCompat::decl(&cfg),
         node_metrics::Series::decl(&cfg),
         node_metrics::Point::decl(&cfg),
         node_metrics::Sample::decl(&cfg),
