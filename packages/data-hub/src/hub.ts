@@ -4029,8 +4029,13 @@ export class AxeDataHub {
 
   private refreshCanvasViews(pred: (spec: CanvasResourceSpec) => boolean, force: boolean): void {
     for (const slice of this.canvasViews.values()) {
-      if (slice.refCount > 0 && pred(slice.spec)) {
+      if (!pred(slice.spec)) continue;
+      if (slice.refCount > 0) {
         void this.fetchCanvasView(slice.spec, force);
+      } else {
+        // A lingering, unobserved view missed this change: the next
+        // subscriber fetches it again instead of reading it as fresh.
+        slice.updatedAt = 0;
       }
     }
   }

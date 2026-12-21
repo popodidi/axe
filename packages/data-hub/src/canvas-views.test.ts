@@ -177,6 +177,26 @@ describe("AxeDataHub canvas primitive views", () => {
     sub1.unsubscribe();
     sub2.unsubscribe();
 
+    // A change while nobody watches (the view lingers in the cache) is not
+    // missed: the next subscriber fetches again instead of reading it as fresh.
+    const again = hub.subscribe({ kind: "docs.list", prefix: "components" }, () => {});
+    await Promise.resolve();
+    expect(listDocs).toHaveBeenCalledTimes(2);
+    again.unsubscribe();
+    listing = [{ path: "components/new/manifest.json", size: 1, version: "c2", updated_at: "2026-12-21T01:00:00Z" }];
+    hub.applyEvent({ type: "topics_changed", seq: 3, topics: ["docs"] });
+    await Promise.resolve();
+    expect(listDocs).toHaveBeenCalledTimes(2);
+    const later: string[][] = [];
+    const sub3 = hub.subscribe({ kind: "docs.list", prefix: "components" }, (s) => {
+      if (s.status === "ready") later.push(s.docs.map((d) => d.path));
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listDocs).toHaveBeenCalledTimes(3);
+    expect(later.at(-1)).toEqual(["components/new/manifest.json"]);
+    sub3.unsubscribe();
+
     const failing = new AxeDataHub({
       transport: makeTransport({ listDocs: async () => ({ ok: false as const, status: 403, error: "forbidden" }) }),
       clock,

@@ -380,8 +380,8 @@ describe("removed store component", () => {
 
     act(() => onList?.({ status: "ready", docs: [] }));
     const removed = await screen.findByTestId("generated-removed-pane_c");
-    expect(removed.textContent).toContain("Removed");
-    expect(removed.textContent).toContain("Ops Pulse is no longer in the store");
+    expect(removed.textContent).toContain("Removed from the store");
+    expect(removed.textContent).toContain("Ops Pulse is no longer saved.");
     expect(removed.textContent).not.toMatch(/axe |doc rm|CLI/);
     expect(removed.querySelector("button")).toBeNull();
     expect(workspace.getState().removedComponents).toEqual({ "ops-pulse": true });

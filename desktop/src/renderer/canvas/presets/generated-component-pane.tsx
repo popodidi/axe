@@ -335,13 +335,13 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
         {removed && (
           <div className={styles.fallback} data-testid={`generated-removed-${pane.paneId}`} role="status">
             <div className={styles.removedCard}>
-              <span className={styles.removedPill}>
+              <div className={styles.removedTitle}>
                 <span className={styles.removedDot} aria-hidden="true" />
-                Removed
-              </span>
-              <div className={styles.fallbackTitle}>{manifest?.title ?? pane.componentId} is no longer in the store</div>
+                Removed from the store
+              </div>
               <div className={styles.fallbackDetail}>
-                Nothing to show here now. This pane closes the next time Desktop starts; the rest of the canvas stays as it is.
+                {manifest?.title ?? pane.componentId} is no longer saved. This pane closes the next time Desktop starts; the
+                rest of the canvas stays as it is.
               </div>
             </div>
           </div>
