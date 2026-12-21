@@ -77,7 +77,8 @@ function computeStats(values) {
 
 // Extra control/discovery pass pairs for the overhead estimate, on top of the
 // main pair: one launch each times every action once, too few to tell a 15%
-// observer cost from runner noise.
+// observer cost from runner noise. Their discovery passes are also extra
+// renderer_loaf_ms windows.
 const OVERHEAD_EXTRA_PAIRS = 2;
 
 // Profiler overhead of discovery vs control: for each action signature seen in
@@ -491,8 +492,12 @@ async function runSequence(ctx, { baseUrl, server, mode, runStartMs, seededDefec
   } finally {
     if (sseTimer) clearInterval(sseTimer);
   }
-  // An overhead pass needs only the timed actions above.
-  if (actionsOnly) return { actions, observations, cycleSnapshots: [], idleReport: null };
+  // An overhead pass needs only the timed actions above, and its long frames
+  // as a renderer_loaf_ms window.
+  if (actionsOnly) {
+    const loafDurations = mode === "control" ? [] : (await drainPageObservers(ctx.page)).loafs.map((l) => l.duration);
+    return { actions, observations, cycleSnapshots: [], idleReport: null, loafDurations };
+  }
 
   // Drain LoAF + Event Timing from navigation & concurrent burst
   if (mode !== "control") {
@@ -738,6 +743,7 @@ async function runFullProfile(opts) {
   let discoveryRes;
   let overheadCtrlObs;
   let overheadDiscObs;
+  let loafWindows;
   let clockDomains;
 
   try {
@@ -778,12 +784,14 @@ async function runFullProfile(opts) {
     // sides alike; they feed only the overhead estimate.
     overheadCtrlObs = [...controlRes.observations];
     overheadDiscObs = [...discoveryRes.observations];
+    loafWindows = [discoveryRes.observations.filter((r) => r.category === "rendering_input_delay" && r.blocking_ms !== undefined).map((r) => r.value_ms)];
     for (let k = 1; k <= OVERHEAD_EXTRA_PAIRS; k++) {
       for (const mode of ["control", "discovery"]) {
         const extraCtx = await launch(mode, { baseUrl: server.baseUrl, runId: `${runId}-ovh${k}-${mode}`, seededDefect: opts.seededDefect });
         try {
           const res = await runSequence(extraCtx, { baseUrl: server.baseUrl, server, mode, runStartMs, seededDefect: opts.seededDefect, cycles: 0, idleSeconds: 0, actionsOnly: true });
           (mode === "control" ? overheadCtrlObs : overheadDiscObs).push(...res.observations);
+          if (mode === "discovery") loafWindows.push(res.loafDurations);
         } finally {
           await cleanup(extraCtx);
         }
@@ -975,9 +983,13 @@ async function runFullProfile(opts) {
           )
         : null;
     const idleCpuVal = discoveryRes.idleReport?.task_cpu_pct_1core ?? null;
-    const loafObs = discoveryRes.observations.filter((r) => r.category === "rendering_input_delay" && r.blocking_ms !== undefined).map((r) => r.value_ms);
+    // renderer_loaf_ms is the median of the discovery windows' own LoAF
+    // medians (0 for a window without one), as the baseline is a median of
+    // single-window run medians: one stray long frame in one window does not
+    // become the run's value.
+    const windowMedians = loafWindows.map((w) => (w.length ? computeStats(w).median : 0));
     const inputDelayObs = discoveryRes.observations.filter((r) => r.input_delay_ms !== undefined).map((r) => r.input_delay_ms);
-    const loafStats = loafObs.length ? computeStats(loafObs) : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
+    const loafStats = { ...computeStats(windowMedians), window_medians: windowMedians };
     const inputDelayStats = inputDelayObs.length ? computeStats(inputDelayObs) : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
 
     const manifest = {
