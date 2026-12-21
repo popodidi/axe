@@ -619,7 +619,9 @@ pub fn operation_to(
                     params![claim()?, id, generation],
                 )?;
             } else if taken {
-                lease::release(&tx, TASK, &work, id)?;
+                // Not claimed: the lease goes unless this node's claim or
+                // open run on the task still backs it (a repeated claim).
+                lease::settle_task(&tx, t)?;
             }
             json!(result)
         }
