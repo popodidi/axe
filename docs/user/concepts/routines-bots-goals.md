@@ -75,9 +75,14 @@ comes from the Codex session transcript in the runtime's login directory. Its
 cost is estimated from the table's OpenAI Standard API prices
 (`usage::openai_price`). Neither Claude's nor Codex's figure is what a
 subscription plan bills. A model with no figure, no table row and no
-provider price (the lookup failed or the provider has none) keeps its
-tokens at $0; a Codex run whose transcript is gone does so under the model
-`codex`. `axe usage backfill` reads Codex transcripts from the node's
+provider price (the lookup failed or the provider has none) is
+**unpriced**: its tokens are kept and its cost is left out, never shown as
+$0 (a Codex run whose transcript is gone is unpriced under the model
+`codex`). `GET /api/stats/cost` counts such runs in `unpriced_runs` on each
+row they touch (on a `model` row, the runs that used that model unpriced)
+and in `coverage.unpriced` (`usage::unpriced`); the Cost tab shows a row
+whose only spend is unpriced as `unpriced` and one with some as its
+amount and `+`, and Telegram `/cost` shows `unpriced` or `N unpriced`. `axe usage backfill` reads Codex transcripts from the node's
 runtimes. An OpenCode run's tokens and cost are the sum of its
 `step_finish` lines in `opencode run --format json` (its own model calls
 only; the server adds the session's previous run, `Parsed::per_run`), its
@@ -93,8 +98,8 @@ An Antigravity run's are the sum of its `agent_response` steps' `usage` in
 the `result`'s total runs across the conversation's resumes); its output
 tokens include its thinking, its model is `init.model` (the agy name, such
 as `gemini-3.8-flash-low`) or else the rule's, and it reports no cost, so
-its tokens stay at $0 until axe's table prices `agy` models
-(`usage::parse_antigravity`).
+axe prices its tokens from the table's `google/*` rows, or leaves them
+unpriced for a model the table lacks (`usage::parse_antigravity`).
 
 Cost covers the whole install by default: the dashboard's Stats › Cost tab and a
 bot's Telegram `/cost` (last 7 days) total every bot run and task run. Their

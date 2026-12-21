@@ -126,10 +126,12 @@ pub fn cost_buttons(arg: &str) -> Vec<(&'static str, &'static str)> {
 /// bot's own runs only. With `by=SPLIT` in `arg` (a Telegram button,
 /// [`cost_buttons`]) the bars give way to that one breakdown: bot (its own
 /// runs plus the tasks it owns, [`usage::owner_bot`]), label, model or
-/// runtime. A run with unknown usage is counted, never shown as $0. No
-/// web link (owner msg #5756).
+/// runtime. A run with unknown usage is counted, never shown as $0; nor is
+/// one on a model with no price ([`usage::unpriced`]). No web link (owner
+/// msg #5756).
 ///
 /// [`usage::owner_bot`]: crate::usage::owner_bot
+/// [`usage::unpriced`]: crate::usage::unpriced
 pub fn cost(conn: &Connection, arg: &str, now: i64) -> Result<String> {
     let (bot, split) = cost_arg(arg)?;
     if let Some(name) = bot {
@@ -158,6 +160,10 @@ pub fn cost(conn: &Connection, arg: &str, now: i64) -> Result<String> {
     let unknown = total["unknown_runs"].as_i64().unwrap_or(0);
     if unknown > 0 {
         s.push_str(&format!(" · {unknown} unknown cost"));
+    }
+    let unpriced = total["unpriced_runs"].as_i64().unwrap_or(0);
+    if unpriced > 0 {
+        s.push_str(&format!(" · {unpriced} unpriced"));
     }
     if let Some(key) = split {
         let title = COST_SPLITS.iter().find(|g| g.0 == key).map_or(key, |g| g.2);
@@ -201,7 +207,9 @@ pub fn cost(conn: &Connection, arg: &str, now: i64) -> Result<String> {
 /// count, owner msg #9367), the top [`COST_ROWS`] and an `others` line summing the rest (a
 /// non-`additive` one, whose rows overlap, only counts them). A key whose
 /// runs all have unknown usage shows `?` for its amount; one with some
-/// shows how many runs are unknown. A model used only inside runs counted
+/// shows how many runs are unknown. A key whose known runs spent tokens on a
+/// model with no price shows `unpriced` for a zero amount, else how many
+/// runs are unpriced (the amount is then a lower bound). A model used only inside runs counted
 /// under a costlier one (`sub_runs`, such as Haiku sub-calls) shows its
 /// amount and `sub-calls`.
 fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
@@ -226,6 +234,8 @@ fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
         /// runs with unknown usage.
         known: i64,
         unknown: i64,
+        /// Runs with known usage on a model with no price.
+        unpriced: i64,
         /// Only sub-calls: no run counts under this model.
         sub: bool,
     }
@@ -236,6 +246,7 @@ fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
             cost: cost(r),
             known: known(r),
             unknown: num(r, "unknown_runs"),
+            unpriced: num(r, "unpriced_runs"),
             sub: num(r, "runs") == 0 && num(r, "sub_runs") > 0,
         })
         .collect();
@@ -251,12 +262,14 @@ fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
             cost: 0.0,
             known: 0,
             unknown: 0,
+            unpriced: 0,
             sub: false,
         };
         lines.push(rest.into_iter().fold(start, |a, l| Line {
             cost: a.cost + l.cost,
             known: a.known + l.known,
             unknown: a.unknown + l.unknown,
+            unpriced: a.unpriced + l.unpriced,
             ..a
         }));
     }
@@ -265,6 +278,8 @@ fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
         .map(|l| {
             if l.known == 0 {
                 "?".to_string()
+            } else if l.unpriced > 0 && l.cost <= 0.0 {
+                "unpriced".to_string()
             } else {
                 usd(l.cost)
             }
@@ -281,6 +296,9 @@ fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
         let mut line = format!("{:<kw$}  {amount:>aw$}", l.key);
         if l.unknown > 0 {
             line.push_str(&format!("  {} unknown", l.unknown));
+        }
+        if l.unpriced > 0 && l.cost > 0.0 {
+            line.push_str(&format!("  {} unpriced", l.unpriced));
         }
         if l.sub {
             line.push_str("  sub-calls");

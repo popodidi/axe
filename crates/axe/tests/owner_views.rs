@@ -145,6 +145,30 @@ fn cost_sums_the_bots_runs_over_the_last_seven_days() {
     assert!(owner_views::cost(&c, "nope", now).is_err());
 }
 
+/// A run on a model with no price shows as unpriced, not $0: in the
+/// headline, and as its model's amount (task 4213).
+#[test]
+fn cost_shows_a_model_with_no_price_as_unpriced() {
+    let (_d, c) = setup();
+    let now = now().div_euclid(DAY) * DAY + DAY / 2;
+    bot_run(&c, 1, 1, now - 60, Some(1.0));
+    bot_run(&c, 2, 1, now - 60, None);
+    let spent = Totals {
+        input: 100,
+        output: 10,
+        ..Default::default()
+    };
+    let mut p = known("b2".into(), 0.0);
+    p.models = [("acme/new".to_owned(), spent)].into_iter().collect();
+    usage::record(&c, "bot", 2, &p, "test").unwrap();
+    let head = "<b>bot a cost, last 7 days: $1.00</b> · 1 unpriced";
+    let out = owner_views::cost(&c, "a", now).unwrap();
+    assert!(out.starts_with(&format!("{head}\n")), "{out}");
+    let out = owner_views::cost(&c, "a by=model", now).unwrap();
+    assert!(out.contains("<code>acme/new  unpriced</code>"), "{out}");
+    assert!(out.contains("<code>m            $1.00</code>"), "{out}");
+}
+
 #[test]
 fn cost_bars_align_amounts_and_stay_empty_without_spend() {
     let (_d, c) = setup();

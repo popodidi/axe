@@ -10,6 +10,9 @@ export type CostRow = {
   /** A model row only: runs that also used this model but count under a
    * costlier one (Haiku sub-calls of a Claude run); absent when none. */
   sub_runs?: number;
+  /** Runs with known usage that spent tokens on a model with no price, left
+   * out of `cost` (`usage::unpriced`); absent when none. */
+  unpriced_runs?: number;
   cost: number;
   input: number;
   output: number;
@@ -63,6 +66,8 @@ export type CostStats = {
     runs: number;
     known: number;
     unknown: number;
+    /** Known runs on a model with no price; absent on older servers. */
+    unpriced?: number;
     unknown_reasons: Record<string, number>;
     by_agent: CostRow[];
   };
@@ -229,6 +234,13 @@ export const rowLabel = (r: CostRow) =>
 
 export const usd = (n: number) =>
   n > 0 && n < 0.01 ? "<$0.01" : `$${n.toFixed(2)}`;
+
+/** A row's estimated cost: "unpriced" when its only spend is on a model with
+ * no price, never "$0.00"; with some priced spend, the amount and a "+". */
+export function rowCost(r: Pick<CostRow, "cost" | "unpriced_runs">) {
+  if (!(r.unpriced_runs ?? 0)) return usd(r.cost);
+  return r.cost > 0 ? `${usd(r.cost)}+` : "unpriced";
+}
 
 export function tokenCount(n: number) {
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
