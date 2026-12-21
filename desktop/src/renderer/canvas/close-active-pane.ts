@@ -4,8 +4,9 @@
  *   active tab has panes, or closes the empty active tab (selecting a neighbor
  *   and retaining a blank usable canvas when the last tab is removed) when the
  *   active tab is empty. Never closes the app window.
- * - `createCanvasTabCommand`: creates and selects a fresh blank canvas tab and
- *   reveals the canvas alongside chat (`full` -> `side`) if Full-area chat hid it.
+ * - `createCanvasTabCommand`: opens global ⌘K search in new-tab mode; the pick
+ *   opens in a new canvas tab (revealing a canvas hidden by Full-area chat) and
+ *   dismissing creates nothing, so no empty tab appears beside others.
  * - `selectCanvasTabCommand`: `Cmd/Ctrl+1..8` selects the Nth tab, `Cmd/Ctrl+9`
  *   the last; a number beyond the open tab count does nothing. Works from text
  *   inputs (composer) and focused child views, and reveals a canvas hidden by
@@ -112,26 +113,20 @@ export function closeActiveCanvasPane(opts: {
 
 export function createCanvasTabCommand(opts: {
   cmd: NewTabCommand;
-  store: WorkspaceStoreApi;
   hudStore?: HudStore | null;
   activeProfileId: string | null;
   loading: boolean;
   doc?: Document;
 }): boolean {
-  const { cmd, store, hudStore, activeProfileId, loading, doc = document } = opts;
+  const { cmd, hudStore, activeProfileId, loading, doc = document } = opts;
 
-  if (loading) return false;
+  if (loading || !hudStore) return false;
   if (cmd.profileId !== null && cmd.profileId !== activeProfileId) return false;
 
-  // Modals keep intended focus/guards.
+  // Modals keep intended focus/guards (an open ⌘K included).
   if (hasBlockingModal(doc)) return false;
 
-  store.getState().createTab({ activate: true });
-
-  // Reveal canvas alongside chat if full-chat hid it.
-  if (hudStore && hudStore.getState().form === "full") {
-    hudStore.getState().setForm("side");
-  }
+  hudStore.getState().openCmdkForNewTab();
   return true;
 }
 

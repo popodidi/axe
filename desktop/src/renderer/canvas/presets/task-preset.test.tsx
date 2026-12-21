@@ -261,3 +261,65 @@ describe("TaskPreset node (task 4143, read-only)", () => {
     expect(node()).toBeNull();
   });
 });
+
+describe("TaskPreset run picked by another view (axe.runs)", () => {
+  it("shows the run named in its UI state for this task, and follows a later pick", () => {
+    const taskSnap = makeTaskSnap();
+    const run = (id: number) => ({
+      id,
+      task_id: 4201,
+      agent: "claude-1",
+      mode: "fresh",
+      session_id: null,
+      claim: "dispatch:x",
+      started_at: "2026-12-18T08:10:00Z",
+      ended_at: "2026-12-18T08:20:00Z",
+      exit_code: 0,
+      end_reason: "exit",
+      log_path: "/l",
+      current_activity: null,
+      last_activity_at: null,
+      live: false,
+    });
+    const host = {
+      paneId: "pane-task-1",
+      hub: {
+        subscribe: <S extends ViewSpec>(spec: S, cb: (snap: ViewSnapshotFor<S>) => void) => {
+          if (spec.kind === "task.detail") cb(taskSnap as ViewSnapshotFor<S>);
+          if (spec.kind === "task.runs") {
+            cb({ kind: "task.runs", taskId: 4201, status: "ready", runs: [run(11), run(12)], error: null } as unknown as ViewSnapshotFor<S>);
+          }
+          return () => {};
+        },
+        touch: () => {},
+      },
+      getState: () => ({}),
+      setState: () => {},
+      setTitle: () => {},
+      setReadiness: () => {},
+    } as unknown as CanvasBoxHost;
+    const pane = (uiState: Record<string, unknown>): PaneInstance => ({
+      paneId: "pane-task-1",
+      componentId: "axe.task",
+      version: "1.0.0",
+      bindings: { taskId: 4201 },
+      config: { tab: "runs" },
+      configRev: 1,
+      uiState,
+    });
+    const tree = (ui: Record<string, unknown>) => (
+      <AxeContext.Provider value={new MockApi()}>
+        <WorkspaceContext.Provider value={createWorkspaceStore()}>
+          <TaskPreset pane={pane(ui)} host={host} />
+        </WorkspaceContext.Provider>
+      </AxeContext.Provider>
+    );
+    const { rerender } = render(tree({ selectedRunId: 11, selectedRunTaskId: 4201 }));
+    expect(screen.getByTestId("task-run-trace-11")).toBeTruthy();
+    rerender(tree({ selectedRunId: 12, selectedRunTaskId: 4201 }));
+    expect(screen.getByTestId("task-run-trace-12")).toBeTruthy();
+    // A pick for another task is ignored.
+    rerender(tree({ selectedRunId: 99, selectedRunTaskId: 5000 }));
+    expect(screen.getByTestId("task-run-trace-12")).toBeTruthy();
+  });
+});

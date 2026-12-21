@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Comprehensive tests for Canvas Workspace Tabs, Four-Edge Tab Rails,
- * Cmd-T / Cmd-W tab lifecycle, v1 -> v2 persistence migration, native
+ * Cmd-T (pick first in Cmd-K) / Cmd-W tab lifecycle, the empty-tab rule, v1 -> v2 persistence migration, native
  * child-view visibility across tab switches, and Owner Routing Amendment
  * (chat3 #1443: Cmd-K plain chat vs Cmd-Enter / Cmd-click new tab vs split picker).
  */
@@ -197,8 +197,8 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     expect(serialized.tabRail).toEqual({ placement: "top", collapsed: false });
   });
 
-  it("Cmd-T creates a blank tab, reveals canvas from full-chat, and Cmd-W closes pane -> empty tab -> retains blank canvas", async () => {
-    const { api, hud, workspace, profileId } = seedApp({ form: "full" });
+  it("Cmd-T opens the Cmd-K picker in new-tab mode: Esc / click-out creates nothing, a pick creates the tab with that item", async () => {
+    const { api, hud, workspace, profileId, user } = seedApp({ form: "full" });
     await screen.findByTestId("chrome-search");
     await hydrated();
 
@@ -207,46 +207,154 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
       workspace.getState().openAutoSplitPane({ componentId: "axe.doc", bindings: { path: "notes/a.md" } });
       hud.getState().setForm("full");
     });
-    expect(hud.getState().form).toBe("full");
+    const tab1Id = workspace.getState().activeTabId;
 
     // Single tab: tab rail is hidden to reclaim space for the canvas.
     expect(screen.queryByTestId("canvas-tab-rail")).toBeNull();
 
-    // Native Cmd-T creates blank tab 2, reveals canvas alongside chat (full -> side), and shows the tab rail.
+    // Native Cmd-T opens Cmd-K in new-tab mode and creates no tab.
     act(() => {
       api.emitNewTab({ source: "shortcut", profileId });
     });
-    expect(workspace.getState().tabs).toHaveLength(2);
+    await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
+    expect(screen.getByTestId("cmdk-panel").getAttribute("aria-label")).toBe("New tab: global search");
+    expect(screen.getByTestId("cmdk-panel").hasAttribute("data-new-tab-intent")).toBe(true);
+    expect(workspace.getState().tabs).toHaveLength(1);
+    expect(hud.getState().form).toBe("full");
+
+    // Esc dismisses: still one tab, nothing created.
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("cmdk")).toBeNull());
+    expect(hud.getState().cmdkNewTab).toBe(false);
+    expect(workspace.getState().tabs).toHaveLength(1);
+
+    // Click-out (scrim) dismisses the same way.
+    act(() => {
+      api.emitNewTab({ source: "menu", profileId });
+    });
+    await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
+    fireEvent.mouseDown(screen.getByTestId("cmdk"));
+    await eventually(() => expect(screen.queryByTestId("cmdk")).toBeNull());
+    expect(workspace.getState().tabs).toHaveLength(1);
+
+    // A plain Cmd-K afterwards is not in new-tab mode.
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
+    expect(screen.getByTestId("cmdk-panel").getAttribute("aria-label")).toBe("Global search");
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("cmdk")).toBeNull());
+
+    // Cmd-T, then a plain Enter pick: a new tab holding that item, revealing the canvas (full -> side).
+    act(() => {
+      api.emitNewTab({ source: "shortcut", profileId });
+    });
+    const combobox = await screen.findByRole("combobox");
+    await user.type(combobox, "task:77");
+    await screen.findByRole("option", { name: /Canvas tabs verification/ });
+    expect(screen.getByTestId("cmdk-footer").textContent).toContain("Open in new tab");
+    fireEvent.keyDown(combobox, { key: "Enter" });
+    await eventually(() => expect(workspace.getState().tabs).toHaveLength(2));
+    expect(workspace.getState().activeTabId).not.toBe(tab1Id);
+    expect(Object.values(workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.task"]);
     expect(screen.getByTestId("canvas-tab-rail")).toBeTruthy();
-    expect(workspace.getState().root).toBeNull();
     expect(hud.getState().form).toBe("side");
-    const tab2Id = workspace.getState().activeTabId;
-    const tab1Id = workspace.getState().tabs[0].id;
 
-    // Cmd-W on empty active tab 2 closes tab 2, selects neighbor tab 1, and hides the tab rail again.
+    // Picking a chat in new-tab mode opens it as a canvas tab, keeping the main chat selection.
+    await user.click(screen.getByTestId("canvas-tab-new"));
+    await eventually(() => expect(screen.getByTestId("cmdk-panel").hasAttribute("data-new-tab-intent")).toBe(true));
+    expect(workspace.getState().tabs).toHaveLength(2);
+    const opsOpt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "ops")!;
+    await user.click(opsOpt);
+    await eventually(() => expect(workspace.getState().tabs).toHaveLength(3));
+    expect(Object.values(workspace.getState().panes)[0]).toMatchObject({ componentId: "axe.chat", bindings: { chatId: 2 } });
+    expect(hud.getState().chatId).toBe(1);
+  });
+
+  it("closing a tab's last pane closes the tab beside others (neighbour selected) and keeps an empty canvas when it is the only tab", async () => {
+    const { api, workspace, profileId } = seedApp({ form: "side" });
+    await hydrated();
+
+    act(() => {
+      workspace.getState().openAutoSplitPane({ componentId: "axe.doc", bindings: { path: "notes/a.md" } });
+      workspace.getState().openPaneInNewTab({ componentId: "axe.doc", bindings: { path: "notes/b.md" } });
+      workspace.getState().openPaneInNewTab({ componentId: "axe.task", bindings: { taskId: 77 } });
+    });
+    const [tab1, tab2, tab3] = workspace.getState().tabs.map((t) => t.id);
+    act(() => workspace.getState().selectTab(tab2));
+
+    // Cmd-W on the middle tab's only pane closes the tab; focus moves to the tab now at its index.
     act(() => {
       api.emitCloseActivePane({ source: "shortcut", profileId });
     });
-    expect(workspace.getState().tabs).toHaveLength(1);
-    expect(screen.queryByTestId("canvas-tab-rail")).toBeNull();
-    expect(workspace.getState().activeTabId).toBe(tab1Id);
-    expect(workspace.getState().tabs.some((t) => t.id === tab2Id)).toBe(false);
-    expect(collectPaneIds(workspace.getState().root)).toHaveLength(1);
+    expect(workspace.getState().tabs.map((t) => t.id)).toEqual([tab1, tab3]);
+    expect(workspace.getState().activeTabId).toBe(tab3);
 
-    // Cmd-W on populated tab 1 closes its focused pane (leaving tab 1 empty).
+    // Closing the last tab's only pane selects the previous tab; the tab rail hides at one tab.
+    act(() => {
+      api.emitCloseActivePane({ source: "shortcut", profileId });
+    });
+    expect(workspace.getState().tabs.map((t) => t.id)).toEqual([tab1]);
+    expect(workspace.getState().activeTabId).toBe(tab1);
+    expect(screen.queryByTestId("canvas-tab-rail")).toBeNull();
+
+    // With one tab, closing its last pane leaves an empty canvas with its hints.
     act(() => {
       api.emitCloseActivePane({ source: "shortcut", profileId });
     });
     expect(workspace.getState().tabs).toHaveLength(1);
     expect(workspace.getState().root).toBeNull();
+    expect(screen.getByTestId("canvas-empty")).toBeTruthy();
 
-    // Another Cmd-W on the last empty tab retains a blank usable canvas and never crashes/closes app.
+    // Another Cmd-W on the only, empty tab keeps the blank canvas and never closes the app.
     act(() => {
       api.emitCloseActivePane({ source: "shortcut", profileId });
     });
     expect(workspace.getState().tabs).toHaveLength(1);
     expect(screen.getByTestId("canvas-empty")).toBeTruthy();
     expect(api.docs.has("notes/a.md")).toBe(true);
+  });
+
+  it("drops empty tabs beside others on load, handing the active tab to its neighbour", async () => {
+    const leaf = (paneId: string) => ({ type: "leaf", paneId });
+    const doc = (paneId: string, path: string) => ({
+      paneId,
+      componentId: "axe.doc",
+      version: "1.0.0",
+      configRev: 1,
+      bindings: { path },
+      config: {},
+    });
+    const empty = (id: string) => ({ id, title: "Empty", root: null, panes: {}, focusedPaneId: null, lastActivePaneId: null, zoomedPaneId: null });
+    const full = (id: string, paneId: string, path: string) => ({
+      id,
+      title: null,
+      root: leaf(paneId),
+      panes: { [paneId]: doc(paneId, path) },
+      focusedPaneId: paneId,
+      lastActivePaneId: paneId,
+      zoomedPaneId: null,
+    });
+    const { workspace } = seedApp({
+      savedWorkspace: {
+        version: 2,
+        tabs: [empty("tab_1"), full("tab_2", "pane_a", "notes/a.md"), empty("tab_3"), full("tab_4", "pane_b", "notes/b.md")],
+        activeTabId: "tab_3",
+        tabRail: { placement: "top", collapsed: false },
+      },
+    });
+    await eventually(() => expect(workspace.getState().tabs.map((t) => t.id)).toEqual(["tab_2", "tab_4"]));
+    expect(workspace.getState().activeTabId).toBe("tab_4");
+
+    // Only empty tabs saved: one empty tab stays (the saved active one).
+    const store = createWorkspaceStore();
+    store.getState().hydrate({
+      version: 2,
+      tabs: [empty("tab_1"), empty("tab_2")],
+      activeTabId: "tab_2",
+      tabRail: { placement: "top", collapsed: false },
+    });
+    expect(store.getState().tabs.map((t) => t.id)).toEqual(["tab_2"]);
+    expect(store.getState().activeTabId).toBe("tab_2");
   });
 
   it("supports all four rail placements, left/right collapse/expand, keyboard nav, inline rename, many/long tabs, and unsaved-work guard", async () => {

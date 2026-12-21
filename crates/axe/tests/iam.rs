@@ -649,8 +649,8 @@ fn no_auth_still_attributes_bot_runs() {
     // A live bot run, as the node's claim leaves it.
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
-          VALUES('cos','x','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z','node:default');
+        "INSERT INTO bots(name, state, created_at, updated_at, node)
+          VALUES('cos','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z','node:default');
          INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
           VALUES(1,'x','fresh','c','d','g','2026-12-11T00:00:00Z');",
     )

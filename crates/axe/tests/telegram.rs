@@ -9407,9 +9407,18 @@ fn telegram_recovery_active_run_blocks_primary_allows_backup() {
         .db()
         .query_row("SELECT id FROM bots WHERE name='cos'", [], |r| r.get(0))
         .unwrap();
+    axe::rule::put_bot_target(
+        &tg.db(),
+        &db::Actor::new("human"),
+        "cos",
+        "claude-1",
+        axe::rule::Put::Primary,
+        "t",
+    )
+    .unwrap();
     tg.db()
         .execute(
-            "UPDATE bots SET agent='claude-1', session_agent='claude-1', session_id='sess-live' WHERE id=?1",
+            "UPDATE bots SET session_agent='claude-1', session_id='sess-live' WHERE id=?1",
             [bot_id],
         )
         .unwrap();
@@ -9529,8 +9538,19 @@ fn telegram_recovery_rule_precedence_and_isolation() {
     tg.stub.push(press(452, list_tg, "rtset!:p:codex-1"));
     assert!(toast_for(&tg, "q452").contains("Primary set to Codex 1"));
 
-    // Both rules and the other bot are untouched.
-    assert_eq!(tg.srv().ok(&["rule", "list"]), rules_before);
+    // The primary goes first in cos's own rule, its model entry kept after
+    // it; the label rule and the other bot are untouched.
+    let rules_after = tg.srv().ok(&["rule", "list"]);
+    assert!(
+        rules_after.contains("codex-1, claude-code:opus:high"),
+        "{rules_before}\n---\n{rules_after}"
+    );
+    let line = |s: &str| {
+        s.lines()
+            .find(|l| l.contains("label=writing"))
+            .map(str::to_string)
+    };
+    assert_eq!(line(&rules_after), line(&rules_before));
     let other_after = tg.srv().get("/api/bots/other");
     assert_eq!(
         (&other_before["agent"], &other_before["backup"]),
@@ -9544,7 +9564,8 @@ fn telegram_recovery_rule_precedence_and_isolation() {
         max_resumes: None,
     };
     let bot_cfg = axe_core::runtime_config::RuntimeConfig::resolve(&layers, limits);
-    assert_eq!(bot_cfg.runtime.as_deref(), Some("codex-1"));
+    // The primary is the first entry of the bot's list (no pin).
+    assert_eq!(bot_cfg.uses[0].harness, "codex-1");
     assert_eq!(bot_cfg.with("codex-1", "codex", &[]), None);
 
     // Explicit wake `--use` still overrides bot pin.
@@ -9557,6 +9578,17 @@ fn telegram_recovery_rule_precedence_and_isolation() {
     assert!(override_cfg.runtime.is_none());
     assert_eq!(override_cfg.uses[0].harness, "claude-code");
     assert_eq!(override_cfg.uses[0].model.as_deref(), Some("opus"));
+}
+
+/// Bot `bot` on primary runtime `rt` with no backup (its rule's first
+/// choice, the next runtime choice dropped).
+fn pin_primary(c: &rusqlite::Connection, bot: &str, rt: &str) {
+    let actor = db::Actor::new("human");
+    axe::rule::put_bot_target(c, &actor, bot, rt, axe::rule::Put::Primary, "t").unwrap();
+    let uses = axe::rule::bot_rule(c, bot).unwrap().unwrap().uses;
+    if let (_, Some(backup)) = axe::rule::first_targets(&uses) {
+        axe::rule::drop_bot_target(c, &actor, bot, &backup, "t").unwrap();
+    }
 }
 
 /// Test plan #6 & #7: Queued owner message resumes exactly once after recovery
@@ -9602,9 +9634,10 @@ fn telegram_recovery_queued_message_resumes_once_and_sessions_reset() {
         .db()
         .query_row("SELECT id FROM bots WHERE name='cos'", [], |r| r.get(0))
         .unwrap();
+    pin_primary(&tg.db(), "cos", "claude-1");
     tg.db()
         .execute(
-            "UPDATE bots SET agent='claude-1', backup=NULL, session_agent='claude-1', \
+            "UPDATE bots SET session_agent='claude-1', \
              session_id='sess-old', notes='keep these notes' WHERE id=?1",
             [bot_id],
         )
@@ -9706,9 +9739,10 @@ fn telegram_recovery_queued_message_resumes_once_and_sessions_reset() {
 
     // --- Backup switch + recovery fresh-session semantics ---
     // Put cos back on limited claude-1 with a stored primary session on bot_contexts.
+    pin_primary(&tg.db(), "cos", "claude-1");
     tg.db()
         .execute(
-            "UPDATE bots SET agent='claude-1', backup=NULL, session_agent='claude-1', \
+            "UPDATE bots SET session_agent='claude-1', \
              session_id='sess-pri', notes='still kept' WHERE id=?1",
             [bot_id],
         )

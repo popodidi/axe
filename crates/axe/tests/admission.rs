@@ -220,6 +220,57 @@ fn memory_pauses_strictly_below_15_percent_and_recovers_strictly_above_20() {
 }
 
 #[test]
+fn admission_uses_the_node_limits_where_the_cgroup_is_hidden() {
+    use axe::node_metrics::{Cgroup, Limits};
+    // A gVisor-like sandbox: 4 CPUs and 1,000,000 KiB visible, half free,
+    // 30% busy; the pod's limits are 1 core and 550,000 KiB.
+    let rig = Rig::default();
+    {
+        let mut r = rig.r.lock().unwrap();
+        r.host_cores = Some(4);
+        r.busy = 30.0;
+    }
+    let limits = Limits {
+        cpu_cores: Some(1.0),
+        memory_bytes: Some(550_000 * 1024),
+    };
+    let mut g = rig.gate_with_limits(defaults(), limits);
+    g.check();
+    rig.run(&mut g, 60, 10);
+    let v = admission::view(&g.handle());
+    // 500,000 KiB used of 550,000: 9.1% available, below the 15% pause.
+    assert_eq!(level(&g, "memory"), "constrained", "{v}");
+    let mem = v["signals"][1]["value"].as_f64().unwrap();
+    assert!((mem - 100.0 / 11.0).abs() < 1e-9, "{mem}");
+    // 30% of 4 CPUs is 1.2 cores: the 1-core limit is full.
+    assert_eq!(level(&g, "cpu"), "constrained", "{v}");
+    assert_eq!(v["signals"][2]["value"], 100.0);
+    assert!(!g.admitting());
+
+    // The same guest without limits admits: 50% available, 30% busy.
+    let mut plain = rig.gate(defaults());
+    plain.check();
+    rig.run(&mut plain, 60, 10);
+    assert!(plain.admitting(), "{}", admission::view(&plain.handle()));
+
+    // A tighter cgroup still wins: its working set of its memory limit, and
+    // under its CPU limit the host busy share as before.
+    rig.r.lock().unwrap().cgroup = Cgroup {
+        cpu_limit_cores: Some(0.5),
+        cpu_usage_usec: None,
+        mem_limit_bytes: Some(400_000 * 1024),
+        mem_used_bytes: Some(100_000 * 1024),
+    };
+    let mut cg = rig.gate_with_limits(defaults(), limits);
+    cg.check();
+    rig.run(&mut cg, 60, 10);
+    let v = admission::view(&cg.handle());
+    assert_eq!(v["signals"][1]["value"], 75.0, "{v}");
+    assert_eq!(v["signals"][2]["value"], 30.0, "{v}");
+    assert!(cg.admitting(), "{v}");
+}
+
+#[test]
 fn cpu_uses_a_60_second_average_with_hysteresis() {
     let rig = Rig::default();
     let mut g = warm(&rig, defaults());

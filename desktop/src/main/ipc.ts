@@ -299,6 +299,14 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     CH.componentMount,
     guard((paneId: unknown, opts: unknown) => (d.componentViews ? d.componentViews.mount(...validate.componentMount(paneId, opts)) : noComponent())),
   );
+  handle(
+    CH.componentInspect,
+    guard((paneId: unknown) => {
+      if (!d.componentViews) return noComponent();
+      const [pid] = validate.browserPaneId(paneId);
+      return { ok: true, value: d.componentViews.paneDiagnostics(pid) };
+    }),
+  );
   ipc.on(CH.componentUpdateConfig, (e, paneId, next) => {
     if (!validSender(e.senderFrame, d.app) || !d.componentViews) return;
     try {
@@ -691,7 +699,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     CH.detectLocalServer,
     guard(async (l: unknown) => {
       const [listen] = validateProfile.listenOpt(l);
-      return ok({ running: await P.detectLocal(listen) });
+      return ok({ running: await P.detectLocal(listen ?? P.store.listen) });
     }),
   );
   handle(

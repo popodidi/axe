@@ -52,6 +52,61 @@ describe("applyRc", () => {
     expect(saved).toEqual([]);
   });
 
+  it("workspace.pane.open accepts the axe.tasks and axe.cost overviews, with config and without bindings", async () => {
+    const store = createHud({ form: "side" });
+    const ws = createWorkspaceStore();
+    const api = { updateProfile: vi.fn(async () => ({ ok: true as const, value: {} as never })) };
+    const tasks = await applyRc(
+      { op: "act", name: "workspace.pane.open", args: { component: "axe.tasks", config: { filter: "escalated", sort: "id" } } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(tasks.ok).toBe(true);
+    const cost = await applyRc(
+      { op: "act", name: "workspace.pane.open", args: { component: "axe.cost", config: { range: "30d", breakdown: "runtime" } } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(cost.ok).toBe(true);
+    const panes = Object.values(ws.getState().panes);
+    expect(panes.map((p) => [p.componentId, p.config])).toEqual([
+      ["axe.tasks", { filter: "escalated", sort: "id" }],
+      ["axe.cost", { range: "30d", breakdown: "runtime" }],
+    ]);
+    // Config outside the manifest schema is refused.
+    const bad = await applyRc(
+      { op: "act", name: "workspace.pane.open", args: { component: "axe.cost", config: { range: "1y" } } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(bad.ok).toBe(false);
+  });
+
+  it("workspace.pane.open accepts the axe.runs and axe.attention overviews with their config", async () => {
+    const store = createHud({ form: "side" });
+    const ws = createWorkspaceStore();
+    const api = { updateProfile: vi.fn(async () => ({ ok: true as const, value: {} as never })) };
+    const open = (component: string, config: Record<string, unknown>) =>
+      applyRc({ op: "act", name: "workspace.pane.open", args: { component, config } }, store, api, "p1", undefined, ws);
+    expect((await open("axe.runs", { filter: "failed", source: "task" })).ok).toBe(true);
+    expect((await open("axe.attention", { since: "30d" })).ok).toBe(true);
+    expect(Object.values(ws.getState().panes).map((p) => [p.componentId, p.config])).toEqual([
+      ["axe.runs", { filter: "failed", source: "task" }],
+      ["axe.attention", { since: "30d" }],
+    ]);
+    expect((await open("axe.runs", { filter: "stuck" })).ok).toBe(false);
+    expect((await open("axe.attention", { since: "1y" })).ok).toBe(false);
+  });
+
   it("saves the side and width with the active profile", async () => {
     const { store, api, saved } = setup();
     const r = await applyRc({ op: "apply", patch: { "companion.side": "left", "companion.width": 500 } }, store, api, "p1");
@@ -431,5 +486,80 @@ describe("applyRc", () => {
         second: { type: "leaf", paneId: p2 },
       },
     });
+  });
+
+  it("live dev: a same-semver bundle publish remounts, and inspect returns the sandbox diagnostics", async () => {
+    const { store, api } = setup();
+    const ws = createWorkspaceStore();
+    const ref = "doc:components/ops-pulse/manifest.json";
+    const firstRef = OPS_PULSE_CONTRACT_FIXTURE.entry.kind === "blob" ? OPS_PULSE_CONTRACT_FIXTURE.entry.ref : "";
+    const nextRef = `blob:${"b".repeat(64)}`;
+    let published = OPS_PULSE_CONTRACT_FIXTURE;
+    const blocked = Array.from({ length: 3 }, (_, i) => ({ kind: "network" as const, detail: `https://x.example/${i}`, at: i }));
+    let mounted = true;
+    const liveApi = {
+      ...api,
+      componentLoadManifest: async (r: string) =>
+        r === ref ? { ok: true as const, value: published } : { ok: false as const, status: 404, error: "not found" },
+      componentInspect: async (paneId: string) => ({
+        ok: true as const,
+        value: mounted
+          ? { status: "error" as const, error: `${paneId}: mount is not a function`, entryRef: nextRef, blockedEvents: blocked, activeSubscriptions: 0 }
+          : null,
+      }),
+    };
+
+    const opened = await applyRc(
+      { op: "act", name: "workspace.pane.open", args: { component: "ops-pulse", manifest: ref } },
+      store,
+      liveApi,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(opened.ok).toBe(true);
+    const paneId = (opened as { ok: true; value: { paneId: string } }).value.paneId;
+    expect(ws.getState().panes[paneId].entryRef).toBe(firstRef);
+
+    // Republish at the same semver with a new bundle: configure reports a remount.
+    published = { ...OPS_PULSE_CONTRACT_FIXTURE, entry: { kind: "blob", ref: nextRef } };
+    const configured = await applyRc(
+      { op: "act", name: "workspace.pane.configure", args: { paneId, manifest: ref } },
+      store,
+      liveApi,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(configured).toMatchObject({ ok: true, value: { paneId, version: "2.0.0", entryRef: nextRef, applied: "remount" } });
+    expect(ws.getState().panes[paneId].entryRef).toBe(nextRef);
+
+    // The same manifest again changes nothing to remount.
+    const unchanged = await applyRc(
+      { op: "act", name: "workspace.pane.configure", args: { paneId, manifest: ref } },
+      store,
+      liveApi,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(unchanged).toMatchObject({ ok: true, value: { applied: "live" } });
+
+    const inspected = await applyRc({ op: "act", name: "workspace.pane.inspect", args: { paneId } }, store, liveApi, "p1", undefined, ws);
+    expect(inspected).toMatchObject({
+      ok: true,
+      value: { paneId, source: "store", status: "error", error: `${paneId}: mount is not a function`, entryRef: nextRef, blockedEvents: blocked },
+    });
+
+    // No sandbox in Main (inactive tab, never mounted): unmounted with the pane's own bundle ref.
+    mounted = false;
+    const idle = await applyRc({ op: "act", name: "workspace.pane.inspect", args: { paneId } }, store, liveApi, "p1", undefined, ws);
+    expect(idle).toMatchObject({ ok: true, value: { status: "unmounted", error: null, entryRef: nextRef, blockedEvents: [] } });
+
+    // Bundled presets report no sandbox fields.
+    const doc = await applyRc({ op: "act", name: "workspace.pane.open", args: { component: "axe.doc", bindings: { path: "a.md" } } }, store, liveApi, "p1", undefined, ws);
+    const docPaneId = (doc as { ok: true; value: { paneId: string } }).value.paneId;
+    const docInspect = await applyRc({ op: "act", name: "workspace.pane.inspect", args: { paneId: docPaneId } }, store, liveApi, "p1", undefined, ws);
+    expect((docInspect as { ok: true; value: Record<string, unknown> }).value).not.toHaveProperty("status");
   });
 });

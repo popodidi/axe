@@ -1,6 +1,7 @@
 /**
  * Dispatches a mounted `canvas.component.v1` `PaneInstance` to its host-owned
- * bundled preset renderer (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`).
+ * bundled preset renderer (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`,
+ * `axe.browser`, `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`).
  *
  * Non-bundled (`source: "store"`) components are schema-validated by the
  * shared contract in Phase 1, but generated execution is intentionally gated
@@ -8,12 +9,16 @@
  */
 import type { CanvasBoxHost, PaneInstance } from "../../shared/canvas/contract";
 import { useWorkspaceStore } from "../workspace-store";
+import { AttentionPreset } from "./presets/attention-preset";
 import { BlobPreset } from "./presets/blob-preset";
 import { BrowserPreset } from "./presets/browser-preset";
 import { ChatPreset } from "./presets/chat-preset";
+import { CostPreset } from "./presets/cost-preset";
 import { DocPreset } from "./presets/doc-preset";
 import { GeneratedComponentPane } from "./presets/generated-component-pane";
+import { RunsPreset } from "./presets/runs-preset";
 import { TaskPreset } from "./presets/task-preset";
+import { TasksPreset } from "./presets/tasks-preset";
 import styles from "./canvas-workspace.module.css";
 
 export function PaneContent({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
@@ -29,6 +34,14 @@ export function PaneContent({ pane, host }: { pane: PaneInstance; host: CanvasBo
       return <ChatPreset pane={pane} host={host} />;
     case "axe.browser":
       return <BrowserPreset pane={pane} host={host} />;
+    case "axe.tasks":
+      return <TasksPreset pane={pane} host={host} />;
+    case "axe.cost":
+      return <CostPreset pane={pane} host={host} />;
+    case "axe.runs":
+      return <RunsPreset pane={pane} host={host} />;
+    case "axe.attention":
+      return <AttentionPreset pane={pane} host={host} />;
     default: {
       const reg = workspace.getState().registry.get(pane.componentId);
       if (reg && reg.manifest.source === "store" && reg.trustTier === 2) {

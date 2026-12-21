@@ -48,7 +48,6 @@ export type RcSettings = {
 export const DEFAULT_RC: RcSettings = { enabled: true, allowedBots: [], mutedBots: [], screenshotAllowedBots: [] };
 export type AppSettings = {
   theme: Theme;
-  updateChannel: UpdateChannel;
   notifications: NotificationPrefs;
   /** Voice input's speech model on this Mac (`null`: this Mac's node's model, else the default; `shared/stt.ts`). */
   sttModel: string | null;
@@ -59,7 +58,7 @@ export type AppSettingsPatch = Partial<Omit<AppSettings, "notifications" | "rc">
   notifications?: Partial<NotificationPrefs>;
   rc?: Partial<RcSettings>;
 };
-export const DEFAULT_APP: AppSettings = { theme: "system", updateChannel: "beta", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC };
+export const DEFAULT_APP: AppSettings = { theme: "system", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC };
 
 function cleanBotList(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
@@ -205,7 +204,7 @@ export type ProfilePatch = {
  * Mac with (the API key is then typed). */
 export type PairingRequest = { server: string; host: string; code?: string; pair?: string };
 
-export type ProbeStatus = "connected" | "offline" | "unauthorized" | "client_too_old" | "server_too_old";
+export type ProbeStatus = "connected" | "offline" | "unauthorized" | "client_too_old" | "server_too_old" | "use_stable";
 export type ProbeResult = {
   status: ProbeStatus;
   host: string;
@@ -307,10 +306,12 @@ export function shortKey(pubkey: string): string {
   return `ed25519:${hex.slice(0, 4)}…${hex.slice(-4)}`;
 }
 
-export const PAIRING_SCHEME = "axe-desktop";
+/** Axe's and Axe Edge's pairing link schemes (src/main/app-identity.ts). */
+export const PAIRING_SCHEMES = ["axe-desktop", "axe-desktop-edge"];
 
 /** An `axe-desktop://connect?server=<url or host>&pair=<pairing code>`
- * link (or `&code=<join code>`, or both), checked like anything typed: a
+ * link (Axe Edge's: `axe-desktop-edge://connect?…`) (or `&code=<join
+ * code>`, or both), checked like anything typed: a
  * bare host means `https://`; the URL passes `serverUrl`; nothing else in
  * the link is used. Null: not one. */
 export function pairingLink(link: string): PairingRequest | null {
@@ -320,7 +321,7 @@ export function pairingLink(link: string): PairingRequest | null {
   } catch {
     return null;
   }
-  if (u.protocol !== `${PAIRING_SCHEME}:` || u.hostname !== "connect" || link.length > 4096) return null;
+  if (!PAIRING_SCHEMES.some((s) => u.protocol === `${s}:`) || u.hostname !== "connect" || link.length > 4096) return null;
   const raw = u.searchParams.get("server")?.trim();
   const code = u.searchParams.get("code");
   const pair = u.searchParams.get("pair");
@@ -420,12 +421,13 @@ export const validateProfile = {
       },
     ] as const;
   },
+  /** Undefined: the app's own default (Axe 127.0.0.1:8790, Axe Edge 127.0.0.1:8791). */
   listenOpt(v: unknown) {
-    return [v === undefined ? DEFAULT_LISTEN : listen(v)] as const;
+    return [v === undefined ? undefined : listen(v)] as const;
   },
   app(v: unknown) {
     const r = record(v, "settings");
-    only(r, "settings", ["theme", "updateChannel", "notifications", "sttModel", "rc"]);
+    only(r, "settings", ["theme", "notifications", "sttModel", "rc"]);
     const p: AppSettingsPatch = {};
     if (r.sttModel !== undefined) {
       if (r.sttModel !== null && (typeof r.sttModel !== "string" || !MODEL_ID.test(r.sttModel))) throw new InvalidPayload("sttModel: a speech model id or null");
@@ -434,10 +436,6 @@ export const validateProfile = {
     if (r.theme !== undefined) {
       if (r.theme !== "system" && r.theme !== "dark" && r.theme !== "light") throw new InvalidPayload("theme: system, dark or light");
       p.theme = r.theme;
-    }
-    if (r.updateChannel !== undefined) {
-      if (r.updateChannel !== "beta" && r.updateChannel !== "edge") throw new InvalidPayload("updateChannel: beta or edge");
-      p.updateChannel = r.updateChannel;
     }
     if (r.notifications !== undefined) {
       const n = record(r.notifications, "notifications");

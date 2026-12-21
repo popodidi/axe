@@ -250,6 +250,9 @@ if (state === "canvas") {
       "| Canary 50% | synthetic-eu-central | 48 | 0.02% | bot:ops | Queued |",
       "| Production 100% | global-edge | 55 | 0.05% | bot:cos | Pending |",
       "",
+      "> [!WARNING]",
+      "> Hold the rollout if p99 stays above 250 ms for two windows in a row.",
+      "",
       "## Canary Verification",
       "Inspect [canary-summary.txt](/b/" + BLOB_A + "/canary-summary.txt) before promoting. Compare latency histograms and saturation curves against the prior baseline.",
       "",
@@ -561,12 +564,130 @@ if (state === "canvas") {
     },
   );
 }
+{
+  // Synthetic `/api/stats/cost` reply for the `axe.cost` overview (same for every range).
+  const DAY = 86_400;
+  const since = Math.floor(Date.now() / 1000) - 7 * DAY;
+  api.stats.set("cost", {
+    since,
+    total: { cost: 412.5, runs: 120, known_runs: 118, unknown_runs: 2 },
+    finished: { tasks: 30, cost: 300, cost_per_task: 10 },
+    breakdowns: {
+      model: [
+        { key: "claude-opus-5-5", cost: 300, runs: 60 },
+        { key: "claude-sonnet-5-5", cost: 100, runs: 40 },
+        { key: "gpt-5.5", cost: 12.5, runs: 20 },
+      ],
+      agent: [{ key: "claude-1", cost: 412.5, runs: 120 }],
+      owner: [{ key: "bot:cos", cost: 400, runs: 100 }],
+    },
+    series: {
+      step_days: 1,
+      buckets: Array.from({ length: 7 }, (_, i) => ({ start: since + i * DAY, end: since + (i + 1) * DAY, cost: 10 * (i + 1), runs: i + 1 })),
+    },
+  });
+}
+{
+  // Runs and asks for the `axe.runs` and `axe.attention` overviews.
+  const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const taskRun = (id: number, task_id: number, started: number, over: Record<string, unknown> = {}) => ({
+    id,
+    task_id,
+    agent: "claude-1",
+    mode: "fresh",
+    session_id: null,
+    claim: "dispatch:lab",
+    started_at: ago(started),
+    ended_at: ago(started - 12),
+    exit_code: 0,
+    end_reason: "exit",
+    log_path: "/lab.log",
+    current_activity: null,
+    last_activity_at: null,
+    live: false,
+    ...over,
+  });
+  const botRun = (id: number, bot: string, context: string, started: number, over: Record<string, unknown> = {}) => ({
+    id,
+    bot,
+    agent: "codex-1",
+    mode: "resume",
+    session_id: null,
+    claim: "bot:lab",
+    started_at: ago(started),
+    ended_at: ago(started - 1),
+    exit_code: 0,
+    stop_reason: "exit",
+    log_path: "/lab.log",
+    current_activity: null,
+    last_activity_at: null,
+    live: false,
+    dispatcher: "node-lab",
+    context,
+    ...over,
+  });
+  api.runs = [
+    taskRun(7701, 4101, 6, { ended_at: null, exit_code: null, end_reason: null, live: true, current_activity: "Bash: npm test -w desktop" }),
+    taskRun(7698, 4102, 95, { exit_code: 1 }),
+    taskRun(7690, 4101, 240, { exit_code: null, end_reason: "reconciled" }),
+    taskRun(7680, 4101, 600),
+  ];
+  api.botRuns = [
+    botRun(9601, "cos", "axe_chat:12", 2, { ended_at: null, exit_code: null, stop_reason: null, live: true, current_activity: "says: Drafting the weekly summary" }),
+    botRun(9590, "axe-os", "background", 40),
+    botRun(9580, "tn-cos", "telegram:-1001", 180),
+  ];
+  api.asks = [
+    {
+      id: "t4102.1",
+      kind: "escalation",
+      category: "decision",
+      bot: "axe-os",
+      labels: ["axe-os"],
+      task: 4102,
+      at: ago(300),
+      summary: "Canvas run trace",
+      question: "Ship the trace with the log tail collapsed by default, or expanded?",
+      rating: null,
+      rated_by: null,
+      rated_at: null,
+    },
+    {
+      id: "m501",
+      kind: "card",
+      category: "choice",
+      bot: "cos",
+      labels: [],
+      task: null,
+      at: ago(50),
+      summary: "Weekly review slot",
+      question: "Weekly review: Friday 10:00 or Monday 09:00?",
+      rating: null,
+      rated_by: null,
+      rated_at: null,
+    },
+    {
+      id: "m502",
+      kind: "card",
+      category: "digest",
+      bot: "axe-os",
+      labels: ["axe-os"],
+      task: null,
+      at: ago(1300),
+      summary: "Morning digest",
+      question: "Three PRs are ready for review; pick the ones to merge today",
+      rating: null,
+      rated_by: null,
+      rated_at: null,
+    },
+  ];
+}
 // A voice-like level, so the recording meter moves as it does on a Mac.
 setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);
 const hud = createHud();
 const workspace = createWorkspaceStore();
-// `&placement=1` (task 4143): two nodes (`mac` offline, `vm` live under a
-// generated id), cos allowed on both with its next wake on vm, and task
+// `&placement=1` (tasks 4143, 4275): two nodes (`mac` offline, `vm` live
+// under a generated id), cos allowed on both with its next wake's tuple on vm, and task
 // 4101 (the canvas state's) pending, pinned to the offline mac.
 if (new URLSearchParams(location.search).get("placement")) {
   const VM = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
@@ -577,15 +698,12 @@ if (new URLSearchParams(location.search).get("placement")) {
   api.bots = api.bots.map((b) => (b.name === "cos" ? { ...b, allowed_nodes: ["node:mac", `node:${VM}`] } : { ...b, allowed_nodes: ["node:mac"] }));
   api.placements.set("bot:cos", {
     layers: [],
-    stage1: {
-      allowed: ["node:mac", `node:${VM}`],
-      candidates: [
-        { node: "node:mac", state: "offline", mode: "push", healthy: null },
-        { node: `node:${VM}`, state: "live", mode: "push", healthy: true },
-      ],
-      held: false,
-      chosen: `node:${VM}`,
-    },
+    plan: { allowed: ["node:mac", `node:${VM}`], held: false, source: "rule:3 (bot=cos)" },
+    tuples: [
+      { tuple: "mac/claude-1", node: "node:mac", runtime: "claude-1", entry: "claude-code", status: "offline", chosen: false },
+      { tuple: `${VM}/claude-1`, node: `node:${VM}`, runtime: "claude-1", entry: "claude-code", status: "live", chosen: true },
+    ],
+    chosen: `${VM}/claude-1`,
   });
   const t = api.tasks.get(4101);
   if (t) Object.assign(t, { state: "pending", status: "pending", pinned_node: "node:mac" });

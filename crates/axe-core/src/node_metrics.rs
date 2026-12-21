@@ -9,13 +9,17 @@
 //!   previous sample ([`crate::admission::cpu_busy_percent`]); the first sample
 //!   has none;
 //! - memory: used is total less available, as measured by the admission probe;
-//! - capacity ([`Cgroup`]): cores are the host's online CPUs, or the
+//! - capacity ([`Cgroup`], [`Limits`]): cores are the host's online CPUs, or the
 //!   tightest cgroup v2 `cpu.max` quota on the node's own cgroup path (a pod
 //!   with a CPU limit). Under a CPU limit, cores used are that cgroup's
 //!   `cpu.stat` `usage_usec` per wall second and the CPU percent is of the
 //!   limit; otherwise cores used are the busy share times the host cores.
 //!   Under the tightest `memory.max`, memory total is that limit and used is
-//!   its `memory.current` less `inactive_file` (the working set);
+//!   its `memory.current` less `inactive_file` (the working set). Limits set
+//!   for the node (`AXE_NODE_CPU_CORES`, `AXE_NODE_MEMORY_BYTES`, [`Limits`])
+//!   cap both where no cgroup limit is tighter: a sandbox that hides its
+//!   cgroup (gVisor) reports its pod's limits instead of the sandbox's view.
+//!   Admission uses the same capacity ([`cpu_capacity`], [`memory_use`]);
 //! - load: the 1, 5 and 15 minute averages from `/proc/loadavg` or macOS `getloadavg`;
 //! - disk: free (`f_bavail`) and total of the filesystem holding the run
 //!   workspaces (`Config::run_root`, or its nearest existing parent);
@@ -232,8 +236,8 @@ pub struct Sample {
     /// Busy CPU percent of `cpu_cores` since the previous sample; null on
     /// the first.
     pub cpu_percent: Option<f64>,
-    /// CPU capacity in cores: a cgroup CPU limit, else the host's online
-    /// CPUs. Null from an older node.
+    /// CPU capacity in cores: a cgroup CPU limit or `AXE_NODE_CPU_CORES`,
+    /// the tighter, else the host's online CPUs. Null from an older node.
     #[serde(default)]
     pub cpu_cores: Option<f64>,
     /// Cores in use since the previous sample; null on the first.
@@ -298,6 +302,141 @@ pub struct Cgroup {
     pub mem_used_bytes: Option<u64>,
 }
 
+/// Capacity limits set for the node, for a sandbox whose cgroup limits are
+/// hidden from it (a gVisor pod sees its sandbox's CPUs and memory, not its
+/// pod limits). Each caps the probe: the host's CPUs and memory, or a cgroup
+/// limit when that is looser; a tighter cgroup limit still wins.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Limits {
+    /// `AXE_NODE_CPU_CORES`: cores, fractional allowed (`1`, `1.5`).
+    pub cpu_cores: Option<f64>,
+    /// `AXE_NODE_MEMORY_BYTES`: bytes.
+    pub memory_bytes: Option<u64>,
+}
+
+/// Environment variable of [`Limits::cpu_cores`].
+pub const CPU_CORES_ENV: &str = "AXE_NODE_CPU_CORES";
+/// Environment variable of [`Limits::memory_bytes`].
+pub const MEMORY_BYTES_ENV: &str = "AXE_NODE_MEMORY_BYTES";
+
+impl Limits {
+    /// The limits in this process's environment. An unset or empty variable
+    /// sets none; an invalid one is ignored with a warning, so a bad value
+    /// never stops the node.
+    pub fn from_env() -> Limits {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        let (limits, errors) = Limits::parse(
+            var(CPU_CORES_ENV).as_deref(),
+            var(MEMORY_BYTES_ENV).as_deref(),
+        );
+        for e in errors {
+            crate::warn!("axe node: ignoring {e}");
+        }
+        limits
+    }
+
+    /// Limits from `AXE_NODE_CPU_CORES` and `AXE_NODE_MEMORY_BYTES` values,
+    /// and why any value was rejected (it then sets no limit).
+    pub fn parse(cpu: Option<&str>, memory: Option<&str>) -> (Limits, Vec<String>) {
+        let mut errors = Vec::new();
+        let cpu_cores = cpu.and_then(|v| match v.trim().parse::<f64>() {
+            Ok(c) if c.is_finite() && c > 0.0 => Some(c),
+            _ => {
+                errors.push(format!("{CPU_CORES_ENV}={v:?}: not a number of cores > 0"));
+                None
+            }
+        });
+        let memory_bytes = memory.and_then(|v| match v.trim().parse::<u64>() {
+            Ok(b) if b > 0 => Some(b),
+            _ => {
+                errors.push(format!(
+                    "{MEMORY_BYTES_ENV}={v:?}: not a number of bytes > 0"
+                ));
+                None
+            }
+        });
+        (
+            Limits {
+                cpu_cores,
+                memory_bytes,
+            },
+            errors,
+        )
+    }
+
+    /// The limits for a log line, e.g. `cpu 1 cores, memory 2147483648 bytes`;
+    /// `None` when none is set.
+    pub fn summary(&self) -> Option<String> {
+        let parts: Vec<String> = [
+            self.cpu_cores.map(|c| format!("cpu {c} cores")),
+            self.memory_bytes.map(|b| format!("memory {b} bytes")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+}
+
+/// Where a CPU capacity comes from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CpuCapacity {
+    /// The tightest cgroup `cpu.max`: usage is that cgroup's `cpu.stat`.
+    Cgroup(f64),
+    /// [`Limits::cpu_cores`], at most the host's CPUs: usage is the busy
+    /// share of the host's CPUs.
+    Limit(f64),
+    /// The host's online CPUs.
+    Host(f64),
+}
+
+impl CpuCapacity {
+    pub fn cores(self) -> f64 {
+        match self {
+            CpuCapacity::Cgroup(c) | CpuCapacity::Limit(c) | CpuCapacity::Host(c) => c,
+        }
+    }
+}
+
+/// The node's CPU capacity: the tightest of a cgroup limit and
+/// [`Limits::cpu_cores`] (the limit at most the host's CPUs), else the
+/// host's CPUs; `None` when nothing is known.
+pub fn cpu_capacity(cg: &Cgroup, limits: &Limits, host_cores: Option<u32>) -> Option<CpuCapacity> {
+    let host = host_cores.map(f64::from);
+    let limit = limits.cpu_cores.map(|l| host.map_or(l, |h| l.min(h)));
+    match (cg.cpu_limit_cores, limit) {
+        (Some(c), Some(l)) if l < c => Some(CpuCapacity::Limit(l)),
+        (Some(c), _) => Some(CpuCapacity::Cgroup(c)),
+        (None, Some(l)) => Some(CpuCapacity::Limit(l)),
+        (None, None) => host.map(CpuCapacity::Host),
+    }
+}
+
+/// Memory used and total, bytes: under the tightest cgroup `memory.max`,
+/// that cgroup's working set of its limit; else the host's total less
+/// available, with the total capped at [`Limits::memory_bytes`] (and used
+/// at the total). `None` when nothing is readable.
+pub fn memory_use(
+    cg: &Cgroup,
+    limits: &Limits,
+    host: Option<Memory>,
+) -> Option<(Option<u64>, u64)> {
+    let kib = |v: u64| v.saturating_mul(1024);
+    match (cg.mem_limit_bytes, limits.memory_bytes) {
+        (Some(c), l) if l.is_none_or(|l| c <= l) => Some((cg.mem_used_bytes, c)),
+        (_, l) => {
+            let used = host.map(|m| kib(m.total_kib.saturating_sub(m.available_kib)));
+            let total = match (l, host) {
+                (Some(l), Some(m)) => l.min(kib(m.total_kib)),
+                (Some(l), None) => l,
+                (None, Some(m)) => kib(m.total_kib),
+                (None, None) => return None,
+            };
+            Some((used.map(|u| u.min(total)), total))
+        }
+    }
+}
+
 /// How often the node re-reads the host CLI's version.
 pub const CLI_VERSION_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
 
@@ -306,6 +445,7 @@ pub const CLI_VERSION_EVERY: std::time::Duration = std::time::Duration::from_sec
 #[derive(Debug, Clone)]
 pub struct Sampler {
     disk_path: PathBuf,
+    limits: Limits,
     prev_cpu: Option<CpuTimes>,
     /// The cgroup CPU usage and when it was read.
     prev_cg: Option<(u64, std::time::Instant)>,
@@ -318,11 +458,18 @@ impl Sampler {
     pub fn new(disk_path: PathBuf) -> Self {
         Sampler {
             disk_path,
+            limits: Limits::default(),
             prev_cpu: None,
             prev_cg: None,
             prev_net: None,
             cli: None,
         }
+    }
+
+    /// Caps capacity at `limits` ([`Limits`]).
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
     }
 
     pub fn disk_path(&self) -> &Path {
@@ -345,7 +492,7 @@ impl Sampler {
     }
 
     /// A sample from `r`: CPU is the busy share since the previous readings,
-    /// of the cgroup CPU limit when there is one.
+    /// of the cgroup CPU limit or [`Limits`] when there is one.
     pub fn build(&mut self, r: Readings, runs: Runs) -> Sample {
         let busy = match (self.prev_cpu, r.cpu) {
             (Some(from), Some(to)) => admission::cpu_busy_percent(&from, &to),
@@ -355,21 +502,25 @@ impl Sampler {
             self.prev_cpu = r.cpu;
         }
         let cg = r.cgroup;
-        let (cpu_cores, cpu_used_cores) = match cg.cpu_limit_cores {
-            Some(limit) => {
-                let used = match (self.prev_cg, cg.cpu_usage_usec, r.at) {
-                    (Some((u0, t0)), Some(u1), Some(t1)) if t1 > t0 && u1 >= u0 => {
-                        let wall = t1.duration_since(t0).as_micros() as f64;
-                        Some(((u1 - u0) as f64 / wall).min(limit))
-                    }
-                    _ => None,
-                };
-                (Some(limit), used)
-            }
-            None => {
-                let host = r.host_cores.map(f64::from);
-                (host, busy.zip(host).map(|(b, h)| b / 100.0 * h))
-            }
+        let capacity = cpu_capacity(&cg, &self.limits, r.host_cores);
+        // Cores used: the cgroup's own usage where it has a CPU limit, else
+        // the busy share of the host's CPUs; at most the capacity.
+        let used = match cg.cpu_limit_cores {
+            Some(_) => match (self.prev_cg, cg.cpu_usage_usec, r.at) {
+                (Some((u0, t0)), Some(u1), Some(t1)) if t1 > t0 && u1 >= u0 => {
+                    let wall = t1.duration_since(t0).as_micros() as f64;
+                    Some((u1 - u0) as f64 / wall)
+                }
+                _ => None,
+            },
+            None => busy
+                .zip(r.host_cores)
+                .map(|(b, h)| b / 100.0 * f64::from(h)),
+        };
+        let cpu_cores = capacity.map(CpuCapacity::cores);
+        let cpu_used_cores = match cpu_cores {
+            Some(c) => used.map(|u| u.min(c)),
+            None => used,
         };
         self.prev_cg = cg.cpu_usage_usec.zip(r.at);
         // A counter that went down (an interface reset or replaced) has no rate.
@@ -382,18 +533,13 @@ impl Sampler {
             _ => (None, None),
         };
         self.prev_net = r.net.zip(r.at);
-        let cpu_percent = match cg.cpu_limit_cores {
-            Some(limit) => cpu_used_cores.map(|u| 100.0 * u / limit),
-            None => busy,
+        let cpu_percent = match capacity {
+            Some(CpuCapacity::Host(_)) | None => busy,
+            Some(c) => cpu_used_cores.map(|u| 100.0 * u / c.cores()),
         };
-        let kib = |v: u64| v.saturating_mul(1024);
-        let (mem_used_bytes, mem_total_bytes) = match cg.mem_limit_bytes {
-            Some(limit) => (cg.mem_used_bytes, Some(limit)),
-            None => (
-                r.memory
-                    .map(|m| kib(m.total_kib.saturating_sub(m.available_kib))),
-                r.memory.map(|m| kib(m.total_kib)),
-            ),
+        let (mem_used_bytes, mem_total_bytes) = match memory_use(&cg, &self.limits, r.memory) {
+            Some((used, total)) => (used, Some(total)),
+            None => (None, None),
         };
         Sample {
             at: crate::remote::epoch(),
@@ -520,7 +666,7 @@ pub fn net_counters(ifaces: &[String], dev: &str) -> Option<(u64, u64)> {
 }
 
 /// Online CPUs (`sysconf(_SC_NPROCESSORS_ONLN)`).
-fn host_cores() -> Option<u32> {
+pub fn host_cores() -> Option<u32> {
     // SAFETY: sysconf has no preconditions.
     let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
     (n > 0).then(|| n.min(u32::MAX as libc::c_long) as u32)
@@ -1115,6 +1261,137 @@ mod tests {
         let second = s.build(r(20_000_000, 10), Runs::default());
         assert_eq!(second.cpu_used_cores, Some(1.5));
         assert_eq!(second.cpu_percent, Some(75.0));
+    }
+
+    /// A gVisor-like sandbox: no cgroup limit visible, 2 host CPUs and
+    /// 8 GiB from `/proc`, 2 GiB of it in use.
+    fn hidden_cgroup(busy: u64, idle: u64, secs: u64, t0: std::time::Instant) -> Readings {
+        Readings {
+            cpu: Some(cpu(busy, idle)),
+            memory: Some(Memory {
+                available_kib: 6 * 1024 * 1024,
+                total_kib: 8 * 1024 * 1024,
+            }),
+            host_cores: Some(2),
+            at: Some(t0 + std::time::Duration::from_secs(secs)),
+            ..Readings::default()
+        }
+    }
+
+    #[test]
+    fn limits_beat_the_proc_fallback() {
+        let limits = Limits {
+            cpu_cores: Some(1.0),
+            memory_bytes: Some(3 << 30),
+        };
+        let mut s = Sampler::new("/".into()).with_limits(limits);
+        let t0 = std::time::Instant::now();
+        let first = s.build(hidden_cgroup(0, 0, 0, t0), Runs::default());
+        assert_eq!(first.cpu_cores, Some(1.0), "the limit, not the 2 host CPUs");
+        assert_eq!(
+            (first.mem_used_bytes, first.mem_total_bytes),
+            (Some(2 << 30), Some(3 << 30)),
+            "the sandbox's used memory of the limit, not of 8 GiB"
+        );
+        // 25% busy of 2 host CPUs: half a core, 50% of the 1-core limit.
+        let second = s.build(hidden_cgroup(25, 75, 10, t0), Runs::default());
+        assert_eq!(second.cpu_used_cores, Some(0.5));
+        assert_eq!(second.cpu_percent, Some(50.0));
+        // Fully busy: capped at the limit.
+        let third = s.build(hidden_cgroup(125, 75, 20, t0), Runs::default());
+        assert_eq!(
+            (third.cpu_used_cores, third.cpu_percent),
+            (Some(1.0), Some(100.0))
+        );
+        // Used memory past a limit reads as full, never more than the total.
+        let mut tight = Sampler::new("/".into()).with_limits(Limits {
+            memory_bytes: Some(1 << 30),
+            ..Limits::default()
+        });
+        let r = tight.build(hidden_cgroup(0, 0, 0, t0), Runs::default());
+        assert_eq!(
+            (r.mem_used_bytes, r.mem_total_bytes),
+            (Some(1 << 30), Some(1 << 30))
+        );
+        assert_eq!(r.cpu_cores, Some(2.0), "no CPU limit: the host's CPUs");
+        // A limit above the host is the host.
+        let mut big = Sampler::new("/".into()).with_limits(Limits {
+            cpu_cores: Some(8.0),
+            memory_bytes: Some(64 << 30),
+        });
+        let r = big.build(hidden_cgroup(0, 0, 0, t0), Runs::default());
+        assert_eq!((r.cpu_cores, r.mem_total_bytes), (Some(2.0), Some(8 << 30)));
+    }
+
+    #[test]
+    fn a_tighter_cgroup_still_wins_over_limits() {
+        let cg = Cgroup {
+            cpu_limit_cores: Some(0.5),
+            cpu_usage_usec: Some(0),
+            mem_limit_bytes: Some(1 << 30),
+            mem_used_bytes: Some(256 << 20),
+        };
+        let limits = Limits {
+            cpu_cores: Some(1.0),
+            memory_bytes: Some(2 << 30),
+        };
+        let r = Readings {
+            cgroup: cg,
+            ..hidden_cgroup(0, 0, 0, std::time::Instant::now())
+        };
+        let s = Sampler::new("/".into())
+            .with_limits(limits)
+            .build(r, Runs::default());
+        assert_eq!(s.cpu_cores, Some(0.5));
+        assert_eq!(
+            (s.mem_used_bytes, s.mem_total_bytes),
+            (Some(256 << 20), Some(1 << 30))
+        );
+        // A looser cgroup gives way to the limit.
+        let loose = Cgroup {
+            cpu_limit_cores: Some(4.0),
+            mem_limit_bytes: Some(16 << 30),
+            ..cg
+        };
+        assert_eq!(
+            cpu_capacity(&loose, &limits, Some(8)),
+            Some(CpuCapacity::Limit(1.0))
+        );
+        assert_eq!(
+            cpu_capacity(&cg, &limits, Some(8)),
+            Some(CpuCapacity::Cgroup(0.5))
+        );
+        assert_eq!(
+            cpu_capacity(&Cgroup::default(), &Limits::default(), Some(8)),
+            Some(CpuCapacity::Host(8.0))
+        );
+        assert_eq!(
+            memory_use(&loose, &limits, None),
+            Some((None, 2 << 30)),
+            "the limit's total; no host reading, no used"
+        );
+    }
+
+    #[test]
+    fn limits_parse_and_reject_bad_values() {
+        let (l, errors) = Limits::parse(Some("1.5"), Some("2147483648"));
+        assert_eq!(
+            l,
+            Limits {
+                cpu_cores: Some(1.5),
+                memory_bytes: Some(2 << 30)
+            }
+        );
+        assert!(errors.is_empty());
+        assert_eq!(
+            l.summary().as_deref(),
+            Some("cpu 1.5 cores, memory 2147483648 bytes")
+        );
+        let (l, errors) = Limits::parse(Some("0"), Some("2Gi"));
+        assert_eq!(l, Limits::default());
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(Limits::parse(Some("NaN"), None).0, Limits::default());
+        assert_eq!(Limits::default().summary(), None);
     }
 
     #[test]

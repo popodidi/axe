@@ -101,6 +101,24 @@ describe("ClientBridge.blobLink", () => {
   });
 });
 
+describe("ClientBridge.listDocs", () => {
+  it("reads GET /api/docs?prefix= and keeps only well-formed entries", async () => {
+    const entry = { path: "components/ops-pulse/manifest.json", size: 812, version: "abc123", updated_at: "2026-12-21T00:00:00Z" };
+    const { b, seen } = bridge(() => Response.json([entry, { path: 4 }, null]));
+    expect(await b.listDocs("components")).toEqual({ ok: true, value: [entry] });
+    expect(seen[0]).toMatchObject({ url: "https://axe.example.com/api/docs?prefix=components", method: "GET" });
+  });
+
+  it("reads a non-array reply as no docs and keeps a refusal", async () => {
+    expect(await bridge(() => Response.json({})).b.listDocs("components")).toEqual({ ok: true, value: [] });
+    expect(await bridge(() => Response.json({ error: "forbidden" }, { status: 403 })).b.listDocs("components")).toEqual({
+      ok: false,
+      status: 403,
+      error: "forbidden",
+    });
+  });
+});
+
 describe("ClientBridge.resolveRefs", () => {
   it("reads GET /api/refs in one batch and drops the server's links", async () => {
     const { b, seen } = recorder(() =>
@@ -324,5 +342,56 @@ describe("ClientBridge topic frames opt-in", () => {
     emitMsg({ type: "topics_changed", seq: 7, topics: ["bots", "node"] });
     expect(events).toEqual([{ type: "topics_changed", seq: 7, topics: ["bots", "node"] }]);
     b.stop();
+  });
+});
+
+describe("ClientBridge.listTasks", () => {
+  const list = { cursor: 1, full: true, tasks: [{ id: 1, state: "done" }, { id: 2, state: "escalated" }] };
+  it("sends the server filters: active is the server's default list, any other state or none adds all=1", async () => {
+    const { b, seen } = recorder(() => Response.json(list));
+    await b.listTasks({ state: "active", owner: "bot:cos", label: "axe-os", node: "mac", repo: "axe" });
+    await b.listTasks();
+    const r = await b.listTasks({ state: "escalated" });
+    expect(seen.map((s) => s.path)).toEqual([
+      "/api/tasks?fields=list&owner=bot%3Acos&label=axe-os&node=mac&repo=axe",
+      "/api/tasks?fields=list&all=1",
+      "/api/tasks?fields=list&all=1&state=escalated",
+    ]);
+    // Rows the server did not filter (an older server) are dropped by state.
+    expect(r).toEqual({ ok: true, value: [{ id: 2, state: "escalated" }] });
+  });
+
+  it("keeps a refusal", async () => {
+    const { b } = recorder(() => Response.json({ error: "forbidden" }, { status: 403 }));
+    expect(await b.listTasks()).toEqual({ ok: false, status: 403, error: "forbidden" });
+  });
+});
+
+describe("ClientBridge runs and asks", () => {
+  it("lists task and bot runs with live and limit, and asks with the window and filters", async () => {
+    const { b, seen } = recorder((path) =>
+      Response.json(path.startsWith("/api/asks") ? [{ id: "t1.1", kind: "escalation" }] : [{ id: 1, live: true }]),
+    );
+    expect(await b.listRuns({ live: true, limit: 100 })).toEqual({ ok: true, value: [{ id: 1, live: true }] });
+    await b.listRuns();
+    await b.listBotRuns({ limit: 50 });
+    const asks = await b.listAsks({ since: "7d", unrated: true, bot: "cos", label: "axe-os" });
+    await b.listAsks();
+    expect(seen.map((s) => s.path)).toEqual([
+      "/api/runs?live=1&limit=100",
+      "/api/runs",
+      "/api/bot-runs?limit=50",
+      "/api/asks?since=7d&unrated=1&bot=cos&label=axe-os",
+      "/api/asks",
+    ]);
+    expect(asks).toEqual({ ok: true, value: [{ id: "t1.1", kind: "escalation" }] });
+  });
+
+  it("reads a non-list reply as empty and keeps a refusal", async () => {
+    const odd = recorder(() => Response.json({ runs: [] }));
+    expect(await odd.b.listBotRuns()).toEqual({ ok: true, value: [] });
+    const { b } = recorder(() => Response.json({ error: "forbidden" }, { status: 403 }));
+    expect(await b.listAsks()).toEqual({ ok: false, status: 403, error: "forbidden" });
+    expect(await b.listRuns()).toEqual({ ok: false, status: 403, error: "forbidden" });
   });
 });

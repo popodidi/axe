@@ -14,19 +14,39 @@ you should see so a person or an agent can verify the install end to end.
 ## 1. Download and install the DMG
 
 Builds live on [GitHub Releases](https://github.com/popodidi/axe/releases),
-in the same releases as Axe Core (the `axe` binary), in two channels (`desktop/electron-builder.yml`, `.github/workflows/build-desktop.yml`):
+in the same releases as Axe Core (the `axe` binary), as two apps that install
+side by side (`desktop/electron-builder.yml`, `desktop/electron-builder.edge.yml`,
+`.github/workflows/build-desktop.yml`):
 
-| Channel | GitHub release | Asset |
-|---|---|---|
-| **Beta** | `vX.Y.Z` release (`Axe vX.Y.Z`) | `Axe-Desktop-X.Y.Z-arm64.dmg` |
-| **Edge** | the `edge` prerelease (`Axe edge`, the build of `main`'s head) | `Axe-Desktop-<version>-arm64.dmg` |
+| App | GitHub release | Asset | Installs as |
+|---|---|---|---|
+| **Axe** (tested releases) | `vX.Y.Z` release (`Axe vX.Y.Z`) | `Axe-Desktop-X.Y.Z-arm64.dmg` | `/Applications/Axe.app` |
+| **Axe Edge** (every `main` build) | the `edge` prerelease (`Axe edge`) | `Axe-Edge-<version>-arm64.dmg` | `/Applications/Axe Edge.app` |
 
-1. Download the `.dmg` for your chosen channel (Beta for tested releases; Edge
-   for the latest `main` build).
-2. Open the `.dmg` and drag **Axe** into `/Applications` (this replaces an existing installation in-place, preserving profiles, settings, and Keychain credentials).
+Each app keeps its own data (`~/Library/Application Support/Axe Desktop` and
+`.../Axe Edge`), Keychain item, `launchd` agents (`io.axe-os.*` and
+`io.axe-os.edge.*`), local server port (`8790` and `8791`) and pairing link
+scheme (`axe-desktop://` and `axe-desktop-edge://`); `desktop/src/main/app-identity.ts`
+lists them.
+
+1. Download the `.dmg` of the app you want (or both).
+2. Open the `.dmg` and drag the app into `/Applications`. A newer Axe replaces
+   the old one in place, keeping profiles, settings and Keychain credentials.
+   Axe was called `Axe Desktop.app` before: drag in `Axe.app`, open it once
+   (it keeps the same profiles, settings and keys and moves its local
+   daemons to the new app), then delete `Axe Desktop.app`. An `Axe Desktop.app`
+   you keep also goes on updating.
 3. Eject the mounted disk image.
 
-**What you should see:** **Axe** appears in `/Applications` (the underlying bundle path stays `/Applications/Axe Desktop.app` for in-place upgrade and Keychain continuity) and contains the bundled binary at `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+**What you should see:** **Axe** (and **Axe Edge**) appear in `/Applications`,
+each with its bundled binary at `<app>/Contents/Resources/bin/axe`; Axe Edge's
+icon is the dark one with the **EDGE** pill.
+
+**First launch of Axe Edge:** if an Axe on this Mac was set to the Edge update
+channel, Axe Edge asks **Import profiles from Axe?** **Import** copies its
+remote profiles (server URL, name and workspaces; API keys are re-entered,
+local profiles stay with Axe) and settings; **Start Fresh** skips it. It asks
+once (`desktop/src/main/edge-import.ts`).
 
 ## 2. First open (unsigned builds)
 
@@ -237,6 +257,20 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Browser ↗** in a browser pane toolbar) still opens the portal in your system
   browser, the other route to [What to set up next](progressive-setup.md).
 
+#### The Control Plane in a pane
+
+A runtime sign-in in the Control Plane seals its code or key through
+Desktop, so it needs no form page even on a plain `http` server, which gives
+the page no WebCrypto
+([Runtimes from the portal](runtimes-from-the-portal.md)). Each browser
+pane loads a small preload (`desktop/src/preload/browser-pane.ts`) that asks
+Main whether the page may seal; only the main frame of the connected
+server's Control Plane origin gets `window.axeDesktop.seal`, and Main checks
+the sender again on every call (`desktop/src/main/pane-seal.ts`). Main
+verifies the form's signed spec and seals the values with the same code as
+first-run setup (`desktop/src/shared/sealing.ts`); only the sealed reply goes
+back to the page, which sends it to the server. Other pages get nothing.
+
 ### The window: chrome, workspace and companion
 
 The window has three layers (`desktop/src/renderer/app.tsx`):
@@ -255,8 +289,13 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 - **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
   When empty it shows the dot canvas; when populated it renders a recursive
   binary split-tree of bundled `canvas.component.v1` presets (`axe.doc`,
-  `axe.blob`, `axe.task`, `axe.chat`, `axe.browser`) backed by the shared
-  Main-hosted data hub (`@axe-os/data-hub`):
+  `axe.blob`, `axe.task`, `axe.chat`, `axe.browser`, and the overviews
+  `axe.tasks`, `axe.cost`, `axe.runs` and `axe.attention`) backed by the shared Main-hosted data hub
+  (`@axe-os/data-hub`):
+  - **One visual system:** every preset and the preview modal use the Quiet
+    tokens: rounded, padded, borderless surfaces (task metadata, run rows, run
+    details, blob previews, version history), status as a tinted pill, a dot or
+    text tone, and never a colored left border on a row, card or callout.
   - **Read-only viewers, browser/POC panes & preserved chat:** `axe.doc` (with
     the left `Contents` rail on wide panes and a collapsible `Contents`
     disclosure on narrow panes for Markdown docs, plus `Info | Comments`,
@@ -286,11 +325,14 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     wraps the existing chat surface with sending preserved. `axe.browser` hosts
     the authenticated Control Plane, ordinary websites, and `tunnel:` POCs in
     Main-managed isolated `WebContentsView`s (`persist:axe-browser-<profile>`,
-    zero hub/privileged IPC in external web pages) with a unified single-row
+    zero hub/privileged IPC in external web pages; the Control Plane alone may
+    seal a sign-in through Desktop, [below](#the-control-plane-in-a-pane)) with a unified single-row
     pane header combining back/forward/reload (stop while loading), a quiet
     unfocused address display (HTTPS/HTTP indicator, clear domain, dimmer
-    clipped path) that reveals the full editable URL on focus (**Enter** to
-    navigate, **Esc** to restore), keyboard per-pane zoom (**⌘+** / **⌘=**,
+    clipped path) that reveals the full editable URL on focus (**⌘L** /
+    **Ctrl+L** from the page focuses and selects it, as in a web browser;
+    **Enter** navigates and **Esc** restores it, each handing the keyboard back
+    to the page), keyboard per-pane zoom (**⌘+** / **⌘=**,
     **⌘-**, **⌘0**; **Ctrl** on Linux/Windows, `50%–200%` without zooming the
     rest of the app), origin-scoped Control Plane session handoff with sign-in
     recovery, read-only tunnel metadata/expiry states, host-controlled
@@ -300,7 +342,59 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     narrow widths), and automatic modal/overlay occlusion hiding so dialogs,
     ⌘K, and RC consent are never obscured (the page steps aside only while a
     dialog or menu actually covers the canvas, and reloads in place after a
-    profile **Retry** or reconnect).
+    profile **Retry** or reconnect). App shortcuts work while a web page (the
+    Control Plane included) or a generated component has focus: **⌘K**,
+    **⌘B**, **⌘⇧B**, **⌘T**, **⌘W**, **⌘1**–**⌘9**, **⌘.**,
+    **⌘⌥←/→/↑/↓** and **⌘⌃←/→/↑/↓** (**Ctrl** on Linux/Windows) act on the
+    app and never reach the page. Every other key is the page's, including
+    **⌘D**, **⌘[** / **⌘]** and **⌘⇧Z**, which the app leaves to a focused
+    page as it does to a text field.
+  - **Read-only overviews** (`desktop/src/renderer/canvas/presets/`), opened
+    from **⌘K** (**Tasks**, **Cost & Usage**, **Runs**, **Attention**) or
+    with `workspace.pane.open`,
+    with no action buttons (chat stays where you change things):
+    - `axe.tasks` is the task board: counts of in-progress, escalated,
+      waiting (including blocked) and pending tasks, a filter row (**Active**,
+      **Escalated**, **Done**, **All**, owner, label, a search over `#id`,
+      title, owner and labels, and sort by recently updated, newest or task
+      id) and a dense list showing each task's state as an icon and text tone.
+      It updates live as tasks change and shows the newest 200 matches with a
+      count of the rest. Clicking a row opens that task in an `axe.task` pane
+      beside the board, and the next click reuses that pane; **⌘-click**
+      opens it in a new canvas tab. The header names the scope
+      (`Active · cos · axe-os`) and counts escalated tasks.
+    - `axe.cost` shows estimated spend for the last **24h**, **7d** or
+      **30d** (`GET /api/stats/cost`): the total with runs, tasks done and
+      cost per task, a daily bar series (7d and 30d, a tooltip per day), and
+      a breakdown by **Model**, **Runtime** or **Bot** (the bot with the tasks
+      it owns), top rows plus *Other*. Runs with no recorded usage are
+      counted, not guessed.
+    - `axe.runs` merges task runs (`GET /api/runs`) and bot runs
+      (`GET /api/bot-runs`), the latest 100 of each, newest start first:
+      counts of running runs (in tasks, in bots) and recent failures, a
+      filter row (**All**, **Running**, **Failed**; task and bot runs, task
+      runs or bot runs) and a list with each run's task (`#id` and title) or
+      bot and context (`Background`, `Chat 12`, `Telegram`), its outcome as a
+      dot and text tone (running, done, failed, interrupted when the node
+      stopped or reconciled it), runtime, duration and start; a running run
+      also shows what it is doing. It updates live as runs start, report and
+      end. Clicking a task run opens its task in an `axe.task` pane on the
+      **Runs** tab with that run selected (the next click reuses the pane;
+      **⌘-click** opens a new canvas tab); clicking a bot run opens the chat
+      with that bot.
+    - `axe.attention` lists what waits on you: every escalated task with
+      what it asked and its category from its latest escalation
+      (`GET /api/asks`), decisions and approvals first, then the longest
+      waiting; and the cards bots sent in the last **24h**, **7d** or **30d**
+      that are not rated yet. Counts of escalated tasks, decisions, cards and
+      the oldest escalation sit on top, and the header counts escalated tasks.
+      Clicking a task or a card about a task opens the task beside the view
+      (reusing that pane); a card with no task opens the chat with its bot.
+    - Filters, range and breakdown are pane config, so they persist with the
+      workspace and an RC `workspace.pane.open` can set them
+      (`config: {"filter": "escalated"}`, `config: {"range": "30d"}`,
+      `config: {"filter": "failed", "source": "task"}`,
+      `config: {"since": "30d"}`).
   - **Pane interactions & persistence:** drag split gutters to resize (double-click
     for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** (or the pane header
     split buttons) to open global **⌘K** search and place the chosen resource to
@@ -308,12 +402,16 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     counter, **⌘⌥←/→/↑/↓** or **⌘[** / **⌘]** for focus, **⌘⌃←/→/↑/↓** for
     5% keyboard resize, **⌘⇧Z** for non-destructive **canvas-only** pane zoom
     (keeping Side Chat visible; opening a link or split result restores the split
-    layout), **⌘T** (or **File → New Tab** / **+**) to create and select a fresh
-    blank canvas workspace tab (revealing the canvas alongside chat if Full-area
-    chat hid it), and **⌘W** (or **File → Close Pane**) to close the active
-    canvas pane — or, when the active tab is empty, close that empty tab and
-    select a neighbor while retaining a blank usable canvas when the last tab is
-    removed — without closing or hiding Axe (also when a browser or generated
+    layout), **⌘T** (or **File → New Tab** / **+**) to open global **⌘K**
+    search in new-tab mode: the result you pick opens in a new canvas tab
+    (revealing the canvas alongside chat if Full-area chat hid it), and
+    dismissing the search (**Esc** or a click outside) creates no tab; and
+    **⌘W** (or **File → Close Pane**) to close the active canvas pane. A canvas
+    tab is never left empty beside other tabs: closing a tab's last pane (by
+    you or by an agent) closes the tab and selects its neighbor, as in a
+    browser, while the only open tab stays as an empty canvas with its hints;
+    empty tabs beside others are also dropped when a saved workspace loads.
+    None of this closes or hides Axe (also when a browser or generated
     component view is focused, while respecting open modals and focused text
     inputs; UI view only, preserving underlying resources). Each canvas tab owns
     its own independent split-pane tree, focus, zoom, and preserved component
@@ -341,7 +439,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     configs, and bounded pane UI state
     persist per profile.
 - **Companion:** the chat, one surface in three presentation states that glide
-  smoothly (`desktop/src/renderer/hud-store.ts`, `companion-motion.ts`,
+  smoothly, in and out (hiding from Full glides the whole Full chat out, the
+  show played backwards) (`desktop/src/renderer/hud-store.ts`, `companion-motion.ts`,
   `shared/shortcuts.ts`):
 
 | Form | What it is | Get there |
@@ -411,18 +510,27 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   companion is full-area, docked left/right, hidden, or resized) over a scrim;
   selecting a normal chat, thread, or bot reveals chat when hidden (while canvas
   `axe.chat` panes stay independent), and blocking app dialogs stay above it.
-  - Type any text to search bots, threads, chats, tasks, docs, blobs, and
-    **Control Plane** together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
-    metadata-only search, including `#<id>` task lookups), or pick a filter from
-    the quiet filter row below the input (**Bots**, **Threads**, **Tasks**, plus
-    **More** for **Docs** and **Blobs**) or type a leading prefix
-    (case-insensitive, singular or plural):
+  - Type any text to search bots, threads, chats, tasks, docs, blobs, store
+    components, **Control Plane**, and the **Tasks**, **Cost & Usage**,
+    **Runs** and **Attention** overviews (typing `tasks`, `board`, `cost`,
+    `usage`, `runs`, `activity`, `attention`, `escalations` or `asks` offers
+    them; choosing one focuses the one already open in the tab, else opens it
+    beside the focused pane, or in a new tab with **⌘↵** / **⌘-click**)
+    together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
+    metadata-only search, including `#<id>` task lookups, and the `components/`
+    doc listing), or pick a filter from the quiet filter row below the input
+    (**Bots**, **Threads**, **Tasks**, plus **More** for **Docs**, **Blobs**
+    and **Components**) or type a leading prefix (case-insensitive, singular
+    or plural):
     - `bot:` / `bots:` lists bot/direct chats (including bots with no chat yet).
     - `thread:` / `threads:` lists threads and searches thread titles and
       parent-bot context.
     - `task:` / `tasks:` lists tasks (including `#<id>` lookup).
     - `doc:` / `docs:` lists docs.
     - `blob:` / `blobs:` lists blobs.
+    - `component:` / `components:` lists the store components (see
+      [Store components](#store-components) below) by title and id; picking
+      one mounts it in a canvas pane (**⌘Enter** for a new tab).
   - Selecting a suggestion or typing a recognized prefix at filter position
     commits an atomic filter pill ahead of an independent free-text query;
     selecting another filter replaces the active pill. Press **Backspace** at
@@ -462,7 +570,7 @@ rail has two groups:
 | Group | Sections | Saves |
 |---|---|---|
 | **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Speech-to-Text & Notification Rules at once |
-| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
+| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
 for the profile shown. Picking another profile in the rail only shows its
@@ -509,7 +617,11 @@ axe upgrade
   the symlink path, and the menu bar shows `CLI: /usr/local/bin/axe` (or
   `CLI: ~/.local/bin/axe`).
 - `readlink "$(which axe)"` points to
-  `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+  `/Applications/Axe.app/Contents/Resources/bin/axe`.
+- The `axe` on your `PATH` is Axe's. Axe Edge links it only while Axe is not
+  installed; with Axe installed, Axe Edge's **CLI PATH** says Axe owns it, and
+  there is no `axe-edge` command. Each app's local node puts its own bundled
+  `axe` first on every agent run's `PATH`.
 - `axe --version` prints the bundled binary's version and commit.
 - `axe upgrade` leaves the binary untouched and exits 1 with
   "Error: axe is managed by Axe; update via Axe → Check for
@@ -600,7 +712,7 @@ profile is active at a time: switching to another profile stops this node.
 **Connect from a link:** `axe token pair` on the server's owner CLI (or
 **Nodes** > **Connect Axe** in the portal) prints a one-time
 `axe-desktop://connect?server=<url>&pair=<pairing code>` link: open it on
-the Mac. It opens **Connect to `<host>`?** in Desktop; **Connect profile**
+the Mac (change the scheme to `axe-desktop-edge://` to open it in Axe Edge). It opens **Connect to `<host>`?** in Desktop; **Connect profile**
 trades the pairing code for this Mac's own API key (`POST
 /api/tokens/pairing/redeem`, [API](../reference/api.md#credentials-and-permissions)),
 stores it like a typed key, creates a remote profile for that server and,
@@ -787,17 +899,17 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.zoom` | `paneId` or `null` | canvas-only zoomed pane in the active tab (`view`) |
 | `workspace.tabRail.placement` | `top`, `left`, `right`, `bottom` | canvas tab rail edge placement, persisted per profile (`view`) |
 | `workspace.tabRail.collapsed` | `true` \| `false` | collapsed icon-rail state for left/right vertical tab rails (`view`) |
-| `workspace.tab.create` (action) | optional `title`, `activate` | creates a fresh blank canvas workspace tab (`view`) |
+| `workspace.tab.create` (action) | optional `title`, `activate` | creates a fresh blank canvas workspace tab for the agent to fill; closing its last pane closes it again, and a new-tab pick or restart drops it if still empty (`view`) |
 | `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
 | `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
-| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
+| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including the overviews `axe.tasks`, `axe.cost`, `axe.runs` and `axe.attention`, which take no bindings) or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
 | `workspace.pane.split` (action) | `position`, `component`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |
 | `workspace.pane.navigate` (action) | `paneId` + resource binding or browser `action` | navigates a pane or browser history (`view`) |
-| `workspace.pane.configure` (action) | `paneId`, `mode` (`patch`\|`replace`), optional `ifConfigRev`, `config`, `bindings`, `manifest`, `version` | live-updates config/bindings or remounts on version/manifest change with rollback on invalid config (`view`) |
-| `workspace.pane.inspect` (action) | `paneId` | read-only inspection of manifest metadata, `configRev`, authorized capabilities, and readiness (`view`) |
+| `workspace.pane.configure` (action) | `paneId`, `mode` (`patch`\|`replace`), optional `ifConfigRev`, `config`, `bindings`, `manifest`, `version` | live-updates config/bindings, or remounts when the version or the manifest's bundle (`entry.ref`) changes, so republishing a bundle at the same semver hot-remounts the pane; returns `applied` (`live`\|`remount`) and the pane's `entryRef`; rolls back on invalid config (`view`) |
+| `workspace.pane.inspect` (action) | `paneId` | read-only inspection of manifest metadata, `configRev`, authorized capabilities, and readiness; store (Tier-2) panes add sandbox diagnostics: `status` (`loading`, `ready`, `error`, `crashed`, or `unmounted` when no sandbox runs for the pane), `error` (load or runtime error text), `entryRef` (the running `blob:<sha256>` bundle) and `blockedEvents` (the newest 10 blocked network, navigation, popup or capability attempts) (`view`) |
 | `workspace.pane.close` (action) | `paneId` | closes the pane UI view only (never deletes server resources) (`view`) |
 | `workspace.batch` (action) | `ops` (1–8 workspace pane/tab/rail ops, `$0`..`$7` back-references), `atomic` | applies a bounded batch atomically as a single Undo entry (`view`) |
 | `workspace.screenshot` (action) | `target` (`app`\|`canvas`\|`companion`\|`pane:<id>`), `format`, `scale`, `maxWidth`, `maxHeight`, `waitReady` | captures a composite screenshot (main + child views) of the active visible tab to a private `axe blob` with sealed-form masking (returns `rc_occluded` for panes in inactive tabs); requires a separate explicit `screenshot` grant (`view`, `screenshot`) |
@@ -865,29 +977,130 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   `rc_occluded`, and images (capped at 8 MiB) are uploaded directly to the
   private `axe blob` store.
 - **Generated canvas components (`canvas.component.v1`):** store-hosted
-  components (`doc:canvas/components/<id>.json` referencing an immutable
-  `blob:<sha256>` entry) run in isolated out-of-process `WebContentsView`s on
+  components (a manifest doc such as `doc:components/<id>/manifest.json`
+  referencing an immutable `blob:<sha256>` entry; see
+  [Store components](#store-components)) run in isolated out-of-process `WebContentsView`s on
   ephemeral partitions with strict all-channel CSP, outbound network/navigation
   blocking, and a host-authorized read-only `MessagePort` Shared Data Hub
   bridge. Desktop enforces host-owned trust tiers and rejects forged `axe.*`
   or `bundled` identities from store manifests.
+  - **Quiet styles:** the sandbox page loads
+    `axe-component://sandbox/tokens.css`, Desktop's own Quiet tokens
+    (`desktop/src/main/component-sandbox-tokens.ts`) keyed on
+    `<html data-theme>`, so a component styled with `var(--surface-2)`,
+    `var(--text-primary)`, `var(--text-secondary)`, `var(--border-color)`,
+    `var(--radius-md)`, `var(--space-1)` or `var(--accent-teal)` matches the
+    canvas in light and dark without shipping its own CSS; the body sits on
+    the pane surface with tabular numerals, and `var(--card-bg)` with
+    `var(--card-radius)` gives a rounded card that reads against it in both
+    themes.
+  - **Live dev loop:** `axe component dev DIR` does this on every save
+    (see [From the CLI](#from-the-cli)). By hand: upload a new bundle blob,
+    point the manifest doc's `entry.ref` at it (no semver bump needed), then
+    `axe rc do workspace.pane.configure paneId=<id> manifest=doc:<path>`:
+    the pane remounts in place, keeping its `paneId`, split, config, bindings
+    and UI state. `workspace.pane.inspect` then reports `status`, `error` and
+    `blockedEvents` for the new bundle.
+  - **Pane header:** a store pane has a **Reload** (↻) button that re-reads
+    its manifest doc and remounts the sandbox. When the manifest doc in the
+    store moves to a different bundle or version than the one on screen, a
+    quiet **Update available** pill appears beside it; clicking it reloads.
+    The pane never swaps itself mid-read, except through
+    `workspace.pane.configure` (`desktop/src/renderer/canvas/presets/generated-component-pane.tsx`).
 - `axe rc watch [PATH…]` streams an initial `snapshot` followed by
   revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
   lifecycle events, ending with `offline` if Desktop disconnects or
   `rc_ended` if the watcher's lease ends.
 
-## 6. Update channel and Check for Updates
+### Store components
 
-Update settings live in `~/Library/Application Support/Axe Desktop/settings.json`
-(`updateChannel`, default `beta`; `desktop/src/main/settings.ts`,
-`desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
-overrides the channel for a single launch.
+A component saved for everyone on the instance lives in the store as two
+things: its bundle, an immutable blob (`axe blob add bundle.js`), and its manifest doc at
+`components/<id>/manifest.json` whose `entry.ref` is `blob:<sha256>` and
+whose `id` matches the folder (`axe doc set components/<id>/manifest.json manifest.json`).
+There is no component registry or table on the server: the docs and blobs
+carry the same permission as any other doc (`doc.rw`, `blob.rw`), so the
+owner, bots and task runs can all publish, read and iterate on them, and
+`axe doc log` keeps every version (`desktop/src/shared/canvas/store-components.ts`).
+
+- **Discovery:** Desktop lists `GET /api/docs?prefix=components` through its
+  data hub (`docs.list`, refreshed whenever the server reports a docs
+  change), reads each `components/<id>/manifest.json` and keeps the valid
+  `canvas.component.v1` store manifests; they show in **⌘K** under the
+  **Components** filter and in unfiltered search
+  (`desktop/src/renderer/canvas/store-components.ts`).
+- **Opening:** picking one in **⌘K**, **⌘-clicking** a
+  `doc:components/<id>/manifest.json` ref, or **Open in pane** / **New tab**
+  in the Preview Modal of that ref mounts the component itself (a plain
+  click still previews the manifest doc, and other docs in the folder open
+  as docs). The pane keeps the ref as its manifest, so **Reload** and
+  **Update available** follow later saves (`desktop/src/renderer/link-router.ts`).
+- **Removal:** `axe doc rm components/<id>` takes the manifest out of the
+  store (its history stays). An open pane then hides the component and
+  shows a calm **Removed** state with no actions; it comes back by itself
+  if the manifest returns. Desktop stops saving that component with the
+  workspace, so on the next start the pane is dropped and its split
+  collapses onto its neighbour, keeping the rest of the layout. Bundle
+  blobs are immutable and stay.
+
+#### From the CLI
+
+`axe component` wraps those steps (`crates/axe/src/component.rs`):
+
+```sh
+axe component init ops-pulse          # manifest.json + index.js starter
+axe component dev ops-pulse           # publish, open a pane, remount on save
+axe component publish ops-pulse -m "first cut"
+axe component list
+axe component rm ops-pulse
+```
+
+- `axe component init DIR` writes a starter `manifest.json` (a store
+  `canvas.component.v1`; `--id`, default the folder name, and `--title`) and
+  `index.js`: a read-only list of active tasks styled only with the
+  sandbox's Quiet tokens. It never overwrites.
+- `axe component pack DIR` needs no server. It runs `--build CMD` in the
+  folder first when given (any bundler, such as
+  `esbuild src/main.ts --bundle --format=esm --outfile=index.js`), then
+  checks the entry (`--entry`, default `index.js`) is one self-contained ES
+  module with no imports (the sandbox has no network) of at most 2 MiB, and
+  the manifest passes Desktop's store checks, and writes `bundle.js` and the
+  manifest with `entry.ref` stamped as `blob:<sha256>` to `--out` (default
+  `dist`).
+- `axe component publish DIR` packs, uploads the bundle (`POST /api/blobs`)
+  and writes `components/<id>/manifest.json` (`-m` for the change message);
+  it prints the `doc:` ref to hand to a pane or a chat.
+- `axe component dev DIR` publishes, then opens the component in a canvas
+  pane through remote control (`workspace.pane.open`; `--pane ID` reloads
+  that pane instead), watches the folder (polling every `--interval` ms;
+  the output folder, `node_modules` and dot folders are skipped) and on each
+  change publishes and remounts the pane in place
+  (`workspace.pane.configure`), printing the pane's status and any error or
+  blocked request from `workspace.pane.inspect`. A failed build or pack is
+  printed and the watch goes on. It needs Axe Desktop connected for remote
+  control (`--client` with several); a task run is refused remote control,
+  so it publishes and hands over the ref instead.
+- `axe component list` shows each `components/<id>/manifest.json` with its
+  version, bundle and title, flagging an invalid one; `axe component rm ID`
+  is `axe doc rm components/<id>`.
+
+## 6. Updates and Check for Updates
+
+The app is the channel: **Axe** follows `v*` releases and **Axe Edge**
+every build of `main` (`edge`); Settings has no channel switch
+(`desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
+picks the channel of a development run only.
+
+Axe offers only a release inside the active profile's server range: a
+release server publishes `desktop_compat` (`min`, `max`: Axe versions
+`>= min` and `< max`) on `GET /api/version`; an edge (`sha-<commit>`) or
+older server publishes none and bounds nothing
+(`desktop/src/shared/desktop-compat.ts`). Switching profiles decides again
+from the release list already fetched. Axe Edge ignores ranges.
 
 1. Open **Settings** from the profile menu → **Updates**
    (`desktop/src/renderer/components/update-settings.tsx`).
-2. Under **Channel**, choose **Beta** (`v*` releases) or **Edge** (releases
-   plus every `main` build).
-3. Click **Check Now**, choose **Axe** → **Check for Updates…** in the
+2. Click **Check Now**, choose **Axe** → **Check for Updates…** in the
    macOS application menu (directly below **About**), or click **Check for
    Updates (Beta)…** / **Check for Updates (Edge)…** in the menu bar. Both menu
    items use the same update check, bring the window forward if hidden, and open
@@ -905,10 +1118,24 @@ overrides the channel for a single launch.
   - **v… is ready: restart to install** on a signed build, with
     **Restart to install** in Settings and the banner, and
     **Update Ready (v…) — Restart to Install** in the menu bar.
-  - A schema-hold message if you switch **Edge** → **Beta** and the latest Beta
-    has an older database schema than your local `axe.db` (axe databases only
-    migrate forward, so Desktop keeps the current build until a newer release
-    ships).
+  - **Up to date for <host> (<version>). Axe <newer> is available once
+    <host> updates.** when a newer release is past the active server's range:
+    Axe waits for the server.
+  - A schema-hold message when the newest release has an older database
+    schema than your local `axe.db` (axe databases only migrate forward, so
+    Desktop keeps the current build until a newer release ships).
+  - With several profiles on different servers, the active profile's server
+    decides; an offer newer than another profile's server supports names
+    that profile (update that server before switching to it).
+- Outside the active server's range Axe does not connect, and the chat
+  panel says who to update
+  (`desktop/src/renderer/components/conn-state.tsx`):
+  - **Update Axe to connect to <host>** (the server needs a newer Axe):
+    **Download update** fetches the release the server works with.
+  - **Update server <host> to connect** (Axe is newer than the server
+    supports): **Upgrade guide ↗** or **Switch profile**.
+  - In Axe Edge, **Use Axe (stable) for <host>** when a release server
+    speaks another protocol: **Open in Axe** or **Download Axe ↗**.
 - After upgrading the app while local daemons are running on an older bundled
   `axe`, idle daemons restart automatically; if the local node has active runs,
   a banner shows **Core update ready** with a **Restart now** button
@@ -929,12 +1156,14 @@ To remove Axe and all local state from a Mac:
          ~/Library/LaunchAgents/io.axe-os.node.plist
    ```
 
-3. **Remove the `axe` PATH symlink** (only if it points into `Axe Desktop.app` or `Axe.app`;
+   For Axe Edge, the labels are `io.axe-os.edge.server` and `io.axe-os.edge.node`.
+
+3. **Remove the `axe` PATH symlink** (only if it points into an Axe app;
    restore `axe.bak` if you previously switched from your own `axe`):
 
    ```sh
    for p in /usr/local/bin/axe ~/.local/bin/axe; do
-     if [ -L "$p" ] && readlink "$p" | grep -Eq "(Axe|Axe Desktop)\.app"; then
+     if [ -L "$p" ] && readlink "$p" | grep -Eq "(Axe|Axe Desktop|Axe Edge)\.app"; then
        rm -f "$p"
        [ -e "${p}.bak" ] && mv "${p}.bak" "$p"
      fi
@@ -944,7 +1173,7 @@ To remove Axe and all local state from a Mac:
 4. **Remove the app bundle:**
 
    ```sh
-   rm -rf "/Applications/Axe Desktop.app"
+   rm -rf "/Applications/Axe.app" "/Applications/Axe Desktop.app" "/Applications/Axe Edge.app"
    ```
 
 5. **Remove app data** (optional — delete only if you do not want to keep local
@@ -952,7 +1181,7 @@ To remove Axe and all local state from a Mac:
    `profiles/<id>/server/axe.db` first if needed):
 
    ```sh
-   rm -rf ~/Library/Application\ Support/Axe\ Desktop
+   rm -rf ~/Library/Application\ Support/Axe\ Desktop ~/Library/Application\ Support/Axe\ Edge
    ```
 
 **What you should see:**
@@ -961,5 +1190,6 @@ To remove Axe and all local state from a Mac:
   not found, and `~/Library/LaunchAgents/io.axe-os.*.plist` does not exist.
 - `which axe` either returns nothing or resolves to your own manually installed
   `axe` (restored from `axe.bak` if applicable).
-- `/Applications/Axe Desktop.app` and (if step 5 was run)
-  `~/Library/Application Support/Axe Desktop` no longer exist.
+- `/Applications/Axe.app`, `/Applications/Axe Edge.app` and (if step 5 was
+  run) `~/Library/Application Support/Axe Desktop` and `.../Axe Edge` no
+  longer exist.

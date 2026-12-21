@@ -412,15 +412,19 @@ pub fn settle_voice_ack(conn: &Connection, msg: i64, text: Option<&str>) -> Resu
     set_flag(conn, msg, "$.voice_ack_done", &Value::Bool(true))
 }
 
-/// (chat, thread) of the messages whose wakes the bot's live run took.
+/// (chat, thread) of the messages whose wakes the bot's live runs took.
+/// Each typing loop asks twice a second: the live runs come from the
+/// contexts' run slots and their wakes by `bot_wakes_pending`, in that
+/// order (CROSS JOIN), never a scan of every wake or run (task 4276).
 pub fn live_chats(conn: &Connection, name: &str) -> Result<Vec<(i64, Option<i64>)>> {
     Ok(conn
         .prepare(
             "SELECT DISTINCT m.chat_id, m.thread_id FROM bots b
-             JOIN bot_runs r ON r.bot_id=b.id AND r.ended_at IS NULL
-             JOIN bot_wakes w ON w.run_id=r.id
-             JOIN bot_messages m ON m.id=w.message_ref
-             WHERE b.name=?1 AND m.direction='in'",
+             CROSS JOIN bot_contexts c CROSS JOIN bot_runs r
+             CROSS JOIN bot_wakes w CROSS JOIN bot_messages m
+             WHERE b.name=?1 AND c.bot_id=b.id AND r.id=c.live_run_id
+               AND r.ended_at IS NULL AND w.bot_id=b.id AND w.run_id=r.id
+               AND m.id=w.message_ref AND m.direction='in'",
         )?
         .query_map([name], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)

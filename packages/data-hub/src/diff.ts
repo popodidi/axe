@@ -16,6 +16,8 @@ import type {
   ViewSnapshot,
   ViewSpec,
 } from "./types";
+import { asksListKey, runsListKey } from "./runs-list";
+import { tasksListFetchKey } from "./tasks-list";
 
 /** Past this many changed + removed entities, emit a full snapshot instead of a diff. */
 export const DIFF_THRESHOLD = 32;
@@ -53,6 +55,8 @@ export function viewKey(spec: ViewSpec): string {
       return `doc.detail:${spec.path}:${spec.version ?? ""}`;
     case "doc.log":
       return `doc.log:${spec.path}`;
+    case "docs.list":
+      return `docs.list:${spec.prefix}`;
     case "doc.comments":
       return `doc.comments:${spec.path}:${spec.version ?? ""}`;
     case "blob.meta":
@@ -68,13 +72,17 @@ export function viewKey(spec: ViewSpec): string {
     case "run.meta":
       return `run.meta:${spec.runId}`;
     case "tasks.list":
-      return `tasks.list:${spec.state ?? ""}`;
+      return `${tasksListFetchKey(spec)}:${spec.q?.trim().toLowerCase() ?? ""}:${spec.sort ?? ""}:${spec.limit ?? ""}`;
+    case "runs.list":
+      return runsListKey(spec);
+    case "asks.list":
+      return asksListKey(spec);
     case "tunnels.list":
       return "tunnels.list";
     case "tunnels.detail":
       return `tunnels.detail:${spec.tunnelId}`;
     case "stats.cost":
-      return `stats.cost:${spec.since ?? ""}:${spec.until ?? ""}:${spec.breakdown ?? ""}`;
+      return `stats.cost:${spec.since ?? ""}:${spec.until ?? ""}:${spec.breakdown ?? ""}:${spec.stepDays ?? ""}`;
     case "stats.history":
       return `stats.history:${spec.since ?? ""}:${spec.until ?? ""}`;
     case "stats.attention":
@@ -325,6 +333,7 @@ export function computePatch(
     case "doc.detail":
     case "doc.log":
     case "doc.comments":
+    case "docs.list":
     case "blob.meta":
     case "task.detail":
     case "task.events":
@@ -332,6 +341,8 @@ export function computePatch(
     case "run.log":
     case "run.meta":
     case "tasks.list":
+    case "runs.list":
+    case "asks.list":
     case "tunnels.list":
     case "tunnels.detail":
     case "stats.cost":

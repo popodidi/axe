@@ -39,6 +39,7 @@ import {
   type TouchScope,
   type TunnelsDetailSnapshot,
   type TunnelsListSnapshot,
+  type DocsListSnapshot,
   type ViewPatch,
   type ViewSnapshot,
   type ViewSnapshotFor,
@@ -138,14 +139,20 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
         retryable: false,
         error: null,
       };
+    case "docs.list":
+      return { kind: "docs.list", prefix: spec.prefix, status: "loading", docs: [], error: null };
     case "tasks.list":
-      return { kind: "tasks.list", ...(spec.state ? { state: spec.state } : {}), status: "loading", tasks: [], error: null };
+      return { ...spec, status: "loading", tasks: [], total: 0, error: null };
+    case "runs.list":
+      return { ...spec, status: "loading", runs: [], error: null };
+    case "asks.list":
+      return { ...spec, status: "loading", asks: [], error: null };
     case "tunnels.list":
       return { kind: "tunnels.list", status: "loading", tunnels: [], error: null };
     case "tunnels.detail":
       return { kind: "tunnels.detail", tunnelId: spec.tunnelId, status: "loading", tunnel: null, error: null };
     case "stats.cost":
-      return { kind: "stats.cost", ...(spec.since ? { since: spec.since } : {}), ...(spec.until ? { until: spec.until } : {}), ...(spec.breakdown ? { breakdown: spec.breakdown } : {}), status: "loading", data: null, error: null };
+      return { ...spec, status: "loading", data: null, error: null };
     case "stats.history":
       return { kind: "stats.history", ...(spec.since ? { since: spec.since } : {}), ...(spec.until ? { until: spec.until } : {}), status: "loading", data: null, error: null };
     case "stats.attention":
@@ -904,6 +911,12 @@ export function useHubTaskEvents(taskId: number | null) {
 export function useHubTasksList(state?: string) {
   const spec = useMemo<ViewSpec>(() => ({ kind: "tasks.list", ...(state ? { state } : {}) }), [state]);
   return useHubView(spec) as TasksListSnapshot;
+}
+
+/** Subscribes to `docs.list` (docs under `prefix`) via the Main-hosted data hub. */
+export function useHubDocsList(prefix: string | null) {
+  const spec = useMemo<ViewSpec | null>(() => (prefix ? { kind: "docs.list", prefix } : null), [prefix]);
+  return useHubView(spec) as DocsListSnapshot | null;
 }
 
 /** Subscribes to `tunnels.list` via the Main-hosted data hub. */

@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { ViewPatch } from "@axe-os/data-hub";
 import type { BridgeEvent } from "../shared/frames";
-import { CH, blobUrl, type AxeApi, type ChatShortcutEvent, type CloseActivePaneCommand, type ConnState, type NewTabCommand, type SelectTabCommand, type SettingsSection, type WindowState } from "../shared/ipc";
+import { CH, blobUrl, type AppKeyEvent, type AxeApi, type ChatShortcutEvent, type CloseActivePaneCommand, type ConnState, type NewTabCommand, type SelectTabCommand, type SettingsSection, type WindowState } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
 type ChatTarget = { chatId: number; threadId: number | null };
 import type { UpdateState } from "../shared/updates";
@@ -46,6 +46,7 @@ const api: AxeApi = {
   onBrowserEvent: (cb) => listen<BrowserEvent>(CH.browserEvent, cb),
   componentLoadManifest: (manifestRef) => ipcRenderer.invoke(CH.componentLoadManifest, manifestRef),
   componentMount: (paneId, opts) => ipcRenderer.invoke(CH.componentMount, paneId, opts),
+  componentInspect: (paneId) => ipcRenderer.invoke(CH.componentInspect, paneId),
   componentUpdateConfig: (paneId, next) => ipcRenderer.send(CH.componentUpdateConfig, paneId, next),
   componentUpdateEnv: (paneId, patch) => ipcRenderer.send(CH.componentUpdateEnv, paneId, patch),
   componentSetBounds: (paneId, bounds, visible) => ipcRenderer.send(CH.componentSetBounds, paneId, bounds, visible),
@@ -125,6 +126,7 @@ const api: AxeApi = {
   onChatShortcut: (cb) => listen<ChatShortcutEvent>(CH.chatShortcut, cb),
   onSelectTab: (cb) => listen<SelectTabCommand>(CH.selectTab, cb),
   focusHost: () => ipcRenderer.send(CH.focusHost),
+  onAppKey: (cb) => listen<AppKeyEvent>(CH.appKey, cb),
   onRcCall: (cb) => listen<{ id: number; call: RcUiCall }>(CH.rcCall, (v) => cb(v.id, v.call)),
   rcReply: (id, reply) => ipcRenderer.send(CH.rcReply, id, reply),
   rcState: (patch) => ipcRenderer.send(CH.rcState, patch),

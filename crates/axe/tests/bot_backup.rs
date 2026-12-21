@@ -207,7 +207,8 @@ fn a_bot_fails_over_to_its_backup_and_returns_to_its_primary() {
     let r = runs(&srv);
     assert_eq!(r.len(), 1, "{r:?}");
     assert_eq!(r[0]["agent"], "codex-1");
-    assert_eq!(start(&srv, 1)["rule"], "bot primary");
+    // Its primary and backup are its rule's first two entries.
+    assert_eq!(start(&srv, 1)["rule"], "rule:2 (bot=b)");
     assert_eq!(srv.get("/api/bots/b")["session_agent"], "codex-1");
 
     // Primary limited: the next wake runs on the backup, in a fresh session.
@@ -219,7 +220,10 @@ fn a_bot_fails_over_to_its_backup_and_returns_to_its_primary() {
     assert_eq!(r[1]["agent"], "claude-1");
     let s = start(&srv, 2);
     assert_eq!(s["mode"], "fresh", "{s}");
-    assert_eq!(s["rule"], "bot backup (codex-1 unhealthy)", "{s}");
+    assert!(
+        s["rule"].as_str().unwrap().starts_with("rule:2 (bot=b)"),
+        "{s}"
+    );
     let b = srv.get("/api/bots/b");
     assert_eq!(b["session_agent"], "claude-1", "{b}");
     assert_eq!(b["notes"], "KEEP", "notes carry over");
@@ -244,7 +248,7 @@ fn a_bot_fails_over_to_its_backup_and_returns_to_its_primary() {
         (&json!("codex-1"), &json!("fresh")),
         "{s}"
     );
-    assert_eq!(s["rule"], "bot primary");
+    assert_eq!(s["rule"], "rule:2 (bot=b)");
     assert_eq!(srv.get("/api/bots/b")["session_agent"], "codex-1");
     let log = srv.ok(&["bot", "log", "b", "--full"]);
     assert!(

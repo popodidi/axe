@@ -824,7 +824,7 @@ fn multi_hop_bot_rules_delegated_runtime_scope_explain_and_migrate() {
     );
     let explain = s.ok(&["rule", "explain", "--bot", "worker"]);
     assert!(explain.contains("codex-1"), "{explain}");
-    assert!(explain.contains("claude unhealthy"), "{explain}");
+    assert!(explain.contains("/claude-1 (out: limited)"), "{explain}");
 
     // When codex-1 disappears from the node report, explain flags it as missing.
     report(&s, json!([rt("claude-1", "claude-code", "ok")]));

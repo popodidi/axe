@@ -1,0 +1,436 @@
+/* `axe.runs` and `axe.attention` overviews: Quiet, borderless, rounded inset
+   surfaces. Status is a dot, a pill or text tone; never a colored left edge
+   (owner #2079). Shares the `axe.tasks` board's strip, filter row and list. */
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-half) var(--space-2) var(--space-3);
+  container-type: inline-size;
+}
+
+/* ---- Summary strip ---- */
+
+.strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-quarter);
+  min-width: 0;
+  padding: var(--space-snug) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--canvas-inset-bg);
+}
+
+.statLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-compact);
+  min-width: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statValue {
+  margin: 0;
+  font-size: var(--text-h2);
+  line-height: var(--lh-h2);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat[data-tone="failed"]:not([data-zero]) .statValue,
+.stat[data-tone="escalated"]:not([data-zero]) .statValue {
+  color: var(--state-escalated-fg);
+}
+
+.stat[data-zero] .statValue {
+  color: var(--text-tertiary);
+}
+
+.dot {
+  flex: 0 0 auto;
+  width: var(--space-compact);
+  height: var(--space-compact);
+  border-radius: var(--radius-pill);
+  background: var(--text-tertiary);
+}
+
+.dot[data-tone="running"] {
+  background: var(--live);
+}
+
+.dot[data-tone="failed"],
+.dot[data-tone="escalated"] {
+  background: var(--state-escalated-fg);
+}
+
+.dot[data-tone="done"],
+.dot[data-tone="interrupted"] {
+  background: var(--text-tertiary);
+  opacity: 0.6;
+}
+
+/* ---- Filter row ---- */
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.pills {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-quarter);
+  padding: var(--space-quarter);
+  border-radius: var(--radius-pill);
+  background: var(--canvas-inset-bg);
+}
+
+.pill {
+  padding: var(--pill-padding);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover);
+}
+
+.pill:hover,
+.pill:focus-visible {
+  color: var(--text-primary);
+  outline: none;
+}
+
+.pill[data-active] {
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+}
+
+.fields {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.search {
+  flex: 1 1 10rem;
+  min-width: 8rem;
+  max-width: 16rem;
+}
+
+/* The filter row is one compact line: search and selects match the pills'
+   label size instead of the default form control size. */
+.fields .search,
+.fields [role="combobox"] {
+  min-height: var(--control-height-compact);
+  padding-block: var(--space-half);
+  font-size: var(--text-label);
+}
+
+.fields [role="combobox"] {
+  padding-inline: var(--space-cozy) var(--space-1);
+  gap: var(--space-1);
+}
+
+/* ---- Sections (attention) ---- */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0 var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.sectionCount {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- List ---- */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-quarter);
+  margin: 0;
+  padding: var(--space-half);
+  list-style: none;
+  border-radius: var(--radius-md);
+  background: var(--canvas-inset-bg);
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  width: 100%;
+  min-height: var(--space-4);
+  padding: var(--space-half) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--transition-hover);
+}
+
+/* Keyboard focus takes the hover fill, never a ring (axe-design.md). */
+.row:hover,
+.row:focus-visible {
+  background: var(--canvas-inset-hover);
+  outline: none;
+}
+
+.row[data-selected] {
+  background: var(--surface-selected);
+}
+
+.row[data-selected] .rowTitle {
+  font-weight: var(--weight-semibold);
+}
+
+/* The status mark sits on the first line's center. */
+.lead {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-size);
+  height: var(--lh-label);
+  color: var(--text-tertiary);
+}
+
+.lead[data-tone="escalated"] {
+  color: var(--state-escalated-fg);
+}
+
+.main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-quarter);
+  min-width: 0;
+}
+
+.line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.id {
+  flex: 0 0 auto;
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A bot's name where a task shows its id. */
+.who {
+  flex: 0 0 auto;
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.rowTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row[data-outcome="done"] .rowTitle,
+.row[data-outcome="interrupted"] .rowTitle {
+  color: var(--text-secondary);
+}
+
+/* What a running run is doing, or what an ask asked: one quiet line. */
+.detail {
+  min-width: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rowMeta {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: baseline;
+  gap: var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--lh-label);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.status {
+  color: var(--text-secondary);
+}
+
+.status[data-tone="running"] {
+  color: var(--text-primary);
+}
+
+.status[data-tone="failed"] {
+  color: var(--state-escalated-fg);
+}
+
+.status[data-tone="done"],
+.status[data-tone="interrupted"] {
+  color: var(--text-tertiary);
+}
+
+/* An ask's category: a tinted pill, never an edge. */
+.tag {
+  padding: 0 var(--space-compact);
+  border-radius: var(--radius-pill);
+  background: var(--surface-overlay);
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.tag[data-category="decision"],
+.tag[data-category="approval"] {
+  color: var(--state-escalated-fg);
+}
+
+.agent,
+.owner {
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.num {
+  min-width: 3.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.time {
+  min-width: 3.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+@container (width < 34rem) {
+  .agent,
+  .owner {
+    display: none;
+  }
+}
+
+@container (width < 26rem) {
+  .strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .status,
+  .num {
+    display: none;
+  }
+}
+
+/* ---- States ---- */
+
+.stateBox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+}
+
+.empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-snug) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--canvas-inset-bg);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  color: var(--text-secondary);
+}
+
+.more {
+  margin: 0;
+  padding: 0 var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

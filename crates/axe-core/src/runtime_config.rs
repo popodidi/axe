@@ -1,12 +1,12 @@
-//! The one place a run's runtime, model and effort are resolved: the
+//! The one place a run's walk list, model and effort are resolved: the
 //! layers built-in default -> rule (the node config's limits and the
-//! stored rule that matches the subject) -> bot (its primary and backup) ->
-//! use (the `use` list stored on the task, its routine, the bot's next wake
-//! or that wake's schedule, [`UseLayer`]) -> task (its agent pin) merge into
-//! one [`RuntimeConfig`]. The node then only
-//! applies runtime health to it (`Dispatcher::pick`); the server labels each
-//! runtime's uses with it (`server::runtimes_view`); `axe rule explain`
-//! shows it.
+//! stored rule that matches the subject) -> use (the `use` list stored on
+//! the task, its routine, the bot's next wake or that wake's schedule,
+//! [`UseLayer`]) -> task (its agent pin) merge into one [`RuntimeConfig`].
+//! The server resolves it to (node, runtime) tuples and places the work
+//! (`crate::placement`); a node gets the list projected onto itself
+//! ([`Layers::of_task_on`]) and only applies runtime health to it
+//! (`Dispatcher::pick`); `axe rule explain` shows it.
 //!
 //! The rule layer keeps today's selectors (owner decision (a), task
 //! 1990): a rule matches on workload, repo, goal, label, owner or bot, and the most specific rule wins its whole `use`
@@ -18,18 +18,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{Agent, Config};
 use crate::rule::{Rule, Use};
-
-/// The bot layer: a bot's primary runtime (or agent template), optional backup,
-/// and last session agent (for sibling stickiness on rule-driven failover).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BotLayer {
-    pub name: String,
-    pub primary: String,
-    #[serde(default)]
-    pub backup: Option<String>,
-    #[serde(default)]
-    pub session_agent: Option<String>,
-}
 
 /// The use layer: a `use` list stored on the subject itself, the most
 /// specific match. Its entries go first and the matched rule's (or the
@@ -59,9 +47,10 @@ pub struct Layers {
     /// The stored rule [`crate::rule::select`] picked for the subject.
     #[serde(default)]
     pub rule: Option<Rule>,
-    /// Set for a bot.
-    #[serde(default)]
-    pub bot: Option<BotLayer>,
+    /// A bot's last session runtime on the asking node: a run there tries
+    /// it first ([`crate::placement`], session first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     /// A task's agent pin (`axe task add --agent`).
     #[serde(default)]
     pub task_agent: Option<String>,
@@ -76,92 +65,70 @@ impl Layers {
         Self::of_task_on(conn, id, None)
     }
 
-    /// [`Layers::of_task`] for a run on node `node` (`node:<id>`): Stage 2
-    /// rules may match it (`node=`, `node-label=`, [`on_node`]).
+    /// [`Layers::of_task`] as node `node` (`node:<id>`) gets it: the
+    /// lists projected onto that node ([`Layers::on`]).
     pub fn of_task_on(conn: &Connection, id: i64, node: Option<&str>) -> Result<Layers> {
-        let subject = on_node(conn, crate::rule::task_subject(conn, id)?, node)?;
+        let subject = crate::rule::task_subject(conn, id)?;
         let rules = crate::rule::list(conn)?;
         Ok(Layers {
             rule: crate::rule::select(&rules, &subject).cloned(),
-            bot: None,
+            session: None,
             task_agent: crate::db::get_task(conn, id)?.agent,
             uses: task_uses(conn, id)?,
         }
-        .node_rule())
+        .on(node))
     }
 
-    /// Bot `name`'s stored layers: the rule naming it, its primary and
-    /// backup.
+    /// Bot `name`'s stored layers: the rule naming it and its next wake's
+    /// use list.
     pub fn of_bot(conn: &Connection, name: &str) -> Result<Layers> {
         Self::of_bot_on(conn, name, None)
     }
 
-    /// [`Layers::of_bot`] for a run on node `node`.
+    /// [`Layers::of_bot`] as node `node` gets it ([`Layers::on`]), with the
+    /// runtime of the bot's last session there.
     pub fn of_bot_on(conn: &Connection, name: &str, node: Option<&str>) -> Result<Layers> {
-        let subject = on_node(conn, crate::rule::bot_subject(conn, name)?, node)?;
+        let subject = crate::rule::bot_subject(conn, name)?;
         let rules = crate::rule::list(conn)?;
-        let b = crate::bot::get(conn, name)?;
+        // Its id only: the scheduler asks for every ready bot each tick, and
+        // `bot::get` counts its runs.
+        let id: i64 = conn.query_row("SELECT id FROM bots WHERE name=?1", [name], |r| r.get(0))?;
+        let session = match node {
+            Some(n) => crate::bot_context::last_session_on(conn, id, n)?,
+            None => None,
+        };
         Ok(Layers {
             rule: crate::rule::select(&rules, &subject).cloned(),
-            bot: Some(BotLayer {
-                name: b.name,
-                primary: b.agent,
-                backup: b.backup,
-                session_agent: b.session_agent,
-            }),
+            session,
             task_agent: None,
-            uses: crate::bot::next_wake_uses(conn, b.id, crate::remote::epoch())?,
+            uses: crate::bot::next_wake_uses(conn, id, crate::remote::epoch())?,
         }
-        .node_rule())
+        .on(node))
     }
 
-    /// A winning rule that names the node (`node=`, `node-label=`) is that
-    /// node's own runtime list (store doc
-    /// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §2.2,
-    /// Walkthrough A): it goes out as a use layer, so it lifts a bot's
-    /// primary and backup there, and an older node, whose rule match
-    /// refuses node keys, never parses it.
-    fn node_rule(mut self) -> Layers {
-        let Some(r) = self.rule.as_ref().filter(|r| r.matcher.names_node()) else {
+    /// The layers as node `node` (`node:<id>`) gets them: its lists keep
+    /// the entries for every node and the tuples on `node` (without their
+    /// node part, which an older node cannot parse); tuples on other nodes
+    /// go. `None`: unprojected (the server's own view).
+    pub fn on(mut self, node: Option<&str>) -> Layers {
+        let Some(node) = node else {
             return self;
         };
-        let mut uses = self
-            .uses
-            .as_ref()
-            .map(|u| u.uses.clone())
-            .unwrap_or_default();
-        for u in &r.uses {
-            if !uses.contains(u) {
-                uses.push(u.clone());
-            }
-        }
-        let source = match &self.uses {
-            Some(u) => format!("{} > {}", u.source, r.key()),
-            None => r.key(),
+        let id = crate::node_bind::dispatcher_of(node);
+        let project = |uses: &[Use]| -> Vec<Use> {
+            uses.iter()
+                .filter(|u| u.node.is_none() || u.node.as_deref() == id)
+                .map(|u| u.on_node(None))
+                .collect()
         };
-        self.uses = Some(UseLayer { source, uses });
-        self.rule = None;
+        if let Some(r) = self.rule.as_mut() {
+            r.uses = project(&r.uses);
+        }
+        if let Some(u) = self.uses.as_mut() {
+            u.uses = project(&u.uses);
+        }
         self
     }
-}
-
-/// `s` as matched on node `node` (its id and labels; `None`: unplaced, so
-/// no `node=` rule matches).
-fn on_node(
-    conn: &Connection,
-    mut s: crate::rule::Subject,
-    node: Option<&str>,
-) -> Result<crate::rule::Subject> {
-    if let Some(n) = node.filter(|n| crate::node_bind::dispatcher_of(n).is_some()) {
-        s.node_labels = crate::node_bind::dispatcher_of(n)
-            .map(|id| crate::node_bind::meta(conn, id).map(|m| m.labels))
-            .transpose()
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        s.node = Some(n.to_string());
-    }
-    Ok(s)
 }
 
 /// Task `id`'s use layer: its own `use` event, else the `use` of the
@@ -191,6 +158,12 @@ pub struct Limits {
 }
 
 impl Limits {
+    /// Limits that change nothing in placement (the walk list only).
+    pub const ANY: Limits = Limits {
+        max_runs: 1,
+        max_resumes: None,
+    };
+
     /// `labels`: the task's.
     pub fn of(cfg: &Config, labels: &[String], owner: Option<&str>) -> Limits {
         let r = cfg.resolve(labels, owner);
@@ -204,13 +177,11 @@ impl Limits {
 /// A subject's resolved runtime config (before health).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RuntimeConfig {
-    /// The pinned runtime or agent template: the task's pin, or the bot's
-    /// primary. `None`: walk [`RuntimeConfig::uses`].
+    /// The pinned runtime or agent template: the task's pin. `None`: walk
+    /// [`RuntimeConfig::uses`].
     pub runtime: Option<String>,
-    /// A bot's backup runtime.
-    pub backup: Option<String>,
-    /// A bot's last session runtime, kept sticky across sibling runtimes on
-    /// rule-driven failover.
+    /// A bot's last session runtime on this node: tried first when an
+    /// entry of the list runs on it.
     #[serde(default)]
     pub session_agent: Option<String>,
     /// The harness entries to walk, in order, with their model and effort:
@@ -228,8 +199,8 @@ pub struct RuntimeConfig {
     /// The matched rule (`rule:N (match)`), or `no rule`; with a use layer,
     /// `<source> use (<entries>) > <rule>`.
     pub rule_key: String,
-    /// What picked the runtime, as runs record it: `task agent`, `bot
-    /// primary`, or [`RuntimeConfig::rule_key`].
+    /// What picked the runtime, as runs record it: `task agent`, or
+    /// [`RuntimeConfig::rule_key`].
     pub why: String,
     pub max_runs: i64,
     pub max_resumes: Option<u64>,
@@ -252,6 +223,7 @@ pub fn bot_args(harness: Option<&str>, agent: &Agent) -> Option<Vec<String>> {
 /// The built-in default layer: the default harness, no model or effort.
 fn default_uses() -> Vec<Use> {
     vec![Use {
+        node: None,
         harness: crate::harness::DEFAULT_HARNESS.into(),
         model: None,
         effort: None,
@@ -267,8 +239,7 @@ impl RuntimeConfig {
         let rule_key = rule.map_or("no rule".to_string(), Rule::key);
         let mut c = RuntimeConfig {
             runtime: None,
-            backup: None,
-            session_agent: None,
+            session_agent: l.session.clone(),
             uses: rule.map_or_else(default_uses, |r| r.uses.clone()),
             rule_uses: rule.map(|r| r.uses.clone()),
             task_uses: Vec::new(),
@@ -277,19 +248,8 @@ impl RuntimeConfig {
             max_runs: limits.max_runs,
             max_resumes: limits.max_resumes,
         };
-        // Bot.
-        if let Some(b) = &l.bot {
-            let primary = match b.primary.trim() {
-                "" => crate::harness::DEFAULT_AGENT.to_string(),
-                p => p.to_string(),
-            };
-            c.runtime = Some(primary);
-            c.backup = b.backup.clone();
-            c.session_agent = b.session_agent.clone();
-            c.why = "bot primary".into();
-        }
         // Use: its entries first, then the rule's (or the default) not
-        // already listed. It picks the harness, so it lifts a bot's pin.
+        // already listed.
         if let Some(u) = &l.uses {
             let mut uses = u.uses.clone();
             for e in &c.uses {
@@ -304,9 +264,6 @@ impl RuntimeConfig {
             }
             c.rule_key = format!("{} > {}", u.key(), c.rule_key);
             c.why = c.rule_key.clone();
-            c.runtime = None;
-            c.backup = None;
-            c.session_agent = None;
         }
         // Task.
         if let Some(a) = &l.task_agent {
@@ -318,14 +275,29 @@ impl RuntimeConfig {
 
     /// The model and effort a run on a runtime of `harness` holding key
     /// logins for `providers` (`Runtime::providers`) gets from the matched
-    /// rule: its first entry the runtime serves ([`Use::fits`]). `None`: the
-    /// runtime's own default model, never a model it has no login for.
+    /// rule: its first entry the runtime serves ([`Use::fits`]) that sets a
+    /// model or effort or names a harness (an entry naming the runtime with
+    /// neither takes them from the harness's entry). `None`: the runtime's
+    /// own default model, never a model it has no login for.
     pub fn with(&self, name: &str, harness: &str, providers: &[&str]) -> Option<Use> {
         self.rule_uses
             .as_ref()?
             .iter()
+            .filter(|u| !u.names_runtime() || u.model.is_some() || u.effort.is_some())
             .find(|u| u.fits_runtime(name, harness, providers))
             .map(|u| u.on_harness(harness))
+    }
+
+    /// The model and effort entry `u` runs with on runtime `name` of
+    /// `harness`: its own, or for an entry naming the runtime with neither,
+    /// [`RuntimeConfig::with`].
+    pub fn entry_on(&self, u: &Use, name: &str, harness: &str, providers: &[&str]) -> Use {
+        if u.names_runtime() && u.model.is_none() && u.effort.is_none() {
+            if let Some(w) = self.with(name, harness, providers) {
+                return w;
+            }
+        }
+        u.on_harness(harness)
     }
 
     /// Whether `u` came from the task's own `--use` override (more specific
@@ -360,7 +332,6 @@ mod tests {
 
     fn rule(id: i64, uses: &str) -> Rule {
         Rule {
-            on: Vec::new(),
             id,
             matcher: Match {
                 label: Some("p".into()),
@@ -380,13 +351,14 @@ mod tests {
 
     fn u(h: &str, m: Option<&str>, e: Option<&str>) -> Use {
         Use {
+            node: None,
             harness: h.into(),
             model: m.map(Into::into),
             effort: e.map(Into::into),
         }
     }
 
-    /// default -> rule -> bot -> task, one row each.
+    /// default -> rule -> use -> task, one row each.
     #[test]
     fn layers_resolve_most_specific_last() {
         struct Row {
@@ -398,12 +370,6 @@ mod tests {
             with_claude: Option<Use>,
             with_codex: Option<Use>,
         }
-        let bot = |primary: &str, backup: Option<&str>| BotLayer {
-            name: "b".into(),
-            primary: primary.into(),
-            backup: backup.map(Into::into),
-            session_agent: None,
-        };
         let rows = [
             Row {
                 name: "no rule -> the default harness",
@@ -428,31 +394,6 @@ mod tests {
                 ],
                 with_claude: Some(u("claude-code", Some("opus"), None)),
                 with_codex: Some(u("codex", Some("gpt-5"), Some("low"))),
-            },
-            Row {
-                name: "a bot runs on its primary (#190); a bot rule sets only model and effort",
-                layers: Layers {
-                    rule: Some(rule(3, "claude-code:sonnet:low")),
-                    bot: Some(bot("codex-1", Some("claude-1"))),
-                    ..Default::default()
-                },
-                runtime: Some("codex-1"),
-                why: "bot primary",
-                uses: vec![u("claude-code", Some("sonnet"), Some("low"))],
-                with_claude: Some(u("claude-code", Some("sonnet"), Some("low"))),
-                with_codex: None,
-            },
-            Row {
-                name: "a bot with no agent runs on the default agent",
-                layers: Layers {
-                    bot: Some(bot("", None)),
-                    ..Default::default()
-                },
-                runtime: Some("claude"),
-                why: "bot primary",
-                uses: vec![u("claude-code", None, None)],
-                with_claude: None,
-                with_codex: None,
             },
             Row {
                 name: "a task pin keeps the rule's model and effort",
@@ -503,22 +444,6 @@ mod tests {
                 with_codex: Some(u("codex", None, Some("low"))),
             },
             Row {
-                name: "a wake's use lifts the bot's primary: the walk picks the harness",
-                layers: Layers {
-                    bot: Some(bot("claude-1", Some("claude-2"))),
-                    uses: Some(layer("wake 9", "codex:gpt-5")),
-                    ..Default::default()
-                },
-                runtime: None,
-                why: "wake 9 use (codex:gpt-5) > no rule",
-                uses: vec![
-                    u("codex", Some("gpt-5"), None),
-                    u("claude-code", None, None),
-                ],
-                with_claude: Some(u("claude-code", None, None)),
-                with_codex: Some(u("codex", Some("gpt-5"), None)),
-            },
-            Row {
                 name: "a task pin still picks the runtime; the use sets its model and effort",
                 layers: Layers {
                     task_agent: Some("claude-1".into()),
@@ -549,27 +474,6 @@ mod tests {
             assert_eq!(c.with("codex-1", "codex", &[]), r.with_codex, "{}", r.name);
             assert_eq!(c.max_runs, 6, "{}", r.name);
         }
-        let b = RuntimeConfig::resolve(
-            &Layers {
-                bot: Some(bot("codex-1", Some("claude-1"))),
-                ..Default::default()
-            },
-            LIMITS,
-        );
-        assert_eq!(b.backup.as_deref(), Some("claude-1"));
-        assert_eq!(b.rule_key, "no rule");
-        let w = RuntimeConfig::resolve(
-            &Layers {
-                bot: Some(bot("codex-1", Some("claude-1"))),
-                uses: Some(layer("wake 9", "codex")),
-                ..Default::default()
-            },
-            LIMITS,
-        );
-        assert_eq!(
-            w.backup, None,
-            "a use layer lifts the backup with the primary"
-        );
     }
 
     #[test]
@@ -604,45 +508,51 @@ mod tests {
         assert_eq!(Limits::of(&cfg, &l(&["x"]), None).max_runs, 9);
     }
 
+    /// A node gets the list projected onto itself: tuples elsewhere go,
+    /// its own lose their node part; an entry naming a runtime with no
+    /// model takes its harness entry's.
     #[test]
-    fn bot_layer_preserves_session_agent_and_rule_uses() {
-        let mut conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
-        let actor = crate::db::Actor::new("owner");
-        let new_bot: crate::bot::NewBot =
-            serde_json::from_value(serde_json::json!({"name": "cos", "agent": "claude-1"}))
-                .unwrap();
-        crate::bot::create(&mut conn, &actor, &new_bot, 1_800_000_000).unwrap();
-        // Record a context session on codex-1 so `Layers::of_bot` sees it.
-        let b = crate::bot::get(&conn, "cos").unwrap();
-        let ctx_id = crate::bot_context::ensure(&conn, b.id, "background").unwrap();
-        conn.execute(
-            "UPDATE bot_contexts SET session_agent='codex-1', session_id='sid-1', last_run_at='2026-12-20T00:00:00Z' WHERE id=?1",
-            [ctx_id],
-        )
-        .unwrap();
-        let mut m = Match::default();
-        m.set("bot=cos").unwrap();
-        crate::rule::add(
-            &mut conn,
-            &actor,
-            &crate::rule::NewRule {
-                on: Vec::new(),
-                matcher: m,
-                uses: vec![
-                    "claude-code:opus:medium".parse().unwrap(),
-                    "codex:gpt-5.4:medium".parse().unwrap(),
-                ],
-                priority: 0,
-            },
-        )
-        .unwrap();
-        let layers = Layers::of_bot(&conn, "cos").unwrap();
+    fn layers_project_onto_the_asking_node() {
+        let l = Layers {
+            rule: Some(rule(7, "a/claude-1 b/codex-1:gpt-5 claude-code:opus:high")),
+            ..Default::default()
+        };
+        let on_a = l.clone().on(Some("node:a"));
+        let uses: Vec<String> = on_a
+            .rule
+            .as_ref()
+            .unwrap()
+            .uses
+            .iter()
+            .map(Use::to_string)
+            .collect();
+        assert_eq!(uses, ["claude-1", "claude-code:opus:high"]);
+        let on_b = l.clone().on(Some("node:b"));
+        let uses: Vec<String> = on_b
+            .rule
+            .as_ref()
+            .unwrap()
+            .uses
+            .iter()
+            .map(Use::to_string)
+            .collect();
+        assert_eq!(uses, ["codex-1:gpt-5", "claude-code:opus:high"]);
         assert_eq!(
-            layers.bot.as_ref().and_then(|b| b.session_agent.as_deref()),
-            Some("codex-1")
+            l.clone().on(None),
+            l,
+            "the server's own view keeps every tuple"
         );
-        let cfg = RuntimeConfig::resolve(&layers, LIMITS);
-        assert_eq!(cfg.session_agent.as_deref(), Some("codex-1"));
-        assert_eq!(cfg.rule_uses.as_ref().map(Vec::len), Some(2));
+        let c = RuntimeConfig::resolve(&on_a, LIMITS);
+        assert_eq!(
+            c.entry_on(&c.uses[0], "claude-1", "claude-code", &[]),
+            u("claude-code", Some("opus"), Some("high")),
+            "a runtime pick takes its harness entry's model and effort"
+        );
+        let c = RuntimeConfig::resolve(&on_b, LIMITS);
+        assert_eq!(
+            c.entry_on(&c.uses[0], "codex-1", "codex", &[]),
+            u("codex", Some("gpt-5"), None),
+            "its own model stays"
+        );
     }
 }

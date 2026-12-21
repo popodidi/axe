@@ -1,7 +1,7 @@
 /**
  * LaunchctlSupervisor: the v1 `DaemonSupervisor` (axe-desktop-app.md §3.5).
  * Each daemon is a per-user LaunchAgent, `~/Library/LaunchAgents/
- * io.axe-os.{server,node}.plist`, loaded with `launchctl bootstrap
+ * io.axe-os.{server,node}.plist` (Axe Edge's: `io.axe-os.edge.…`), loaded with `launchctl bootstrap
  * gui/<uid>` and unloaded with `launchctl bootout`. launchd keeps it
  * running after Desktop quits, restarts it after a crash (`KeepAlive` on
  * an unsuccessful exit, at most every `ThrottleInterval` seconds) but not
@@ -24,9 +24,6 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { DrainTimeout, type DaemonName, type DaemonSpec, type DaemonStatus, type DaemonSupervisor, type StopOptions } from "./daemon-supervisor";
 
-export const LABEL_PREFIX = "io.axe-os";
-/** Axe Desktop's bundle id (electron-builder.yml `appId`). */
-export const APP_BUNDLE_ID = "io.axe-os.desktop";
 /** launchd's exit status for "Could not find service". */
 const NOT_FOUND = 113;
 /** Seconds launchd waits after SIGTERM before SIGKILL. */
@@ -47,8 +44,8 @@ const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const str = (s: string) => `<string>${xml(s)}</string>`;
 const unxml = (s: string) => s.replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
 
-/** The LaunchAgent property list for a spec. */
-export function plist(label: string, s: DaemonSpec): string {
+/** The LaunchAgent property list for a spec; `bundleId`: the app's (its responsible code). */
+export function plist(label: string, s: DaemonSpec, bundleId: string): string {
   const env = { ...s.env, AXE_DESKTOP_PROFILE: s.profile, AXE_DESKTOP_CORE: s.core };
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -57,7 +54,7 @@ export function plist(label: string, s: DaemonSpec): string {
   <key>Label</key>${str(label)}
   <key>AssociatedBundleIdentifiers</key>
   <array>
-    ${str(APP_BUNDLE_ID)}
+    ${str(bundleId)}
   </array>
   <key>ProgramArguments</key>
   <array>
@@ -90,6 +87,12 @@ export function plistEnv(text: string, key: string): string | undefined {
   return m ? unxml(m[1]) : undefined;
 }
 
+/** The program a plist written by `plist` runs. */
+export function plistProgram(text: string): string | undefined {
+  const m = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/.exec(text);
+  return m ? unxml(m[1]) : undefined;
+}
+
 /** The fields `status` needs from `launchctl print`. */
 export function parsePrint(out: string): { running: boolean; pid?: number; lastExit?: number } {
   const pid = /^\s*pid = (\d+)$/m.exec(out);
@@ -104,6 +107,10 @@ export function parsePrint(out: string): { running: boolean; pid?: number; lastE
 
 export type LaunchctlOptions = {
   uid: number;
+  /** The labels' prefix (`<prefix>.server`, `<prefix>.node`): `io.axe-os` for Axe, `io.axe-os.edge` for Axe Edge. */
+  prefix: string;
+  /** The app's bundle id (electron-builder `appId`), named in each plist. */
+  bundleId: string;
   /** `~/Library/LaunchAgents`. */
   agentsDir: string;
   exec?: Exec;
@@ -127,7 +134,7 @@ export class LaunchctlSupervisor implements DaemonSupervisor {
   }
 
   label(name: DaemonName) {
-    return `${LABEL_PREFIX}.${name}`;
+    return `${this.o.prefix}.${name}`;
   }
   plistPath(name: DaemonName) {
     return join(this.o.agentsDir, `${this.label(name)}.plist`);
@@ -147,7 +154,7 @@ export class LaunchctlSupervisor implements DaemonSupervisor {
     mkdirSync(this.o.agentsDir, { recursive: true });
     const file = this.plistPath(spec.name);
     const tmp = `${file}.tmp`;
-    writeFileSync(tmp, plist(this.label(spec.name), spec), { mode: 0o644 });
+    writeFileSync(tmp, plist(this.label(spec.name), spec, this.o.bundleId), { mode: 0o644 });
     renameSync(tmp, file);
     await this.run(["bootstrap", `gui/${this.o.uid}`, file]);
   }
@@ -188,6 +195,7 @@ export class LaunchctlSupervisor implements DaemonSupervisor {
       lastExit: p.lastExit,
       profile: plistEnv(text, "AXE_DESKTOP_PROFILE"),
       core: plistEnv(text, "AXE_DESKTOP_CORE"),
+      program: plistProgram(text),
     };
   }
 

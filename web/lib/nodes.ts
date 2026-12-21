@@ -91,7 +91,7 @@ export function titleOf(id: string, nodes: Pick<NodeView, "name" | "host">[] | n
   return n ? nodeTitle(n) : id;
 }
 
-/** A listed node's link state as Stage 1 names it: `live`, `offline`, `draining`, `removed`; null when not listed. */
+/** A listed node's link state: `live`, `offline`, `draining`, `removed`; null when not listed. */
 export function linkOf(id: string, nodes: NodeView[] | null | undefined): "live" | "offline" | "draining" | "removed" | null {
   const n = nodes?.find((x) => x.name === id);
   if (!n) return null;
@@ -193,7 +193,7 @@ export function botNodes(
  * A task's node as Tasks show it (store doc
  * harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §6.2): its pinned
  * node, else its requested node, else its owner bot's node when the bot
- * allows only one; null is `auto` (Stage 1 picks at dispatch).
+ * allows only one; null is `auto` (its first usable tuple picks at dispatch).
  */
 export function taskNode(
   t: { owner?: string | null; pinned_node?: string | null; requested_node?: string | null },
@@ -235,37 +235,30 @@ export const ready = (r: RuntimeReport) => !r.pending && r.state === "ok";
 /** A selection rule (`GET /api/rules`, `rule::Rule`). */
 export type Rule = {
   id: number;
-  match: Partial<Record<"workload" | "repo" | "goal" | "label" | "bot" | "owner" | "node" | "node-label", string>>;
-  use: { harness: string; model?: string; effort?: string }[];
-  /** Stage 1 node targets in order (`--on`: `node:<id>`, `label:k[=v]`, `any`); none: a Stage 2 rule only. */
-  on?: string[];
+  match: Partial<Record<"workload" | "repo" | "goal" | "label" | "bot" | "owner", string>>;
+  /**
+   * Its entries in order: `node` names a node id for one (node, runtime)
+   * tuple (`harness` is then a runtime name, or a harness on that node);
+   * without it the entry expands to every such runtime on the allowed nodes.
+   */
+  use: { node?: string; harness: string; model?: string; effort?: string }[];
   priority: number;
   created_at?: string;
   owner?: string;
 };
 
-/**
- * The rule's match as `axe rule list` prints it: `bot=cos workload=review`,
- * `node=mac`, `* (default)`. `title` names a node id (its host for a
- * generated id).
- */
-export function matchText(r: Rule, title: (id: string) => string = (id) => id): string {
+/** The rule's match as `axe rule list` prints it: `bot=cos workload=review`, `* (default)`. */
+export function matchText(r: Rule): string {
   const pairs = Object.entries(r.match ?? {}).filter(([, v]) => v);
-  return pairs.length
-    ? pairs.map(([k, v]) => `${k}=${k === "node" ? title(botNodeId(v) ?? v) : v}`).join(" ")
-    : "* (default)";
+  return pairs.length ? pairs.map(([k, v]) => `${k}=${v}`).join(" ") : "* (default)";
 }
 
-/** `--on` targets in order, node ids as `title` names them: `mac`, `label:local`, `any`. */
-export const onText = (on: string[] | null | undefined, title: (id: string) => string = (id) => id): string[] =>
-  (on ?? []).map((t) => (t.startsWith("node:") ? title(t.slice("node:".length)) : t));
+/** The nodes a rule's tuple entries name (ids), in order. */
+export const ruleNodes = (r: Rule): string[] => [...new Set(r.use.flatMap((u) => (u.node ? [u.node] : [])))];
 
-/** The node a rule's `node=` key names (an id), if any. */
-export const ruleNode = (r: Rule): string | null => botNodeId(r.match?.node);
-
-/** One `use` entry: `claude-code:opus:high`. */
-export const useText = (u: Rule["use"][number]) =>
-  [u.harness, u.model ?? "", u.effort ?? ""].join(":").replace(/:+$/, "");
+/** One `use` entry: `claude-code:opus:high`, `vm/claude-1` (`title` names a node id). */
+export const entryText = (u: Rule["use"][number], title: (id: string) => string = (id) => id) =>
+  (u.node ? `${title(u.node)}/` : "") + [u.harness, u.model ?? "", u.effort ?? ""].join(":").replace(/:+$/, "");
 
 /** The bot a rule's runs belong to, when it names one: `bot=` or `owner=bot:`. */
 export function ruleBot(r: Rule): string | null {
@@ -278,8 +271,8 @@ export function ruleBot(r: Rule): string | null {
 export type RuleCheck = { tone: "ok" | "warn" | "bad" | "neutral"; text: string };
 
 /**
- * A rule's runtime check on its target node: ready when a runtime of one of
- * its harnesses is ok there; else why not (offline, draining, missing, or
+ * A rule's runtime check on its target node: ready when a runtime one of
+ * its entries names there (a harness, or a tuple's runtime) is ok; else why not (offline, draining, missing, or
  * the runtime's state). `node` null: the rule applies on any bot's node,
  * checked per node at claim time.
  */
@@ -291,8 +284,12 @@ export function ruleCheck(
   if (node === null) return { tone: "neutral", text: "Checked per node" };
   if (!node) return { tone: "bad", text: "Bot has no node" };
   if (!node.connected) return { tone: "bad", text: `${nodeTitle(node)} offline` };
-  const harnesses = r.use.map((u) => u.harness);
-  const mine = (runtimes?.runtimes ?? []).filter((x) => harnesses.includes(x.harness) && !x.pending);
+  // Entries for this node: the shorthand ones, and tuples naming it.
+  const uses = r.use.filter((u) => !u.node || u.node === node.name);
+  const harnesses = [...new Set(uses.map((u) => u.harness))];
+  const mine = (runtimes?.runtimes ?? []).filter(
+    (x) => uses.some((u) => u.harness === x.harness || u.harness === x.name) && !x.pending,
+  );
   const ok = mine.find(ready);
   if (node.state === "draining") return { tone: "warn", text: `${nodeTitle(node)} draining` };
   if (ok) return { tone: "ok", text: `Ready on ${nodeTitle(node)}` };

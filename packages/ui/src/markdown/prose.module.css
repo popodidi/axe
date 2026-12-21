@@ -3,6 +3,12 @@
   color: var(--text-primary);
 }
 
+/* Table cells wrap between words; "anywhere" would shrink each column to one
+   character and split words like "bot:cos" mid-word. The table scrolls. */
+.prose :is(th, td) {
+  overflow-wrap: break-word;
+}
+
 /* Inline prose links: neutral and underlined. */
 .prose a {
   color: var(--link);

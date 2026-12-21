@@ -80,7 +80,7 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
         let v: i64 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 62);
+        assert_eq!(v, 63);
         for t in ["tasks", "runs", "bots", "goals"] {
             let cols = columns(&c, t);
             assert!(!cols.contains(&"project".to_string()), "{t}: {cols:?}");
@@ -106,7 +106,14 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
                 } else {
                     t
                 };
-                (*t, count(&c, now) - i64::from(*t == "events"))
+                // v63 gives each of the 2 bots a `bot=<name>` rule holding
+                // its runtime (it was `bots.agent`).
+                let added = match *t {
+                    "events" => 1,
+                    "rules" => 2,
+                    _ => 0,
+                };
+                (*t, count(&c, now) - added)
             })
             .collect();
         assert_eq!(after, before, "every row kept");
@@ -325,7 +332,14 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
 
     // Rules keep their label.
     let rules = json_of(&srv.ok(&["rule", "list", "--json"]));
-    assert_eq!(rules[0]["match"], json!({"label": "truenorth"}));
+    assert!(
+        rules
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["match"] == json!({"label": "truenorth"})),
+        "{rules}"
+    );
 
     // The board: the bot's stored line, the escalated task.
     let board = srv.get("/api/bots/cos/board");

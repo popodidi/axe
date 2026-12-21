@@ -13,7 +13,8 @@ use common::{Server, Worker, TOKEN};
 use serde_json::{json, Value};
 
 /// Fake CLIs: `codex login --with-api-key` keeps the key, `--device-auth`
-/// prints a link and a code; `claude auth login` prints its link and takes
+/// prints a link and a code and runs on a few seconds past the node's wait
+/// for its output (a second start resumes it); `claude auth login` prints its link and takes
 /// the code the page shows on stdin.
 const FAKE_CLI: &str = r#"#!/bin/sh
 case "$(basename "$0") $1 $2" in
@@ -28,7 +29,7 @@ case "$(basename "$0") $1 $2" in
 "codex login --with-api-key") cat > "$CODEX_HOME/auth.json" ;;
 "codex login --device-auth")
   printf '1. Open this link in your browser\n   https://auth.openai.com/codex/device\n2. Enter this one-time code\n   WXYZ-12AB3\n'
-  sleep 1; exit 1 ;;
+  sleep 8; exit 1 ;;
 "codex login status") [ -f "$CODEX_HOME/auth.json" ] ;;
 "agy acp --login")
   echo "Open https://accounts.google.com/o/oauth2/auth?client_id=agy to sign in"
@@ -282,6 +283,22 @@ fn a_portal_session_manages_runtimes_with_no_telegram() {
     );
     assert_eq!(v["device"]["code"], "WXYZ-12AB3", "{v}");
     assert!(v["form"].is_null(), "{v}");
+    // Log in pressed again while it runs (task 4271): the same sign-in
+    // comes back, not a 400 that a login is already in progress.
+    let (status, again) = p.write(
+        "POST",
+        "/api/runtimes/codex-1/login",
+        json!({"method": "device", "via": "web"}),
+    );
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again["device"], v["device"], "{again}");
+    assert!(
+        again["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("A sign-in of runtime codex-1 is already running"),
+        "{again}"
+    );
 
     // Retry and Remove.
     let (status, v) = p.write("POST", "/api/runtimes/codex-1/retry", json!({}));

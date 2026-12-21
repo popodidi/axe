@@ -44,7 +44,8 @@ shown, runs with `securityLevel: "strict"` and SVG text labels, and a fence
 that does not parse stays a code block with Mermaid's whole error (the
 line, a caret under the token and what it expected).
 GitHub alert blockquotes (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
-`[!WARNING]`, `[!CAUTION]` on the quote's first line) draw as callout boxes
+`[!WARNING]`, `[!CAUTION]` on the quote's first line) draw as rounded, tinted
+callout boxes whose icon and title carry the type, with no colored edge
 (`callouts.ts`, after sanitizing). Math typesets with KaTeX
 (`math-formula.tsx`, loaded with its CSS and fonts only on
 a doc that has math, `trust: false`): `$$...$$`, ` ```math ` fences and a guarded inline
@@ -62,6 +63,16 @@ link with the alt text as its name and the size. A blob that is missing or
 not readable shows a quiet placeholder (`web/components/ui/blob-embed.tsx`).
 Only a whole `blob:<sha256>` image source passes the sanitizer; HTML in a
 doc never becomes an element (the portal's embeds: `web/app/markdown.tsx`).
+**Store components.** Axe Desktop canvas components saved for the whole
+instance are docs and blobs too, with no registry or table of their own: a
+manifest doc at `components/<id>/manifest.json` (a `canvas.component.v1`
+JSON whose `id` matches the folder) names its bundle as an immutable
+`blob:<sha256>`. They share the doc permission, so anyone who may write docs
+and blobs may publish one, `axe doc log` keeps each version, and
+`axe doc rm components/<id>` removes it; `axe component` (`init`, `pack`,
+`publish`, `dev`, `list`, `rm`) wraps these steps. Desktop finds them by listing the
+`components/` prefix (`GET /api/docs?prefix=components`) and offers them in
+**⌘K** ([Axe Desktop](../guides/desktop.md#store-components)).
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
 

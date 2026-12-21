@@ -87,14 +87,33 @@ Linux) and print a hint when it is newer; never in an agent session
 `skill.rs` and `upgrade.rs` hold the rules. The skill refresh is always on.
 Axe (the macOS desktop app on Apple Silicon; full checklist in
 [Axe (macOS)](../guides/desktop.md)) ships on the same GitHub
-Releases: a `vX.Y.Z` release carries `Axe-Desktop-X.Y.Z-arm64.dmg` (the Beta
-update channel), and the `edge` prerelease carries Desktop's build of `main`
-(Edge; Settings → Updates switches). Open the `.dmg` and drag Axe into
-Applications. Until builds are signed, macOS blocks the first launch:
-right-click → Open, or open System Settings → Privacy & Security and choose
-Open Anyway. Axe then checks for updates by itself and offers the new `.dmg`.
-The `axe` that Axe bundles (inside `Axe Desktop.app/Contents/Resources/`,
-also when run through the PATH link the app makes) updates with the app:
+Releases as two apps that install side by side: **Axe** (`Axe.app`, from
+`Axe-Desktop-X.Y.Z-arm64.dmg` on a `vX.Y.Z` release) and **Axe Edge**
+(`Axe Edge.app`, from `Axe-Edge-<version>-arm64.dmg` on the `edge`
+prerelease, the build of `main`). Each keeps its own profiles, settings,
+Keychain item, `launchd` agents, local port (`8790`, `8791`) and pairing
+scheme (`axe-desktop://`, `axe-desktop-edge://`). Open the `.dmg` and drag
+the app into Applications. Until builds are signed, macOS blocks the first
+launch: right-click → Open, or open System Settings → Privacy & Security and
+choose Open Anyway. Each app then checks for updates by itself and offers
+its new `.dmg`: Axe follows releases, Axe Edge every build of `main`; the
+app is the channel, there is no channel setting. Axe offers only a release
+the active profile's server works with (the `desktop_compat` range of
+[`GET /api/version`](../reference/api.md#versions-and-protocol-levels):
+the previous minor up to, not including, the next), connects only inside
+that range, and otherwise says whether to update Axe or the server
+([Desktop updates](../guides/desktop.md#6-updates-and-check-for-updates)).
+Axe Edge connects to a release server only when it speaks the same
+protocol, and otherwise says to open that server in Axe. Axe was `Axe Desktop.app` before: `Axe.app` takes over its
+profiles, settings and keys (delete the old app once Axe runs), and an
+`Axe Desktop.app` you keep goes on updating. On its first launch Axe Edge
+offers to import the remote profiles of an Axe set to the Edge channel by
+an earlier build.
+The `axe` that each app bundles (inside `<app>/Contents/Resources/bin/`)
+comes first on the `PATH` of every agent run its local node starts. The
+`axe` in your shell is Axe's: Axe Edge links it only while Axe is not
+installed, and there is no `axe-edge` command. The bundled `axe` (also
+when run through the PATH link) updates with its app:
 there `axe upgrade` changes nothing and fails with "axe is managed by Axe;
 update via Axe → Check for Updates", and the daily hint is off. An
 `axe` installed any other way upgrades as above, beside Desktop's.

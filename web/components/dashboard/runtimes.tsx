@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {
   addChoices,
   display,
@@ -17,6 +17,7 @@ import {
   type QuotaBar,
 } from "../../lib/runtimes";
 import { StatusPill } from "@axe-os/ui";
+import { inlineFields, sealInline, sealPath, type SealPath } from "../../lib/seal-inline";
 import { getJson } from "../../lib/store";
 import { errorText, portalWrite } from "../../lib/portal-write";
 import { age } from "../../lib/node";
@@ -27,6 +28,7 @@ import {
   CopyButton,
   Dialog,
   EmptyState,
+  Input,
   Panel,
   PanelHead,
   Select,
@@ -45,10 +47,13 @@ import styles from "./runtimes.module.css";
 
 /** How often the view refetches: logins and installs finish on the node. */
 const REFRESH_MS = 5000;
+/** How often while a runtime just added is not ready to sign in yet (the
+ * node's report lists it, or its CLI finishes installing, within seconds). */
+const WAITING_MS = 1000;
 
 const write = portalWrite;
 
-function useRuntimes(base: string, node: string | null, enabled = true) {
+function useRuntimes(base: string, node: string | null, enabled = true, waiting = false) {
   const [state, setState] = useState<{ data?: RuntimesView; error?: string } | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -61,12 +66,12 @@ function useRuntimes(base: string, node: string | null, enabled = true) {
           if (!c.signal.aborted) setState((s) => ({ data: s?.data, error: String(e) }));
         });
     void load();
-    const timer = setInterval(load, REFRESH_MS);
+    const timer = setInterval(load, waiting ? WAITING_MS : REFRESH_MS);
     return () => {
       c.abort();
       clearInterval(timer);
     };
-  }, [base, node, tick, enabled]);
+  }, [base, node, tick, enabled, waiting]);
   return { state, reload: useCallback(() => setTick((n) => n + 1), []) };
 }
 
@@ -109,9 +114,12 @@ type Login = { runtime: RuntimeReport; started?: WebLogin; busy?: boolean; via?:
 /**
  * A login's steps (the Add runtime dialog's second stage, a row's Log in,
  * and the New Bot dialog's inline panel): the methods or providers, then
- * the sign-in link and code or the sealed form and its reply. A reply that
- * is not the form's sealed reply is marked invalid beside the box; a server
- * error stays in an alert so the owner can fix it and send again.
+ * the sign-in link and code, then the secret. Where the page can seal
+ * (`lib/seal-inline.ts`: Axe Desktop's pane, or a secure context) the form's
+ * fields sit in the dialog and are sealed before they are sent; otherwise
+ * the sealed form page's link and a box for its reply. A reply that is not
+ * the form's sealed reply is marked invalid beside the box; a server error
+ * stays in an alert so the owner can fix it and send again.
  */
 function LoginBody({
   base,
@@ -127,6 +135,8 @@ function LoginBody({
   onSending?: (sending: boolean) => void;
 }) {
   const [reply, setReply] = useState("");
+  const [path, setPath] = useState<SealPath>(() => sealPath());
+  const [values, setValues] = useState<Record<string, string>>({});
   const [invalid, setInvalid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -145,17 +155,26 @@ function LoginBody({
     setSending(on);
     onSending?.(on);
   };
+  // The form's fields, laid out here when this page can seal them.
+  const fields = useMemo(() => (form && path !== "form" ? inlineFields(form.link, form.form) : null), [form, path]);
+  const inline = path !== "form" && !!fields;
+  const filled = !!fields?.every((f) => !f.required || (values[f.name] ?? "") !== "");
   const send = async () => {
     if (!form) return;
-    const sealed = sealedFor(reply, form.form);
-    if (!sealed) {
-      setInvalid(`Paste the whole reply the form page made: it starts with sealed.v1.${form.form.slice(0, 8)}…`);
-      return;
-    }
+    let sealed: string | null;
     busy(true);
     setInvalid(null);
     setError(null);
     try {
+      if (inline) {
+        sealed = await sealInline(path, form.link, form.form, values, form.fingerprint);
+      } else {
+        sealed = sealedFor(reply, form.form);
+        if (!sealed) {
+          setInvalid(`Paste the whole reply the form page made: it starts with sealed.v1.${form.form.slice(0, 8)}…`);
+          return;
+        }
+      }
       const v = await write<{ state: string; error?: string | null }>(
         base,
         "POST",
@@ -221,8 +240,8 @@ function LoginBody({
           {provider && (
             <p>
               {provider.custom
-                ? "Give the server's base URL and its API key in the form."
-                : `Paste your ${provider.label} API key in the form.`}
+                ? `Give the server's base URL and its API key ${inline ? "below" : "in the form"}.`
+                : `Paste your ${provider.label} API key ${inline ? "below" : "in the form"}.`}
               {provider.console && (
                 <>
                   {" "}
@@ -250,7 +269,51 @@ function LoginBody({
             </p>
           )}
           {s.device && !s.device.url && <pre className={styles.output}>{s.device.output}</pre>}
-          {form && (
+          {form && inline && fields && (
+            <>
+              <p>
+                {s.device ? "Then paste the code the page shows below. " : provider ? "" : "Paste the secret below. "}
+                {path === "desktop" ? "Axe Desktop encrypts it" : "It is encrypted in your browser"} to the node&apos;s key
+                {form.fingerprint ? (
+                  <>
+                    {" "}
+                    (fingerprint <code>{form.fingerprint}</code>)
+                  </>
+                ) : null}{" "}
+                before it is sent, so the server never sees it.
+              </p>
+              {fields.map((f, i) => (
+                <label key={f.name} className={styles.reply}>
+                  <span>{f.label ? f.label[0].toUpperCase() + f.label.slice(1) : f.name}</span>
+                  <Input
+                    type={f.type === "secret" ? "password" : "text"}
+                    name={f.name}
+                    spellCheck={false}
+                    autoComplete="off"
+                    required={f.required}
+                    value={values[f.name] ?? ""}
+                    data-login-focus={i === 0 ? "" : undefined}
+                    onChange={(e) => {
+                      setValues((v) => ({ ...v, [f.name]: e.target.value }));
+                      setError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && filled && !sending) void send();
+                    }}
+                  />
+                </label>
+              ))}
+              <div className={styles.methods}>
+                <Button variant="primary" size="md" busy={sending} disabled={!sending && !filled} onClick={send}>
+                  Send to node
+                </Button>
+                <Button variant="ghost" size="md" disabled={sending} onClick={() => setPath("form")}>
+                  Use the sealed form page instead
+                </Button>
+              </div>
+            </>
+          )}
+          {form && !inline && (
             <>
               <p>
                 {s.device ? "Then paste the code the page shows into " : "Put the secret in "}
@@ -302,6 +365,43 @@ function LoginBody({
         </>
       )}
       {error && <Alert>{error}</Alert>}
+    </div>
+  );
+}
+
+/**
+ * The sign-in stage before its choices: what the node is doing for the
+ * runtime just added (task 4271). Its report is due in a second or two; the
+ * first add of a tool installs its CLI first, which takes longer and says
+ * so; a failed install says why.
+ */
+function Waiting({
+  row,
+  name,
+  tool,
+  where,
+}: {
+  row?: { report: RuntimeReport; error: string | null };
+  name: string;
+  tool?: string;
+  where: string;
+}) {
+  const state = row?.report.state;
+  if (state === "not_installed")
+    return (
+      <Alert>
+        The {tool ?? display(name)} CLI could not be installed on {where}
+        {row?.error ? `: ${row.error}` : "."} Cancel the add, or install it from its row and log in there.
+      </Alert>
+    );
+  const text =
+    state === "installing"
+      ? `Installing the ${tool ?? display(name)} CLI on ${where}. The first ${tool ?? display(name)} runtime installs it; the sign-in choices appear here when it is ready, usually within a minute.`
+      : `Getting ${display(name)} ready on ${where}…`;
+  return (
+    <div className={styles.steps}>
+      <p className={styles.muted}>{text}</p>
+      <Skeleton label={text} lines={2} />
     </div>
   );
 }
@@ -402,7 +502,9 @@ export function Runtimes({
   const at = node !== undefined ? node : several ? (picked ?? nodes[0].name) : null;
   // An offline node's runtimes cannot be read; its group says so.
   const offline = !!group && !group.node.connected;
-  const { state, reload } = useRuntimes(base, at, !offline);
+  // A runtime just added, until it can sign in (its login opens then).
+  const [added, setAdded] = useState<string | null>(null);
+  const { state, reload } = useRuntimes(base, at, !offline, !!added);
   // Outcomes go to the app-wide toast stack (errors assertively).
   const toast = useToast();
   const copy = useCopy();
@@ -417,7 +519,6 @@ export function Runtimes({
   // The runtime the remove dialog names; kept while the dialog closes.
   const [removing, setRemoving] = useState<string | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
-  const [added, setAdded] = useState<string | null>(null);
   // The Add runtime dialog (Settings only).
   const [stage, setStage] = useState<Stage | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -511,9 +612,12 @@ export function Runtimes({
     }
   };
   // A runtime just added opens its login (the choice of method or
-  // provider) once the node reports it: derived state, set while rendering.
+  // provider) once the node reports it ready to sign in: derived state, set
+  // while rendering. The first add of a tool installs its CLI first (task
+  // 4271): it waits through `installing`, and stops waiting if the install
+  // fails (`not_installed`; the dialog says why).
   const fresh = added ? rows.find((x) => x.report.name === added) : undefined;
-  if (fresh) {
+  if (fresh && (fresh.actions.login || fresh.report.state !== "installing")) {
     setAdded(null);
     if (fresh.actions.login && !login) setLogin({ runtime: fresh.report });
   }
@@ -864,7 +968,7 @@ export function Runtimes({
             </>
           ) : stage?.stage === "login" ? (
             !login || login.runtime.name !== stage.name ? (
-              <Skeleton label={`Getting ${display(stage.name)} ready on the node…`} lines={2} />
+              <Waiting row={staged} name={stage.name} tool={staged?.tool} where={onWhich ? onWhich.slice(4) : "the node"} />
             ) : (
               <LoginBody
                 key={`${login.runtime.name}:${login.started?.form?.form ?? login.started?.device?.url ?? ""}`}

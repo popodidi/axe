@@ -117,7 +117,10 @@ left edge glides between the two on the compositor
   content is laid out at once at the new rect and moved there with a
   transform and a clip from where the frame is, so the chat never reflows
   mid-glide. The chat face fades on show/hide (160 ms, entering 60 ms late).
-  Reduced motion: 0 ms.
+  Hiding from Full plays the enter backwards: the face keeps its Full layout
+  (sidebar, split thread) while hidden, glides on the time-reversed curve and
+  fades over the end of the glide; native canvas panes stay occluded until it
+  is out. Reduced motion: 0 ms.
 - Per profile (`profiles.json` `client`, `ProfilePatch`
   `companionSide`/`sideWidth`): the side from Settings → General, the width
   from dragging the side's inner edge.
@@ -199,14 +202,37 @@ the server and reread every 3 s: wait for a node to come online (a local
 node's failure shows its reason, Retry and View Logs), then sign in to a
 runtime. A runtime login's form is verified and its secret sealed to the
 node's key in the renderer with the shared `@axe/sealed-form` module
-(`packages/sealed-form`, `src/renderer/sealing.ts`); only the sealed reply
+(`packages/sealed-form`, `src/shared/sealing.ts`); only the sealed reply
 crosses IPC (`validate.submitForm`). With bots but no chat, the companion opens one
 (one bot) or shows the Bot Picker.
+
+## Axe and Axe Edge
+
+One codebase, two apps that install side by side (Chrome and Chrome
+Canary): **Axe** (`Axe.app`, v* releases) and **Axe Edge** (`Axe Edge.app`,
+every `main` push). `src/main/app-identity.ts` holds what differs: bundle
+id, userData folder, Keychain item, LaunchAgent labels, local port (8790 /
+8791), URL scheme (`axe-desktop://` / `axe-desktop-edge://`), update feed;
+`electron-builder.yml` and `electron-builder.edge.yml` extend
+`electron-builder.common.yml` with the packaging side, and
+`scripts/dist_mac.mjs --edge` stamps `axeBuild.app`. `AXE_DESKTOP_EDGE=1`
+runs a development build as Axe Edge.
+
+Axe was `Axe Desktop.app` before: it keeps that userData folder and its
+Keychain item (`axe-desktop Safe Storage`), and runs its daemons again when
+the app's path changes. On its first launch Axe Edge offers to import the
+remote profiles of an edge-channel Axe (`src/main/edge-import.ts`;
+`AXE_DESKTOP_IMPORT_FROM` points tests elsewhere).
 
 ## The `axe` command
 
 The app bundles its own `axe` at `Contents/Resources/bin/axe`
-(`electron-builder.yml` `extraResources`, from `target/release/axe`).
+(`electron-builder.common.yml` `extraResources`, from `target/release/axe`);
+the node it starts puts that directory first on every agent run's `PATH`
+(`crates/axe/src/cli.rs` `run_node`). The `axe` in the user's shell is
+Axe's: Axe Edge links one only while Axe is not installed
+(`AXE_DESKTOP_STABLE_AXE` overrides where it looks), and there is no
+`axe-edge`.
 `CliInstaller` (`src/main/cli/cli-installer.ts`) links it into PATH from the
 First-Run footer ("Install `axe` command in PATH") or Settings → App &
 Client → CLI PATH: `/usr/local/bin/axe`, else `~/.local/bin/axe` when that is
@@ -230,8 +256,8 @@ two update channels:
 
 | Channel | Built by | GitHub release | Version | Feed |
 |---|---|---|---|---|
-| `beta` | `.github/workflows/release.yml` on a `v*` tag (job `desktop`, around the `macos` job's `axe-macos-aarch64`) | the `Axe vX.Y.Z` release, beside Axe Core's assets | the tag's | `beta-mac.yml` |
-| `edge` | `.github/workflows/image.yml` on every `main` push (job `desktop`) | the rolling prerelease `edge` (`Axe edge`), beside Axe Core's edge assets, replaced by each build | `<crate minor + 1>.0-edge.<run>.<sha>` (the `.dmg`'s name) | `edge-mac.yml` |
+| `beta` (Axe) | `.github/workflows/release.yml` on a `v*` tag (job `desktop`, around the `macos` job's `axe-macos-aarch64`) | the `Axe vX.Y.Z` release, beside Axe Core's assets | the tag's | `beta-mac.yml` |
+| `edge` (Axe Edge) | `.github/workflows/image.yml` on every `main` push (job `desktop`) | the rolling prerelease `edge` (`Axe edge`), beside Axe Core's edge assets, replaced by each build | `<crate minor + 1>.0-edge.<run>.<sha>` (the `.dmg`'s name) | `edge-mac.yml` |
 
 Both build with `.github/workflows/build-desktop.yml`: the `.dmg`, the
 `.zip` (+ `.blockmap`) and `<channel>-mac.yml`, which also carries
@@ -239,19 +265,26 @@ Both build with `.github/workflows/build-desktop.yml`: the `.dmg`, the
 `release-dry-run/<name>` branch builds and checks both channels (release.yml
 and image.yml) without publishing.
 
-The channel is an app setting in `<userData>/settings.json`
-(`updateChannel`, beside `theme`; `src/main/settings.ts`), chosen in
-Settings → Updates and shown in the menu bar; `AXE_DESKTOP_CHANNEL=beta|edge`
-overrides it for a launch. Beta sees `v*` releases; Edge sees those and the
-edge builds.
+The app is the channel: Axe follows `beta`, Axe Edge `edge`; there is no
+setting (`AXE_DESKTOP_CHANNEL=beta|edge` picks one for a development run).
+Beta sees `v*` releases; Edge sees those and the edge builds.
+
+Axe offers only a release inside the active profile's server range
+(`desktop_compat` on `GET /api/version`, `[min, max)`; none from an edge or
+older server: unbounded), and connects only inside it
+(`src/shared/desktop-compat.ts`; the bridge and the probe run the same
+check). Each profile's last seen range is kept in
+`<userData>/server-ranges.json` (`src/main/updater/server-ranges.ts`): a
+profile switch decides again from the release list already fetched, and
+an offer past another profile's range names that profile. Axe Edge skips
+ranges and connects to a release server only on `NODE_PROTOCOL`.
 
 `UpdateService` (`src/main/updater/`) checks on launch, every 6 hours and on
 Check for Updates (`release-feed.ts`: the GitHub REST API with
 `If-None-Match`, then the candidate's `<channel>-mac.yml`). It offers only a
 version above the running one, and holds back one whose schema is older
 than this Mac's data (`local-schema.ts`: `user_version` of each local
-server's `axe.db`, WAL included, and the build's own schema), as when
-switching Edge → Beta. A failed check (offline, GitHub's rate limit, a bad
+server's `axe.db`, WAL included, and the build's own schema). A failed check (offline, GitHub's rate limit, a bad
 feed) keeps an offer already made and retries (at the rate-limit reset, or
 in 30 minutes).
 
@@ -267,8 +300,10 @@ in 30 minutes).
   the build stamps `axeBuild.signed` into its `package.json`
   (`build-info.ts`).
 
-A development build does not check. `AXE_DESKTOP_UPDATE_API=<url>` points it
-at another GitHub API (the end-to-end check's fake), prompting only.
+A development build does not check, nor bound servers by range.
+`AXE_DESKTOP_UPDATE_API=<url>` points it at another GitHub API (the
+end-to-end check's fake), prompting only, and checks ranges with its own
+version.
 
 ## Layout
 
@@ -283,10 +318,10 @@ at another GitHub API (the end-to-end check's fake), prompting only.
 | `src/main/tray/` | The menu bar item: its menu (`tray-menu.ts`), Template icon and Electron glue |
 | `src/main/updater/` | `UpdateService`, the GitHub release feed, the schema guard, the signed updater, build info |
 | `src/main/rc/` | `RcHost` (remote control: manifest, validation, who may) and the window channel; see [Remote control](#remote-control) |
-| `src/main/settings.ts` | App settings (`settings.json`): theme, update channel (the companion's side and width are per profile, in `profiles.json`) |
-| `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
+| `src/main/settings.ts` | App settings (`settings.json`): theme, notifications, voice model (the companion's side and width are per profile, in `profiles.json`) |
+| `src/preload/` | `index.ts` exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else; `browser-pane.ts` gives only the connected server's Control Plane page `window.axeDesktop.seal` (`src/shared/pane-seal.ts`, Main half `src/main/pane-seal.ts`); `component-sandbox.ts` hands a generated component its port |
 | `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, TanStack Query (server data), Zustand (companion state) |
-| `build/` | The app icon, Dark Graphite (`icon.icns` from the padded Dock art, `icon.ico`, `icons/` for Linux and the window icon), drawn from the brand art in `brand/` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |
+| `build/` | The app icons: Axe in Light Porcelain (`icon.icns`, `icon.ico`, `icons/` for Linux and the window icon) and Axe Edge in Dark Porcelain with its EDGE pill (`icon-edge.icns`), drawn from the brand art in `brand/` and `web/app/icon.svg` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |
 | `src/shared/` | Wire types (type-only from `web/lib/api.ts`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |
 
 ## Checks
@@ -298,8 +333,9 @@ npm run lint -w desktop && npm run typecheck -w desktop && npm test -w desktop
 npm -w desktop run build
 cd desktop && npx playwright install chromium && npm run test:browser   # browser lab
 xvfb-run -a npm -w desktop run test:electron   # needs target/debug/axe (or AXE_BIN), openssl and certutil (NSS); drop xvfb-run with a display
+# control-plane-seal.spec.ts (task 4269) also needs the OpenCode CLI on PATH (skipped without); AXE_SEAL_SHOTS_DIR=<dir> saves light/dark composites
 # updates.spec.ts alone needs no axe: npx electron-vite build && xvfb-run -a npx playwright test --config playwright.electron.config.ts tests/electron/updates.spec.ts
-cargo build --release --locked -p axe-os && npm -w desktop run dist:mac   # on an Apple Silicon Mac: dist/Axe-Desktop-<version>-arm64.dmg and -arm64-mac.zip, ad-hoc signed (scripts/dist_mac.mjs)
+cargo build --release --locked -p axe-os && npm -w desktop run dist:mac   # on an Apple Silicon Mac: dist/Axe-Desktop-<version>-arm64.dmg (Axe.app) and -arm64-mac.zip, ad-hoc signed (scripts/dist_mac.mjs); `-- --edge`: Axe Edge, dist/Axe-Edge-<version>-arm64.dmg
 ```
 
 `npm test` runs the model-based suites (`*.mbt.test.ts[x]`, `@axe-os/ui/testing`:

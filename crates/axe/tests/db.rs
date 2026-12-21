@@ -225,6 +225,11 @@ fn columns(conn: &rusqlite::Connection, table: &str) -> Vec<String> {
         .unwrap()
 }
 
+/// Puts back `bots.agent` and `bots.backup`, which every schema before
+/// v63 has: a database lowered below v63 to stand for an older one.
+const OLD_BOT_RUNTIMES: &str = "ALTER TABLE bots ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude';
+     ALTER TABLE bots ADD COLUMN backup TEXT;";
+
 fn count(conn: &rusqlite::Connection, table: &str) -> i64 {
     conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
         .unwrap()
@@ -244,7 +249,7 @@ fn tables(conn: &rusqlite::Connection) -> Vec<String> {
 fn fresh_database_is_created_at_v18() {
     let dir = tempfile::tempdir().unwrap();
     let conn = db::open(&dir.path().join("t.db")).unwrap();
-    assert_eq!(user_version(&conn), 62);
+    assert_eq!(user_version(&conn), 63);
     assert!(!tables(&conn).contains(&"dream_attempts".to_string()));
     // v17's `owner` is the task's follow-up owner, not the persona column v9 dropped.
     // v60 adds the task's requested and pinned node after them.
@@ -297,7 +302,7 @@ fn migrates_v8_to_one_session_per_task() {
     drop(conn);
 
     let mut conn = db::open(&path).unwrap();
-    assert_eq!(user_version(&conn), 62);
+    assert_eq!(user_version(&conn), 63);
     assert!(!tables(&conn).contains(&"dream_attempts".to_string()));
     // The v8 persona `owner` is dropped; v17 adds an empty follow-up owner
     // and v36 fills it from each task's creator.
@@ -603,7 +608,7 @@ fn migrates_v10_agent_column_and_retains_it_after_compatibility_downgrade() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(db::get_task(&c, id).unwrap().title, before);
     assert_eq!(db::get_task(&c, id).unwrap().agent, None);
     c.execute("UPDATE tasks SET agent='claude' WHERE id=?1", [id])
@@ -611,7 +616,7 @@ fn migrates_v10_agent_column_and_retains_it_after_compatibility_downgrade() {
     c.pragma_update(None, "user_version", 10).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(
         db::get_task(&c, id).unwrap().agent.as_deref(),
         Some("claude")
@@ -630,7 +635,7 @@ fn migrates_v23_to_v24_node_metrics_tables_and_keeps_samples_after_downgrade() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     for t in ["node_samples", "node_rollups"] {
         assert!(tables(&c).contains(&t.to_string()), "{t}");
     }
@@ -640,7 +645,7 @@ fn migrates_v23_to_v24_node_metrics_tables_and_keeps_samples_after_downgrade() {
     c.pragma_update(None, "user_version", 23).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(
         axe::node_metrics::latest(&c, "n1").unwrap().unwrap().at,
         1_800_000_000
@@ -657,7 +662,7 @@ fn migrates_v12_to_v14_subscription_tables_and_keeps_rows_after_downgrade() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     for t in ["bot_feed", "subscriptions"] {
         assert!(tables(&c).contains(&t.to_string()), "{t}");
     }
@@ -665,7 +670,7 @@ fn migrates_v12_to_v14_subscription_tables_and_keeps_rows_after_downgrade() {
     c.pragma_update(None, "user_version", 12).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(db::get_task(&c, id).unwrap().title, "t");
 }
 
@@ -689,7 +694,7 @@ fn migrates_v11_to_v12_bot_tables_and_retains_them_after_compatibility_downgrade
     .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     for t in [
         "bots",
         "bot_messages",
@@ -716,7 +721,7 @@ fn migrates_v11_to_v12_bot_tables_and_retains_them_after_compatibility_downgrade
     c.pragma_update(None, "user_version", 11).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(count(&c, "bots"), 1);
     assert_eq!(count(&c, "bot_wakes"), 1);
 }
@@ -734,7 +739,7 @@ fn migrates_v16_task_fields_and_keeps_them_after_downgrade() {
     .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     for col in ["owner", "repos", "labels"] {
         assert!(columns(&c, "tasks").contains(&col.to_string()), "{col}");
     }
@@ -762,7 +767,7 @@ fn migrates_v16_task_fields_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 16).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let t = db::get_task(&c, id).unwrap();
     assert_eq!(t.owner.as_deref(), Some("bot:b"));
     assert_eq!(t.repos, Some(vec!["a".to_string(), "b".to_string()]));
@@ -789,7 +794,7 @@ fn migrates_v17_bot_repos_and_keeps_them_after_downgrade() {
         .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(columns(&c, "bots").contains(&"repos".to_string()));
     // An existing bot has no repo list: a run folder with no repos.
     assert_eq!(axe::bot::get(&c, "b").unwrap().repos, None);
@@ -804,7 +809,7 @@ fn migrates_v17_bot_repos_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 17).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(
         axe::bot::get(&c, "b").unwrap().repos,
         Some(vec!["a".to_string(), "b".to_string()])
@@ -831,7 +836,7 @@ fn migrates_v19_bot_retro_and_keeps_it_after_downgrade() {
         .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(columns(&c, "bots").contains(&"retro".to_string()));
     // An existing bot has no stored retro: it keeps the defaults.
     let stored: Option<String> = c
@@ -856,7 +861,7 @@ fn migrates_v19_bot_retro_and_keeps_it_after_downgrade() {
     c.pragma_update(None, "user_version", 19).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(axe::bot::get(&c, "b").unwrap().retro.unwrap().every, "14d");
 }
 
@@ -871,7 +876,7 @@ fn migrates_v20_to_the_repo_registry_and_keeps_it_after_downgrade() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(
         columns(&c, "repos"),
         ["name", "url", "default_branch", "created_at", "updated_at"]
@@ -888,7 +893,7 @@ fn migrates_v20_to_the_repo_registry_and_keeps_it_after_downgrade() {
     c.pragma_update(None, "user_version", 20).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(axe::repo::get(&c, "a").unwrap().unwrap().url, new.url);
 }
 
@@ -1019,9 +1024,13 @@ fn migrates_v24_to_v25_bot_backup_from_its_events_and_keeps_them() {
         };
         axe::bot::create(&mut c, &Actor::new("test"), &bot, 1_800_000_000).unwrap();
     }
-    // A v24 database: no column; bot a's backup is its latest backup event.
-    c.execute_batch("ALTER TABLE bots DROP COLUMN backup; PRAGMA user_version=24;")
-        .unwrap();
+    // A v24 database: `agent`, no `backup`; bot a's backup is its latest
+    // backup event (v63 then folds both into its rule).
+    c.execute_batch(
+        "ALTER TABLE bots ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude';
+         PRAGMA user_version=24;",
+    )
+    .unwrap();
     let a: i64 = c
         .query_row("SELECT id FROM bots WHERE name='a'", [], |r| r.get(0))
         .unwrap();
@@ -1034,7 +1043,7 @@ fn migrates_v24_to_v25_bot_backup_from_its_events_and_keeps_them() {
     }
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(
         axe::bot::get(&c, "a").unwrap().backup.as_deref(),
         Some("claude-2")
@@ -1051,7 +1060,7 @@ fn migrates_v24_to_v25_bot_backup_from_its_events_and_keeps_them() {
     c.pragma_update(None, "user_version", 24).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(
         axe::bot::get(&c, "a").unwrap().backup.as_deref(),
         Some("claude-2")
@@ -1074,7 +1083,7 @@ fn migrates_v26_to_v27_use_columns_and_keeps_them_after_downgrade() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(db::get_task(&c, id).unwrap().title, "t");
     for t in ["bot_schedules", "bot_wakes"] {
         let has: bool = c
@@ -1088,7 +1097,7 @@ fn migrates_v26_to_v27_use_columns_and_keeps_them_after_downgrade() {
     }
     c.pragma_update(None, "user_version", 26).unwrap();
     drop(c);
-    assert_eq!(user_version(&db::open(&path).unwrap()), 62);
+    assert_eq!(user_version(&db::open(&path).unwrap()), 63);
 }
 
 /// v28 only adds the tunnel tables: a v27 database gains them with its rows
@@ -1103,7 +1112,7 @@ fn migrates_v27_to_v28_tunnel_tables_and_keeps_them_after_downgrade() {
         .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(db::get_task(&c, id).unwrap().title, "t");
     let t = axe::tunnel::add(
         &mut c,
@@ -1122,7 +1131,7 @@ fn migrates_v27_to_v28_tunnel_tables_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 27).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(axe::tunnel::get(&c, &t.id).unwrap().state, "open");
 }
 
@@ -1157,7 +1166,7 @@ fn migrates_v28_to_v29_tunnel_access_log_and_keeps_it_after_downgrade() {
     .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(tables(&c).contains(&"tunnel_requests".to_string()));
     let line = axe::tunnel::Request {
         at: axe::tunnel::at(axe::remote::epoch()),
@@ -1175,7 +1184,7 @@ fn migrates_v28_to_v29_tunnel_access_log_and_keeps_it_after_downgrade() {
     c.pragma_update(None, "user_version", 28).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let t = axe::tunnel::get(&c, &t.id).unwrap();
     assert_eq!((t.state.as_str(), t.bytes_in, t.bytes_out), ("open", 1, 2));
     assert_eq!(axe::tunnel::requests(&c, &t.id, 10).unwrap(), vec![line]);
@@ -1196,8 +1205,8 @@ fn migrates_v30_to_v31_channel_tables_and_keeps_them_after_downgrade() {
     .unwrap();
     let id: i64 = {
         c.execute(
-            "INSERT INTO bots (name, agent, state, created_at, updated_at, node)
-             VALUES ('cos', 'claude', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'node:default')",
+            "INSERT INTO bots (name, state, created_at, updated_at, node)
+             VALUES ('cos', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'node:default')",
             [],
         )
         .unwrap();
@@ -1205,7 +1214,7 @@ fn migrates_v30_to_v31_channel_tables_and_keeps_them_after_downgrade() {
     };
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     for t in [
         "channels",
         "channel_chats",
@@ -1234,7 +1243,7 @@ fn migrates_v30_to_v31_channel_tables_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 30).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let list = axe::channels::list(&c).unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(
@@ -1270,7 +1279,7 @@ fn migrates_v31_to_v32_labels_with_project_backfill_in_place() {
     drop(c);
 
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     for t in ["bots", "goals", "services"] {
         assert!(columns(&c, t).contains(&"labels".to_string()), "{t}");
     }
@@ -1310,7 +1319,7 @@ fn migrates_v31_to_v32_labels_with_project_backfill_in_place() {
     )
     .unwrap();
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(axe::bot::get(&c, "cos").unwrap().labels, ["trading"]);
     assert_eq!(axe::bot::get(&c, "ops").unwrap().labels, ["axe-os"]);
 }
@@ -1394,13 +1403,13 @@ fn migrates_v36_to_v37_kind_indexes_and_reopens_after_downgrade() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(indexes(&c), ["events_kind", "bot_events_kind"]);
     assert_eq!(db::get_task(&c, id).unwrap().title, "t");
     c.pragma_update(None, "user_version", 36).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(indexes(&c).len(), 2);
     // A goal-link scan reads only `goal` events; a bot's rename, rotation
     // and archive lookups read only that kind of its events.
@@ -1446,7 +1455,7 @@ fn migrates_v37_to_v38_node_network_and_reopens_after_downgrade() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let cols = columns(&c, "node_samples");
     assert!(cols.contains(&"net_rx".to_string()) && cols.contains(&"net_tx".to_string()));
     assert!(tables(&c).contains(&"node_net_rollups".to_string()));
@@ -1459,7 +1468,7 @@ fn migrates_v37_to_v38_node_network_and_reopens_after_downgrade() {
     c.pragma_update(None, "user_version", 37).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let rx: f64 = c
         .query_row("SELECT rx_max FROM node_net_rollups", [], |r| r.get(0))
         .unwrap();
@@ -1491,7 +1500,7 @@ fn migrates_v38_to_v39_iam_and_reopens_after_downgrade() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     for t in ["principals", "tokens", "iam_bindings", "iam_events"] {
         assert!(tables(&c).contains(&t.to_string()), "{t}");
     }
@@ -1524,7 +1533,7 @@ fn migrates_v38_to_v39_iam_and_reopens_after_downgrade() {
     c.pragma_update(None, "user_version", 38).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(count(&c, "iam_bindings"), 2);
     assert!(axe::iam::resolve(&c, &secret, 1_800_000_001)
         .unwrap()
@@ -1556,7 +1565,7 @@ fn migrates_v40_to_v41_axe_chat_and_reopens_after_downgrade() {
         .unwrap();
     }
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     for t in ["chats", "chat_members", "chat_messages"] {
         assert!(tables(&c).contains(&t.to_string()), "{t}");
     }
@@ -1585,7 +1594,7 @@ fn migrates_v40_to_v41_axe_chat_and_reopens_after_downgrade() {
     c.pragma_update(None, "user_version", 40).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(count(&c, "chats"), 1);
     assert_eq!(
         axe::messaging::get(&c, "owner", chat)
@@ -1643,7 +1652,7 @@ fn migrates_v41_to_v42_goal_owners_and_reopens_after_downgrade() {
             .collect()
     };
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let backfilled = want(&[
         ("grow", "bot:cos"),
         ("ship", "bot:ops"),
@@ -1663,7 +1672,7 @@ fn migrates_v41_to_v42_goal_owners_and_reopens_after_downgrade() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let mut again = backfilled;
     again.push(("old-binary".into(), "human".into()));
     assert_eq!(owners(&c), again);
@@ -1676,9 +1685,9 @@ fn a_new_goal_has_an_owner() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = db::open(&dir.path().join("a.db")).unwrap();
     c.execute_batch(
-        "INSERT INTO bots (id, name, agent, state, created_at, updated_at, node) VALUES
-          (1,'cos','claude','active','2026-12-01T00:00:00Z','x','node:default'),
-          (2,'ops','claude','active','2026-12-01T00:00:00Z','x','node:default');",
+        "INSERT INTO bots (id, name, state, created_at, updated_at, node) VALUES
+          (1,'cos','active','2026-12-01T00:00:00Z','x','node:default'),
+          (2,'ops','active','2026-12-01T00:00:00Z','x','node:default');",
     )
     .unwrap();
     let propose = |c: &mut rusqlite::Connection, actor: &str, g: serde_json::Value| {
@@ -1735,7 +1744,7 @@ fn v43_adds_the_bot_glossary_in_place() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let b = axe::bot::get(&c, "cos").unwrap();
     assert_eq!(b.identity, "I");
     let glossary = |c: &rusqlite::Connection, name: &str| -> String {
@@ -1745,6 +1754,7 @@ fn v43_adds_the_bot_glossary_in_place() {
         .unwrap()
     };
     assert_eq!(glossary(&c, "cos"), "");
+    c.execute_batch(OLD_BOT_RUNTIMES).unwrap();
     c.pragma_update(None, "user_version", 42).unwrap();
     // Since v51 every insert names the node (`bots.node` has no default).
     c.execute(
@@ -1755,7 +1765,7 @@ fn v43_adds_the_bot_glossary_in_place() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(glossary(&c, "old"), "");
 }
 
@@ -1781,13 +1791,13 @@ fn v44_adds_the_service_api_token_in_place() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(!axe::service::get(&c, "kept").unwrap().spec.api_token);
     c.pragma_update(None, "user_version", 43).unwrap();
     insert(&c, "old");
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(!axe::service::get(&c, "old").unwrap().spec.api_token);
 }
 
@@ -1800,8 +1810,10 @@ fn v45_binds_bots_to_the_lease_node_in_place() {
     let path = dir.path().join("t.db");
     let c = db::open(&path).unwrap();
     c.execute_batch(
-        "INSERT INTO bots (name, agent, state, created_at, updated_at, node)
-          VALUES ('a','claude','active','x','x','x'), ('b','claude','active','x','x','x');
+        "ALTER TABLE bots ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude';
+         ALTER TABLE bots ADD COLUMN backup TEXT;
+         INSERT INTO bots (name, state, created_at, updated_at, node)
+          VALUES ('a','active','x','x','x'), ('b','active','x','x','x');
          INSERT INTO dispatcher VALUES ('n1', 'g', 0);
          DROP INDEX tokens_node; ALTER TABLE bots DROP COLUMN node;
          ALTER TABLE tokens DROP COLUMN node;
@@ -1810,7 +1822,7 @@ fn v45_binds_bots_to_the_lease_node_in_place() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     for b in ["a", "b"] {
         assert_eq!(
             axe::bot::get(&c, b).unwrap().node.as_deref(),
@@ -1820,6 +1832,7 @@ fn v45_binds_bots_to_the_lease_node_in_place() {
     assert!(columns(&c, "tokens").contains(&"node".to_string()));
     // A bot added with no node (as a v45-v50 binary did) goes to the
     // only node at v51 (`node_bind::migrate_place_bots`).
+    c.execute_batch(OLD_BOT_RUNTIMES).unwrap();
     c.pragma_update(None, "user_version", 44).unwrap();
     c.execute(
         "INSERT INTO bots (name, agent, state, created_at, updated_at, node)
@@ -1829,7 +1842,7 @@ fn v45_binds_bots_to_the_lease_node_in_place() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(
         axe::bot::get(&c, "old").unwrap().node.as_deref(),
         Some("node:n1")
@@ -1842,9 +1855,10 @@ fn v45_binds_bots_to_the_lease_node_in_place() {
     // default, which the first node to register takes.
     let fresh = dir.path().join("f.db");
     let c = db::open(&fresh).unwrap();
+    c.execute_batch(OLD_BOT_RUNTIMES).unwrap();
     c.execute_batch(
-        "INSERT INTO bots (name, agent, state, created_at, updated_at, node)
-          VALUES ('a','claude','active','x','x','x');
+        "INSERT INTO bots (name, state, created_at, updated_at, node)
+          VALUES ('a','active','x','x','x');
          ALTER TABLE bots DROP COLUMN node; PRAGMA user_version=44;",
     )
     .unwrap();
@@ -1889,14 +1903,14 @@ fn v46_adds_tunnel_visibility_in_place() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(!axe::service::get(&c, "kept").unwrap().spec.tunnel_public);
     assert_eq!(axe::tunnel::get(&c, "kept").unwrap().visibility, "private");
     c.pragma_update(None, "user_version", 45).unwrap();
     insert(&c, "old");
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(!axe::service::get(&c, "old").unwrap().spec.tunnel_public);
     assert_eq!(axe::tunnel::get(&c, "old").unwrap().visibility, "private");
     // Only the two visibilities are stored.
@@ -1921,15 +1935,15 @@ fn v47_keys_the_lease_by_node_and_seeds_nodes() {
           singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL,
           generation TEXT NOT NULL, expires INTEGER NOT NULL);
          INSERT INTO dispatcher VALUES(1, 'hlab', 'g1', 99);
-         INSERT INTO bots(name, agent, state, created_at, updated_at, node)
-          VALUES('x','q','active','x','x','node:hlab'),
-                ('y','q','active','x','x','node:other');
+         INSERT INTO bots(name, state, created_at, updated_at, node)
+          VALUES('x','active','x','x','node:hlab'),
+                ('y','active','x','x','node:other');
          PRAGMA user_version=46;",
     )
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(columns(&c, "dispatcher"), ["id", "generation", "expires"]);
     let lease: (String, String, i64) = c
         .query_row("SELECT id, generation, expires FROM dispatcher", [], |r| {
@@ -1956,7 +1970,7 @@ fn v47_keys_the_lease_by_node_and_seeds_nodes() {
     c.pragma_update(None, "user_version", 46).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let n: i64 = c
         .query_row("SELECT COUNT(*) FROM dispatcher", [], |r| r.get(0))
         .unwrap();
@@ -1985,12 +1999,12 @@ fn v48_adds_the_chat_message_client_in_place() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     c.pragma_update(None, "user_version", 47).unwrap();
     insert(&c);
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let clients: Vec<String> = c
         .prepare("SELECT client FROM chat_messages ORDER BY id")
         .unwrap()
@@ -2021,12 +2035,12 @@ fn v49_adds_rule_owners_in_place() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     c.pragma_update(None, "user_version", 48).unwrap();
     insert(&c);
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let rules = axe::rule::list(&c).unwrap();
     assert_eq!(rules.len(), 2);
     assert!(rules.iter().all(|r| r.owner.is_none()), "{rules:?}");
@@ -2047,8 +2061,10 @@ fn v51_places_every_bot_on_a_node() {
         c.execute_batch(
             "ALTER TABLE bots DROP COLUMN node;
              ALTER TABLE bots ADD COLUMN node TEXT NOT NULL DEFAULT 'node:default';
-             INSERT INTO bots (name, agent, state, created_at, updated_at)
-              VALUES ('a','claude','active','x','x');
+             ALTER TABLE bots ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude';
+             ALTER TABLE bots ADD COLUMN backup TEXT;
+             INSERT INTO bots (name, state, created_at, updated_at)
+              VALUES ('a','active','x','x');
              PRAGMA user_version=50;",
         )
         .unwrap();
@@ -2080,16 +2096,17 @@ fn v51_places_every_bot_on_a_node() {
     let one = dir.path().join("one.db");
     v50(&one, &["n1"], "node:n1");
     let c = db::open(&one).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(node(&c, "a"), "node:n1");
     assert_eq!(node(&c, "b"), "node:n1");
     assert_eq!(default(&c), None);
     let no_node = c.execute(
-        "INSERT INTO bots (name, agent, state, created_at, updated_at) VALUES ('c','x','active','x','x')",
+        "INSERT INTO bots (name, state, created_at, updated_at) VALUES ('c','active','x','x')",
         [],
     );
     assert!(no_node.is_err(), "a bot is never placed by omission");
     // Lowered to 50, a v50 binary's insert (which names the node) works.
+    c.execute_batch(OLD_BOT_RUNTIMES).unwrap();
     c.pragma_update(None, "user_version", 50).unwrap();
     c.execute(
         "INSERT INTO bots (name, agent, state, created_at, updated_at, node)
@@ -2098,7 +2115,7 @@ fn v51_places_every_bot_on_a_node() {
     )
     .unwrap();
     drop(c);
-    assert_eq!(user_version(&db::open(&one).unwrap()), 62);
+    assert_eq!(user_version(&db::open(&one).unwrap()), 63);
 
     // No node yet: it stays unplaced; the first node to register takes it.
     let none = dir.path().join("none.db");
@@ -2135,7 +2152,7 @@ fn v51_places_every_bot_on_a_node() {
         .unwrap();
     drop(c);
     let c = db::open(&two).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(node(&c, "a"), "node:n2");
 }
 
@@ -2154,7 +2171,7 @@ fn v50_adds_doc_comments_and_wake_client_in_place() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     for t in ["doc_comments", "doc_comment_replies"] {
         assert!(tables(&c).contains(&t.to_string()), "{t}");
     }
@@ -2162,7 +2179,7 @@ fn v50_adds_doc_comments_and_wake_client_in_place() {
     c.pragma_update(None, "user_version", 49).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(columns(&c, "bot_wakes").contains(&"client".to_string()));
 }
 
@@ -2203,7 +2220,7 @@ fn v52_threads_and_two_member_bot_chats() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let kind = |id: i64| -> String {
         c.query_row("SELECT kind FROM chats WHERE id=?1", [id], |r| r.get(0))
             .unwrap()
@@ -2252,7 +2269,7 @@ fn v52_threads_and_two_member_bot_chats() {
     c.pragma_update(None, "user_version", 51).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let n: i64 = c
         .query_row("SELECT COUNT(*) FROM chats", [], |r| r.get(0))
         .unwrap();
@@ -2307,7 +2324,7 @@ fn migrates_v52_to_v53_node_metadata_and_per_node_metrics() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let cols = columns(&c, "nodes");
     for col in [
         "last_build",
@@ -2362,7 +2379,7 @@ fn migrates_v52_to_v53_node_metadata_and_per_node_metrics() {
     c.pragma_update(None, "user_version", 52).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(count(&c, "node_samples"), 4);
 }
 
@@ -2380,7 +2397,7 @@ fn migrates_v54_to_v55_run_end_reason() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(columns(&c, "runs").contains(&"end_reason".to_string()));
     assert_eq!(db::get_run(&c, old).unwrap().end_reason, None);
     let new = open_run(&c, id, "s2", "dispatch:c2");
@@ -2393,7 +2410,7 @@ fn migrates_v54_to_v55_run_end_reason() {
     c.pragma_update(None, "user_version", 54).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(
         db::get_run(&c, new).unwrap().end_reason.as_deref(),
         Some("drain")
@@ -2417,7 +2434,7 @@ fn migrates_v55_to_v56_node_stt_model() {
         .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(columns(&c, "nodes").contains(&"stt_model".to_string()));
     assert_eq!(axe::node_bind::stt_model(&c, "n1").unwrap(), None);
     let tx = c.transaction().unwrap();
@@ -2432,7 +2449,7 @@ fn migrates_v55_to_v56_node_stt_model() {
     c.pragma_update(None, "user_version", 55).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(
         axe::node_bind::stt_model(&c, "n1").unwrap().as_deref(),
         Some("whisper-small")
@@ -2456,13 +2473,13 @@ fn migrates_v56_to_v57_client_version() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(columns(&c, "chat_messages").contains(&"client_version".to_string()));
     assert!(columns(&c, "bot_wakes").contains(&"client_version".to_string()));
     c.pragma_update(None, "user_version", 56).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
 }
 
 /// v59 (store doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md,
@@ -2478,7 +2495,7 @@ fn migrates_v58_to_v59_work_leases() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert!(columns(&c, "work_leases").contains(&"fence_token".to_string()));
     assert!(axe::lease::list(&c).unwrap().is_empty());
     let fence = axe::lease::offer(&c, axe::lease::TASK, "1", "n1", "g", 100, 10)
@@ -2488,7 +2505,7 @@ fn migrates_v58_to_v59_work_leases() {
     c.pragma_update(None, "user_version", 58).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(axe::lease::list(&c).unwrap().len(), 1);
     let next = axe::lease::offer(&c, axe::lease::TASK, "2", "n1", "g", 100, 10).unwrap();
     assert_eq!(next, Some(2));
@@ -2497,7 +2514,7 @@ fn migrates_v58_to_v59_work_leases() {
 /// v60 (store doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md,
 /// Phase 2): `bot_nodes` backfilled from `bots.node` (a bot on no node gets
 /// none), a task that ran is pinned to its owner's node and a fresh one is
-/// not, and `services.node` / `rules.on_nodes` exist. Lowered to 59 it
+/// not, and `services.node` exists. Lowered to 59 it
 /// reopens with everything kept; a move written there (`bots.node` only)
 /// wins over the stale `bot_nodes` (the transition sync).
 #[test]
@@ -2510,7 +2527,8 @@ fn migrates_v59_to_v60_allowed_nodes() {
          ALTER TABLE tasks DROP COLUMN requested_node;
          ALTER TABLE tasks DROP COLUMN pinned_node;
          ALTER TABLE services DROP COLUMN node;
-         ALTER TABLE rules DROP COLUMN on_nodes;
+         ALTER TABLE bots ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude';
+         ALTER TABLE bots ADD COLUMN backup TEXT;
          INSERT INTO bots (name, agent, state, created_at, updated_at, node)
            VALUES ('ops', 'claude', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'node:n1'),
                   ('lost', 'claude', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'node:none');
@@ -2522,7 +2540,7 @@ fn migrates_v59_to_v60_allowed_nodes() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(axe::node_bind::allowed(&c, "ops").unwrap(), ["node:n1"]);
     assert_eq!(axe::node_bind::allowed(&c, "lost").unwrap(), ["node:none"]);
     let rows: i64 = c
@@ -2540,7 +2558,9 @@ fn migrates_v59_to_v60_allowed_nodes() {
     assert_eq!(pin(&c, "ran").as_deref(), Some("node:n1"));
     assert_eq!(pin(&c, "fresh"), None);
     assert!(columns(&c, "services").contains(&"node".to_string()));
-    assert!(columns(&c, "rules").contains(&"on_nodes".to_string()));
+    // v63 folded the bots' runtimes into rules and dropped the columns.
+    assert!(!columns(&c, "rules").contains(&"on_nodes".to_string()));
+    assert!(!columns(&c, "bots").contains(&"agent".to_string()));
     // Allowed on two nodes, then lowered to 59, whose binary moves the bot
     // by `bots.node` alone: that move wins.
     let tx = c.unchecked_transaction().unwrap();
@@ -2555,7 +2575,7 @@ fn migrates_v59_to_v60_allowed_nodes() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     assert_eq!(axe::node_bind::allowed(&c, "ops").unwrap(), ["node:n3"]);
     assert_eq!(pin(&c, "ran").as_deref(), Some("node:n1"));
 }
@@ -2572,8 +2592,8 @@ fn migrates_v60_to_v61_session_node() {
     c.execute_batch(
         "ALTER TABLE bot_contexts DROP COLUMN session_node;
          ALTER TABLE bot_wakes DROP COLUMN node;
-         INSERT INTO bots (id, name, agent, state, created_at, updated_at, node)
-           VALUES (1, 'ops', 'claude', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'node:n1');
+         INSERT INTO bots (id, name, state, created_at, updated_at, node)
+           VALUES (1, 'ops', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'node:n1');
          INSERT INTO bot_contexts (id, bot_id, context_key, channel, created_at, session_agent, session_id)
            VALUES (1, 1, 'background', 'background', '2026-01-01T00:00:00Z', 'claude', 's2'),
                   (2, 1, 'telegram:42', 'telegram', '2026-01-01T00:00:00Z', NULL, NULL);
@@ -2587,7 +2607,7 @@ fn migrates_v60_to_v61_session_node() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let node = |c: &rusqlite::Connection, id: i64| -> Option<String> {
         c.query_row(
             "SELECT session_node FROM bot_contexts WHERE id=?1",
@@ -2622,9 +2642,9 @@ fn migrates_v61_to_v62_service_node_not_null() {
     c.execute_batch(
         "ALTER TABLE services DROP COLUMN node;
          ALTER TABLE services ADD COLUMN node TEXT;
-         INSERT INTO bots (id, name, agent, state, created_at, updated_at, node)
-           VALUES (1, 'ops', 'claude', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'node:n1'),
-                  (2, 'two', 'claude', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'node:n1');
+         INSERT INTO bots (id, name, state, created_at, updated_at, node)
+           VALUES (1, 'ops', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'node:n1'),
+                  (2, 'two', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'node:n1');
          INSERT INTO bot_nodes (bot_id, node, position)
            VALUES (1, 'node:n1', 0), (2, 'node:n1', 0), (2, 'node:n2', 1);
          INSERT INTO services (id, owner, name, command, restart, enabled, created_at, updated_at, node)
@@ -2636,7 +2656,7 @@ fn migrates_v61_to_v62_service_node_not_null() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 62);
+    assert_eq!(user_version(&c), 63);
     let node = |c: &rusqlite::Connection, id: i64| -> String {
         c.query_row("SELECT node FROM services WHERE id=?1", [id], |r| r.get(0))
             .unwrap()

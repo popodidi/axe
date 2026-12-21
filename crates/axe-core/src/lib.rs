@@ -54,6 +54,7 @@ pub mod retention;
 pub mod routine;
 pub mod routing;
 pub mod rule;
+pub(crate) mod rule_migrate;
 pub mod run_meta;
 pub mod runtime;
 pub mod runtime_config;

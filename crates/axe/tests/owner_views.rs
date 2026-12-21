@@ -606,16 +606,14 @@ fn status_shows_a_wake_held_by_a_limited_runtime() {
         "Wake due now · no runs yet"
     );
     // A healthy backup takes the run.
-    c.execute("UPDATE bots SET backup='spare' WHERE name='a'", [])
-        .unwrap();
+    axe::rule::put_bot_target(&c, &human(), "a", "spare", axe::rule::Put::Backup, "t").unwrap();
     let both = view(vec![
         rt("fake", "limited", Some(now + 2 * DAY), false),
         rt("spare", "ok", None, true),
     ]);
     assert_eq!(wakes(&c, &both), "Wake due now · no runs yet");
     // A wake due after the limit ends is not held.
-    c.execute("UPDATE bots SET backup=NULL WHERE name='a'", [])
-        .unwrap();
+    axe::rule::drop_bot_target(&c, &human(), "a", "spare", "t").unwrap();
     c.execute("DELETE FROM bot_wakes", []).unwrap();
     bot::add_wake(&mut c, &human(), "a", now + 3 * DAY, "y", None, now).unwrap();
     assert_eq!(

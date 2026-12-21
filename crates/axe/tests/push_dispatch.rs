@@ -202,6 +202,25 @@ impl Node {
         }
     }
 
+    /// Reports runtimes `list` (name, healthy) to the server, as a node's
+    /// admission report does.
+    fn report_runtimes(&self, srv: &Server, list: &[(&str, bool)]) {
+        let runtimes: Vec<Value> = list
+            .iter()
+            .map(|(name, healthy)| {
+                json!({"name": name, "harness": "claude-code", "agent": "claude",
+                    "healthy": healthy, "state": if *healthy { "ok" } else { "needs_login" }})
+            })
+            .collect();
+        post(
+            srv,
+            "/api/dispatcher/admission",
+            json!({"id": self.id, "generation": self.generation,
+                "admission": {"runtimes": {"list": runtimes}}}),
+        )
+        .unwrap();
+    }
+
     fn answer(&mut self, q: &Value, status: &str) {
         self.send(json!({"rid":q["rid"],"status":status}));
     }
@@ -273,6 +292,26 @@ fn bot_run(srv: &Server, run: i64) -> (bool, Option<String>, i64) {
 
 fn fenced(srv: &Server, run: i64) -> bool {
     bot_run(srv, run).1.as_deref() == Some("fenced")
+}
+
+/// A node with no room is offered nothing (the scheduler does not even look
+/// up the ready work then, task 4276) and gets the work once it tells room.
+#[test]
+fn a_full_node_gets_work_once_it_tells_room() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let mut n = Node::connect(&srv);
+    n.telemetry(0, 0);
+    add_task(&srv);
+    assert!(
+        n.gets("dispatch_task", 2).is_none(),
+        "offered to a full node"
+    );
+    n.telemetry(1, 0);
+    let offer = n
+        .gets("dispatch_task", 10)
+        .expect("offered once it has room");
+    assert_eq!(offer["work"]["id"], 1, "{offer}");
 }
 
 /// A refused offer is offered again under a higher fence; a claim or run
@@ -447,6 +486,65 @@ fn a_reattach_report_ends_the_runs_the_node_no_longer_runs() {
     n.send(json!({"kind":"reattach_runs","runs":[]}));
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(task_run(&srv, kept), (false, None));
+}
+
+/// A run whose end the server never took (its node's `finish` was refused
+/// or lost, task 4288) ends `reconciled` while the node stays connected:
+/// the real node reports its open task runs on its live link every so often,
+/// not only after a reconnect.
+#[test]
+fn a_connected_node_heals_a_run_end_the_server_never_took() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let cfg = config(dir);
+    let srv = Server::start_with(
+        dir,
+        &cfg,
+        Some(TOKEN),
+        &[],
+        &[("AXE_UNREPORTED_GRACE_SECONDS", "0")],
+    );
+    // Its agent moved it on: the node is never offered it again.
+    add_task(&srv);
+    srv.ok(&["task", "wait", "1", "--for", "1h", "--note", "later"]);
+    let _node = srv.dispatcher(
+        &[],
+        &[
+            ("AXE_BIN", common::BIN),
+            ("AXE_OPEN_RUNS_REPORT_SECONDS", "1"),
+        ],
+    );
+    let c = rusqlite::Connection::open(&srv.db).unwrap();
+    c.busy_timeout(Duration::from_secs(10)).unwrap();
+    let node = || {
+        c.query_row("SELECT id, generation FROM dispatcher", [], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .ok()
+    };
+    wait("the node registered", 60, || node().is_some());
+    let (id, generation) = node().unwrap();
+    // Let its link come up and send its reconnect report first.
+    std::thread::sleep(Duration::from_secs(3));
+    // A run of this node the server still has open, that the node no
+    // longer runs: its finish never reached the server.
+    c.execute(
+        "INSERT INTO runs(task_id, agent, mode, claim, started_at, log_path)
+         VALUES (1, 'fixture', 'new', 'lost', '2026-01-01T00:00:00Z', '/unused')",
+        [],
+    )
+    .unwrap();
+    let run = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO dispatch_runs(run_id, dispatcher, generation, phase)
+         VALUES (?1, ?2, ?3, 'started')",
+        rusqlite::params![run, id, generation],
+    )
+    .unwrap();
+    wait("the lost run ends", 30, || task_run(&srv, run).0);
+    assert_eq!(task_run(&srv, run), (true, Some("reconciled".into())));
+    let log = srv.ok(&["task", "log", "1"]);
+    assert!(log.contains("run_end"), "{log}");
 }
 
 /// A partitioned node's bot run is fenced once its lease lapses: the run
@@ -635,9 +733,10 @@ fn a_silent_server_makes_the_node_self_fence_its_bot_runs() {
     wait("the run ended fenced", 60, || fenced(&srv, 1));
 }
 
-/// Phase 2 (store doc §2, OD-2, OD-3): a bot allowed on two nodes goes to
-/// the first with room, in allowed order, then in the order an owner's
-/// `--on` rule gives; a fresh task spills over to the next node; a task
+/// OD-2, OD-3 with tuple rules: a bot allowed on two nodes goes to the first
+/// with room, in allowed order, then in the order its rule's (node, runtime)
+/// tuples give, falling over to the next node when every runtime on one is
+/// out; a fresh task spills over to the next node; a task
 /// pinned to a node waits for it, never moves, and once that node has been
 /// offline past the pinned-offline time it is escalated (`runtime`) naming
 /// `--unpin-node --reset-session`, which lets it go elsewhere.
@@ -675,21 +774,45 @@ fn work_spills_over_its_allowed_nodes_and_a_pinned_task_holds() {
     // Both have room: allowed order prefers n1...
     n2.telemetry(0, 0);
     n1.telemetry(0, 1);
-    assert!(n1.gets("dispatch_bot", 10).is_some(), "n1 first");
-    // ...until the owner orders them with an --on rule.
+    let offer = n1.gets("dispatch_bot", 10).expect("n1 first");
+    n1.answer(&offer, "busy");
+    // ...until a rule lists its (node, runtime) tuples: n2's first.
+    for n in [&n1, &n2] {
+        n.report_runtimes(&srv, &[("botrun", true)]);
+    }
     srv.ok(&[
-        "rule", "add", "--match", "bot=b1", "--on", "n2", "--on", "n1",
+        "rule",
+        "add",
+        "--match",
+        "bot=b1",
+        "--use",
+        "n2/botrun",
+        "--use",
+        "n1/botrun",
     ]);
     n1.telemetry(0, 1);
     n2.telemetry(0, 1);
     let explain = srv.ok(&["rule", "explain", "--bot", "b1"]);
     assert!(
-        explain.contains("candidates: n2 (live, push) -> n1 (live, push)"),
+        explain.contains("* n2/botrun (live) from n2/botrun"),
         "{explain}"
     );
-    assert!(explain.contains("chosen: n2"), "{explain}");
-    assert!(n2.gets("dispatch_bot", 10).is_some(), "n2 first now");
-    // A bot's own --on rule is refused (OD-1).
+    // n1's status (live or full) follows its last offer; it comes second.
+    assert!(explain.contains("  n1/botrun ("), "{explain}");
+    assert!(explain.contains("chosen: n2/botrun"), "{explain}");
+    let offer = n2.gets("dispatch_bot", 10).expect("n2 first now");
+    n2.answer(&offer, "busy");
+    // Every runtime on n2 out: it falls over to n1's tuple.
+    n2.report_runtimes(&srv, &[("botrun", false)]);
+    n1.telemetry(0, 1);
+    n2.telemetry(0, 1);
+    assert!(n1.gets("dispatch_bot", 10).is_some(), "n1 when n2 is out");
+    // n1 shows `full` while that offer is in flight, `live` otherwise.
+    let explain = srv.ok(&["rule", "explain", "--bot", "b1"]);
+    assert!(explain.contains("  n2/botrun (out: "), "{explain}");
+    assert!(explain.contains("n1/botrun ("), "{explain}");
+    n2.report_runtimes(&srv, &[("botrun", true)]);
+    // The bot may list tuples on its own allowed nodes itself.
     let bot_key = {
         let c = axe::db::open(&srv.db).unwrap();
         axe::iam::mint(
@@ -707,8 +830,8 @@ fn work_spills_over_its_allowed_nodes_and_a_pinned_task_holds() {
     };
     let r = ureq::post(&format!("{}/api/rules", srv.url))
         .set("Authorization", &format!("Bearer {bot_key}"))
-        .send_json(json!({"rule":{"match":{"bot":"b1"},"on":["n1"]}}));
-    assert!(matches!(r, Err(ureq::Error::Status(403, _))), "{r:?}");
+        .send_json(json!({"rule":{"match":{"bot":"b1"},"use":[{"node":"n1","harness":"botrun"}]}}));
+    assert!(r.is_ok(), "{r:?}");
     // A fresh task of the bot spills over from a full n1 to n2.
     n1.telemetry(0, 0);
     n2.telemetry(0, 0);

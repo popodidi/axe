@@ -37,7 +37,7 @@ import {
   SunGlyph,
   TitleBar,
 } from "./components/title-bar";
-import { useWindowSize } from "./companion-motion";
+import { useFullExit, useWindowSize } from "./companion-motion";
 import shell from "./components/shell.module.css";
 import { workspaceInsets } from "./companion-geometry";
 import { emitWorkspaceWidthDelta, isResizeDragging, onResizeDragEnd } from "./resize-drag";
@@ -55,6 +55,7 @@ import { microphone, RecorderContext, type Recorder } from "./recorder";
 import { useRcUi } from "./rc-ui";
 import { companionPatch, parseUiState, pickUiState } from "./ui-state";
 import { useOverlayCoversCanvas } from "./native-occlusion";
+import { replayAppKey } from "./key-scope";
 import { RcAttributionBar, RcConsentDialog, RcDriveFrame, RcDrivePill, useRcDrive } from "./components/rc-drive";
 
 export function Providers({
@@ -232,6 +233,8 @@ function Shell() {
   useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
   // Native menu actions (e.g. Check for Updates…) open Settings on that section.
   useEffect(() => api.onOpenSettings((at) => openAt(at)), [api, openAt]);
+  // App chords pressed in a focused web or component pane (⌘K and friends).
+  useEffect(() => api.onAppKey?.((ev) => replayAppKey(ev)), [api]);
   const [adding, setAdding] = useState(false);
   const activeId = state?.activation.activeId;
   const activeProfileKey = activeId ?? "none";
@@ -240,6 +243,7 @@ function Shell() {
   }, [draftStore, activeProfileKey]);
   const active = state?.profiles.find((p) => p.id === activeId);
   const form = useHud((s) => s.form);
+  const fullExit = useFullExit(form);
   const side = useHud((s) => s.side);
   const cmdk = useHud((s) => s.cmdk);
   const railCollapsed = useHud((s) => s.railCollapsed);
@@ -257,7 +261,7 @@ function Shell() {
     if (before === activeId) return;
     lastActive.current = activeId;
     if (!before) return;
-    store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, cmdkIntent: null, preview: null });
+    store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, cmdkIntent: null, cmdkNewTab: false, preview: null });
   }, [activeId, store]);
 
   // Hydrate and persist per-profile canvas layout/config/UI state and the
@@ -314,7 +318,8 @@ function Shell() {
         cur.panes !== prev.panes ||
         cur.focusedPaneId !== prev.focusedPaneId ||
         cur.lastActivePaneId !== prev.lastActivePaneId ||
-        cur.zoomedPaneId !== prev.zoomedPaneId
+        cur.zoomedPaneId !== prev.zoomedPaneId ||
+        cur.removedComponents !== prev.removedComponents
       ) {
         if (isResizeDragging()) {
           dirtyWorkspace = true;
@@ -369,6 +374,7 @@ function Shell() {
   const nativeChildOccluded =
     upperModalOccluding ||
     form === "full" ||
+    fullExit ||
     !!preview ||
     (hasNativeChildPane && domOverlayOpen);
   useEffect(() => {

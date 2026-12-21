@@ -69,6 +69,27 @@ export function UpdateBanner({ state }: { state: UpdateState | null }) {
   );
 }
 
+/** Installs a ready update, downloads an offered one, or checks first;
+ * what to say when none of these could start (null: it did). */
+export async function updateNow(api: ReturnType<typeof useAxe>, state: UpdateState): Promise<string | null> {
+  let s: UpdateState = state;
+  if (s.phase !== "ready" && s.phase !== "available") {
+    const r = await api.checkUpdates();
+    if (!r.ok) return r.error;
+    s = r.value;
+  }
+  if (s.phase === "ready") {
+    const r = await api.installUpdate();
+    return r.ok ? null : r.error;
+  }
+  if (s.phase === "available") {
+    const r = await api.downloadUpdate();
+    return r.ok ? null : r.error;
+  }
+  if (s.phase === "downloading") return "Downloading the update…";
+  return s.error ?? `No newer Axe on the ${s.channel} channel yet`;
+}
+
 /** The local node paused by its server's protocol (426): update Desktop.
  * A card in the workspace, not a pill in the chrome strip. */
 export function UpdateRequired({ state }: { state: UpdateState | null }) {
@@ -84,20 +105,7 @@ function SkewBanner({ state }: { state: UpdateState }) {
     setBusy(true);
     setNote(null);
     try {
-      let s: UpdateState = state;
-      if (s.phase !== "ready" && s.phase !== "available") {
-        const r = await api.checkUpdates();
-        if (!r.ok) return setNote(r.error);
-        s = r.value;
-      }
-      if (s.phase === "ready") {
-        const r = await api.installUpdate();
-        if (!r.ok) setNote(r.error);
-      } else if (s.phase === "available") {
-        const r = await api.downloadUpdate();
-        if (!r.ok) setNote(r.error);
-      } else if (s.phase === "downloading") setNote("Downloading the update…");
-      else setNote(s.error ?? `No newer Axe on the ${s.channel} channel yet`);
+      setNote(await updateNow(api, state));
     } finally {
       setBusy(false);
     }

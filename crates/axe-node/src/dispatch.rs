@@ -567,10 +567,14 @@ impl Dispatcher {
         let url = store.client.base().to_string();
         let minter = service_minter(&store);
         let cfg_forms_path = cfg.forms.key_path();
+        let limits = node_metrics::Limits::from_env();
+        if let Some(l) = limits.summary() {
+            axe_core::info!("axe node: capacity limits from the environment: {l}");
+        }
         let gate = cfg
             .resources
             .clone()
-            .map(|r| Gate::new(r, cfg.resources_path()));
+            .map(|r| Gate::new(r, cfg.resources_path()).with_limits(limits));
         let admission = match &gate {
             Some(g) => g.handle(),
             None => admission::handle(None),
@@ -630,7 +634,7 @@ impl Dispatcher {
             services_fenced: false,
             services_warned_until: None,
             services_stopped_by_drain: false,
-            node_sampler: node_metrics::Sampler::new(cfg.run_root()),
+            node_sampler: node_metrics::Sampler::new(cfg.run_root()).with_limits(limits),
             next_sample: Instant::now(),
             bot_control_at: None,
             up: crate::self_upgrade::Upgrader::new(
@@ -704,6 +708,19 @@ impl Dispatcher {
     /// its harness, and the provider login its model needs); bots also need
     /// bot arguments.
     fn fit(&self, u: &Use, bot: bool) -> Vec<&runtime::Runtime> {
+        // An entry naming an agent template no runtime is named after goes
+        // to a runtime of that template, as a pin does.
+        if u.names_runtime() && self.runtimes.get(&u.harness).is_none() {
+            let picked = self
+                .pin_runtime(&u.harness, now_unix())
+                .map(|r| r.name.clone());
+            return self
+                .runtimes
+                .runtimes
+                .iter()
+                .filter(|r| Some(&r.name) == picked.as_ref() && self.can_run(&r.name, bot, false))
+                .collect();
+        }
         self.runtimes
             .runtimes
             .iter()
@@ -719,7 +736,7 @@ impl Dispatcher {
         now: i64,
     ) -> Option<&'a runtime::Runtime> {
         fit.iter()
-            .filter(|r| r.runs(u, now))
+            .filter(|r| entry_runs(r, u, now))
             .min_by_key(|r| self.in_use(&r.name))
             .copied()
     }
@@ -753,21 +770,6 @@ impl Dispatcher {
         runtime_config::Limits::of(&self.cfg, labels, owner)
     }
 
-    /// Applies runtime health to a resolved config, the node's only part in
-    /// selection:
-    /// - a bot: its primary while healthy, else its optional `--backup` while
-    ///   healthy, else its matching `bot=<name>` rule's `use` entries in order
-    ///   (preferring `session_agent` among healthy siblings), else none (its
-    ///   wakes wait; never spills over via `Dispatcher::failover`);
-    /// - a task pin: its runtime while healthy, else the least-used healthy
-    ///   runtime of the same harness;
-    /// - otherwise the `use` entries in order: the first with a healthy
-    ///   runtime of its harness wins, the least used such runtime (then by
-    ///   name); an entry whose runtimes are all unhealthy is skipped; with
-    ///   none left, [`Dispatcher::failover`].
-    ///
-    /// The model and effort are the rule's entry for the picked harness.
-    /// Bots also need bot arguments.
     /// [`NoPick::Missing`] for `what`, naming this node and the runtimes
     /// it has: a bot or task uses only its own node's runtimes.
     fn missing(&self, what: String) -> NoPick {
@@ -790,6 +792,16 @@ impl Dispatcher {
         NoPick::Missing(format!("{what}: node {id} has {has}"))
     }
 
+    /// Applies runtime health to a resolved config, the node's only part in
+    /// selection (the server already chose this node for the list's first
+    /// usable tuple, `axe_core::placement`):
+    /// - a task pin: its runtime while healthy, else the least-used healthy
+    ///   runtime of the same harness;
+    /// - otherwise the `use` entries (projected onto this node) in order:
+    ///   the first with a healthy runtime wins, the least used such runtime
+    ///   (then by name); an entry naming a runtime with no model or effort
+    ///   takes its harness's entry's ([`RuntimeConfig::entry_on`]); with
+    ///   none left, a task [`Dispatcher::failover`]s and a bot waits.
     fn pick(&self, c: &RuntimeConfig, bot: bool) -> std::result::Result<Pick, NoPick> {
         let now = now_unix();
         // A pinned runtime takes the rule's first entry it serves, else
@@ -806,68 +818,7 @@ impl Dispatcher {
             }
         };
         match (&c.runtime, bot) {
-            (Some(primary), true) => {
-                let usable =
-                    |rt: &&runtime::Runtime| rt.healthy(now) && self.can_run(&rt.name, true, false);
-                let primary_rt = self.pin_runtime(primary, now);
-                if let Some(rt) = primary_rt.filter(usable) {
-                    return Ok(pick(rt, c.why.clone()));
-                }
-                let backup_rt = c.backup.as_deref().and_then(|b| self.pin_runtime(b, now));
-                if let Some(rt) = backup_rt.filter(usable) {
-                    return Ok(pick(rt, format!("bot backup ({primary} unhealthy)")));
-                }
-                let mut rule_down: Vec<(&runtime::Runtime, &Use)> = Vec::new();
-                if let Some(uses) = &c.rule_uses {
-                    for u in uses {
-                        let fit = self.fit(u, true);
-                        let sticky = c.session_agent.as_deref().and_then(|sa| {
-                            fit.iter().copied().find(|r| r.name == sa && r.runs(u, now))
-                        });
-                        if let Some(rt) = sticky.or_else(|| self.least_used(&fit, u, now)) {
-                            return Ok(Pick {
-                                agent: rt.name.clone(),
-                                rule: format!("{} ({primary} unhealthy)", c.rule_key),
-                                with: Some(u.on_harness(&rt.harness)),
-                                task_use: false,
-                                profile: None,
-                            });
-                        }
-                        for r in fit {
-                            if !rule_down.iter().any(|(d, _)| d.name == r.name) {
-                                rule_down.push((r, u));
-                            }
-                        }
-                    }
-                }
-                let mut known: Vec<&runtime::Runtime> = Vec::new();
-                for rt in primary_rt
-                    .into_iter()
-                    .chain(backup_rt)
-                    .chain(rule_down.iter().map(|(r, _)| *r))
-                {
-                    if !known.iter().any(|k| k.name == rt.name) {
-                        known.push(rt);
-                    }
-                }
-                if known.is_empty() {
-                    return Err(self.missing(format!("unknown agent {primary}")));
-                }
-                let states: Vec<String> = known
-                    .iter()
-                    .map(|r| format!("{} {}", r.name, r.state(now)))
-                    .collect();
-                let backup_note = if c.backup.is_none() && known.len() <= 1 {
-                    "; no backup runtime"
-                } else {
-                    ""
-                };
-                Err(NoPick::Unhealthy {
-                    until: runtime::next_healthy_of(known.iter().copied(), now),
-                    note: format!("bot runtimes unhealthy: {}{backup_note}", states.join(", ")),
-                })
-            }
-            (Some(name), false) => {
+            (Some(name), _) => {
                 // A pin naming an agent template (`claude`) that no runtime
                 // adopts in place goes to a runtime of that template
                 // (`claude-1`, added from /runtimes with its own login).
@@ -909,12 +860,30 @@ impl Dispatcher {
                 let mut down: Vec<(&runtime::Runtime, &Use)> = Vec::new();
                 for u in &c.uses {
                     let fit = self.fit(u, bot);
+                    // Among an entry's runtimes, a bot's last session
+                    // runtime goes first while it can run (session first,
+                    // `axe_core::placement::tuples`); a higher entry that
+                    // recovered still wins.
+                    let session = c.session_agent.as_deref().and_then(|sa| {
+                        fit.iter()
+                            .copied()
+                            .find(|r| r.name == sa && entry_runs(r, u, now))
+                    });
+                    if let Some(rt) = session {
+                        return Ok(Pick {
+                            agent: rt.name.clone(),
+                            rule: format!("{key} (session)"),
+                            task_use: c.is_task_use(Some(u)),
+                            with: Some(c.entry_on(u, &rt.name, &rt.harness, &rt.providers())),
+                            profile: None,
+                        });
+                    }
                     if let Some(rt) = self.least_used(&fit, u, now) {
                         return Ok(Pick {
                             agent: rt.name.clone(),
                             rule: key.clone(),
                             task_use: c.is_task_use(Some(u)),
-                            with: Some(u.on_harness(&rt.harness)),
+                            with: Some(c.entry_on(u, &rt.name, &rt.harness, &rt.providers())),
                             profile: None,
                         });
                     }
@@ -925,7 +894,9 @@ impl Dispatcher {
                     }
                 }
                 let tried: Vec<String> = c.uses.iter().map(Use::to_string).collect();
-                if let Some(p) = self.failover(c, &down, bot, now) {
+                // A bot waits for its own list: no failover to another
+                // harness.
+                if let Some(p) = self.failover(c, &down, bot, now).filter(|_| !bot) {
                     return Ok(p);
                 }
                 if !down.is_empty() {
@@ -1010,6 +981,7 @@ impl Dispatcher {
         let table = crate::harness::get(&rt.harness).is_some_and(|h| h.accumulates());
         // `Other…` has no default: the model the failed rule named on it.
         let with = provider.filter(|_| table).map(|p| Use {
+            node: None,
             harness: rt.harness.clone(),
             model: match p.default_model {
                 "" => down
@@ -2805,6 +2777,7 @@ fn with_profile(
         return with.cloned();
     }
     Some(Use {
+        node: None,
         harness: harness.to_string(),
         model: p
             .model
@@ -3119,6 +3092,12 @@ impl Dispatcher {
         }
         self.send_service_notices();
     }
+}
+
+/// Whether runtime `r` runs entry `u` at `now` ([`runtime::Runtime::runs`]);
+/// an entry naming `r`'s agent template is `r`'s when healthy.
+fn entry_runs(r: &runtime::Runtime, u: &Use, now: i64) -> bool {
+    r.runs(u, now) || (u.names_runtime() && r.agent == u.harness && r.healthy(now))
 }
 
 /// `name state` of each runtime of `rts` that is unhealthy at `now` (`until`

@@ -592,7 +592,7 @@ const BOT_CASES: &[BotCase] = &[
         backup: None,
         rules: &[],
         health: &[],
-        want: Some(("claude-1", "bot primary", &[])),
+        want: Some(("claude-1", "(bot=b)", &[])),
     },
     BotCase {
         name: "a primary naming the agent template runs on its runtime",
@@ -600,7 +600,7 @@ const BOT_CASES: &[BotCase] = &[
         backup: None,
         rules: &[],
         health: &[],
-        want: Some(("claude-1", "bot primary", &[])),
+        want: Some(("claude-1", "(bot=b)", &[])),
     },
     BotCase {
         name: "a rule that names no bot does not apply to bots",
@@ -608,7 +608,7 @@ const BOT_CASES: &[BotCase] = &[
         backup: None,
         rules: &[&["--default", "--use", "claude-code:opus:high"]],
         health: &[],
-        want: Some(("claude-1", "bot primary", &[])),
+        want: Some(("claude-1", "(bot=b)", &[])),
     },
     BotCase {
         name: "a bot rule sets model and effort of the picked harness, not the runtime",
@@ -625,7 +625,7 @@ const BOT_CASES: &[BotCase] = &[
         health: &[],
         want: Some((
             "claude-1",
-            "bot primary",
+            "(bot=b)",
             &["--model", "sonnet", "--effort", "low"],
         )),
     },
@@ -635,7 +635,7 @@ const BOT_CASES: &[BotCase] = &[
         backup: Some("codex-1"),
         rules: &[],
         health: &[("claude-1", "limited")],
-        want: Some(("codex-1", "bot backup (claude-1 unhealthy)", &[])),
+        want: Some(("codex-1", "(bot=b)", &[])),
     },
     BotCase {
         name: "a bot on a provider runtime drops a rule model it has no login for",
@@ -643,7 +643,7 @@ const BOT_CASES: &[BotCase] = &[
         backup: None,
         rules: &[&["--match", "bot=b", "--use", "claude-code:sonnet:low"]],
         health: &[],
-        want: Some(("claude-ds", "bot primary", &[])),
+        want: Some(("claude-ds", "(bot=b)", &[])),
     },
     BotCase {
         name: "a bot on a provider runtime takes the rule entry for its provider",
@@ -658,7 +658,7 @@ const BOT_CASES: &[BotCase] = &[
             "claude-code:deepseek/deepseek-flash",
         ]],
         health: &[],
-        want: Some(("claude-ds", "bot primary", &["--model", "deepseek-flash"])),
+        want: Some(("claude-ds", "(bot=b)", &["--model", "deepseek-flash"])),
     },
     BotCase {
         name: "a bot on the claude template never moves to a provider key",
@@ -712,7 +712,13 @@ fn bot_runs_pick_their_runtime_model_and_effort() {
                 args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
             )
         });
-        if got != want {
+        // The rule is the bot's own (`rule:N (bot=b)`): its primary and
+        // backup are that rule's first entries.
+        let same = match (&got, &want) {
+            (Some(g), Some(w)) => g.0 == w.0 && g.1.contains(&w.1) && g.2 == w.2,
+            (g, w) => g == w,
+        };
+        if !same {
             failures.push(format!("{}: got {got:?}, want {want:?}", case.name));
         }
     }
@@ -1144,14 +1150,12 @@ fn a_wake_use_list_picks_the_bot_run_and_falls_back_to_its_rule() {
     ]);
     rig.add_bot("claude-1");
     rig.dispatch_once();
+    let (rt, rule, args) = rig.bot_pick().unwrap();
     assert_eq!(
-        rig.bot_pick().unwrap(),
-        (
-            "claude-1".into(),
-            "bot primary".into(),
-            vec!["--model".into(), "sonnet".into()]
-        )
+        (rt.as_str(), args),
+        ("claude-1", vec!["--model".to_string(), "sonnet".into()])
     );
+    assert_eq!(rule, "rule:1 (bot=b)");
 
     rig.ok(&[
         "bot",
@@ -1198,11 +1202,11 @@ fn a_wake_use_list_picks_the_bot_run_and_falls_back_to_its_rule() {
 
     rig.ok(&["bot", "wake", "b", "--now", "--note", "z"]);
     rig.dispatch_once();
-    assert_eq!(rig.bot_pick().unwrap().1, "bot primary");
+    assert!(rig.bot_pick().unwrap().1.starts_with("rule:1 (bot=b)"));
 }
 
-/// Option B multi-hop rule-driven failover for bots:
-/// primary -> optional --backup -> matching bot=<name> rule --use entries in order,
+/// Multi-hop rule-driven failover for bots: the bot's rule entries in order
+/// (its primary first, `--backup` right after it),
 /// sibling session stickiness, no cross-harness spillover, and wake-hold scoped to
 /// candidate runtimes only.
 #[test]
@@ -1228,19 +1232,10 @@ fn bot_multi_hop_rule_failover_precedence_stickiness_and_no_spillover() {
     // 1. Primary healthy -> claude-1 + opus/medium.
     rig.ok(&["bot", "wake", "b", "--now", "--note", "h0"]);
     rig.dispatch_once();
-    assert_eq!(
-        rig.bot_pick().unwrap(),
-        (
-            "claude-1".into(),
-            "bot primary".into(),
-            vec![
-                "--model".into(),
-                "opus".into(),
-                "--effort".into(),
-                "medium".into()
-            ]
-        )
-    );
+    let (rt, rule, args) = rig.bot_pick().unwrap();
+    assert_eq!(rt, "claude-1");
+    assert!(rule.contains("(bot=b)"), "{rule}");
+    assert_eq!(args, ["--model", "opus", "--effort", "medium"]);
 
     // 2. Primary limited -> rule hop #1 (codex-1 + gpt-5.4/medium).
     rig.health("claude-1", "limited");
@@ -1249,7 +1244,6 @@ fn bot_multi_hop_rule_failover_precedence_stickiness_and_no_spillover() {
     let (rt, rule, args) = rig.bot_pick().unwrap();
     assert_eq!(rt, "codex-1");
     assert!(rule.contains("(bot=b)"), "{rule}");
-    assert!(rule.contains("claude-1 unhealthy"), "{rule}");
     assert_eq!(
         args,
         ["-m", "gpt-5.4", "-c", "model_reasoning_effort=\"medium\""]
@@ -1305,7 +1299,7 @@ fn bot_multi_hop_rule_failover_precedence_stickiness_and_no_spillover() {
     rig.dispatch_once();
     let (rt, rule, _) = rig.bot_pick().unwrap();
     assert_eq!(rt, "claude-2");
-    assert!(rule.contains("bot backup"), "{rule}");
+    assert!(rule.contains("(bot=b)"), "{rule}");
 
     // When --backup is also unhealthy, falls through to rule hop #1 (codex-1).
     rig.health("claude-2", "limited");

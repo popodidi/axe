@@ -148,6 +148,8 @@ export type PaneInstance = {
   bindings: Record<string, unknown>;
   config: Record<string, unknown>;
   manifestRef?: string;
+  /** Immutable bundle the pane mounts (`blob:<sha256>`); a change remounts it even at the same semver. */
+  entryRef?: string;
   uiState?: Record<string, unknown>;
 };
 
@@ -418,6 +420,8 @@ export type ConfigureInput = {
   config?: Record<string, unknown>;
   bindings?: Record<string, unknown>;
   version?: string;
+  /** New bundle ref from a reloaded store manifest; differs from the pane's -> remount. */
+  entryRef?: string;
 };
 
 export type ConfigureOutcome = {
@@ -501,6 +505,7 @@ export class ComponentRegistry {
         bindings: { ...bindings },
         config: materializedConfig,
         ...(manifestRef ? { manifestRef } : {}),
+        ...(manifest.entry.kind === "blob" ? { entryRef: manifest.entry.ref } : {}),
       },
     };
   }
@@ -550,13 +555,17 @@ export class ComponentRegistry {
       };
     }
     const nextVersion = input.version ?? current.version;
-    const applied: "live" | "remount" = nextVersion !== current.version ? "remount" : "live";
+    const nextEntryRef = input.entryRef ?? current.entryRef;
+    // A live-dev publish changes only the bundle SHA, not semver: both remount.
+    const applied: "live" | "remount" =
+      nextVersion !== current.version || nextEntryRef !== current.entryRef ? "remount" : "live";
     return {
       ok: true,
       value: {
         instance: {
           ...current,
           version: nextVersion,
+          ...(nextEntryRef ? { entryRef: nextEntryRef } : {}),
           configRev: current.configRev + 1,
           config: nextConfig,
           bindings: nextBindings,
@@ -573,4 +582,31 @@ export function boundPaneUiState(next: unknown): Record<string, unknown> | undef
   const encoded = JSON.stringify(next);
   if (encoded.length > MAX_PANE_UI_STATE_BYTES) return undefined;
   return JSON.parse(encoded) as Record<string, unknown>;
+}
+
+/** Doc path of a `doc:<path>` store manifest ref, or null for anything else. */
+export function storeManifestDocPath(manifestRef: string | undefined): string | null {
+  const m = /^doc:(.+)$/.exec(manifestRef?.trim() ?? "");
+  return m && m[1].trim() ? m[1].trim() : null;
+}
+
+/**
+ * True when the store doc's manifest (raw JSON text) is a valid
+ * `canvas.component.v1` for the same component whose bundle or version
+ * differs from the one mounted: the pane header offers "Update available".
+ */
+export function isStoreManifestUpdate(mounted: ComponentManifest, docContent: string | undefined): boolean {
+  if (typeof docContent !== "string") return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(docContent);
+  } catch {
+    return false;
+  }
+  const checked = validateManifest(parsed);
+  if (!checked.ok || checked.value.source !== "store" || checked.value.id !== mounted.id) return false;
+  const next = checked.value;
+  const nextRef = next.entry.kind === "blob" ? next.entry.ref : null;
+  const curRef = mounted.entry.kind === "blob" ? mounted.entry.ref : null;
+  return next.version !== mounted.version || nextRef !== curRef;
 }

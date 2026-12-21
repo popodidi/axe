@@ -15,7 +15,7 @@ import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from ".
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
-import type { AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
+import type { AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
@@ -95,7 +95,7 @@ export class MockApi implements AxeApi {
   keysSent: string[] = [];
   /** The enrolled nodes (`GET /api/nodes`): one connected node by default. */
   nodes: NodeSummary[] = [{ name: "mac", state: "active", connected: true }];
-  /** `GET /api/runtime-config` replies by `bot:<name>` / `task:<id>` (their `stage1` is the placement); none: no stage1. */
+  /** `GET /api/runtime-config` replies by `bot:<name>` / `task:<id>` (their `plan` and `tuples` are the placement); none: no placement. */
   placements = new Map<string, unknown>();
   /** The node's runtimes: one signed in by default. */
   runtimes: RuntimeReport[] = [runtimeOf("claude", "claude-1", true)];
@@ -147,6 +147,7 @@ export class MockApi implements AxeApi {
   private eventCbs = new Set<(e: BridgeEvent) => void>();
   private hubPatchCbs = new Set<(p: ViewPatch) => void>();
   private browserEventCbs = new Set<(e: BrowserEvent) => void>();
+  private appKeyCbs = new Set<(e: AppKeyEvent) => void>();
   browserViews = new Map<string, BrowserPaneState>();
   private browserOverlayIds = new Set<string>();
   browserOccluded = false;
@@ -160,6 +161,14 @@ export class MockApi implements AxeApi {
   blobMetas = new Map<string, import("@axe-os/api-types").BlobMeta>();
   blobs = new Map<string, Uint8Array>();
   tasks = new Map<number, import("@axe-os/api-types").Task>();
+  /** `GET /api/runs` rows (newest first is the caller's job). */
+  runs: import("@axe-os/api-types").TaskRun[] = [];
+  /** `GET /api/bot-runs` rows. */
+  botRuns: import("@axe-os/api-types").BotRun[] = [];
+  /** `GET /api/asks` rows. */
+  asks: import("@axe-os/api-types").Ask[] = [];
+  /** `GET /api/stats/<metric>` replies by `<metric>:<since>` (or `<metric>`). */
+  stats = new Map<string, Record<string, unknown>>();
   taskEvents = new Map<number, import("@axe-os/api-types").TaskEvent[]>();
   taskRuns = new Map<number, import("@axe-os/api-types").TaskRun[]>();
   /** Per-run log responder: static reply or function handling `(q)` for pagination/live updates. */
@@ -196,7 +205,7 @@ export class MockApi implements AxeApi {
     this.profiles = {
       profiles: [localView("this-mac", "This Mac")],
       activation: { activeId: "this-mac", phase: "ready", server: "external", node: "unmanaged" },
-      app: { theme: "system", updateChannel: "beta", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null, rc: { ...DEFAULT_RC, allowedBots: [], mutedBots: [] } },
+      app: { theme: "system", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null, rc: { ...DEFAULT_RC, allowedBots: [], mutedBots: [] } },
       keyStore: "keychain",
     };
     this.hub = new AxeDataHub({
@@ -234,6 +243,16 @@ export class MockApi implements AxeApi {
           const d = this.docs.get(version ? `${path}@${version}` : path) ?? this.docs.get(path);
           return d ? { ok: true, value: structuredClone(d) } : { ok: false, status: 404, error: `Doc not found: ${path}` };
         },
+        listDocs: async (prefix) => {
+          const key = `docs.list:${prefix}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          const p = prefix.replace(/^\/+|\/+$/g, "");
+          const docs = [...this.docs.entries()]
+            .filter(([k]) => !k.includes("@") && (k === p || k.startsWith(`${p}/`)))
+            .map(([path, d]) => ({ path, size: (d.content ?? "").length, version: d.version, updated_at: d.updated_at ?? "" }))
+            .sort((a, b) => a.path.localeCompare(b.path));
+          return { ok: true, value: docs };
+        },
         getDocLog: async (path) => {
           const key = `doc.log:${path}`;
           this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
@@ -263,6 +282,28 @@ export class MockApi implements AxeApi {
           const f = this.failing.get(key) ?? this.failing.get("task.events");
           if (f) return { ok: false, status: f.status, error: f.error };
           return { ok: true, value: structuredClone(this.taskEvents.get(taskId) ?? []) };
+        },
+        listTasks: async () => {
+          this.resourceReads.set("tasks.list", (this.resourceReads.get("tasks.list") ?? 0) + 1);
+          return { ok: true, value: structuredClone([...this.tasks.values()]) };
+        },
+        listRuns: async (q) => {
+          this.resourceReads.set("runs.list", (this.resourceReads.get("runs.list") ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.runs.filter((r) => !q?.live || r.live)) };
+        },
+        listBotRuns: async (q) => {
+          this.resourceReads.set("bot-runs.list", (this.resourceReads.get("bot-runs.list") ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.botRuns.filter((r) => !q?.live || r.live)) };
+        },
+        listAsks: async (q) => {
+          this.resourceReads.set("asks.list", (this.resourceReads.get("asks.list") ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.asks.filter((a) => !q?.unrated || !a.rating)) };
+        },
+        getStats: async (metric, q) => {
+          const key = `stats.${metric}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          const v = this.stats.get(`${metric}:${q?.since ?? ""}`) ?? this.stats.get(metric);
+          return v ? { ok: true, value: structuredClone(v) } : { ok: false, status: 404, error: `no ${metric} stats` };
         },
         listTaskRuns: async (taskId) => {
           const key = `task.runs:${taskId}`;
@@ -629,6 +670,14 @@ export class MockApi implements AxeApi {
       const next: BrowserPaneState = { ...cur, attached: !occluded && cur.visible, visible: !occluded && cur.visible };
       this.browserViews.set(id, next);
     }
+  }
+  onAppKey(cb: (ev: AppKeyEvent) => void): () => void {
+    this.appKeyCbs.add(cb);
+    return () => void this.appKeyCbs.delete(cb);
+  }
+  /** Main forwarding an app chord pressed in a focused child view (task 4282). */
+  emitAppKey(ev: AppKeyEvent): void {
+    for (const cb of this.appKeyCbs) cb(ev);
   }
   onBrowserEvent(cb: (event: BrowserEvent) => void): () => void {
     this.browserEventCbs.add(cb);
@@ -1400,7 +1449,6 @@ export class MockApi implements AxeApi {
           },
         },
       });
-      if (patch.updateChannel && patch.updateChannel !== this.updates.channel) this.setUpdates({ ...UPDATE_IDLE(this.updates.mode, patch.updateChannel, this.updates.current) });
       return { ok: true as const, value: this.profiles.app };
     });
   }
@@ -1712,6 +1760,7 @@ export function cliStatus(entries: CliEntry[]): CliStatus {
   return {
     bundled: BUNDLED,
     entries,
+    owner: null,
     active,
     installed: entries.find((e) => e.kind === "bundled")?.path ?? null,
     manual: entries.some((e) => e.kind === "manual"),

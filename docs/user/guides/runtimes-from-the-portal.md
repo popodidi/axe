@@ -1,6 +1,6 @@
 ---
 title: "Runtimes from the portal"
-description: "Add a runtime of any tool, install, log in (a method or a provider's key), check, retry and remove runtimes in the Runtimes section of the web portal's Settings, with no Telegram: web logins through a sealed form or a device link."
+description: "Add a runtime of any tool, install, log in (a method or a provider's key), check, retry and remove runtimes in the Runtimes section of the web portal's Settings, with no Telegram: web logins sealed in the dialog (Axe Desktop or a secure context) or through the sealed form page, or a device link."
 ---
 
 Paths in `crates/axe-server/src/` or `web/` unless noted.
@@ -26,7 +26,10 @@ a phone each runtime is a card with the same facts and actions:
   <tool>* (`POST /api/runtimes`): the next free name with its own login
   directory, waiting for its first login. A failed add stays in the dialog
   with the error and *Retry add <tool>*. The dialog then signs it in (*Sign
-  in to <runtime>*, the login below). The runtime is added once its first
+  in to <runtime>*, the login below). The first runtime of a tool whose CLI
+  is not installed waits for its install there: the dialog says "Installing
+  the <tool> CLI on <node>" and offers the sign-in choices once the CLI is
+  ready, or says why the install failed. The runtime is added once its first
   login passes: until then *Cancel add*, Esc or the close button removes it
   (`DELETE /api/runtimes/<name>?pending=1`, refused and kept once the login
   passed). Leaving the view with the dialog open cancels it too, unless a
@@ -77,17 +80,36 @@ Antigravity, the most used of theirs.
 response carries what the owner opens:
 
 - A pasted credential (token, API key): `form`, a sealed form whose `link`
-  opens the form page with the spec the node signed. The page encrypts the
-  value in the browser to the node's key (`crates/axe-core/src/sealed.rs`;
-  the fingerprint shows in the view and in `axe runtimes list`) and gives a
-  sealed reply (`sealed.v1.<form>.…`). Paste it into the view's *Sealed
-  reply* box; it goes to `POST /api/forms/<form>/submit`, so neither the
-  portal nor the server ever holds the credential. The runtime turns
-  working once the node's login check passes.
+  carries the spec the node signed. Its value is encrypted to the node's key
+  (`crates/axe-core/src/sealed.rs`; the fingerprint shows in the dialog and
+  in `axe runtimes list`) before anything is sent, and only the sealed reply
+  (`sealed.v1.<form>.…`) goes to `POST /api/forms/<form>/submit`, so neither
+  the portal nor the server ever holds the credential. The runtime turns
+  working once the node's login check passes. Where it is encrypted
+  depends on where the portal runs (`web/lib/seal-inline.ts`), the first
+  that works:
+  1. **In Axe Desktop** (the Control Plane in a canvas browser pane): you
+     type the value in the dialog and Desktop seals it with its own sealing
+     code, so this works on a plain `http` server too. Desktop offers this
+     only to the connected server's Control Plane page
+     ([Desktop](desktop.md#the-control-plane-in-a-pane)).
+  2. **In a browser on HTTPS or `localhost`** (a secure context): you type
+     the value in the dialog and the page seals it with the browser's
+     WebCrypto, using the same code as the form page
+     ([`packages/sealed-form`](../../../packages/sealed-form/README.md)).
+  3. **In a browser on plain `http`** (a LAN name such as `axe.lan`, which
+     browsers give no WebCrypto): the dialog links the form page instead.
+     Put the value there, copy the sealed reply it gives and paste it into
+     the dialog's *Sealed reply* box.
+
+  In 1 and 2, **Use the sealed form page instead** switches to 3.
 - A device login: `device`, the sign-in `url` and, for Codex, the one-time
   `code` the CLI printed (`output` has the whole text). Claude's web sign-in
   and Antigravity's Google sign-in also return a `form` for the code the
-  sign-in page shows.
+  sign-in page shows. A device login started again while it still runs
+  (the dialog closed and opened, an answer that came too late) returns that
+  login, its link and code (and a new form for the code), with `text`
+  starting "A sign-in of runtime <name> is already running".
 
 Without `"via"`, the login is sent through Telegram from `bot` as before
 (`axe runtimes login <runtime> --method <m> --bot <b>`).

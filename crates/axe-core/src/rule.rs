@@ -1,9 +1,12 @@
-//! Selection rules: server rows that pick the harness, model and effort of a
-//! run. A rule matches a task or bot on any of workload, repo, goal, label, bot
-//! and owner (none set: the default) and holds an ordered `use` list. At claim
-//! the most specific matching rule wins, then the higher priority, then the
-//! newer rule; the node walks its `use` list for the first harness it can
-//! run (`dispatch.rs`). Every edit is a row in `rule_events`.
+//! Selection rules: server rows that pick where a run goes, on which
+//! runtime, with which model and effort. A rule matches a task or bot on any
+//! of workload, repo, goal, label, bot and owner (none set: the default) and
+//! holds an ordered `use` list; the most specific matching rule wins, then
+//! the higher priority, then the newer rule. Its list resolves to ordered
+//! (node, runtime) tuples ([`crate::placement`]): an entry `node/runtime` is
+//! one tuple, a bare `harness` (or runtime name) every such runtime on the
+//! subject's allowed nodes. The first usable tuple runs it. Every edit is a
+//! row in `rule_events`.
 //!
 //! A rule has an owner (`rules.owner`): none is the human owner's (every
 //! rule from before v49, and any the owner adds); `bot:<name>` is a rule a
@@ -48,81 +51,8 @@ pub(crate) fn migrate_owner(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
-/// v60: `rules.on_nodes`, the ordered Stage 1 node targets of a rule
-/// (`--on`, store doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md
-/// §2.2; `NULL`: a Stage 2 rule only). Additive, but a v59 binary cannot
-/// read a rule with `node=` / `node-label=` keys or one with only `--on`
-/// (no `use` entries): going back to v59 means removing those first.
-pub(crate) fn migrate_on_nodes(tx: &Transaction) -> Result<()> {
-    if !db::has_column(tx, "rules", "on_nodes")? {
-        tx.execute_batch("ALTER TABLE rules ADD COLUMN on_nodes TEXT")?;
-    }
-    Ok(())
-}
-
-/// The match keys a bot's own rule may set besides `owner=bot:<itself>`
-/// (`node` only for one of its allowed nodes, checked by the caller).
-pub const BOT_RULE_KEYS: [&str; 4] = ["label", "workload", "repo", "node"];
-
-/// One Stage 1 node target of an `--on` rule: a node id, `label:KEY` or
-/// `label:KEY=VALUE` (every node carrying that label, by name), or `any`
-/// (every node). Stored as written, normalized ([`parse_on`]).
-pub fn parse_on(target: &str) -> Result<String> {
-    let t = target.trim();
-    if t == "any" {
-        return Ok("any".into());
-    }
-    if let Some(label) = t.strip_prefix("label:") {
-        crate::node_bind::check_label(label)?;
-        return Ok(format!("label:{label}"));
-    }
-    crate::node_bind::parse_placement(t)
-        .with_context(|| format!("--on {t:?}: want a node id, label:KEY[=VALUE] or any"))
-}
-
-/// Whether node label `want` (`KEY` or `KEY=VALUE`) holds on a node with
-/// `labels`.
-pub fn label_matches(want: &str, labels: &[String]) -> bool {
-    match want.split_once('=') {
-        Some(_) => labels.iter().any(|l| l == want),
-        None => labels
-            .iter()
-            .any(|l| l == want || l.split_once('=').is_some_and(|(k, _)| k == want)),
-    }
-}
-
-/// A node as Stage 1 sees it: its principal (`node:<id>`) and labels.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NodeInfo {
-    pub node: String,
-    pub labels: Vec<String>,
-}
-
-/// Expands `on` targets over `nodes` (every enrolled node, by name) in
-/// target order, each node once, kept only when in `allowed` (G3).
-pub fn expand_on(on: &[String], nodes: &[NodeInfo], allowed: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut push = |n: &str| {
-        if allowed.iter().any(|a| a == n) && !out.iter().any(|o| o == n) {
-            out.push(n.to_string());
-        }
-    };
-    for t in on {
-        if t == "any" {
-            // Allowed order for `any`: the owner's preference.
-            for a in allowed {
-                push(a);
-            }
-        } else if let Some(label) = t.strip_prefix("label:") {
-            for n in nodes.iter().filter(|n| label_matches(label, &n.labels)) {
-                push(&n.node);
-            }
-        } else {
-            push(t);
-        }
-    }
-    out
-}
+/// The match keys a bot's own rule may set besides `owner=bot:<itself>`.
+pub const BOT_RULE_KEYS: [&str; 3] = ["label", "workload", "repo"];
 
 /// Whether match `m` is confined strictly to bot `owner` (`bot:<name>`)'s own
 /// area: either its own bot runs (`bot=<name>`, no `owner=`) or its own task
@@ -144,22 +74,13 @@ pub fn in_bot_area(owner: &str, m: &Match) -> bool {
 /// work, another bot, or every task as the default rule does). `None`: it may.
 pub fn check_bot_rule(owner: &str, r: &NewRule) -> Option<String> {
     let m = &r.matcher;
-    if !r.on.is_empty() {
-        // OD-1: node selection is the owner's (G3).
-        return Some(format!(
-            "--on node rules are the owner's alone, not {owner}'s; a bot may add a node=<N> --use rule for one of its allowed nodes"
-        ));
-    }
-    if m.node_label.is_some() {
-        return Some("a bot's rule may match node=<N> but not node-label=".into());
-    }
     let bot_name = owner.strip_prefix("bot:").filter(|n| !n.is_empty());
     if let Some(name) = bot_name {
         if m.bot.as_deref() == Some(name) && m.owner.is_none() {
             let other: Vec<&str> = m
                 .keys()
                 .iter()
-                .filter(|(k, v)| v.is_some() && *k != "bot" && *k != "node")
+                .filter(|(k, v)| v.is_some() && *k != "bot")
                 .map(|(k, _)| *k)
                 .collect();
             if !other.is_empty() {
@@ -214,20 +135,10 @@ pub struct Match {
     pub bot: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
-    /// Stage 2 only: the node the run is placed on (`node:<id>`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node: Option<String>,
-    /// Stage 2 only: a label of that node (`KEY` or `KEY=VALUE`).
-    #[serde(
-        default,
-        rename = "node-label",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub node_label: Option<String>,
 }
 
 impl Match {
-    fn keys(&self) -> [(&'static str, Option<&String>); 8] {
+    fn keys(&self) -> [(&'static str, Option<&String>); 6] {
         [
             ("workload", self.workload.as_ref()),
             ("repo", self.repo.as_ref()),
@@ -235,24 +146,7 @@ impl Match {
             ("label", self.label.as_ref()),
             ("bot", self.bot.as_ref()),
             ("owner", self.owner.as_ref()),
-            ("node", self.node.as_ref()),
-            ("node-label", self.node_label.as_ref()),
         ]
-    }
-
-    /// Whether it names a node key (`node=`, `node-label=`).
-    pub fn names_node(&self) -> bool {
-        self.node.is_some() || self.node_label.is_some()
-    }
-
-    /// Without its node keys: what an older node parses (its `Match`
-    /// refuses unknown keys).
-    pub fn without_node(&self) -> Match {
-        Match {
-            node: None,
-            node_label: None,
-            ..self.clone()
-        }
     }
 
     /// Number of keys set: more is more specific.
@@ -272,11 +166,10 @@ impl Match {
             "label" => &mut self.label,
             "bot" => &mut self.bot,
             "owner" => &mut self.owner,
-            "node" => &mut self.node,
-            "node-label" | "node_label" => &mut self.node_label,
-            _ => bail!(
-                "match key {key:?}: expected workload, repo, goal, label, bot, owner, node or node-label"
+            "node" | "node-label" | "node_label" => bail!(
+                "match key {key:?} was removed: name the node in the use entry instead (--use <node>/<runtime>)"
             ),
+            _ => bail!("match key {key:?}: expected workload, repo, goal, label, bot or owner"),
         };
         if slot.is_some() {
             bail!("match key {key:?} given twice");
@@ -305,22 +198,7 @@ impl Match {
                 bail!("match owner: \"none\" is not an owner");
             }
         }
-        if let Some(n) = &self.node {
-            crate::node_bind::parse_placement(n)?;
-        }
-        if let Some(l) = &self.node_label {
-            crate::node_bind::check_label(l)?;
-        }
         Ok(())
-    }
-
-    /// The match with its node in stored form (`node:<id>`).
-    pub fn normalized(&self) -> Result<Match> {
-        let mut m = self.clone();
-        if let Some(n) = &self.node {
-            m.node = Some(crate::node_bind::parse_placement(n)?);
-        }
-        Ok(m)
     }
 
     pub fn matches(&self, s: &Subject) -> bool {
@@ -335,11 +213,6 @@ impl Match {
             && within(&self.label, &s.labels)
             && eq(&self.bot, &s.bot)
             && eq(&self.owner, &s.owner)
-            && eq(&self.node, &s.node)
-            && self
-                .node_label
-                .as_ref()
-                .is_none_or(|l| label_matches(l, &s.node_labels))
     }
 }
 
@@ -358,16 +231,25 @@ impl fmt::Display for Match {
     }
 }
 
-/// One `use` entry: `target[:model[:effort]]`; an empty part is the
-/// harness's own default. A model may name its provider,
-/// `provider/model` (`deepseek/deepseek-flash`, a [`crate::provider`] row):
-/// the entry then runs only on a runtime holding a working login for that
-/// provider ([`Use::fits`]).
+/// One `use` entry: `[node/]target[:model[:effort]]`; an empty part is the
+/// harness's own default. `node/runtime` is one (node, runtime) tuple; a
+/// bare target stands for every runtime it names on the subject's allowed
+/// nodes, in allowed-node order ([`crate::placement`]). A model may name
+/// its provider, `provider/model` (`deepseek/deepseek-flash`, a
+/// [`crate::provider`] row): the entry then runs only on a runtime holding
+/// a working login for that provider ([`Use::fits`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Use {
-    /// A harness or, on a stored rule, an exact runtime name. Keep the
-    /// wire key: older nodes skip a name they do not serve.
+    /// The node of a tuple entry (its id, as `axe node list` shows it);
+    /// `None`: every allowed node. Never sent to a node: the server
+    /// projects a list onto the asking node first
+    /// ([`crate::runtime_config::Layers::of_task_on`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    /// A harness or, on a stored rule, an exact runtime name (or the agent
+    /// template a runtime runs, `claude`). Keep the wire key: older nodes
+    /// skip a name they do not serve.
     pub harness: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -392,13 +274,39 @@ impl Use {
     /// Other use layers still require a harness in FromStr.
     pub fn rule_entry(s: &str) -> Self {
         let mut parts = s.splitn(3, ':');
-        let harness = parts.next().unwrap_or_default().to_string();
+        let head = parts.next().unwrap_or_default();
+        let (node, harness) = match head.split_once('/') {
+            Some((n, h)) => (Some(n.to_string()), h.to_string()),
+            None => (None, head.to_string()),
+        };
         let part = |p: Option<&str>| p.filter(|p| !p.is_empty()).map(String::from);
         Self {
+            node,
             harness,
             model: part(parts.next()),
             effort: part(parts.next()),
         }
+    }
+
+    /// Whether it names a node (`node/runtime`, an explicit tuple).
+    pub fn is_tuple(&self) -> bool {
+        self.node.is_some()
+    }
+
+    /// The same entry on node `node` (`None`: on every allowed node).
+    pub fn on_node(&self, node: Option<&str>) -> Self {
+        Self {
+            node: node.map(String::from),
+            ..self.clone()
+        }
+    }
+
+    /// Whether it names a runtime (or an agent template) rather than a
+    /// harness: a pick of one runtime, whose model and effort, when it
+    /// sets neither, come from the list's first entry for its harness
+    /// ([`crate::runtime_config::RuntimeConfig::with`]).
+    pub fn names_runtime(&self) -> bool {
+        !crate::harness::known(&self.harness)
     }
 
     /// Harness names always retain their original meaning, even if a
@@ -410,6 +318,7 @@ impl Use {
     /// Once selected, CLI arguments and model handling use the actual harness.
     pub fn on_harness(&self, harness: &str) -> Self {
         Self {
+            node: None,
             harness: harness.into(),
             model: self.model.clone(),
             effort: self.effort.clone(),
@@ -417,24 +326,44 @@ impl Use {
     }
 
     fn checked_on(&self, runtimes: &[Value]) -> Result<Self> {
-        if crate::harness::known(&self.harness) {
-            return self.checked();
+        if let Some(n) = &self.node {
+            check_node_part(n)?;
         }
+        if crate::harness::known(&self.harness) {
+            return Ok(self.checked()?.on_node(self.node.as_deref()));
+        }
+        // A tuple's runtime is checked on its node when that node reported
+        // runtimes (`node` on each listed runtime), else on every node.
+        let on_node = |r: &&Value| {
+            self.node.as_deref().is_none_or(|n| {
+                r["node"]
+                    .as_str()
+                    .is_none_or(|rn| crate::node_bind::dispatcher_of(rn).unwrap_or(rn) == n)
+            })
+        };
         let mut harnesses = runtimes
             .iter()
-            .filter(|r| r["name"] == self.harness && r["pending"] != true)
+            .filter(on_node)
+            .filter(|r| {
+                (r["name"] == self.harness || r["agent"] == self.harness) && r["pending"] != true
+            })
             .filter_map(|r| r["harness"].as_str());
-        let harness = harnesses.next().with_context(|| {
-            format!(
+        let harness = harnesses.next().with_context(|| match &self.node {
+            Some(n) => format!(
+                "node {n} has no runtime {:?} (see axe runtimes list)",
+                self.harness
+            ),
+            None => format!(
                 "unknown harness or runtime {:?} (see axe runtimes list)",
                 self.harness
-            )
+            ),
         })?;
         if harnesses.any(|h| h != harness) {
             bail!("runtime {:?} has different harnesses across nodes; scope the rule to an owner or bot", self.harness);
         }
         let mut checked = self.on_harness(harness).checked()?;
         checked.harness.clone_from(&self.harness);
+        checked.node.clone_from(&self.node);
         Ok(checked)
     }
 
@@ -514,9 +443,15 @@ impl Use {
         self.fits_runtime("", harness, providers)
     }
 
+    /// [`Use::fits`] for runtime `name`; an entry naming that runtime with
+    /// no model fits it whatever its logins (it runs the runtime's own
+    /// default model, [`crate::runtime_config::RuntimeConfig::entry_on`]).
     pub fn fits_runtime(&self, name: &str, harness: &str, providers: &[&str]) -> bool {
         if !self.targets(name, harness) {
             return false;
+        }
+        if self.harness == name && self.names_runtime() && self.model.is_none() {
+            return true;
         }
         match self.provider() {
             Some(p) => providers.contains(&p.id),
@@ -569,10 +504,19 @@ impl FromStr for Use {
     type Err = anyhow::Error;
     fn from_str(s: &str) -> Result<Self> {
         let mut u = Self::rule_entry(s);
+        if let Some(n) = &u.node {
+            check_node_part(n).with_context(|| format!("use {s:?}"))?;
+            // A tuple names a runtime (checked against its node when saved)
+            // or a harness.
+            if u.names_runtime() {
+                check_runtime_part(&u).with_context(|| format!("use {s:?}"))?;
+                return Ok(u);
+            }
+        }
         // Best effort here, as stored lists are read back through this too;
         // writes go through [`Use::checked`], which rejects.
         if let Ok(checked) = u.checked() {
-            u = checked;
+            u = checked.on_node(u.node.as_deref());
         }
         u.validate().with_context(|| format!("use {s:?}"))?;
         Ok(u)
@@ -581,6 +525,9 @@ impl FromStr for Use {
 
 impl fmt::Display for Use {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(n) = &self.node {
+            write!(f, "{n}/")?;
+        }
         f.write_str(&self.harness)?;
         match (&self.model, &self.effort) {
             (None, None) => Ok(()),
@@ -588,6 +535,33 @@ impl fmt::Display for Use {
             (m, Some(e)) => write!(f, ":{}:{e}", m.as_deref().unwrap_or_default()),
         }
     }
+}
+
+/// The node part of a tuple entry: a node id as `axe node list` shows it.
+fn check_node_part(n: &str) -> Result<()> {
+    let ok = !n.is_empty()
+        && n.len() <= 128
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if !ok {
+        bail!("invalid node {n:?} in use entry: want <node>/<runtime>, the node id as axe node list shows it");
+    }
+    Ok(())
+}
+
+/// The runtime, model and effort parts of a tuple naming a runtime.
+fn check_runtime_part(u: &Use) -> Result<()> {
+    if u.harness.is_empty() {
+        bail!("a use entry <node>/<runtime> needs a runtime");
+    }
+    check_param("runtime", &u.harness)?;
+    if let Some(m) = &u.model {
+        check_param("model", m)?;
+    }
+    if let Some(e) = &u.effort {
+        check_param("effort", e)?;
+    }
+    Ok(())
 }
 
 /// A `use` list as one string, `codex:gpt-5:high,claude-code` (entries hold
@@ -622,10 +596,6 @@ pub struct NewRule {
     pub uses: Vec<Use>,
     #[serde(default)]
     pub priority: i64,
-    /// Stage 1: the ordered node targets (`--on`, [`parse_on`]); the
-    /// owner's alone (OD-1).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub on: Vec<String>,
 }
 
 impl NewRule {
@@ -641,29 +611,15 @@ impl NewRule {
     /// Resolve exact names only against the node's reported runtimes.
     pub fn checked_on(&self, runtimes: &[Value]) -> Result<NewRule> {
         self.matcher.validate()?;
-        if self.uses.is_empty() && self.on.is_empty() {
-            bail!("a rule needs at least one use entry (--use) or node target (--on)");
-        }
-        // No circularity (§2.2): Stage 1 picks the node Stage 2 matches on.
-        if !self.on.is_empty() && self.matcher.names_node() {
-            bail!("a rule with --on cannot match node= or node-label= (Stage 1 picks the node)");
-        }
-        let mut on: Vec<String> = Vec::new();
-        for t in &self.on {
-            let t = parse_on(t)?;
-            if on.contains(&t) {
-                bail!("--on {t} given twice");
-            }
-            on.push(t);
+        if self.uses.is_empty() {
+            bail!("a rule needs at least one use entry (--use)");
         }
         Ok(NewRule {
-            matcher: self.matcher.normalized()?,
             uses: self
                 .uses
                 .iter()
                 .map(|u| u.checked_on(runtimes))
                 .collect::<Result<_>>()?,
-            on,
             ..self.clone()
         })
     }
@@ -682,26 +638,9 @@ pub struct Rule {
     /// The bot whose rule it is (`bot:<name>`); none: the human owner's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
-    /// Stage 1 node targets (`--on`); empty: a Stage 2 rule only.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub on: Vec<String>,
 }
 
 impl Rule {
-    /// Whether it takes part in Stage 2 (runtime selection): it has `use`
-    /// entries.
-    pub fn stage2(&self) -> bool {
-        !self.uses.is_empty()
-    }
-
-    /// What an older node parses: no node keys in its match.
-    pub fn for_wire(&self) -> Rule {
-        Rule {
-            matcher: self.matcher.without_node(),
-            ..self.clone()
-        }
-    }
-
     /// Names the rule on runs and in notes: `rule:<id> (<match>)`.
     pub fn key(&self) -> String {
         format!("rule:{} ({})", self.id, self.matcher)
@@ -724,38 +663,14 @@ pub struct Subject {
     pub labels: Vec<String>,
     pub bot: Option<String>,
     pub owner: Option<String>,
-    /// Stage 2: the node the run is placed on (`node:<id>`), if known.
-    pub node: Option<String>,
-    /// That node's labels.
-    pub node_labels: Vec<String>,
 }
 
-/// The Stage 2 rule that applies (one with `use` entries): most specific,
-/// then highest priority, then newest. A bot is matched only by rules that
-/// name a bot.
+/// The rule that applies: most specific, then highest priority, then
+/// newest. A bot is matched only by rules that name a bot.
 pub fn select<'a>(rules: &'a [Rule], s: &Subject) -> Option<&'a Rule> {
     rules
         .iter()
-        .filter(|r| {
-            r.stage2() && r.matcher.matches(s) && (s.bot.is_none() || r.matcher.bot.is_some())
-        })
-        .max_by_key(|r| (r.matcher.specificity(), r.priority, r.id))
-}
-
-/// The Stage 1 rule that applies (one with `--on` targets): most specific,
-/// then highest priority, then newest. Unlike [`select`], a rule naming no
-/// bot (`--default --on ...`) applies to bots too: node order is fleet
-/// policy (Walkthrough A). Node keys never take part (refused on such
-/// rules).
-pub fn select_on<'a>(rules: &'a [Rule], s: &Subject) -> Option<&'a Rule> {
-    let s = Subject {
-        node: None,
-        node_labels: Vec::new(),
-        ..s.clone()
-    };
-    rules
-        .iter()
-        .filter(|r| !r.on.is_empty() && r.matcher.matches(&s))
+        .filter(|r| r.matcher.matches(s) && (s.bot.is_none() || r.matcher.bot.is_some()))
         .max_by_key(|r| (r.matcher.specificity(), r.priority, r.id))
 }
 
@@ -773,17 +688,13 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Rule> {
         priority: r.get(3)?,
         created_at: r.get(4)?,
         owner: r.get(5)?,
-        on: match r.get::<_, Option<String>>(6)? {
-            Some(raw) => parse(6, raw)?,
-            None => Vec::new(),
-        },
     })
 }
 
 /// Rules in the order they win: most specific first, then priority, then newest.
 pub fn list(conn: &Connection) -> Result<Vec<Rule>> {
     let mut rules: Vec<Rule> = conn
-        .prepare("SELECT id, matcher, uses, priority, created_at, owner, on_nodes FROM rules")?
+        .prepare("SELECT id, matcher, uses, priority, created_at, owner FROM rules")?
         .query_map([], row)?
         .collect::<rusqlite::Result<_>>()?;
     rules.sort_by_key(|r| std::cmp::Reverse((r.matcher.specificity(), r.priority, r.id)));
@@ -792,7 +703,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Rule>> {
 
 pub fn get(conn: &Connection, id: i64) -> Result<Rule> {
     conn.query_row(
-        "SELECT id, matcher, uses, priority, created_at, owner, on_nodes FROM rules WHERE id=?1",
+        "SELECT id, matcher, uses, priority, created_at, owner FROM rules WHERE id=?1",
         [id],
         row,
     )
@@ -839,20 +750,15 @@ fn insert(
             return Err(db::Forbidden(why).into());
         }
     }
-    let on = match r.on.is_empty() {
-        true => None,
-        false => Some(serde_json::to_string(&r.on)?),
-    };
     conn.execute(
-        "INSERT INTO rules(matcher,uses,priority,created_at,owner,on_nodes)
-         VALUES (?1,?2,?3,?4,?5,?6)",
+        "INSERT INTO rules(matcher,uses,priority,created_at,owner)
+         VALUES (?1,?2,?3,?4,?5)",
         params![
             serde_json::to_string(&r.matcher)?,
             serde_json::to_string(&r.uses)?,
             r.priority,
             db::now(),
             owner,
-            on
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -933,6 +839,215 @@ pub fn add_owned(
     Ok(rule)
 }
 
+/// The rule that is bot `name`'s own list: match exactly `bot=<name>`
+/// (highest priority, then newest), if any.
+pub fn bot_rule(conn: &Connection, name: &str) -> Result<Option<Rule>> {
+    Ok(list(conn)?
+        .into_iter()
+        .filter(|r| r.matcher.bot.as_deref() == Some(name) && r.matcher.specificity() == 1)
+        .max_by_key(|r| (r.priority, r.id)))
+}
+
+/// A list's first choice and the next runtime it names after it, as
+/// screens name them (primary, backup): the targets of its entries.
+pub fn first_targets(uses: &[Use]) -> (Option<String>, Option<String>) {
+    let first = uses.first().map(|u| u.harness.clone());
+    let next = uses
+        .iter()
+        .filter(|u| u.names_runtime())
+        .map(|u| &u.harness)
+        .find(|h| Some(*h) != first.as_ref())
+        .cloned();
+    (first, next)
+}
+
+/// Replaces rule `id`'s `use` list (`uses`, already checked) in the
+/// caller's transaction, logging an `edited` event with `why`.
+pub fn set_uses(conn: &Connection, actor: &Actor, id: i64, uses: &[Use], why: &str) -> Result<()> {
+    if uses.is_empty() {
+        bail!("a rule needs at least one use entry");
+    }
+    let old = get(conn, id)?;
+    if old.uses == uses {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE rules SET uses=?2 WHERE id=?1",
+        params![id, serde_json::to_string(uses)?],
+    )?;
+    audit(
+        conn,
+        Some(id),
+        actor,
+        "edited",
+        &json!({"why": why, "from": join_uses(&old.uses), "to": join_uses(uses)}),
+    )?;
+    Ok(())
+}
+
+/// Where [`put_bot_target`] puts a bot's runtime in its own rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Put {
+    /// Before every entry (`axe bot add --agent`: the primary goes before
+    /// the rule's entries, as it did beside them).
+    Prepend,
+    /// In place of the first choice's leading entries when they pin a
+    /// runtime, else before them (`bot set --agent`).
+    Primary,
+    /// Right after them (`bot set --backup`): the runtime after the primary
+    /// is the backup; entries already listed stay as later fallbacks.
+    Backup,
+}
+
+/// Puts `target` (a runtime or agent template) as a bare entry (so it
+/// stands for that runtime on each of the bot's allowed nodes) into bot
+/// `bot`'s own rule ([`bot_rule`], created with match `bot=<bot>` when it
+/// has none), at `at`. Its other entries for `target` go. Returns whether
+/// the list changed.
+pub fn put_bot_target(
+    conn: &Connection,
+    actor: &Actor,
+    bot: &str,
+    target: &str,
+    at: Put,
+    why: &str,
+) -> Result<bool> {
+    let entry = Use {
+        node: None,
+        harness: target.to_string(),
+        model: None,
+        effort: None,
+    };
+    let Some(rule) = bot_rule(conn, bot)? else {
+        let m = Match {
+            bot: Some(bot.to_string()),
+            ..Match::default()
+        };
+        insert(
+            conn,
+            actor,
+            &NewRule {
+                matcher: m,
+                uses: vec![entry],
+                priority: 0,
+            },
+            None,
+            "added",
+        )?;
+        return Ok(true);
+    };
+    let (first, _) = first_targets(&rule.uses);
+    let rest: Vec<Use> = rule
+        .uses
+        .iter()
+        .filter(|u| u.harness != target)
+        .cloned()
+        .collect();
+    // The first choice's leading entries (one per node for a tuple list).
+    let lead = rest
+        .iter()
+        .take_while(|u| Some(&u.harness) == first.as_ref())
+        .count();
+    // A primary replaces a runtime pin; a harness entry (the rule's own
+    // model choice) stays, after it.
+    let pinned = rest[..lead].iter().all(Use::names_runtime);
+    let mut out: Vec<Use> = Vec::new();
+    match at {
+        Put::Prepend => {
+            out.push(entry);
+            out.extend(rest);
+        }
+        Put::Primary => {
+            out.push(entry);
+            out.extend(rest[if pinned { lead } else { 0 }..].iter().cloned());
+        }
+        Put::Backup => {
+            out.extend(rest[..lead].iter().cloned());
+            out.push(entry);
+            out.extend(rest[lead..].iter().cloned());
+        }
+    }
+    let changed = out != rule.uses;
+    if changed {
+        set_uses(conn, actor, rule.id, &out, why)?;
+    }
+    Ok(changed)
+}
+
+/// Drops `target`'s entries from bot `bot`'s own rule ([`bot_rule`]), the
+/// rule's other entries kept; a rule left empty goes. Returns whether it
+/// changed.
+pub fn drop_bot_target(
+    conn: &Connection,
+    actor: &Actor,
+    bot: &str,
+    target: &str,
+    why: &str,
+) -> Result<bool> {
+    let Some(rule) = bot_rule(conn, bot)? else {
+        return Ok(false);
+    };
+    let out: Vec<Use> = rule
+        .uses
+        .iter()
+        .filter(|u| u.harness != target)
+        .cloned()
+        .collect();
+    if out.len() == rule.uses.len() {
+        return Ok(false);
+    }
+    if out.is_empty() {
+        conn.execute("DELETE FROM rules WHERE id=?1", [rule.id])?;
+        audit(
+            conn,
+            Some(rule.id),
+            actor,
+            "removed",
+            &serde_json::to_value(&rule)?,
+        )?;
+        return Ok(true);
+    }
+    set_uses(conn, actor, rule.id, &out, why)?;
+    Ok(true)
+}
+
+/// Moves bot `bot`'s own rule's tuples on `from` (`node:<id>`) to `to`
+/// (a one-node move, `axe bot set --node`).
+pub fn move_bot_tuples(
+    conn: &Connection,
+    actor: &Actor,
+    bot: &str,
+    from: &str,
+    to: &str,
+) -> Result<()> {
+    let (Some(from), Some(to)) = (
+        crate::node_bind::dispatcher_of(from),
+        crate::node_bind::dispatcher_of(to),
+    ) else {
+        return Ok(());
+    };
+    let Some(rule) = bot_rule(conn, bot)? else {
+        return Ok(());
+    };
+    let mut out: Vec<Use> = Vec::new();
+    for u in &rule.uses {
+        let u = match u.node.as_deref() {
+            Some(n) if n == from => u.on_node(Some(to)),
+            _ => u.clone(),
+        };
+        if !out.contains(&u) {
+            out.push(u);
+        }
+    }
+    set_uses(
+        conn,
+        actor,
+        rule.id,
+        &out,
+        &format!("bot {bot} moved to node {to}"),
+    )
+}
+
 /// Removes a rule and logs a `removed` event holding what it was.
 pub fn remove(conn: &mut Connection, actor: &Actor, id: i64) -> Result<Rule> {
     remove_owned(conn, actor, id, None)
@@ -993,7 +1108,7 @@ pub fn events(conn: &Connection, before: i64) -> Result<Vec<Value>> {
 }
 
 /// The one-time import of a node's config rules. The first call writes
-/// the `import` event and, when no rule is stored yet, the rules (each with an
+/// the `import` event and, when no rule but bots' own is stored yet, the rules (each with an
 /// `imported` event); every later call changes nothing. Returns the import
 /// event's body.
 pub fn import(conn: &Connection, actor: &Actor, rules: &[NewRule], source: &str) -> Result<Value> {
@@ -1013,7 +1128,9 @@ pub fn import(conn: &Connection, actor: &Actor, rules: &[NewRule], source: &str)
         .iter()
         .map(NewRule::checked)
         .collect::<Result<Vec<_>>>()?;
-    let present: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM rules)", [], |r| r.get(0))?;
+    // A bot's own rule (its runtimes, from `bot add`) is not a selection
+    // rule the config's would clash with.
+    let present = list(conn)?.iter().any(|r| r.matcher.bot.is_none());
     let mut ids = Vec::new();
     if !present {
         for r in &rules {
@@ -1048,17 +1165,27 @@ pub fn task_subject(conn: &Connection, id: i64) -> Result<Subject> {
         labels: t.labels,
         bot: None,
         owner: t.owner,
-        node: None,
-        node_labels: Vec::new(),
     })
 }
 
 /// The subject of bot `name`: its name and repos.
+///
+/// Reads the bot's row only: the scheduler places a ready bot several
+/// times a second, and [`crate::bot::get`] also counts its runs and events
+/// (task 4276). A missing name still errors as `bot::get` does.
 pub fn bot_subject(conn: &Connection, name: &str) -> Result<Subject> {
-    let b = crate::bot::get(conn, name)?;
+    let row: Option<Option<String>> = conn
+        .query_row("SELECT repos FROM bots WHERE name=?1", [name], |r| r.get(0))
+        .optional()?;
+    let Some(repos) = row else {
+        crate::bot::get(conn, name)?;
+        bail!("bot {name} not found");
+    };
     Ok(Subject {
-        repos: b.repos.unwrap_or_default(),
-        bot: Some(b.name),
+        repos: repos
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default(),
+        bot: Some(name.to_string()),
         ..Subject::default()
     })
 }
@@ -1073,7 +1200,6 @@ mod tests {
             matcher.set(p).unwrap();
         }
         Rule {
-            on: Vec::new(),
             id,
             matcher,
             uses: uses.iter().map(|u| u.parse().unwrap()).collect(),
@@ -1142,6 +1268,7 @@ mod tests {
             "antigravity:gemini-4-neon-medium"
         );
         let bad = Use {
+            node: None,
             harness: "antigravity".into(),
             model: Some("gemini-4-carbon".into()),
             effort: Some("xhigh".into()),
@@ -1155,7 +1282,6 @@ mod tests {
         );
         assert!(checked_uses(&["antigravity:gemini-4-carbon:xhigh"]).is_err());
         let rule = NewRule {
-            on: Vec::new(),
             matcher: Match::default(),
             uses: vec![Use {
                 model: Some("neon".into()),
@@ -1217,6 +1343,31 @@ mod tests {
         );
         assert!("codex:a b".parse::<Use>().is_err());
         assert!("codex:m:$(x)".parse::<Use>().is_err());
+        // `node/runtime` is one tuple; `node/harness` a harness on one node.
+        let u: Use = "mac/claude-1:opus:high".parse().unwrap();
+        assert_eq!(u.node.as_deref(), Some("mac"));
+        assert_eq!(u.harness, "claude-1");
+        assert!(u.is_tuple() && u.names_runtime());
+        assert_eq!(u.to_string(), "mac/claude-1:opus:high");
+        let u: Use = "vm-2/codex::high".parse().unwrap();
+        assert_eq!(
+            (u.node.as_deref(), u.harness.as_str()),
+            (Some("vm-2"), "codex")
+        );
+        assert!(!u.names_runtime());
+        assert_eq!(u.to_string(), "vm-2/codex::high");
+        assert_eq!(u.on_node(None).to_string(), "codex::high");
+        // A provider model keeps its slash.
+        let u: Use = "mac/claude-code:deepseek/deepseek-flash".parse().unwrap();
+        assert_eq!(u.model.as_deref(), Some("deepseek/deepseek-flash"));
+        assert!("/claude-1".parse::<Use>().is_err(), "a tuple needs a node");
+        assert!("mac/".parse::<Use>().is_err(), "and a runtime");
+        assert!("m a c/claude-1".parse::<Use>().is_err());
+        // Its wire form names the node only when set.
+        assert_eq!(
+            serde_json::to_value("codex".parse::<Use>().unwrap()).unwrap(),
+            serde_json::json!({"harness": "codex"})
+        );
     }
 
     /// A model may name its provider: the entry then needs that provider's
@@ -1300,6 +1451,15 @@ mod tests {
         bad.set("workload=nope").unwrap();
         assert!(bad.validate().is_err());
         assert_eq!(Match::default().to_string(), "default");
+        // The two-stage node keys are gone: name the node in the entry.
+        for k in ["node=mac", "node-label=local"] {
+            let e = Match::default().set(k).unwrap_err().to_string();
+            assert!(e.contains("--use <node>/<runtime>"), "{k}: {e}");
+        }
+        assert!(
+            serde_json::from_value::<Match>(serde_json::json!({"node": "node:mac"})).is_err(),
+            "a stored match never has one"
+        );
     }
 
     fn conn() -> Connection {
@@ -1311,7 +1471,6 @@ mod tests {
     fn new(m: &[&str], uses: &[&str], priority: i64) -> NewRule {
         let r = rule(0, m, uses, priority);
         NewRule {
-            on: Vec::new(),
             matcher: r.matcher,
             uses: r.uses,
             priority,

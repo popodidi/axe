@@ -2,7 +2,9 @@
  * A one-shot connection test (first-run Connect, Settings' Test
  * connection): the same handshake the bridge runs, without a socket.
  * `GET /healthz` (offline vs alive), `GET /api/version` with
- * `x-axe-protocol` (426 or no overlap: client or server too old), then
+ * `x-axe-protocol` (426, no overlap or outside `desktop_compat`: client or
+ * server too old; Axe Edge and a stable server on another protocol:
+ * `use_stable`, `desktop-compat.ts`), then
  * `GET /api/chats` with the key (401: the key is wrong). A compatible
  * server that lacks some capabilities is `connected` with them listed as
  * `missing`: those features degrade, nothing blocks. The key is used for
@@ -12,7 +14,8 @@
  */
 import type { ServerVersion } from "../../shared/api-types";
 import type { ProbeResult } from "../../shared/profiles";
-import { CAP, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat } from "../../shared/protocol";
+import { CAP, DESKTOP_PROTOCOL, PROTOCOL_HEADER } from "../../shared/protocol";
+import { refusal, type AppGate } from "../../shared/desktop-compat";
 import type { BridgeConfig } from "./client-bridge";
 
 /** Features the HUD uses, by capability. */
@@ -54,7 +57,7 @@ export function networkReason(e: unknown): string {
   return parts.join(": ") || "unknown error";
 }
 
-export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fetch, timeoutMs = 8000): Promise<ProbeResult> {
+export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fetch, timeoutMs = 8000, app: AppGate | null = null): Promise<ProbeResult> {
   const host = hostOf(cfg.serverUrl);
   const out: ProbeResult = { status: "offline", host, serverVersion: "", serverProtocol: 0, capabilities: [], missing: [] };
   const headers: Record<string, string> = { [PROTOCOL_HEADER]: String(DESKTOP_PROTOCOL) };
@@ -86,11 +89,8 @@ export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fe
     out.serverVersion = ver.version;
     out.serverProtocol = ver.protocol ?? 0;
     out.capabilities = Array.isArray(ver.capabilities) ? ver.capabilities.filter((c) => typeof c === "string") : [];
-    const c = compat(ver);
-    if (!c.ok)
-      return c.reason === "client_too_old"
-        ? { ...out, status: "client_too_old", detail: `Server ${host} requires protocol ≥ ${c.need} (Desktop speaks ${DESKTOP_PROTOCOL})` }
-        : { ...out, status: "server_too_old", detail: `Server ${host} runs older protocol ${c.have} (${ver.version}); Desktop needs ≥ ${DESKTOP_PROTOCOL}. Update the server to continue.` };
+    const no = refusal(ver, host, app);
+    if (no) return { ...out, status: no.status, detail: no.detail };
     const chats = await get("/api/chats");
     if (chats.status === 401) return { ...out, status: "unauthorized", detail: "The server rejected this API key" };
     if (chats.status === 426) return { ...out, status: "client_too_old", detail: await errorOf(chats) };

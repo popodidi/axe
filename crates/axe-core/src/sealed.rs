@@ -1429,8 +1429,9 @@ pub struct Desk {
     used: Mutex<BTreeMap<String, i64>>,
     /// The node config, for runtime logins.
     cfg: Option<crate::config::Config>,
-    /// Runtimes with a device login in progress.
-    logins: std::sync::Arc<Mutex<std::collections::BTreeSet<String>>>,
+    /// Runtimes with a device login in progress, each with what its start
+    /// answered (`None` while it starts), so a second start resumes it.
+    logins: std::sync::Arc<Mutex<BTreeMap<String, Option<Value>>>>,
     /// The stdin of each web login waiting for the code its page shows
     /// (`claude auth login`), by runtime; a `code` login form writes there.
     codes: std::sync::Arc<Mutex<BTreeMap<String, crate::runtime::CodeInput>>>,
@@ -1661,16 +1662,25 @@ impl Desk {
     }
 
     /// Starts a runtime's device code login; returns what the CLI printed.
+    /// While one runs (the owner pressed Log in again, or closed the
+    /// dialog and came back), the same link and code come back with
+    /// `"resumed": true`: a second CLI would only fail on the first.
     fn device_login(&self, q: &Value, now: i64) -> Result<Value> {
         let name = q["runtime"].as_str().context("missing runtime")?;
         let (cfg, rt) = self.runtime(name)?;
-        if !self
-            .logins
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(name.to_string())
         {
-            bail!("a login of runtime {name} is already in progress");
+            let mut logins = self.logins.lock().unwrap_or_else(|e| e.into_inner());
+            match logins.get(name) {
+                Some(Some(started)) => {
+                    let mut v = started.clone();
+                    v["resumed"] = json!(true);
+                    return Ok(v);
+                }
+                Some(None) => bail!("a login of runtime {name} is starting; try again in a moment"),
+                None => {
+                    logins.insert(name.to_string(), None);
+                }
+            }
         }
         let logins = std::sync::Arc::clone(&self.logins);
         let codes = std::sync::Arc::clone(&self.codes);
@@ -1707,7 +1717,17 @@ impl Desk {
         if let Some(input) = login.code {
             guard.insert(name.to_string(), input);
         }
-        Ok(json!({"output": login.output, "code": code}))
+        let v = json!({"output": login.output, "code": code});
+        // Unless it already ended (its `done` removed it).
+        if let Some(slot) = self
+            .logins
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(name)
+        {
+            *slot = Some(v.clone());
+        }
+        Ok(v)
     }
 
     /// Passes the code the login page showed to runtime `runtime`'s waiting
@@ -2476,11 +2496,12 @@ mod tests {
         };
         let v = start();
         assert_eq!(v["code"], true, "{v}");
-        let e = start();
-        assert!(
-            e["error"].as_str().unwrap().contains("already in progress"),
-            "{e}"
-        );
+        // A second start while it runs resumes it: the same link, no
+        // second CLI (task 4271).
+        let again = start();
+        assert_eq!(again["resumed"], true, "{again}");
+        assert_eq!(again["output"], v["output"], "{again}");
+        assert_eq!(again["code"], true, "{again}");
         // A code without its `#state`: the CLI asks again and never ends.
         let v = d.relay_code("claude-1", "partial-code").unwrap();
         assert!(v["note"].as_str().unwrap().contains("card follows"), "{v}");

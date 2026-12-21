@@ -71,6 +71,9 @@ describe("multi-node contract (decision D, axe-multi-node-ux.md)", () => {
     const pair = `axe_p_${"A".repeat(42)}-`;
     expect(pairingLink(`axe-desktop://connect?server=axe.example.com&pair=${pair}`)).toEqual({ server: "https://axe.example.com", host: "axe.example.com", pair });
     expect(pairingLink(`axe-desktop://connect?server=axe.example.com&pair=${pair}&code=ABCD`)).toEqual({ server: "https://axe.example.com", host: "axe.example.com", pair, code: "ABCD" });
+    // Axe Edge's own scheme.
+    expect(pairingLink(`axe-desktop-edge://connect?server=axe.example.com&pair=${pair}`)).toEqual({ server: "https://axe.example.com", host: "axe.example.com", pair });
+    expect(pairingLink(`axe-desktop-beta://connect?server=axe.example.com&pair=${pair}`)).toBeNull();
     expect(pairingLink("axe-desktop://connect?server=axe.example.com&pair=axe_k_notapaircode")).toBeNull();
     expect(pairingLink(`axe-desktop://connect?server=axe.example.com&pair=${pair}x`)).toBeNull();
     // A LAN server may be plain http; the internet may not.
@@ -256,5 +259,23 @@ describe("hubAction validation", () => {
       const [validated] = validate.hubAction(action);
       expect(validated.type).toBe(action.type);
     }
+  });
+});
+
+describe("validate runs.list and asks.list views", () => {
+  it("keeps the known fields and refuses bad ones", () => {
+    expect(validate.hubSubscribe({ kind: "runs.list", source: "bot", live: true, limit: 50, extra: 1 })).toEqual([
+      { kind: "runs.list", source: "bot", live: true, limit: 50 },
+    ]);
+    expect(validate.hubSubscribe({ kind: "runs.list", live: false })).toEqual([{ kind: "runs.list" }]);
+    expect(() => validate.hubSubscribe({ kind: "runs.list", source: "node" })).toThrow(/source/);
+    expect(() => validate.hubSubscribe({ kind: "runs.list", limit: 5000 })).toThrow(/limit/);
+    expect(validate.hubSubscribe({ kind: "asks.list", since: "7d", unrated: true, bot: "cos", label: "axe-os" })).toEqual([
+      { kind: "asks.list", since: "7d", unrated: true, bot: "cos", label: "axe-os" },
+    ]);
+    expect(() => validate.hubSubscribe({ kind: "asks.list", unrated: "yes" })).toThrow(/unrated/);
+    expect(validate.hubTouch("runs", undefined)).toEqual(["runs", undefined]);
+    expect(validate.hubTouch("asks", { force: true })).toEqual(["asks", { force: true }]);
+    expect(validate.hubTouch({ kind: "runs.list", source: "task" }, undefined)).toEqual([{ kind: "runs.list", source: "task" }, undefined]);
   });
 });

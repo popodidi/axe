@@ -13,7 +13,9 @@ use serde_json::{json, Value};
 
 use crate::db::Actor;
 
-/// Bot tables, added by schema v12, v13 and v15 (additive only). `bot_messages` is created here and written
+/// Bot tables, added by schema v12, v13 and v15 (additive only; `agent`
+/// and `backup` stay for the migration chain and go at v63,
+/// [`crate::rule_migrate`]). `bot_messages` is created here and written
 /// by the Telegram gateway (T2); [`record_message`] is its entry point.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS bots (
@@ -298,6 +300,9 @@ fn clock(at: &str) -> String {
 pub struct Bot {
     pub id: i64,
     pub name: String,
+    /// Derived: its first choice, the target of the first entry of the rule
+    /// naming it ([`crate::rule::first_targets`]), else the default agent.
+    /// On a claimed run, the runtime it runs on.
     pub agent: String,
     pub identity: String,
     pub conduct: String,
@@ -353,10 +358,8 @@ pub struct Bot {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub rotation: Option<Rotation>,
-    /// The runtime the bot runs on while its own ([`Bot::agent`], the
-    /// primary) is unhealthy (`bots.backup`, the bot layer of
-    /// [`crate::runtime_config`]; each change is also a `backup` event).
-    /// `None`: no backup.
+    /// Derived: the next different target in the rule naming it after
+    /// [`Bot::agent`] ([`crate::rule::first_targets`]). `None`: none.
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub backup: Option<String>,
@@ -425,7 +428,10 @@ const BOT_COLS: &str = "b.*,
  (SELECT CASE WHEN e.kind='archive' THEN e.at END FROM bot_events e
   WHERE e.bot_id=b.id AND e.kind IN ('archive','unarchive') ORDER BY e.id DESC LIMIT 1) AS archived_at,
  (SELECT json_group_array(n.node) FROM (SELECT node FROM bot_nodes WHERE bot_id=b.id
-  ORDER BY position, node) n) AS allowed_json";
+  ORDER BY position, node) n) AS allowed_json,
+ (SELECT r.uses FROM rules r WHERE json_extract(r.matcher,'$.bot')=b.name
+  ORDER BY (SELECT COUNT(*) FROM json_each(r.matcher)) DESC, r.priority DESC, r.id DESC
+  LIMIT 1) AS rule_uses";
 
 impl Bot {
     fn from_row(r: &Row) -> rusqlite::Result<Self> {
@@ -435,10 +441,15 @@ impl Bot {
             .get::<_, Option<String>>("ctx_session")?
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_else(|| json!([null, null, 0]));
+        let uses: Vec<crate::rule::Use> = r
+            .get::<_, Option<String>>("rule_uses")?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let (first, next) = crate::rule::first_targets(&uses);
         Ok(Bot {
             id: r.get("id")?,
             name: r.get("name")?,
-            agent: r.get("agent")?,
+            agent: first.unwrap_or_else(|| crate::harness::DEFAULT_AGENT.into()),
             identity: r.get("identity")?,
             conduct: r.get("conduct")?,
             notes: r.get("notes")?,
@@ -471,7 +482,7 @@ impl Bot {
                     .and_then(|s| serde_json::from_str(&s).ok())
                     .unwrap_or_default(),
             ),
-            backup: r.get("backup")?,
+            backup: next,
             live_run: r.get("live_run")?,
             next_wake: r.get("next_wake")?,
             queued: r.get("queued")?,
@@ -756,8 +767,10 @@ pub fn create_on(
     check_cap("notes", &b.notes, NOTES_CAP)?;
     let agent = b
         .agent
-        .clone()
-        .unwrap_or_else(|| crate::harness::DEFAULT_AGENT.into());
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .map(String::from);
     let nudge = b.nudge_after.as_deref().map_or(Ok(600), parse_duration)?;
     let labels = crate::db::names("label", &b.labels)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -777,12 +790,11 @@ pub fn create_on(
     }
     let at = ts(now);
     tx.execute(
-        "INSERT INTO bots (name, agent, identity, conduct, notes,
+        "INSERT INTO bots (name, identity, conduct, notes,
            nudge_after_seconds, state, created_at, updated_at, labels, node)
-         VALUES (?1,?2,?3,?4,?5,?6,'active',?7,?7,?8,?9)",
+         VALUES (?1,?2,?3,?4,?5,'active',?6,?6,?7,?8)",
         params![
             b.name,
-            agent,
             b.identity,
             b.conduct,
             b.notes,
@@ -800,6 +812,17 @@ pub fn create_on(
         "created",
         &json!({"agent":agent,"nudge_after_seconds":nudge,"labels":labels}).to_string(),
     )?;
+    // A runtime given at birth is its rule's first choice.
+    if let Some(a) = &agent {
+        crate::rule::put_bot_target(
+            &tx,
+            actor,
+            &b.name,
+            a,
+            crate::rule::Put::Prepend,
+            &format!("bot {} added with --agent {a}", b.name),
+        )?;
+    }
     // A new bot's board is bot-kept from the start.
     event(&tx, id, actor, crate::board::CONVERTED, "{\"new\":true}")?;
     insert_wake(
@@ -1212,6 +1235,8 @@ pub fn edit(
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = get(&tx, name)?;
     let mut changed = false;
+    // Its runtimes live in its own rule (`crate::rule::put_bot_target`):
+    // the primary is the first choice, the backup the next.
     if let Some(new) = e.agent.as_deref().map(str::trim) {
         if new.is_empty() || new.chars().any(char::is_whitespace) {
             bail!("invalid agent {new:?}");
@@ -1220,10 +1245,18 @@ pub fn edit(
             if let Some(run) = b.live_run {
                 bail!("bot {name} has a live run ({run}); stop it or wait before switching its runtime");
             }
+            crate::rule::put_bot_target(
+                &tx,
+                actor,
+                name,
+                new,
+                crate::rule::Put::Primary,
+                &format!("bot {name} primary {} -> {new}: {why}", b.agent),
+            )?;
             tx.execute(
-                "UPDATE bots SET agent=?1, session_agent=NULL, session_id=NULL, resume_count=0,
-                   failures=0 WHERE id=?2",
-                params![new, b.id],
+                "UPDATE bots SET session_agent=NULL, session_id=NULL, resume_count=0,
+                   failures=0 WHERE id=?1",
+                [b.id],
             )?;
             tx.execute(
                 "UPDATE bot_contexts SET session_agent=NULL, session_id=NULL, resume_count=0,
@@ -1254,19 +1287,43 @@ pub fn edit(
     };
     // A backup made primary is no longer its backup.
     let backup = backup.filter(|n| n != primary);
-    if backup != b.backup {
+    let old_backup = b.backup.clone().filter(|n| n != primary);
+    if e.backup.is_some() && backup != old_backup {
         let show = |v: &Option<String>| v.clone().unwrap_or_else(|| "none".into());
-        tx.execute(
-            "UPDATE bots SET backup=?1 WHERE id=?2",
-            params![backup, b.id],
-        )?;
+        let note = format!(
+            "bot {name} backup {} -> {}: {why}",
+            show(&old_backup),
+            show(&backup)
+        );
+        match &backup {
+            Some(n) => {
+                // A bot with no rule of its own gets one holding its
+                // primary first, so the backup lands after it.
+                if crate::rule::bot_rule(&tx, name)?.is_none() {
+                    crate::rule::put_bot_target(
+                        &tx,
+                        actor,
+                        name,
+                        primary,
+                        crate::rule::Put::Prepend,
+                        &note,
+                    )?;
+                }
+                crate::rule::put_bot_target(&tx, actor, name, n, crate::rule::Put::Backup, &note)?;
+            }
+            None => {
+                if let Some(o) = &old_backup {
+                    crate::rule::drop_bot_target(&tx, actor, name, o, &note)?;
+                }
+            }
+        }
         event(
             &tx,
             b.id,
             actor,
             "backup",
-            &json!({"why": why, "owner_ref": owner_ref, "from": b.backup, "to": backup,
-                "change": format!("{} -> {}", show(&b.backup), show(&backup))})
+            &json!({"why": why, "owner_ref": owner_ref, "from": old_backup, "to": backup,
+                "change": format!("{} -> {}", show(&old_backup), show(&backup))})
             .to_string(),
         )?;
         changed = true;
@@ -1431,6 +1488,12 @@ pub fn edit(
             // on the nodes it leaves (T2).
             crate::service::follow_nodes(&tx, actor, &b.name, &before, &list)?;
             close_left(&tx, actor, &b, &gone, why)?;
+            // A one-node move (`--node`) takes its rule's tuples along.
+            if e.node.is_some() {
+                for g in &gone {
+                    crate::rule::move_bot_tuples(&tx, actor, &b.name, g, &list[0])?;
+                }
+            }
             // Leaving the node its sessions live on is a move.
             if !list.contains(&before[0]) {
                 moved(&tx, actor, &b, &before[0], &list[0], why)?;
@@ -1535,7 +1598,7 @@ pub fn edit(
     }
     // A bot axe paused only because it had no runtime resumes once it is
     // given one; a pause by the owner or by other failures stays.
-    let runtime_given = e.agent.is_some() || (backup.is_some() && backup != b.backup);
+    let runtime_given = e.agent.is_some() || (backup.is_some() && backup != old_backup);
     if changed
         && runtime_given
         && b.state == "paused"
@@ -1580,14 +1643,10 @@ fn check_runtimes(
         None => current.clone(),
     };
     let moving = node != current;
-    let (agent, backup): (String, Option<String>) = conn
-        .query_row(
-            "SELECT agent, backup FROM bots WHERE name=?1",
-            [name],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?
-        .unwrap_or_default();
+    let (agent, backup) = match get(conn, name) {
+        Ok(b) => (b.agent, b.backup),
+        Err(_) => Default::default(),
+    };
     // (runtime, kept): a runtime it keeps on a move, else one named now.
     let primary = match e.agent.as_deref().map(str::trim) {
         Some(a) => Some((a.to_string(), false)),
@@ -2449,20 +2508,42 @@ pub fn change_in(
     get(conn, name)
 }
 
-/// SQL: context `c` of bot `b` is ready at `?1` ([`ts_ms`]; due times
-/// compare through `julianday()`, as message wakes' carry milliseconds): the
-/// bot is active, the context has no live run, the bot runs fewer than its
-/// `max_concurrent_runs`, and the context has a due wake.
+/// SQL: bot `b` may start a run at `?1` ([`ts_ms`]): it is active, runs
+/// fewer than its `max_concurrent_runs`, and no postponed wake holds it.
 /// A wake a model-API outage returned and postponed (redelivered, due later) holds
 /// the whole bot until its retry time; no other wake is redelivered into the future.
-const READY: &str = "b.state='active'
- AND c.live_run_id IS NULL
- AND (SELECT COUNT(*) FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL)
-   < b.max_concurrent_runs
- AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.context_id=c.id AND w.run_id IS NULL
-   AND julianday(w.due_at)<=julianday(?1))
+/// It is checked once per bot and only for a bot with a [`CONTEXT_DUE`]
+/// context, and counts runs as [`OPEN_RUNS`] does: the scheduler asks
+/// several times a second (task 4276).
+const BOT_READY: &str = "b.state='active'
+ AND (SELECT COUNT(*) FROM bot_contexts x JOIN bot_runs r ON r.id=x.live_run_id
+   WHERE x.bot_id=b.id AND r.ended_at IS NULL) < b.max_concurrent_runs
  AND NOT EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL
    AND w.redelivered=1 AND julianday(w.due_at)>julianday(?1))";
+
+/// SQL, a row per open run of bot `b` (`x` its context, `r` the run): each
+/// open run holds its context's run slot (`live_run_id`, set by [`claim`]
+/// with the run, cleared when it ends), so this reads one row per context,
+/// where `bot_runs` alone (no index on `ended_at`) would read every run the
+/// bot ever had (task 4276).
+pub(crate) const OPEN_RUNS: &str = "FROM bot_contexts x JOIN bot_runs r ON r.id=x.live_run_id
+ WHERE x.bot_id=b.id AND r.ended_at IS NULL";
+
+/// SQL: context `c` has no live run and a wake due at `?1` (due times
+/// compare through `julianday()`, as message wakes' carry milliseconds).
+/// With [`BOT_READY`] of its bot, the context is ready.
+const CONTEXT_DUE: &str = "c.live_run_id IS NULL
+ AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.context_id=c.id AND w.run_id IS NULL
+   AND julianday(w.due_at)<=julianday(?1))";
+
+/// Whether bot `name` may start a run at `now_ms` ([`BOT_READY`]).
+fn bot_ready(conn: &Connection, name: &str, now_ms: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        &format!("SELECT EXISTS (SELECT 1 FROM bots b WHERE b.name=?2 AND {BOT_READY})"),
+        params![ts_ms(now_ms), name],
+        |r| r.get(0),
+    )?)
+}
 
 /// SQL order of ready contexts: one with a due owner message (or press)
 /// first, then the earliest due wake.
@@ -2481,8 +2562,8 @@ pub fn ready(conn: &Connection, now: i64) -> Result<Vec<String>> {
 pub fn ready_ms(conn: &Connection, now_ms: i64) -> Result<Vec<String>> {
     Ok(conn
         .prepare(&format!(
-            "SELECT b.name FROM bots b WHERE EXISTS (SELECT 1 FROM bot_contexts c
-               WHERE c.bot_id=b.id AND {READY}) ORDER BY b.id"
+            "SELECT b.name FROM bots b WHERE CASE WHEN EXISTS (SELECT 1 FROM bot_contexts c
+               WHERE c.bot_id=b.id AND {CONTEXT_DUE}) THEN {BOT_READY} ELSE 0 END ORDER BY b.id"
         ))?
         .query_map(params![ts_ms(now_ms)], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
@@ -2490,13 +2571,17 @@ pub fn ready_ms(conn: &Connection, now_ms: i64) -> Result<Vec<String>> {
 
 /// The ready contexts of bot `name` at `now_ms`, in claim order (keys).
 pub fn ready_contexts_ms(conn: &Connection, name: &str, now_ms: i64) -> Result<Vec<String>> {
-    Ok(conn
+    let due: Vec<String> = conn
         .prepare(&format!(
             "SELECT c.context_key FROM bot_contexts c JOIN bots b ON b.id=c.bot_id
-             WHERE b.name=?2 AND {READY} ORDER BY {READY_ORDER}"
+             WHERE b.name=?2 AND {CONTEXT_DUE} ORDER BY {READY_ORDER}"
         ))?
         .query_map(params![ts_ms(now_ms), name], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
+        .collect::<rusqlite::Result<_>>()?;
+    if due.is_empty() || !bot_ready(conn, name, now_ms)? {
+        return Ok(Vec::new());
+    }
+    Ok(due)
 }
 
 /// A stored message, as wakes and the inbox show it.
@@ -2881,7 +2966,7 @@ pub fn claim_context_ms(
         .query_row(
             &format!(
                 "SELECT b.id, c.id FROM bot_contexts c JOIN bots b ON b.id=c.bot_id
-                 WHERE b.name=?2 AND (?3 IS NULL OR c.context_key=?3) AND {READY}
+                 WHERE b.name=?2 AND (?3 IS NULL OR c.context_key=?3) AND {CONTEXT_DUE}
                    AND NOT EXISTS (SELECT 1 FROM work_leases l WHERE l.work_kind='bot_context'
                      AND l.work_id=CAST(c.id AS TEXT) AND l.node_id!=?4)
                    AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.context_id=c.id
@@ -2896,6 +2981,9 @@ pub fn claim_context_ms(
     let Some((bot_id, ctx)) = ready else {
         return Ok(None);
     };
+    if !bot_ready(tx, name, now_ms)? {
+        return Ok(None);
+    }
     let mut b = get(tx, name)?;
     if let Some(a) = agent {
         b.agent = a.to_string();
@@ -3322,16 +3410,14 @@ pub fn finish(
         returned = undeliver(conn, run)?;
         save()?;
         let streak = outage_streak(conn, bot)?;
-        // With a backup or `bot=<name>` rule fallbacks, retry immediately
-        // across all candidate hops: the node marked the failing runtime
-        // unhealthy, so each retry steps to the next hop (or waits for a
-        // healthy runtime). Once streak exceeds the hop count, back off to
-        // avoid spinning if all hops fail transiently without being marked
+        // With `bot=<name>` rule fallbacks, retry immediately across all
+        // candidate hops: the node marked the failing runtime unhealthy, so
+        // each retry steps to the next hop (or waits for a healthy
+        // runtime). Once streak exceeds the hop count, back off to avoid
+        // spinning if all hops fail transiently without being marked
         // unhealthy.
-        let (bot_name, backup): (String, Option<String>) =
-            conn.query_row("SELECT name, backup FROM bots WHERE id=?1", [bot], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
+        let bot_name: String =
+            conn.query_row("SELECT name FROM bots WHERE id=?1", [bot], |r| r.get(0))?;
         let rule_uses_count = crate::rule::bot_subject(conn, &bot_name)
             .ok()
             .and_then(|s| {
@@ -3339,7 +3425,7 @@ pub fn finish(
                 crate::rule::select(&rules, &s).map(|r| r.uses.len())
             })
             .unwrap_or(0);
-        let hops = (usize::from(backup.is_some()) + rule_uses_count) as i64;
+        let hops = rule_uses_count.saturating_sub(1) as i64;
         let wait = if streak <= hops {
             0
         } else {
@@ -3561,6 +3647,8 @@ pub fn shrink_after(
 }
 
 /// Live runs of this node that must be killed: (run, `pause` | `stop`).
+/// The scheduler asks for each push node every tick: open runs come from
+/// the contexts' run slots ([`OPEN_RUNS`]), not a scan of every run.
 pub fn control(
     conn: &Connection,
     dispatcher: &str,
@@ -3569,8 +3657,9 @@ pub fn control(
     Ok(conn
         .prepare(
             "SELECT r.id, CASE WHEN b.state='paused' THEN 'pause' ELSE 'stop' END
-             FROM bot_runs r JOIN bots b ON b.id=r.bot_id
-             WHERE r.ended_at IS NULL AND r.dispatcher=?1 AND r.generation=?2
+             FROM bots b CROSS JOIN bot_contexts x CROSS JOIN bot_runs r
+             WHERE x.bot_id=b.id AND r.id=x.live_run_id AND r.ended_at IS NULL
+               AND r.dispatcher=?1 AND r.generation=?2
                AND (b.state='paused' OR r.stop_requested=1)",
         )?
         .query_map(params![dispatcher, generation], |r| {
@@ -5231,25 +5320,23 @@ mod wake_line_tests {
         let new_bot: NewBot =
             serde_json::from_value(json!({"name": "cos", "agent": "claude-1"})).unwrap();
         create(&mut conn, &actor, &new_bot, now).unwrap();
-        let mut m = crate::rule::Match::default();
-        m.set("bot=cos").unwrap();
-        crate::rule::add(
-            &mut conn,
+        // Its rule (claude-1, written at birth) gets two harness fallbacks.
+        let rule = crate::rule::bot_rule(&conn, "cos").unwrap().unwrap();
+        crate::rule::set_uses(
+            &conn,
             &actor,
-            &crate::rule::NewRule {
-                on: Vec::new(),
-                matcher: m,
-                uses: vec![
-                    "claude-code:opus:medium".parse().unwrap(),
-                    "codex:gpt-5.4:medium".parse().unwrap(),
-                ],
-                priority: 0,
-            },
+            rule.id,
+            &[
+                crate::rule::Use::rule_entry("claude-1"),
+                "claude-code:opus:medium".parse().unwrap(),
+                "codex:gpt-5.4:medium".parse().unwrap(),
+            ],
+            "test",
         )
         .unwrap();
         add_wake(&mut conn, &actor, "cos", now, "ping", Some("k1"), now).unwrap();
 
-        // Hops = 0 (no backup) + 2 (rule uses) = 2 -> streaks 1 and 2 have wait = 0; streak 3 backs off.
+        // Hops = 3 entries - 1 = 2 -> streaks 1 and 2 have wait = 0; streak 3 backs off.
         for streak in 1..=3 {
             let claimed = {
                 let tx = conn.transaction().unwrap();

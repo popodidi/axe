@@ -1,4 +1,4 @@
-/* NodeChain (node-chain.tsx): a read-only node order, inline or numbered. */
+/* NodeChain (node-chain.tsx): a read-only node or tuple order, inline or numbered. */
 .chain,
 .list {
   margin: 0;
@@ -58,11 +58,14 @@
 }
 
 .node[data-state="offline"] .state,
-.node[data-state="draining"] .state {
+.node[data-state="draining"] .state,
+.node[data-state="full"] .state,
+.node[data-state="out"] .state {
   color: var(--state-blocked-fg);
 }
 
-.node[data-state="removed"] .title {
+.node[data-state="removed"] .title,
+.node[data-state="filtered"] .title {
   color: var(--text-tertiary);
   text-decoration: line-through;
 }

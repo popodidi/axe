@@ -31,6 +31,14 @@ assert.equal(opened.fingerprint, await fingerprint(raw));
 const forged = JSON.stringify({ ...spec, target: { kind: "task", task: 2 } });
 await assert.rejects(openSpec(b64urlEncode(new TextEncoder().encode(forged)) + "." + b64urlEncode(sig)), /signature/);
 await assert.rejects(openSpec(token, Date.now() + 120000), /expired/);
+// peekSpec: the shape without the signature (a page with no WebCrypto lays
+// out the fields; Desktop verifies and seals).
+import { peekSpec } from "../../../../packages/sealed-form/sealed.js";
+assert.deepEqual(peekSpec(token).spec.fields, spec.fields);
+assert.equal(peekSpec(b64urlEncode(new TextEncoder().encode(forged)) + "." + b64urlEncode(sig)).spec.target.task, 2);
+assert.throws(() => peekSpec(token, Date.now() + 120000), /expired/);
+assert.throws(() => peekSpec("abc"), /no signature/);
+assert.throws(() => peekSpec(b64urlEncode(new TextEncoder().encode(JSON.stringify({ ...spec, fields: [] }))) + "." + b64urlEncode(sig)), /no fields/);
 assert.match(checkValues(spec, {}), /required/);
 assert.match(checkValues(spec, { token: "a\nb" }), /one line/);
 assert.match(checkValues(spec, { token: "x", plan: "b" }), /choice/);

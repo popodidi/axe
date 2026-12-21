@@ -215,6 +215,35 @@ describe("key routing: Esc goes to the focused surface", () => {
     expect(hud.getState().form).toBe("hidden");
   });
 
+  it("acts on app chords Main forwards from a focused web page, and ⌘L focuses that pane's address field (task 4282)", async () => {
+    const { api, hud, workspace } = seed();
+    const { web } = await openPanes(workspace);
+    const composer = await threadComposer();
+    // Typed in the chat before, then the user clicked into the page: the
+    // stale composer focus must not swallow the forwarded keys.
+    composer.focus();
+    act(() => api.emitBrowserEvent({ type: "focus", paneId: web }));
+    const key = (k: string, extra: Partial<{ shift: boolean; alt: boolean; control: boolean }> = {}) =>
+      act(() => api.emitAppKey({ key: k, code: "", meta: true, control: false, shift: false, alt: false, repeat: false, ...extra }));
+
+    key("k");
+    expect(hud.getState().cmdk).toBe(true);
+    key("k");
+    expect(hud.getState().cmdk).toBe(false);
+    expect(hud.getState().threadId).toBe(50);
+
+    // ⌘L: the pane's address field takes focus with its text selected.
+    const address = within(screen.getByTestId(`canvas-pane-${web}`)).getByRole("textbox", { name: "Address" });
+    act(() => api.emitBrowserEvent({ type: "focus_address", paneId: web }));
+    expect(document.activeElement).toBe(address);
+    // Esc hands the keyboard back to the page and leaves the chat alone.
+    api.calls.length = 0;
+    fireEvent.keyDown(address, { key: "Escape" });
+    expect(document.activeElement).not.toBe(address);
+    expect(api.calls).toContainEqual({ method: "browserAction", args: [web, "focus"] });
+    expect(hud.getState().threadId).toBe(50);
+  });
+
   it("still returns Full chat to Side on Esc after the canvas was focused (Full covers the canvas)", async () => {
     const { api, hud, workspace } = seed("side");
     const { web } = await openPanes(workspace);

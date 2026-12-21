@@ -31,11 +31,12 @@ import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
-import { BLOB_SCHEME, CH, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
+import { BLOB_SCHEME, CH, type AppKeyEvent, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
-import { APP_DISPLAY_NAME, resolveUserDataPath } from "./app-identity";
+import { STABLE, appIdentity, resolveUserDataPath, stableAxeCandidates } from "./app-identity";
+import { declineImport, importDetail, importPlan, runImport } from "./edge-import";
 import { AppMenu, updateDialogSpec } from "./app-menu";
-import { isClosePaneShortcut, isNewTabShortcut } from "./close-pane-shortcut";
+import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { bridgeTransport } from "./hub/bridge-transport";
@@ -47,6 +48,7 @@ import { envProfile } from "./config";
 import { DraftStore } from "./drafts";
 import { MAX_UI_STATE_BYTES, ProfileStateStore } from "./profile-state-store";
 import { BrowserViewManager } from "./browser-views";
+import { registerPaneSeal } from "./pane-seal";
 import { ComponentViewManager } from "./component-views";
 import { applyNativeTheme, attachWindowChrome, computeWindowState, windowChromeOptions, type WindowChromeHandle } from "./window-chrome";
 import { profilesState, registerIpc } from "./ipc";
@@ -76,10 +78,12 @@ import { localSchema } from "./updater/local-schema";
 import { ReleaseFeed } from "./updater/release-feed";
 import { electronSignedUpdater } from "./updater/signed-updater";
 import { UpdateService, type SignedUpdater } from "./updater/update-service";
+import { ServerRanges } from "./updater/server-ranges";
 import type { UpdateState } from "../shared/updates";
+import type { AppGate } from "../shared/desktop-compat";
 import { LocalStt, Transcriber } from "./voice/transcriber";
 import type { CliStatus } from "../shared/cli";
-import { PAIRING_SCHEME, pairingLink, type PairingRequest } from "../shared/profiles";
+import { pairingLink, type PairingRequest } from "../shared/profiles";
 import { portalPath } from "../shared/refs";
 
 protocol.registerSchemesAsPrivileged([
@@ -87,12 +91,21 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "axe-component", privileges: { standard: true, secure: true } },
 ]);
 
-// Tests and parallel runs keep their state apart; packaged builds keep the
-// legacy `Axe Desktop` userData directory so profiles and settings stay intact.
+// Axe or Axe Edge (app-identity.ts): side by side, nothing shared.
+const build = readBuildInfo(app.getAppPath());
+const id = appIdentity({ env: process.env.AXE_DESKTOP_EDGE, build: build.app });
+// Before the main loop names the Keychain item after the app: Axe keeps
+// `axe-desktop Safe Storage` across the rename to Axe.app, Axe Edge gets
+// `Axe Edge Safe Storage`.
+if (app.isPackaged && app.getName() !== id.keychainName) app.setName(id.keychainName);
+// Tests and parallel runs keep their state apart; packaged builds use the
+// app's own folder (Axe keeps the `Axe Desktop` one: profiles and settings
+// stay intact).
 const userDataOverride = resolveUserDataPath({
   envUserData: process.env.AXE_DESKTOP_USER_DATA,
   isPackaged: app.isPackaged,
   appDataDir: app.getPath("appData"),
+  id,
 });
 if (userDataOverride) app.setPath("userData", userDataOverride);
 
@@ -103,10 +116,15 @@ const appRef = { rendererFile, devServer };
 
 // Axe servers, a LAN one too: Chromium's stack, then Main's (lan-fetch.ts).
 const fetcher = lanFetch((input, init) => net.fetch(input as string, init), globalThis.fetch, (msg) => console.warn(`axe-desktop: ${msg}`));
+// Which servers this app connects to (desktop-compat.ts): Axe Edge to a
+// stable one only on its own protocol; Axe only inside a server's
+// desktop_compat, checked where updates are (an installed app, or one
+// pointed at a test feed with AXE_DESKTOP_UPDATE_API).
+const appGate: AppGate = { kind: id.kind, version: app.isPackaged || process.env.AXE_DESKTOP_UPDATE_API ? app.getVersion() : null };
 // The client starts with no server: the active profile configures it.
 const bridge = new ClientBridge(
   { serverUrl: "" },
-  { fetch: fetcher, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike, clientVersion: app.getVersion() },
+  { fetch: fetcher, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike, clientVersion: app.getVersion(), app: appGate },
 );
 // Development and tests: the IPC trace, one JSON line per reply and push.
 const traceFile = process.env.AXE_DESKTOP_IPC_TRACE;
@@ -180,6 +198,8 @@ const send = (channel: string, v: unknown) => {
  * before the app is ready; elsewhere they come as an argument. */
 let pairing: PairingRequest | null = null;
 function takeLink(url: string) {
+  // `axe-desktop://open` (Axe Edge's "Open in Axe"): just the window.
+  if (url === `${id.scheme}://open`) return app.isReady() ? showWindow() : undefined;
   const p = pairingLink(url);
   if (!p) return console.warn("axe-desktop: ignored a link that is not axe-desktop://connect?server=…&code=…");
   pairing = p;
@@ -191,12 +211,12 @@ app.on("open-url", (e, url) => {
   takeLink(url);
 });
 // Packaged: Info.plist names the scheme (electron-builder.yml protocols).
-if (app.isPackaged) app.setAsDefaultProtocolClient(PAIRING_SCHEME);
-for (const a of process.argv.slice(1)) if (a.startsWith(`${PAIRING_SCHEME}:`)) takeLink(a);
+if (app.isPackaged) app.setAsDefaultProtocolClient(id.scheme);
+for (const a of process.argv.slice(1)) if (a.startsWith(`${id.scheme}:`)) takeLink(a);
 
 function createWindow() {
   win = new BrowserWindow({
-    title: APP_DISPLAY_NAME,
+    title: id.name,
     width: 1280,
     height: 860,
     minWidth: 560,
@@ -292,11 +312,30 @@ app.whenReady().then(async () => {
   // Chromium's basic store, shown as weak; without it keys are refused.
   if (process.platform === "linux" && process.env.AXE_DESKTOP_BASIC_KEYSTORE === "1") safeStorage.setUsePlainTextEncryption(true);
   const env = envProfile();
+  // Axe Edge's first launch: the profiles of the edge build of Axe used
+  // before (edge-import.ts). AXE_DESKTOP_IMPORT_FROM: Axe's folder (tests).
+  const plan = id.kind === "edge" && !env ? importPlan({ from: process.env.AXE_DESKTOP_IMPORT_FROM || join(app.getPath("appData"), STABLE.userDataDir), to: userData }) : null;
+  if (plan) {
+    const { response } = await dialog.showMessageBox({
+      type: "question",
+      message: "Import profiles from Axe?",
+      detail: importDetail(plan),
+      buttons: ["Import", "Start Fresh"],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response === 0) runImport(plan);
+    else declineImport(plan);
+  }
   const store = env
-    ? new ProfileStore({ file: null, root: join(userData, "profiles"), box: memoryBox() })
-    : new ProfileStore({ file: join(userData, "profiles.json"), root: join(userData, "profiles"), box: safeStorageBox(safeStorage) });
+    ? new ProfileStore({ file: null, root: join(userData, "profiles"), box: memoryBox(), listen: id.listen })
+    : new ProfileStore({ file: join(userData, "profiles.json"), root: join(userData, "profiles"), box: safeStorageBox(safeStorage), listen: id.listen });
   if (env) store.setActive(store.create(env).id);
-  const settings = new AppSettingsStore(env ? null : join(userData, "settings.json"), { legacy: () => store.legacyApp, env: process.env });
+  // Axe Edge follows edge only (shown in Settings as set, like AXE_DESKTOP_CHANNEL).
+  const settings = new AppSettingsStore(env ? null : join(userData, "settings.json"), {
+    legacy: () => store.legacyApp,
+    env: id.kind === "edge" ? { ...process.env, AXE_DESKTOP_CHANNEL: "edge" } : process.env,
+  });
   const syncNativeTheme = () => {
     const dark = applyNativeTheme(nativeTheme, settings.app.theme);
     windowChrome?.syncTheme(dark);
@@ -339,7 +378,7 @@ app.whenReady().then(async () => {
     changed: () => notificationsChanged(),
   });
   if (hooks) hooks.notifications = center;
-  // The packaged app's own axe (electron-builder.yml extraResources);
+  // The packaged app's own axe (electron-builder.common.yml extraResources);
   // a development run may name one with AXE_DESKTOP_BUNDLED_AXE.
   const bundled = app.isPackaged ? join(process.resourcesPath, "bin", "axe") : process.env.AXE_DESKTOP_BUNDLED_AXE || null;
   const axe = bundled && existsSync(bundled) ? bundled : null;
@@ -347,7 +386,7 @@ app.whenReady().then(async () => {
   // AXE_DESKTOP_SUPERVISOR=none, a local profile only attaches.
   const supervisor: DaemonSupervisor | null =
     process.platform === "darwin" && axe && process.env.AXE_DESKTOP_SUPERVISOR !== "none"
-      ? new LaunchctlSupervisor({ uid: process.getuid!(), agentsDir: join(homedir(), "Library", "LaunchAgents") })
+      ? new LaunchctlSupervisor({ uid: process.getuid!(), agentsDir: join(homedir(), "Library", "LaunchAgents"), prefix: id.labelPrefix, bundleId: id.bundleId })
       : null;
   let core: Promise<string> | null = null;
   const coreOf = () => (core ??= axe ? coreVersion(axe) : Promise.resolve("unknown"));
@@ -391,7 +430,6 @@ app.whenReady().then(async () => {
   if (hooks) hooks.activator = activator;
   // Desktop's own updates (§3.7). Tests point a development build at a
   // fake feed with AXE_DESKTOP_UPDATE_API (prompt only).
-  const build = readBuildInfo(app.getAppPath());
   const feedApi = process.env.AXE_DESKTOP_UPDATE_API || undefined;
   let mode = updateMode({ packaged: app.isPackaged, platform: process.platform, signed: build.signed, feedOverride: !!feedApi });
   let signedUpdater: SignedUpdater | undefined;
@@ -403,11 +441,17 @@ app.whenReady().then(async () => {
     });
     if (!signedUpdater) mode = "unsigned";
   }
+  // Each profile's server range, for the updater (server-ranges.ts).
+  const ranges = new ServerRanges(env ? null : join(userData, "server-ranges.json"));
+  const currentProfileId = () => activator.state.activeId ?? store.activeId ?? null;
   const updates = new UpdateService({
     mode,
     current: app.getVersion(),
-    channel: () => settings.channel(),
-    feed: new ReleaseFeed({ fetch: fetcher, now: Date.now, api: feedApi }),
+    // The app is the channel: Axe follows releases, Axe Edge edge.
+    // AXE_DESKTOP_CHANNEL picks one in a development run.
+    channel: id.kind === "edge" ? "edge" : (!app.isPackaged && settings.envChannel) || "beta",
+    servers: () => ranges.view(currentProfileId(), (pid) => store.get(pid)?.name),
+    feed: new ReleaseFeed({ app: id.kind, fetch: fetcher, now: Date.now, api: feedApi }),
     localSchema: () => localSchema(store.list().flatMap((p) => (p.server.mode === "local" ? [join(p.server.dir, "axe.db")] : [])), build.schema),
     updater: signedUpdater,
     openExternal: (url) => shell.openExternal(url),
@@ -493,9 +537,27 @@ app.whenReady().then(async () => {
       win.webContents.focus();
     }
   };
+  // An app chord from a focused child view (task 4282): the renderer replays
+  // it as a window keydown. ⌘K's palette types in the host, so the host takes
+  // keyboard focus first; held pane focus/resize arrows repeat, the rest not.
+  const dispatchAppKey = (input: BeforeInputLike) => {
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    const arrow = input.key.startsWith("Arrow");
+    if (input.isAutoRepeat && !arrow) return;
+    if (!arrow) focusMainIfActive();
+    send(CH.appKey, {
+      key: input.key,
+      code: input.code ?? "",
+      meta: input.meta,
+      control: input.control,
+      shift: input.shift,
+      alt: input.alt,
+      repeat: !!input.isAutoRepeat,
+    } satisfies AppKeyEvent);
+  };
   const updateAppMenu = () => {
     appMenu?.update({
-      appName: APP_DISPLAY_NAME,
+      appName: id.name,
       update: updates.state,
     });
   };
@@ -557,6 +619,7 @@ app.whenReady().then(async () => {
     browserViews?.setActiveProfile(activator.state.activeId ?? store.activeId ?? null);
     notify();
     checkSkew();
+    updates.serverChanged();
   });
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
     cb({ responseHeaders: { ...details.responseHeaders, "Content-Security-Policy": [csp(devServer)] } });
@@ -586,6 +649,11 @@ app.whenReady().then(async () => {
     systemDir: process.env.AXE_DESKTOP_CLI_SYSTEM_DIR || undefined,
     pathDirs: () => loginShellPath(),
     admin: process.platform === "darwin" ? osascriptAdmin : undefined,
+    // Axe owns `axe` in the shell: Axe Edge links one only while Axe is not installed.
+    owner:
+      id.kind === "edge"
+        ? () => (process.env.AXE_DESKTOP_STABLE_AXE !== undefined ? process.env.AXE_DESKTOP_STABLE_AXE || null : (stableAxeCandidates(homedir()).find((p) => existsSync(p)) ?? null))
+        : undefined,
   });
   // Remote control (`axe rc`): Desktop answers the requests its server
   // relays; the renderer applies them (renderer/rc-ui.ts).
@@ -696,8 +764,12 @@ app.whenReady().then(async () => {
     onNewTab: () => dispatchNewTab("child-view"),
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
     onSelectTab: (tab) => dispatchSelectTab(tab, "child-view"),
+    onAppKey: dispatchAppKey,
+    focusHost: focusMainIfActive,
     onFocusedViewDestroyed: focusMainIfActive,
+    preloadPath: join(import.meta.dirname, "../preload/browser-pane.cjs"),
   });
+  registerPaneSeal(ipcMain, { isPane: (sender) => browserViews.isPaneContents(sender), getServerUrl: () => bridge.serverUrl });
   componentViews = new ComponentViewManager({
     hub,
     fetchDoc: async (path, version) => {
@@ -720,6 +792,7 @@ app.whenReady().then(async () => {
     onNewTab: () => dispatchNewTab("child-view"),
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
     onSelectTab: (tab) => dispatchSelectTab(tab, "child-view"),
+    onAppKey: dispatchAppKey,
     onFocusedViewDestroyed: focusMainIfActive,
   });
   if (hooks) {
@@ -757,17 +830,16 @@ app.whenReady().then(async () => {
       settings,
       settingsChanged: () => {
         syncNativeTheme();
-        updates.channelChanged();
         rcHost.onPolicyChanged();
         bridge.refreshRcHello();
       },
-      probe: (cfg) => probeServer(cfg, fetcher),
+      probe: (cfg) => probeServer(cfg, fetcher, undefined, appGate),
       detectLocal: (listen) => healthy(fetcher, `http://${listen}`),
       reveal: (dir) => shell.showItemInFolder(dir),
       notify,
       enroller,
       pairing: { get: () => pairing, clear: () => (pairing = null) },
-      redeemPairing: (server, code) => redeemPairing(server, code, `${APP_DISPLAY_NAME} (${hostname()})`, fetcher),
+      redeemPairing: (server, code) => redeemPairing(server, code, `${id.name} (${hostname()})`, fetcher),
     },
     app: appRef,
     openExternal: (url) => shell.openExternal(url),
@@ -807,6 +879,8 @@ app.whenReady().then(async () => {
     trace,
   });
   bridge.onState((s) => {
+    const pid = currentProfileId();
+    if (pid && s.serverVersion && ranges.record(pid, s.host, s.desktopCompat ?? null)) updates.serverChanged();
     hub.setPrincipal(s.principal);
     hub.setConnected(s.status === "connected" || s.status === "reconnecting");
     send(CH.state, s);

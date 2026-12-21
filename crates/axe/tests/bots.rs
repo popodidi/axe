@@ -358,6 +358,118 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
     assert!(meta["files"]["unavailable"].is_string(), "{meta}");
 }
 
+/// SQLite VM steps `f` runs on `conn` (its progress handler).
+fn vm_steps(conn: &rusqlite::Connection, f: impl FnOnce()) -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let n = std::sync::Arc::new(AtomicU64::new(0));
+    let counter = std::sync::Arc::clone(&n);
+    conn.progress_handler(
+        1,
+        Some(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            false
+        }),
+    );
+    f();
+    conn.progress_handler(1, None::<fn() -> bool>);
+    n.load(Ordering::Relaxed)
+}
+
+/// The server's scheduler asks which bots are ready, and which runs to
+/// stop, four times a second, and each Telegram typing loop asks for its
+/// live chats twice a second
+/// (task 4276: a live scheduler grew to a third of a core as one bot's
+/// contexts multiplied a scan of its every run). With no wake due, neither
+/// grows with the bot's run history or its number of contexts; with wakes
+/// due, the work grows with the contexts only.
+#[test]
+fn ready_and_live_chats_do_not_grow_with_run_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
+    bot::create(&mut conn, &Actor::new("human"), &new_bot("b"), T0).unwrap();
+    let c = claim(&mut conn, "b", T0).unwrap();
+    finish(&conn, c.run, 0, T0 + 1);
+    let id: i64 = conn
+        .query_row("SELECT id FROM bots WHERE name='b'", [], |r| r.get(0))
+        .unwrap();
+    let at = bot::ts(T0);
+    // `contexts` more contexts, each with `runs` ended runs and a wake due
+    // a day later.
+    let grow = |conn: &rusqlite::Connection, contexts: usize, runs: usize| {
+        let conn = conn.unchecked_transaction().unwrap();
+        for _ in 0..contexts {
+            conn.execute(
+                "INSERT INTO bot_contexts (bot_id, context_key, channel, created_at)
+                 VALUES (?1, lower(hex(randomblob(8))), 'background', ?2)",
+                rusqlite::params![id, at],
+            )
+            .unwrap();
+            let ctx = conn.last_insert_rowid();
+            for _ in 0..runs {
+                conn.execute(
+                    "INSERT INTO bot_runs (bot_id, agent, mode, claim, dispatcher, generation,
+                       started_at, ended_at, context_id)
+                     VALUES (?1, 'fake', 'fresh', 'c', 'd', 'g', ?2, ?2, ?3)",
+                    rusqlite::params![id, at, ctx],
+                )
+                .unwrap();
+            }
+            conn.execute(
+                "INSERT INTO bot_wakes (bot_id, kind, key, due_at, created_at, actor, context_id)
+                 VALUES (?1, 'wake', lower(hex(randomblob(8))), ?2, ?3, 'human', ?4)",
+                rusqlite::params![id, bot::ts(T0 + 86_400), at, ctx],
+            )
+            .unwrap();
+        }
+        conn.commit().unwrap();
+    };
+    let steps = |conn: &rusqlite::Connection| {
+        let ready = vm_steps(conn, || {
+            assert!(bot::ready(conn, T0 + 60).unwrap().is_empty());
+            assert!(bot::ready_contexts_ms(conn, "b", (T0 + 60) * 1000)
+                .unwrap()
+                .is_empty());
+        });
+        let chats = vm_steps(conn, || {
+            assert!(axe::channel::live_chats(conn, "b").unwrap().is_empty());
+            assert!(bot::control(conn, "d", "g").unwrap().is_empty());
+        });
+        // Every context due, as when the bot's node has no room yet: the
+        // scheduler asks again each tick.
+        let due = vm_steps(conn, || {
+            assert_eq!(bot::ready(conn, T0 + 86_400).unwrap(), ["b"]);
+            assert!(!axe::lease::ready(conn, (T0 + 86_400) * 1000)
+                .unwrap()
+                .is_empty());
+        });
+        (ready, chats, due)
+    };
+    grow(&conn, 4, 50);
+    let (ready, chats, due) = steps(&conn);
+    // Ten times the contexts and over a hundred times the runs.
+    grow(&conn, 36, 600);
+    let (ready_big, chats_big, due_big) = steps(&conn);
+    // With wakes due, the open runs are counted per context, not per run.
+    assert!(due_big < due * 15, "due: {due} -> {due_big} VM steps");
+    // Per context, a few index lookups: not one per run.
+    assert!(
+        ready_big < ready + 36 * 200,
+        "ready: {ready} -> {ready_big} VM steps"
+    );
+    assert!(
+        chats_big < chats + 36 * 50,
+        "live chats: {chats} -> {chats_big} VM steps"
+    );
+    // A due wake still makes the bot and its context ready.
+    assert_eq!(bot::ready(&conn, T0 + 86_400).unwrap(), ["b"]);
+    assert_eq!(
+        bot::ready_contexts_ms(&conn, "b", (T0 + 86_400) * 1000)
+            .unwrap()
+            .len(),
+        40
+    );
+}
+
 #[test]
 fn burst_debounce_delivers_one_run_and_caps_at_fifteen_seconds() {
     let dir = tempfile::tempdir().unwrap();
@@ -1019,14 +1131,25 @@ fn the_pause_names_an_error_only_when_every_failed_run_had_it() {
 fn a_bot_without_a_runtime_waits_and_runs_once_one_is_added() {
     let rig = Rig::new(1);
     rig.create(json!({}));
-    rig.db()
-        .execute("UPDATE bots SET agent='claude-1' WHERE name='b'", [])
-        .unwrap();
+    axe::rule::put_bot_target(
+        &rig.db(),
+        &Actor::new("human"),
+        "b",
+        "claude-1",
+        axe::rule::Put::Primary,
+        "t",
+    )
+    .unwrap();
     // More single passes than the failures that pause a bot.
     for _ in 0..4 {
         let out = rig.dispatcher(true, "exit0").wait();
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(err.contains("bot b held: unknown agent claude-1"), "{err}");
+        assert!(
+            err.contains(
+                "bot b held: rule:1 (bot=b): no configured agent for any use entry (claude-1)"
+            ),
+            "{err}"
+        );
     }
     assert!(rig.runs().is_empty(), "{:?}", rig.runs());
     let b = rig.bot();
@@ -1084,9 +1207,15 @@ fn fail_for_missing_runtime(rig: &Rig) {
 fn paused_for_missing_runtime_resumes_when_given_one() {
     let rig = Rig::new(1);
     rig.create(json!({}));
-    rig.db()
-        .execute("UPDATE bots SET agent='claude-1' WHERE name='b'", [])
-        .unwrap();
+    axe::rule::put_bot_target(
+        &rig.db(),
+        &Actor::new("human"),
+        "b",
+        "claude-1",
+        axe::rule::Put::Primary,
+        "t",
+    )
+    .unwrap();
     fail_for_missing_runtime(&rig);
     assert_eq!(rig.bot()["attention"], true);
     assert!(rig
@@ -1119,9 +1248,15 @@ fn paused_for_missing_runtime_resumes_when_given_one() {
     );
 
     // The owner's pause is not lifted by a runtime change.
-    rig.db()
-        .execute("UPDATE bots SET agent='claude-1' WHERE name='b'", [])
-        .unwrap();
+    axe::rule::put_bot_target(
+        &rig.db(),
+        &Actor::new("human"),
+        "b",
+        "claude-1",
+        axe::rule::Put::Primary,
+        "t",
+    )
+    .unwrap();
     rig.srv
         .ok(&["bot", "wake", "b", "--now", "--note", "again"]);
     fail_for_missing_runtime(&rig);
@@ -1140,9 +1275,15 @@ fn paused_by_failures_stays_paused_on_runtime_change() {
     let d = rig.dispatcher(false, "fail");
     wait_for("paused", 30, || rig.bot()["state"] == "paused");
     drop(d);
-    rig.db()
-        .execute("UPDATE bots SET agent='claude-1' WHERE name='b'", [])
-        .unwrap();
+    axe::rule::put_bot_target(
+        &rig.db(),
+        &Actor::new("human"),
+        "b",
+        "claude-1",
+        axe::rule::Put::Primary,
+        "t",
+    )
+    .unwrap();
     rig.srv
         .ok(&["bot", "set", "b", "--agent", "fake", "--why", "w"]);
     assert_eq!(rig.bot()["state"], "paused");
@@ -2138,7 +2279,7 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
     let out = rig.dispatcher(true, "exit0").wait();
     assert!(out.status.success(), "{out:?}");
     let t: Value = rig.srv.get(&format!("/api/tasks/{id}"));
-    assert_eq!(t["state"], "done");
+    assert_eq!(t["state"], "done", "{}", rig.srv.ok(&["task", "log", id]));
     assert_eq!(t["runs"], 1);
     let ev: Vec<Value> =
         serde_json::from_value(rig.srv.get(&format!("/api/tasks/{id}/events"))).unwrap();
@@ -3369,7 +3510,8 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.starts_with(
-            "bot b renamed to b2: 1 task owner(s), 1 rule(s), 0 routine(s), 1 attached doc(s) moved"
+            // Its own rule (its runtime, written at `bot add`) and the test's.
+            "bot b renamed to b2: 1 task owner(s), 2 rule(s), 0 routine(s), 1 attached doc(s) moved"
         ),
         "{stdout}"
     );
@@ -3433,9 +3575,16 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     assert!(err.contains("was once called b"), "{err}");
 
     // The schedule and the wake fire for b2, resuming its session in its folder.
-    let rule_id = srv.ok(&["rule", "list", "--json"]);
-    let rule_id: Value = serde_json::from_str(&rule_id).unwrap();
-    srv.ok(&["rule", "rm", &rule_id[0]["id"].to_string()]);
+    // The test's rule goes (the fake agent has no claude-code); the bot's
+    // own rule stays.
+    let rules: Value = serde_json::from_str(&srv.ok(&["rule", "list", "--json"])).unwrap();
+    let test_rule = rules
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["use"].to_string().contains("claude-code"))
+        .unwrap_or_else(|| panic!("{rules}"));
+    srv.ok(&["rule", "rm", &test_rule["id"].to_string()]);
     rig.db()
         .execute_batch(
             "UPDATE bot_schedules SET next_at='2020-01-01T00:00:00Z';

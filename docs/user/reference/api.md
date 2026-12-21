@@ -266,8 +266,8 @@ They are `bot_nodes` (schema v60, `node_bind::allowed`, `set_allowed`);
 `bots.node` (`"node"` on a bot) stays the first one, and `"allowed_nodes"`
 lists them all. Work of the bot (its wakes, tasks, services, tunnels) runs
 only on an allowed node and never fails over outside them. The first entry
-is the preferred node unless an `--on` rule orders them
-([Two-stage routing](../concepts/architecture.md)).
+is the preferred node: a harness entry of its rule tries them in this order,
+and `node/runtime` entries name one ([Tuple routing](../concepts/architecture.md)).
 A task may name one before its first run (`axe task add/set --node ID`,
 `"node"`, checked against its owner's allowed nodes: 403 otherwise, `none`
 clears it); its first run pins it to the node that claimed it
@@ -311,8 +311,9 @@ when the context's previous run was on another, that one (`"node"`,
 `last_node`.
 
 A bot's runtime writes are checked against its first node. Its primary, backup
-(`bot add`, `bot set --agent/--backup`, and on a move the ones it keeps),
-and any `bot=<name>` rule fallbacks (checked on `axe rule explain --bot` and
+(`bot add`, `bot set --agent/--backup`, which edit its `bot=<name>` rule),
+and the rest of that rule's entries (a `node/runtime` entry against that
+node, which must be one of its allowed nodes: 403 otherwise) (checked on `axe rule explain --bot` and
 `axe node migrate`) are checked against the
 runtimes that node last reported; a miss is refused with the node and what
 it has (`unknown runtime "claude-1": node b has only codex-2 (codex)`;
@@ -322,7 +323,10 @@ enabled runtime). When a run is
 resolved, `axe rule explain --bot NAME` (or `--task ID`; `GET
 /api/runtime-config`: `node`, `on_node`) prints the node, its runtimes and
 each entry it cannot serve (including missing `bot=<name>` rule fallbacks).
-For unpinned selection and bot failover when primary is unhealthy, `on_node.pick` gives
+`GET /api/runtime-config` also gives `plan` (allowed, pinned or requested
+node, source) and `tuples` (each `tuple`, `node`, `runtime`, `entry`,
+`status`, `why`, `chosen`) with `chosen` (`placement::walk`). For unpinned
+selection and bot failover, `on_node.pick` gives
 the runtime and reason from the last report, `skipped` lists earlier misses
 and `stale` flags an old report. A node that cannot run a pick says so with
 its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`

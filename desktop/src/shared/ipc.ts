@@ -13,9 +13,10 @@ import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
+import type { DesktopRange } from "./desktop-compat";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
 import type { ComponentManifest } from "./canvas/contract";
-import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneState } from "./component-sandbox";
+import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneDiagnostics, ComponentPaneState } from "./component-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import type { ChatShortcutCommand, TabNumber } from "./shortcuts";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
@@ -30,7 +31,9 @@ export type ConnStatus =
   | "offline"
   | "unauthorized"
   | "client_too_old"
-  | "server_too_old";
+  | "server_too_old"
+  /** Axe Edge and a release server on another protocol: Axe's server. */
+  | "use_stable";
 
 export type ConnState = {
   status: ConnStatus;
@@ -47,6 +50,9 @@ export type ConnState = {
    * paused until Desktop updates. 0 when unknown. */
   minProtocol: number;
   maxBlobBytes: number | null;
+  /** The Axe versions the server works with (`desktop_compat`); null or
+   * absent: unbounded (`desktop-compat.ts`). */
+  desktopCompat?: DesktopRange | null;
   /** Plain-language detail for a non-happy state. */
   detail?: string;
 };
@@ -92,6 +98,8 @@ export type AxeApi = {
   // Main-managed isolated WebContentsView Tier-2 generated components (Phase 3).
   componentLoadManifest?(manifestRef: string): Promise<Result<ComponentManifest>>;
   componentMount?(paneId: string, opts: ComponentMountOptions): Promise<Result<ComponentPaneState>>;
+  /** Live sandbox diagnostics for a pane; `null` when Main has no view mounted for it. */
+  componentInspect?(paneId: string): Promise<Result<ComponentPaneDiagnostics | null>>;
   componentUpdateConfig?(paneId: string, next: { configRev: number; config: Record<string, unknown>; bindings: Record<string, unknown> }): void;
   componentUpdateEnv?(paneId: string, patch: { theme?: "dark" | "light"; reducedMotion?: boolean; focused?: boolean; visible?: boolean }): void;
   componentSetBounds?(paneId: string, bounds: ComponentBounds, visible: boolean): void;
@@ -121,8 +129,8 @@ export type AxeApi = {
   submitForm(form: string, sealed: string): Promise<Result<FormSubmitted>>;
   /** `GET /api/forms/<form>`: its state, or `null` once the server forgot it. */
   getForm(form: string): Promise<Result<FormState>>;
-  /** `GET /api/runtime-config?bot=|?task=`: the reply whose `stage1` is the
-   * two-stage placement (decode with `stage1From` from `@axe-os/ui`). */
+  /** `GET /api/runtime-config?bot=|?task=`: the reply whose `plan` and
+   * `tuples` are the placement (decode with `placementFrom` from `@axe-os/ui`). */
   getPlacement(of: PlacementOf): Promise<Result<unknown>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>>;
   /** `replyTo`: a message of the same chat this one quotes (`reply_to`). */
@@ -234,6 +242,8 @@ export type AxeApi = {
   onChatShortcut?(cb: (cmd: ChatShortcutEvent) => void): () => void;
   /** Canonical select-canvas-tab command from Main (Cmd/Ctrl+1..9 in the host window or a focused child view). */
   onSelectTab?(cb: (cmd: SelectTabCommand) => void): () => void;
+  /** An app chord Main claimed from a focused child view, to replay as a window `keydown`. */
+  onAppKey?(cb: (ev: AppKeyEvent) => void): () => void;
   /** Moves native Electron keyboard focus back to the host window (e.g. when opening chat from a focused browser WebContentsView). */
   focusHost?(): void;
 
@@ -294,6 +304,19 @@ export type SelectTabCommand = {
 };
 
 /** Canonical app-scoped chat visibility/layout shortcut dispatched from Main to the renderer. */
+/** An app chord pressed in a focused child view (web page, Control Plane,
+ * generated component) that Main claimed for the app (`isChildViewAppKey`);
+ * the renderer replays it as a window `keydown` (task 4282). */
+export type AppKeyEvent = {
+  key: string;
+  code: string;
+  meta: boolean;
+  control: boolean;
+  shift: boolean;
+  alt: boolean;
+  repeat: boolean;
+};
+
 export type ChatShortcutEvent = {
   command: ChatShortcutCommand;
   source: "shortcut" | "child-view";
@@ -329,6 +352,7 @@ export const CH = {
   browserEvent: "axe:browser-event",
   componentLoadManifest: "axe:component-load-manifest",
   componentMount: "axe:component-mount",
+  componentInspect: "axe:component-inspect",
   componentUpdateConfig: "axe:component-update-config",
   componentUpdateEnv: "axe:component-update-env",
   componentSetBounds: "axe:component-set-bounds",
@@ -407,6 +431,7 @@ export const CH = {
   chatShortcut: "axe:chat-shortcut",
   selectTab: "axe:select-tab",
   focusHost: "axe:focus-host",
+  appKey: "axe:app-key",
   rcCall: "axe:rc-call",
   rcReply: "axe:rc-reply",
   rcState: "axe:rc-state",
@@ -446,6 +471,54 @@ export const MAX_COPY = 1 << 20;
 const text = (v: unknown, what: string, max: number): string => {
   if (typeof v !== "string" || v.length > max) throw new InvalidPayload(`${what}: a string of at most ${max} characters`);
   return v;
+};
+const TASKS_LIST_SORTS = new Set(["updated", "created", "id"]);
+/** A `tasks.list` view spec: optional server filters, search, sort and limit. */
+const tasksListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "tasks.list" }> => {
+  const opt = (k: "state" | "owner" | "label" | "node" | "repo" | "q", max: number) => {
+    const v = r[k] === undefined ? undefined : text(r[k], k, max);
+    return v ? { [k]: v } : {};
+  };
+  if (r.sort !== undefined && (typeof r.sort !== "string" || !TASKS_LIST_SORTS.has(r.sort))) {
+    throw new InvalidPayload("sort: updated, created or id");
+  }
+  if (r.limit !== undefined && (typeof r.limit !== "number" || !Number.isSafeInteger(r.limit) || r.limit < 1 || r.limit > 5000)) {
+    throw new InvalidPayload("limit: an integer from 1 to 5000");
+  }
+  return {
+    kind: "tasks.list",
+    ...opt("state", 32),
+    ...opt("owner", 128),
+    ...opt("label", 128),
+    ...opt("node", 128),
+    ...opt("repo", 128),
+    ...opt("q", 256),
+    ...(r.sort !== undefined ? { sort: r.sort as "updated" | "created" | "id" } : {}),
+    ...(r.limit !== undefined ? { limit: r.limit as number } : {}),
+  };
+};
+/** A `runs.list` view spec: optional source, live and limit. */
+const runsListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "runs.list" }> => {
+  if (r.source !== undefined && r.source !== "task" && r.source !== "bot") throw new InvalidPayload("source: task or bot");
+  if (r.live !== undefined && typeof r.live !== "boolean") throw new InvalidPayload("live: boolean");
+  if (r.limit !== undefined && (typeof r.limit !== "number" || !Number.isSafeInteger(r.limit) || r.limit < 1 || r.limit > 1000)) {
+    throw new InvalidPayload("limit: an integer from 1 to 1000");
+  }
+  return {
+    kind: "runs.list",
+    ...(r.source !== undefined ? { source: r.source as "task" | "bot" } : {}),
+    ...(r.live ? { live: true } : {}),
+    ...(r.limit !== undefined ? { limit: r.limit as number } : {}),
+  };
+};
+/** An `asks.list` view spec: optional window start, unrated, bot and label. */
+const asksListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "asks.list" }> => {
+  if (r.unrated !== undefined && typeof r.unrated !== "boolean") throw new InvalidPayload("unrated: boolean");
+  const opt = (k: "since" | "bot" | "label", max: number) => {
+    const v = r[k] === undefined ? undefined : text(r[k], k, max);
+    return v ? { [k]: v } : {};
+  };
+  return { kind: "asks.list", ...opt("since", 64), ...(r.unrated ? { unrated: true } : {}), ...opt("bot", 128), ...opt("label", 128) };
 };
 const record = (v: unknown, what: string): Record<string, unknown> => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new InvalidPayload(`${what}: an object`);
@@ -872,6 +945,11 @@ export const validate = {
         const version = r.version === undefined ? undefined : text(r.version, "version", 128);
         return [{ kind: "doc.comments", path, ...(version ? { version } : {}) }] as const;
       }
+      case "docs.list": {
+        const prefix = text(r.prefix, "prefix", 512);
+        if (!prefix) throw new InvalidPayload("prefix: required");
+        return [{ kind: "docs.list", prefix }] as const;
+      }
       case "blob.meta": {
         const sha256 = text(r.sha256, "sha256", 64).toLowerCase();
         if (!SHA.test(sha256)) throw new InvalidPayload("sha256: 64 hex digits");
@@ -887,10 +965,12 @@ export const validate = {
         return [{ kind: "run.log", runId: id(r.runId, "runId") }] as const;
       case "run.meta":
         return [{ kind: "run.meta", runId: id(r.runId, "runId") }] as const;
-      case "tasks.list": {
-        const state = r.state === undefined ? undefined : text(r.state, "state", 32);
-        return [{ kind: "tasks.list", ...(state ? { state } : {}) }] as const;
-      }
+      case "tasks.list":
+        return [tasksListSpec(r)] as const;
+      case "runs.list":
+        return [runsListSpec(r)] as const;
+      case "asks.list":
+        return [asksListSpec(r)] as const;
       case "tunnels.list":
         return [{ kind: "tunnels.list" }] as const;
       case "tunnels.detail": {
@@ -902,7 +982,16 @@ export const validate = {
         const since = r.since === undefined ? undefined : text(r.since, "since", 64);
         const until = r.until === undefined ? undefined : text(r.until, "until", 64);
         const breakdown = r.breakdown === undefined ? undefined : text(r.breakdown, "breakdown", 32);
-        return [{ kind: "stats.cost", ...(since ? { since } : {}), ...(until ? { until } : {}), ...(breakdown ? { breakdown } : {}) }] as const;
+        const stepDays = r.stepDays === undefined ? undefined : id(r.stepDays, "stepDays");
+        return [
+          {
+            kind: "stats.cost",
+            ...(since ? { since } : {}),
+            ...(until ? { until } : {}),
+            ...(breakdown ? { breakdown } : {}),
+            ...(stepDays !== undefined ? { stepDays } : {}),
+          },
+        ] as const;
       }
       case "stats.history": {
         const since = r.since === undefined ? undefined : text(r.since, "since", 64);
@@ -1003,8 +1092,8 @@ export const validate = {
   },
   browserAction(paneId: unknown, action: unknown): readonly [string, BrowserNavAction] {
     const [pid] = validate.browserPaneId(paneId);
-    if (action !== "back" && action !== "forward" && action !== "reload" && action !== "stop" && action !== "authenticate") {
-      throw new InvalidPayload("action: back, forward, reload, stop, or authenticate");
+    if (action !== "back" && action !== "forward" && action !== "reload" && action !== "stop" && action !== "authenticate" && action !== "focus") {
+      throw new InvalidPayload("action: back, forward, reload, stop, authenticate, or focus");
     }
     return [pid, action] as const;
   },
@@ -1036,6 +1125,8 @@ export const validate = {
       scope === "docs" ||
       scope === "blobs" ||
       scope === "tasks" ||
+      scope === "runs" ||
+      scope === "asks" ||
       scope === "tunnels" ||
       scope === "stats"
     ) {
@@ -1103,8 +1194,11 @@ export const validate = {
       } else if (r.kind === "run.meta") {
         parsedScope = { kind: "run.meta", runId: id(r.runId, "runId") };
       } else if (r.kind === "tasks.list") {
-        const state = r.state === undefined ? undefined : text(r.state, "state", 32);
-        parsedScope = { kind: "tasks.list", ...(state ? { state } : {}) };
+        parsedScope = tasksListSpec(r);
+      } else if (r.kind === "runs.list") {
+        parsedScope = runsListSpec(r);
+      } else if (r.kind === "asks.list") {
+        parsedScope = asksListSpec(r);
       } else if (r.kind === "tunnels.detail") {
         parsedScope = { kind: "tunnels.detail", tunnelId: text(r.tunnelId, "tunnelId", 128) };
       } else if (r.kind === "stats") {

@@ -32,3 +32,9 @@
 .action:hover {
   background: var(--action-hover);
 }
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1);
+}

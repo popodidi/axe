@@ -100,9 +100,9 @@ fn call(srv: &Server, method: &str, path: &str, bearer: &str, body: Option<Value
 fn principals(srv: &Server) -> (rusqlite::Connection, String, String, String) {
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
-          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default'),
-                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');
+        "INSERT INTO bots(name, state, created_at, updated_at, node)
+          VALUES('x','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default'),
+                ('y','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');
          INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
           VALUES(1,'q','fresh','c','d','g','2026-12-12T00:00:00Z'),
                 (2,'q','fresh','c','d','g','2026-12-12T00:00:00Z');
@@ -994,6 +994,9 @@ fn bots_and_task_runs_cannot_change_security_config() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let (c, x, _y, agent) = principals(&srv);
+    // The bots' own rules (their runtimes at birth) are all there is.
+    let rules_before = srv.get("/api/rules");
+    let agent_before = srv.get("/api/bots/x")["agent"].clone();
     let refused = [
         ("POST", "/api/runtimes", json!({"harness": "claude-code"})),
         ("POST", "/api/runtimes/claude-1/check", json!({})),
@@ -1088,10 +1091,10 @@ fn bots_and_task_runs_cannot_change_security_config() {
     assert_eq!(s, 403, "bot:x form for the human's task: {v}");
     // Nothing changed.
     let bot = srv.get("/api/bots/x");
-    assert_eq!(bot["agent"], "q", "{bot}");
+    assert_eq!(bot["agent"], agent_before, "{bot}");
     assert_eq!(bot["labels"], json!([]), "{bot}");
     assert_eq!(bot["identity"], "", "{bot}");
-    assert!(srv.get("/api/rules").as_array().unwrap().is_empty());
+    assert_eq!(srv.get("/api/rules"), rules_before);
     assert!(srv.get("/api/repos").as_array().unwrap().is_empty());
     // Every refusal past the route table is recorded.
     let denies: i64 = c
@@ -1190,9 +1193,9 @@ fn an_opted_in_service_gets_a_token_scoped_to_its_bot() {
     // own: this test's node must find no runs it does not own).
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
-          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default'),
-                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');",
+        "INSERT INTO bots(name, state, created_at, updated_at, node)
+          VALUES('x','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default'),
+                ('y','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');",
     )
     .unwrap();
     let (_, x) = axe::iam::mint(
@@ -1345,9 +1348,9 @@ fn op(id: &str, generation: &str, name: &str, body: Value) -> Value {
 fn bound_work(srv: &Server) -> (i64, i64, i64, i64) {
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
-          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default'),
-                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');",
+        "INSERT INTO bots(name, state, created_at, updated_at, node)
+          VALUES('x','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default'),
+                ('y','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');",
     )
     .unwrap();
     for (bot, node) in [("x", "a"), ("y", "node:b")] {
@@ -1587,8 +1590,8 @@ fn a_node_key_speaks_only_for_its_node() {
     let srv = start_bound(dir.path(), "enforce");
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
-          VALUES('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:b');
+        "INSERT INTO bots(name, state, created_at, updated_at, node)
+          VALUES('y','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:b');
          INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
           VALUES(1,'q','fresh','c','d','g','2026-12-12T00:00:00Z');",
     )
@@ -1810,9 +1813,9 @@ fn a_real_node_claims_its_bound_work_only() {
     let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
-          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:nowhere'),
-                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:elsewhere');",
+        "INSERT INTO bots(name, state, created_at, updated_at, node)
+          VALUES('x','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:nowhere'),
+                ('y','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:elsewhere');",
     )
     .unwrap();
     srv.ok(&["task", "add", "--title", "x's", "--owner", "bot:x"]);
@@ -2209,9 +2212,9 @@ fn node_lifecycle_is_the_humans_and_keeps_bots_put() {
         assert!(!out.status.success(), "{bad}");
     }
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
-          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:a'),
-                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:b');",
+        "INSERT INTO bots(name, state, created_at, updated_at, node)
+          VALUES('x','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:a'),
+                ('y','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:b');",
     )
     .unwrap();
     // Node a registers with its key and opens a run of x.
@@ -2500,8 +2503,8 @@ fn a_body_actor_is_ignored_on_authenticated_requests() {
     let srv = start_bound(dir.path(), "enforce");
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
-          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');",
+        "INSERT INTO bots(name, state, created_at, updated_at, node)
+          VALUES('x','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');",
     )
     .unwrap();
     let xk = key_for(&srv, "bot:x");
@@ -2598,9 +2601,9 @@ fn model_case(seed: u64) {
     let mut rng = Rng(seed);
     let keys: Vec<String> = NODES.iter().map(|n| enroll(&srv, n)).collect();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
-          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:a'),
-                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:b');",
+        "INSERT INTO bots(name, state, created_at, updated_at, node)
+          VALUES('x','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:a'),
+                ('y','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:b');",
     )
     .unwrap();
     let bot_keys: Vec<String> = BOTS
@@ -2869,8 +2872,9 @@ fn model_case(seed: u64) {
 /// work runs on its owner-approved allowed nodes only. The owner allows x
 /// (on a) on c too: c lists and claims x's work, b still never does; its
 /// first claim pins the task to c, and a (also allowed) no longer sees it
-/// until it is unpinned. Only the owner edits allowed nodes and `--on`
-/// rules (403 for x, OD-1); a task may name only an allowed node; a bot
+/// until it is unpinned. Only the owner edits allowed nodes (403 for x,
+/// OD-1); a tuple outside them is refused at rule add and dropped at
+/// resolve time; a task may name only an allowed node; a bot
 /// keeps at least one node; disallowing c takes x's work off it.
 #[test]
 fn allowed_nodes_are_the_ceiling_and_a_first_claim_pins_the_task() {
@@ -2897,24 +2901,73 @@ fn allowed_nodes_are_the_ceiling_and_a_first_claim_pins_the_task() {
         let (s, v) = call(&srv, "PATCH", "/api/bots/x", &xk, Some(body.clone()));
         assert_eq!(s, 403, "{body}: {v}");
     }
+    // A tuple on a node x is not allowed on is refused at rule add, for x
+    // and for the owner alike (allowing the node is the fix); one on its
+    // allowed nodes is taken (x writing its own: push_dispatch.rs, which
+    // has the runtime reports a bot's rule is checked against).
+    for key in [xk.as_str(), TOKEN] {
+        let (s, v) = call(
+            &srv,
+            "POST",
+            "/api/rules",
+            key,
+            Some(
+                json!({"rule": {"match": {"bot": "x"}, "use": [{"node": "b", "harness": "codex"}]}}),
+            ),
+        );
+        assert_eq!(s, 403, "{v}");
+        let e = v["error"].as_str().unwrap();
+        assert!(
+            e.contains("node b is not one of bot x's allowed nodes (a, c)"),
+            "{e}"
+        );
+        assert!(e.contains("axe bot set x --allow-node b"), "{e}");
+    }
     let (s, v) = call(
         &srv,
         "POST",
         "/api/rules",
-        &xk,
-        Some(json!({"rule": {"match": {"bot": "x"}, "on": ["c", "a"]}})),
+        TOKEN,
+        Some(
+            json!({"rule": {"match": {"bot": "x"}, "use": [{"node": "c", "harness": "codex"}, {"harness": "codex"}]}}),
+        ),
     );
-    assert_eq!(s, 403, "{v}");
-    assert!(v["error"].as_str().unwrap().contains("--on"), "{v}");
-    // A node= rule for a node x is not allowed on is refused too.
+    assert_eq!(s, 200, "{v}");
+    // The two-stage keys are gone: a node= match is refused as removed,
+    // and the API takes no `node` match field.
+    let e = fails(
+        &srv,
+        &[
+            "rule", "add", "--match", "bot=x", "--match", "node=b", "--use", "codex",
+        ],
+    );
+    assert!(e.contains("match key \"node\" was removed"), "{e}");
     let (s, v) = call(
         &srv,
         "POST",
         "/api/rules",
-        &xk,
+        TOKEN,
         Some(json!({"rule": {"match": {"bot": "x", "node": "b"}, "use": [{"harness": "codex"}]}})),
     );
-    assert_eq!(s, 403, "{v}");
+    assert_eq!(s, 400, "{v}");
+    // A shared rule's tuple on b is dropped for x at resolve time: explain
+    // shows it filtered and never chooses it.
+    srv.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "label=ceiling",
+        "--use",
+        "b/codex",
+    ]);
+    srv.ok(&["task", "set", &xt.to_string(), "--label", "ceiling"]);
+    let explained = srv.ok(&["rule", "explain", "--task", &xt.to_string()]);
+    assert!(
+        explained.contains("b/codex (filtered: b is not an allowed node)"),
+        "{explained}"
+    );
+    assert!(!explained.contains("chosen: b/"), "{explained}");
+    srv.ok(&["task", "set", &xt.to_string(), "--unlabel", "ceiling"]);
     // A task may name only an allowed node.
     let (s, v) = call(
         &srv,

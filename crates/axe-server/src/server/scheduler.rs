@@ -13,17 +13,20 @@
 //! out as `cancel_run`. Nodes without the capability pull as before
 //! (OD-6 dual mode).
 //!
-//! Routing is two-stage (Phase 2, §2): Stage 1 orders the work's candidate
-//! nodes (`axe_core::placement`: the owner bot's allowed nodes, the winning
-//! `--on` rule, a task's pinned or requested node). The scheduler walks them
-//! and offers the work to the first connected push node with a free slot by
-//! its last telemetry (less the offers in flight), taking work, and, when a
-//! later candidate is left to spill to, a healthy runtime for it by its last
-//! runtime report (Stage 2 on that node). A bot or fresh task spills over
-//! to the next candidate (OD-2); a started task has one candidate, its
-//! pinned node, and waits for it, escalated (`runtime`) once that node has
-//! been offline past `placement::pinned_offline` while its owner allows
-//! another (OD-3). A connected pull node among the candidates pulls the work
+//! Routing is flat (store doc, "Flat tuple rules"): the work's rule list
+//! resolves to ordered (node, runtime) tuples (`axe_core::placement`: the
+//! owner bot's allowed nodes, a task's pinned or requested node, each
+//! node's last runtime report) and the scheduler offers it to the node of
+//! the first usable tuple: a connected push node with a free slot by its
+//! last telemetry (less the offers in flight), taking work, whose runtime
+//! is healthy by that report ([`resolve`]). So a bot or fresh task falls
+//! over across nodes, also when every runtime on one node is out; a
+//! started task keeps only tuples on its pinned node and waits for it,
+//! escalated (`runtime`) once that node has been offline past
+//! `placement::pinned_offline` while its owner allows another (OD-3). With
+//! no usable tuple the work goes to the first live node with room among
+//! its tuples, which holds or releases it on its own runtimes (single-node
+//! parity). A connected pull node reached in the walk pulls the work
 //! itself: the walk stops there (OD-6 dual mode).
 //!
 //! The scheduler is one thread: a pass on each signal ([`Push::notify`]:
@@ -187,7 +190,7 @@ pub(super) fn run(st: &Arc<State>) {
 }
 
 /// The connected nodes the server pushes to.
-fn push_nodes(st: &State) -> Vec<String> {
+pub(super) fn push_nodes(st: &State) -> Vec<String> {
     let said = st.node.lock().unwrap_or_else(|e| e.into_inner());
     node_link::connected(st)
         .into_iter()
@@ -336,86 +339,156 @@ fn has_room(st: &State, node: &str, task: bool, kind: &str) -> bool {
     }
 }
 
-/// Stage 2 on node `node` (`node:<id>`): whether work `r` has a healthy
-/// runtime there by the node's last runtime report. `true` when the node
-/// has not reported or lists none of them (it says what it lacks when it
-/// runs).
-fn healthy_on(st: &State, node: &str, r: &lease::Ready, now: i64) -> bool {
-    use axe_core::runtime_config::{Layers, Limits, RuntimeConfig};
-    let view = axe_core::runtime::view(&st.node_admission(node));
-    let Some(list) = view["runtimes"].as_array() else {
-        return true;
-    };
-    let layers = reading(|| {
-        let conn = st.conn();
-        match r.kind == lease::TASK {
-            true => Layers::of_task_on(&conn, r.subject.parse().unwrap_or_default(), Some(node)),
-            false => Layers::of_bot_on(&conn, &r.subject, Some(node)),
-        }
-    });
-    let Ok(layers) = layers else {
-        return true;
-    };
-    let c = RuntimeConfig::resolve(
-        &layers,
-        Limits {
-            max_runs: 1,
-            max_resumes: None,
-        },
-    );
-    let pins: Vec<&str> = c
-        .runtime
-        .iter()
-        .chain(c.backup.iter())
-        .map(String::as_str)
-        .collect();
-    let uses = c.rule_uses.clone().unwrap_or_else(|| c.uses.clone());
-    axe_core::runtime::can_run(list, &pins, &uses, now).unwrap_or(true)
+/// Node `n`'s (`node:<id>`) runtimes by its last report; `None`: it has
+/// not reported (the walk offers it the entry as written).
+pub(super) fn report(st: &State, n: &str) -> Option<Vec<Value>> {
+    let view = axe_core::runtime::view(&st.node_admission(n));
+    match view["runtimes"].as_array() {
+        Some(l) if !l.is_empty() || view["report_age_seconds"].is_u64() => Some(l.clone()),
+        _ => None,
+    }
 }
 
-/// Stage 1's walk for work `r`: the first candidate node to offer it to
-/// (a connected push node with room, taking work, with a healthy runtime
-/// unless it is the last candidate). `None`: it waits (no candidate fits,
-/// or a connected pull node among them pulls it).
-fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Result<Option<String>> {
-    let task = r.kind == lease::TASK;
-    let live = node_link::connected(st);
-    let n = r.stage1.candidates.len();
-    for (i, cand) in r.stage1.candidates.iter().enumerate() {
-        let Some(node) = node_link::for_work(st, cand) else {
-            continue;
-        };
-        if !nodes.contains(&node) {
-            if live.contains(&node) {
-                // A pull node: it lists and claims the work itself.
-                return Ok(None);
-            }
-            continue;
-        }
-        if !has_room(st, &node, task, r.kind) {
-            continue;
-        }
-        let scope = node_bind::Scope {
-            node: node_bind::of_dispatcher(&node),
-            enforce: true,
-            by: axe_core::iam::By {
-                token_id: None,
-                actor: "dispatcher".into(),
+/// How the walk sees one candidate node.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Seen {
+    /// The node id work goes to (`node:default` resolved).
+    pub id: Option<String>,
+    pub view: axe_core::placement::NodeView,
+    /// Connected, but pulls its work itself.
+    pub pull: bool,
+    /// Connected but draining (bot wakes still go: a soft drain).
+    pub draining: bool,
+}
+
+/// Node `cand` (`node:<id>`) for work of `kind` (`lease::TASK`/`BOT`) as
+/// the walk sees it, `push`: the connected push nodes.
+pub(super) fn seen(st: &State, push: &[String], cand: &str, kind: &str) -> Result<Seen> {
+    let task = kind == lease::TASK;
+    let Some(node) = node_link::for_work(st, cand) else {
+        return Ok(Seen::default());
+    };
+    let live = node_link::connected(st).contains(&node);
+    let runtimes = report(st, cand);
+    if !push.contains(&node) {
+        // A connected pull node is live and decides its own room: it
+        // claims the work itself, never by offer ([`place`]).
+        return Ok(Seen {
+            id: Some(node),
+            view: axe_core::placement::NodeView {
+                live,
+                room: live,
+                runtimes,
             },
+            pull: live,
+            draining: false,
+        });
+    }
+    let scope = node_bind::Scope {
+        node: node_bind::of_dispatcher(&node),
+        enforce: true,
+        by: axe_core::iam::By {
+            token_id: None,
+            actor: "dispatcher".into(),
+        },
+    };
+    let takes = reading(|| match task {
+        true => scope.claims(&st.conn()),
+        false => scope.claims_bots(&st.conn()),
+    })?;
+    let draining = reading(|| node_bind::state(&st.conn(), &node))?.as_deref() == Some("draining");
+    Ok(Seen {
+        view: axe_core::placement::NodeView {
+            live: takes,
+            room: has_room(st, &node, task, kind),
+            runtimes,
+        },
+        id: Some(node),
+        pull: false,
+        draining,
+    })
+}
+
+/// Work's resolved tuples, each one's status and the chosen one
+/// (`axe_core::placement::walk`), with how each node was seen. The
+/// scheduler offers to the chosen tuple's node; `axe rule explain` prints
+/// them.
+pub(super) struct Resolved {
+    pub tuples: Vec<axe_core::placement::Tuple>,
+    pub status: Vec<axe_core::placement::Status>,
+    pub chosen: Option<usize>,
+    pub seen: HashMap<String, Seen>,
+}
+
+/// [`Resolved`] for `plan` of work `kind` at `now`, `push`: the connected
+/// push nodes.
+pub(super) fn resolve(
+    st: &State,
+    push: &[String],
+    plan: &axe_core::placement::Plan,
+    kind: &str,
+    now: i64,
+) -> Result<Resolved> {
+    let tuples = axe_core::placement::tuples(plan, &|n| report(st, n));
+    let mut seen: HashMap<String, Seen> = HashMap::new();
+    for t in tuples.iter().filter(|t| t.filtered.is_none()) {
+        if !seen.contains_key(&t.node) {
+            seen.insert(t.node.clone(), self::seen(st, push, &t.node, kind)?);
+        }
+    }
+    let (status, chosen) = axe_core::placement::walk(
+        &tuples,
+        &|n| seen.get(n).map(|s| s.view.clone()).unwrap_or_default(),
+        now,
+    );
+    Ok(Resolved {
+        tuples,
+        status,
+        chosen,
+        seen,
+    })
+}
+
+/// The walk for work `r`: the node of its first usable tuple (a
+/// connected push node with room, taking work, its runtime healthy by its
+/// last report); else the first live node with room among its tuples (or
+/// its nodes, with none), which holds or releases it on its own runtimes.
+/// `None`: it waits (nothing fits, or a connected pull node reached in the
+/// walk pulls it).
+fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Result<Option<String>> {
+    let res = resolve(st, nodes, &r.plan, r.kind, now)?;
+    let upto = res.chosen.map_or(res.tuples.len(), |c| c + 1);
+    // A pull node met up to the choice claims the work itself.
+    if res.tuples[..upto]
+        .iter()
+        .filter(|t| t.filtered.is_none())
+        .any(|t| res.seen.get(&t.node).is_some_and(|s| s.pull))
+    {
+        return Ok(None);
+    }
+    if let Some(i) = res.chosen {
+        return Ok(res.seen.get(&res.tuples[i].node).and_then(|s| s.id.clone()));
+    }
+    let open = |n: &str| -> Result<Option<Seen>> {
+        let s = match res.seen.get(n) {
+            Some(s) => s.clone(),
+            None => seen(st, nodes, n, r.kind)?,
         };
-        let takes = reading(|| match task {
-            true => scope.claims(&st.conn()),
-            false => scope.claims_bots(&st.conn()),
-        })?;
-        if !takes {
-            continue;
+        Ok((s.view.live && s.view.room && !s.pull).then_some(s))
+    };
+    let mut order: Vec<&str> = res
+        .tuples
+        .iter()
+        .filter(|t| t.filtered.is_none())
+        .map(|t| t.node.as_str())
+        .collect();
+    if order.is_empty() {
+        order = r.plan.nodes.iter().map(String::as_str).collect();
+    }
+    for n in order {
+        if let Some(s) = open(n)? {
+            return Ok(s.id);
         }
-        // The last candidate gets the work as before: its node holds or
-        // releases it on its own runtimes (single-node parity).
-        if i + 1 < n && !healthy_on(st, &scope.node, r, now) {
-            continue;
-        }
-        return Ok(Some(node));
     }
     Ok(None)
 }
@@ -423,7 +496,15 @@ fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Resul
 /// Offers each ready unit of work to the first of its candidate nodes that
 /// fits ([`place`]).
 fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
-    let ready = reading(|| lease::ready(&st.conn(), remote::epoch_ms()))?;
+    // A kind no push node has room for would not be offered ([`place`]),
+    // so it is not looked up: a full node otherwise costs every tick the
+    // ready tasks' lookup (task 4276).
+    let tasks = nodes.iter().any(|n| has_room(st, n, true, lease::TASK));
+    let bots = nodes.iter().any(|n| has_room(st, n, false, lease::BOT));
+    if !tasks && !bots {
+        return Ok(());
+    }
+    let ready = reading(|| lease::ready_of(&st.conn(), remote::epoch_ms(), tasks, bots))?;
     for r in ready {
         let Some(node) = place(st, nodes, &r, now)? else {
             continue;
