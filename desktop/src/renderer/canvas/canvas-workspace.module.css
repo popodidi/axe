@@ -258,28 +258,6 @@
   color: var(--text-primary);
 }
 
-.badge {
-  flex: 0 0 auto;
-  padding: 0 var(--space-half);
-  border-radius: var(--radius-xs);
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
-  background: var(--surface-2);
-  color: var(--text-secondary);
-}
-
-.badge[data-tone="info"] {
-  color: var(--status-info);
-}
-
-.badge[data-tone="warning"] {
-  color: var(--status-warn);
-}
-
-.badge[data-tone="danger"] {
-  color: var(--status-bad);
-}
-
 .actions {
   display: flex;
   align-items: center;
@@ -373,7 +351,7 @@
 .overflowHint {
   margin-left: auto;
   padding-left: var(--space-2);
-  font-family: var(--font-sans);
+  font-family: var(--font-body);
   font-size: var(--text-caption);
   color: var(--text-tertiary);
 }
@@ -540,7 +518,7 @@
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-8px);
+  gap: var(--space-1);
   min-height: var(--canvas-empty-hint-row-height);
   padding: var(--space-4px) var(--space-10px) var(--space-4px) var(--space-6px);
   border: 0;
@@ -586,7 +564,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-8px);
+  gap: var(--space-1);
   min-height: var(--canvas-empty-hint-row-height);
   padding: var(--space-4px) var(--space-10px) var(--space-4px) var(--space-6px);
   border: 0;
@@ -628,9 +606,9 @@
   padding: 0 var(--space-6px);
   border: var(--border-subtle);
   border-radius: var(--radius-sm);
-  background: var(--surface-elevated);
+  background: var(--surface-2);
   color: var(--text-primary);
-  font-family: var(--font-sans);
+  font-family: var(--font-body);
   font-size: var(--text-label);
   line-height: var(--lh-label);
   font-weight: var(--weight-medium);

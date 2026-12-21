@@ -257,6 +257,10 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   binary split-tree of bundled `canvas.component.v1` presets (`axe.doc`,
   `axe.blob`, `axe.task`, `axe.chat`, `axe.browser`) backed by the shared
   Main-hosted data hub (`@axe-os/data-hub`):
+  - **One visual system:** every preset and the preview modal use the Quiet
+    tokens: rounded, padded, borderless surfaces (task metadata, run rows, run
+    details, blob previews, version history), status as a tinted pill, a dot or
+    text tone, and never a colored left border on a row, card or callout.
   - **Read-only viewers, browser/POC panes & preserved chat:** `axe.doc` (with
     the left `Contents` rail on wide panes and a collapsible `Contents`
     disclosure on narrow panes for Markdown docs, plus `Info | Comments`,
