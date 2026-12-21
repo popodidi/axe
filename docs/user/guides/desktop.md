@@ -290,7 +290,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   When empty it shows the dot canvas; when populated it renders a recursive
   binary split-tree of bundled `canvas.component.v1` presets (`axe.doc`,
   `axe.blob`, `axe.task`, `axe.chat`, `axe.browser`, and the overviews
-  `axe.tasks`, `axe.cost`, `axe.runs` and `axe.attention`) backed by the shared Main-hosted data hub
+  `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`,
+  `axe.fleet` and `axe.goals`) backed by the shared Main-hosted data hub
   (`@axe-os/data-hub`):
   - **One visual system:** every preset and the preview modal use the Quiet
     tokens: rounded, padded, borderless surfaces (task metadata, run rows, run
@@ -350,7 +351,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     **⌘D**, **⌘[** / **⌘]** and **⌘⇧Z**, which the app leaves to a focused
     page as it does to a text field.
   - **Read-only overviews** (`desktop/src/renderer/canvas/presets/`), opened
-    from **⌘K** (**Tasks**, **Cost & Usage**, **Runs**, **Attention**) or
+    from **⌘K** (**Tasks**, **Cost & Usage**, **Runs**, **Attention**,
+    **Services**, **Fleet**, **Goals**) or
     with `workspace.pane.open`,
     with no action buttons (chat stays where you change things):
     - `axe.tasks` is the task board: counts of in-progress, escalated,
@@ -390,11 +392,39 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       the oldest escalation sit on top, and the header counts escalated tasks.
       Clicking a task or a card about a task opens the task beside the view
       (reusing that pane); a card with no task opens the chat with its bot.
+    - `axe.services` lists every service (`GET /api/services`): counts of
+      running, scheduled, failing (crash looping, restarting, could not
+      start, or a failed scheduled run) and stopped services, a filter row
+      (**All**, **Long-running**, **Scheduled**, **Failing**; one node), and
+      each service's owner, state as a dot and text tone, node and uptime,
+      next restart or next run, with its schedule or last exit below.
+      Clicking a service opens the last 100 lines of its log below it
+      (`GET /api/services/<name>/logs`, read on its node); clicking again
+      closes it. The view never carries a service's env, command or paths.
+    - `axe.fleet` shows each node (`GET /api/nodes`) as a card: online,
+      draining or offline, its version, CPU, memory and disk now as quiet
+      bars (amber past 85%) and the task runs, bot runs and services on it,
+      from its latest sample (`GET /api/node/metrics?node=`); then the
+      runtimes (`GET /api/runtimes`) with their login and health (ready,
+      rate limited, needs login, failing) and the last failure. Counts of
+      nodes online, runs, ready runtimes and those needing a look sit on top.
+    - `axe.goals` has two tabs. **Goals** (`GET /api/goals`): open goals
+      (or **All**), active ones first, with their state, intent, bots and
+      this week's spend against the budget; an active goal with no next
+      action reads *Idle*, and spend past the budget reads in the alert tone.
+      Clicking a goal opens its intent, owner, bots, labels, deadline and
+      budget in full below it. **Routines** (`GET /api/routines`): each
+      routine's schedule, the title of the task it creates and when it fires
+      next (paused and, under **All**, archived ones too); clicking one opens
+      the task its latest firing created beside the view (reusing that pane;
+      **⌘-click** opens a new canvas tab). The view never carries a
+      routine's task spec or pre-check command.
     - Filters, range and breakdown are pane config, so they persist with the
       workspace and an RC `workspace.pane.open` can set them
       (`config: {"filter": "escalated"}`, `config: {"range": "30d"}`,
       `config: {"filter": "failed", "source": "task"}`,
-      `config: {"since": "30d"}`).
+      `config: {"since": "30d"}`, `config: {"filter": "failing", "node": "vm"}`,
+      `config: {"tab": "routines", "filter": "all"}`).
   - **Pane interactions & persistence:** drag split gutters to resize (double-click
     for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** (or the pane header
     split buttons) to open global **⌘K** search and place the chosen resource to
@@ -512,9 +542,10 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   `axe.chat` panes stay independent), and blocking app dialogs stay above it.
   - Type any text to search bots, threads, chats, tasks, docs, blobs, store
     components, **Control Plane**, and the **Tasks**, **Cost & Usage**,
-    **Runs** and **Attention** overviews (typing `tasks`, `board`, `cost`,
-    `usage`, `runs`, `activity`, `attention`, `escalations` or `asks` offers
-    them; choosing one focuses the one already open in the tab, else opens it
+    **Runs**, **Attention**, **Services**, **Fleet** and **Goals** overviews
+    (typing `tasks`, `board`, `cost`, `usage`, `runs`, `activity`,
+    `attention`, `escalations`, `asks`, `services`, `cron`, `fleet`, `nodes`,
+    `runtimes`, `goals` or `routines` offers them; choosing one focuses the one already open in the tab, else opens it
     beside the focused pane, or in a new tab with **⌘↵** / **⌘-click**)
     together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
     metadata-only search, including `#<id>` task lookups, and the `components/`
@@ -903,7 +934,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
 | `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
-| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including the overviews `axe.tasks`, `axe.cost`, `axe.runs` and `axe.attention`, which take no bindings) or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
+| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including the overviews `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet` and `axe.goals`, which take no bindings) or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
 | `workspace.pane.split` (action) | `position`, `component`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |
@@ -984,6 +1015,13 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   blocking, and a host-authorized read-only `MessagePort` Shared Data Hub
   bridge. Desktop enforces host-owned trust tiers and rejects forged `axe.*`
   or `bundled` identities from store manifests.
+  - **Views a component may read** (`TIER2_ALLOWED_VIEW_KINDS` in
+    `desktop/src/shared/component-sandbox.ts`): stats, tasks, docs, blob
+    metadata, tunnels, bots, nodes, runtimes and, from the operations
+    views, `services.list` (a summary without env, command or paths),
+    `node.metrics`, `goals.list` and `routines.list` (a summary without the
+    task spec or pre-check). Chats, forms, speech-to-text, service log tails
+    (`service.logs`) and every write stay out of reach.
   - **Quiet styles:** the sandbox page loads
     `axe-component://sandbox/tokens.css`, Desktop's own Quiet tokens
     (`desktop/src/main/component-sandbox-tokens.ts`) keyed on

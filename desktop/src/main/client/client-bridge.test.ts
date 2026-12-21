@@ -395,3 +395,50 @@ describe("ClientBridge runs and asks", () => {
     expect(await b.listRuns()).toEqual({ ok: false, status: 403, error: "forbidden" });
   });
 });
+
+describe("ClientBridge services, node metrics, goals and routines", () => {
+  it("asks each endpoint with its filters", async () => {
+    const { b, seen } = recorder((path) =>
+      Response.json(path.startsWith("/api/node/metrics") ? { node: "n1", current: null, points: [] } : [{ name: "x", id: 1 }]),
+    );
+    expect(await b.listServices({ owner: "bot:cos", label: "ops" })).toEqual({ ok: true, value: [{ name: "x", id: 1 }] });
+    await b.listServices();
+    expect(await b.getNodeMetrics({ node: "node a", range: "6h" })).toMatchObject({ ok: true, value: { node: "n1" } });
+    await b.getNodeMetrics();
+    await b.listGoals({ state: "active", bot: "cos", label: "ops" });
+    await b.listGoals();
+    expect(await b.listRoutines({ owner: "bot:cos", label: "ops" })).toEqual({ ok: true, value: [{ name: "x", id: 1 }] });
+    await b.listRoutines();
+    expect(seen.map((s) => s.path)).toEqual([
+      "/api/services?owner=bot%3Acos&label=ops",
+      "/api/services",
+      "/api/node/metrics?range=6h&node=node+a",
+      "/api/node/metrics?range=1h",
+      "/api/goals?state=active&bot=cos&label=ops",
+      "/api/goals",
+      "/api/routines?owner=bot%3Acos&label=ops",
+      "/api/routines",
+    ]);
+  });
+
+  it("keeps only a service log's text, never the embedded declaration", async () => {
+    const { b, seen } = recorder((path) =>
+      path.includes("gone")
+        ? Response.json({ unavailable: "Log not registered on this node", service: { env: { KEY: "sk" } } })
+        : Response.json({ text: "up\n", service: { env: { KEY: "sk" } } }),
+    );
+    expect(await b.getServiceLog("web/1", 100)).toEqual({ ok: true, value: { text: "up\n", unavailable: null } });
+    expect(await b.getServiceLog("gone")).toEqual({ ok: true, value: { text: null, unavailable: "Log not registered on this node" } });
+    expect(seen.map((s) => s.path)).toEqual(["/api/services/web%2F1/logs?lines=100", "/api/services/gone/logs"]);
+  });
+
+  it("reads a non-list reply as empty and keeps a refusal", async () => {
+    const odd = recorder(() => Response.json({ services: [] }));
+    expect(await odd.b.listServices()).toEqual({ ok: true, value: [] });
+    expect(await odd.b.listRoutines()).toEqual({ ok: true, value: [] });
+    const { b } = recorder(() => Response.json({ error: "forbidden" }, { status: 403 }));
+    expect(await b.listGoals()).toEqual({ ok: false, status: 403, error: "forbidden" });
+    expect(await b.getServiceLog("web")).toEqual({ ok: false, status: 403, error: "forbidden" });
+    expect(await b.getNodeMetrics()).toEqual({ ok: false, status: 403, error: "forbidden" });
+  });
+});

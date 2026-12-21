@@ -112,7 +112,10 @@ export type CmdkItemKind =
   | "board"
   | "cost"
   | "runs"
-  | "attention";
+  | "attention"
+  | "services"
+  | "fleet"
+  | "goals";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
  * a global resource (`task`, `doc`, `blob`), a store component (`component`,
@@ -140,7 +143,7 @@ export type CmdkItem = {
   url?: string;
   /** True for the built-in Control Plane entry (`axe.browser` authenticated session). */
   controlPlane?: boolean;
-  /** A bundled overview pane to open (`board`: "Tasks", `cost`: "Cost & Usage", `runs`: "Runs", `attention`: "Attention"). */
+  /** A bundled overview pane to open (`board`: "Tasks", `cost`: "Cost & Usage", `runs`: "Runs", `attention`: "Attention", `services`, `fleet`, `goals`). */
   overview?: OverviewComponentId;
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
@@ -454,6 +457,30 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
           <path d="M6.5 13.25a1.5 1.5 0 0 0 3 0" />
         </svg>
       );
+    case "services":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <rect x="2.75" y="2.75" width="10.5" height="4.25" rx="1.25" />
+          <rect x="2.75" y="9" width="10.5" height="4.25" rx="1.25" />
+          <path d="M5.25 4.875h.5M5.25 11.125h.5" />
+        </svg>
+      );
+    case "fleet":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <circle cx="8" cy="3.75" r="1.75" />
+          <circle cx="3.75" cy="12.25" r="1.75" />
+          <circle cx="12.25" cy="12.25" r="1.75" />
+          <path d="M7.2 5.35 4.6 10.65M8.8 5.35l2.6 5.3M5.5 12.25h5" />
+        </svg>
+      );
+    case "goals":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <circle cx="8" cy="8" r="5.5" />
+          <circle cx="8" cy="8" r="2.5" />
+        </svg>
+      );
   }
 }
 
@@ -461,7 +488,7 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
 export const CMDK_OVERVIEWS: readonly {
   id: string;
   overview: OverviewComponentId;
-  kind: "board" | "cost" | "runs" | "attention";
+  kind: "board" | "cost" | "runs" | "attention" | "services" | "fleet" | "goals";
   label: string;
   hint: string;
   words: string;
@@ -477,6 +504,23 @@ export const CMDK_OVERVIEWS: readonly {
     hint: "Escalations and asks",
     words: "attention escalations escalated asks inbox waiting queue",
   },
+  {
+    id: "open-services-view",
+    overview: "axe.services",
+    kind: "services",
+    label: "Services",
+    hint: "Long-running and scheduled services",
+    words: "services service daemons cron scheduled logs",
+  },
+  {
+    id: "open-fleet-view",
+    overview: "axe.fleet",
+    kind: "fleet",
+    label: "Fleet",
+    hint: "Nodes and runtimes",
+    words: "fleet nodes node machines runtimes logins load metrics",
+  },
+  { id: "open-goals-view", overview: "axe.goals", kind: "goals", label: "Goals", hint: "Goals and routines", words: "goals goal routines routine okr" },
 ];
 
 /** Whether every token of `raw` is a word of `words` or a prefix of one of at least 4 characters

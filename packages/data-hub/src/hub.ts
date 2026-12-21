@@ -38,6 +38,7 @@ import {
   type TaskRun,
 } from "@axe-os/api-types";
 import { viewKey } from "./diff";
+import { routineSummaries, serviceLogFrom, serviceSummaries, sortGoals } from "./ops-lists";
 import { DEFAULT_RUNS_LIMIT, mergeRuns, sortAsks } from "./runs-list";
 import { selectTasks, tasksListFetchKey } from "./tasks-list";
 import type {
@@ -65,6 +66,11 @@ import type {
   RunMetaSnapshot,
   RunsListSnapshot,
   AsksListSnapshot,
+  ServicesListSnapshot,
+  ServiceLogsSnapshot,
+  NodeMetricsSnapshot,
+  GoalsListSnapshot,
+  RoutinesListSnapshot,
   RuntimesListSnapshot,
   SearchResourcesSnapshot,
   StatsAttentionSnapshot,
@@ -275,6 +281,11 @@ type CanvasResourceSpec = Extract<
   | { kind: "tasks.list" }
   | { kind: "runs.list" }
   | { kind: "asks.list" }
+  | { kind: "services.list" }
+  | { kind: "service.logs" }
+  | { kind: "node.metrics" }
+  | { kind: "goals.list" }
+  | { kind: "routines.list" }
   | { kind: "tunnels.list" }
   | { kind: "tunnels.detail" }
   | { kind: "stats.cost" }
@@ -310,6 +321,11 @@ function isCanvasResourceSpec(spec: { kind: string }): spec is CanvasResourceSpe
     case "tasks.list":
     case "runs.list":
     case "asks.list":
+    case "services.list":
+    case "service.logs":
+    case "node.metrics":
+    case "goals.list":
+    case "routines.list":
     case "tunnels.list":
     case "tunnels.detail":
     case "stats.cost":
@@ -972,6 +988,7 @@ export class AxeDataHub {
     }
     if (scope === "nodes") {
       void this.fetchNodesList(force);
+      this.refreshCanvasViews((s) => s.kind === "node.metrics", force);
       return;
     }
     if (scope === "runtimes") {
@@ -999,6 +1016,21 @@ export class AxeDataHub {
     }
     if (scope === "asks") {
       this.refreshCanvasViews((s) => s.kind === "asks.list", force);
+      return;
+    }
+    if (scope === "services") {
+      this.refreshCanvasViews((s) => s.kind === "services.list", force);
+      // Nodes report service status every few seconds: a log tail refetches
+      // once stale instead of on every report.
+      this.refreshCanvasViews((s) => s.kind === "service.logs", false);
+      return;
+    }
+    if (scope === "goals") {
+      this.refreshCanvasViews((s) => s.kind === "goals.list", force);
+      return;
+    }
+    if (scope === "routines") {
+      this.refreshCanvasViews((s) => s.kind === "routines.list", force);
       return;
     }
     if (scope === "tunnels") {
@@ -1166,6 +1198,8 @@ export class AxeDataHub {
         }
         if (wildcard || e.topics.includes("node")) {
           if (this.nodesList.refCount > 0) this.touch("nodes", { force: true });
+          // Samples arrive on this topic every few seconds: metrics refetch once stale (`freshMs.nodes`).
+          this.refreshCanvasViews((s) => s.kind === "node.metrics", false);
           for (const slice of this.nodeSttMap.values()) {
             if (slice.refCount > 0) this.touch({ kind: "node.stt", node: slice.node }, { force: true });
           }
@@ -1202,6 +1236,16 @@ export class AxeDataHub {
         // Asks are escalations (tasks) and bot cards (a bot's messages).
         if (wildcard || botTopic || e.topics.includes("tasks")) {
           this.touch("asks", { force: true });
+        }
+        if (wildcard || e.topics.includes("services")) {
+          this.touch("services", { force: true });
+        }
+        if (wildcard || e.topics.includes("goals")) {
+          this.touch("goals", { force: true });
+        }
+        // A routine edit names no topic (every topic); a firing creates a task.
+        if (wildcard || e.topics.includes("tasks")) {
+          this.touch("routines", { force: true });
         }
         return;
       }
@@ -3634,6 +3678,56 @@ export class AxeDataHub {
         };
         return snap;
       }
+      case "services.list": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: ServicesListSnapshot = {
+          ...spec,
+          status: slice?.status ?? "idle",
+          services: (slice?.data as ServicesListSnapshot["services"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "service.logs": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: ServiceLogsSnapshot = {
+          ...spec,
+          status: slice?.status ?? "idle",
+          log: (slice?.data as ServiceLogsSnapshot["log"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "node.metrics": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: NodeMetricsSnapshot = {
+          ...spec,
+          status: slice?.status ?? "idle",
+          series: (slice?.data as NodeMetricsSnapshot["series"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "goals.list": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: GoalsListSnapshot = {
+          ...spec,
+          status: slice?.status ?? "idle",
+          goals: sortGoals((slice?.data as GoalsListSnapshot["goals"]) ?? []),
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "routines.list": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: RoutinesListSnapshot = {
+          ...spec,
+          status: slice?.status ?? "idle",
+          routines: (slice?.data as RoutinesListSnapshot["routines"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
       case "tunnels.list": {
         const slice = this.canvasViews.get(canvasKey(spec));
         const snap: TunnelsListSnapshot = {
@@ -4066,6 +4160,13 @@ export class AxeDataHub {
       case "runs.list":
       case "asks.list":
         return this.freshMs.tasks;
+      case "services.list":
+      case "service.logs":
+      case "goals.list":
+      case "routines.list":
+        return this.freshMs.tasks;
+      case "node.metrics":
+        return this.freshMs.nodes;
       case "tunnels.list":
       case "tunnels.detail":
         return this.freshMs.tunnels;
@@ -4146,6 +4247,46 @@ export class AxeDataHub {
                   ...(spec.label !== undefined ? { label: spec.label } : {}),
                 },
                 signal,
+              )
+            : null;
+        case "services.list":
+          return this.transport.listServices
+            ? mapOk(
+                this.transport.listServices(
+                  { ...(spec.owner !== undefined ? { owner: spec.owner } : {}), ...(spec.label !== undefined ? { label: spec.label } : {}) },
+                  signal,
+                ),
+                (v) => serviceSummaries(Array.isArray(v) ? v : []),
+              )
+            : null;
+        case "service.logs":
+          return this.transport.getServiceLog ? mapOk(this.transport.getServiceLog(spec.name, spec.lines, signal), serviceLogFrom) : null;
+        case "node.metrics":
+          return this.transport.getNodeMetrics
+            ? this.transport.getNodeMetrics(
+                { ...(spec.node !== undefined ? { node: spec.node } : {}), ...(spec.range !== undefined ? { range: spec.range } : {}) },
+                signal,
+              )
+            : null;
+        case "goals.list":
+          return this.transport.listGoals
+            ? this.transport.listGoals(
+                {
+                  ...(spec.state !== undefined ? { state: spec.state } : {}),
+                  ...(spec.bot !== undefined ? { bot: spec.bot } : {}),
+                  ...(spec.label !== undefined ? { label: spec.label } : {}),
+                },
+                signal,
+              )
+            : null;
+        case "routines.list":
+          return this.transport.listRoutines
+            ? mapOk(
+                this.transport.listRoutines(
+                  { ...(spec.owner !== undefined ? { owner: spec.owner } : {}), ...(spec.label !== undefined ? { label: spec.label } : {}) },
+                  signal,
+                ),
+                (v) => routineSummaries(Array.isArray(v) ? v : []),
               )
             : null;
         case "tunnels.list":
@@ -4653,4 +4794,10 @@ function touchKey(scope: TouchScope): string {
 function resourceSearchKey(spec: { q?: string; kinds?: SearchKind[]; scope?: string; limit?: number }): string {
   const kinds = spec.kinds && spec.kinds.length > 0 ? [...new Set(spec.kinds)].sort().join(",") : "all";
   return `search.resources:${kinds}:${spec.scope ?? ""}:${spec.limit ?? ""}:${(spec.q ?? "").trim()}`;
+}
+
+/** A transport reply with its value reshaped (a refusal passes through). */
+async function mapOk<T, U>(call: Promise<Result<T>>, f: (v: T) => U): Promise<Result<U>> {
+  const r = await call;
+  return r.ok ? { ok: true, value: f(r.value) } : r;
 }

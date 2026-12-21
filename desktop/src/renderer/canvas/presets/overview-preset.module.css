@@ -1,4 +1,5 @@
-/* `axe.runs` and `axe.attention` overviews: Quiet, borderless, rounded inset
+/* `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet` and `axe.goals`
+   overviews: Quiet, borderless, rounded inset
    surfaces. Status is a dot, a pill or text tone; never a colored left edge
    (owner #2079). Shares the `axe.tasks` board's strip, filter row and list. */
 .root {
@@ -82,6 +83,21 @@
 
 .dot[data-tone="done"],
 .dot[data-tone="interrupted"] {
+  background: var(--text-tertiary);
+  opacity: 0.6;
+}
+
+/* Operations overviews: ok (running, online, ready), warn (waiting,
+   draining, limited), failed and idle (stopped, done). */
+.dot[data-tone="ok"] {
+  background: var(--live);
+}
+
+.dot[data-tone="warn"] {
+  background: var(--warn);
+}
+
+.dot[data-tone="idle"] {
   background: var(--text-tertiary);
   opacity: 0.6;
 }
@@ -340,8 +356,17 @@
 }
 
 .status[data-tone="done"],
-.status[data-tone="interrupted"] {
+.status[data-tone="interrupted"],
+.status[data-tone="idle"] {
   color: var(--text-tertiary);
+}
+
+.status[data-tone="ok"] {
+  color: var(--text-primary);
+}
+
+.status[data-tone="warn"] {
+  color: var(--warn);
 }
 
 /* An ask's category: a tinted pill, never an edge. */
@@ -391,6 +416,239 @@
 
   .status,
   .num {
+    display: none;
+  }
+}
+
+/* ---- Expandable rows (services' log, a goal in full) ---- */
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-quarter);
+  min-width: 0;
+}
+
+/* A row with nothing to open: the row's layout without hover or pointer. */
+.staticRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-height: var(--space-4);
+  padding: var(--space-half) var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+}
+
+.chevron {
+  flex: 0 0 auto;
+  align-self: center;
+  width: var(--space-2);
+  height: var(--space-2);
+  color: var(--text-tertiary);
+  transition: transform var(--transition-hover);
+}
+
+.chevron[data-open] {
+  transform: rotate(90deg);
+}
+
+.drawer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0 var(--space-half) var(--space-half) calc(var(--icon-size) + var(--space-2));
+  padding: var(--space-1) var(--space-snug);
+  border-radius: var(--radius-sm);
+  background: var(--surface-overlay);
+}
+
+.drawerNote {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.drawerText {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.logText {
+  max-height: 18rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-quarter) var(--space-2);
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.fact {
+  display: contents;
+}
+
+.fact dt {
+  color: var(--text-tertiary);
+}
+
+.fact dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.cron {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.num[data-over] {
+  color: var(--state-escalated-fg);
+}
+
+/* ---- Node cards (fleet) ---- */
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: var(--space-1);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-snug);
+  min-width: 0;
+  padding: var(--space-snug) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--canvas-inset-bg);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-label);
+}
+
+.cardTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.cardMeta {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.meters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-quarter) var(--space-1);
+  min-width: 0;
+}
+
+.meterLabel {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.meterValue {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.bar {
+  grid-column: 1 / -1;
+  height: var(--space-half);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-overlay);
+}
+
+.barFill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--text-tertiary);
+  transition: width var(--transition-hover);
+}
+
+.barFill[data-high] {
+  background: var(--warn);
+}
+
+.meterDetail {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cardFoot {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+@container (width < 26rem) {
+  .meters {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .cron {
     display: none;
   }
 }

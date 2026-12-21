@@ -13,13 +13,17 @@ import type {
   Deps as WireDeps,
   Event as WireEvent,
   FacetStatus as WireFacetStatus,
+  Goal as WireGoal,
   Member as WireMember,
+  NodeSample as WireNodeSample,
+  NodeSeries as WireNodeSeries,
   Run as WireRun,
   SearchFacet as WireSearchFacet,
   SearchItem as WireSearchItem,
   SearchKind as WireSearchKind,
   SearchResponse as WireSearchResponse,
   ServerVersion as WireVersion,
+  Service as WireService,
   Task as WireTask,
   TaskSummary as WireTaskSummary,
   Tunnel as WireTunnel,
@@ -529,6 +533,81 @@ export type Ask = {
   rec_by?: string;
   rec_at?: string;
 };
+/** A service as `GET /api/services` lists it (the full declaration, `env` included). */
+export type Service = WireService;
+/**
+ * A service as canvas views show it (`services.list`): its declaration's
+ * shape and state without `env`, `command`, `cwd`, its folder key or its log
+ * path, so a read-only view never carries what may hold a secret.
+ */
+export type ServiceSummary = {
+  name: string;
+  /** The owning bot; empty when no bot owns it. */
+  bot: string;
+  /** The owner of a service no bot owns. */
+  owner?: string;
+  enabled: boolean;
+  /** `cron` with a schedule, else `daemon`. */
+  kind: "daemon" | "cron";
+  /** `<cron> <timezone>` for a scheduled service. */
+  schedule?: string;
+  restart: string;
+  /** The node it runs on. */
+  node?: string;
+  labels: string[];
+  /** Whether it has a tunnel (the address is not carried). */
+  tunnel: boolean;
+  status: {
+    state: string;
+    started_at?: string;
+    restarts: number;
+    failures: number;
+    last_exit?: string;
+    next_start_at?: string;
+    crash_loop_since?: string;
+    error?: string;
+    finished_at?: string;
+    next_run_at?: string;
+    /** The node that last reported it. */
+    dispatcher?: string;
+    reported_at?: string;
+  };
+  created_at: string;
+  updated_at: string;
+};
+/** A service log tail (`GET /api/services/<name>/logs`): its text, or why the node could not give it. */
+export type ServiceLog = { text: string | null; unavailable: string | null };
+/** A goal (`GET /api/goals`): intent, state, bots and this week's budget. */
+export type Goal = WireGoal;
+/**
+ * A routine (`GET /api/routines`) as canvas views show it: its schedule,
+ * the title, owner and labels of the tasks it creates, and when it fires
+ * next. The task spec (`detail`) and `pre_check` command are not carried.
+ */
+export type RoutineSummary = {
+  id: number;
+  name: string;
+  cron: string;
+  timezone: string;
+  title: string;
+  owner?: string;
+  labels: string[];
+  repos?: string[];
+  agent?: string;
+  model?: string;
+  enabled: boolean;
+  archived: boolean;
+  /** Next firing, epoch seconds. */
+  next_at: number;
+  /** The task its latest firing created. */
+  latest_task: number | null;
+  created_at: string;
+  updated_at: string;
+};
+/** A node's telemetry series (`GET /api/node/metrics`). */
+export type NodeSeries = WireNodeSeries;
+/** One node sample: CPU, memory, disk, load and the runs on it. */
+export type NodeSample = WireNodeSample;
 export type RunLogLine = {
   start: number;
   end: number;

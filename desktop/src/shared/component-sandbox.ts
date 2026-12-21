@@ -22,6 +22,17 @@ export const MAX_COMPONENT_BUNDLE_BYTES = 2 * 1024 * 1024;
  * components may request. Sensitive private views (`form.detail`,
  * `chat.messages`, `chats.*`, `node.stt`) and all write `HubAction`s are
  * unconditionally excluded.
+ *
+ * Operations views, audited one by one (canvas components plan §3):
+ * - `services.list`: the hub carries a summary only (name, owner, kind,
+ *   schedule, node, labels, state, restarts, last exit); never a service's
+ *   `env` (plain text, may hold secrets), `command`, `cwd`, folder or log path,
+ *   or tunnel address.
+ * - `node.metrics`: CPU, memory, disk, load and run counts per owner.
+ * - `goals.list`: goal names, intent, state, bots and budget.
+ * - `routines.list`: the hub carries a summary only (schedule, task title,
+ *   owner, labels, next firing), never the task spec or `pre_check` command.
+ * - `service.logs` stays excluded: a log tail is arbitrary process output.
  */
 export const TIER2_ALLOWED_VIEW_KINDS: ReadonlySet<ViewSpec["kind"]> = new Set<ViewSpec["kind"]>([
   "stats.cost",
@@ -40,6 +51,10 @@ export const TIER2_ALLOWED_VIEW_KINDS: ReadonlySet<ViewSpec["kind"]> = new Set<V
   "bots.list",
   "nodes.list",
   "runtimes.list",
+  "services.list",
+  "node.metrics",
+  "goals.list",
+  "routines.list",
 ]);
 
 export type ComponentBounds = {
@@ -289,6 +304,39 @@ export function validateTier2ViewSpec(
     case "nodes.list":
     case "runtimes.list":
       return { ok: true, spec: { kind } };
+    case "services.list":
+    case "routines.list":
+      return {
+        ok: true,
+        spec: {
+          kind,
+          ...(typeof r.owner === "string" && r.owner ? { owner: r.owner.slice(0, 128) } : {}),
+          ...(typeof r.label === "string" && r.label ? { label: r.label.slice(0, 128) } : {}),
+        },
+      };
+    case "goals.list":
+      return {
+        ok: true,
+        spec: {
+          kind,
+          ...(typeof r.state === "string" && r.state ? { state: r.state.slice(0, 32) } : {}),
+          ...(typeof r.bot === "string" && r.bot ? { bot: r.bot.slice(0, 128) } : {}),
+          ...(typeof r.label === "string" && r.label ? { label: r.label.slice(0, 128) } : {}),
+        },
+      };
+    case "node.metrics": {
+      const ranges = ["1h", "6h", "24h", "7d", "14d", "30d"] as const;
+      const range = ranges.find((x) => x === r.range);
+      if (r.range !== undefined && !range) return { ok: false, message: "node.metrics range must be 1h, 6h, 24h, 7d, 14d or 30d" };
+      return {
+        ok: true,
+        spec: {
+          kind,
+          ...(typeof r.node === "string" && r.node ? { node: r.node.slice(0, 128) } : {}),
+          ...(range ? { range } : {}),
+        },
+      };
+    }
     default:
       return { ok: false, message: `unsupported view ${kind}` };
   }
@@ -316,7 +364,13 @@ export function isTouchScopeAuthorized(scope: unknown, authorizedViews: Readonly
       case "bots":
         return authorizedViews.has("bots.list");
       case "nodes":
-        return authorizedViews.has("nodes.list");
+        return authorizedViews.has("nodes.list") || authorizedViews.has("node.metrics");
+      case "services":
+        return authorizedViews.has("services.list");
+      case "goals":
+        return authorizedViews.has("goals.list");
+      case "routines":
+        return authorizedViews.has("routines.list");
       case "runtimes":
         return authorizedViews.has("runtimes.list");
       default:

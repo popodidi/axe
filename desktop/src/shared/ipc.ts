@@ -520,6 +520,47 @@ const asksListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "as
   };
   return { kind: "asks.list", ...opt("since", 64), ...(r.unrated ? { unrated: true } : {}), ...opt("bot", 128), ...opt("label", 128) };
 };
+/** Optional text fields of a view spec, dropped when empty. */
+const optText = (r: Record<string, unknown>, keys: readonly string[], max: number): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const k of keys) {
+    const v = r[k] === undefined ? undefined : text(r[k], k, max);
+    if (v) out[k] = v;
+  }
+  return out;
+};
+const NODE_METRICS_RANGES = ["1h", "6h", "24h", "7d", "14d", "30d"] as const;
+/** The read-only operations views: services, a service's log, node metrics, goals and routines. */
+const opsViewSpec = (r: Record<string, unknown>): ViewSpec | null => {
+  switch (r.kind) {
+    case "services.list":
+      return { kind: "services.list", ...optText(r, ["owner", "label"], 128) };
+    case "service.logs": {
+      const name = text(r.name, "name", 128);
+      if (!name) throw new InvalidPayload("name: required");
+      if (r.lines !== undefined && (typeof r.lines !== "number" || !Number.isSafeInteger(r.lines) || r.lines < 1 || r.lines > 2000)) {
+        throw new InvalidPayload("lines: an integer from 1 to 2000");
+      }
+      return { kind: "service.logs", name, ...(r.lines !== undefined ? { lines: r.lines as number } : {}) };
+    }
+    case "node.metrics": {
+      if (r.range !== undefined && !(NODE_METRICS_RANGES as readonly unknown[]).includes(r.range)) {
+        throw new InvalidPayload(`range: one of ${NODE_METRICS_RANGES.join(", ")}`);
+      }
+      return {
+        kind: "node.metrics",
+        ...optText(r, ["node"], 128),
+        ...(r.range !== undefined ? { range: r.range as (typeof NODE_METRICS_RANGES)[number] } : {}),
+      };
+    }
+    case "goals.list":
+      return { kind: "goals.list", ...optText(r, ["state", "bot", "label"], 128) };
+    case "routines.list":
+      return { kind: "routines.list", ...optText(r, ["owner", "label"], 128) };
+    default:
+      return null;
+  }
+};
 const record = (v: unknown, what: string): Record<string, unknown> => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new InvalidPayload(`${what}: an object`);
   return v as Record<string, unknown>;
@@ -971,6 +1012,12 @@ export const validate = {
         return [runsListSpec(r)] as const;
       case "asks.list":
         return [asksListSpec(r)] as const;
+      case "services.list":
+      case "service.logs":
+      case "node.metrics":
+      case "goals.list":
+      case "routines.list":
+        return [opsViewSpec(r)!] as const;
       case "tunnels.list":
         return [{ kind: "tunnels.list" }] as const;
       case "tunnels.detail": {
@@ -1127,6 +1174,9 @@ export const validate = {
       scope === "tasks" ||
       scope === "runs" ||
       scope === "asks" ||
+      scope === "services" ||
+      scope === "goals" ||
+      scope === "routines" ||
       scope === "tunnels" ||
       scope === "stats"
     ) {

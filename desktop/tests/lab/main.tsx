@@ -682,6 +682,159 @@ if (state === "canvas") {
     },
   ];
 }
+{
+  // Services, node samples, goals and routines for the `axe.services`,
+  // `axe.fleet` and `axe.goals` overviews; `&ops=1` adds a second and a
+  // third node and more runtimes for the fleet.
+  const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const ahead = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
+  const svc = (name: string, bot: string, node: string, status: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+    ({
+      bot,
+      home: bot,
+      name,
+      command: "./run.sh",
+      env: { LAB_ONLY: "1" },
+      restart: "on-failure",
+      enabled: true,
+      status: { restarts: 0, failures: 0, ...status },
+      created_at: ago(60 * 24 * 9),
+      updated_at: ago(60 * 3),
+      node,
+      ...over,
+    }) as unknown as (typeof api.services)[number];
+  api.services = [
+    svc("docs-preview", "axe-os", "mac", { state: "running", started_at: ago(60 * 26) }, { tunnel: 4173 }),
+    svc("tg-gateway", "cos", "mac", { state: "running", started_at: ago(60 * 5 + 12) }),
+    svc("ingest-worker", "tn-cos", "vm", {
+      state: "backoff",
+      restarts: 6,
+      failures: 6,
+      crash_loop_since: ago(18),
+      next_start_at: ahead(1),
+      last_exit: "exit 1",
+    }),
+    svc(
+      "morning-digest",
+      "cos",
+      "mac",
+      { state: "scheduled", last_exit: "exit 0", started_at: ago(60 * 2), next_run_at: ahead(60 * 22) },
+      { restart: "never", schedule: { cron: "0 8 * * *", timezone: "Asia/Taipei", timeout_seconds: 600, catch_up: true } },
+    ),
+    svc("old-scraper", "axe-os", "vm", { state: "stopped" }, { enabled: false }),
+  ];
+  api.serviceLogs.set(
+    "docs-preview",
+    [
+      "vite v6.0.0 ready in 412 ms",
+      "  ➜  Local:   http://127.0.0.1:4173/",
+      "[hmr] docs/user/guides/desktop.md changed",
+      "GET /guides/desktop 200 18ms",
+      "GET /assets/index.css 200 2ms",
+    ].join("\n") + "\n",
+  );
+  api.serviceLogs.set("ingest-worker", "starting ingest worker\nError: connect ECONNREFUSED 127.0.0.1:5432\nexited with code 1\n");
+  const GIB = 2 ** 30;
+  const sample = (cpu: number, cores: number, memUsed: number, memTotal: number, diskFree: number, diskTotal: number, runs: Record<string, Record<string, number>>) => ({
+    at: Math.floor(Date.now() / 1000) - 5,
+    cpu_percent: cpu,
+    cpu_cores: cores,
+    cpu_used_cores: (cpu / 100) * cores,
+    mem_used_bytes: memUsed * GIB,
+    mem_total_bytes: memTotal * GIB,
+    load1: 1.4,
+    load5: 1.1,
+    load15: 0.9,
+    disk_free_bytes: diskFree * GIB,
+    disk_total_bytes: diskTotal * GIB,
+    disk_path: "/",
+    runs: { task: {}, bot: {}, service: {}, scheduled: {}, ...runs },
+    node_version: "0.21.0 (abcdef123456)",
+    cli_version: "0.21.0 (abcdef123456)",
+    net_rx_bytes_per_second: null,
+    net_tx_bytes_per_second: null,
+  });
+  const series = (node: string, current: ReturnType<typeof sample> | null) =>
+    ({ node, range: "1h", source: "raw", step_seconds: 60, from: 0, to: 0, now: Math.floor(Date.now() / 1000), sample_seconds: 10, points: [], current, server_version: "0.21.0" }) as unknown as NonNullable<
+      ReturnType<typeof api.nodeMetrics.get>
+    >;
+  api.nodeMetrics.set("mac", series("mac", sample(23, 10, 21, 32, 310, 994, { task: { "bot:axe-os": 1 }, bot: { cos: 1 }, service: { cos: 2, "axe-os": 1 } })));
+  api.nodeMetrics.set("vm", series("vm", sample(71, 4, 13.5, 16, 12, 98, { task: { "bot:axe-os": 2 }, bot: {}, service: { "tn-cos": 0 } })));
+  if (new URLSearchParams(location.search).get("ops")) {
+    api.nodes = [
+      { name: "mac", state: "active", connected: true, host: "mac" },
+      { name: "vm", state: "draining", connected: true, host: "vm" },
+      { name: "pi-lab", state: "active", connected: false },
+    ];
+    api.runtimes = [
+      runtimeOf("claude", "claude-1", true),
+      { ...runtimeOf("codex", "codex-1", true), state: "limited" },
+      { ...runtimeOf("claude", "claude-2", true), state: "needs_login", never_logged_in: false, last_failure: { class: "auth", message: "OAuth token expired", at: Math.floor(Date.now() / 1000) - 3600 } },
+    ];
+  }
+  const week = { since: ago(60 * 24 * 6), until: ahead(60 * 24), days: 7 };
+  const budget = (spent: number, cap: number | null) => ({
+    cost_week: cap,
+    cost_spent: spent,
+    attention_week: null,
+    attention_spent: 2,
+    unattributed_runs: 0,
+    unknown_runs: 0,
+    cost_tasks: 3,
+    cost_bots: {},
+    window: week,
+  });
+  const goal = (id: number, name: string, state: string, intent: string, over: Record<string, unknown> = {}) =>
+    ({
+      id,
+      name,
+      state,
+      owner: "bot:axe-os",
+      intent,
+      deadline: null,
+      budget_cost_week: null,
+      budget_attention_week: null,
+      created_at: ago(60 * 24 * 20),
+      updated_at: ago(60 * 5),
+      labels: ["axe-os"],
+      bots: ["axe-os"],
+      ...over,
+    }) as unknown as (typeof api.goals)[number];
+  api.goals = [
+    goal(1, "canvas-components", "active", "Ship the seven read-only canvas overviews and the Tier-2 live dev loop so the owner rarely opens the web Control Plane.", {
+      budget: budget(18.4, 60),
+      budget_cost_week: 60,
+      deadline: ahead(60 * 24 * 10),
+    }),
+    goal(2, "faster-ci", "active", "Keep the full CI under ten minutes on every PR.", { idle_since: ago(60 * 50), budget: budget(46.2, 40), budget_cost_week: 40, bots: ["axe-os", "cos"] }),
+    goal(3, "voice-notes", "proposed", "Transcribe voice notes on the node and file them as docs.", { bots: ["cos"], labels: [] }),
+    goal(4, "weekly-review", "paused", "A Friday review of what shipped, what stalled and what to drop.", { bots: ["cos"] }),
+    goal(5, "q4-hiring", "done", "Close the two open roles.", { bots: ["tn-cos"] }),
+  ];
+  const routine = (id: number, name: string, cron: string, title: string, over: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    cron,
+    timezone: "Asia/Taipei",
+    title,
+    detail: "## Outcome\nLab routine spec",
+    owner: "bot:cos",
+    labels: [],
+    enabled: true,
+    archived: false,
+    next_at: Math.floor(Date.now() / 1000) + 3 * 3600,
+    created_at: ago(60 * 24 * 30),
+    updated_at: ago(60 * 24),
+    latest_task: 4101,
+    ...over,
+  });
+  api.routines = [
+    routine(14, "inbox-sweep", "*/30 * * * *", "Sweep the inbox and file what needs an answer", { next_at: Math.floor(Date.now() / 1000) + 12 * 60, latest_task: 4102 }),
+    routine(12, "nightly-deps", "0 3 * * *", "Bump patch dependencies and open a PR", { owner: "bot:axe-os" }),
+    routine(9, "weekly-review", "0 17 * * 5", "Draft the Friday review", { enabled: false, latest_task: null }),
+    routine(3, "old-backup", "0 1 * * *", "Back up the old store", { enabled: false, archived: true }),
+  ];
+}
 // A voice-like level, so the recording meter moves as it does on a Mac.
 setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);
 const hud = createHud();

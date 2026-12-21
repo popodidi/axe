@@ -1089,6 +1089,73 @@ export class ClientBridge {
     return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Ask[]) : [] };
   }
 
+  /** `GET /api/services`: every service with its status (`?owner=`, `?label=`). */
+  async listServices(
+    q?: import("@axe-os/data-hub").ServicesQuery,
+    signal?: AbortSignal,
+  ): Promise<Result<import("@axe-os/api-types").Service[]>> {
+    const p = new URLSearchParams();
+    if (q?.owner) p.set("owner", q.owner);
+    if (q?.label) p.set("label", q.label);
+    const qs = p.toString();
+    const r = await this.request<unknown>("GET", `/api/services${qs ? `?${qs}` : ""}`, undefined, signal);
+    if (!r.ok) return r;
+    return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Service[]) : [] };
+  }
+
+  /** `GET /api/services/<name>/logs`: the last `lines` lines of its log, read on its node. */
+  async getServiceLog(name: string, lines?: number, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").ServiceLog>> {
+    const qs = lines !== undefined ? `?lines=${lines}` : "";
+    const r = await this.request<unknown>("GET", `/api/services/${encodeURIComponent(name)}/logs${qs}`, undefined, signal);
+    if (!r.ok) return r;
+    const v = (typeof r.value === "object" && r.value !== null ? r.value : {}) as Record<string, unknown>;
+    // The reply also embeds the service declaration (with its env): only the text is kept.
+    return {
+      ok: true,
+      value: {
+        text: typeof v.text === "string" ? v.text : null,
+        unavailable: typeof v.text === "string" ? null : typeof v.unavailable === "string" ? v.unavailable : typeof v.error === "string" ? v.error : null,
+      },
+    };
+  }
+
+  /** `GET /api/node/metrics`: a node's samples over a range (`?node=`, `?range=`). */
+  async getNodeMetrics(
+    q?: import("@axe-os/data-hub").NodeMetricsQuery,
+    signal?: AbortSignal,
+  ): Promise<Result<import("@axe-os/api-types").NodeSeries>> {
+    const p = new URLSearchParams();
+    p.set("range", q?.range ?? "1h");
+    if (q?.node) p.set("node", q.node);
+    return this.request<import("@axe-os/api-types").NodeSeries>("GET", `/api/node/metrics?${p.toString()}`, undefined, signal);
+  }
+
+  /** `GET /api/goals`: goals with their bots and budget (`?state=`, `?bot=`, `?label=`). */
+  async listGoals(
+    q?: import("@axe-os/data-hub").GoalsQuery,
+    signal?: AbortSignal,
+  ): Promise<Result<import("@axe-os/api-types").Goal[]>> {
+    const p = new URLSearchParams();
+    if (q?.state) p.set("state", q.state);
+    if (q?.bot) p.set("bot", q.bot);
+    if (q?.label) p.set("label", q.label);
+    const qs = p.toString();
+    const r = await this.request<unknown>("GET", `/api/goals${qs ? `?${qs}` : ""}`, undefined, signal);
+    if (!r.ok) return r;
+    return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Goal[]) : [] };
+  }
+
+  /** `GET /api/routines`: every routine (`?owner=`, `?label=`); the hub keeps a summary of each. */
+  async listRoutines(q?: import("@axe-os/data-hub").RoutinesQuery, signal?: AbortSignal): Promise<Result<unknown[]>> {
+    const p = new URLSearchParams();
+    if (q?.owner) p.set("owner", q.owner);
+    if (q?.label) p.set("label", q.label);
+    const qs = p.toString();
+    const r = await this.request<unknown>("GET", `/api/routines${qs ? `?${qs}` : ""}`, undefined, signal);
+    if (!r.ok) return r;
+    return { ok: true, value: Array.isArray(r.value) ? r.value : [] };
+  }
+
   async listTunnels(signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").Tunnel[]>> {
     const r = await this.request<unknown>("GET", "/api/tunnels", undefined, signal);
     return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Tunnel[]) : [] } : r;

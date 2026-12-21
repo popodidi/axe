@@ -6,6 +6,12 @@
 import type {
   Ask,
   BotRun,
+  Goal,
+  NodeSeries,
+  RoutineSummary,
+  Service,
+  ServiceLog,
+  ServiceSummary,
   Attachment,
   BlobMeta,
   BotSummary,
@@ -109,6 +115,16 @@ export type AxeTransport = {
   listBotRuns?(q?: RunsQuery, signal?: AbortSignal): Promise<Result<BotRun[]>>;
   /** `GET /api/asks`: escalations and cards that asked the owner something. */
   listAsks?(q?: AsksQuery, signal?: AbortSignal): Promise<Result<Ask[]>>;
+  /** `GET /api/services`: every service with its last reported status. */
+  listServices?(q?: ServicesQuery, signal?: AbortSignal): Promise<Result<Service[]>>;
+  /** `GET /api/services/<name>/logs`: the tail of a service's log from its node. */
+  getServiceLog?(name: string, lines?: number, signal?: AbortSignal): Promise<Result<ServiceLog>>;
+  /** `GET /api/node/metrics`: a node's CPU, memory, disk and run samples. */
+  getNodeMetrics?(q?: NodeMetricsQuery, signal?: AbortSignal): Promise<Result<NodeSeries>>;
+  /** `GET /api/goals`: goals with their bots and this week's budget. */
+  listGoals?(q?: GoalsQuery, signal?: AbortSignal): Promise<Result<Goal[]>>;
+  /** `GET /api/routines`: every routine with its schedule and next firing. */
+  listRoutines?(q?: RoutinesQuery, signal?: AbortSignal): Promise<Result<unknown[]>>;
   listTunnels?(signal?: AbortSignal): Promise<Result<Tunnel[]>>;
   getTunnel?(tunnelId: string, signal?: AbortSignal): Promise<Result<TunnelDetail>>;
   getStats?(metric: "cost" | "history" | "attention" | "flow", q?: StatsQuery, signal?: AbortSignal): Promise<Result<StatsData>>;
@@ -184,6 +200,22 @@ export type ViewSpec =
       bot?: string;
       label?: string;
     }
+  | { kind: "services.list"; owner?: string; label?: string }
+  | {
+      kind: "service.logs";
+      name: string;
+      /** The last this many lines (1 to 2000; the server's default is 100). */
+      lines?: number;
+    }
+  | {
+      kind: "node.metrics";
+      /** A node id; omitted: the server's primary node. */
+      node?: string;
+      /** `1h` (default), `6h`, `24h`, `7d`, `14d` or `30d`. */
+      range?: NodeMetricsRange;
+    }
+  | { kind: "goals.list"; state?: string; bot?: string; label?: string }
+  | { kind: "routines.list"; owner?: string; label?: string }
   | { kind: "tunnels.list" }
   | { kind: "tunnels.detail"; tunnelId: string }
   | {
@@ -423,6 +455,65 @@ export type AsksListSnapshot = {
   error: string | null;
 };
 
+/** `GET /api/services` filters. */
+export type ServicesQuery = { owner?: string; label?: string };
+/** The ranges `GET /api/node/metrics` takes (`node_metrics::RANGES`). */
+export type NodeMetricsRange = "1h" | "6h" | "24h" | "7d" | "14d" | "30d";
+/** `GET /api/node/metrics` query. */
+export type NodeMetricsQuery = { node?: string; range?: NodeMetricsRange };
+/** `GET /api/goals` filters. */
+export type GoalsQuery = { state?: string; bot?: string; label?: string };
+/** `GET /api/routines` filters. */
+export type RoutinesQuery = { owner?: string; label?: string };
+
+/** Services without their env, command or paths (`ServiceSummary`), by name. */
+export type ServicesListSnapshot = {
+  kind: "services.list";
+  owner?: string;
+  label?: string;
+  status: ViewStatus;
+  services: ServiceSummary[];
+  error: string | null;
+};
+
+export type ServiceLogsSnapshot = {
+  kind: "service.logs";
+  name: string;
+  lines?: number;
+  status: ViewStatus;
+  log: ServiceLog | null;
+  error: string | null;
+};
+
+export type NodeMetricsSnapshot = {
+  kind: "node.metrics";
+  node?: string;
+  range?: NodeMetricsRange;
+  status: ViewStatus;
+  series: NodeSeries | null;
+  error: string | null;
+};
+
+export type GoalsListSnapshot = {
+  kind: "goals.list";
+  state?: string;
+  bot?: string;
+  label?: string;
+  status: ViewStatus;
+  goals: Goal[];
+  error: string | null;
+};
+
+/** Routines without their task spec or pre-check (`RoutineSummary`), newest first. */
+export type RoutinesListSnapshot = {
+  kind: "routines.list";
+  owner?: string;
+  label?: string;
+  status: ViewStatus;
+  routines: RoutineSummary[];
+  error: string | null;
+};
+
 /** Server-side `tasks.list` filters (`GET /api/tasks`). */
 export type TasksListQuery = { state?: string; owner?: string; label?: string; node?: string; repo?: string };
 
@@ -524,6 +615,11 @@ export type ViewSnapshot =
   | TasksListSnapshot
   | RunsListSnapshot
   | AsksListSnapshot
+  | ServicesListSnapshot
+  | ServiceLogsSnapshot
+  | NodeMetricsSnapshot
+  | GoalsListSnapshot
+  | RoutinesListSnapshot
   | TunnelsListSnapshot
   | TunnelsDetailSnapshot
   | StatsCostSnapshot
@@ -580,6 +676,16 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                                       ? RunsListSnapshot
                                       : S extends { kind: "asks.list" }
                                         ? AsksListSnapshot
+                                        : S extends { kind: "services.list" }
+                                          ? ServicesListSnapshot
+                                          : S extends { kind: "service.logs" }
+                                            ? ServiceLogsSnapshot
+                                            : S extends { kind: "node.metrics" }
+                                              ? NodeMetricsSnapshot
+                                              : S extends { kind: "goals.list" }
+                                                ? GoalsListSnapshot
+                                                : S extends { kind: "routines.list" }
+                                                  ? RoutinesListSnapshot
                                     : S extends { kind: "tunnels.list" }
                                       ? TunnelsListSnapshot
                                       : S extends { kind: "tunnels.detail" }
@@ -692,6 +798,9 @@ export type TouchScope =
   | "tasks"
   | "runs"
   | "asks"
+  | "services"
+  | "goals"
+  | "routines"
   | "tunnels"
   | "stats"
   | { kind: "chat.messages"; chatId: number }

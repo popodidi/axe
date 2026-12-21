@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HubAction } from "@axe-os/data-hub";
 import { flagsOf, isReadOnly, isVoice, refsOf } from "./api-types";
 import { parseFrame } from "./frames";
+import { authorizeTier2Capabilities, isTouchScopeAuthorized, TIER2_ALLOWED_VIEW_KINDS, validateTier2ViewSpec } from "./component-sandbox";
 import { HUB_ACTION_TYPES, InvalidPayload, validate } from "./ipc";
 import { chatWake, ruleText, rulesOf, workWake } from "./notify-rules";
 import { nodeSkew } from "../main/node/node-controller";
@@ -277,5 +278,49 @@ describe("validate runs.list and asks.list views", () => {
     expect(validate.hubTouch("runs", undefined)).toEqual(["runs", undefined]);
     expect(validate.hubTouch("asks", { force: true })).toEqual(["asks", { force: true }]);
     expect(validate.hubTouch({ kind: "runs.list", source: "task" }, undefined)).toEqual([{ kind: "runs.list", source: "task" }, undefined]);
+  });
+});
+
+describe("validate the services, node metrics, goals and routines views", () => {
+  it("keeps the known fields and refuses bad ones", () => {
+    expect(validate.hubSubscribe({ kind: "services.list", owner: "bot:cos", label: "", extra: 1 })).toEqual([{ kind: "services.list", owner: "bot:cos" }]);
+    expect(validate.hubSubscribe({ kind: "service.logs", name: "web", lines: 100 })).toEqual([{ kind: "service.logs", name: "web", lines: 100 }]);
+    expect(() => validate.hubSubscribe({ kind: "service.logs", name: "" })).toThrow(/name/);
+    expect(() => validate.hubSubscribe({ kind: "service.logs", name: "web", lines: 5000 })).toThrow(/lines/);
+    expect(validate.hubSubscribe({ kind: "node.metrics", node: "n1", range: "6h" })).toEqual([{ kind: "node.metrics", node: "n1", range: "6h" }]);
+    expect(validate.hubSubscribe({ kind: "node.metrics" })).toEqual([{ kind: "node.metrics" }]);
+    expect(() => validate.hubSubscribe({ kind: "node.metrics", range: "1y" })).toThrow(/range/);
+    expect(validate.hubSubscribe({ kind: "goals.list", state: "active", bot: "cos" })).toEqual([{ kind: "goals.list", state: "active", bot: "cos" }]);
+    expect(validate.hubSubscribe({ kind: "routines.list", label: "ops" })).toEqual([{ kind: "routines.list", label: "ops" }]);
+    for (const scope of ["services", "goals", "routines"] as const) {
+      expect(validate.hubTouch(scope, { force: true })).toEqual([scope, { force: true }]);
+    }
+  });
+});
+
+describe("Tier-2 operations views", () => {
+  const manifest = (views: string[]) =>
+    ({ requestedCapabilities: views.map((view) => ({ view, access: "read" })) }) as unknown as Parameters<typeof authorizeTier2Capabilities>[0];
+
+  it("grants the audited services, node metrics, goals and routines views, never a service's log", () => {
+    const granted = authorizeTier2Capabilities(manifest(["services.list", "service.logs", "node.metrics", "goals.list", "routines.list", "chat.messages"]));
+    expect(granted.map((c) => c.view)).toEqual(["services.list", "node.metrics", "goals.list", "routines.list"]);
+    expect(TIER2_ALLOWED_VIEW_KINDS.has("service.logs")).toBe(false);
+  });
+
+  it("validates their specs and touch scopes", () => {
+    const allowed = new Set(["services.list", "node.metrics", "goals.list", "routines.list"]);
+    expect(validateTier2ViewSpec({ kind: "services.list", owner: "bot:cos", env: true }, allowed)).toEqual({ ok: true, spec: { kind: "services.list", owner: "bot:cos" } });
+    expect(validateTier2ViewSpec({ kind: "node.metrics", node: "n1", range: "24h" }, allowed)).toEqual({ ok: true, spec: { kind: "node.metrics", node: "n1", range: "24h" } });
+    expect(validateTier2ViewSpec({ kind: "node.metrics", range: "1y" }, allowed).ok).toBe(false);
+    expect(validateTier2ViewSpec({ kind: "goals.list", state: "active" }, allowed)).toEqual({ ok: true, spec: { kind: "goals.list", state: "active" } });
+    expect(validateTier2ViewSpec({ kind: "routines.list" }, allowed)).toEqual({ ok: true, spec: { kind: "routines.list" } });
+    expect(validateTier2ViewSpec({ kind: "service.logs", name: "web" }, new Set(["service.logs"])).ok).toBe(false);
+    expect(validateTier2ViewSpec({ kind: "goals.list" }, new Set(["services.list"])).ok).toBe(false);
+    expect(isTouchScopeAuthorized("services", allowed)).toBe(true);
+    expect(isTouchScopeAuthorized("goals", allowed)).toBe(true);
+    expect(isTouchScopeAuthorized("routines", allowed)).toBe(true);
+    expect(isTouchScopeAuthorized("nodes", new Set(["node.metrics"]))).toBe(true);
+    expect(isTouchScopeAuthorized("services", new Set(["goals.list"]))).toBe(false);
   });
 });

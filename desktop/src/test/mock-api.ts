@@ -167,6 +167,16 @@ export class MockApi implements AxeApi {
   botRuns: import("@axe-os/api-types").BotRun[] = [];
   /** `GET /api/asks` rows. */
   asks: import("@axe-os/api-types").Ask[] = [];
+  /** `GET /api/services` rows. */
+  services: import("@axe-os/api-types").Service[] = [];
+  /** `GET /api/services/<name>/logs` text by service name (absent: the node has none). */
+  serviceLogs = new Map<string, string>();
+  /** `GET /api/node/metrics` series by node name (`""`: the primary node). */
+  nodeMetrics = new Map<string, import("@axe-os/api-types").NodeSeries>();
+  /** `GET /api/goals` rows. */
+  goals: import("@axe-os/api-types").Goal[] = [];
+  /** `GET /api/routines` rows (the full routine, as the server sends it). */
+  routines: Record<string, unknown>[] = [];
   /** `GET /api/stats/<metric>` replies by `<metric>:<since>` (or `<metric>`). */
   stats = new Map<string, Record<string, unknown>>();
   taskEvents = new Map<number, import("@axe-os/api-types").TaskEvent[]>();
@@ -298,6 +308,29 @@ export class MockApi implements AxeApi {
         listAsks: async (q) => {
           this.resourceReads.set("asks.list", (this.resourceReads.get("asks.list") ?? 0) + 1);
           return { ok: true, value: structuredClone(this.asks.filter((a) => !q?.unrated || !a.rating)) };
+        },
+        listServices: async () => {
+          this.resourceReads.set("services.list", (this.resourceReads.get("services.list") ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.services) };
+        },
+        getServiceLog: async (name) => {
+          this.resourceReads.set(`service.logs:${name}`, (this.resourceReads.get(`service.logs:${name}`) ?? 0) + 1);
+          const text = this.serviceLogs.get(name);
+          return { ok: true, value: text === undefined ? { text: null, unavailable: "Log not registered on this node" } : { text, unavailable: null } };
+        },
+        getNodeMetrics: async (q) => {
+          const key = `node.metrics:${q?.node ?? ""}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          const v = this.nodeMetrics.get(q?.node ?? "");
+          return v ? { ok: true, value: structuredClone(v) } : { ok: false, status: 404, error: "no samples" };
+        },
+        listGoals: async () => {
+          this.resourceReads.set("goals.list", (this.resourceReads.get("goals.list") ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.goals) };
+        },
+        listRoutines: async () => {
+          this.resourceReads.set("routines.list", (this.resourceReads.get("routines.list") ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.routines) };
         },
         getStats: async (metric, q) => {
           const key = `stats.${metric}`;

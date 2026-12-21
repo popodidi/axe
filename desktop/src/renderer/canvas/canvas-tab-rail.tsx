@@ -39,12 +39,18 @@ function defaultPaneTitle(pane: PaneInstance): string {
       return "Runs";
     case "axe.attention":
       return "Attention";
+    case "axe.services":
+      return "Services";
+    case "axe.fleet":
+      return "Fleet";
+    case "axe.goals":
+      return "Goals";
     default:
       return pane.componentId;
   }
 }
 
-const OVERVIEWS = new Set(["axe.tasks", "axe.cost", "axe.runs", "axe.attention"]);
+const OVERVIEWS = new Set(["axe.tasks", "axe.cost", "axe.runs", "axe.attention", "axe.services", "axe.fleet", "axe.goals"]);
 
 export function deriveTabLabel(tab: WorkspaceTab, titles: Record<string, PaneTitle>): string {
   if (tab.title) return tab.title;
@@ -131,6 +137,30 @@ function TabKindIcon({ kind }: { kind: string | null }) {
         <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
           <path d="M8 2.25a4 4 0 0 0-4 4v2.5l-1.25 2.5h10.5L12 8.75v-2.5a4 4 0 0 0-4-4Z" />
           <path d="M6.5 13.25a1.5 1.5 0 0 0 3 0" />
+        </svg>
+      );
+    case "axe.services":
+      return (
+        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+          <rect x="2.75" y="2.75" width="10.5" height="4.25" rx="1.25" />
+          <rect x="2.75" y="9" width="10.5" height="4.25" rx="1.25" />
+          <path d="M5.25 4.875h.5M5.25 11.125h.5" />
+        </svg>
+      );
+    case "axe.fleet":
+      return (
+        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+          <circle cx="8" cy="3.75" r="1.75" />
+          <circle cx="3.75" cy="12.25" r="1.75" />
+          <circle cx="12.25" cy="12.25" r="1.75" />
+          <path d="M7.2 5.35 4.6 10.65M8.8 5.35l2.6 5.3M5.5 12.25h5" />
+        </svg>
+      );
+    case "axe.goals":
+      return (
+        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+          <circle cx="8" cy="8" r="5.5" />
+          <circle cx="8" cy="8" r="2.5" />
         </svg>
       );
     default:

@@ -41,6 +41,34 @@ describe("⌘K overview entries (axe.tasks, axe.cost, axe.runs, axe.attention)",
     expect(matchesOverviewQuery("ask", words("axe.attention"))).toBe(false);
   });
 
+  it("matches the Services, Fleet and Goals entries by their words", () => {
+    const words = (id: string) => CMDK_OVERVIEWS.find((v) => v.overview === id)!.words;
+    expect(matchesOverviewQuery("services", words("axe.services"))).toBe(true);
+    expect(matchesOverviewQuery("cron", words("axe.services"))).toBe(true);
+    expect(matchesOverviewQuery("daem", words("axe.services"))).toBe(true);
+    expect(matchesOverviewQuery("fleet", words("axe.fleet"))).toBe(true);
+    expect(matchesOverviewQuery("nodes", words("axe.fleet"))).toBe(true);
+    expect(matchesOverviewQuery("runtimes", words("axe.fleet"))).toBe(true);
+    expect(matchesOverviewQuery("goals", words("axe.goals"))).toBe(true);
+    expect(matchesOverviewQuery("routines", words("axe.goals"))).toBe(true);
+    expect(matchesOverviewQuery("go", words("axe.goals"))).toBe(false);
+  });
+
+  it("opens Services, Fleet and Goals panes from ⌘K", async () => {
+    const api = new MockApi();
+    const workspace = createWorkspaceStore();
+    const hud = createHud();
+    render(<App api={api} workspace={workspace} hud={hud} recorder={new FakeMic()} />);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await pickFromCmdk("services", /^Services/);
+    await eventually(() => expect(Object.values(workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.services"]));
+    await pickFromCmdk("fleet", /^Fleet/);
+    await pickFromCmdk("routines", /^Goals/);
+    await eventually(() =>
+      expect(Object.values(workspace.getState().panes).map((p) => p.componentId).sort()).toEqual(["axe.fleet", "axe.goals", "axe.services"]),
+    );
+  });
+
   it("opens Runs and Attention panes from ⌘K", async () => {
     const api = new MockApi();
     const workspace = createWorkspaceStore();

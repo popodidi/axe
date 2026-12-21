@@ -1,7 +1,7 @@
 /**
  * Bundled Axe component presets (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`,
- * `axe.browser`, and the read-only overviews `axe.tasks`, `axe.cost`, `axe.runs`
- * and `axe.attention`) registered under the unified `canvas.component.v1` contract,
+ * `axe.browser`, and the read-only overviews `axe.tasks`, `axe.cost`, `axe.runs`,
+ * `axe.attention`, `axe.services`, `axe.fleet` and `axe.goals`) registered under the unified `canvas.component.v1` contract,
  * plus the `ops-pulse` generated-component contract fixture proving shared
  * schema validation without shipping generated execution before Phase 3.
  */
@@ -255,6 +255,76 @@ export const AXE_ATTENTION_MANIFEST: ComponentManifest = {
   defaults: { since: "7d" },
 };
 
+/** Services (read-only): long-running and scheduled services, their state, and a log tail per service. */
+export const AXE_SERVICES_MANIFEST: ComponentManifest = {
+  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+  id: "axe.services",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Services",
+  entry: { kind: "bundled", preset: "axe.services" },
+  sizing: { minWidth: 320, minHeight: 240, preferredRatio: 0.5 },
+  requestedCapabilities: [
+    { view: "services.list", access: "read" },
+    { view: "service.logs", access: "read" },
+    { view: "nodes.list", access: "read" },
+  ],
+  bindingsSchema: { type: "object", additionalProperties: false, properties: {} },
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      filter: { type: "string", enum: ["all", "daemon", "cron", "failing"] },
+      node: { type: "string", maxLength: 128 },
+    },
+  },
+  defaults: { filter: "all" },
+};
+
+/** Fleet (read-only): each node's state, load and runs, and the runtimes' login and health. */
+export const AXE_FLEET_MANIFEST: ComponentManifest = {
+  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+  id: "axe.fleet",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Fleet",
+  entry: { kind: "bundled", preset: "axe.fleet" },
+  sizing: { minWidth: 320, minHeight: 240, preferredRatio: 0.5 },
+  requestedCapabilities: [
+    { view: "nodes.list", access: "read" },
+    { view: "node.metrics", access: "read" },
+    { view: "runtimes.list", access: "read" },
+  ],
+  bindingsSchema: { type: "object", additionalProperties: false, properties: {} },
+  configSchema: { type: "object", additionalProperties: false, properties: {} },
+  defaults: {},
+};
+
+/** Goals (read-only): goals with their state, bots and budget, and the routines that create tasks. */
+export const AXE_GOALS_MANIFEST: ComponentManifest = {
+  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+  id: "axe.goals",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Goals",
+  entry: { kind: "bundled", preset: "axe.goals" },
+  sizing: { minWidth: 320, minHeight: 240, preferredRatio: 0.5 },
+  requestedCapabilities: [
+    { view: "goals.list", access: "read" },
+    { view: "routines.list", access: "read" },
+  ],
+  bindingsSchema: { type: "object", additionalProperties: false, properties: {} },
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      tab: { type: "string", enum: ["goals", "routines"] },
+      filter: { type: "string", enum: ["open", "all"] },
+    },
+  },
+  defaults: { tab: "goals", filter: "open" },
+};
+
 export const BUNDLED_PRESETS: readonly ComponentManifest[] = [
   AXE_DOC_MANIFEST,
   AXE_BLOB_MANIFEST,
@@ -265,6 +335,9 @@ export const BUNDLED_PRESETS: readonly ComponentManifest[] = [
   AXE_COST_MANIFEST,
   AXE_RUNS_MANIFEST,
   AXE_ATTENTION_MANIFEST,
+  AXE_SERVICES_MANIFEST,
+  AXE_FLEET_MANIFEST,
+  AXE_GOALS_MANIFEST,
 ];
 
 /**
