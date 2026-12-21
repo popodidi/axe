@@ -234,6 +234,16 @@ export class MockApi implements AxeApi {
           const d = this.docs.get(version ? `${path}@${version}` : path) ?? this.docs.get(path);
           return d ? { ok: true, value: structuredClone(d) } : { ok: false, status: 404, error: `Doc not found: ${path}` };
         },
+        listDocs: async (prefix) => {
+          const key = `docs.list:${prefix}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          const p = prefix.replace(/^\/+|\/+$/g, "");
+          const docs = [...this.docs.entries()]
+            .filter(([k]) => !k.includes("@") && (k === p || k.startsWith(`${p}/`)))
+            .map(([path, d]) => ({ path, size: (d.content ?? "").length, version: d.version, updated_at: d.updated_at ?? "" }))
+            .sort((a, b) => a.path.localeCompare(b.path));
+          return { ok: true, value: docs };
+        },
         getDocLog: async (path) => {
           const key = `doc.log:${path}`;
           this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);

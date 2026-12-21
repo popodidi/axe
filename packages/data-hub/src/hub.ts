@@ -48,6 +48,7 @@ import type {
   DocCommentsSnapshot,
   DocDetailSnapshot,
   DocLogSnapshot,
+  DocsListSnapshot,
   FormDetailSnapshot,
   HubAction,
   HubActionResult,
@@ -260,6 +261,7 @@ type CanvasResourceSpec = Extract<
   | { kind: "doc.detail" }
   | { kind: "doc.log" }
   | { kind: "doc.comments" }
+  | { kind: "docs.list" }
   | { kind: "blob.meta" }
   | { kind: "task.detail" }
   | { kind: "task.events" }
@@ -292,6 +294,7 @@ function isCanvasResourceSpec(spec: { kind: string }): spec is CanvasResourceSpe
     case "doc.detail":
     case "doc.log":
     case "doc.comments":
+    case "docs.list":
     case "blob.meta":
     case "task.detail":
     case "task.events":
@@ -967,7 +970,10 @@ export class AxeDataHub {
       return;
     }
     if (scope === "docs") {
-      this.refreshCanvasViews((s) => s.kind === "doc.detail" || s.kind === "doc.log" || s.kind === "doc.comments", force);
+      this.refreshCanvasViews(
+        (s) => s.kind === "doc.detail" || s.kind === "doc.log" || s.kind === "doc.comments" || s.kind === "docs.list",
+        force,
+      );
       return;
     }
     if (scope === "blobs") {
@@ -3458,6 +3464,17 @@ export class AxeDataHub {
         };
         return snap;
       }
+      case "docs.list": {
+        const slice = this.canvasViews.get(viewKey(spec));
+        const snap: DocsListSnapshot = {
+          kind: "docs.list",
+          prefix: spec.prefix,
+          status: slice?.status ?? "idle",
+          docs: (slice?.data as DocsListSnapshot["docs"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
       case "doc.log": {
         const slice = this.canvasViews.get(viewKey(spec));
         const snap: DocLogSnapshot = {
@@ -3989,6 +4006,7 @@ export class AxeDataHub {
       case "doc.detail":
       case "doc.log":
       case "doc.comments":
+      case "docs.list":
         return this.freshMs.docs;
       case "blob.meta":
         return this.freshMs.blobs;
@@ -4036,6 +4054,8 @@ export class AxeDataHub {
           return this.transport.getDocLog ? this.transport.getDocLog(spec.path, signal) : null;
         case "doc.comments":
           return this.transport.getDocComments ? this.transport.getDocComments(spec.path, spec.version, signal) : null;
+        case "docs.list":
+          return this.transport.listDocs ? this.transport.listDocs(spec.prefix, signal) : null;
         case "blob.meta":
           return this.transport.getBlobMeta ? this.transport.getBlobMeta(spec.sha256, signal) : null;
         case "task.detail":

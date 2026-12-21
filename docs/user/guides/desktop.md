@@ -440,18 +440,22 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   companion is full-area, docked left/right, hidden, or resized) over a scrim;
   selecting a normal chat, thread, or bot reveals chat when hidden (while canvas
   `axe.chat` panes stay independent), and blocking app dialogs stay above it.
-  - Type any text to search bots, threads, chats, tasks, docs, blobs, and
-    **Control Plane** together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
-    metadata-only search, including `#<id>` task lookups), or pick a filter from
-    the quiet filter row below the input (**Bots**, **Threads**, **Tasks**, plus
-    **More** for **Docs** and **Blobs**) or type a leading prefix
-    (case-insensitive, singular or plural):
+  - Type any text to search bots, threads, chats, tasks, docs, blobs, store
+    components and **Control Plane** together (backed by permission-scoped
+    `GET /api/chats` and `GET /api/search` metadata-only search, including
+    `#<id>` task lookups, and the `components/` doc listing), or pick a filter
+    from the quiet filter row below the input (**Bots**, **Threads**, **Tasks**,
+    plus **More** for **Docs**, **Blobs** and **Components**) or type a leading
+    prefix (case-insensitive, singular or plural):
     - `bot:` / `bots:` lists bot/direct chats (including bots with no chat yet).
     - `thread:` / `threads:` lists threads and searches thread titles and
       parent-bot context.
     - `task:` / `tasks:` lists tasks (including `#<id>` lookup).
     - `doc:` / `docs:` lists docs.
     - `blob:` / `blobs:` lists blobs.
+    - `component:` / `components:` lists the store components (see
+      [Store components](#store-components) below) by title and id; picking
+      one mounts it in a canvas pane (**⌘Enter** for a new tab).
   - Selecting a suggestion or typing a recognized prefix at filter position
     commits an atomic filter pill ahead of an independent free-text query;
     selecting another filter replaces the active pill. Press **Backspace** at
@@ -898,8 +902,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   `rc_occluded`, and images (capped at 8 MiB) are uploaded directly to the
   private `axe blob` store.
 - **Generated canvas components (`canvas.component.v1`):** store-hosted
-  components (`doc:canvas/components/<id>.json` referencing an immutable
-  `blob:<sha256>` entry) run in isolated out-of-process `WebContentsView`s on
+  components (a manifest doc such as `doc:components/<id>/manifest.json`
+  referencing an immutable `blob:<sha256>` entry; see
+  [Store components](#store-components)) run in isolated out-of-process `WebContentsView`s on
   ephemeral partitions with strict all-channel CSP, outbound network/navigation
   blocking, and a host-authorized read-only `MessagePort` Shared Data Hub
   bridge. Desktop enforces host-owned trust tiers and rejects forged `axe.*`
@@ -930,6 +935,37 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
   lifecycle events, ending with `offline` if Desktop disconnects or
   `rc_ended` if the watcher's lease ends.
+
+### Store components
+
+A component saved for everyone on the instance lives in the store as two
+things: its bundle, an immutable blob (`axe blob add bundle.js`), and its manifest doc at
+`components/<id>/manifest.json` whose `entry.ref` is `blob:<sha256>` and
+whose `id` matches the folder (`axe doc set components/<id>/manifest.json manifest.json`).
+There is no component registry or table on the server: the docs and blobs
+carry the same permission as any other doc (`doc.rw`, `blob.rw`), so the
+owner, bots and task runs can all publish, read and iterate on them, and
+`axe doc log` keeps every version (`desktop/src/shared/canvas/store-components.ts`).
+
+- **Discovery:** Desktop lists `GET /api/docs?prefix=components` through its
+  data hub (`docs.list`, refreshed whenever the server reports a docs
+  change), reads each `components/<id>/manifest.json` and keeps the valid
+  `canvas.component.v1` store manifests; they show in **⌘K** under the
+  **Components** filter and in unfiltered search
+  (`desktop/src/renderer/canvas/store-components.ts`).
+- **Opening:** picking one in **⌘K**, **⌘-clicking** a
+  `doc:components/<id>/manifest.json` ref, or **Open in pane** / **New tab**
+  in the Preview Modal of that ref mounts the component itself (a plain
+  click still previews the manifest doc, and other docs in the folder open
+  as docs). The pane keeps the ref as its manifest, so **Reload** and
+  **Update available** follow later saves (`desktop/src/renderer/link-router.ts`).
+- **Removal:** `axe doc rm components/<id>` takes the manifest out of the
+  store (its history stays). An open pane then hides the component and
+  shows a calm **Removed** state with no actions; it comes back by itself
+  if the manifest returns. Desktop stops saving that component with the
+  workspace, so on the next start the pane is dropped and its split
+  collapses onto its neighbour, keeping the rest of the layout. Bundle
+  blobs are immutable and stay.
 
 ## 6. Update channel and Check for Updates
 

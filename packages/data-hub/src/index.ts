@@ -16,6 +16,7 @@ export type {
   DocCommentsSnapshot,
   DocDetailSnapshot,
   DocLogSnapshot,
+  DocsListSnapshot,
   FormDetailSnapshot,
   HubAction,
   HubActionResult,

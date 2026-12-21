@@ -936,6 +936,19 @@ export class ClientBridge {
     return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").DocVersion[]) : [] } : r;
   }
 
+  /** Docs under `prefix` (`GET /api/docs?prefix=`): path, size, version, updated_at. */
+  async listDocs(prefix: string, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").DocEntry[]>> {
+    const p = new URLSearchParams({ prefix });
+    const r = await this.request<unknown>("GET", `/api/docs?${p}`, undefined, signal);
+    if (!r.ok) return r;
+    const raw = Array.isArray(r.value) ? r.value : [];
+    const docs = raw.filter(
+      (d): d is import("@axe-os/api-types").DocEntry =>
+        !!d && typeof d === "object" && typeof (d as { path?: unknown }).path === "string" && typeof (d as { version?: unknown }).version === "string",
+    );
+    return { ok: true, value: docs };
+  }
+
   async getDocComments(path: string, version?: string, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").DocCommentList>> {
     const p = new URLSearchParams({ path });
     if (version) p.set("version", version);

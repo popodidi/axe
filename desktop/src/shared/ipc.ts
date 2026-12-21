@@ -875,6 +875,11 @@ export const validate = {
         const version = r.version === undefined ? undefined : text(r.version, "version", 128);
         return [{ kind: "doc.comments", path, ...(version ? { version } : {}) }] as const;
       }
+      case "docs.list": {
+        const prefix = text(r.prefix, "prefix", 512);
+        if (!prefix) throw new InvalidPayload("prefix: required");
+        return [{ kind: "docs.list", prefix }] as const;
+      }
       case "blob.meta": {
         const sha256 = text(r.sha256, "sha256", 64).toLowerCase();
         if (!SHA.test(sha256)) throw new InvalidPayload("sha256: 64 hex digits");
