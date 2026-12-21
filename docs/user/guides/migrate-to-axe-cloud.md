@@ -131,7 +131,14 @@ export NEW_TOKEN_FILE="$HOME/.config/axe/cloud.token"
 chmod 600 "$NEW_TOKEN_FILE"
 new_axe() { AXE_SERVER="$NEW_SERVER" AXE_TOKEN_FILE="$NEW_TOKEN_FILE" axe "$@"; }
 new_axe token list
+curl -s -H "Authorization: Bearer $(cat "$NEW_TOKEN_FILE")" "$NEW_SERVER/api/version"
 ```
+
+Compare the cloud server's `version` with `axe --version` on your node. The
+cloud server can be older than your install; a newer CLI and node work with it.
+If your node's `config.toml` has `[node] auto_upgrade = "match"`, set it to
+`"off"` before Step 3, or the node follows the server's build, down as well
+as up.
 
 ---
 
@@ -151,9 +158,26 @@ old_axe bot channel telegram set <bot> --disable
 
 2. **Stop the old node only** (`axe node` or `axe dispatch` under `systemd`,
    `launchd` or a terminal; with `axe mono`, stop it and start `axe server`
-   alone with the same environment). Do not delete `~/.local/share/axe`,
+   alone with the same environment). From now on the old server reports every
+   service as stopped: take service states from the Step 1 inventory only. Do not delete `~/.local/share/axe`,
    `~/.config/axe/runtimes` or the node's run folders.
-3. **Join the cloud server** with a 10-minute code. `axe node join` writes the
+3. **Archive the node's run logs.** Axe Cloud numbers bot and task runs
+   from 1 again, and a run whose log file already exists fails ("create log
+   ...: File exists"); three failures pause the bot. Move the old run logs
+   aside (default `~/.local/state/axe/logs`; keep `services/`, which running
+   services write to):
+
+```sh
+L="$HOME/.local/state/axe/logs"; mkdir -p "$L/pre-cloud"
+mv "$L/bots" "$L/pre-cloud/" 2>/dev/null || true
+find "$L" -maxdepth 1 -type f -name '[0-9]*-[0-9]*' -exec mv -t "$L/pre-cloud" {} +
+```
+
+   Task run folders (`<workspace>/.runs/task-<id>`) are named by task id too:
+   a new task with the same id reuses the old folder and sees its files.
+   Housekeeping never deletes a folder holding files axe did not generate, but
+   move aside old `task-<id>` folders that no service or script still uses.
+4. **Join the cloud server** with a 10-minute code. `axe node join` writes the
    node's own key to `node-identity.json` beside your `config.toml` (it never
    leaves the host); if that file already exists, move it aside first:
 
@@ -162,7 +186,7 @@ new_axe node code --name <node-name>
 axe node join "$NEW_SERVER" "<JOIN_CODE>"
 ```
 
-4. **Start the node against Axe Cloud.** In your `systemd` unit, `launchd`
+5. **Start the node against Axe Cloud.** In your `systemd` unit, `launchd`
    plist or shell, set `AXE_SERVER` to `$NEW_SERVER` and remove any
    `AXE_TOKEN` variable (a set `AXE_TOKEN` wins over the identity key; an
    `AXE_TOKEN_FILE` for the old node key may stay, the identity wins over it):
@@ -227,7 +251,7 @@ new_axe bot set <name> --retro on --retro-every 7d --retro-at "mon 01:00" --retr
 
 ```sh
 new_axe bot schedule add <schedule> --bot <name> --cron "<cron>" --timezone <tz> --objective "<objective>" --why "$WHY"
-new_axe bot schedule pause <schedule> --bot <name>
+new_axe bot schedule pause <schedule> --bot <name> --why "$WHY"
 ```
 
 8. **Activate goals** that were active: `new_axe goal activate <goal> --why "$WHY"`.
@@ -237,7 +261,8 @@ new_axe bot schedule pause <schedule> --bot <name>
     `--cwd`, and either `--cron` / `--timezone` from `.schedule` or
     `--restart`; repeat `--env` for each `.env` entry, `--label` for each
     label, `--api-token` if set. A new service starts at once, so stop the
-    ones whose `.status.state` was `stopped` or `exited` right after:
+    ones whose `.status.state` in the Step 1 `service-<name>.json` was
+    `stopped` or `exited` right after:
 
 ```sh
 new_axe service set <service> --owner bot:<bot> --command "<command>" --cwd <cwd> --restart on-failure
@@ -281,7 +306,11 @@ new_axe doc attach <path> owner:bot:<name>
 ## 5. Re-point Telegram (agent, with the human's tokens)
 
 1. **Stop the old server** now and keep it stopped (disable its `systemd` or
-   `launchd` unit), so it can never poll again.
+   `launchd` unit), so it can never poll again. A node unit that `Wants=` or
+   `Requires=` the server starts it again on its next restart; under
+   `systemd`, a drop-in on the server unit with
+   `ConditionPathExists=!<node-identity.json path>` keeps it down while the
+   node is joined to Axe Cloud.
 2. **Connect each bot on Axe Cloud** with its BotFather token, read from a
    `0600` file or stdin. Reuse the owner id from `telegram-status.txt` so
    nobody has to tap Start, and the chats listed for the bot (see
@@ -297,7 +326,10 @@ new_axe bot channel telegram connect <bot> --token-file /path/to/token --owner <
 3. Delete the token files (`rm -f /path/to/token`).
 
 **Verify:** `new_axe bot channel telegram status` shows every bot `active`
-with no error; send each bot a message in Telegram and get a reply.
+with no error; send each bot a message in Telegram and get a reply. If a bot
+answers with "paused after 3 consecutive failed runs", read `new_axe bot log
+<bot>`: "File exists" means Step 3.3 was skipped; archive the logs, then
+`new_axe bot resume <bot>`.
 
 ---
 
@@ -321,10 +353,13 @@ Axe Cloud since the cutover stays there):
    authenticating as the cloud node and the old server answers `unauthorized`:
    `mv ~/.config/axe/node-identity.json ~/.config/axe/node-identity.json.cloud`
    (it sits beside your `config.toml`).
-3. Start the old server first (its unit as before), then re-enable Telegram on
-   it: `old_axe bot channel telegram set <bot> --enable`.
+3. Re-enable and start the old server (remove any drop-in you added in Step 5
+   to keep it down), then re-enable Telegram on it:
+   `old_axe bot channel telegram set <bot> --enable`. The server must be up
+   first: against a stopped server the CLI retries for two minutes and fails.
 4. Point the node back at the old server (`AXE_SERVER` and its old token, as
-   before Step 3) and start it; check `old_axe node list` shows it
+   before Step 3, and `[node] auto_upgrade` if you changed it) and start it;
+   check `old_axe node list` shows it
    `connected`.
 
 ---
