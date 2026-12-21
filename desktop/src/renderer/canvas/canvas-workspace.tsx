@@ -65,6 +65,7 @@ import {
 } from "./pane-icons";
 import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "./pane-header-slot";
 import { PaneContent } from "./pane-renderer";
+import { noteChildViewFocus } from "../key-scope";
 import styles from "./canvas-workspace.module.css";
 
 function badgeToTone(tone?: "neutral" | "info" | "warning" | "danger"): Tone {
@@ -1201,6 +1202,7 @@ export function CanvasWorkspace({
       if (ev.type === "focus") {
         // Focus sync stays strictly scoped to the active tab.
         if (ev.paneId in store.getState().panes) {
+          noteChildViewFocus();
           store.getState().focusPane(ev.paneId);
         }
       } else if (ev.type === "new_window") {
