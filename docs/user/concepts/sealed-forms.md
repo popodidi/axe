@@ -98,7 +98,7 @@ axe Desktop renders the card in chat
 field controls as runtime sign-in (`sealed-form-fields.tsx`):
 
 - It verifies the link's signed spec in the app and seals the values there
-  to the node's key (`desktop/src/renderer/sealing.ts`, the shared
+  to the node's key (`desktop/src/shared/sealing.ts`, the shared
   [`packages/sealed-form`](../../../packages/sealed-form/README.md)); only the
   sealed reply crosses to the app's main process (up to 256 KiB, the
   server's cap) and to `POST /api/forms/<id>/submit`. A file is read in the
@@ -176,7 +176,10 @@ or fills in a form card in chat ([Forms in chat](#forms-in-chat)), it checks
 the node's signed spec and seals the values in the app with the same code
 the page runs
 ([`packages/sealed-form`](../../../packages/sealed-form/README.md)), then
-sends only the sealed reply.
+sends only the sealed reply. The portal's runtime sign-in needs no page
+either when Desktop or the browser can seal for it: in Desktop, or on HTTPS
+or `localhost`, the value is typed in the dialog and sealed there
+([Runtimes from the portal](../guides/runtimes-from-the-portal.md)).
 
 The server logs the resolved page at startup ("form links open ...").
 Changing it applies to links made afterwards; a form already sent keeps its

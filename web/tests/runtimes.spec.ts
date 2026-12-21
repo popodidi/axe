@@ -2,6 +2,8 @@ import { test, expect, type Page, type Route } from "@playwright/test";
 import { mockDesk, notice } from "./fixtures";
 import { openView } from "./nav";
 import { expectBusy, expectSettled, holdWrites } from "./pending";
+import { openSpec, seal, tokenFrom } from "@axe/sealed-form";
+import { testNode } from "./sealed-node";
 
 // The Runtimes section of Settings (task 2993; its own view until task
 // 3031): the node's runtimes with state and last
@@ -67,6 +69,10 @@ async function mockRuntimes(
     /** Login starts the server answers with an error while the node
      * starts them anyway (its answer came too late). */
     lateLogins?: number;
+    /** The sealed form link a login answers with (task 4269); default a fake one. */
+    link?: (body: { provider?: string }) => string;
+    /** The node key fingerprint the login's form carries. */
+    fingerprint?: string;
   } = {},
 ) {
   let failAdds = opts.failAdds ?? 0;
@@ -137,7 +143,13 @@ async function mockRuntimes(
         runtime: m[1],
         via: "web",
         text: `Sealed form ready for runtime ${m[1]}: open the sealed form.`,
-        form: { form: FORM, link: `${PAGE}#f=spec.sig`, purpose: `Log in runtime ${m[1]} with a API key`, fingerprint: "SHA256:ab12cd34", state: "open" },
+        form: {
+          form: FORM,
+          link: opts.link?.(body) ?? `${PAGE}#f=spec.sig`,
+          purpose: `Log in runtime ${m[1]} with a API key`,
+          fingerprint: opts.fingerprint ?? "SHA256:ab12cd34",
+          state: "open",
+        },
         device: null,
       });
     if (m && m[2] === "login" && m[1].startsWith("antigravity"))
@@ -145,7 +157,13 @@ async function mockRuntimes(
         runtime: m[1],
         via: "web",
         text: "Log in runtime …",
-        form: { form: FORM, link: `${PAGE}#f=code.sig`, purpose: `Log in runtime ${m[1]} with a code`, fingerprint: "SHA256:ab12cd34", state: "open" },
+        form: {
+          form: FORM,
+          link: opts.link?.(body) ?? `${PAGE}#f=code.sig`,
+          purpose: `Log in runtime ${m[1]} with a code`,
+          fingerprint: opts.fingerprint ?? "SHA256:ab12cd34",
+          state: "open",
+        },
         device: { url: "https://accounts.google.com/o/oauth2/auth?client_id=agy", code: null, output: "…" },
       });
     if (m && m[2] === "login" && body.method === "device")
@@ -337,6 +355,148 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 }
+
+// Sealing in the dialog (task 4269): where the page can seal, the login
+// form's fields sit in the dialog and only a sealed reply is sent, which the
+// node opens with its key. Three paths: Axe Desktop's pane bridge (works on
+// plain http), WebCrypto on a secure context (the test server is loopback),
+// and plain http without Desktop, which keeps the form link and paste box.
+/** Makes the page a plain-http one: no secure context, no WebCrypto. */
+const plainHttp = (page: Page) =>
+  page.addInitScript(() => {
+    Object.defineProperty(window, "isSecureContext", { value: false });
+    Object.defineProperty(Crypto.prototype, "subtle", { get: () => undefined });
+  });
+
+const KEY_FIELD = { name: "secret", label: "API key", type: "secret" as const, required: true };
+const URL_FIELD = { name: "base_url", label: "base URL", type: "text" as const, required: true };
+const CODE_FIELD = { name: "secret", label: "code from the sign-in page", type: "secret" as const, required: true };
+
+for (const theme of ["dark", "light"]) {
+  test(`runtime sign-in seals in the page on a secure context ${theme}`, async ({ page }, info) => {
+    const node = await testNode();
+    const keyLink = await node.link(FORM, [KEY_FIELD], PAGE);
+    await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
+    await mockDesk(page);
+    const calls = await mockRuntimes(page, { link: () => keyLink, fingerprint: node.fingerprint });
+    await page.goto("/?server=http://axe.test");
+    await openView(page, "Settings");
+    const { row, dialog } = settings(page);
+    await row("Codex 1").getByRole("button", { name: "Log in" }).click();
+    await dialog.getByRole("button", { name: "Paste API key" }).click();
+    const key = dialog.getByLabel("API key");
+    await expect(key).toBeFocused();
+    await expect(key).toHaveAttribute("type", "password");
+    await expect(dialog).toContainText("encrypted in your browser to the node's key");
+    await expect(dialog).toContainText(node.fingerprint);
+    await expect(dialog.getByLabel("Sealed reply")).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Send to node" })).toBeDisabled();
+    await key.fill("sk-test-secret-1");
+    await dialog.screenshot({ path: info.outputPath(`runtimes-seal-page-${theme}.png`) });
+    await dialog.getByRole("button", { name: "Send to node" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(notice(page, "Sent to the node (delivered)")).toBeVisible();
+    const submit = calls.find((c) => c.path === `/api/forms/${FORM}/submit`)!;
+    const sealed = (submit.body as { sealed: string }).sealed;
+    expect(sealed).toMatch(new RegExp(`^sealed\\.v1\\.${FORM}\\.`));
+    expect(JSON.stringify(calls)).not.toContain("sk-test-secret-1");
+    expect(await node.open(sealed, FORM)).toEqual({ secret: "sk-test-secret-1" });
+  });
+
+  test(`runtime sign-in seals through Axe Desktop on plain http ${theme}`, async ({ page }, info) => {
+    const node = await testNode();
+    const links = { custom: await node.link(FORM, [URL_FIELD, KEY_FIELD], PAGE), code: await node.link(FORM, [CODE_FIELD], PAGE) };
+    // Axe Desktop's pane bridge, stood in by the same module in Node (the
+    // real bridge is Desktop's `main/pane-seal.ts`, tested there).
+    const asked: unknown[] = [];
+    await page.exposeFunction("__desktopSeal", async (req: { link: string; form: string; values: Record<string, string> }) => {
+      asked.push(req);
+      const u = new URL(req.link);
+      const opened = await openSpec(tokenFrom(u.hash, u.search)!);
+      return { ok: true, sealed: await seal(opened.spec, opened.rawKey, req.values), fingerprint: opened.fingerprint };
+    });
+    await plainHttp(page);
+    await page.addInitScript(() => {
+      const w = window as unknown as { axeDesktop: unknown; __desktopSeal: (r: unknown) => Promise<unknown> };
+      w.axeDesktop = { seal: (r: unknown) => w.__desktopSeal(r) };
+    });
+    await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
+    await mockDesk(page);
+    const calls = await mockRuntimes(page, { link: (b) => (b?.provider ? links.custom : links.code), fingerprint: node.fingerprint });
+    await page.goto("/?server=http://axe.test");
+    await openView(page, "Settings");
+    const { row, dialog } = settings(page);
+
+    // OpenCode's Other provider: its base URL and key, sealed by Desktop.
+    await addRuntime(page, "OpenCode");
+    await dialog.getByRole("button", { name: "Other…" }).click();
+    await expect(dialog).toContainText("Give the server's base URL and its API key below.");
+    await expect(dialog).toContainText("Axe Desktop encrypts it to the node's key");
+    await dialog.getByLabel("Base URL").fill("https://llm.example/v1");
+    await expect(dialog.getByRole("button", { name: "Send to node" })).toBeDisabled();
+    await dialog.getByLabel("API key").fill("sk-other-2");
+    await dialog.screenshot({ path: info.outputPath(`runtimes-seal-desktop-${theme}.png`) });
+    await dialog.getByLabel("API key").press("Enter");
+    await expect(dialog).toHaveCount(0);
+    expect(asked).toEqual([{ link: links.custom, form: FORM, values: { base_url: "https://llm.example/v1", secret: "sk-other-2" } }]);
+    let sealed = (calls.findLast((c) => c.path === `/api/forms/${FORM}/submit`)!.body as { sealed: string }).sealed;
+    expect(await node.open(sealed, FORM)).toEqual({ base_url: "https://llm.example/v1", secret: "sk-other-2" });
+
+    // Antigravity: the sign-in link, then its code in the dialog.
+    await addRuntime(page, "Antigravity");
+    await dialog.getByRole("button", { name: "Google sign-in" }).click();
+    await expect(dialog.getByRole("link", { name: /accounts\.google\.com/ })).toBeVisible();
+    await expect(dialog).toContainText("Then paste the code the page shows below.");
+    await dialog.getByLabel("Code from the sign-in page").fill("4/0-code");
+    await dialog.getByRole("button", { name: "Send to node" }).click();
+    await expect(dialog).toHaveCount(0);
+    sealed = (calls.findLast((c) => c.path === `/api/forms/${FORM}/submit`)!.body as { sealed: string }).sealed;
+    expect(await node.open(sealed, FORM)).toEqual({ secret: "4/0-code" });
+    expect(JSON.stringify(calls)).not.toMatch(/sk-other-2|4\/0-code/);
+    await expect(row("Antigravity 1")).toContainText("working");
+  });
+
+  test(`runtime sign-in on plain http without Desktop keeps the form page ${theme}`, async ({ page }, info) => {
+    const node = await testNode();
+    const keyLink = await node.link(FORM, [KEY_FIELD], PAGE);
+    await plainHttp(page);
+    await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
+    await mockDesk(page);
+    const calls = await mockRuntimes(page, { link: () => keyLink, fingerprint: node.fingerprint });
+    await page.goto("/?server=http://axe.test");
+    await openView(page, "Settings");
+    const { row, dialog } = settings(page);
+    await row("Codex 1").getByRole("button", { name: "Log in" }).click();
+    await dialog.getByRole("button", { name: "Paste API key" }).click();
+    await expect(dialog.getByRole("link", { name: "sealed form" })).toHaveAttribute("href", keyLink);
+    await expect(dialog.getByLabel("Sealed reply")).toBeFocused();
+    await expect(dialog.getByLabel("API key")).toHaveCount(0);
+    await expect(dialog).toContainText("Put the secret in the sealed form");
+    await dialog.screenshot({ path: info.outputPath(`runtimes-seal-form-${theme}.png`) });
+    await dialog.getByLabel("Sealed reply").fill(`sealed.v1.${FORM}.QUJDRA`);
+    await dialog.getByRole("button", { name: "Send to node" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(calls.findLast((c) => c.path === `/api/forms/${FORM}/submit`)!.body).toEqual({ sealed: `sealed.v1.${FORM}.QUJDRA` });
+  });
+}
+
+// Where it seals inline, the owner may still choose the form page.
+test("runtime sign-in can switch to the form page", async ({ page }) => {
+  const node = await testNode();
+  const keyLink = await node.link(FORM, [KEY_FIELD], PAGE);
+  await mockDesk(page);
+  await mockRuntimes(page, { link: () => keyLink, fingerprint: node.fingerprint });
+  await page.goto("/?server=http://axe.test");
+  await openView(page, "Settings");
+  const { row, dialog } = settings(page);
+  await row("Codex 1").getByRole("button", { name: "Log in" }).click();
+  await dialog.getByRole("button", { name: "Paste API key" }).click();
+  await expect(dialog.getByLabel("API key")).toBeVisible();
+  await dialog.getByRole("button", { name: "Use the sealed form page instead" }).click();
+  await expect(dialog.getByLabel("API key")).toHaveCount(0);
+  await expect(dialog.getByRole("link", { name: "sealed form" })).toHaveAttribute("href", keyLink);
+  await expect(dialog.getByLabel("Sealed reply")).toBeVisible();
+});
 
 // The dialog's first stage (task 3495): a tool is required, focus starts on
 // the choices, a failed add stays open with the choice kept and an inline

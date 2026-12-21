@@ -194,6 +194,31 @@ describe("shared/browser URL & tunnel helpers", () => {
 });
 
 describe("BrowserViewManager", () => {
+  it("gives each pane the sealing bridge's preload and knows its own panes' contents (task 4269)", async () => {
+    const created: { view: FakeView; preload?: string }[] = [];
+    const mgr = new BrowserViewManager({
+      getActiveProfileId: () => "prof-a",
+      getServerUrl: () => "http://axe.lan",
+      requestTunnelAuthHandoff: vi.fn(async () => ({ ok: false as const, status: 404, error: "not found" })),
+      emit: () => {},
+      preloadPath: "/app/out/preload/browser-pane.cjs",
+      createView: (partition, preload) => {
+        const v = new FakeView(partition);
+        created.push({ view: v, preload });
+        return v;
+      },
+      configurePartition: () => {},
+    });
+    mgr.attachWindow(new FakeHost());
+    await mgr.mount("pane_1", { url: "http://axe.lan/", bounds: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
+    expect(created[0].preload).toBe("/app/out/preload/browser-pane.cjs");
+    expect(mgr.isPaneContents(created[0].view.webContents)).toBe(true);
+    expect(mgr.isPaneContents(new FakeWebContents())).toBe(false);
+    expect(mgr.isPaneContents(null)).toBe(false);
+    mgr.destroy("pane_1");
+    expect(mgr.isPaneContents(created[0].view.webContents)).toBe(false);
+  });
+
   it("isolates partitions per profile, destroys views on profile switch, and handles occlusion/bounds/zoom", async () => {
     let profileId: string | null = "prof-a";
     const events: BrowserEvent[] = [];

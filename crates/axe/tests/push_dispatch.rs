@@ -449,6 +449,65 @@ fn a_reattach_report_ends_the_runs_the_node_no_longer_runs() {
     assert_eq!(task_run(&srv, kept), (false, None));
 }
 
+/// A run whose end the server never took (its node's `finish` was refused
+/// or lost, task 4288) ends `reconciled` while the node stays connected:
+/// the real node reports its open task runs on its live link every so often,
+/// not only after a reconnect.
+#[test]
+fn a_connected_node_heals_a_run_end_the_server_never_took() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let cfg = config(dir);
+    let srv = Server::start_with(
+        dir,
+        &cfg,
+        Some(TOKEN),
+        &[],
+        &[("AXE_UNREPORTED_GRACE_SECONDS", "0")],
+    );
+    // Its agent moved it on: the node is never offered it again.
+    add_task(&srv);
+    srv.ok(&["task", "wait", "1", "--for", "1h", "--note", "later"]);
+    let _node = srv.dispatcher(
+        &[],
+        &[
+            ("AXE_BIN", common::BIN),
+            ("AXE_OPEN_RUNS_REPORT_SECONDS", "1"),
+        ],
+    );
+    let c = rusqlite::Connection::open(&srv.db).unwrap();
+    c.busy_timeout(Duration::from_secs(10)).unwrap();
+    let node = || {
+        c.query_row("SELECT id, generation FROM dispatcher", [], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .ok()
+    };
+    wait("the node registered", 60, || node().is_some());
+    let (id, generation) = node().unwrap();
+    // Let its link come up and send its reconnect report first.
+    std::thread::sleep(Duration::from_secs(3));
+    // A run of this node the server still has open, that the node no
+    // longer runs: its finish never reached the server.
+    c.execute(
+        "INSERT INTO runs(task_id, agent, mode, claim, started_at, log_path)
+         VALUES (1, 'fixture', 'new', 'lost', '2026-01-01T00:00:00Z', '/unused')",
+        [],
+    )
+    .unwrap();
+    let run = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO dispatch_runs(run_id, dispatcher, generation, phase)
+         VALUES (?1, ?2, ?3, 'started')",
+        rusqlite::params![run, id, generation],
+    )
+    .unwrap();
+    wait("the lost run ends", 30, || task_run(&srv, run).0);
+    assert_eq!(task_run(&srv, run), (true, Some("reconciled".into())));
+    let log = srv.ok(&["task", "log", "1"]);
+    assert!(log.contains("run_end"), "{log}");
+}
+
 /// A partitioned node's bot run is fenced once its lease lapses: the run
 /// ends `fenced`, its wake is queued again, the late finish is refused,
 /// and on reconnect the node is told to cancel it and offered the context

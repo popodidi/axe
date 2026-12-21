@@ -77,23 +77,19 @@ function validCheck(c) {
     && (c.chars === undefined || c.chars === "digits" || c.chars === "nospace");
 }
 
-/**
- * Checks the token's signature against the key it names and the form's
- * shape; returns {spec, rawKey, fingerprint}. Throws on any mismatch.
- */
-export async function openSpec(token, now = Date.now()) {
+/** The spec's JSON and signature bytes from a token; checks nothing. */
+function splitToken(token) {
   const dot = token.indexOf(".");
   if (dot < 0) throw new Error("the link has no signature");
   const bytes = b64urlDecode(token.slice(0, dot));
   const sig = b64urlDecode(token.slice(dot + 1));
-  const spec = JSON.parse(new TextDecoder().decode(bytes));
+  return { bytes, sig, spec: JSON.parse(new TextDecoder().decode(bytes)) };
+}
+
+/** The spec's version, form id, expiry and fields; returns the expiry (epoch ms). */
+function checkShape(spec, now) {
   if (spec.v !== VERSION) throw new Error("unsupported form version " + spec.v);
   if (!/^[0-9a-f]{32}$/.test(spec.form)) throw new Error("invalid form id");
-  const rawKey = b64urlDecode(spec.pubkey);
-  const verifyKey = await subtle.importKey(
-    "raw", rawKey, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
-  const ok = await subtle.verify({ name: "ECDSA", hash: "SHA-256" }, verifyKey, sig, bytes);
-  if (!ok) throw new Error("the form's signature does not match its key");
   const expires = Date.parse(spec.expires);
   if (!Number.isFinite(expires)) throw new Error("invalid expiry");
   if (now > expires) throw new Error("this form expired at " + spec.expires);
@@ -106,7 +102,36 @@ export async function openSpec(token, now = Date.now()) {
       throw new Error("invalid check on field " + JSON.stringify(f.name));
     }
   }
+  return expires;
+}
+
+/**
+ * Checks the token's signature against the key it names and the form's
+ * shape; returns {spec, rawKey, fingerprint}. Throws on any mismatch.
+ */
+export async function openSpec(token, now = Date.now()) {
+  const { bytes, sig, spec } = splitToken(token);
+  if (spec.v !== VERSION) throw new Error("unsupported form version " + spec.v);
+  if (!/^[0-9a-f]{32}$/.test(spec.form)) throw new Error("invalid form id");
+  const rawKey = b64urlDecode(spec.pubkey);
+  const verifyKey = await subtle.importKey(
+    "raw", rawKey, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  const ok = await subtle.verify({ name: "ECDSA", hash: "SHA-256" }, verifyKey, sig, bytes);
+  if (!ok) throw new Error("the form's signature does not match its key");
+  const expires = checkShape(spec, now);
   return { spec, rawKey, fingerprint: await fingerprint(rawKey), expires };
+}
+
+/**
+ * The spec's shape (form id, expiry, fields) without checking its signature,
+ * so a page with no WebCrypto (plain http) can lay out the fields of a form
+ * something else seals (Axe Desktop opens it with [`openSpec`] first). For
+ * display only: never seal to a key it returns.
+ */
+export function peekSpec(token, now = Date.now()) {
+  const { spec } = splitToken(token);
+  const expires = checkShape(spec, now);
+  return { spec, expires };
 }
 
 /** Encrypts `values` (an object) to the spec; returns the sealed reply text. */

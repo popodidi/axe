@@ -15,6 +15,7 @@ import type {
   ChatSearchKind,
   DocBody,
   DocCommentList,
+  DocEntry,
   DocVersion,
   FormState,
   FormSubmitted,
@@ -91,6 +92,7 @@ export type AxeTransport = {
   removeNodeStt?(node: string, model: string): Promise<Result<null>>;
   getDoc?(path: string, version?: string, signal?: AbortSignal): Promise<Result<DocBody>>;
   getDocLog?(path: string, signal?: AbortSignal): Promise<Result<DocVersion[]>>;
+  listDocs?(prefix: string, signal?: AbortSignal): Promise<Result<DocEntry[]>>;
   getDocComments?(path: string, version?: string, signal?: AbortSignal): Promise<Result<DocCommentList>>;
   getBlobMeta?(sha256: string, signal?: AbortSignal): Promise<Result<BlobMeta>>;
   getTask?(taskId: number, signal?: AbortSignal): Promise<Result<Task>>;
@@ -133,6 +135,7 @@ export type ViewSpec =
   | { kind: "doc.detail"; path: string; version?: string }
   | { kind: "doc.log"; path: string }
   | { kind: "doc.comments"; path: string; version?: string }
+  | { kind: "docs.list"; prefix: string }
   | { kind: "blob.meta"; sha256: string }
   | { kind: "task.detail"; taskId: number }
   | { kind: "task.events"; taskId: number }
@@ -295,6 +298,15 @@ export type DocCommentsSnapshot = {
   error: string | null;
 };
 
+/** Docs under one path prefix (`GET /api/docs?prefix=`), refreshed on `Topic::Docs`. */
+export type DocsListSnapshot = {
+  kind: "docs.list";
+  prefix: string;
+  status: ViewStatus;
+  docs: DocEntry[];
+  error: string | null;
+};
+
 export type BlobMetaSnapshot = {
   kind: "blob.meta";
   sha256: string;
@@ -446,6 +458,7 @@ export type ViewSnapshot =
   | DocDetailSnapshot
   | DocLogSnapshot
   | DocCommentsSnapshot
+  | DocsListSnapshot
   | BlobMetaSnapshot
   | TaskDetailSnapshot
   | TaskEventsSnapshot
@@ -489,6 +502,8 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                           ? DocLogSnapshot
                           : S extends { kind: "doc.comments" }
                             ? DocCommentsSnapshot
+                            : S extends { kind: "docs.list" }
+                            ? DocsListSnapshot
                             : S extends { kind: "blob.meta" }
                               ? BlobMetaSnapshot
                               : S extends { kind: "task.detail" }
@@ -624,6 +639,7 @@ export type TouchScope =
   | { kind: "doc.detail"; path: string; version?: string }
   | { kind: "doc.log"; path: string }
   | { kind: "doc.comments"; path: string; version?: string }
+  | { kind: "docs.list"; prefix: string }
   | { kind: "blob.meta"; sha256: string }
   | { kind: "task.detail"; taskId: number }
   | { kind: "task.events"; taskId: number }

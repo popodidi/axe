@@ -7,6 +7,7 @@ FROM node:24-bookworm-slim AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/ui/package.json packages/ui/
+COPY packages/sealed-form/package.json packages/sealed-form/
 COPY web/package.json web/
 RUN npm ci --no-audit --no-fund
 COPY packages/ ./packages/

@@ -54,6 +54,8 @@ export function viewKey(spec: ViewSpec): string {
       return `doc.detail:${spec.path}:${spec.version ?? ""}`;
     case "doc.log":
       return `doc.log:${spec.path}`;
+    case "docs.list":
+      return `docs.list:${spec.prefix}`;
     case "doc.comments":
       return `doc.comments:${spec.path}:${spec.version ?? ""}`;
     case "blob.meta":
@@ -326,6 +328,7 @@ export function computePatch(
     case "doc.detail":
     case "doc.log":
     case "doc.comments":
+    case "docs.list":
     case "blob.meta":
     case "task.detail":
     case "task.events":
