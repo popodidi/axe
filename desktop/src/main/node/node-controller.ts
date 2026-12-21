@@ -175,8 +175,11 @@ export function lastError(dir: string, since?: LogMarks): string | undefined {
   const own = logged.at(-1);
   if (own) return own.replace(/^axe node: stopped: /, "");
   const printed = linesFrom(join(dir, "log", "launchd.log"), since?.launchd);
-  const err = printed.filter((l) => l.startsWith("Error: ") || l.startsWith("axe: ")).at(-1);
-  return (err ?? printed.at(-1))?.replace(/^Error: /, "");
+  const at = printed.findLastIndex((l) => l.startsWith("Error: ") || l.startsWith("axe: "));
+  if (at < 0) return printed.at(-1);
+  // anyhow's report: `Error: <context>`, then `Caused by:` and the cause.
+  const cause = printed[at + 1] === "Caused by:" ? printed[at + 2] : undefined;
+  return `${printed[at].replace(/^Error: /, "")}${cause ? `: ${cause.replace(/^\d+: /, "")}` : ""}`;
 }
 
 /** Why a node that runs is not connected: its log's last line says it is

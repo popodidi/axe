@@ -89,7 +89,10 @@ pause_wake_seconds = 1
 /// Logs the node of config `cfg` to `<dir>/node.log`, as Desktop does.
 fn file_log(cfg: &Path, dir: &Path) {
     let mut text = std::fs::read_to_string(cfg).unwrap();
-    text.push_str(&format!("[log]\noutput = \"file\"\ndir = {:?}\n", dir.to_str().unwrap()));
+    text.push_str(&format!(
+        "[log]\noutput = \"file\"\ndir = {:?}\n",
+        dir.to_str().unwrap()
+    ));
     std::fs::write(cfg, text).unwrap();
 }
 
@@ -404,11 +407,10 @@ fn gate(to: &str) -> (String, std::sync::Arc<std::sync::atomic::AtomicBool>) {
             if !flag.load(Ordering::SeqCst) {
                 continue;
             }
-            let Ok(up) = TcpStream::connect(&to) else { continue };
-            for (mut a, mut b) in [
-                (c.try_clone().unwrap(), up.try_clone().unwrap()),
-                (up, c),
-            ] {
+            let Ok(up) = TcpStream::connect(&to) else {
+                continue;
+            };
+            for (mut a, mut b) in [(c.try_clone().unwrap(), up.try_clone().unwrap()), (up, c)] {
                 std::thread::spawn(move || {
                     let _ = std::io::copy(&mut a, &mut b);
                     let _ = b.shutdown(std::net::Shutdown::Write);
@@ -455,13 +457,12 @@ fn a_joined_node_waits_for_a_server_it_cannot_reach_yet() {
     std::thread::sleep(Duration::from_secs(2));
     assert!(node.0.try_wait().unwrap().is_none(), "the node exited");
     open.store(true, std::sync::atomic::Ordering::SeqCst);
-    let until = Instant::now() + Duration::from_secs(60);
-    while ok(&srv, "GET", "/api/nodes/mac", None)["connected"] != true {
-        if Instant::now() > until {
-            panic!("DEBUG {}", std::fs::read_to_string(logs.join("node.log")).unwrap());
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    wait("mac to connect", 60, || {
+        ok(&srv, "GET", "/api/nodes/mac", None)["connected"] == true
+    });
+    // As the node its key speaks for (never a new id while unreachable).
+    let log = std::fs::read_to_string(logs.join("node.log")).unwrap();
+    assert!(!log.contains("ERROR"), "{log}");
     sigterm(&mut node);
 }
 

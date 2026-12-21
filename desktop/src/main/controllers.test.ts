@@ -260,8 +260,10 @@ describe("NodeController", () => {
     const log = join(dir, "log");
     mkdirSync(log);
     expect(lastError(dir)).toBeUndefined();
-    writeFileSync(join(log, "launchd.log"), "Error: config: unknown field `bogus`\n\nCaused by:\n    line 3\n");
-    expect(lastError(dir)).toBe("config: unknown field `bogus`");
+    writeFileSync(join(log, "launchd.log"), "Error: config /x/config.toml\n\nCaused by:\n    TOML parse error at line 1, column 19\n      |\n    1 | workspace_root = [\n");
+    expect(lastError(dir)).toBe("config /x/config.toml: TOML parse error at line 1, column 19");
+    writeFileSync(join(log, "launchd.log"), "Error: unauthorized: set AXE_TOKEN\n");
+    expect(lastError(dir)).toBe("unauthorized: set AXE_TOKEN");
     writeFileSync(join(log, "launchd.log"), "thread 'main' panicked at src/x.rs:1:1:\nboom\n");
     expect(lastError(dir)).toBe("boom");
     writeFileSync(join(log, "node.log"), "2026-12-21T00:46:53.200Z ERROR axe::cli: axe node: panic: panicked at src/x.rs:1:1:\n");

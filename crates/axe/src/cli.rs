@@ -9663,12 +9663,15 @@ fn run_node(
     let opened = crate::runtime::Registry::load(cfg)
         .context("runtimes")
         .and_then(|_| {
+            // A long-running node waits for an unreachable server; one
+            // pass or a reconcile fails at once.
             crate::node_link::Store::open_adopting(
                 cfg,
                 client,
                 Arc::clone(&stop),
                 reconcile_note,
                 &handed_ids,
+                !once && reconcile_note.is_none(),
             )
         });
     // After a self-upgrade, every step up to `register` is the new build's
