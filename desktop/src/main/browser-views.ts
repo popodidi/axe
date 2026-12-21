@@ -33,6 +33,7 @@ import {
   isControlPlaneUrl,
   matchBrowserZoomShortcut,
   parseTunnelAuthRedirect,
+  plainChromeUserAgent,
   shouldSendControlPlaneCookie,
   stepBrowserZoom,
   stripControlPlaneCookiesFromHeader,
@@ -201,13 +202,30 @@ function goForward(wc: BrowserWebContentsLike): void {
   else wc.goForward?.();
 }
 
-function defaultConfigurePartition(partition: string): void {
-  const ses = session.fromPartition(partition);
+/** The slice of an Electron `Session` that browser-partition hardening uses. */
+export interface BrowserSessionLike {
+  setPermissionRequestHandler(handler: (wc: unknown, permission: string, cb: (granted: boolean) => void) => void): void;
+  setPermissionCheckHandler?(handler: () => boolean): void;
+  getUserAgent(): string;
+  setUserAgent(userAgent: string): void;
+}
+
+/**
+ * Hardens one browser partition's session: no permissions, and a plain Chrome
+ * user agent (UA-sniffing sites reject Electron's `Axe/` and `Electron/`
+ * tokens). Accept-Language and client hints are left at Chromium's defaults.
+ */
+export function configureBrowserSession(ses: BrowserSessionLike, chromeVersion = process.versions.chrome): void {
   // Untrusted external web pages get zero privileged permissions (no mic/camera/geo/notifications/clipboard).
   ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
   if (typeof ses.setPermissionCheckHandler === "function") {
     ses.setPermissionCheckHandler(() => false);
   }
+  ses.setUserAgent(plainChromeUserAgent(ses.getUserAgent(), chromeVersion));
+}
+
+function defaultConfigurePartition(partition: string): void {
+  configureBrowserSession(session.fromPartition(partition) as unknown as BrowserSessionLike);
 }
 
 const CONTROL_PLANE_COOKIE_SET = new Set(["axe_read", "__Host-axe_read"]);

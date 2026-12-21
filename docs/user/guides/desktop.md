@@ -326,7 +326,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     wraps the existing chat surface with sending preserved. `axe.browser` hosts
     the authenticated Control Plane, ordinary websites, and `tunnel:` POCs in
     Main-managed isolated `WebContentsView`s (`persist:axe-browser-<profile>`,
-    zero hub/privileged IPC in external web pages; the Control Plane alone may
+    zero hub/privileged IPC in external web pages, and a plain Chrome user agent
+    for the bundled Chromium without Axe or Electron tokens; the Control Plane alone may
     seal a sign-in through Desktop, [below](#the-control-plane-in-a-pane)) with a unified single-row
     pane header combining back/forward/reload (stop while loading), a quiet
     unfocused address display (HTTPS/HTTP indicator, clear domain, dimmer

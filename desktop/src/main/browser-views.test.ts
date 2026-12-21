@@ -12,6 +12,7 @@ import {
   nativeSlotBounds,
   parseControlPlaneSetCookie,
   parseTunnelAuthRedirect,
+  plainChromeUserAgent,
   shouldSendControlPlaneCookie,
   stepBrowserZoom,
   stripControlPlaneCookiesFromHeader,
@@ -25,7 +26,9 @@ import {
 } from "../shared/browser";
 import {
   BrowserViewManager,
+  configureBrowserSession,
   type BrowserPartitionController,
+  type BrowserSessionLike,
   type BrowserViewLike,
   type BrowserWebContentsLike,
   type ContentViewHostLike,
@@ -839,5 +842,53 @@ describe("quiet URL formatting and zoom shortcut helpers", () => {
     expect(attached.has(createdViews[1])).toBe(false);
     mgr.setOccluded(false);
     expect(attached.has(createdViews[0])).toBe(true);
+  });
+});
+
+describe("browser pane user agent", () => {
+  const mac =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Axe/0.13.0-edge.20261221 Chrome/142.0.7444.59 Electron/45.7.0 Safari/537.36";
+  const linux =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) axe-desktop/0.1.0 Chrome/142.0.7444.59 Electron/45.7.0 Safari/537.36";
+
+  it("strips the app and Electron tokens and keeps Chrome/<ver>", () => {
+    expect(plainChromeUserAgent(mac)).toBe(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.7444.59 Safari/537.36",
+    );
+    expect(plainChromeUserAgent(linux)).toBe(
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.7444.59 Safari/537.36",
+    );
+  });
+
+  it("strips an app name with spaces (Axe Edge)", () => {
+    expect(plainChromeUserAgent(mac.replace("Axe/", "Axe Edge/"))).toBe(plainChromeUserAgent(mac));
+  });
+
+  it("leaves a plain Chrome UA unchanged", () => {
+    const chrome = plainChromeUserAgent(mac);
+    expect(plainChromeUserAgent(chrome, "1.2.3.4")).toBe(chrome);
+  });
+
+  it("fills Chrome/<ver> from the runtime version when the UA lacks it", () => {
+    expect(
+      plainChromeUserAgent("Mozilla/5.0 (X11) AppleWebKit/537.36 (KHTML, like Gecko) Axe/1.0 Electron/45.7.0 Safari/537.36", "142.0.7444.59"),
+    ).toBe("Mozilla/5.0 (X11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.7444.59 Safari/537.36");
+  });
+
+  it("sets the plain Chrome UA and denies permissions on a browser partition session", () => {
+    let ua = linux;
+    const granted: boolean[] = [];
+    const ses: BrowserSessionLike = {
+      setPermissionRequestHandler: (h) => h(null, "media", (g) => granted.push(g)),
+      setPermissionCheckHandler: (h) => granted.push(h()),
+      getUserAgent: () => ua,
+      setUserAgent: (next) => {
+        ua = next;
+      },
+    };
+    configureBrowserSession(ses, "142.0.7444.59");
+    expect(ua).toContain("Chrome/142.0.7444.59");
+    expect(ua).not.toMatch(/Electron\/|axe-desktop\/|Axe\//);
+    expect(granted).toEqual([false, false]);
   });
 });

@@ -201,6 +201,29 @@ export function formatQuietBrowserUrl(rawUrl: string): QuietBrowserUrl {
 }
 
 /**
+ * Plain Chrome user agent for browser panes: Electron's default UA minus the
+ * app (`Axe/<ver>`, `Axe Edge/<ver>`) and `Electron/<ver>` tokens, so sites
+ * that sniff the UA see the bundled Chromium. Everything between
+ * `(KHTML, like Gecko)` and `Chrome/` (or `Safari/` when there is no
+ * `Chrome/`) is the embedder's and is dropped; `chromeVersion`
+ * (`process.versions.chrome`) fills in a missing `Chrome/<ver>`.
+ */
+export function plainChromeUserAgent(electronUa: string, chromeVersion?: string): string {
+  let ua = electronUa.replace(/\s+Electron\/\S+/g, "");
+  const gecko = "(KHTML, like Gecko)";
+  const at = ua.indexOf(gecko);
+  if (at >= 0) {
+    const head = ua.slice(0, at + gecko.length);
+    const rest = ua.slice(at + gecko.length);
+    const m = /\sChrome\//.exec(rest) ?? /\sSafari\//.exec(rest);
+    let tail = m ? rest.slice(m.index) : rest;
+    if (!/\sChrome\//.test(tail) && chromeVersion) tail = ` Chrome/${chromeVersion}${tail}`;
+    ua = head + tail;
+  }
+  return ua.replace(/\s{2,}/g, " ").trim();
+}
+
+/**
  * Derives the per-profile persistent Electron session partition name (`D2`).
  * External websites and hosted POCs share cookies/storage within a profile
  * and stay strictly isolated across profiles and from Desktop's defaultSession.
