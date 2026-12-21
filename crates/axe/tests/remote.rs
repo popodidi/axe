@@ -284,7 +284,7 @@ poll_seconds=1
 agents=["fixture"]
 [agents.fixture]
 harness = "codex"
-cmd=["sh","-c","sleep 3"]
+cmd=["sh","-c","sleep 30"]
 "#,
             ws = worker.to_str().unwrap(),
             logs = worker.join("logs").to_str().unwrap()
@@ -304,7 +304,9 @@ cmd=["sh","-c","sleep 3"]
     ]);
     let mut d = s.dispatcher(&[], &[]);
     wait(|| s.get("/api/runs")[0]["started_at"].is_string());
-    // A crash leaves the claim and run unresolved on the server.
+    // A crash leaves the claim and run unresolved on the server. The run
+    // (`sleep 30`) outlasts any slow poll above, so it is still in flight
+    // here: one that ended first leaves a clean journal or no claim.
     d.0.kill().unwrap();
     d.0.wait().unwrap();
     let refused = s.dispatcher(&["--once"], &[]).wait();
