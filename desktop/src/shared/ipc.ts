@@ -13,6 +13,7 @@ import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
+import type { DesktopRange } from "./desktop-compat";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
 import type { ComponentManifest } from "./canvas/contract";
 import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneDiagnostics, ComponentPaneState } from "./component-sandbox";
@@ -30,7 +31,9 @@ export type ConnStatus =
   | "offline"
   | "unauthorized"
   | "client_too_old"
-  | "server_too_old";
+  | "server_too_old"
+  /** Axe Edge and a release server on another protocol: Axe's server. */
+  | "use_stable";
 
 export type ConnState = {
   status: ConnStatus;
@@ -47,6 +50,9 @@ export type ConnState = {
    * paused until Desktop updates. 0 when unknown. */
   minProtocol: number;
   maxBlobBytes: number | null;
+  /** The Axe versions the server works with (`desktop_compat`); null or
+   * absent: unbounded (`desktop-compat.ts`). */
+  desktopCompat?: DesktopRange | null;
   /** Plain-language detail for a non-happy state. */
   detail?: string;
 };
@@ -490,6 +496,29 @@ const tasksListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "t
     ...(r.sort !== undefined ? { sort: r.sort as "updated" | "created" | "id" } : {}),
     ...(r.limit !== undefined ? { limit: r.limit as number } : {}),
   };
+};
+/** A `runs.list` view spec: optional source, live and limit. */
+const runsListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "runs.list" }> => {
+  if (r.source !== undefined && r.source !== "task" && r.source !== "bot") throw new InvalidPayload("source: task or bot");
+  if (r.live !== undefined && typeof r.live !== "boolean") throw new InvalidPayload("live: boolean");
+  if (r.limit !== undefined && (typeof r.limit !== "number" || !Number.isSafeInteger(r.limit) || r.limit < 1 || r.limit > 1000)) {
+    throw new InvalidPayload("limit: an integer from 1 to 1000");
+  }
+  return {
+    kind: "runs.list",
+    ...(r.source !== undefined ? { source: r.source as "task" | "bot" } : {}),
+    ...(r.live ? { live: true } : {}),
+    ...(r.limit !== undefined ? { limit: r.limit as number } : {}),
+  };
+};
+/** An `asks.list` view spec: optional window start, unrated, bot and label. */
+const asksListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "asks.list" }> => {
+  if (r.unrated !== undefined && typeof r.unrated !== "boolean") throw new InvalidPayload("unrated: boolean");
+  const opt = (k: "since" | "bot" | "label", max: number) => {
+    const v = r[k] === undefined ? undefined : text(r[k], k, max);
+    return v ? { [k]: v } : {};
+  };
+  return { kind: "asks.list", ...opt("since", 64), ...(r.unrated ? { unrated: true } : {}), ...opt("bot", 128), ...opt("label", 128) };
 };
 const record = (v: unknown, what: string): Record<string, unknown> => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new InvalidPayload(`${what}: an object`);
@@ -938,6 +967,10 @@ export const validate = {
         return [{ kind: "run.meta", runId: id(r.runId, "runId") }] as const;
       case "tasks.list":
         return [tasksListSpec(r)] as const;
+      case "runs.list":
+        return [runsListSpec(r)] as const;
+      case "asks.list":
+        return [asksListSpec(r)] as const;
       case "tunnels.list":
         return [{ kind: "tunnels.list" }] as const;
       case "tunnels.detail": {
@@ -1092,6 +1125,8 @@ export const validate = {
       scope === "docs" ||
       scope === "blobs" ||
       scope === "tasks" ||
+      scope === "runs" ||
+      scope === "asks" ||
       scope === "tunnels" ||
       scope === "stats"
     ) {
@@ -1160,6 +1195,10 @@ export const validate = {
         parsedScope = { kind: "run.meta", runId: id(r.runId, "runId") };
       } else if (r.kind === "tasks.list") {
         parsedScope = tasksListSpec(r);
+      } else if (r.kind === "runs.list") {
+        parsedScope = runsListSpec(r);
+      } else if (r.kind === "asks.list") {
+        parsedScope = asksListSpec(r);
       } else if (r.kind === "tunnels.detail") {
         parsedScope = { kind: "tunnels.detail", tunnelId: text(r.tunnelId, "tunnelId", 128) };
       } else if (r.kind === "stats") {

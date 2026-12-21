@@ -48,7 +48,8 @@ import {
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
 import type { ConnState, MessageEditBody, PlacementOf, Result } from "../../shared/ipc";
-import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
+import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, maxBlobBytes } from "../../shared/protocol";
+import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
 import { sttFrom, type SttView } from "../../shared/stt";
 
@@ -102,6 +103,10 @@ export type BridgeDeps = {
   /** This build's version, sent as `client_version` beside [`CLIENT`] so a
    * bot's wake line reads `via axe_desktop_app <version>`. */
   clientVersion?: string;
+  /** Which app connects and its version: Axe connects only inside a
+   * server's `desktop_compat`, Axe Edge to a stable server only on its own
+   * protocol (`desktop-compat.ts`). Absent: the protocol overlap alone. */
+  app?: AppGate | null;
 };
 
 export const RESYNC = 4000;
@@ -161,7 +166,7 @@ export class ClientBridge {
 
   constructor(cfg: BridgeConfig, deps: BridgeDeps) {
     this.cfg = cfg;
-    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, clientVersion: "", ...deps };
+    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, clientVersion: "", app: null, ...deps };
     this.state = this.blank("connecting");
   }
 
@@ -407,7 +412,7 @@ export class ClientBridge {
   }
 
   private toState(status: ConnState["status"], detail?: string) {
-    if (status === "unauthorized" || status === "client_too_old" || status === "server_too_old") {
+    if (status === "unauthorized" || status === "client_too_old" || status === "server_too_old" || status === "use_stable") {
       this.clearTimer();
       this.closeWs();
       this.epoch++;
@@ -461,16 +466,10 @@ export class ClientBridge {
       minProtocol: ver.min_protocol ?? 0,
       capabilities: Array.isArray(ver.capabilities) ? ver.capabilities.filter((c) => typeof c === "string") : [],
       maxBlobBytes: maxBlobBytes(ver),
+      desktopCompat: rangeOf(ver.desktop_compat),
     });
-    const c = compat(ver);
-    if (!c.ok) {
-      return this.toState(
-        c.reason,
-        c.reason === "client_too_old"
-          ? `Server ${this.state.host} requires protocol ≥ ${c.need} (Desktop speaks ${DESKTOP_PROTOCOL})`
-          : `Server ${this.state.host} runs older protocol ${c.have} (${ver.version}); Desktop needs ≥ ${DESKTOP_PROTOCOL}. Update the server to continue.`,
-      );
-    }
+    const no = refusal(ver, this.state.host, this.deps.app);
+    if (no) return this.toState(no.status, no.detail);
     this.openSocket(epoch);
   }
 
@@ -1054,6 +1053,42 @@ export class ClientBridge {
     return { ok: true, value: opts?.state && opts.state !== "active" ? list.filter((t) => t.state === opts.state) : list };
   }
 
+  /** `GET /api/runs`: task runs, newest first (`live=1` for running ones only). */
+  async listRuns(
+    q?: import("@axe-os/data-hub").RunsQuery,
+    signal?: AbortSignal,
+  ): Promise<Result<import("@axe-os/api-types").TaskRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/runs${runsParams(q)}`, undefined, signal);
+    if (!r.ok) return r;
+    return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").TaskRun[]) : [] };
+  }
+
+  /** `GET /api/bot-runs`: bot runs, newest first (`live=1` for running ones only). */
+  async listBotRuns(
+    q?: import("@axe-os/data-hub").RunsQuery,
+    signal?: AbortSignal,
+  ): Promise<Result<import("@axe-os/api-types").BotRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/bot-runs${runsParams(q)}`, undefined, signal);
+    if (!r.ok) return r;
+    return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").BotRun[]) : [] };
+  }
+
+  /** `GET /api/asks`: escalations and cards in a window (the server's default: 7 days). */
+  async listAsks(
+    q?: import("@axe-os/data-hub").AsksQuery,
+    signal?: AbortSignal,
+  ): Promise<Result<import("@axe-os/api-types").Ask[]>> {
+    const p = new URLSearchParams();
+    if (q?.since) p.set("since", q.since);
+    if (q?.unrated) p.set("unrated", "1");
+    if (q?.bot) p.set("bot", q.bot);
+    if (q?.label) p.set("label", q.label);
+    const qs = p.toString();
+    const r = await this.request<unknown>("GET", `/api/asks${qs ? `?${qs}` : ""}`, undefined, signal);
+    if (!r.ok) return r;
+    return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Ask[]) : [] };
+  }
+
   async listTunnels(signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").Tunnel[]>> {
     const r = await this.request<unknown>("GET", "/api/tunnels", undefined, signal);
     return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Tunnel[]) : [] } : r;
@@ -1169,4 +1204,13 @@ export class ClientBridge {
     const qs = p.toString();
     return this.request<import("@axe-os/api-types").StatsData>("GET", `/api/stats/${metric}${qs ? `?${qs}` : ""}`, undefined, signal);
   }
+}
+
+/** The `?live=1&limit=N` query for `GET /api/runs` and `GET /api/bot-runs` (empty without either). */
+function runsParams(q?: import("@axe-os/data-hub").RunsQuery): string {
+  const p = new URLSearchParams();
+  if (q?.live) p.set("live", "1");
+  if (q?.limit !== undefined) p.set("limit", String(q.limit));
+  const qs = p.toString();
+  return qs ? `?${qs}` : "";
 }

@@ -34,9 +34,11 @@ import {
   type SearchItem,
   type SearchKind,
   type SttView,
+  type BotRun,
   type TaskRun,
 } from "@axe-os/api-types";
 import { viewKey } from "./diff";
+import { DEFAULT_RUNS_LIMIT, mergeRuns, sortAsks } from "./runs-list";
 import { selectTasks, tasksListFetchKey } from "./tasks-list";
 import type {
   AxeTransport,
@@ -61,6 +63,8 @@ import type {
   RefsBatchSnapshot,
   RunLogSnapshot,
   RunMetaSnapshot,
+  RunsListSnapshot,
+  AsksListSnapshot,
   RuntimesListSnapshot,
   SearchResourcesSnapshot,
   StatsAttentionSnapshot,
@@ -269,6 +273,8 @@ type CanvasResourceSpec = Extract<
   | { kind: "task.runs" }
   | { kind: "run.meta" }
   | { kind: "tasks.list" }
+  | { kind: "runs.list" }
+  | { kind: "asks.list" }
   | { kind: "tunnels.list" }
   | { kind: "tunnels.detail" }
   | { kind: "stats.cost" }
@@ -302,6 +308,8 @@ function isCanvasResourceSpec(spec: { kind: string }): spec is CanvasResourceSpe
     case "task.runs":
     case "run.meta":
     case "tasks.list":
+    case "runs.list":
+    case "asks.list":
     case "tunnels.list":
     case "tunnels.detail":
     case "stats.cost":
@@ -985,6 +993,14 @@ export class AxeDataHub {
       this.refreshCanvasViews((s) => s.kind === "task.detail" || s.kind === "task.events" || s.kind === "task.runs" || s.kind === "tasks.list", force);
       return;
     }
+    if (scope === "runs") {
+      this.refreshCanvasViews((s) => s.kind === "runs.list", force);
+      return;
+    }
+    if (scope === "asks") {
+      this.refreshCanvasViews((s) => s.kind === "asks.list", force);
+      return;
+    }
     if (scope === "tunnels") {
       this.refreshCanvasViews((s) => s.kind === "tunnels.list" || s.kind === "tunnels.detail", force);
       return;
@@ -1177,6 +1193,15 @@ export class AxeDataHub {
         }
         if (wildcard || e.topics.includes("tunnels")) {
           this.touch("tunnels", { force: true });
+        }
+        // Runs start, report activity and end through task and bot topics.
+        const botTopic = e.topics.some((t) => t === "bots" || t.startsWith("bot:"));
+        if (wildcard || botTopic || e.topics.includes("tasks") || e.topics.includes("activity")) {
+          this.touch("runs", { force: true });
+        }
+        // Asks are escalations (tasks) and bot cards (a bot's messages).
+        if (wildcard || botTopic || e.topics.includes("tasks")) {
+          this.touch("asks", { force: true });
         }
         return;
       }
@@ -3589,6 +3614,26 @@ export class AxeDataHub {
         };
         return snap;
       }
+      case "runs.list": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: RunsListSnapshot = {
+          ...spec,
+          status: slice?.status ?? "idle",
+          runs: (slice?.data as RunsListSnapshot["runs"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "asks.list": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: AsksListSnapshot = {
+          ...spec,
+          status: slice?.status ?? "idle",
+          asks: sortAsks((slice?.data as AsksListSnapshot["asks"]) ?? [], spec),
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
       case "tunnels.list": {
         const slice = this.canvasViews.get(canvasKey(spec));
         const snap: TunnelsListSnapshot = {
@@ -4018,6 +4063,8 @@ export class AxeDataHub {
       case "task.runs":
       case "run.meta":
       case "tasks.list":
+      case "runs.list":
+      case "asks.list":
         return this.freshMs.tasks;
       case "tunnels.list":
       case "tunnels.detail":
@@ -4087,6 +4134,20 @@ export class AxeDataHub {
                 signal,
               )
             : null;
+        case "runs.list":
+          return this.fetchRuns(spec, signal);
+        case "asks.list":
+          return this.transport.listAsks
+            ? this.transport.listAsks(
+                {
+                  ...(spec.since !== undefined ? { since: spec.since } : {}),
+                  ...(spec.unrated ? { unrated: true } : {}),
+                  ...(spec.bot !== undefined ? { bot: spec.bot } : {}),
+                  ...(spec.label !== undefined ? { label: spec.label } : {}),
+                },
+                signal,
+              )
+            : null;
         case "tunnels.list":
           return this.transport.listTunnels ? this.transport.listTunnels(signal) : null;
         case "tunnels.detail":
@@ -4143,6 +4204,26 @@ export class AxeDataHub {
       this.notifyCanvasView(slice.key);
     }
     await promise;
+  }
+
+  /** Task and bot runs fetched side by side and merged (`runs.list`); a
+   * transport with no bot runs gives task runs only. Either refusal fails the view. */
+  private fetchRuns(spec: Extract<ViewSpec, { kind: "runs.list" }>, signal: AbortSignal): Promise<Result<unknown>> | null {
+    const listRuns = this.transport.listRuns?.bind(this.transport);
+    const listBotRuns = this.transport.listBotRuns?.bind(this.transport);
+    const wantTask = spec.source !== "bot";
+    const wantBot = spec.source !== "task";
+    if ((wantTask && !listRuns) || (spec.source === "bot" && !listBotRuns)) return null;
+    const q = { ...(spec.live ? { live: true } : {}), limit: spec.limit ?? DEFAULT_RUNS_LIMIT };
+    return (async (): Promise<Result<unknown>> => {
+      const [tasks, bots] = await Promise.all([
+        wantTask && listRuns ? listRuns(q, signal) : Promise.resolve<Result<TaskRun[]>>({ ok: true, value: [] }),
+        wantBot && listBotRuns ? listBotRuns(q, signal) : Promise.resolve<Result<BotRun[]>>({ ok: true, value: [] }),
+      ]);
+      if (!tasks.ok) return tasks;
+      if (!bots.ok) return bots;
+      return { ok: true, value: mergeRuns(tasks.value, bots.value, spec) };
+    })();
   }
 
   private notifyCanvasView(key: string): void {

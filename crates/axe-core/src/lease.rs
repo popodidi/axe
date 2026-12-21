@@ -444,8 +444,18 @@ pub struct Ready {
 /// (live runs and its outstanding leases count), then one ready task per
 /// owner (`db::ready_heads`).
 pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
+    ready_of(conn, now_ms, true, true)
+}
+
+/// [`ready`], of tasks only with `tasks` and bot contexts only with `bots`:
+/// the scheduler skips a kind no node has room for (task 4276).
+pub fn ready_of(conn: &Connection, now_ms: i64, tasks: bool, bots: bool) -> Result<Vec<Ready>> {
     let mut out = Vec::new();
-    for name in crate::bot::ready_ms(conn, now_ms)? {
+    let ready_bots = match bots {
+        true => crate::bot::ready_ms(conn, now_ms)?,
+        false => Vec::new(),
+    };
+    for name in ready_bots {
         let (max, busy): (i64, i64) = conn.query_row(
             &format!(
                 "SELECT b.max_concurrent_runs,
@@ -485,7 +495,11 @@ pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
             });
         }
     }
-    for r in crate::db::ready_heads(conn)? {
+    let heads = match tasks {
+        true => crate::db::ready_heads(conn)?,
+        false => Vec::new(),
+    };
+    for r in heads {
         if get(conn, TASK, &r.id.to_string())?.is_some() {
             continue;
         }

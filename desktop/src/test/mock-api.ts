@@ -161,6 +161,12 @@ export class MockApi implements AxeApi {
   blobMetas = new Map<string, import("@axe-os/api-types").BlobMeta>();
   blobs = new Map<string, Uint8Array>();
   tasks = new Map<number, import("@axe-os/api-types").Task>();
+  /** `GET /api/runs` rows (newest first is the caller's job). */
+  runs: import("@axe-os/api-types").TaskRun[] = [];
+  /** `GET /api/bot-runs` rows. */
+  botRuns: import("@axe-os/api-types").BotRun[] = [];
+  /** `GET /api/asks` rows. */
+  asks: import("@axe-os/api-types").Ask[] = [];
   /** `GET /api/stats/<metric>` replies by `<metric>:<since>` (or `<metric>`). */
   stats = new Map<string, Record<string, unknown>>();
   taskEvents = new Map<number, import("@axe-os/api-types").TaskEvent[]>();
@@ -199,7 +205,7 @@ export class MockApi implements AxeApi {
     this.profiles = {
       profiles: [localView("this-mac", "This Mac")],
       activation: { activeId: "this-mac", phase: "ready", server: "external", node: "unmanaged" },
-      app: { theme: "system", updateChannel: "beta", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null, rc: { ...DEFAULT_RC, allowedBots: [], mutedBots: [] } },
+      app: { theme: "system", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null, rc: { ...DEFAULT_RC, allowedBots: [], mutedBots: [] } },
       keyStore: "keychain",
     };
     this.hub = new AxeDataHub({
@@ -280,6 +286,18 @@ export class MockApi implements AxeApi {
         listTasks: async () => {
           this.resourceReads.set("tasks.list", (this.resourceReads.get("tasks.list") ?? 0) + 1);
           return { ok: true, value: structuredClone([...this.tasks.values()]) };
+        },
+        listRuns: async (q) => {
+          this.resourceReads.set("runs.list", (this.resourceReads.get("runs.list") ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.runs.filter((r) => !q?.live || r.live)) };
+        },
+        listBotRuns: async (q) => {
+          this.resourceReads.set("bot-runs.list", (this.resourceReads.get("bot-runs.list") ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.botRuns.filter((r) => !q?.live || r.live)) };
+        },
+        listAsks: async (q) => {
+          this.resourceReads.set("asks.list", (this.resourceReads.get("asks.list") ?? 0) + 1);
+          return { ok: true, value: structuredClone(this.asks.filter((a) => !q?.unrated || !a.rating)) };
         },
         getStats: async (metric, q) => {
           const key = `stats.${metric}`;
@@ -1431,7 +1449,6 @@ export class MockApi implements AxeApi {
           },
         },
       });
-      if (patch.updateChannel && patch.updateChannel !== this.updates.channel) this.setUpdates({ ...UPDATE_IDLE(this.updates.mode, patch.updateChannel, this.updates.current) });
       return { ok: true as const, value: this.profiles.app };
     });
   }

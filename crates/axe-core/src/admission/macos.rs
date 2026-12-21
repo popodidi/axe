@@ -43,6 +43,10 @@ fn host_port() -> libc::mach_port_t {
 
 #[cfg(target_os = "macos")]
 impl super::Probe for MacProbe {
+    fn host_cores(&mut self) -> Option<u32> {
+        crate::node_metrics::host_cores()
+    }
+
     fn memory(&mut self) -> anyhow::Result<Memory> {
         use anyhow::{ensure, Context};
         use std::mem::{offset_of, size_of};

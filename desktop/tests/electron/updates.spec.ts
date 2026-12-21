@@ -5,9 +5,14 @@
  * network stack, prompt-only like an unsigned build). A newer `v*`
  * release shows "Update available — Download DMG ↗" above the HUD and in
  * the menu bar (with its badge); Download DMG opens that release's `.dmg`
- * through Main; Settings → Updates switches to Edge and finds the newer
- * edge build; GitHub's rate limit is reported without losing the offer;
- * `AXE_DESKTOP_CHANNEL` locks the channel.
+ * through Main; Settings → Updates shows the app's channel with no switch;
+ * GitHub's rate limit is reported without losing the offer;
+ * `AXE_DESKTOP_CHANNEL` picks a development run's channel.
+ *
+ * The server range (`desktop_compat`, a fake axe server on loopback): Axe
+ * offers only releases inside it and says a newer one waits for the
+ * server; outside it, both directions, the HUD says who to update; Axe
+ * Edge against a stable server of another protocol says to use Axe.
  *
  * Needs a display: on a headless Linux run it under `xvfb-run -a`.
  * `AXE_DESKTOP_SHOTS=<dir>` keeps screenshots of the prompt.
@@ -22,6 +27,10 @@ import { FakeGithub } from "../../src/test/fake-github";
 let server: Server;
 let gh: FakeGithub;
 let base = "";
+// A fake axe server: healthy, its /api/version as each test sets it.
+let axe: Server;
+let axeUrl = "";
+let version: Record<string, unknown> = {};
 const shots = process.env.AXE_DESKTOP_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 
@@ -37,9 +46,20 @@ test.beforeAll(async () => {
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   const port = (server.address() as { port: number }).port;
   base = `http://127.0.0.1:${port}`;
+  axe = createServer((req, res) => {
+    const json = (status: number, v: unknown) => (res.writeHead(status, { "content-type": "application/json" }), res.end(JSON.stringify(v)));
+    if (req.url === "/healthz") return void res.end("ok");
+    if (req.url === "/api/version") return json(200, version);
+    json(404, { error: "not found" });
+  });
+  await new Promise<void>((ok) => axe.listen(0, "127.0.0.1", ok));
+  axeUrl = `http://127.0.0.1:${(axe.address() as { port: number }).port}`;
 });
 
-test.afterAll(() => new Promise<void>((ok) => server.close(() => ok())));
+test.afterAll(async () => {
+  await new Promise<void>((ok) => server.close(() => ok()));
+  await new Promise<void>((ok) => axe.close(() => ok()));
+});
 
 async function launch(env: Record<string, string> = {}): Promise<{ app: ElectronApplication; page: Page }> {
   const home = mkdtempSync(join(tmpdir(), "axe-desktop-updates-"));
@@ -119,17 +139,13 @@ test("an unsigned build finds a newer release, prompts, and opens its DMG", asyn
   await banner.getByRole("button", { name: "Download DMG ↗" }).click();
   await expect.poll(() => opened(app)).toEqual([`${base}/popodidi/axe/releases/download/v0.13.0/Axe-Desktop-0.13.0-arm64.dmg`]);
 
-  // Settings → Updates: Edge sees the newer edge build.
+  // Settings → Updates: the app is the channel, nothing to switch.
   const dialog = await settings(page);
   await expect(dialog.getByTestId("update-status")).toHaveText("Update available");
   await expect(dialog.getByTestId("update-detail")).toContainText("v0.13.0 — download the DMG and drag Axe into Applications");
+  await expect(dialog.getByTestId("update-channel")).toHaveText("Stable");
+  await expect(dialog.getByRole("radiogroup", { name: "Update channel" })).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, "settings-updates.png") });
-  const channel = (name: string) => dialog.getByRole("radiogroup", { name: "Update channel" }).getByText(name, { exact: true }).click();
-  await channel("Edge");
-  await expect(dialog.getByTestId("update-status")).toHaveText("Update available");
-  await expect(dialog.getByTestId("update-detail")).toContainText("v0.14.0-edge.12.c0ffee1");
-  await expect(banner).toHaveText("Update available (v0.14.0-edge.12.c0ffee1)—Download DMG ↗");
-  expect((await tray(app)).items.find((i) => i.id === "updates")?.label).toBe("Check for Updates (Edge)…");
 
   // GitHub's rate limit: said in Settings, the offer stays.
   gh.resetAt = Math.floor(Date.now() / 1000) + 900;
@@ -137,9 +153,9 @@ test("an unsigned build finds a newer release, prompts, and opens its DMG", asyn
   await dialog.getByRole("button", { name: "Check Now" }).click();
   await expect(dialog.getByText("Last check: GitHub's rate limit: checking again when it resets")).toBeVisible();
   await expect(banner).toBeVisible();
-  // Nothing newer (every release pulled, back on Beta): the prompt goes.
+  // Nothing newer (every release pulled): the prompt goes.
   for (const v of ["0.14.0-edge.12.c0ffee1", "0.13.0", "0.11.0"]) gh.unpublish(v);
-  await channel("Beta");
+  await dialog.getByRole("button", { name: "Check Now" }).click();
   await expect(dialog.getByTestId("update-status")).toHaveText("Up to date");
   await expect(dialog.getByTestId("update-detail")).toContainText("v0.1.0");
   await expect(banner).toHaveCount(0);
@@ -147,15 +163,96 @@ test("an unsigned build finds a newer release, prompts, and opens its DMG", asyn
   await app.close();
 });
 
-test("AXE_DESKTOP_CHANNEL locks the channel", async () => {
+test("AXE_DESKTOP_CHANNEL picks a development run's channel", async () => {
   gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);
   gh.publish({ version: "0.14.0-edge.13.c0ffee2", channel: "edge", schema: 54 });
   const { app, page } = await launch({ AXE_DESKTOP_CHANNEL: "edge" });
   await expect(page.getByTestId("update-banner")).toHaveText("Update available (v0.14.0-edge.13.c0ffee2)—Download DMG ↗", { timeout: 30_000 });
   const dialog = await settings(page);
-  await expect(dialog.getByRole("radio", { name: "Edge" })).toBeChecked();
-  await expect(dialog.getByRole("radio", { name: "Beta" })).toBeDisabled();
-  await expect(dialog.getByText("Set by AXE_DESKTOP_CHANNEL for this launch")).toBeVisible();
+  await expect(dialog.getByTestId("update-channel")).toHaveText("Edge");
+  await app.close();
+});
+
+// This development build is 0.1.0 (package.json); a release server's range.
+const release = (v: string, range: { min: string; max: string }, protocol = 2) => ({
+  version: v,
+  commit: null,
+  build: { version: v, commit: null, artifact: `v${v}` },
+  protocol,
+  min_protocol: 0,
+  capabilities: [],
+  desktop_compat: { ...range, recommended: v },
+});
+const host = () => new URL(axeUrl).host;
+
+test("inside the server's range: offers the newest release in it; a newer one waits for the server", async () => {
+  gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);
+  gh.publish({ version: "0.1.5", channel: "beta", schema: 52 });
+  gh.publish({ version: "0.2.0", channel: "beta", schema: 52 });
+  version = release("0.1.5", { min: "0.1.0", max: "0.2.0" });
+  const { app, page } = await launch({ AXE_SERVER: axeUrl });
+  // The HUD connects (the chat socket is not served: it reconnects, never refuses).
+  await expect(page.getByTestId("update-banner")).toHaveText("Update available (v0.1.5)—Download DMG ↗", { timeout: 30_000 });
+  const dialog = await settings(page);
+  await expect(dialog.getByTestId("update-detail")).toContainText("v0.1.5");
+  await expect(dialog.getByTestId("update-range")).toHaveCount(0);
+  // Nothing in range above this build: up to date for the server, 0.2.0 waits.
+  gh.unpublish("0.1.5");
+  await dialog.getByRole("button", { name: "Check Now" }).click();
+  await expect(dialog.getByTestId("update-detail")).toContainText(`Up to date for ${host()} (0.1.0). Axe 0.2.0 is available once ${host()} updates.`);
+  await expect(page.getByTestId("update-banner")).toHaveCount(0);
+  if (shots) await page.screenshot({ path: join(shots, "range-capped.png") });
+  await app.close();
+});
+
+test("outside the server's range: Update Axe, or Update the server", async () => {
+  gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);
+  gh.publish({ version: "0.2.1", channel: "beta", schema: 52 });
+  // Axe too old: the server needs 0.2.0 or newer; the update in its range is offered.
+  version = release("0.2.1", { min: "0.2.0", max: "0.3.0" });
+  let { app, page } = await launch({ AXE_SERVER: axeUrl });
+  let alert = page.locator('[data-state="client_too_old"]');
+  await expect(alert.getByText(`Update Axe to connect to ${host()}`)).toBeVisible({ timeout: 30_000 });
+  await expect(alert.getByText(`${host()} requires Axe 0.2.0 or newer (you have 0.1.0).`)).toBeVisible();
+  await expect(page.getByTestId("update-banner")).toHaveText("Update available (v0.2.1)—Download DMG ↗");
+  if (shots) await page.screenshot({ path: join(shots, "range-app-too-old.png") });
+  await alert.getByRole("button", { name: "Download update" }).click();
+  await expect.poll(() => opened(app)).toEqual([`${base}/popodidi/axe/releases/download/v0.2.1/Axe-Desktop-0.2.1-arm64.dmg`]);
+  await app.close();
+
+  // The server too old: it supports up to 0.1.0; nothing is offered past it.
+  version = release("0.0.9", { min: "0.0.1", max: "0.1.0" });
+  ({ app, page } = await launch({ AXE_SERVER: axeUrl }));
+  alert = page.locator('[data-state="server_too_old"]');
+  await expect(alert.getByText(`Update server ${host()} to connect`)).toBeVisible({ timeout: 30_000 });
+  await expect(alert.getByText(`Axe 0.1.0 is newer than ${host()} supports (up to 0.1.0). Update the server or switch profiles.`)).toBeVisible();
+  await expect(alert.getByRole("button", { name: "Upgrade guide ↗" })).toBeVisible();
+  await expect.poll(() => app.evaluate(() => (globalThis as { __axeDesktop?: { updates?: { state: { phase: string } } } }).__axeDesktop?.updates?.state.phase)).toBe("up_to_date");
+  await expect(page.getByTestId("update-banner")).toHaveCount(0);
+  if (shots) await page.screenshot({ path: join(shots, "range-server-too-old.png") });
+  await app.close();
+});
+
+test("Axe Edge on a stable server: another protocol says use Axe; its own protocol connects", async () => {
+  gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);
+  version = release("0.16.2", { min: "0.15.0", max: "0.17.0" }, 2);
+  let { app, page } = await launch({ AXE_SERVER: axeUrl, AXE_DESKTOP_EDGE: "1" });
+  const alert = page.locator('[data-state="use_stable"]');
+  await expect(alert.getByText(`Use Axe (stable) for ${host()}`)).toBeVisible({ timeout: 30_000 });
+  await expect(alert.getByText(`${host()} runs stable 0.16.2 (protocol 2); Axe Edge speaks protocol 3. Open this server in Axe, or upgrade ${host()} to edge.`)).toBeVisible();
+  await expect(alert.getByRole("button", { name: "Download Axe ↗" })).toBeVisible();
+  if (shots) await page.screenshot({ path: join(shots, "edge-use-stable.png") });
+  await alert.getByRole("button", { name: "Open in Axe" }).click();
+  await expect.poll(() => opened(app)).toContain("axe-desktop://open");
+  await app.close();
+
+  // The same protocol (and an Edge build past the server's range): it connects.
+  version = release("0.16.2", { min: "0.15.0", max: "0.1.0" }, 3);
+  ({ app, page } = await launch({ AXE_SERVER: axeUrl, AXE_DESKTOP_EDGE: "1" }));
+  // Past the handshake (the server's version known), the socket is tried: no refusal.
+  const conn = () => page.evaluate(() => (window as unknown as { axe: { getState(): Promise<{ status: string; serverVersion: string }> } }).axe.getState());
+  await expect.poll(async () => (await conn()).serverVersion, { timeout: 30_000 }).toBe("0.16.2");
+  expect(["connecting", "reconnecting", "offline", "connected"]).toContain((await conn()).status);
   await app.close();
 });
 

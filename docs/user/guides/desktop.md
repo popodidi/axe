@@ -290,7 +290,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   When empty it shows the dot canvas; when populated it renders a recursive
   binary split-tree of bundled `canvas.component.v1` presets (`axe.doc`,
   `axe.blob`, `axe.task`, `axe.chat`, `axe.browser`, and the overviews
-  `axe.tasks` and `axe.cost`) backed by the shared Main-hosted data hub
+  `axe.tasks`, `axe.cost`, `axe.runs` and `axe.attention`) backed by the shared Main-hosted data hub
   (`@axe-os/data-hub`):
   - **One visual system:** every preset and the preview modal use the Quiet
     tokens: rounded, padded, borderless surfaces (task metadata, run rows, run
@@ -350,7 +350,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     **⌘D**, **⌘[** / **⌘]** and **⌘⇧Z**, which the app leaves to a focused
     page as it does to a text field.
   - **Read-only overviews** (`desktop/src/renderer/canvas/presets/`), opened
-    from **⌘K** (**Tasks**, **Cost & Usage**) or with `workspace.pane.open`,
+    from **⌘K** (**Tasks**, **Cost & Usage**, **Runs**, **Attention**) or
+    with `workspace.pane.open`,
     with no action buttons (chat stays where you change things):
     - `axe.tasks` is the task board: counts of in-progress, escalated,
       waiting (including blocked) and pending tasks, a filter row (**Active**,
@@ -368,9 +369,32 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       a breakdown by **Model**, **Runtime** or **Bot** (the bot with the tasks
       it owns), top rows plus *Other*. Runs with no recorded usage are
       counted, not guessed.
+    - `axe.runs` merges task runs (`GET /api/runs`) and bot runs
+      (`GET /api/bot-runs`), the latest 100 of each, newest start first:
+      counts of running runs (in tasks, in bots) and recent failures, a
+      filter row (**All**, **Running**, **Failed**; task and bot runs, task
+      runs or bot runs) and a list with each run's task (`#id` and title) or
+      bot and context (`Background`, `Chat 12`, `Telegram`), its outcome as a
+      dot and text tone (running, done, failed, interrupted when the node
+      stopped or reconciled it), runtime, duration and start; a running run
+      also shows what it is doing. It updates live as runs start, report and
+      end. Clicking a task run opens its task in an `axe.task` pane on the
+      **Runs** tab with that run selected (the next click reuses the pane;
+      **⌘-click** opens a new canvas tab); clicking a bot run opens the chat
+      with that bot.
+    - `axe.attention` lists what waits on you: every escalated task with
+      what it asked and its category from its latest escalation
+      (`GET /api/asks`), decisions and approvals first, then the longest
+      waiting; and the cards bots sent in the last **24h**, **7d** or **30d**
+      that are not rated yet. Counts of escalated tasks, decisions, cards and
+      the oldest escalation sit on top, and the header counts escalated tasks.
+      Clicking a task or a card about a task opens the task beside the view
+      (reusing that pane); a card with no task opens the chat with its bot.
     - Filters, range and breakdown are pane config, so they persist with the
       workspace and an RC `workspace.pane.open` can set them
-      (`config: {"filter": "escalated"}`, `config: {"range": "30d"}`).
+      (`config: {"filter": "escalated"}`, `config: {"range": "30d"}`,
+      `config: {"filter": "failed", "source": "task"}`,
+      `config: {"since": "30d"}`).
   - **Pane interactions & persistence:** drag split gutters to resize (double-click
     for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** (or the pane header
     split buttons) to open global **⌘K** search and place the chosen resource to
@@ -487,13 +511,14 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   selecting a normal chat, thread, or bot reveals chat when hidden (while canvas
   `axe.chat` panes stay independent), and blocking app dialogs stay above it.
   - Type any text to search bots, threads, chats, tasks, docs, blobs, store
-    components, **Control Plane**, and the **Tasks** and **Cost & Usage**
-    overviews (typing `tasks`, `board`, `cost` or `usage` offers them; choosing
-    one focuses the one already open in the tab, else opens it beside the
-    focused pane, or in a new tab with **⌘↵** / **⌘-click**) together (backed
-    by permission-scoped `GET /api/chats` and `GET /api/search` metadata-only
-    search, including `#<id>` task lookups, and the `components/` doc
-    listing), or pick a filter from the quiet filter row below the input
+    components, **Control Plane**, and the **Tasks**, **Cost & Usage**,
+    **Runs** and **Attention** overviews (typing `tasks`, `board`, `cost`,
+    `usage`, `runs`, `activity`, `attention`, `escalations` or `asks` offers
+    them; choosing one focuses the one already open in the tab, else opens it
+    beside the focused pane, or in a new tab with **⌘↵** / **⌘-click**)
+    together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
+    metadata-only search, including `#<id>` task lookups, and the `components/`
+    doc listing), or pick a filter from the quiet filter row below the input
     (**Bots**, **Threads**, **Tasks**, plus **More** for **Docs**, **Blobs**
     and **Components**) or type a leading prefix (case-insensitive, singular
     or plural):
@@ -545,7 +570,7 @@ rail has two groups:
 | Group | Sections | Saves |
 |---|---|---|
 | **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Speech-to-Text & Notification Rules at once |
-| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
+| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
 for the profile shown. Picking another profile in the rail only shows its
@@ -878,7 +903,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
 | `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
-| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including `axe.tasks` and `axe.cost`, which take no bindings) or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
+| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including the overviews `axe.tasks`, `axe.cost`, `axe.runs` and `axe.attention`, which take no bindings) or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
 | `workspace.pane.split` (action) | `position`, `component`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |
@@ -1017,18 +1042,23 @@ owner, bots and task runs can all publish, read and iterate on them, and
   collapses onto its neighbour, keeping the rest of the layout. Bundle
   blobs are immutable and stay.
 
-## 6. Update channel and Check for Updates
+## 6. Updates and Check for Updates
 
-Update settings live in `~/Library/Application Support/Axe Desktop/settings.json`
-(`updateChannel`, default `beta`; `desktop/src/main/settings.ts`,
-`desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
-overrides the channel for a single launch.
+The app is the channel: **Axe** follows `v*` releases and **Axe Edge**
+every build of `main` (`edge`); Settings has no channel switch
+(`desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
+picks the channel of a development run only.
+
+Axe offers only a release inside the active profile's server range: a
+release server publishes `desktop_compat` (`min`, `max`: Axe versions
+`>= min` and `< max`) on `GET /api/version`; an edge (`sha-<commit>`) or
+older server publishes none and bounds nothing
+(`desktop/src/shared/desktop-compat.ts`). Switching profiles decides again
+from the release list already fetched. Axe Edge ignores ranges.
 
 1. Open **Settings** from the profile menu → **Updates**
    (`desktop/src/renderer/components/update-settings.tsx`).
-2. Under **Channel**, choose **Beta** (`v*` releases) or **Edge** (releases
-   plus every `main` build).
-3. Click **Check Now**, choose **Axe** → **Check for Updates…** in the
+2. Click **Check Now**, choose **Axe** → **Check for Updates…** in the
    macOS application menu (directly below **About**), or click **Check for
    Updates (Beta)…** / **Check for Updates (Edge)…** in the menu bar. Both menu
    items use the same update check, bring the window forward if hidden, and open
@@ -1046,10 +1076,24 @@ overrides the channel for a single launch.
   - **v… is ready: restart to install** on a signed build, with
     **Restart to install** in Settings and the banner, and
     **Update Ready (v…) — Restart to Install** in the menu bar.
-  - A schema-hold message if you switch **Edge** → **Beta** and the latest Beta
-    has an older database schema than your local `axe.db` (axe databases only
-    migrate forward, so Desktop keeps the current build until a newer release
-    ships).
+  - **Up to date for <host> (<version>). Axe <newer> is available once
+    <host> updates.** when a newer release is past the active server's range:
+    Axe waits for the server.
+  - A schema-hold message when the newest release has an older database
+    schema than your local `axe.db` (axe databases only migrate forward, so
+    Desktop keeps the current build until a newer release ships).
+  - With several profiles on different servers, the active profile's server
+    decides; an offer newer than another profile's server supports names
+    that profile (update that server before switching to it).
+- Outside the active server's range Axe does not connect, and the chat
+  panel says who to update
+  (`desktop/src/renderer/components/conn-state.tsx`):
+  - **Update Axe to connect to <host>** (the server needs a newer Axe):
+    **Download update** fetches the release the server works with.
+  - **Update server <host> to connect** (Axe is newer than the server
+    supports): **Upgrade guide ↗** or **Switch profile**.
+  - In Axe Edge, **Use Axe (stable) for <host>** when a release server
+    speaks another protocol: **Open in Axe** or **Download Axe ↗**.
 - After upgrading the app while local daemons are running on an older bundled
   `axe`, idle daemons restart automatically; if the local node has active runs,
   a banner shows **Core update ready** with a **Restart now** button

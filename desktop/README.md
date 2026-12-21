@@ -265,19 +265,26 @@ Both build with `.github/workflows/build-desktop.yml`: the `.dmg`, the
 `release-dry-run/<name>` branch builds and checks both channels (release.yml
 and image.yml) without publishing.
 
-The channel is an app setting in `<userData>/settings.json`
-(`updateChannel`, beside `theme`; `src/main/settings.ts`), chosen in
-Settings → Updates and shown in the menu bar; `AXE_DESKTOP_CHANNEL=beta|edge`
-overrides it for a launch. Beta sees `v*` releases; Edge sees those and the
-edge builds.
+The app is the channel: Axe follows `beta`, Axe Edge `edge`; there is no
+setting (`AXE_DESKTOP_CHANNEL=beta|edge` picks one for a development run).
+Beta sees `v*` releases; Edge sees those and the edge builds.
+
+Axe offers only a release inside the active profile's server range
+(`desktop_compat` on `GET /api/version`, `[min, max)`; none from an edge or
+older server: unbounded), and connects only inside it
+(`src/shared/desktop-compat.ts`; the bridge and the probe run the same
+check). Each profile's last seen range is kept in
+`<userData>/server-ranges.json` (`src/main/updater/server-ranges.ts`): a
+profile switch decides again from the release list already fetched, and
+an offer past another profile's range names that profile. Axe Edge skips
+ranges and connects to a release server only on `NODE_PROTOCOL`.
 
 `UpdateService` (`src/main/updater/`) checks on launch, every 6 hours and on
 Check for Updates (`release-feed.ts`: the GitHub REST API with
 `If-None-Match`, then the candidate's `<channel>-mac.yml`). It offers only a
 version above the running one, and holds back one whose schema is older
 than this Mac's data (`local-schema.ts`: `user_version` of each local
-server's `axe.db`, WAL included, and the build's own schema), as when
-switching Edge → Beta. A failed check (offline, GitHub's rate limit, a bad
+server's `axe.db`, WAL included, and the build's own schema). A failed check (offline, GitHub's rate limit, a bad
 feed) keeps an offer already made and retries (at the rate-limit reset, or
 in 30 minutes).
 
@@ -293,8 +300,10 @@ in 30 minutes).
   the build stamps `axeBuild.signed` into its `package.json`
   (`build-info.ts`).
 
-A development build does not check. `AXE_DESKTOP_UPDATE_API=<url>` points it
-at another GitHub API (the end-to-end check's fake), prompting only.
+A development build does not check, nor bound servers by range.
+`AXE_DESKTOP_UPDATE_API=<url>` points it at another GitHub API (the
+end-to-end check's fake), prompting only, and checks ranges with its own
+version.
 
 ## Layout
 
@@ -309,7 +318,7 @@ at another GitHub API (the end-to-end check's fake), prompting only.
 | `src/main/tray/` | The menu bar item: its menu (`tray-menu.ts`), Template icon and Electron glue |
 | `src/main/updater/` | `UpdateService`, the GitHub release feed, the schema guard, the signed updater, build info |
 | `src/main/rc/` | `RcHost` (remote control: manifest, validation, who may) and the window channel; see [Remote control](#remote-control) |
-| `src/main/settings.ts` | App settings (`settings.json`): theme, update channel (the companion's side and width are per profile, in `profiles.json`) |
+| `src/main/settings.ts` | App settings (`settings.json`): theme, notifications, voice model (the companion's side and width are per profile, in `profiles.json`) |
 | `src/preload/` | `index.ts` exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else; `browser-pane.ts` gives only the connected server's Control Plane page `window.axeDesktop.seal` (`src/shared/pane-seal.ts`, Main half `src/main/pane-seal.ts`); `component-sandbox.ts` hands a generated component its port |
 | `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, TanStack Query (server data), Zustand (companion state) |
 | `build/` | The app icons: Axe in Light Porcelain (`icon.icns`, `icon.ico`, `icons/` for Linux and the window icon) and Axe Edge in Dark Porcelain with its EDGE pill (`icon-edge.icns`), drawn from the brand art in `brand/` and `web/app/icon.svg` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |

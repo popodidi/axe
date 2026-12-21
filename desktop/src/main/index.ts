@@ -78,7 +78,9 @@ import { localSchema } from "./updater/local-schema";
 import { ReleaseFeed } from "./updater/release-feed";
 import { electronSignedUpdater } from "./updater/signed-updater";
 import { UpdateService, type SignedUpdater } from "./updater/update-service";
+import { ServerRanges } from "./updater/server-ranges";
 import type { UpdateState } from "../shared/updates";
+import type { AppGate } from "../shared/desktop-compat";
 import { LocalStt, Transcriber } from "./voice/transcriber";
 import type { CliStatus } from "../shared/cli";
 import { pairingLink, type PairingRequest } from "../shared/profiles";
@@ -114,10 +116,15 @@ const appRef = { rendererFile, devServer };
 
 // Axe servers, a LAN one too: Chromium's stack, then Main's (lan-fetch.ts).
 const fetcher = lanFetch((input, init) => net.fetch(input as string, init), globalThis.fetch, (msg) => console.warn(`axe-desktop: ${msg}`));
+// Which servers this app connects to (desktop-compat.ts): Axe Edge to a
+// stable one only on its own protocol; Axe only inside a server's
+// desktop_compat, checked where updates are (an installed app, or one
+// pointed at a test feed with AXE_DESKTOP_UPDATE_API).
+const appGate: AppGate = { kind: id.kind, version: app.isPackaged || process.env.AXE_DESKTOP_UPDATE_API ? app.getVersion() : null };
 // The client starts with no server: the active profile configures it.
 const bridge = new ClientBridge(
   { serverUrl: "" },
-  { fetch: fetcher, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike, clientVersion: app.getVersion() },
+  { fetch: fetcher, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike, clientVersion: app.getVersion(), app: appGate },
 );
 // Development and tests: the IPC trace, one JSON line per reply and push.
 const traceFile = process.env.AXE_DESKTOP_IPC_TRACE;
@@ -191,6 +198,8 @@ const send = (channel: string, v: unknown) => {
  * before the app is ready; elsewhere they come as an argument. */
 let pairing: PairingRequest | null = null;
 function takeLink(url: string) {
+  // `axe-desktop://open` (Axe Edge's "Open in Axe"): just the window.
+  if (url === `${id.scheme}://open`) return app.isReady() ? showWindow() : undefined;
   const p = pairingLink(url);
   if (!p) return console.warn("axe-desktop: ignored a link that is not axe-desktop://connect?server=…&code=…");
   pairing = p;
@@ -432,10 +441,16 @@ app.whenReady().then(async () => {
     });
     if (!signedUpdater) mode = "unsigned";
   }
+  // Each profile's server range, for the updater (server-ranges.ts).
+  const ranges = new ServerRanges(env ? null : join(userData, "server-ranges.json"));
+  const currentProfileId = () => activator.state.activeId ?? store.activeId ?? null;
   const updates = new UpdateService({
     mode,
     current: app.getVersion(),
-    channel: () => settings.channel(),
+    // The app is the channel: Axe follows releases, Axe Edge edge.
+    // AXE_DESKTOP_CHANNEL picks one in a development run.
+    channel: id.kind === "edge" ? "edge" : (!app.isPackaged && settings.envChannel) || "beta",
+    servers: () => ranges.view(currentProfileId(), (pid) => store.get(pid)?.name),
     feed: new ReleaseFeed({ app: id.kind, fetch: fetcher, now: Date.now, api: feedApi }),
     localSchema: () => localSchema(store.list().flatMap((p) => (p.server.mode === "local" ? [join(p.server.dir, "axe.db")] : [])), build.schema),
     updater: signedUpdater,
@@ -604,6 +619,7 @@ app.whenReady().then(async () => {
     browserViews?.setActiveProfile(activator.state.activeId ?? store.activeId ?? null);
     notify();
     checkSkew();
+    updates.serverChanged();
   });
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
     cb({ responseHeaders: { ...details.responseHeaders, "Content-Security-Policy": [csp(devServer)] } });
@@ -814,11 +830,10 @@ app.whenReady().then(async () => {
       settings,
       settingsChanged: () => {
         syncNativeTheme();
-        updates.channelChanged();
         rcHost.onPolicyChanged();
         bridge.refreshRcHello();
       },
-      probe: (cfg) => probeServer(cfg, fetcher),
+      probe: (cfg) => probeServer(cfg, fetcher, undefined, appGate),
       detectLocal: (listen) => healthy(fetcher, `http://${listen}`),
       reveal: (dir) => shell.showItemInFolder(dir),
       notify,
@@ -864,6 +879,8 @@ app.whenReady().then(async () => {
     trace,
   });
   bridge.onState((s) => {
+    const pid = currentProfileId();
+    if (pid && s.serverVersion && ranges.record(pid, s.host, s.desktopCompat ?? null)) updates.serverChanged();
     hub.setPrincipal(s.principal);
     hub.setConnected(s.status === "connected" || s.status === "reconnecting");
     send(CH.state, s);

@@ -1,16 +1,17 @@
 /**
  * Model-based test of `UpdateService` (axe-desktop-app.md §6.2 B), with the
  * real `ReleaseFeed` over a fake GitHub (`src/test/fake-github.ts`), the
- * real `AppSettingsStore` for the channel, a fake clock and a spy signed
- * updater. Each sequence is an unsigned or a signed build, installed from
- * beta or edge, maybe with `AXE_DESKTOP_CHANNEL` set.
+ * a fake clock and a spy signed updater. Each sequence is an unsigned or
+ * a signed build of Axe (`beta`, releases) or Axe Edge (`edge`), with
+ * profiles whose servers publish a Desktop range (`desktop_compat`) or not.
  *
  * Generated: releases published on either channel (newer, or older than
  * the running build; their schema the same as this Mac's, newer, older or
  * unknown) and pulled again; checks meeting GitHub faults (rate limit as
  * 403 or 429, a 502, a dropped connection, an unreadable list, a channel
  * file for another version); time passing (the 6-hour timer, retries);
- * channel switches, also while a check is in flight; this Mac's database
+ * profile switches to a server with another range (none, around this
+ * build, past it, below it), also while a check is in flight; this Mac's database
  * migrating forward; background downloads failing; Download DMG and
  * Restart to install. After every step:
  *
@@ -18,11 +19,14 @@
  *   `quitAndInstall()`); `quitAndInstall()` runs only on Restart to
  *   install while an update is ready;
  * - an offer is above the running version (no downgrade) and on a feed
- *   the channel sees (beta never offers an edge build);
+ *   the channel sees (beta never offers an edge build); Axe offers only a
+ *   release inside the active server's range, a newer one is `capped`,
+ *   and another profile whose range stops below the offer is named;
  * - a release whose schema is older than this Mac's is held, never
  *   offered;
- * - the state is the model's: phase, release, the channel and where it
- *   comes from; a fault keeps an offer already made, else shows an error;
+ * - the state is the model's: phase, release and channel; a profile switch
+ *   decides from the release list already fetched; a fault keeps an offer
+ *   already made, else shows an error;
  * - one timer at most; the next check is within 6 hours, after a rate
  *   limit when GitHub says it resets (at least a minute away);
  * - a signed download reads the release's own feed (`beta-mac.yml` for a
@@ -30,12 +34,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
+import { inRange, type DesktopRange } from "../../shared/desktop-compat";
 import type { UpdateChannel } from "../../shared/profiles";
-import type { UpdatePhase, UpdateState } from "../../shared/updates";
+import type { ServerRange, UpdatePhase, UpdateState } from "../../shared/updates";
 import { API, DL, FakeGithub, tagOf, type FakeRelease, type GithubFault } from "../../test/fake-github";
-import { AppSettingsStore } from "../settings";
 import { ReleaseFeed } from "./release-feed";
-import { compareVersions } from "./semver";
+import { compareVersions } from "../../shared/semver";
 import { CHECK_EVERY_MS, RETRY_MS, UpdateError, UpdateService, type Clock, type SignedUpdater } from "./update-service";
 
 const config = mbtConfig({ cases: 100, seed: 20261215 });
@@ -47,9 +51,12 @@ type Fault = Exclude<GithubFault, "ok"> | "yml_mismatch";
 type Model = {
   mode: "unsigned" | "signed";
   current: string;
-  stored: UpdateChannel;
-  env: UpdateChannel | null;
+  channel: UpdateChannel;
+  /** The active profile's server range (null: none, unbounded). */
+  range: DesktopRange | null;
   published: FakeRelease[];
+  /** The release list as last fetched: a profile switch decides from it. */
+  fetched: FakeRelease[];
   local: number;
   now: number;
   next: number | null;
@@ -111,24 +118,32 @@ class SpyUpdater implements SignedUpdater {
   }
 }
 
-type Real = { gh: FakeGithub; clock: FakeClock; settings: AppSettingsStore; svc: UpdateService; updater: SpyUpdater; local: { v: number } };
+type Real = { gh: FakeGithub; clock: FakeClock; svc: UpdateService; updater: SpyUpdater; local: { v: number }; active: { v: ServerRange | null } };
+
+/** Another profile's server, inactive throughout: it stops below 0.21.0. */
+const OTHER: ServerRange = { profile: "pilot", host: "pilot.example", range: { min: "0.19.0", max: "0.21.0", recommended: "0.20.3" } };
 
 const cov = new Coverage("update-service", {
   states: ["up_to_date", "available", "ready", "held", "error"],
   transitions: ["publish", "unpublish", "check", "tick", "switch", "switch_mid_check", "migrate", "download_dmg", "install", "download_fails"],
-  guards: ["newer_release", "schema_guard", "env_lock", "install_ready"],
-  invariants: ["unsigned_never_installs", "no_downgrade", "channel_feed", "schema_guard", "model_state", "one_timer", "next_check", "download_feed"],
+  guards: ["newer_release", "schema_guard", "range_changed", "capped", "install_ready"],
+  invariants: ["unsigned_never_installs", "no_downgrade", "channel_feed", "server_range", "elsewhere", "schema_guard", "model_state", "one_timer", "next_check", "download_feed"],
   faults: ["rate_limited_403", "rate_limited_429", "server_error", "network", "malformed", "yml_mismatch", "download_failed"],
 });
 
-const channelOf = (m: Model) => m.env ?? m.stored;
+/** What the app's channel sees above its version, inside the active range (Axe only). */
+const seenOf = (m: Readonly<Model>, list: FakeRelease[]) =>
+  list.filter((r) => (m.channel === "edge" || r.channel === "beta") && compareVersions(r.version, m.current) > 0 && (m.channel === "edge" || inRange(r.version, m.range)));
 const offering = (p: UpdatePhase) => p === "available" || p === "downloading" || p === "ready";
 
-/** The model's side of one successful check. */
-function checkOk(m: Model) {
-  m.next = m.now + CHECK_EVERY_MS;
-  const ch = channelOf(m);
-  const seen = m.published.filter((r) => (ch === "edge" || r.channel === "beta") && compareVersions(r.version, m.current) > 0);
+/** The model's side of one successful check; `cached`: a profile switch,
+ * deciding from the list last fetched with the 6-hour timer as it was. */
+function checkOk(m: Model, cached = false) {
+  if (!cached) {
+    m.next = m.now + CHECK_EVERY_MS;
+    m.fetched = [...m.published];
+  }
+  const seen = seenOf(m, m.fetched);
   cov.guard("newer_release", seen.length > 0);
   const top = seen.reduce<FakeRelease | null>((a, b) => (!a || compareVersions(b.version, a.version) > 0 ? b : a), null);
   if (!top) {
@@ -158,17 +173,14 @@ function checkOk(m: Model) {
 
 /** A check that met a fault: an offer stays, else an error; the retry is scheduled. */
 function checkFailed(m: Model, f: Fault, gh: FakeGithub) {
+  // The list was read; its channel file was not.
+  if (f === "yml_mismatch") m.fetched = [...m.published];
   if (!offering(m.phase)) {
     m.phase = "error";
     m.release = null;
   }
   const at = f === "rate_limited_403" ? gh.resetAt * 1000 : f === "rate_limited_429" ? m.now + gh.retryAfter * 1000 : null;
   m.next = at === null ? m.now + RETRY_MS : Math.min(Math.max(at, m.now + 60_000), m.now + CHECK_EVERY_MS);
-}
-
-function reset(m: Model) {
-  m.phase = "idle";
-  m.release = null;
 }
 
 async function check(m: Model, r: Real) {
@@ -182,14 +194,29 @@ async function check(m: Model, r: Real) {
     cov.invariant("no_downgrade");
     if (s.channel === "beta") expect(s.release.channel).toBe("beta");
     cov.invariant("channel_feed");
+    // A downloaded update stays ready across a profile switch.
+    if (s.channel === "beta" && s.phase !== "ready") expect(inRange(s.release.version, m.range)).toBe(true);
+    const offered = s.release.version;
+    if (s.channel === "beta") expect(s.elsewhere).toEqual(compareVersions(offered, OTHER.range.max) >= 0 ? [OTHER] : []);
+    cov.invariant("elsewhere");
   }
+  if (s.channel === "edge") expect({ server: s.server, capped: s.capped }).toEqual({ server: null, capped: null });
+  else if (s.phase !== "error" && s.phase !== "checking" && s.phase !== "idle") {
+    expect(s.server ? { profile: s.server.profile, host: s.server.host, range: s.server.range } : null).toEqual(m.range ? { profile: "cloud", host: "cloud.example", range: m.range } : null);
+    if (s.capped) {
+      expect(m.range && !inRange(s.capped.latest, m.range)).toBe(true);
+      expect(compareVersions(s.capped.latest, m.current)).toBeGreaterThan(0);
+      if (s.release && s.phase !== "held") expect(compareVersions(s.capped.latest, s.release.version)).toBeGreaterThan(0);
+    }
+    cov.guard("capped", !!s.capped);
+  }
+  cov.invariant("server_range");
   if (s.phase === "held") expect(s.held!.remote).toBeLessThan(s.held!.local);
   cov.invariant("schema_guard");
-  expect({ phase: s.phase, version: s.release?.version ?? null, channel: s.channel, from: s.channelFrom }).toEqual({
+  expect({ phase: s.phase, version: s.release?.version ?? null, channel: s.channel }).toEqual({
     phase: m.phase,
     version: m.release?.version ?? null,
-    channel: channelOf(m),
-    from: m.env ? "env" : "settings",
+    channel: m.channel,
   });
   if (s.phase === "error") expect(s.error).toBeTruthy();
   cov.invariant("model_state");
@@ -267,8 +294,7 @@ class Check implements Cmd {
     else if (this.fault !== "ok") r.gh.fault = this.fault;
     const st = await r.svc.check();
     // A channel file only matters when there is a candidate to read it for.
-    const ch = channelOf(m);
-    const candidate = m.published.some((x) => (ch === "edge" || x.channel === "beta") && compareVersions(x.version, m.current) > 0);
+    const candidate = seenOf(m, m.published).length > 0;
     const failed = this.fault !== "ok" && (this.fault !== "yml_mismatch" || candidate);
     if (failed) {
       checkFailed(m, this.fault as Fault, r.gh);
@@ -305,50 +331,71 @@ class Tick implements Cmd {
   }
 }
 
-function switchModel(m: Model, to: UpdateChannel): boolean {
-  const before = channelOf(m);
-  m.stored = to;
-  cov.guard("env_lock", !m.env);
-  if (channelOf(m) === before) return false;
-  reset(m);
-  return true;
+/** The ranges a profile's server may publish: none; around this build;
+ * past it (Axe too old); below it (the server too old). */
+const RANGES: (DesktopRange | null)[] = [
+  null,
+  { min: "0.19.0", max: "0.22.0", recommended: "0.21.0" },
+  { min: "0.21.0", max: "0.24.0", recommended: "0.23.0" },
+  { min: "0.18.0", max: "0.20.0", recommended: "0.19.3" },
+];
+
+/** Axe deciding again after a profile switch, from the list last fetched:
+ * a candidate pulled since then fails on its channel file. */
+function recheck(m: Model, gh: FakeGithub) {
+  const seen = seenOf(m, m.fetched);
+  const top = seen.reduce<FakeRelease | null>((a, b) => (!a || compareVersions(b.version, a.version) > 0 ? b : a), null);
+  if (top && !m.published.some((x) => x.version === top.version)) checkFailed(m, "server_error", gh);
+  else checkOk(m, true);
+}
+
+/** Switches to the profile `cloud` on a server publishing `range`; true
+ * when Axe decides again (the range changed). */
+function switchModel(m: Model, r: Real, range: DesktopRange | null): boolean {
+  r.active.v = range ? { profile: "cloud", host: "cloud.example", range } : null;
+  const changed = m.channel === "beta" && JSON.stringify(range) !== JSON.stringify(m.range);
+  m.range = range;
+  cov.guard("range_changed", changed);
+  return changed;
 }
 
 class Switch implements Cmd {
-  constructor(readonly to: UpdateChannel) {}
+  constructor(readonly to: number) {}
   check() {
     return true;
   }
   async run(m: Model, r: Real) {
     const from = m.phase;
-    if (switchModel(m, this.to)) checkOk(m);
-    r.settings.set({ updateChannel: this.to });
-    r.svc.channelChanged();
+    if (switchModel(m, r, RANGES[this.to])) recheck(m, r.gh);
+    r.svc.serverChanged();
     await r.svc.whenIdle();
     cov.transition(from, "switch", m.phase);
     await check(m, r);
   }
   toString() {
-    return `Switch(${this.to})`;
+    return `Switch(${JSON.stringify(RANGES[this.to])})`;
   }
 }
 
-/** A switch while a check of the old channel waits on a slow GitHub: its result is dropped. */
+/** A profile switch while a check waits on a slow GitHub: Axe drops that
+ * check and decides from the list it already has; the same range (or Axe
+ * Edge) keeps the check that was running. */
 class SwitchMidCheck implements Cmd {
+  constructor(readonly to: number) {}
   check(m: Readonly<Model>) {
     return !offering(m.phase);
   }
   async run(m: Model, r: Real) {
     const from = m.phase;
-    const to: UpdateChannel = channelOf(m) === "beta" ? "edge" : "beta";
     const open = r.gh.hold();
     const old = r.svc.check();
-    r.settings.set({ updateChannel: to });
-    r.svc.channelChanged();
-    // Switched: the old check is dropped and the new channel is checked;
-    // locked by the environment: the old check is the one that counts.
-    switchModel(m, to);
-    checkOk(m);
+    const changed = switchModel(m, r, RANGES[this.to]);
+    r.svc.serverChanged();
+    if (changed) {
+      recheck(m, r.gh);
+      // The dropped check still read the list; the 6-hour timer stands.
+      m.fetched = [...m.published];
+    } else checkOk(m);
     open();
     await old;
     await r.svc.whenIdle();
@@ -356,7 +403,7 @@ class SwitchMidCheck implements Cmd {
     await check(m, r);
   }
   toString() {
-    return "SwitchMidCheck";
+    return `SwitchMidCheck(${JSON.stringify(RANGES[this.to])})`;
   }
 }
 
@@ -443,29 +490,30 @@ const commands = [
     .constantFrom<Fault | "ok">("ok", "ok", "ok", "rate_limited_403", "rate_limited_429", "server_error", "network", "malformed", "yml_mismatch")
     .map((f) => new Check(f)),
   fc.constantFrom(H, 6 * H, 7 * H, 13 * H).map((ms) => new Tick(ms)),
-  channel.map((c) => new Switch(c)),
-  fc.constant(new SwitchMidCheck()),
+  fc.integer({ min: 0, max: RANGES.length - 1 }).map((i) => new Switch(i)),
+  fc.integer({ min: 0, max: RANGES.length - 1 }).map((i) => new SwitchMidCheck(i)),
   fc.integer({ min: 1, max: 3 }).map((n) => new Migrate(n)),
   fc.boolean().map((b) => new DownloadFails(b)),
   fc.constant(new DownloadDmg()),
   fc.constant(new Install()),
 ];
 
-type Setup = { mode: "unsigned" | "signed"; from: UpdateChannel; env: UpdateChannel | null };
+type Setup = { mode: "unsigned" | "signed"; from: UpdateChannel; range: number };
 
 async function build(p: Setup): Promise<{ model: Model; real: Real }> {
   const current = p.from === "beta" ? "0.20.0" : "0.21.0-edge.5.c00abcd";
   const gh = new FakeGithub();
   const clock = new FakeClock(T0);
-  const settings = new AppSettingsStore(null, { env: p.env ? { AXE_DESKTOP_CHANNEL: p.env } : {} });
-  settings.set({ updateChannel: p.from });
+  const range = RANGES[p.range];
+  const active = { v: range ? { profile: "cloud", host: "cloud.example", range } : null };
   const updater = new SpyUpdater();
   const local = { v: 52 };
   const opened: string[] = [];
   const svc = new UpdateService({
     mode: p.mode,
     current,
-    channel: () => settings.channel(),
+    channel: p.from,
+    servers: () => ({ active: active.v, others: [OTHER] }),
     feed: new ReleaseFeed({ fetch: (u, i) => gh.fetch(u, i), now: () => clock.now(), api: API }),
     localSchema: () => local.v,
     // Given in both modes: an unsigned build must leave it alone.
@@ -473,14 +521,15 @@ async function build(p: Setup): Promise<{ model: Model; real: Real }> {
     clock,
     openExternal: (u) => void opened.push(u),
   });
-  const real: Real = { gh, clock, settings, svc, updater, local };
+  const real: Real = { gh, clock, svc, updater, local, active };
   openedLog.set(real, opened);
   const model: Model = {
     mode: p.mode,
     current,
-    stored: p.from,
-    env: p.env,
+    channel: p.from,
+    range,
     published: [],
+    fetched: [],
     local: 52,
     now: T0,
     next: null,
@@ -501,17 +550,17 @@ async function build(p: Setup): Promise<{ model: Model; real: Real }> {
 }
 
 describe("UpdateService (MBT)", () => {
-  it("prompts unsigned, installs signed, follows the channel, holds older schemas, rides out GitHub faults", async () => {
+  it("prompts unsigned, installs signed, follows the channel and the server range, holds older schemas, rides out GitHub faults", async () => {
     await runMbt(
       fc.asyncProperty(
-        fc.record<Setup>({ mode: fc.constantFrom("unsigned", "signed"), from: channel, env: fc.constantFrom<UpdateChannel | null>(null, null, null, "beta", "edge") }),
+        fc.record<Setup>({ mode: fc.constantFrom("unsigned", "signed"), from: channel, range: fc.integer({ min: 0, max: RANGES.length - 1 }) }),
         mbtCommands(config, commands, { maxCommands: 30, size: "+2" }),
         async (setup, cmds) => {
           cov.sequence();
           const { model, real } = await build(setup);
           await check(model, real);
           // Seed: something on the feed, so most sequences have an offer to work with.
-          const seed = [new Publish(channelOf(model), false, "same"), new Check("ok")];
+          const seed = [new Publish(model.channel, false, "same"), new Check("ok")];
           await fc.asyncModelRun(() => ({ model, real }), [...seed, ...cmds]);
           real.svc.stop();
         },

@@ -2,9 +2,12 @@
 /**
  * Desktop's own updates in the real renderer on a MockApi: the banner
  * above the HUD (unsigned: "Update available — Download DMG ↗"; signed:
- * "Update ready — Restart to install"), and Settings → Updates (the
- * channel, locked by AXE_DESKTOP_CHANNEL; Check Now; why a newer build is
- * held back). No URL crosses: both actions are calls into Main.
+ * "Update ready — Restart to install"), Settings → Updates (the app's
+ * channel, no switch; Check Now; why a newer build is held back or waits
+ * for the server; another profile's server that stops below the offer),
+ * and the HUD when the active server is outside this app's range or is a
+ * stable server Axe Edge does not speak to. No URL crosses for updates:
+ * both actions are calls into Main.
  */
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -59,16 +62,16 @@ describe("update banner", () => {
 });
 
 describe("Settings → Updates", () => {
-  it("switches the channel, checks now and offers the DMG", async () => {
+  it("shows the app's channel with no switch, checks now and offers the DMG", async () => {
     const api = new MockApi();
+    api.setUpdates({ channel: "edge" });
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user, "Updates");
     expect(within(dialog).getByTestId("update-status").textContent).toBe("Up to date");
     expect(within(dialog).getByTestId("update-detail").textContent).toContain("v0.12.0");
-    await user.click(within(dialog).getByRole("radio", { name: "Edge" }));
-    expect(api.profiles.app.updateChannel).toBe("edge");
-    await eventually(() => expect(api.updates.channel).toBe("edge"));
+    expect(within(dialog).getByTestId("update-channel").textContent).toBe("Edge");
+    expect(within(dialog).queryByRole("radiogroup", { name: "Update channel" })).toBeNull();
     api.nextRelease = { version: "0.13.0-edge.42.ab12cd3", channel: "edge", page: "https://github.com/popodidi/axe/releases/tag/edge", schema: 53 };
     await user.click(within(dialog).getByRole("button", { name: "Check Now" }));
     await eventually(() => {
@@ -79,15 +82,13 @@ describe("Settings → Updates", () => {
     expect(api.calls.filter((c) => c.method === "downloadUpdate")).toHaveLength(1);
   });
 
-  it("AXE_DESKTOP_CHANNEL locks the channel; a held release says why", async () => {
+  it("a held release says why", async () => {
     const api = new MockApi();
-    api.setUpdates({ channel: "edge", channelFrom: "env", phase: "held", release: BETA, held: { local: 55, remote: 53 } });
+    api.setUpdates({ phase: "held", release: BETA, held: { local: 55, remote: 53 } });
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user, "Updates");
-    expect((within(dialog).getByRole("radio", { name: "Edge" }) as HTMLInputElement).checked).toBe(true);
-    expect((within(dialog).getByRole("radio", { name: "Beta" }) as HTMLInputElement).disabled).toBe(true);
-    expect(within(dialog).getByText("Set by AXE_DESKTOP_CHANNEL for this launch")).toBeTruthy();
+    expect(within(dialog).getByTestId("update-channel").textContent).toBe("Stable");
     expect(within(dialog).getByTestId("update-status").textContent).toBe("Update held");
     expect(within(dialog).getByTestId("update-detail").textContent).toMatch(/^v0.13.0 is not offered: its database schema \(53\) is older than this Mac's \(55\)/);
     expect(screen.queryByTestId("update-banner")).toBeNull();
@@ -125,5 +126,95 @@ describe("Settings → Updates", () => {
     await act(async () => void api.setUpdates({ phase: "error", release: null, error: "GitHub is unreachable" }));
     expect(within(dialog).getByTestId("update-status").textContent).toBe("Update check failed");
     expect(within(dialog).getByTestId("update-detail").textContent).toContain("GitHub is unreachable");
+  });
+});
+
+const RANGE = { min: "0.11.0", max: "0.13.0", recommended: "0.12.4" };
+
+describe("server range", () => {
+  it("in range with a newer release past it: up to date for the server, the newer one waits", async () => {
+    const api = new MockApi();
+    api.setUpdates({ server: { profile: "cloud", host: "cloud.example", range: RANGE, fit: "in_range" }, capped: { latest: "0.13.0", host: "cloud.example", max: "0.13.0" } });
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openSettings(user, "Updates");
+    expect(within(dialog).getByTestId("update-status").textContent).toBe("Up to date");
+    expect(within(dialog).getByTestId("update-detail").textContent).toContain("Up to date for cloud.example (0.12.0). Axe 0.13.0 is available once cloud.example updates.");
+    expect(within(dialog).queryByTestId("update-range")).toBeNull();
+    expect(screen.queryByTestId("update-banner")).toBeNull();
+  });
+
+  it("out of range, both directions: says who to update", async () => {
+    const api = new MockApi();
+    api.setUpdates({ server: { profile: "cloud", host: "cloud.example", range: { ...RANGE, min: "0.12.1" }, fit: "app_too_old" }, phase: "available", release: { ...BETA, version: "0.12.4" } });
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openSettings(user, "Updates");
+    expect(within(dialog).getByTestId("update-range").textContent).toBe("Update Axe to connect to cloud.example: it requires Axe 0.12.1 or newer (you have 0.12.0).");
+    await act(async () => void api.setUpdates({ server: { profile: "cloud", host: "cloud.example", range: { ...RANGE, max: "0.12.0" }, fit: "server_too_old" }, phase: "up_to_date", release: null }));
+    expect(within(dialog).getByTestId("update-range").textContent).toBe("Update server cloud.example to connect: Axe 0.12.0 is newer than it supports (up to 0.12.0).");
+  });
+
+  it("several profiles: the offer names the other profile whose server stops below it", async () => {
+    const api = new MockApi();
+    api.setUpdates({
+      server: { profile: "cloud", host: "cloud.example", range: { ...RANGE, max: "0.14.0" }, fit: "in_range" },
+      phase: "available",
+      release: BETA,
+      elsewhere: [{ profile: "pilot", host: "pilot.example", range: RANGE }],
+    });
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openSettings(user, "Updates");
+    expect(within(dialog).getByTestId("update-status").textContent).toBe("Update available");
+    expect(within(dialog).getByTestId("update-elsewhere").textContent).toBe("v0.13.0 is newer than pilot (pilot.example, up to 0.13.0) supports: update that server before switching to it.");
+  });
+});
+
+describe("HUD outside the server's range", () => {
+  it("Axe too old: Update Axe to connect, and Download update downloads the offer", async () => {
+    const api = new MockApi();
+    api.setUpdates({ phase: "available", release: { ...BETA, version: "0.12.4" } });
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await act(async () => void api.setConn({ status: "client_too_old", host: "cloud.example", detail: "cloud.example requires Axe 0.12.1 or newer (you have 0.12.0)." }));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Update Axe to connect to cloud.example")).toBeTruthy();
+    expect(within(alert).getByText("cloud.example requires Axe 0.12.1 or newer (you have 0.12.0).")).toBeTruthy();
+    await user.click(within(alert).getByRole("button", { name: "Download update" }));
+    expect(api.calls.map((c) => c.method)).toContain("downloadUpdate");
+  });
+
+  it("server too old: Update server to connect, with the upgrade guide and Switch profile", async () => {
+    const api = new MockApi();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await act(async () =>
+      void api.setConn({ status: "server_too_old", host: "cloud.example", detail: "Axe 0.12.0 is newer than cloud.example supports (up to 0.12.0). Update the server or switch profiles." }),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Update server cloud.example to connect")).toBeTruthy();
+    await user.click(within(alert).getByRole("button", { name: "Upgrade guide ↗" }));
+    expect(api.calls.find((c) => c.method === "openExternal")?.args[0]).toMatch(/^https:\/\/github\.com\/popodidi\/axe\//);
+    expect(within(alert).getByRole("button", { name: "Switch profile" })).toBeTruthy();
+  });
+
+  it("Axe Edge on a stable server of another protocol: Use Axe (stable), Open in Axe or Download Axe", async () => {
+    const api = new MockApi();
+    api.setUpdates({ channel: "edge" });
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await act(async () =>
+      void api.setConn({
+        status: "use_stable",
+        host: "cloud.example",
+        detail: "cloud.example runs stable 0.12.4 (protocol 2); Axe Edge speaks protocol 3. Open this server in Axe, or upgrade cloud.example to edge.",
+      }),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Use Axe (stable) for cloud.example")).toBeTruthy();
+    await user.click(within(alert).getByRole("button", { name: "Open in Axe" }));
+    expect(api.calls.filter((c) => c.method === "openExternal").map((c) => c.args[0])).toContain("axe-desktop://open");
+    expect(within(alert).getByRole("button", { name: "Download Axe ↗" })).toBeTruthy();
   });
 });

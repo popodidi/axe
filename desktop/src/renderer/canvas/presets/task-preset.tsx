@@ -80,6 +80,22 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
     setSelectedRunIdState(null);
   }
 
+  // Another view (`axe.runs`) can pick the run to show by writing this pane's
+  // UI state; follow it when it names this task.
+  const requested = pane.uiState as { selectedRunId?: unknown; selectedRunTaskId?: unknown } | undefined;
+  const requestedRunId =
+    requested?.selectedRunTaskId === taskId &&
+    typeof requested.selectedRunId === "number" &&
+    Number.isSafeInteger(requested.selectedRunId) &&
+    requested.selectedRunId > 0
+      ? requested.selectedRunId
+      : null;
+  const [prevRequested, setPrevRequested] = useState<number | null>(null);
+  if (prevRequested !== requestedRunId) {
+    setPrevRequested(requestedRunId);
+    if (requestedRunId !== null) setSelectedRunIdState(requestedRunId);
+  }
+
   useEffect(() => {
     if (!taskId || taskId <= 0) return;
     const unsubTask = host.hub.subscribe({ kind: "task.detail", taskId }, (s) => setTaskSnap(s));

@@ -1,12 +1,13 @@
 /**
  * App-level settings, independent of the active profile:
- * `<userData>/settings.json` (theme, update channel, how notifications
- * show on this Mac, voice input's speech model; written atomically).
- * Earlier builds kept them in `profiles.json` under `app`: that copy seeds
- * a missing `settings.json` once (`legacy`).
+ * `<userData>/settings.json` (theme, how notifications show on this Mac,
+ * voice input's speech model; written atomically). Earlier builds kept
+ * them in `profiles.json` under `app`: that copy seeds a missing
+ * `settings.json` once (`legacy`). An `updateChannel` earlier builds
+ * stored is ignored: the app is the channel (Axe or Axe Edge).
  *
- * `AXE_DESKTOP_CHANNEL` (`beta` or `edge`) overrides the stored update
- * channel for that launch; Settings shows it and cannot change it.
+ * `AXE_DESKTOP_CHANNEL` (`beta` or `edge`) picks the update channel of a
+ * development run (index.ts).
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -21,7 +22,6 @@ function clean(v: unknown): AppSettings {
   const sttModel = typeof r.sttModel === "string" && MODEL_ID.test(r.sttModel) ? r.sttModel : null;
   return {
     theme,
-    updateChannel: channelOf(r.updateChannel) ?? DEFAULT_APP.updateChannel,
     notifications: notificationPrefs(r.notifications),
     sttModel,
     rc: rcSettings(r.rc),
@@ -68,27 +68,13 @@ export class AppSettingsStore {
     renameSync(tmp, f);
   }
 
-  /** The stored settings (the update channel as Settings chose it). */
-  get stored(): AppSettings {
-    return {
-      ...this.data,
-      notifications: { ...this.data.notifications },
-      rc: { ...this.data.rc, allowedBots: [...this.data.rc.allowedBots], mutedBots: [...this.data.rc.mutedBots] },
-    };
-  }
-
-  /** What applies now: the stored settings, the channel overridden by the environment. */
+  /** The settings. */
   get app(): AppSettings {
     return {
       ...this.data,
       notifications: { ...this.data.notifications },
       rc: { ...this.data.rc, allowedBots: [...this.data.rc.allowedBots], mutedBots: [...this.data.rc.mutedBots] },
-      updateChannel: this.envChannel ?? this.data.updateChannel,
     };
-  }
-
-  channel(): { channel: UpdateChannel; from: "settings" | "env" } {
-    return this.envChannel ? { channel: this.envChannel, from: "env" } : { channel: this.data.updateChannel, from: "settings" };
   }
 
   set(patch: AppSettingsPatch): AppSettings {

@@ -261,3 +261,21 @@ describe("hubAction validation", () => {
     }
   });
 });
+
+describe("validate runs.list and asks.list views", () => {
+  it("keeps the known fields and refuses bad ones", () => {
+    expect(validate.hubSubscribe({ kind: "runs.list", source: "bot", live: true, limit: 50, extra: 1 })).toEqual([
+      { kind: "runs.list", source: "bot", live: true, limit: 50 },
+    ]);
+    expect(validate.hubSubscribe({ kind: "runs.list", live: false })).toEqual([{ kind: "runs.list" }]);
+    expect(() => validate.hubSubscribe({ kind: "runs.list", source: "node" })).toThrow(/source/);
+    expect(() => validate.hubSubscribe({ kind: "runs.list", limit: 5000 })).toThrow(/limit/);
+    expect(validate.hubSubscribe({ kind: "asks.list", since: "7d", unrated: true, bot: "cos", label: "axe-os" })).toEqual([
+      { kind: "asks.list", since: "7d", unrated: true, bot: "cos", label: "axe-os" },
+    ]);
+    expect(() => validate.hubSubscribe({ kind: "asks.list", unrated: "yes" })).toThrow(/unrated/);
+    expect(validate.hubTouch("runs", undefined)).toEqual(["runs", undefined]);
+    expect(validate.hubTouch("asks", { force: true })).toEqual(["asks", { force: true }]);
+    expect(validate.hubTouch({ kind: "runs.list", source: "task" }, undefined)).toEqual([{ kind: "runs.list", source: "task" }, undefined]);
+  });
+});

@@ -34,6 +34,7 @@ import {
 import { normalizeCmdkBrowserUrl } from "../../shared/browser";
 import { matchesStoreComponent, type StoreComponentSummary } from "../../shared/canvas/store-components";
 import { useStoreComponents } from "../canvas/store-components";
+import type { OverviewComponentId } from "../link-router";
 import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
@@ -98,7 +99,20 @@ export function cleanDisplayTitle(raw: string): string {
 }
 
 /** Visual item kind for leading icon and metadata treatment. */
-export type CmdkItemKind = "bot" | "thread" | "readonly" | "task" | "doc" | "blob" | "component" | "browser" | "action" | "board" | "cost";
+export type CmdkItemKind =
+  | "bot"
+  | "thread"
+  | "readonly"
+  | "task"
+  | "doc"
+  | "blob"
+  | "component"
+  | "browser"
+  | "action"
+  | "board"
+  | "cost"
+  | "runs"
+  | "attention";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
  * a global resource (`task`, `doc`, `blob`), a store component (`component`,
@@ -126,8 +140,8 @@ export type CmdkItem = {
   url?: string;
   /** True for the built-in Control Plane entry (`axe.browser` authenticated session). */
   controlPlane?: boolean;
-  /** A bundled overview pane to open (`board`: "Tasks", `cost`: "Cost & Usage"). */
-  overview?: "axe.tasks" | "axe.cost";
+  /** A bundled overview pane to open (`board`: "Tasks", `cost`: "Cost & Usage", `runs`: "Runs", `attention`: "Attention"). */
+  overview?: OverviewComponentId;
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
   /** Optional shell action (e.g. "take_over" for ⌘. in global search). */
@@ -427,20 +441,42 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
           <path d="M4.25 13.25v-4M7.25 13.25v-7M10.25 13.25v-5M13.25 13.25V3.5" />
         </svg>
       );
+    case "runs":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <path d="M1.75 8h2.5l1.5-4 3 8 1.75-4h3.75" />
+        </svg>
+      );
+    case "attention":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <path d="M8 2.25a4 4 0 0 0-4 4v2.5l-1.25 2.5h10.5L12 8.75v-2.5a4 4 0 0 0-4-4Z" />
+          <path d="M6.5 13.25a1.5 1.5 0 0 0 3 0" />
+        </svg>
+      );
   }
 }
 
 /** Bundled overview panes reachable from ⌘K by name (shown when the query matches one of `words`). */
 export const CMDK_OVERVIEWS: readonly {
   id: string;
-  overview: "axe.tasks" | "axe.cost";
-  kind: "board" | "cost";
+  overview: OverviewComponentId;
+  kind: "board" | "cost" | "runs" | "attention";
   label: string;
   hint: string;
   words: string;
 }[] = [
   { id: "open-tasks-view", overview: "axe.tasks", kind: "board", label: "Tasks", hint: "Task board", words: "tasks task board progress overview" },
   { id: "open-cost-view", overview: "axe.cost", kind: "cost", label: "Cost & Usage", hint: "Spend and usage", words: "cost & usage spend tokens stats" },
+  { id: "open-runs-view", overview: "axe.runs", kind: "runs", label: "Runs", hint: "Task and bot runs", words: "runs run running activity live sessions" },
+  {
+    id: "open-attention-view",
+    overview: "axe.attention",
+    kind: "attention",
+    label: "Attention",
+    hint: "Escalations and asks",
+    words: "attention escalations escalated asks inbox waiting queue",
+  },
 ];
 
 /** Whether every token of `raw` is a word of `words` or a prefix of one of at least 4 characters

@@ -4,6 +4,8 @@
  * Zero React or Electron dependencies.
  */
 import type {
+  Ask,
+  BotRun,
   Attachment,
   BlobMeta,
   BotSummary,
@@ -101,6 +103,12 @@ export type AxeTransport = {
   getRunLog?(runId: number, q?: RunLogQuery, signal?: AbortSignal): Promise<Result<RunLogReply>>;
   getRunMeta?(runId: number, signal?: AbortSignal): Promise<Result<RunMeta>>;
   listTasks?(opts?: TasksListQuery, signal?: AbortSignal): Promise<Result<TaskSummary[]>>;
+  /** `GET /api/runs`: task runs, newest first. */
+  listRuns?(q?: RunsQuery, signal?: AbortSignal): Promise<Result<TaskRun[]>>;
+  /** `GET /api/bot-runs`: bot runs, newest first. */
+  listBotRuns?(q?: RunsQuery, signal?: AbortSignal): Promise<Result<BotRun[]>>;
+  /** `GET /api/asks`: escalations and cards that asked the owner something. */
+  listAsks?(q?: AsksQuery, signal?: AbortSignal): Promise<Result<Ask[]>>;
   listTunnels?(signal?: AbortSignal): Promise<Result<Tunnel[]>>;
   getTunnel?(tunnelId: string, signal?: AbortSignal): Promise<Result<TunnelDetail>>;
   getStats?(metric: "cost" | "history" | "attention" | "flow", q?: StatsQuery, signal?: AbortSignal): Promise<Result<StatsData>>;
@@ -157,6 +165,24 @@ export type ViewSpec =
       sort?: TasksListSort;
       /** At most this many rows (client-side); `total` counts every match. */
       limit?: number;
+    }
+  | {
+      kind: "runs.list";
+      /** `task` or `bot` runs only. Omitted: both, merged newest first. */
+      source?: "task" | "bot";
+      /** Only runs still going. */
+      live?: boolean;
+      /** At most this many rows from each source and in the merged list (default 100). */
+      limit?: number;
+    }
+  | {
+      kind: "asks.list";
+      /** Window start (`7d`, an RFC 3339 time); the server's default is 7 days. */
+      since?: string;
+      /** Only asks with no retro rating yet. */
+      unrated?: boolean;
+      bot?: string;
+      label?: string;
     }
   | { kind: "tunnels.list" }
   | { kind: "tunnels.detail"; tunnelId: string }
@@ -367,6 +393,36 @@ export type RunLogSnapshot = {
   error: string | null;
 };
 
+/** `GET /api/runs` / `GET /api/bot-runs` query. */
+export type RunsQuery = { live?: boolean; limit?: number };
+
+/** `GET /api/asks` query. */
+export type AsksQuery = { since?: string; unrated?: boolean; bot?: string; label?: string };
+
+/** One row of `runs.list`: a task run or a bot run, tagged by `source`. */
+export type RunsListItem = (TaskRun & { source: "task" }) | (BotRun & { source: "bot" });
+
+export type RunsListSnapshot = {
+  kind: "runs.list";
+  source?: "task" | "bot";
+  live?: boolean;
+  limit?: number;
+  status: ViewStatus;
+  runs: RunsListItem[];
+  error: string | null;
+};
+
+export type AsksListSnapshot = {
+  kind: "asks.list";
+  since?: string;
+  unrated?: boolean;
+  bot?: string;
+  label?: string;
+  status: ViewStatus;
+  asks: Ask[];
+  error: string | null;
+};
+
 /** Server-side `tasks.list` filters (`GET /api/tasks`). */
 export type TasksListQuery = { state?: string; owner?: string; label?: string; node?: string; repo?: string };
 
@@ -466,6 +522,8 @@ export type ViewSnapshot =
   | RunLogSnapshot
   | RunMetaSnapshot
   | TasksListSnapshot
+  | RunsListSnapshot
+  | AsksListSnapshot
   | TunnelsListSnapshot
   | TunnelsDetailSnapshot
   | StatsCostSnapshot
@@ -518,6 +576,10 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                                         ? RunMetaSnapshot
                                         : S extends { kind: "tasks.list" }
                                     ? TasksListSnapshot
+                                    : S extends { kind: "runs.list" }
+                                      ? RunsListSnapshot
+                                      : S extends { kind: "asks.list" }
+                                        ? AsksListSnapshot
                                     : S extends { kind: "tunnels.list" }
                                       ? TunnelsListSnapshot
                                       : S extends { kind: "tunnels.detail" }
@@ -628,6 +690,8 @@ export type TouchScope =
   | "docs"
   | "blobs"
   | "tasks"
+  | "runs"
+  | "asks"
   | "tunnels"
   | "stats"
   | { kind: "chat.messages"; chatId: number }
@@ -661,6 +725,24 @@ export type TouchScope =
       sort?: TasksListSort;
       /** At most this many rows (client-side); `total` counts every match. */
       limit?: number;
+    }
+  | {
+      kind: "runs.list";
+      /** `task` or `bot` runs only. Omitted: both, merged newest first. */
+      source?: "task" | "bot";
+      /** Only runs still going. */
+      live?: boolean;
+      /** At most this many rows from each source and in the merged list (default 100). */
+      limit?: number;
+    }
+  | {
+      kind: "asks.list";
+      /** Window start (`7d`, an RFC 3339 time); the server's default is 7 days. */
+      since?: string;
+      /** Only asks with no retro rating yet. */
+      unrated?: boolean;
+      bot?: string;
+      label?: string;
     }
   | { kind: "tunnels.detail"; tunnelId: string }
   | { kind: "stats"; metric?: "cost" | "history" | "attention" | "flow" };

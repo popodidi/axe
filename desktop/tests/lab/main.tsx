@@ -587,6 +587,101 @@ if (state === "canvas") {
     },
   });
 }
+{
+  // Runs and asks for the `axe.runs` and `axe.attention` overviews.
+  const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const taskRun = (id: number, task_id: number, started: number, over: Record<string, unknown> = {}) => ({
+    id,
+    task_id,
+    agent: "claude-1",
+    mode: "fresh",
+    session_id: null,
+    claim: "dispatch:lab",
+    started_at: ago(started),
+    ended_at: ago(started - 12),
+    exit_code: 0,
+    end_reason: "exit",
+    log_path: "/lab.log",
+    current_activity: null,
+    last_activity_at: null,
+    live: false,
+    ...over,
+  });
+  const botRun = (id: number, bot: string, context: string, started: number, over: Record<string, unknown> = {}) => ({
+    id,
+    bot,
+    agent: "codex-1",
+    mode: "resume",
+    session_id: null,
+    claim: "bot:lab",
+    started_at: ago(started),
+    ended_at: ago(started - 1),
+    exit_code: 0,
+    stop_reason: "exit",
+    log_path: "/lab.log",
+    current_activity: null,
+    last_activity_at: null,
+    live: false,
+    dispatcher: "node-lab",
+    context,
+    ...over,
+  });
+  api.runs = [
+    taskRun(7701, 4101, 6, { ended_at: null, exit_code: null, end_reason: null, live: true, current_activity: "Bash: npm test -w desktop" }),
+    taskRun(7698, 4102, 95, { exit_code: 1 }),
+    taskRun(7690, 4101, 240, { exit_code: null, end_reason: "reconciled" }),
+    taskRun(7680, 4101, 600),
+  ];
+  api.botRuns = [
+    botRun(9601, "cos", "axe_chat:12", 2, { ended_at: null, exit_code: null, stop_reason: null, live: true, current_activity: "says: Drafting the weekly summary" }),
+    botRun(9590, "axe-os", "background", 40),
+    botRun(9580, "tn-cos", "telegram:-1001", 180),
+  ];
+  api.asks = [
+    {
+      id: "t4102.1",
+      kind: "escalation",
+      category: "decision",
+      bot: "axe-os",
+      labels: ["axe-os"],
+      task: 4102,
+      at: ago(300),
+      summary: "Canvas run trace",
+      question: "Ship the trace with the log tail collapsed by default, or expanded?",
+      rating: null,
+      rated_by: null,
+      rated_at: null,
+    },
+    {
+      id: "m501",
+      kind: "card",
+      category: "choice",
+      bot: "cos",
+      labels: [],
+      task: null,
+      at: ago(50),
+      summary: "Weekly review slot",
+      question: "Weekly review: Friday 10:00 or Monday 09:00?",
+      rating: null,
+      rated_by: null,
+      rated_at: null,
+    },
+    {
+      id: "m502",
+      kind: "card",
+      category: "digest",
+      bot: "axe-os",
+      labels: ["axe-os"],
+      task: null,
+      at: ago(1300),
+      summary: "Morning digest",
+      question: "Three PRs are ready for review; pick the ones to merge today",
+      rating: null,
+      rated_by: null,
+      rated_at: null,
+    },
+  ];
+}
 // A voice-like level, so the recording meter moves as it does on a Mac.
 setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);
 const hud = createHud();

@@ -16,6 +16,7 @@ import type {
   ViewSnapshot,
   ViewSpec,
 } from "./types";
+import { asksListKey, runsListKey } from "./runs-list";
 import { tasksListFetchKey } from "./tasks-list";
 
 /** Past this many changed + removed entities, emit a full snapshot instead of a diff. */
@@ -72,6 +73,10 @@ export function viewKey(spec: ViewSpec): string {
       return `run.meta:${spec.runId}`;
     case "tasks.list":
       return `${tasksListFetchKey(spec)}:${spec.q?.trim().toLowerCase() ?? ""}:${spec.sort ?? ""}:${spec.limit ?? ""}`;
+    case "runs.list":
+      return runsListKey(spec);
+    case "asks.list":
+      return asksListKey(spec);
     case "tunnels.list":
       return "tunnels.list";
     case "tunnels.detail":
@@ -336,6 +341,8 @@ export function computePatch(
     case "run.log":
     case "run.meta":
     case "tasks.list":
+    case "runs.list":
+    case "asks.list":
     case "tunnels.list":
     case "tunnels.detail":
     case "stats.cost":

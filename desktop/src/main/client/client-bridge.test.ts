@@ -366,3 +366,32 @@ describe("ClientBridge.listTasks", () => {
     expect(await b.listTasks()).toEqual({ ok: false, status: 403, error: "forbidden" });
   });
 });
+
+describe("ClientBridge runs and asks", () => {
+  it("lists task and bot runs with live and limit, and asks with the window and filters", async () => {
+    const { b, seen } = recorder((path) =>
+      Response.json(path.startsWith("/api/asks") ? [{ id: "t1.1", kind: "escalation" }] : [{ id: 1, live: true }]),
+    );
+    expect(await b.listRuns({ live: true, limit: 100 })).toEqual({ ok: true, value: [{ id: 1, live: true }] });
+    await b.listRuns();
+    await b.listBotRuns({ limit: 50 });
+    const asks = await b.listAsks({ since: "7d", unrated: true, bot: "cos", label: "axe-os" });
+    await b.listAsks();
+    expect(seen.map((s) => s.path)).toEqual([
+      "/api/runs?live=1&limit=100",
+      "/api/runs",
+      "/api/bot-runs?limit=50",
+      "/api/asks?since=7d&unrated=1&bot=cos&label=axe-os",
+      "/api/asks",
+    ]);
+    expect(asks).toEqual({ ok: true, value: [{ id: "t1.1", kind: "escalation" }] });
+  });
+
+  it("reads a non-list reply as empty and keeps a refusal", async () => {
+    const odd = recorder(() => Response.json({ runs: [] }));
+    expect(await odd.b.listBotRuns()).toEqual({ ok: true, value: [] });
+    const { b } = recorder(() => Response.json({ error: "forbidden" }, { status: 403 }));
+    expect(await b.listAsks()).toEqual({ ok: false, status: 403, error: "forbidden" });
+    expect(await b.listRuns()).toEqual({ ok: false, status: 403, error: "forbidden" });
+  });
+});

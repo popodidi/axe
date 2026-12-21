@@ -20,11 +20,17 @@
  * `<channel>-mac.yml` gives the database schema it ships
  * (`axeSchemaVersion`, added by .github/workflows/build-desktop.yml).
  *
+ * Axe offers only a release inside the active profile's server range
+ * (`desktop_compat`, `[min, max)`; `range` below): a newer one waits for
+ * the server (`latest` names it).
+ *
  * The list is fetched with `If-None-Match`, so an unchanged feed costs no
- * rate limit; a rate-limit refusal says when to try again.
+ * rate limit; a rate-limit refusal says when to try again. A profile
+ * switch reads the list already fetched (`cached`): no request at all.
  */
 import type { UpdateChannel } from "../../shared/profiles";
-import { compareVersions, parseSemver } from "./semver";
+import { inRange, type DesktopRange } from "../../shared/desktop-compat";
+import { compareVersions, parseSemver } from "../../shared/semver";
 
 export const FEED_REPO = "popodidi/axe";
 export const GITHUB_API = "https://api.github.com";
@@ -118,6 +124,7 @@ function rateLimited(res: Response, now: number): FeedError | null {
 export class ReleaseFeed {
   private etag: string | null = null;
   private cached: FeedRelease[] = [];
+  private fetched = false;
   private readonly api: string;
   private readonly repo: string;
 
@@ -134,8 +141,10 @@ export class ReleaseFeed {
     }
   }
 
-  /** Every Desktop release on the feed, newest first as GitHub lists them. */
-  async releases(): Promise<FeedRelease[]> {
+  /** Every Desktop release on the feed, newest first as GitHub lists them;
+   * `cached`: the list already fetched, when there is one. */
+  async releases(cached = false): Promise<FeedRelease[]> {
+    if (cached && this.fetched) return this.cached;
     const headers: Record<string, string> = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
     if (this.etag) headers["If-None-Match"] = this.etag;
     const res = await this.get(`${this.api}/repos/${this.repo}/releases?per_page=50`, headers);
@@ -152,15 +161,26 @@ export class ReleaseFeed {
     if (!Array.isArray(body)) throw new FeedError("GitHub sent an unreadable release list", "malformed");
     this.cached = (body as GhRelease[]).map((r) => classify(r, this.opts.app)).filter((r): r is FeedRelease => r !== null);
     this.etag = res.headers.get("etag");
+    this.fetched = true;
     return this.cached;
   }
 
-  /** The newest release above `current` that `channel` sees, with its schema; null when none. */
-  async newest(channel: UpdateChannel, current: string): Promise<Candidate | null> {
-    const all = await this.releases();
-    const seen = all.filter((r) => (channel === "edge" || r.channel === "beta") && compareVersions(r.version, current) > 0);
-    if (!seen.length) return null;
-    const top = seen.reduce((a, b) => (compareVersions(b.version, a.version) > 0 ? b : a));
+  private above(all: FeedRelease[], channel: UpdateChannel, current: string, range: DesktopRange | null): FeedRelease | null {
+    const seen = all.filter((r) => (channel === "edge" || r.channel === "beta") && compareVersions(r.version, current) > 0 && inRange(r.version, range));
+    return seen.length ? seen.reduce((a, b) => (compareVersions(b.version, a.version) > 0 ? b : a)) : null;
+  }
+
+  /** The newest version above `current` that `channel` sees, in any range,
+   * from the list already fetched (no request); null when none. */
+  latest(channel: UpdateChannel, current: string): string | null {
+    return this.above(this.cached, channel, current, null)?.version ?? null;
+  }
+
+  /** The newest release above `current` that `channel` sees inside `range`
+   * (none: any), with its schema; null when none. */
+  async newest(channel: UpdateChannel, current: string, range: DesktopRange | null = null, opts: { cached?: boolean } = {}): Promise<Candidate | null> {
+    const top = this.above(await this.releases(opts.cached), channel, current, range);
+    if (!top) return null;
     const res = await this.get(top.yml, {});
     const limited = rateLimited(res, this.opts.now());
     if (limited) throw limited;

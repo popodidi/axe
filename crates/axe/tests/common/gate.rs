@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Result};
 use axe::admission::{Clock, CpuTimes, Gate, Memory, MonotonicClock, Probe};
 use axe::config::Resources;
+use axe::node_metrics::{Cgroup, Limits};
 
 pub const GIB: u64 = 1 << 30;
 /// Clock ticks per second in the fake `/proc/stat`.
@@ -40,6 +41,10 @@ pub struct Readings {
     pub disk_by_observed: Option<Box<dyn Fn(i64) -> u64 + Send>>,
     /// Accrue one second of CPU time per read (for real-clock tests).
     pub auto_cpu: bool,
+    /// The host's online CPUs (none: unknown).
+    pub host_cores: Option<u32>,
+    /// cgroup limits the probe reports (none by default).
+    pub cgroup: Cgroup,
 }
 
 /// Shared handle to the fake guest: change readings, advance time.
@@ -88,6 +93,12 @@ impl Probe for FakeProbe {
             None => Ok(r.cpu),
         }
     }
+    fn host_cores(&mut self) -> Option<u32> {
+        self.0.lock().unwrap().host_cores
+    }
+    fn cgroup(&mut self) -> Cgroup {
+        self.0.lock().unwrap().cgroup
+    }
 }
 
 impl Default for Rig {
@@ -105,6 +116,8 @@ impl Default for Rig {
                 on_sample: None,
                 disk_by_observed: None,
                 auto_cpu: false,
+                host_cores: None,
+                cgroup: Cgroup::default(),
             })),
             log: Arc::new(Mutex::new(Vec::new())),
         }
@@ -121,6 +134,11 @@ impl Rig {
             Box::new(self.clock.clone()),
         )
         .with_emit(Box::new(move |l| log.lock().unwrap().push(l.to_string())))
+    }
+
+    /// [`Rig::gate`] measuring against node `limits`.
+    pub fn gate_with_limits(&self, cfg: Resources, limits: Limits) -> Gate {
+        self.gate(cfg).with_limits(limits)
     }
 
     /// The same fake guest on the real monotonic clock (live node tests).

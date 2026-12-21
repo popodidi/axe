@@ -19,7 +19,7 @@ async function pickFromCmdk(query: string, name: RegExp, opts: { metaKey?: boole
   fireEvent.click(option, { metaKey: Boolean(opts.metaKey) });
 }
 
-describe("⌘K overview entries (axe.tasks, axe.cost)", () => {
+describe("⌘K overview entries (axe.tasks, axe.cost, axe.runs, axe.attention)", () => {
   it("matches a whole word or a prefix of 4+ characters, so a bot named cos stays first", () => {
     const words = (id: string) => CMDK_OVERVIEWS.find((v) => v.overview === id)!.words;
     expect(matchesOverviewQuery("tasks", words("axe.tasks"))).toBe(true);
@@ -31,6 +31,28 @@ describe("⌘K overview entries (axe.tasks, axe.cost)", () => {
     expect(matchesOverviewQuery("usage", words("axe.cost"))).toBe(true);
     expect(matchesOverviewQuery("spend money", words("axe.cost"))).toBe(false);
     expect(matchesOverviewQuery("", words("axe.cost"))).toBe(false);
+    expect(matchesOverviewQuery("runs", words("axe.runs"))).toBe(true);
+    expect(matchesOverviewQuery("activ", words("axe.runs"))).toBe(true);
+    expect(matchesOverviewQuery("run", words("axe.runs"))).toBe(true);
+    expect(matchesOverviewQuery("ru", words("axe.runs"))).toBe(false);
+    expect(matchesOverviewQuery("attention", words("axe.attention"))).toBe(true);
+    expect(matchesOverviewQuery("escal", words("axe.attention"))).toBe(true);
+    expect(matchesOverviewQuery("asks", words("axe.attention"))).toBe(true);
+    expect(matchesOverviewQuery("ask", words("axe.attention"))).toBe(false);
+  });
+
+  it("opens Runs and Attention panes from ⌘K", async () => {
+    const api = new MockApi();
+    const workspace = createWorkspaceStore();
+    const hud = createHud();
+    render(<App api={api} workspace={workspace} hud={hud} recorder={new FakeMic()} />);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await pickFromCmdk("runs", /^Runs/);
+    await eventually(() => expect(Object.values(workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.runs"]));
+    await pickFromCmdk("escalations", /^Attention/);
+    await eventually(() =>
+      expect(Object.values(workspace.getState().panes).map((p) => p.componentId).sort()).toEqual(["axe.attention", "axe.runs"]),
+    );
   });
 
   it("opens Tasks and Cost & Usage panes from ⌘K, reuses an open one, and opens a new tab on ⌘-click", async () => {

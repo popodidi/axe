@@ -86,7 +86,7 @@ export function runImport(plan: ImportPlan, now = Date.now()) {
     if (Object.keys(entries).length) write(join(plan.to, f), { version: 1, workspaces: entries });
   }
   const settings = obj(read(join(plan.from, "settings.json")));
-  if (Object.keys(settings).length) write(join(plan.to, "settings.json"), { ...settings, updateChannel: "edge" });
+  if (Object.keys(settings).length) write(join(plan.to, "settings.json"), settings);
   write(join(plan.to, MARK), { at: new Date(now).toISOString(), from: plan.from, imported: [...ids] });
 }
 

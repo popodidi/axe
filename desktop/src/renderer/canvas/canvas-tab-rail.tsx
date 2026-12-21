@@ -35,10 +35,16 @@ function defaultPaneTitle(pane: PaneInstance): string {
       return "Tasks";
     case "axe.cost":
       return "Cost & Usage";
+    case "axe.runs":
+      return "Runs";
+    case "axe.attention":
+      return "Attention";
     default:
       return pane.componentId;
   }
 }
+
+const OVERVIEWS = new Set(["axe.tasks", "axe.cost", "axe.runs", "axe.attention"]);
 
 export function deriveTabLabel(tab: WorkspaceTab, titles: Record<string, PaneTitle>): string {
   if (tab.title) return tab.title;
@@ -51,7 +57,7 @@ export function deriveTabLabel(tab: WorkspaceTab, titles: Record<string, PaneTit
   const pane = primaryId ? tab.panes[primaryId] : undefined;
   if (!pane) return "Canvas";
   // Overview panes title their scope ("Active", "Last 7 days"); the tab names the view.
-  if (pane.componentId === "axe.tasks" || pane.componentId === "axe.cost") return defaultPaneTitle(pane);
+  if (OVERVIEWS.has(pane.componentId)) return defaultPaneTitle(pane);
   return titles[pane.paneId]?.title ?? defaultPaneTitle(pane);
 }
 
@@ -112,6 +118,19 @@ function TabKindIcon({ kind }: { kind: string | null }) {
         <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
           <path d="M2.75 13.25h10.5" />
           <path d="M4.25 13.25v-4M7.25 13.25v-7M10.25 13.25v-5M13.25 13.25V3.5" />
+        </svg>
+      );
+    case "axe.runs":
+      return (
+        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+          <path d="M1.75 8h2.5l1.5-4 3 8 1.75-4h3.75" />
+        </svg>
+      );
+    case "axe.attention":
+      return (
+        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+          <path d="M8 2.25a4 4 0 0 0-4 4v2.5l-1.25 2.5h10.5L12 8.75v-2.5a4 4 0 0 0-4-4Z" />
+          <path d="M6.5 13.25a1.5 1.5 0 0 0 3 0" />
         </svg>
       );
     default:
