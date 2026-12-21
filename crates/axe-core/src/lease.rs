@@ -449,14 +449,16 @@ pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
     let nodes = crate::placement::nodes(conn)?;
     for name in crate::bot::ready_ms(conn, now_ms)? {
         let (max, busy): (i64, i64) = conn.query_row(
-            "SELECT b.max_concurrent_runs,
-               (SELECT COUNT(*) FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL
-                 AND NOT EXISTS (SELECT 1 FROM work_leases l WHERE l.work_kind='bot_context'
-                   AND l.work_id = CAST(r.context_id AS TEXT)))
-             + (SELECT COUNT(*) FROM work_leases l JOIN bot_contexts c
-                  ON l.work_kind='bot_context' AND l.work_id = CAST(c.id AS TEXT)
-                 WHERE c.bot_id=b.id)
-             FROM bots b WHERE b.name=?1",
+            &format!(
+                "SELECT b.max_concurrent_runs,
+                   (SELECT COUNT(*) {} AND NOT EXISTS (SELECT 1 FROM work_leases l
+                      WHERE l.work_kind='bot_context' AND l.work_id = CAST(x.id AS TEXT)))
+                 + (SELECT COUNT(*) FROM work_leases l JOIN bot_contexts c
+                      ON l.work_kind='bot_context' AND l.work_id = CAST(c.id AS TEXT)
+                     WHERE c.bot_id=b.id)
+                 FROM bots b WHERE b.name=?1",
+                crate::bot::OPEN_RUNS
+            ),
             [&name],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;

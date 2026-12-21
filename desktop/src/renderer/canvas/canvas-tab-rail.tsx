@@ -31,6 +31,10 @@ function defaultPaneTitle(pane: PaneInstance): string {
       return typeof pane.bindings.tunnelId === "string"
         ? `Tunnel ${pane.bindings.tunnelId}`
         : String(pane.bindings.url ?? "Browser");
+    case "axe.tasks":
+      return "Tasks";
+    case "axe.cost":
+      return "Cost & Usage";
     default:
       return pane.componentId;
   }
@@ -46,6 +50,8 @@ export function deriveTabLabel(tab: WorkspaceTab, titles: Record<string, PaneTit
     ids[0];
   const pane = primaryId ? tab.panes[primaryId] : undefined;
   if (!pane) return "Canvas";
+  // Overview panes title their scope ("Active", "Last 7 days"); the tab names the view.
+  if (pane.componentId === "axe.tasks" || pane.componentId === "axe.cost") return defaultPaneTitle(pane);
   return titles[pane.paneId]?.title ?? defaultPaneTitle(pane);
 }
 
@@ -92,6 +98,20 @@ function TabKindIcon({ kind }: { kind: string | null }) {
         <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
           <circle cx="8" cy="8" r="5.5" />
           <path d="M2.75 8h10.5M8 2.5c1.5 1.5 2.25 3.4 2.25 5.5S9.5 12 8 13.5C6.5 12 5.75 10.1 5.75 8S6.5 4 8 2.5Z" />
+        </svg>
+      );
+    case "axe.tasks":
+      return (
+        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+          <path d="M6.5 4.25h6.75M6.5 8h6.75M6.5 11.75h6.75" />
+          <path d="M2.75 4.25 3.5 5l1.25-1.5M2.75 8l.75.75L4.75 7.25M2.75 11.75l.75.75 1.25-1.5" />
+        </svg>
+      );
+    case "axe.cost":
+      return (
+        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+          <path d="M2.75 13.25h10.5" />
+          <path d="M4.25 13.25v-4M7.25 13.25v-7M10.25 13.25v-5M13.25 13.25V3.5" />
         </svg>
       );
     default:

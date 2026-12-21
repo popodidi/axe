@@ -330,7 +330,9 @@
 .icon[data-kind="task"],
 .icon[data-kind="doc"],
 .icon[data-kind="blob"],
-.icon[data-kind="browser"] {
+.icon[data-kind="browser"],
+.icon[data-kind="board"],
+.icon[data-kind="cost"] {
   border: var(--border-subtle);
   background: var(--surface-2);
   color: var(--text-secondary);
@@ -347,7 +349,9 @@
 .item[aria-selected="true"] .icon[data-kind="task"],
 .item[aria-selected="true"] .icon[data-kind="doc"],
 .item[aria-selected="true"] .icon[data-kind="blob"],
-.item[aria-selected="true"] .icon[data-kind="browser"] {
+.item[aria-selected="true"] .icon[data-kind="browser"],
+.item[aria-selected="true"] .icon[data-kind="board"],
+.item[aria-selected="true"] .icon[data-kind="cost"] {
   background: var(--surface-3);
   color: var(--text-primary);
 }
