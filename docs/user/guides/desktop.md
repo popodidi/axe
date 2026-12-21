@@ -505,7 +505,9 @@ axe upgrade
 Closing the Desktop window hides it; the menu bar item stays active
 (`desktop/src/main/tray/tray-menu.ts`, `desktop/src/main/supervisor/launchctl-supervisor.ts`).
 
-Click the Axe icon in the macOS menu bar.
+Click the Axe icon in the macOS menu bar: the Axe mark, solid when
+connected, dimmed when not, and dimmed with a dot when something failed
+(`desktop/src/main/tray/tray-icon.ts`).
 
 **What you should see in the menu:**
 - Status header: `Axe OS — <profile> · Connected` (or `Connecting…`,

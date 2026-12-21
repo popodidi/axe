@@ -16,6 +16,12 @@
 // - web/app/favicon.ico and apple-icon.png: the flat dark tile drawn from
 //   the vector (anti-aliased by 16 subsamples per pixel row, exact along
 //   x), crisp at 16 px; the touch icon fills its square (iOS rounds it).
+// - desktop/src/main/tray/icons/<look>.png and <look>@2x.png: the menu bar
+//   icon (16 and 32 px) from the vector, a macOS Template image (black,
+//   alpha only; macOS tints it for a light or dark menu bar, so it can
+//   carry no texture). The mark spans 14/16 of the square, its extremes on
+//   pixel edges; "ok" is the solid mark, "offline" the mark dimmed, and
+//   "failed" the dimmed mark with a solid dot in its empty top-right corner.
 //
 // The art is scaled down by area averaging (premultiplied alpha), never
 // scaled up. Tests: desktop/src/main/app-icon.test.ts (the committed
@@ -115,6 +121,11 @@ function roundedSquare(x0, y0, side, r) {
       pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
     }
   return pts;
+}
+
+/** A circle as a polygon. */
+function circle(cx, cy, r) {
+  return Array.from({ length: 64 }, (_, k) => [cx + r * Math.cos((k * Math.PI) / 32), cy + r * Math.sin((k * Math.PI) / 32)]);
 }
 
 // ---- Rasterizing ----------------------------------------------------------
@@ -335,6 +346,41 @@ export function tilePixels(size, glyph, rounded) {
   return rgba;
 }
 
+/** The menu bar icon's looks (src/main/tray/tray-menu.ts `TrayLook`) and sizes. */
+export const TRAY_LOOKS = ["ok", "offline", "failed"];
+export const TRAY_SIZES = [16, 32];
+/** The mark's opacity when not connected (and behind the failed dot). */
+export const TRAY_DIM = 0.4;
+
+/** The menu bar icon at `size` px: black RGBA, the look in its alpha. */
+export function trayPixels(look, size, glyph) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const p of glyph)
+    for (const [x, y] of p) {
+      lo = Math.min(lo, x, y);
+      hi = Math.max(hi, x, y);
+    }
+  // In 1/16ths of the square: the mark spans 1..15, the dot (radius 2,
+  // cleared 1 around) spans 11..15 x 1..5, every extreme on a pixel edge.
+  const u = size / 16;
+  const s = (14 * u) / (hi - lo);
+  const mark = rasterize(
+    size,
+    glyph.map((p) => p.map(([x, y]) => [u + (x - lo) * s, u + (y - lo) * s])),
+  );
+  const failed = look === "failed";
+  const dot = failed ? rasterize(size, [circle(13 * u, 3 * u, 2 * u)]) : null;
+  const clear = failed ? rasterize(size, [circle(13 * u, 3 * u, 3 * u)]) : null;
+  const rgba = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) {
+    let a = mark[i] * (look === "ok" ? 1 : TRAY_DIM);
+    if (failed) a = Math.max(a * (1 - clear[i]), dot[i]);
+    rgba[i * 4 + 3] = Math.round(255 * a);
+  }
+  return rgba;
+}
+
 /** Every icon file, by path from the repo root. */
 export function iconFiles(svg = readFileSync(MARK_SVG, "utf8"), art = ART) {
   const glyph = markPolygons(svg);
@@ -347,6 +393,8 @@ export function iconFiles(svg = readFileSync(MARK_SVG, "utf8"), art = ART) {
   for (const n of PNG_SIZES) files.set(`desktop/build/icons/${n}x${n}.png`, artPng("dark", n));
   files.set("web/app/favicon.ico", ico(FAVICON_SIZES.map((n) => [n, png(n, tilePixels(n, glyph, true))])));
   files.set("web/app/apple-icon.png", png(APPLE_ICON_SIZE, tilePixels(APPLE_ICON_SIZE, glyph, false)));
+  for (const look of TRAY_LOOKS)
+    for (const n of TRAY_SIZES) files.set(`desktop/src/main/tray/icons/${look}${n === 16 ? "" : "@2x"}.png`, png(n, trayPixels(look, n, glyph)));
   return files;
 }
 

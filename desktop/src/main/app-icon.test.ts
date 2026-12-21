@@ -1,12 +1,12 @@
 // Every fixed Axe icon (desktop/build/ for electron-builder.yml, the
-// Portal's favicon and touch icon) is what
+// Portal's favicon and touch icon, the menu bar icon) is what
 // scripts/make_icons.mjs draws from the Graphite sources (desktop/brand/,
 // web/app/icon.svg).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { APPLE_ICON_SIZE, ART, FAVICON_SIZES, ICNS_TYPES, ICO_SIZES, PNG_SIZES, ROOT, decodePng, iconFiles } from "../../scripts/make_icons.mjs";
+import { APPLE_ICON_SIZE, ART, FAVICON_SIZES, ICNS_TYPES, ICO_SIZES, PNG_SIZES, ROOT, TRAY_LOOKS, decodePng, iconFiles } from "../../scripts/make_icons.mjs";
 
 const files = iconFiles();
 
@@ -54,6 +54,7 @@ describe("app icon", () => {
         ...PNG_SIZES.map((n) => `desktop/build/icons/${n}x${n}.png`),
         "web/app/apple-icon.png",
         "web/app/favicon.ico",
+        ...TRAY_LOOKS.flatMap((l) => [`desktop/src/main/tray/icons/${l}.png`, `desktop/src/main/tray/icons/${l}@2x.png`]),
       ].sort(),
     );
     for (const [name, data] of files) expect(readFileSync(join(ROOT, name)).equals(data), name).toBe(true);

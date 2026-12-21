@@ -2,14 +2,14 @@
  * The menu bar item's menu and icon (axe-desktop-app.md §4.4): the header
  * and the three-part summary for each kind of profile, the daemon items
  * only when Desktop runs a local daemon, Switch Profile, both quits, and
- * the Template icon (black with alpha, one look per state).
+ * the Template icon (the Axe mark, black with alpha, one look per state).
  */
 import type { MenuItemConstructorOptions } from "electron";
 import { inflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import type { CliStatus } from "../../shared/cli";
 import type { Activation, ProfileView } from "../../shared/profiles";
-import { trayPixels, trayPngs } from "./tray-icon";
+import { trayPngs } from "./tray-icon";
 import { trayLook, trayMenu, trayUnreadCount, type TrayActions, type TrayModel } from "./tray-menu";
 
 const LOCAL: ProfileView = { id: "this-mac", name: "Local Mac", server: { mode: "local", dir: "/d/server", listen: "127.0.0.1:8790", auth: false, hasKey: false }, node: { enabled: true, dir: "/d/node", hasKey: false }, client: {} };
@@ -203,32 +203,36 @@ describe("menu bar menu", () => {
 });
 
 describe("menu bar icon", () => {
-  /** The alpha channel of a PNG from `png()` (filter 0 rows). */
-  const alphaOf = (buf: Buffer, size: number) => {
+  /** The RGBA pixels of a PNG from make_icons.mjs (filter 0 rows). */
+  const pixels = (buf: Buffer, size: number) => {
     expect([...buf.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     expect(buf.readUInt32BE(16)).toBe(size);
+    expect(buf.readUInt32BE(20)).toBe(size);
     const start = buf.indexOf("IDAT") + 4;
-    const len = buf.readUInt32BE(start - 8);
-    const raw = inflateSync(buf.subarray(start, start + len));
-    const out: number[] = [];
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) out.push(raw[y * (size * 4 + 1) + 1 + x * 4 + 3]);
-    return out;
+    const raw = inflateSync(buf.subarray(start, start + buf.readUInt32BE(start - 8)));
+    return (x: number, y: number) => [...raw.subarray(y * (size * 4 + 1) + 1 + x * 4, y * (size * 4 + 1) + 5 + x * 4)];
   };
+  const looks = ["ok", "offline", "failed"] as const;
 
-  it("is a Template image: black with alpha, 16 px and 32 px, one look per state", () => {
-    for (const look of ["ok", "offline", "failed"] as const) {
-      const px = trayPixels(look, 16);
-      for (let i = 0; i < px.length; i += 4) expect([px[i], px[i + 1], px[i + 2]]).toEqual([0, 0, 0]);
+  it("is a Template image of the mark: black with alpha, 16 px and 32 px, one look per state", () => {
+    for (const look of looks) {
       const { x1, x2 } = trayPngs(look);
-      expect(alphaOf(x1, 16)).toEqual([...px].filter((_, i) => i % 4 === 3));
-      expect(alphaOf(x2, 32).length).toBe(32 * 32);
+      for (const [buf, size] of [[x1, 16], [x2, 32]] as const) {
+        const at = pixels(buf, size);
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) expect(at(x, y).slice(0, 3), `${look} ${size} ${x},${y}`).toEqual([0, 0, 0]);
+        // The square's corners stay clear (the mark spans 1/16..15/16) and
+        // the mark's own empty middle shows.
+        expect(at(0, size - 1)[3]).toBe(0);
+        expect(at(size / 2, size / 2)[3]).toBe(0);
+      }
     }
-    const center = (look: "ok" | "offline" | "failed") => trayPixels(look, 32)[(16 * 32 + 16) * 4 + 3];
-    expect(center("ok")).toBe(255);
-    expect(center("offline")).toBe(0);
-    // The slash crosses the middle.
-    expect(trayPixels("failed", 32)[(16 * 32 + 15) * 4 + 3]).toBeGreaterThan(0);
-    // The ring is there in every look.
-    for (const look of ["ok", "offline", "failed"] as const) expect(trayPixels(look, 32)[(16 * 32 + 3) * 4 + 3]).toBeGreaterThan(200);
+    // The upper blade: solid when connected, dimmed otherwise.
+    const blade = (look: (typeof looks)[number]) => pixels(trayPngs(look).x2, 32)(8, 9)[3];
+    expect(blade("ok")).toBe(255);
+    expect(blade("offline")).toBe(102);
+    expect(blade("failed")).toBe(102);
+    // Only a failure adds the solid dot, top right.
+    const dot = (look: (typeof looks)[number]) => pixels(trayPngs(look).x1, 16)(13, 3)[3];
+    expect([dot("ok"), dot("offline"), dot("failed")]).toEqual([0, 0, 255]);
   });
 });
