@@ -88,7 +88,7 @@ old_axe service list --all --json > "$MIGRATE_DIR/inventory/services.json"
 old_axe task list --json > "$MIGRATE_DIR/inventory/open-tasks.json"
 old_axe goal list --json > "$MIGRATE_DIR/inventory/goals.json"
 old_axe subscription list --json > "$MIGRATE_DIR/inventory/owner-subscriptions.json"
-old_axe routine list > "$MIGRATE_DIR/inventory/routines.txt"
+old_axe routine list --json > "$MIGRATE_DIR/inventory/routines.json"
 old_axe bot channel telegram status > "$MIGRATE_DIR/inventory/telegram-status.txt"
 old_axe blob list > "$MIGRATE_DIR/inventory/blobs.txt"
 for b in $(jq -r '.[]|select(.archived|not)|.name' "$MIGRATE_DIR/inventory/bots.json"); do
@@ -256,7 +256,7 @@ new_axe bot schedule pause <schedule> --bot <name> --why "$WHY"
 
 8. **Activate goals** that were active: `new_axe goal activate <goal> --why "$WHY"`.
 9. **Routines:** `new_axe routine add --file <routine.json>` for each routine
-   template (`routines.txt`).
+   in `routines.json` (its template fields).
 10. **Services:** for each `service-<name>.json`: owner `.bot`, `--command`,
     `--cwd`, and either `--cron` / `--timezone` from `.schedule` or
     `--restart`; repeat `--env` for each `.env` entry, `--label` for each

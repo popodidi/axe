@@ -245,7 +245,7 @@ signs with its own key instead, see [Nodes](#nodes)). Only a server started with
 
 ### Node binding
 
-Each bot lives on one node: `bots.node` (`node:<id>`, the node's
+Each bot has a first node: `bots.node` (`node:<id>`, the node's
 dispatcher id), shown by `axe bot show` and set by the owner alone
 (`axe bot set NAME --node ID --why …`, `"node"` on `PATCH
 /api/bots/<name>`). `axe bot add` (`POST /api/bots`) puts a new bot on the
@@ -253,7 +253,7 @@ node it names (`--node ID`, `"node"`), else on the only enrolled node;
 with several it is refused (400, naming them), and `default` is no node a
 bot lives on. A bot added before any node registered is `node:default`
 until the first node registers, which takes it (`node_bind::place`,
-`node_bind::registered`). A task runs on its owner bot's node; work no bot
+`node_bind::registered`). A task runs on one of its owner bot's allowed nodes (below); work no bot
 owns (history from before every task had a bot) runs nowhere.
 
 **Allowed nodes.** The owner may allow a bot on more nodes, in order:
@@ -278,11 +278,9 @@ session, abandoning its session and worktree on the old node. A service
 runs on `--node ID` (`"node"` on `PUT /api/services/<name>`, `node` on the
 service) or, with none, its bot's first allowed node; a new service of a bot
 allowed on several nodes must name one. Since schema v62 (one-way)
-`services.node` is NOT NULL: the node is stamped when the service is
-declared and never follows the bot's list; a service whose node is no
-longer allowed is unbound (`service::node_of` gives `node:none`): it stops,
-its tunnel closes and its tokens are revoked until the owner names a node
-(`service::follow_nodes`). A service of a bot allowed on several nodes runs
+`services.node` is NOT NULL; a service whose node is no longer allowed
+is unbound (`node:none`, `service::node_of`, `service::follow_nodes`; see
+[Which node runs it](../primitives/service.md#which-node-runs-it)). A service of a bot allowed on several nodes runs
 under a `work_leases` lease of kind `service` with a fence token: a node's
 `POST /api/dispatcher/services` sends `"leases": true` and the `"fences"` it
 runs each service at, the server counts a status only from the lease holder
@@ -312,7 +310,7 @@ when the context's previous run was on another, that one (`"node"`,
 /api/bots/<name>/contexts` gives each context's `session_node` and
 `last_node`.
 
-A bot uses only its own node's runtimes. Its primary, backup
+A bot's runtime writes are checked against its first node. Its primary, backup
 (`bot add`, `bot set --agent/--backup`, and on a move the ones it keeps),
 and any `bot=<name>` rule fallbacks (checked on `axe rule explain --bot` and
 `axe node migrate`) are checked against the

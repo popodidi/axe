@@ -113,12 +113,9 @@ by default), then opens that node's *Add runtime on <node>* dialog. With one
 node the section is the same, with one group.
 
 **Rules** lists the selection rules (`GET /api/rules`, read only; change
-them with `axe rule add` and `axe rule rm`) by priority: what each matches
-(`bot=cos workload=review`, `* (default)`), what it selects
-(`claude-code:opus:high`), the bot and node its runs land on (a rule naming
-`bot=` or `owner=bot:`; any bot's node otherwise), and whether that node
-has a ready runtime of its tool (*Ready on cloud*, *codex-1 needs login on
-hlab-vm*, *hlab-vm draining*; for any bot's node, on how many nodes).
+them with `axe rule add` and `axe rule rm`) by priority: what each matches, the nodes it tries first (`--on`), what
+it selects, its target bot or nodes, and whether those nodes have a ready
+runtime of its tool (`components/dashboard/fleet-settings.tsx`).
 
 **Get started**'s node step is *Connect a node*: it counts the enrolled
 and active nodes and opens Nodes.
@@ -136,8 +133,10 @@ every node. With one node the picker lists just that node.
 ## Moving a bot
 
 A bot's **Settings** tab has **Placement** (`components/dashboard/bot-settings.tsx`)
-when there are two nodes or more: its pinned node, and a select of every
-enrolled node with its state and platform. Picking another shows what
+when there are two nodes or more. A bot allowed on several nodes (`axe bot
+set NAME --allow-node ID`) shows them read only, in the order its wakes try
+them. A bot on one node shows that node and a select of every enrolled node
+with its state and platform. Picking another shows what
 follows before anything changes: the runtime check of the bot's runtime on
 the target (the server refuses a target without it), a warning when the
 target is offline or draining, the session reset and fresh workspace, and
@@ -149,5 +148,6 @@ same as `axe bot set <name> --node <id> --stop`.
 ## Node filters
 
 When the bots live on two nodes or more, **Bots** shows each bot's node and
-**Tasks** each task's (its owner bot's node), with filter pills (`Node: All
+**Tasks** each task's (its pinned or requested node, else its owner bot's
+node when that bot allows only one, else `auto`; `lib/nodes.ts`), with filter pills (`Node: All
 (5) cloud (2) …`, `?node=<id>`).
