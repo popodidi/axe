@@ -14,9 +14,11 @@
  *   `hidden -> full`.
  * - `Cmd+.` / `Ctrl+.`: takes control back from an agent (`takeOver`).
  * - `Esc`: closes only the topmost layer, in this order: preview modal, ⌘K, a voice
- *   recording, a title popover, a reply being written (its quote chip), a
- *   focused thread (back beside the main chat), the thread, Full (returns to
- *   Side chat). Docked or hidden, Esc never hides chat.
+ *   recording, a title popover (`overlayLayerOpen`), then the Full chat
+ *   list's thread page (`chat-rail.tsx`) or the narrow chat list overlay,
+ *   then a reply being written (its quote chip), a focused thread (back
+ *   beside the main chat), the thread, Full (returns to Side chat). Docked
+ *   or hidden, Esc never hides chat.
  * Each open layer also marks itself in the DOM with `data-axe-layer`.
  *
  * `composerFocus` is a chat (or thread) whose composer takes focus the
@@ -308,6 +310,15 @@ export function createHud(init: HudInit = {}) {
       return set({ form: "side", lastExpanded: "side", titlePopoverOpen: false, narrowRailOpen: false }), "full";
     },
   }));
+}
+
+/**
+ * A layer drawn over the chat and its sidebar is open (preview modal, ⌘K, a
+ * voice recording, a title popover): Esc belongs to it (`escape()`) before
+ * the sidebar thread page or the narrow chat list underneath.
+ */
+export function overlayLayerOpen(s: Pick<HudState, "preview" | "cmdk" | "recording" | "titlePopoverOpen">): boolean {
+  return !!s.preview || s.cmdk || s.recording || s.titlePopoverOpen;
 }
 
 export type HudStore = StoreApi<HudState>;

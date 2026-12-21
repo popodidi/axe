@@ -25,7 +25,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { botsOf, isReadOnly, isThread, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
 import { useAxe } from "../api";
 import { hubUpdateChat, useHubChatThreads } from "../hub-client";
-import { useHudStore, type HudStore, type RailPage } from "../hud-store";
+import { overlayLayerOpen, useHudStore, type HudStore, type RailPage } from "../hud-store";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import { chatTitle } from "./chat-surface";
@@ -1505,19 +1505,23 @@ function SidebarThreadsPage({
   }, [phase, autoFocus]);
 
   // Escape pops the sidebar thread page before HUD's window Escape handler can
-  // dismiss the narrow overlay or collapse Full mode.
+  // dismiss the narrow overlay or collapse Full mode, but after any layer
+  // drawn over it (preview modal, ⌘K, title popover, recording), which HUD
+  // closes first: topmost layer first.
+  const hudStore = useHudStore();
   useEffect(() => {
     if (phase === "closing") return;
     const onWindowKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector('[data-axe-layer]:not([data-hud-layer])')) return;
+      if (overlayLayerOpen(hudStore.getState())) return;
       e.preventDefault();
       e.stopPropagation();
       onBack();
     };
     window.addEventListener("keydown", onWindowKey, true);
     return () => window.removeEventListener("keydown", onWindowKey, true);
-  }, [phase, onBack]);
+  }, [phase, onBack, hudStore]);
 
   const pages = useHubChatThreads(parentChatId, {
     q,
@@ -1551,6 +1555,7 @@ function SidebarThreadsPage({
 
   const onPageKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
+      if (overlayLayerOpen(hudStore.getState())) return;
       e.preventDefault();
       e.stopPropagation();
       onBack();
