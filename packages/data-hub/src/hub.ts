@@ -1807,6 +1807,17 @@ export class AxeDataHub {
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
       if (slice.inFlight?.controller === controller) slice.inFlight = null;
+      // The chat was removed while this was in flight: its messages are gone,
+      // not stale-but-current, so the response must not bring them back.
+      if (this.removedAfter(chatId, startSeq)) {
+        if (slice.status === "loading") {
+          slice.status = "ready";
+          slice.hasMore = false;
+          slice.rev++;
+          this.notifyMessages(chatId);
+        }
+        return;
+      }
 
       if (!res.ok) {
         slice.status = "error";
@@ -1842,6 +1853,12 @@ export class AxeDataHub {
     return promise;
   }
 
+  /** Whether chat `chatId` was removed after live sequence `seq`. */
+  private removedAfter(chatId: number, seq: number): boolean {
+    const removedAt = this.removedChats.get(chatId);
+    return removedAt !== undefined && removedAt > seq;
+  }
+
   private async loadOlderMessages(chatId: number, limit: number): Promise<Result<{ loaded: number; hasMore: boolean }>> {
     const slice = this.messagesByChat.get(chatId);
     if (!slice || slice.status !== "ready") {
@@ -1870,6 +1887,10 @@ export class AxeDataHub {
     }
 
     slice.loadingOlder = false;
+    if (this.removedAfter(chatId, startSeq)) {
+      this.notifyMessages(chatId);
+      return { ok: true, value: { loaded: 0, hasMore: false } };
+    }
     if (!res.ok) {
       this.notifyMessages(chatId);
       return res;

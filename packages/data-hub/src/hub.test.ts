@@ -187,6 +187,27 @@ describe("AxeDataHub", () => {
     ]);
   });
 
+  it("drops a message load that returns after its chat was removed", async () => {
+    const restMsgs = deferred<Result<ChatMessage[]>>();
+    const transport = makeTransport({ listMessages: vi.fn(() => restMsgs.promise) });
+    const hub = new AxeDataHub({ transport });
+
+    let snap: ViewSnapshot | null = null as ViewSnapshot | null;
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 100 }, (next) => {
+      snap = next;
+    });
+    hub.applyEvent({ type: "message_updated", chat_id: 1, message: makeMsg(10, 1, "live edited") });
+    hub.applyEvent({ type: "chat_removed", chat_id: 1 });
+
+    // Requested before the edit and the removal.
+    restMsgs.resolve({ ok: true, value: [makeMsg(10, 1, "stale text")] });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(hub.getMessages(1)).toEqual([]);
+    expect(snap?.kind === "chat.messages" ? snap.status : null).toBe("ready");
+  });
+
   it("keeps a WS edit for a chat still loading when another slice's eviction prunes", async () => {
     const clock = new FakeClock();
     const restMsgs = deferred<Result<ChatMessage[]>>();
