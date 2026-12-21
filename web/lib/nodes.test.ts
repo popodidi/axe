@@ -22,9 +22,8 @@ import {
   taskWaitsFor,
   titleOf,
   linkOf,
-  onText,
-  ruleNode,
-  useText,
+  ruleNodes,
+  entryText,
   type NodeView,
   type Rule,
 } from "./nodes";
@@ -132,30 +131,34 @@ describe("nodes", () => {
     expect(linkOf("gone", fleet)).toBe(null);
   });
 
-  it("shows a rule's node keys and --on targets by title", () => {
+  it("shows a rule's tuple entries by node title", () => {
     const uuid = "9bdededb-0000-4000-8000-000000000001";
     const title = (id: string) => titleOf(id, [node({ name: uuid, host: "vm" })]);
     const r: Rule = {
       id: 7,
-      match: { bot: "ops", node: `node:${uuid}`, "node-label": "gpu" },
-      use: [],
-      on: ["node:mac", `node:${uuid}`, "label:remote", "any"],
+      match: { bot: "ops" },
+      use: [{ node: uuid, harness: "claude-1" }, { node: "mac", harness: "codex", model: "gpt-5" }, { harness: "claude-code" }, { node: uuid, harness: "codex-1" }],
       priority: 0,
     };
-    expect(matchText(r, title)).toBe("bot=ops node=vm node-label=gpu");
-    expect(onText(r.on, title)).toEqual(["mac", "vm", "label:remote", "any"]);
-    expect(onText(undefined)).toEqual([]);
-    expect(ruleNode(r)).toBe(uuid);
-    expect(ruleNode({ ...r, match: {} })).toBe(null);
+    expect(r.use.map((u) => entryText(u, title))).toEqual(["vm/claude-1", "mac/codex:gpt-5", "claude-code", "vm/codex-1"]);
+    expect(ruleNodes(r)).toEqual([uuid, "mac"]);
+    expect(ruleNodes({ ...r, use: [{ harness: "codex" }] })).toEqual([]);
+  });
+
+  it("checks a tuple entry only on its own node", () => {
+    const r: Rule = { id: 2, match: {}, use: [{ node: "vm", harness: "claude-1" }], priority: 0 };
+    const ok: RuntimesView = { runtimes: [rt({ name: "claude-1", harness: "claude-code" })] };
+    expect(ruleCheck(r, node({ name: "vm" }), ok)).toEqual({ tone: "ok", text: "Ready on vm" });
+    expect(ruleCheck(r, node({ name: "mac" }), ok).tone).toBe("bad");
   });
 
   it("checks a rule on the node its bot lives on", () => {
     const r: Rule = { id: 1, match: { bot: "cos", workload: "review" }, use: [{ harness: "claude-code", model: "opus", effort: "high" }], priority: 10 };
     expect(matchText(r)).toBe("bot=cos workload=review");
     expect(matchText({ ...r, match: {} })).toBe("* (default)");
-    expect(useText(r.use[0])).toBe("claude-code:opus:high");
-    expect(useText({ harness: "codex" })).toBe("codex");
-    expect(useText({ harness: "codex", effort: "low" })).toBe("codex::low");
+    expect(entryText(r.use[0])).toBe("claude-code:opus:high");
+    expect(entryText({ harness: "codex" })).toBe("codex");
+    expect(entryText({ harness: "codex", effort: "low" })).toBe("codex::low");
     expect(ruleBot(r)).toBe("cos");
     expect(ruleBot({ ...r, match: { owner: "bot:ci" } })).toBe("ci");
     expect(ruleBot({ ...r, match: { label: "x" } })).toBe(null);

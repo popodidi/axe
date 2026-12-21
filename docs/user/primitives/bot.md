@@ -29,7 +29,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot inbox NAME` / `axe bot wake rm ID` / `axe bot wake set ID --in 4h` | List its queued wakes, cancel one, change one's time or `--note` |
 | `axe bot inbox --take --hook pre-tool --format codex` | Run by a live run's hooks, never by hand: `--hook pre-tool`, `post-tool` or `stop`, `--format claude` (default), `codex`, `agy` (Antigravity) or `text` (the message alone, for the OpenCode plugin and the Pi extension); delivers new owner messages mid-run (see below) |
 | `axe bot schedule add SCHEDULE --bot NAME --cron … --objective … --why …` | A recurring wake |
-| `axe bot wake NAME --now --note TEXT --use codex:gpt-5:high` / `axe bot schedule set SCHEDULE --bot NAME --use … --why …` | Run that wake (or each firing) on a harness, model and effort; it lifts the bot's primary for that run, and the bot's rule entries follow as fallbacks (`--no-use` on `set` clears it) |
+| `axe bot wake NAME --now --note TEXT --use codex:gpt-5:high` / `axe bot schedule set SCHEDULE --bot NAME --use … --why …` | Run that wake (or each firing) on a harness, model and effort; its entries go first for that run, and the bot's rule entries follow as fallbacks (`--no-use` on `set` clears it) |
 | `axe bot subscribe NAME --why …` / `axe bot watch ID --bot NAME --why …` | Wake on task, service or routine events, or on one task: `--label L` follows the tasks, routines and services carrying label `L` (default: the bot's first label), `--all` everything, `--service NAME` / `--routine ID` one (`--all-services`, `--all-routines`) |
 | `axe subscription list --principal bot:NAME` (and `set`, `rm`) | The same subscriptions through the principal-keyed API the owner's notifications use ([Subscriptions and notifications](../concepts/notifications.md)) |
 | `axe bot show NAME` / `axe bot log NAME` / `axe bot show NAME --notes` | State, history, notebook |
@@ -42,8 +42,8 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot stop NAME --context telegram:42` / `axe bot reset NAME --tg` | Stop one context's live run, or forget one context's session (default `--all`: every context) |
 | `axe bot reset NAME` | Operator only: clear its agent sessions so the next runs start fresh |
 | `axe bot set NAME --node ID --why …` | Move it to another node; its tasks, wakes and services run only there. Refused when the new node lacks its runtime or backup (pass `--agent`/`--backup` with the move) and while it runs unless `--stop`. Its sessions reset, its tunnels close and a wake tells it it moved. `axe bot add` puts a bot on the only node, and with several nodes needs `--node ID`. The owner's alone ([Node binding](../reference/api.md#node-binding)) |
-| `axe bot set NAME --allow-node ID --why …` / `--disallow-node ID` | Allow it on another node too, after the ones it has (or no longer; one must stay). Its work runs only on its allowed nodes: a wake goes to the first that is live with room and a healthy runtime (the order an `--on` rule gives, else this one), and a started task stays on the node it first ran on. Disallowing a node closes the bot's tunnels there and stops its services there until the owner moves them ([Which node runs it](service.md#which-node-runs-it)). The owner's alone ([Two-stage routing](../concepts/architecture.md)) |
-| `axe bot wake NAME --now --note TEXT --node ID` | Run that wake on one of its allowed nodes only: it waits while that node is offline or full, and other wakes of the context run where Stage 1 puts them. The owner's or the bot's own (another bot gets 403); a node outside its allowed nodes is refused |
+| `axe bot set NAME --allow-node ID --why …` / `--disallow-node ID` | Allow it on another node too, after the ones it has (or no longer; one must stay). Its work runs only on its allowed nodes: a wake goes to the first (node, runtime) tuple of its rule whose node is live with room and whose runtime is healthy (a harness entry tries each allowed node in this order), and a started task stays on the node it first ran on. Disallowing a node closes the bot's tunnels there and stops its services there until the owner moves them ([Which node runs it](service.md#which-node-runs-it)). The owner's alone ([Tuple routing](../concepts/architecture.md)) |
+| `axe bot wake NAME --now --note TEXT --node ID` | Run that wake on one of its allowed nodes only: it waits while that node is offline or full, and other wakes of the context run where its tuples put them. The owner's or the bot's own (another bot gets 403); a node outside its allowed nodes is refused |
 | `axe bot contexts NAME` | Its contexts: session, live run, queued wakes and `node=` (the node of its latest run) |
 | `axe bot set NAME --max-concurrent-runs 2 --home-context telegram:42 --why …` | How many contexts may run at once (default 3), and the chat a background run messages you in |
 | `axe bot archive NAME` (`--transfer-to bot:OTHER`) / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
@@ -56,12 +56,13 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 
 ## Runtime settings
 
-A bot runs on its primary runtime (`--agent`) while healthy. When the primary
-is unhealthy, the node tries the bot's optional `--backup` runtime first, then
-walks the matching `bot=<name>` rule's ordered `--use` entries (giving
-multi-hop failover and per-runtime model/effort from a single rule). `/status`
+A bot walks its `bot=<name>` rule's ordered `--use` entries ((node, runtime)
+tuples, runtimes or harnesses; multi-hop failover and per-runtime
+model/effort from a single rule). Its primary runtime (`--agent`) is the
+rule's first entry and its backup (`--backup`) the next runtime after it:
+setting either (`--agent`, `--backup` on `axe bot set NAME`) edits the rule. `/status`
 and the portal's `wake_hold` reflect the earliest recovery across all candidate
-runtimes (primary, backup, and rule fallbacks), and `api_error` retries step
+runtimes of its rule, and `api_error` retries step
 immediately through all candidate hops before backing off.
 
 A bot can choose its own backup from enabled runtimes its node reports,

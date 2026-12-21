@@ -121,8 +121,8 @@ export type AxeApi = {
   submitForm(form: string, sealed: string): Promise<Result<FormSubmitted>>;
   /** `GET /api/forms/<form>`: its state, or `null` once the server forgot it. */
   getForm(form: string): Promise<Result<FormState>>;
-  /** `GET /api/runtime-config?bot=|?task=`: the reply whose `stage1` is the
-   * two-stage placement (decode with `stage1From` from `@axe-os/ui`). */
+  /** `GET /api/runtime-config?bot=|?task=`: the reply whose `plan` and
+   * `tuples` are the placement (decode with `placementFrom` from `@axe-os/ui`). */
   getPlacement(of: PlacementOf): Promise<Result<unknown>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>>;
   /** `replyTo`: a message of the same chat this one quotes (`reply_to`). */

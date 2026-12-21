@@ -721,11 +721,11 @@ pub fn status(conn: &Connection, name: &str, now: i64, runtimes: &Value) -> Resu
     let list = runtimes["runtimes"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
-    let rule_uses = crate::rule::bot_subject(conn, &b.name)
-        .ok()
-        .and_then(|s| {
-            let rules = crate::rule::list(conn).ok()?;
-            crate::rule::select(&rules, &s).map(|r| r.uses.clone())
+    // Its list as its node gets it (tuples elsewhere dropped).
+    let rule_uses = crate::runtime_config::Layers::of_bot_on(conn, &b.name, b.node.as_deref())
+        .map(|l| {
+            crate::runtime_config::RuntimeConfig::resolve(&l, crate::runtime_config::Limits::ANY)
+                .uses
         })
         .unwrap_or_default();
     let hold = crate::runtime::wake_hold(list, &b.agent, b.backup.as_deref(), &rule_uses, now);

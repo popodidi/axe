@@ -3090,10 +3090,7 @@ fn candidates<'a>(
     }
     for u in uses {
         let provider = u.provider();
-        for r in list
-            .iter()
-            .filter(|r| r["pending"] != true && listed_serves(r, u))
-        {
+        for r in crate::placement::runtimes_of(list, u) {
             out.push((r, provider));
         }
     }
@@ -3106,6 +3103,12 @@ fn provider_state<'a>(r: &'a Value, p: &crate::provider::Provider) -> Option<&'a
         .iter()
         .find(|k| k["id"] == p.id)
         .and_then(|k| k["state"].as_str())
+}
+
+/// Whether listed runtime `r` (a [`view`]'s) can run an entry on
+/// provider `p` (`None`: its own) at `now`.
+pub fn listed_runs(r: &Value, p: Option<&crate::provider::Provider>, now: i64) -> bool {
+    r["pending"] != true && candidate_healthy(r, p, now)
 }
 
 fn candidate_healthy(r: &Value, p: Option<&crate::provider::Provider>, now: i64) -> bool {
@@ -3170,10 +3173,7 @@ pub fn with_uses(
             }
         }
         for u in rule_uses {
-            for r in list
-                .iter()
-                .filter(|r| r["pending"] != true && listed_serves(r, u))
-            {
+            for r in crate::placement::runtimes_of(&list, u) {
                 let rt = r["name"].as_str().unwrap_or_default().to_string();
                 let slot = roles.entry(rt).or_default();
                 if !slot.iter().any(|v| v.contains(&bot.as_str())) {
@@ -4137,6 +4137,7 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
     #[test]
     fn a_provider_model_off_the_rows_tiers_takes_every_claude_tier() {
         let u = |m: &str| crate::rule::Use {
+            node: None,
             harness: "claude-code".into(),
             model: Some(m.into()),
             effort: None,
@@ -4349,6 +4350,7 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         // default; the config's default stays the row's, nothing stored.
         let rt = reg.get("opencode-1").unwrap();
         let rule = |m: &str| crate::rule::Use {
+            node: None,
             harness: "opencode".into(),
             model: Some(m.into()),
             effort: None,
@@ -4403,6 +4405,7 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         assert!(read().get("model").is_none(), "{}", read());
         assert!(read().get("provider").is_none(), "{}", read());
         let with = crate::rule::Use {
+            node: None,
             harness: "opencode".into(),
             model: Some("other/qwen2.5-coder".into()),
             effort: None,

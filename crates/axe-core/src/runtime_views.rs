@@ -1518,7 +1518,6 @@ mod tests {
         let mut matcher = crate::rule::Match::default();
         matcher.set("bot=cos").unwrap();
         let rule = crate::rule::Rule {
-            on: Vec::new(),
             id: 1,
             matcher,
             uses: vec!["claude-code:opus:high".parse().unwrap()],
@@ -1610,10 +1609,10 @@ mod tests {
         let mut matcher = crate::rule::Match::default();
         matcher.set("bot=cos").unwrap();
         let rule = crate::rule::Rule {
-            on: Vec::new(),
             id: 1,
             matcher,
             uses: vec![crate::rule::Use {
+                node: None,
                 harness: "codex-2".into(),
                 model: Some("gpt-5".into()),
                 effort: Some("high".into()),
@@ -1639,10 +1638,10 @@ mod tests {
         let mut matcher2 = crate::rule::Match::default();
         matcher2.set("bot=cos").unwrap();
         let rule2 = crate::rule::Rule {
-            on: Vec::new(),
             id: 2,
             matcher: matcher2,
             uses: vec![crate::rule::Use {
+                node: None,
                 harness: "codex-2".into(),
                 model: Some("gpt-5".into()),
                 effort: Some("high".into()),
@@ -1679,7 +1678,6 @@ mod tests {
         let mut matcher = crate::rule::Match::default();
         matcher.set("bot=cos").unwrap();
         let rule = crate::rule::Rule {
-            on: Vec::new(),
             id: 1,
             matcher,
             uses: vec![

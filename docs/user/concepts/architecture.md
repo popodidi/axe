@@ -62,37 +62,42 @@ node's open task runs it no longer reports (`reconciled`). A node without the ca
 `push_dispatch = false`) keeps polling, and the server keeps pushed work
 out of its polls.
 
-**Two-stage routing.** Where work runs is
-picked in two stages (`crates/axe-core/src/placement.rs`, the scheduler in
-`axe-server` `server/scheduler.rs`). Stage 1 orders its candidate nodes:
-its owner bot's allowed nodes (`axe bot set --allow-node`, the ceiling no
-rule passes), ordered and narrowed by the winning `--on` rule (`axe rule add
---match bot=ops --on mac --on vm`, `--on label:KEY[=VALUE]`, `--on any`;
-the most specific, then priority, then newest; a rule naming no bot applies
-to bots too), else in allowed order; a task with a requested node (`axe task
-add --node`) or a pinned one (stamped by its first run) has that one only.
-The scheduler offers the work to the first candidate that is connected,
-takes work, has a free slot and, when a later candidate is left, a healthy
-runtime for it by its last report; a bot wake or a task that has not run
-spills over to the next one (busy, draining, offline or no healthy runtime),
-while a started task holds on its pinned node. A pinned task whose node has
-been offline for 15 minutes (`AXE_PINNED_OFFLINE_SECONDS`) while its owner
-allows another node is escalated (`runtime`), naming `axe task set ID
---unpin-node --reset-session`. A connected node that polls among the
-candidates takes the work itself. Stage 2 is runtime selection on that node
-(below): rules may match `node=ID` and `node-label=KEY[=VALUE]`, and a
-winning rule that names the node replaces the bot's primary and backup there
-(`Layers::node_rule` in `runtime_config.rs`). A bot context that lands on a
-node other than its session's (`bot_contexts.session_node`) starts a fresh
-session there (its session files stay on the other node), with
-`$AXE_NODE_PREV` and a prompt notice naming the node it left; every run has
-`$AXE_NODE`. A wake for one node (`axe bot wake --node`) narrows Stage 1 to
-it. `--on` rules and allowed nodes are the
-owner's (403 for a bot); a bot may add a `--match bot=<itself> --match
-node=ID --use ...` rule for one of its allowed nodes. `axe rule explain
---task N | --bot NAME` prints both stages: allowed nodes, pinned or
-requested node, the `--on` rule, each candidate's state and the chosen
-node, then Stage 2 on it. A bot on one node behaves as before.
+**Tuple routing.** A rule picks an ordered list of (node, runtime) tuples,
+and work runs on the first usable one (`crates/axe-core/src/placement.rs`:
+`Plan`, `tuples`, `walk`; the scheduler in `axe-server`
+`server/scheduler.rs`). Each `--use` entry is either one tuple
+(`node/runtime[:model[:effort]]`, e.g. `mac/claude-1`) or a harness
+shorthand (`claude-code[:model[:effort]]`) that expands, in place, to every
+runtime of that harness on the owner bot's allowed nodes, in allowed order
+(`axe bot set --allow-node`), then in the order the node reports them. The
+allowed nodes are the ceiling: tuples on other nodes are dropped, and `axe
+rule add` refuses an explicit one (403); allowing a node is the owner's, a
+bot may write tuples on its own allowed nodes. The scheduler walks the list
+and offers the work to the node of the first tuple whose node is connected,
+takes work and has a free slot, and whose runtime is enabled, healthy and not
+out of quota by its last report; so when every runtime on one node is out,
+work falls over to the next node's tuple. A started task keeps only the
+tuples on the node it first ran on (`pinned_node`) and waits there; a task
+with a requested node (`axe task add --node`) or a wake for one node (`axe
+bot wake --node`) keeps that node's. A pinned task whose node has been
+offline for 15 minutes (`AXE_PINNED_OFFLINE_SECONDS`) while its owner allows
+another node is escalated (`runtime`), naming `axe task set ID --unpin-node
+--reset-session`. A bot's resume puts the tuple holding its session first
+among its entry's tuples (a higher entry that recovers still wins); a bot
+context that lands on a node other than its session's
+(`bot_contexts.session_node`) starts a fresh session there (its session
+files stay on the other node), with `$AXE_NODE_PREV` and a prompt notice
+naming the node it left; every run has `$AXE_NODE`. The chosen node gets the
+list projected onto it (`Layers::on` in `runtime_config.rs`) and applies
+runtime health once more (`Dispatcher::pick`). When no tuple is usable, the
+first live node with room holds the work until one is. A connected node that
+polls among them takes the work itself. `axe rule explain --task N | --bot
+NAME` prints the one list: each tuple with its status (`live`, `offline`,
+`full`, `out`, `filtered`, and why) and the chosen one. A bot on one node
+behaves as before. Schema v63 replaced the earlier two-stage selector
+(`--on` rules, `node=`/`node-label=` match keys, a bot's separate primary
+and backup) with this list, migrating every rule to the tuples it chose
+(`crates/axe-core/src/rule_migrate.rs`).
 Beside each log the node keeps when it saw each line, the run's user
 prompt and its system prompt or run instructions; the run page's details
 (`/api/runs/<id>/meta`, `/api/bot-runs/<id>/meta`) join them with the run's
@@ -101,7 +106,7 @@ events and usage (`run_meta.rs`).
 **Selection rules.** One resolver, `runtime_config.rs`, merges a run's
 layers: the built-in default harness, the rule (the node config's
 limits and the most specific stored rule, `axe rule add/list/rm/log`,
-`rule.rs`), the bot (its primary and backup), the use layer and the task
+`rule.rs`), the use layer and the task
 (its `--agent` pin); the node only applies runtime health to the result
 (`Dispatcher::pick`). The use layer is a `use` list stored on the subject
 itself, the most specific match: a task's (`axe task add --use`), else its
@@ -109,8 +114,8 @@ routine's (template `use`), or for a bot the first due wake carrying one
 (`axe bot wake --use`, or copied from its schedule's, `axe bot schedule add
 --use`). Its entries are walked first and the matched rule's (or the
 default harness) after them, so a down or missing runtime falls back down
-the same list with the same health handling and failover; it lifts a bot's
-primary and backup for that run, and a task's `--agent` pin still picks the
+the same list with the same health handling and failover; it goes before a
+bot's rule entries for that run, and a task's `--agent` pin still picks the
 runtime and takes the list's model and effort (clear a legacy pin with
 `axe task set ID --no-agent`, or `PATCH /api/tasks/{id}` with `{"clear_agent": true}`). When a task carries its own `--use` entry and that entry is picked, its model and effort win over a routine template's legacy `model`/`effort` fields (leaving the routine and occurrences without a task `--use` unchanged). Runs record it as their
 rule: `task use (codex:gpt-5) > rule:1 (default)`.
@@ -118,7 +123,7 @@ rule: `task use (codex:gpt-5) > rule:1 (default)`.
 with the use layer's source. Stored rules can [prefer an exact runtime](runtimes.md)
 by giving its name in place of a harness in `--use`. The use layer on a task,
 routine, wake or schedule still names harnesses.
-A rule matches workload, repo, goal, label, bot, owner, and the node a run is placed on (`node`, `node-label`); a bot sees only `--use` rules that name it. A `use` entry's model may be
+A rule matches workload, repo, goal, label, bot and owner; a bot sees only `--use` rules that name it. A `use` entry's model may be
 `provider/model`, which runs only on a runtime with that provider's login
 (see [Runtimes](runtimes.md)). The node imports the config's
 deprecated `[defaults]`/`[[rule]]` agent lists once
@@ -137,13 +142,13 @@ last report that serves it and is neither disabled nor still being added
 a 403 naming what to ask the owner. It may also remove any rule confined to its
 own area (`rule::in_bot_area`: `bot=<itself>` without `owner=`, or
 `owner=bot:<itself>` without `bot=`), including owner-created ones; the owner
-adds and removes any rule. A bot may set its own backup runtime
-(`axe bot set <self> --backup <rt|none>`) to an enabled runtime its node
-reports (or clear it with `none`). When a bot's primary runtime is unhealthy,
-the node tries its optional `--backup` first and then walks the matching
-`bot=<name>` rule's `--use` entries in order (preferring its last
-`session_agent` among healthy siblings, with no cross-harness spillover). The
-owner can delegate primary, backup, and bare `bot=<target>` rule selection on
+adds and removes any rule. A bot's primary and backup are the first two
+runtimes of its `bot=<name>` rule (`rule::first_targets`); `axe bot set
+--agent`/`--backup` edit that rule (`rule::put_bot_target`). A bot may set
+its own backup (`axe bot set <self> --backup <rt|none>`) to an enabled
+runtime its node reports. A bot walks its rule's entries in order (preferring
+its last `session_agent` among healthy siblings, with no cross-harness
+spillover). The owner can delegate primary, backup, and bare `bot=<target>` rule selection on
 specific bots or all bots with
 [`bot.runtime`](../reference/api.md#delegating-runtime-selection).
 Runtime management, logins, repos, labels, node placement, shared rules and

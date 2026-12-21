@@ -113,8 +113,8 @@ by default), then opens that node's *Add runtime on <node>* dialog. With one
 node the section is the same, with one group.
 
 **Rules** lists the selection rules (`GET /api/rules`, read only; change
-them with `axe rule add` and `axe rule rm`) by priority: what each matches, the nodes it tries first (`--on`), what
-it selects, its target bot or nodes, and whether those nodes have a ready
+them with `axe rule add` and `axe rule rm`) by priority: what each matches, the entries it tries in
+order (`node/runtime` tuples by node name, and harnesses), its target bot or nodes, and whether those nodes have a ready
 runtime of its tool (`components/dashboard/fleet-settings.tsx`).
 
 **Get started**'s node step is *Connect a node*: it counts the enrolled

@@ -194,6 +194,25 @@ pub fn telegram_key(chat: i64) -> String {
     format!("{TELEGRAM_PREFIX}{chat}")
 }
 
+/// The runtime bot `bot`'s latest saved session lives in on node `node`
+/// (`node:<id>`), if its latest session is there: a run there tries it
+/// first (`crate::placement`, session first).
+pub fn last_session_on(conn: &Connection, bot: i64, node: &str) -> Result<Option<String>> {
+    let last: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT session_node, session_agent FROM bot_contexts
+              WHERE bot_id=?1 AND session_id IS NOT NULL AND session_agent IS NOT NULL
+              ORDER BY last_run_at DESC, id DESC LIMIT 1",
+            [bot],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(match last {
+        Some((Some(n), a)) if n == node => a,
+        _ => None,
+    })
+}
+
 /// The id of bot `bot`'s context `key`, created on first use.
 pub fn ensure(conn: &Connection, bot: i64, key: &str) -> Result<i64> {
     if let Some(id) = find(conn, bot, key)? {

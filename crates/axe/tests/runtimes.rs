@@ -203,14 +203,25 @@ fn two_codex(second: &str) -> Rig {
     rig
 }
 
+/// The first tuple line of `axe rule explain` output `shown`.
+fn first_tuple(shown: &str) -> &str {
+    shown
+        .lines()
+        .skip_while(|l| !l.trim_start().starts_with("tuples:"))
+        .nth(1)
+        .unwrap_or_default()
+}
+
 #[test]
 fn rule_prefers_the_named_runtime_and_uses_its_harness_arguments() {
     let rig = two_codex("");
     rig.set_rule(&["codex-2:gpt-6.3-astra:high", "codex-1:other", "claude-code"]);
     let id = rig.add();
     let shown = rig.srv.ok(&["rule", "explain", "--task", &id.to_string()]);
+    // Its tuples in rule order: the named runtime first.
     assert!(
-        shown.contains("runtime: codex-2 (first healthy entry"),
+        first_tuple(&shown).contains("/codex-2 (")
+            && first_tuple(&shown).contains("from codex-2:gpt-6.3-astra:high"),
         "{shown}"
     );
     rig.dispatch();
@@ -231,8 +242,9 @@ fn rule_prefers_the_named_runtime_and_uses_its_harness_arguments() {
     rig.set_rule(&["codex"]);
     let id = rig.add();
     let shown = rig.srv.ok(&["rule", "explain", "--task", &id.to_string()]);
+    // A harness entry stands for each of its runtimes on the node.
     assert!(
-        shown.contains("runtime: codex-1 (least-used healthy runtime for codex"),
+        shown.contains("/codex-1 (") && shown.contains("/codex-2 (") && shown.contains("from codex"),
         "{shown}"
     );
     rig.dispatch();
@@ -250,7 +262,7 @@ fn limited_runtime_skips_to_the_next_entry_with_its_own_model() {
     let id = rig.add();
     let shown = rig.srv.ok(&["rule", "explain", "--task", &id.to_string()]);
     assert!(
-        shown.contains("codex-2 limited") && shown.contains("runtime: codex-1"),
+        shown.contains("/codex-2 (out: limited)") && !shown.contains("/codex-1 (out"),
         "{shown}"
     );
     rig.dispatch();

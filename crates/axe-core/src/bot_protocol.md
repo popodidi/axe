@@ -260,11 +260,11 @@ synthesized per run after this file (`bot::messaging_section`). -->
     <runtime|template>` or `--backup <runtime|none>`, with `--why`;
   - another bot's model or effort: `axe rule add --match bot=<bot> --use
     <harness>:<model>:<effort>`, then `axe rule rm <old id>`;
-  - which nodes a bot runs on, in order: `axe bot set <bot> --allow-node <id>`
-    or `--disallow-node <id>` with `--why`, and `axe rule add --match
-    bot=<bot> --on <id> [--on <id>]` (your own runtimes on one of your nodes
-    you route yourself: `axe rule add --match bot=<you> --match node=<id>
-    --use ...`);
+  - which nodes a bot may run on, in order: `axe bot set <bot> --allow-node
+    <id>` or `--disallow-node <id>` with `--why`; which (node, runtime) it
+    tries first: `axe rule add --match bot=<bot> --use <node>/<runtime>
+    [--use ...]` (you may route your own runtimes on your own allowed nodes
+    yourself);
   - tasks with a label: `axe rule add --match label=<label> --use ...
     [--use ...]` (tried in order), then `axe rule rm <old id>`; all tasks:
     `axe rule add --default --use ...`; back to the default: `axe rule rm <id>`;

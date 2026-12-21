@@ -3912,15 +3912,16 @@ fn run_form(c: &Client, command: FormCmd) -> Result<()> {
 #[derive(Subcommand, Clone)]
 enum RuleCmd {
     /// Add a rule, e.g. `--match workload=prod-bug --use claude-code:opus:high
-    /// --use codex::high`, or `--default --use claude-code`. From a bot (or
-    /// its task run) the rule is confined to its own area: either bare
-    /// `bot=<itself>` (own model/effort) or `owner=bot:<itself>` (plus label,
-    /// workload or repo), and each `--use` needs a runtime on its node that
-    /// exists and is enabled
+    /// --use codex::high`, `--match bot=ops --use mac/claude-1 --use
+    /// vm/codex-1`, or `--default --use claude-code`. Its `--use` entries
+    /// resolve to ordered (node, runtime) tuples and the first usable one
+    /// runs the work. From a bot (or its task run) the rule is confined to
+    /// its own area: either bare `bot=<itself>` or `owner=bot:<itself>`
+    /// (plus label, workload or repo), its tuples on its allowed nodes, and
+    /// each `--use` needs a runtime there that exists and is enabled
     Add {
         /// KEY=VALUE, repeatable; keys: workload, repo, goal, label, bot (a
-        /// bot's runs), owner, and for --use rules node (a node id) and
-        /// node-label (KEY or KEY=VALUE of the node the run is placed on)
+        /// bot's runs), owner
         #[arg(
             long = "match",
             value_name = "KEY=VALUE",
@@ -3932,16 +3933,11 @@ enum RuleCmd {
         default: bool,
         #[arg(
             long = "use",
-            value_name = "TARGET[:MODEL[:EFFORT]]",
-            required_unless_present = "on",
-            help = format!("TARGET is a harness or an exact runtime name from `axe runtimes list` (e.g. codex-2). {}", use_help())
+            value_name = "[NODE/]TARGET[:MODEL[:EFFORT]]",
+            required = true,
+            help = format!("Repeatable, tried in order. NODE/RUNTIME is one (node, runtime) tuple (node id from `axe node list`, runtime from `axe runtimes list`, e.g. mac/claude-1); a bare TARGET (a harness, or a runtime name) is every such runtime on the allowed nodes, in allowed-node order. {}", use_help())
         )]
         uses: Vec<String>,
-        /// Stage 1 node order (repeatable, first preferred): a node id,
-        /// label:KEY[=VALUE] or any, within each bot's allowed nodes. The
-        /// owner's alone
-        #[arg(long = "on", value_name = "NODE|label:KEY[=VALUE]|any")]
-        on: Vec<String>,
         /// Breaks ties between equally specific rules; higher wins
         #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
         priority: i64,
@@ -3953,11 +3949,10 @@ enum RuleCmd {
     },
     /// Remove a rule (a bot: any rule confined to its own area; the owner: any)
     Rm { id: i64 },
-    /// How a task or bot is placed: Stage 1, its candidate nodes in order
-    /// (allowed nodes, pinned or requested node, the winning --on rule, each
-    /// node's state), then Stage 2 on the chosen node, the runtime config it
-    /// resolves to (default -> label rule -> bot -> use layer -> task pin)
-    /// and the pick from the last report
+    /// How a task or bot is placed: its allowed nodes and constraints
+    /// (pinned or requested node), the list it walks (use layer, then the
+    /// winning rule), every (node, runtime) tuple in order with its status
+    /// (live, offline, full, out, filtered, and why) and the chosen one
     Explain {
         #[arg(long, conflicts_with = "bot", required_unless_present = "bot")]
         task: Option<i64>,
@@ -3983,7 +3978,6 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
             default: _,
             uses,
             priority,
-            on,
         } => {
             let mut matcher = crate::rule::Match::default();
             for m in &matches {
@@ -3996,7 +3990,6 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                     .map(|u| crate::rule::Use::rule_entry(u))
                     .collect(),
                 priority,
-                on,
             };
             let r: crate::rule::Rule = c.send(
                 rule_op::ADD.method(),
@@ -4028,74 +4021,8 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&v)?);
             } else {
                 let cfg = &v["config"];
-                let uses: Vec<String> = cfg["uses"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|u| serde_json::from_value::<crate::rule::Use>(u.clone()).ok())
-                    .map(|u| u.to_string())
-                    .collect();
                 println!("{} {}", q.0, q.1);
-                print_stage1(&v["stage1"]);
-                if !v["stage1"].is_null() {
-                    println!("  stage 2 (runtime on the chosen node):");
-                }
-                if let Some(node) = v["node"].as_str() {
-                    let id = node.strip_prefix("node:").unwrap_or(node);
-                    match v["on_node"]["runtimes"].as_array() {
-                        Some(rs) => {
-                            let names: Vec<&str> = rs.iter().filter_map(|r| r.as_str()).collect();
-                            let has = match names.is_empty() {
-                                true => "no runtimes".to_string(),
-                                false => names.join(", "),
-                            };
-                            println!("  node: {id} (runtimes: {has})");
-                        }
-                        None => println!("  node: {id} (no runtime report yet)"),
-                    }
-                }
-                let layers: crate::runtime_config::Layers =
-                    serde_json::from_value(v["layers"].clone()).unwrap_or_default();
-                if let Some(u) = &layers.uses {
-                    println!("  use layer: {}", u.key());
-                }
-                let rule = layers.rule.as_ref().map_or("no rule".into(), |r| {
-                    format!("{} owned by {}", r.key(), r.owner_name())
-                });
-                println!("  rule: {rule}");
-                println!("  use: {}", uses.join(", "));
-                if let Some(r) = cfg["runtime"].as_str() {
-                    println!("  runtime: {r} ({})", cfg["why"].as_str().unwrap_or(""));
-                }
-                for reason in v["on_node"]["skipped"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                {
-                    println!("  skipped: {reason}");
-                }
-                let pick = &v["on_node"]["pick"];
-                if let Some(r) = pick["runtime"].as_str() {
-                    let report = if v["on_node"]["stale"] == true {
-                        "stale report"
-                    } else {
-                        "last report"
-                    };
-                    println!(
-                        "  runtime: {r} ({}, {report})",
-                        pick["why"].as_str().unwrap_or_default()
-                    );
-                }
-                if let Some(b) = cfg["backup"].as_str() {
-                    println!("  backup: {b}");
-                }
-                for m in v["on_node"]["missing"].as_array().into_iter().flatten() {
-                    println!(
-                        "  not on this node: {} (its runs cannot use it)",
-                        m.as_str().unwrap_or_default()
-                    );
-                }
+                print_explain(&v);
                 println!("  max_runs: {}", cfg["max_runs"]);
                 if let Some(m) = cfg["max_resumes"].as_u64() {
                     println!("  max_resumes: {m}");
@@ -4139,11 +4066,10 @@ fn bare_node(n: &str) -> &str {
     n.strip_prefix("node:").unwrap_or(n)
 }
 
-/// `axe rule explain`'s Stage 1 lines (nothing from a server before it).
-fn print_stage1(s: &Value) {
-    if s.is_null() {
-        return;
-    }
+/// `axe rule explain`'s flat list: the plan, then each (node, runtime)
+/// tuple with its status, the chosen one marked.
+fn print_explain(v: &Value) {
+    let p = &v["plan"];
     let list = |v: &Value| -> String {
         v.as_array()
             .into_iter()
@@ -4153,73 +4079,105 @@ fn print_stage1(s: &Value) {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    println!("  stage 1 (node):");
-    println!("    allowed nodes: {}", list(&s["allowed"]));
-    if let Some(p) = s["pinned"].as_str() {
+    println!("  allowed nodes: {}", list(&p["allowed"]));
+    if let Some(n) = p["pinned"].as_str() {
         println!(
-            "    pinned node: {} (holds there, never moves by itself)",
-            bare_node(p)
+            "  pinned node: {} (holds there, never moves by itself)",
+            bare_node(n)
         );
     }
-    if let Some(r) = s["requested"].as_str() {
-        println!("    requested node: {}", bare_node(r));
+    if let Some(n) = p["requested"].as_str() {
+        println!("  requested node: {}", bare_node(n));
     }
-    match s["rule"].as_str() {
-        Some(r) => println!(
-            "    on rule: {r}: --on {}",
-            list(&s["on"]).replace(", ", " --on ")
-        ),
-        None => println!("    on rule: none (allowed order)"),
+    // The node its config is resolved on: the chosen tuple's (else the
+    // first one's).
+    if let Some(node) = v["node"].as_str() {
+        let id = bare_node(node);
+        match v["on_node"]["runtimes"].as_array() {
+            Some(rs) => {
+                let names: Vec<&str> = rs.iter().filter_map(Value::as_str).collect();
+                let has = match names.is_empty() {
+                    true => "no runtimes".to_string(),
+                    false => names.join(", "),
+                };
+                println!("  node: {id} (runtimes: {has})");
+            }
+            None => println!("  node: {id} (no runtime report yet)"),
+        }
     }
-    let chain: Vec<String> = s["candidates"]
+    let layers: crate::runtime_config::Layers =
+        serde_json::from_value(v["layers"].clone()).unwrap_or_default();
+    if let Some(u) = &layers.uses {
+        println!("  use layer: {}", u.key());
+    }
+    let rule = layers.rule.as_ref().map_or("no rule".into(), |r| {
+        format!("{} owned by {}", r.key(), r.owner_name())
+    });
+    println!("  rule: {rule}");
+    let entries: Vec<String> = p["entries"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|c| {
-            let mut tags = vec![c["state"].as_str().unwrap_or("?").to_string()];
-            if let Some(m) = c["mode"].as_str() {
-                tags.push(m.to_string());
-            }
-            if c["healthy"] == false {
-                tags.push("no healthy runtime".into());
-            }
-            format!(
-                "{} ({})",
-                bare_node(c["node"].as_str().unwrap_or("?")),
-                tags.join(", ")
-            )
-        })
+        .filter_map(|u| serde_json::from_value::<crate::rule::Use>(u.clone()).ok())
+        .map(|u| u.to_string())
         .collect();
-    println!("    candidates: {}", chain.join(" -> "));
-    match s["chosen"].as_str() {
-        Some(n) => println!("    chosen: {}", bare_node(n)),
-        None if s["held"] == true => println!(
-            "    chosen: none: waiting for pinned node {}",
-            bare_node(s["pinned"].as_str().unwrap_or("?"))
+    println!("  use: {}", entries.join(", "));
+    if let Some(pin) = p["pin"].as_str() {
+        println!("  task agent: {pin} (first)");
+    }
+    println!("  tuples:");
+    let tuples = v["tuples"].as_array().cloned().unwrap_or_default();
+    if tuples.is_empty() {
+        println!("    none: no node or runtime it may use");
+    }
+    for t in &tuples {
+        let status = t["status"].as_str().unwrap_or("?");
+        let mut tags = vec![match t["why"].as_str() {
+            Some(why) => format!("{status}: {why}"),
+            None => status.to_string(),
+        }];
+        if t["session"] == true {
+            tags.push("session".into());
+        }
+        if let Some(m) = t["mode"].as_str() {
+            tags.push(m.to_string());
+        }
+        if t["draining"] == true {
+            tags.push("draining".into());
+        }
+        let mark = if t["chosen"] == true { "*" } else { " " };
+        println!(
+            "  {mark} {} ({}) from {}",
+            t["tuple"].as_str().unwrap_or("?"),
+            tags.join(", "),
+            t["entry"].as_str().unwrap_or("?")
+        );
+    }
+    match v["chosen"].as_str() {
+        Some(c) => println!("  chosen: {c}"),
+        None if p["held"] == true => println!(
+            "  chosen: none: waiting for pinned node {}",
+            bare_node(p["pinned"].as_str().unwrap_or("?"))
         ),
-        None => println!("    chosen: none: waiting for a candidate"),
+        None => println!("  chosen: none: it waits (the first live node with room holds it)"),
+    }
+    for m in v["on_node"]["missing"].as_array().into_iter().flatten() {
+        println!(
+            "  not on this node: {} (its runs cannot use it)",
+            m.as_str().unwrap_or_default()
+        );
     }
 }
 
-/// `#<id> priority <p> match <match> [on <n>, <m>] use <a>, <b> owner <owner|bot:x>`.
+/// `#<id> priority <p> match <match> use <a>, <b> owner <owner|bot:x>`.
 fn format_rule(r: &crate::rule::Rule) -> String {
     let uses: Vec<String> = r.uses.iter().map(ToString::to_string).collect();
-    let on = match r.on.is_empty() {
-        true => String::new(),
-        false => format!(
-            " on {}",
-            r.on.iter()
-                .map(|n| bare_node(n))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    };
     let uses = match uses.is_empty() {
         true => "-".to_string(),
         false => uses.join(", "),
     };
     format!(
-        "#{} priority {} match {}{on} use {uses} owner {}",
+        "#{} priority {} match {} use {uses} owner {}",
         r.id,
         r.priority,
         r.matcher,
@@ -5625,13 +5583,15 @@ enum BotCmd {
         #[arg(long)]
         notes_file: Option<PathBuf>,
         /// Switch the bot's runtime (an agent or runtime name, e.g. codex-1;
-        /// `axe runtimes list` lists them). Its session ends and the next run
-        /// starts fresh there; notes and wakes stay. Refused while it runs.
+        /// `axe runtimes list` lists them): its own rule (`bot=<name>`, `axe
+        /// rule list`) gets it first on each allowed node, in place of the
+        /// first choice. Its session ends and the next run starts fresh
+        /// there; notes and wakes stay. Refused while it runs.
         #[arg(long)]
         agent: Option<String>,
-        /// The runtime the bot runs on while its own (--agent, the primary)
-        /// is unhealthy, with a fresh session there; it goes back to the
-        /// primary once that is healthy. `none` clears it.
+        /// The runtime its rule tries next, right after its first choice, on
+        /// each allowed node (a fresh session there); `none` drops the
+        /// current one from its rule.
         #[arg(long)]
         backup: Option<String>,
         /// Add labels (repeat or comma-separate): its runs get the docs
@@ -5693,7 +5653,7 @@ enum BotCmd {
         #[arg(long)]
         home_context: Option<String>,
         /// Move it to a node (an active node id or `node:<id>`; its primary and backup
-        /// must be runtimes that node has;
+        /// must be runtimes that node has; its rule's tuples move along;
         /// the owner's alone). Its sessions reset, its tunnels close, its
         /// services follow, and a wake tells it it moved. Refused while it
         /// runs unless --stop
@@ -5705,7 +5665,7 @@ enum BotCmd {
         /// Allow it on another node too (repeatable, in order, after the
         /// ones it has; after --node when both are given: `--node A
         /// --allow-node B` is A then B). Its work runs only on its allowed
-        /// nodes, the first preferred unless an --on rule orders them. The
+        /// nodes: a bare `--use` entry expands over them in this order. The
         /// owner's alone
         #[arg(long = "allow-node", value_name = "ID")]
         allow_node: Vec<String>,
@@ -5754,11 +5714,11 @@ enum BotCmd {
         #[arg(long)]
         goal: Option<String>,
         /// The harness, model and effort of the run that takes it, as `axe
-        /// task add --use`; it lifts the bot's primary for that run
+        /// task add --use`; its entries go first for that run
         #[arg(long = "use", value_name = "HARNESS[:MODEL[:EFFORT]]", help = use_help())]
         uses: Vec<String>,
         /// The node the run that takes it runs on: one of the bot's allowed
-        /// nodes (default: Stage 1 picks, `axe rule explain --bot`)
+        /// nodes (default: its first usable tuple, `axe rule explain --bot`)
         #[arg(long, value_name = "ID")]
         node: Option<String>,
         /// The context it runs in (default: inside a run of this bot, the
@@ -8812,18 +8772,22 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             }
             if let Some(want) = backup.as_deref().map(str::trim) {
                 let want = (!matches!(want, "" | "none")).then_some(want);
-                // A server from before backups ignores the field.
-                if b.backup.as_deref() != want {
+                // A server from before backups ignores the field. Clearing
+                // it leaves the next runtime the bot's rule names, if any.
+                if want.is_some() && b.backup.as_deref() != want {
                     anyhow::bail!(
                         "the server did not set the backup; it predates `bot set --backup`"
                     );
                 }
-                match want {
-                    Some(n) => println!(
-                        "bot {name}: backup runtime {n}; used only while {} is unhealthy",
+                match (want, b.backup.as_deref()) {
+                    (Some(n), _) => println!(
+                        "bot {name}: backup runtime {n}; tried right after {}",
                         b.agent
                     ),
-                    None => println!("bot {name}: no backup runtime"),
+                    (None, Some(next)) => println!(
+                        "bot {name}: backup removed; its rule tries {next} next"
+                    ),
+                    (None, None) => println!("bot {name}: no backup runtime"),
                 }
             }
             // A server from before per-bot rotation ignores the field.

@@ -366,12 +366,14 @@ pub(super) fn migrate_plan(
     let mut plan = vec![];
     for (b, config) in bots {
         let on = super::runtimes_on_node(st, &target, &config);
-        let wants: Vec<String> = config
-            .runtime
-            .iter()
-            .chain(config.backup.iter())
-            .cloned()
-            .collect();
+        // The runtimes its tuples name (the harness entries are checked as
+        // `missing` below).
+        let mut wants: Vec<String> = vec![];
+        for u in config.uses.iter().filter(|u| u.names_runtime()) {
+            if !wants.contains(&u.harness) {
+                wants.push(u.harness.clone());
+            }
+        }
         let mut problems: Vec<String> = vec![];
         let mut missing: Vec<String> = vec![];
         if on["runtimes"].is_null() {
@@ -379,9 +381,7 @@ pub(super) fn migrate_plan(
                 "node {to} has not reported its runtimes since the server started: start it first"
             ));
         } else {
-            // Its primary and backup as a single move checks them, plus any
-            // `use` entries from its matching rule (including `bot=<name>`
-            // fallback entries).
+            // Every runtime its tuples name, plus the harness entries.
             for r in &wants {
                 if let Err(e) = super::bot_runtime_ok(st, &target, r) {
                     missing.push(r.clone());

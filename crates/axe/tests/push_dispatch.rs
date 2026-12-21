@@ -202,6 +202,25 @@ impl Node {
         }
     }
 
+    /// Reports runtimes `list` (name, healthy) to the server, as a node's
+    /// admission report does.
+    fn report_runtimes(&self, srv: &Server, list: &[(&str, bool)]) {
+        let runtimes: Vec<Value> = list
+            .iter()
+            .map(|(name, healthy)| {
+                json!({"name": name, "harness": "claude-code", "agent": "claude",
+                    "healthy": healthy, "state": if *healthy { "ok" } else { "needs_login" }})
+            })
+            .collect();
+        post(
+            srv,
+            "/api/dispatcher/admission",
+            json!({"id": self.id, "generation": self.generation,
+                "admission": {"runtimes": {"list": runtimes}}}),
+        )
+        .unwrap();
+    }
+
     fn answer(&mut self, q: &Value, status: &str) {
         self.send(json!({"rid":q["rid"],"status":status}));
     }
@@ -635,9 +654,10 @@ fn a_silent_server_makes_the_node_self_fence_its_bot_runs() {
     wait("the run ended fenced", 60, || fenced(&srv, 1));
 }
 
-/// Phase 2 (store doc §2, OD-2, OD-3): a bot allowed on two nodes goes to
-/// the first with room, in allowed order, then in the order an owner's
-/// `--on` rule gives; a fresh task spills over to the next node; a task
+/// OD-2, OD-3 with tuple rules: a bot allowed on two nodes goes to the first
+/// with room, in allowed order, then in the order its rule's (node, runtime)
+/// tuples give, falling over to the next node when every runtime on one is
+/// out; a fresh task spills over to the next node; a task
 /// pinned to a node waits for it, never moves, and once that node has been
 /// offline past the pinned-offline time it is escalated (`runtime`) naming
 /// `--unpin-node --reset-session`, which lets it go elsewhere.
@@ -676,20 +696,36 @@ fn work_spills_over_its_allowed_nodes_and_a_pinned_task_holds() {
     n2.telemetry(0, 0);
     n1.telemetry(0, 1);
     assert!(n1.gets("dispatch_bot", 10).is_some(), "n1 first");
-    // ...until the owner orders them with an --on rule.
+    // ...until a rule lists its (node, runtime) tuples: n2's first.
+    for n in [&n1, &n2] {
+        n.report_runtimes(&srv, &[("botrun", true)]);
+    }
     srv.ok(&[
-        "rule", "add", "--match", "bot=b1", "--on", "n2", "--on", "n1",
+        "rule",
+        "add",
+        "--match",
+        "bot=b1",
+        "--use",
+        "n2/botrun",
+        "--use",
+        "n1/botrun",
     ]);
     n1.telemetry(0, 1);
     n2.telemetry(0, 1);
     let explain = srv.ok(&["rule", "explain", "--bot", "b1"]);
-    assert!(
-        explain.contains("candidates: n2 (live, push) -> n1 (live, push)"),
-        "{explain}"
-    );
-    assert!(explain.contains("chosen: n2"), "{explain}");
+    assert!(explain.contains("* n2/botrun (live) from n2/botrun"), "{explain}");
+    // n1's status (live or full) follows its last offer; it comes second.
+    assert!(explain.contains("  n1/botrun ("), "{explain}");
+    assert!(explain.contains("chosen: n2/botrun"), "{explain}");
     assert!(n2.gets("dispatch_bot", 10).is_some(), "n2 first now");
-    // A bot's own --on rule is refused (OD-1).
+    // Every runtime on n2 out: it falls over to n1's tuple.
+    n2.report_runtimes(&srv, &[("botrun", false)]);
+    let explain = srv.ok(&["rule", "explain", "--bot", "b1"]);
+    assert!(explain.contains("  n2/botrun (out: "), "{explain}");
+    assert!(explain.contains("chosen: n1/botrun"), "{explain}");
+    assert!(n1.gets("dispatch_bot", 10).is_some(), "n1 when n2 is out");
+    n2.report_runtimes(&srv, &[("botrun", true)]);
+    // The bot may list tuples on its own allowed nodes itself.
     let bot_key = {
         let c = axe::db::open(&srv.db).unwrap();
         axe::iam::mint(
@@ -707,8 +743,8 @@ fn work_spills_over_its_allowed_nodes_and_a_pinned_task_holds() {
     };
     let r = ureq::post(&format!("{}/api/rules", srv.url))
         .set("Authorization", &format!("Bearer {bot_key}"))
-        .send_json(json!({"rule":{"match":{"bot":"b1"},"on":["n1"]}}));
-    assert!(matches!(r, Err(ureq::Error::Status(403, _))), "{r:?}");
+        .send_json(json!({"rule":{"match":{"bot":"b1"},"use":[{"node":"n1","harness":"botrun"}]}}));
+    assert!(r.is_ok(), "{r:?}");
     // A fresh task of the bot spills over from a full n1 to n2.
     n1.telemetry(0, 0);
     n2.telemetry(0, 0);

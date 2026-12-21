@@ -544,13 +544,16 @@ fn wake_hold(st: &State, b: &bot::Bot) -> serde_json::Value {
     let list = runtimes["runtimes"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
+    // Its list as that node gets it (tuples elsewhere dropped).
     let rule_uses = {
         let conn = st.conn();
-        crate::rule::bot_subject(&conn, &b.name)
-            .ok()
-            .and_then(|s| {
-                let rules = crate::rule::list(&conn).ok()?;
-                crate::rule::select(&rules, &s).map(|r| r.uses.clone())
+        crate::runtime_config::Layers::of_bot_on(&conn, &b.name, Some(node))
+            .map(|l| {
+                crate::runtime_config::RuntimeConfig::resolve(
+                    &l,
+                    crate::runtime_config::Limits::ANY,
+                )
+                .uses
             })
             .unwrap_or_default()
     };
@@ -565,7 +568,8 @@ fn wake_hold(st: &State, b: &bot::Bot) -> serde_json::Value {
 }
 
 /// The node's runtimes ([`crate::runtime::view`]) with each one's uses:
-/// the bots on that node it is primary, backup, or rule fallback of, and
+/// the bots on that node it is the first choice (primary), the next named
+/// runtime (backup) or a later entry (fallback) of in their lists, and
 /// `tasks` when selection rules pick its harness for tasks (no rule: claude-code).
 fn runtimes_view(st: &State) -> serde_json::Value {
     let mut v = crate::runtime::view(&st.admission());
@@ -576,16 +580,18 @@ fn runtimes_view(st: &State) -> serde_json::Value {
             crate::rule::list(&conn).unwrap_or_default(),
         )
     };
-    // Each bot's primary, backup, and rule fallbacks, and the harnesses tasks
-    // may run on, as the resolver gives them (`runtime_config`).
-    use crate::runtime_config::{BotLayer, Layers, Limits, RuntimeConfig};
+    // Each bot's list on this node, and the harnesses tasks may run on, as
+    // the resolver gives them (`runtime_config`).
+    use crate::runtime_config::{Layers, Limits, RuntimeConfig};
     let limits = Limits::of(&st.cfg, &[], None);
     // A runtime serves only the bots on its own node.
     let here = st.report_node().map(|id| node_bind::of_dispatcher(&id));
     let bots: Vec<(String, String, Option<String>, Vec<crate::rule::Use>)> = bots
         .into_iter()
         .filter(|b| match (b.node.as_deref(), here.as_deref()) {
-            (Some(n), Some(h)) => n == h || n == node_bind::DEFAULT,
+            (Some(n), Some(h)) => {
+                n == h || n == node_bind::DEFAULT || b.allowed_nodes.iter().any(|a| a == h)
+            }
             _ => true,
         })
         .map(|b| {
@@ -595,24 +601,17 @@ fn runtimes_view(st: &State) -> serde_json::Value {
                 repos: b.repos.clone().unwrap_or_default(),
                 ..Default::default()
             };
-            let matched = crate::rule::select(&rules, &subject).cloned();
             let l = Layers {
-                rule: matched,
-                bot: Some(BotLayer {
-                    name: b.name.clone(),
-                    primary: b.agent,
-                    backup: b.backup,
-                    session_agent: b.session_agent,
-                }),
+                rule: crate::rule::select(&rules, &subject).cloned(),
                 ..Default::default()
+            }
+            .on(here.as_deref());
+            // Only a matched rule names fallbacks, not the built-in default.
+            let uses = match l.rule {
+                Some(_) => RuntimeConfig::resolve(&l, limits).uses,
+                None => vec![],
             };
-            let c = RuntimeConfig::resolve(&l, limits);
-            (
-                b.name,
-                c.runtime.unwrap_or_default(),
-                c.backup,
-                c.rule_uses.unwrap_or_default(),
-            )
+            (b.name, b.agent, b.backup, uses)
         })
         .collect();
     let task_rules: Vec<Layers> = match rules.is_empty() {
@@ -743,48 +742,90 @@ fn with_spend(st: &State, view: &mut serde_json::Value) {
     }
 }
 
-/// A rule scoped to a bot uses its node's report. A shared rule can
-/// name a runtime on any node, and skips it on nodes that lack it.
+/// The runtimes a rule is checked against, each tagged with its node
+/// (`node`: the node id): a rule scoped to a bot (owning it, or matching
+/// `owner=bot:<b>` / `bot=<b>`) uses its allowed nodes' reports, a shared
+/// rule every node's. An explicit `node/runtime` tuple must name an
+/// enrolled node, within the bot's allowed nodes for a scoped rule (the G3
+/// ceiling: a bot writes tuples only on its own allowed nodes); a bot's own
+/// rule uses only runtimes its nodes have and are enabled.
 fn rule_runtimes(
     st: &State,
     owner: Option<&str>,
     rule: &crate::rule::NewRule,
 ) -> Result<Vec<serde_json::Value>> {
+    let scope = owner
+        .or(rule.matcher.owner.as_deref())
+        .and_then(|o| o.strip_prefix("bot:"))
+        .or(rule.matcher.bot.as_deref());
+    let allowed: Option<Vec<String>> = match scope {
+        Some(b) => Some(node_bind::allowed(&st.conn(), b)?),
+        None => None,
+    };
+    for u in rule.uses.iter().filter(|u| u.is_tuple()) {
+        let id = u.node.as_deref().unwrap_or_default();
+        let n = node_bind::of_dispatcher(id);
+        if node_bind::state(&st.conn(), id)?.is_none_or(|s| s == "removed") {
+            return Err(HttpError(
+                400,
+                format!("use {u}: no enrolled node {id} (see axe node list)"),
+            )
+            .into());
+        }
+        if let (Some(b), Some(a)) = (scope, &allowed) {
+            if !a.iter().any(|x| *x == n || x == node_bind::DEFAULT) {
+                let shown: Vec<&str> = a
+                    .iter()
+                    .map(|x| node_bind::dispatcher_of(x).unwrap_or(x))
+                    .collect();
+                return Err(HttpError(
+                    403,
+                    format!(
+                        "use {u}: node {id} is not one of bot {b}'s allowed nodes ({}); \
+                         allowing a node is the owner's (`axe bot set {b} --allow-node {id}`)",
+                        shown.join(", ")
+                    ),
+                )
+                .into());
+            }
+        }
+    }
     if owner.is_none() && rule.uses.iter().all(|u| crate::harness::known(&u.harness)) {
         return Ok(vec![]);
     }
-    let node = if let Some(n) = &rule.matcher.node {
-        // A node= rule is checked on that node; a bot's only on one of its
-        // allowed nodes (OD-1).
-        let n = node_bind::parse_placement(n)?;
-        if let Some(o) = owner {
-            node_bind::check_allowed(&node_bind::owner_nodes(&st.conn(), Some(o))?, &n)?;
+    let nodes: Vec<String> = match &allowed {
+        Some(a) => a.clone(),
+        None => {
+            let reports = st.admission.lock().unwrap_or_else(|e| e.into_inner());
+            reports
+                .keys()
+                .map(|k| node_bind::of_dispatcher(k))
+                .collect()
         }
-        n
-    } else if let Some(o) = owner.or(rule.matcher.owner.as_deref()) {
-        node_bind::owner_node(&st.conn(), Some(o))?
-    } else if let Some(bot) = &rule.matcher.bot {
-        node_bind::bot_node(&st.conn(), bot)?
-    } else {
-        let reports = st.admission.lock().unwrap_or_else(|e| e.into_inner());
-        return Ok(reports
-            .values()
-            .flat_map(|(v, _)| {
-                v["runtimes"]["list"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .cloned()
-            })
-            .collect());
     };
-    let view = crate::runtime::view(&st.node_admission(&node));
-    let list = view["runtimes"].as_array().cloned().unwrap_or_default();
+    let mut list: Vec<serde_json::Value> = Vec::new();
+    let mut reported = false;
+    for n in &nodes {
+        let view = crate::runtime::view(&st.node_admission(n));
+        reported |= !view["report_age_seconds"].is_null();
+        let id = node_bind::dispatcher_of(n).unwrap_or(n);
+        for mut r in view["runtimes"].as_array().cloned().unwrap_or_default() {
+            r["node"] = json!(id);
+            list.push(r);
+        }
+    }
     let Some(owner) = owner else { return Ok(list) };
-    let shown = node_shown(&node);
+    let shown = nodes
+        .iter()
+        .map(|n| node_shown(n))
+        .collect::<Vec<_>>()
+        .join(", ");
     let usable = |r: &serde_json::Value| r["pending"] != true && r["state"] != "disabled";
     for u in &rule.uses {
-        let fits = |r: &serde_json::Value| crate::runtime::listed_serves(r, u);
+        let on = |r: &serde_json::Value| u.node.as_deref().is_none_or(|n| r["node"] == n);
+        let fits = |r: &serde_json::Value| {
+            on(r) && axe_core::placement::runtimes_of(std::slice::from_ref(r), u).len() == 1
+        };
         if list.iter().any(|r| fits(r) && usable(r)) {
             continue;
         }
@@ -798,7 +839,7 @@ fn rule_runtimes(
                     "disabled"
                 }
             ),
-            None if view["report_age_seconds"].is_null() => format!(
+            None if !reported => format!(
                 "{shown} has not reported its runtimes since the server started, so no \
                  runtime is known for {u}"
             ),
@@ -811,7 +852,7 @@ fn rule_runtimes(
             403,
             format!(
                 "{owner} may not add this rule: {why}; a bot's rule uses only runtimes its \
-                 node has and are enabled (`axe runtimes list --node ID`), and adding or \
+                 nodes have and are enabled (`axe runtimes list --node ID`), and adding or \
                  enabling one is the owner's: ask the owner"
             ),
         )
@@ -919,8 +960,8 @@ fn bot_runtime_ok(st: &State, node: &str, name: &str) -> Result<()> {
 
 /// What node `node` has of resolved `config` (`axe rule explain`):
 /// `runtimes`, the names it reports (`null` without a report), and
-/// `missing`, each pinned runtime or `use` entry it cannot serve, the same
-/// checks as [`bot_runtime_ok`] and [`rule_runtimes`].
+/// `missing`, each pinned runtime or `use` entry it cannot serve (none of
+/// its runtimes, or only disabled ones).
 fn runtimes_on_node(
     st: &State,
     node: &str,
@@ -934,226 +975,91 @@ fn runtimes_on_node(
     let mut missing: Vec<String> = config
         .runtime
         .iter()
-        .chain(config.backup.iter())
         .filter(|n| crate::runtime::resolve_listed(&list, n).is_none())
         .cloned()
         .collect();
-    // Preview fresh selection from the last heartbeat. The node makes
-    // the final choice with live load and health at claim time.
-    let mut pick = None;
-    let mut skipped = Vec::new();
-    let ready_for = |r: &serde_json::Value, u: &crate::rule::Use| {
-        r["healthy"] == true
-            && u.provider().is_none_or(|p| {
-                r["providers"].as_array().into_iter().flatten().any(|key| {
-                    key["id"] == p.id
-                        && matches!(key["state"].as_str(), None | Some("ok" | "unchecked"))
-                })
-            })
-    };
-    if let Some(primary) = config.runtime.as_deref() {
-        let primary_rt = crate::runtime::resolve_listed(&list, primary);
-        let primary_ok = primary_rt.is_some_and(|r| r["healthy"] == true);
-        if !primary_ok {
-            if let Some(p) = primary_rt {
-                skipped.push(format!(
-                    "{} {}",
-                    p["name"].as_str().unwrap_or(primary),
-                    p["state"].as_str().unwrap_or("unhealthy")
-                ));
-            }
-            if let Some(b) = config.backup.as_deref() {
-                if let Some(k) = crate::runtime::resolve_listed(&list, b) {
-                    if k["healthy"] == true {
-                        pick = Some(json!({
-                            "runtime": k["name"],
-                            "why": format!("bot backup ({primary} unhealthy)"),
-                        }));
-                    } else {
-                        skipped.push(format!(
-                            "{} {}",
-                            k["name"].as_str().unwrap_or(b),
-                            k["state"].as_str().unwrap_or("unhealthy")
-                        ));
-                    }
-                }
-            }
-        }
-        if let Some(uses) = config.rule_uses.as_deref() {
-            for u in uses {
-                let fit: Vec<_> = list
-                    .iter()
-                    .filter(|r| r["pending"] != true && crate::runtime::listed_serves(r, u))
-                    .collect();
-                if fit.iter().all(|r| r["state"] == "disabled") {
-                    let s = u.to_string();
-                    if !missing.contains(&s) {
-                        missing.push(s);
-                    }
-                }
-                if primary_ok || pick.is_some() {
-                    continue;
-                }
-                let sticky = config.session_agent.as_deref().and_then(|sa| {
-                    fit.iter()
-                        .copied()
-                        .find(|r| r["name"] == sa && ready_for(r, u))
-                });
-                if let Some(r) = sticky.or_else(|| {
-                    fit.iter()
-                        .copied()
-                        .filter(|r| ready_for(r, u))
-                        .min_by_key(|r| (r["in_use"].as_u64().unwrap_or(0), r["name"].as_str()))
-                }) {
-                    pick = Some(json!({
-                        "runtime": r["name"],
-                        "why": format!("{} ({primary} unhealthy)", config.rule_key),
-                    }));
-                } else if fit.is_empty() {
-                    skipped.push(format!("{u} unavailable on this node"));
-                } else {
-                    for r in fit {
-                        let rname = r["name"].as_str().unwrap_or("?");
-                        let state = if r["healthy"] == true {
-                            "provider unavailable"
-                        } else {
-                            r["state"].as_str().unwrap_or("unhealthy")
-                        };
-                        let entry = format!("{rname} {state}");
-                        if !skipped.contains(&entry) {
-                            skipped.push(entry);
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        for u in &config.uses {
-            let fit: Vec<_> = list
-                .iter()
-                .filter(|r| r["pending"] != true && crate::runtime::listed_serves(r, u))
-                .collect();
-            if fit.iter().all(|r| r["state"] == "disabled") {
-                missing.push(u.to_string());
-            }
-            if pick.is_some() {
-                continue;
-            }
-            if let Some(r) = fit
-                .iter()
-                .copied()
-                .filter(|r| ready_for(r, u))
-                .min_by_key(|r| (r["in_use"].as_u64().unwrap_or(0), r["name"].as_str()))
-            {
-                let why = if crate::harness::known(&u.harness) {
-                    format!("least-used healthy runtime for {u}")
-                } else {
-                    format!("first healthy entry, {u}")
-                };
-                pick = Some(json!({"runtime":r["name"],"why":why}));
-            } else if fit.is_empty() {
-                skipped.push(format!("{u} unavailable on this node"));
-            } else {
-                for r in fit {
-                    let state = if r["healthy"] == true {
-                        "provider unavailable"
-                    } else {
-                        r["state"].as_str().unwrap_or("unhealthy")
-                    };
-                    skipped.push(format!("{} {state}", r["name"].as_str().unwrap_or("?")));
-                }
+    for u in &config.uses {
+        let fit = axe_core::placement::runtimes_of(&list, u);
+        if fit.iter().all(|r| r["state"] == "disabled") {
+            let s = u.to_string();
+            if !missing.contains(&s) {
+                missing.push(s);
             }
         }
     }
     let names: Vec<&str> = list.iter().filter_map(|r| r["name"].as_str()).collect();
-    json!({"runtimes": names, "missing": missing, "pick": pick, "skipped": skipped, "stale":view["stale"]})
+    json!({"runtimes": names, "missing": missing, "stale": view["stale"]})
 }
 
-/// A task's or bot's resolved runtime config, before runtime health
-/// (`runtime_config`; the node config's limits as this server reads them),
-/// and what its node has of it: `axe rule explain` (`rule.explain`).
+/// A task's or bot's flat selection (`axe rule explain`, `rule.explain`):
+/// its plan (allowed nodes, constraints, walk list), every (node, runtime)
+/// tuple in order with its status (`live`, `offline`, `full`, `out`,
+/// `filtered`, each with why) and the chosen one, and the resolved config
+/// on the chosen node (the node config's limits as this server reads
+/// them).
 fn runtime_config_view(
     st: &State,
     task: Option<i64>,
     bot: Option<&str>,
 ) -> Result<serde_json::Value> {
     use crate::runtime_config::{Layers, Limits, RuntimeConfig};
-    // Stage 1 (store doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md
-    // §2.4): the candidate nodes in order, each one's state.
-    let stage1 = {
+    let (plan, kind) = {
         let conn = st.conn();
-        let rules = crate::rule::list(&conn)?;
-        let nodes = axe_core::placement::nodes(&conn)?;
         match (task, bot) {
-            (Some(id), None) => axe_core::placement::for_task(&conn, id, &rules, &nodes)?,
-            (None, Some(b)) => axe_core::placement::for_bot(&conn, b, &rules, &nodes)?,
+            (Some(id), None) => (axe_core::placement::for_task(&conn, id)?, lease_kind(true)),
+            (None, Some(b)) => (axe_core::placement::for_bot(&conn, b)?, lease_kind(false)),
             _ => bail!("give exactly one of task or bot"),
         }
     };
-    let live = node_link::connected(st);
-    let said = st.node.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let now = remote::epoch();
-    let mut chosen: Option<String> = None;
-    let mut candidates = Vec::new();
-    for cand in &stage1.candidates {
-        let id = node_link::for_work(st, cand);
-        let lifecycle = id
-            .as_deref()
-            .and_then(|i| node_bind::state(&st.conn(), i).ok().flatten());
-        let connected = id.as_deref().is_some_and(|i| live.iter().any(|l| l == i));
-        let mode = id.as_deref().and_then(|i| said.get(i)).map(|n| {
-            if n["push_dispatch"] == true {
-                "push"
-            } else {
-                "pull"
+    let push = scheduler::push_nodes(st);
+    let res = scheduler::resolve(st, &push, &plan, kind, now)?;
+    let tuples: Vec<serde_json::Value> = res
+        .tuples
+        .iter()
+        .zip(&res.status)
+        .enumerate()
+        .map(|(i, (t, status))| {
+            let seen = res.seen.get(&t.node);
+            let mut v = json!({
+                "tuple": t.label(),
+                "node": t.node,
+                "runtime": t.runtime,
+                "entry": t.entry.to_string(),
+                "chosen": res.chosen == Some(i),
+            });
+            // `status` (live, offline, full, out, filtered) and its `why`.
+            if let Ok(serde_json::Value::Object(s)) = serde_json::to_value(status) {
+                for (k, x) in s {
+                    v[k] = x;
+                }
             }
-        });
-        let state = match (connected, lifecycle.as_deref()) {
-            (_, Some("removed")) => "removed",
-            (false, _) => "offline",
-            (true, Some("draining")) => "draining",
-            (true, _) => "live",
-        };
-        // Stage 2's health on it, by its last runtime report.
-        let layers = {
-            let conn = st.conn();
-            match (task, bot) {
-                (Some(t), _) => Layers::of_task_on(&conn, t, Some(cand))?,
-                (_, Some(b)) => Layers::of_bot_on(&conn, b, Some(cand))?,
-                _ => unreachable!(),
+            if t.session {
+                v["session"] = json!(true);
             }
-        };
-        let c = RuntimeConfig::resolve(
-            &layers,
-            Limits {
-                max_runs: 1,
-                max_resumes: None,
-            },
-        );
-        let view = crate::runtime::view(&st.node_admission(cand));
-        let pins: Vec<&str> = c
-            .runtime
-            .iter()
-            .chain(c.backup.iter())
-            .map(String::as_str)
-            .collect();
-        let uses = c.rule_uses.clone().unwrap_or_else(|| c.uses.clone());
-        let healthy = view["runtimes"]
-            .as_array()
-            .and_then(|list| crate::runtime::can_run(list, &pins, &uses, now));
-        // Draining nodes still run bot wakes (a soft drain).
-        let takes = state == "live" || (state == "draining" && bot.is_some());
-        if chosen.is_none() && takes && healthy != Some(false) {
-            chosen = Some(cand.clone());
-        }
-        candidates.push(json!({"node": cand, "state": state, "mode": mode, "healthy": healthy}));
-    }
+            if seen.is_some_and(|s| s.pull) {
+                v["mode"] = json!("pull");
+            }
+            if seen.is_some_and(|s| s.draining) {
+                v["draining"] = json!(true);
+            }
+            v
+        })
+        .collect();
+    let chosen = res.chosen.map(|i| res.tuples[i].clone());
     let (layers, limits, node) = {
         let conn = st.conn();
-        // Stage 2 on the node Stage 1 picks now (else its first candidate).
+        // The config on the chosen tuple's node (else the first one's).
         let node = chosen
-            .clone()
-            .or_else(|| stage1.candidates.first().cloned())
+            .as_ref()
+            .map(|t| t.node.clone())
+            .or_else(|| {
+                res.tuples
+                    .iter()
+                    .find(|t| t.filtered.is_none())
+                    .map(|t| t.node.clone())
+            })
+            .or_else(|| plan.nodes.first().cloned())
             .unwrap_or_else(|| node_bind::UNBOUND.to_string());
         match (task, bot) {
             (Some(id), None) => {
@@ -1174,13 +1080,23 @@ fn runtime_config_view(
     };
     let config = RuntimeConfig::resolve(&layers, limits);
     let on_node = runtimes_on_node(st, &node, &config);
-    let mut stage1 = serde_json::to_value(&stage1)?;
-    stage1["candidates"] = json!(candidates);
-    stage1["chosen"] = json!(chosen);
-    Ok(
-        json!({"layers": layers, "config": config, "node": node, "on_node": on_node,
-        "stage1": stage1}),
-    )
+    Ok(json!({
+        "plan": plan,
+        "tuples": tuples,
+        "chosen": chosen.as_ref().map(|t| t.label()),
+        "layers": layers,
+        "config": config,
+        "node": node,
+        "on_node": on_node,
+    }))
+}
+
+/// The lease kind of a task (`true`) or bot.
+fn lease_kind(task: bool) -> &'static str {
+    match task {
+        true => axe_core::lease::TASK,
+        false => axe_core::lease::BOT,
+    }
 }
 
 /// The service layer's view of this server ([`axe_service::Host`]).

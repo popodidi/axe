@@ -5629,7 +5629,6 @@ mod tests {
                 matcher.set(p).unwrap();
             }
             Rule {
-                on: Vec::new(),
                 id,
                 matcher,
                 uses: uses.split(' ').map(|u| u.parse().unwrap()).collect(),

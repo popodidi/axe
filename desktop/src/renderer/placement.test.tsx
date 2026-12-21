@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 /**
- * Two-stage placement on the real App and MockApi (task 4143; store doc
- * harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §2.4, §6.2),
- * read-only: a bot allowed on two nodes shows the nodes its next wake tries
- * in the status line (`mac offline → vm live now`, the generated id named by
- * its host); a bot on one node shows nothing (single-node parity); the
+ * Placement on the real App and MockApi, read-only: a bot allowed on two
+ * nodes shows the (node, runtime) tuples its next wake tries in the status
+ * line (`mac/claude-1 offline → vm/claude-1 live now`, the generated id named
+ * by its host); a bot on one node shows nothing (single-node parity); the
  * placement is read from `getPlacement` and has no controls.
  */
 import { within } from "@testing-library/react";
@@ -23,28 +22,25 @@ function twoNodes() {
   api.bots = api.bots.map((b) => (b.name === "cos" ? { ...b, allowed_nodes: ["node:mac", `node:${VM}`] } : { ...b, allowed_nodes: ["node:mac"] }));
   api.placements.set("bot:cos", {
     layers: [],
-    stage1: {
-      allowed: ["node:mac", `node:${VM}`],
-      candidates: [
-        { node: "node:mac", state: "offline", mode: "push", healthy: null },
-        { node: `node:${VM}`, state: "live", mode: "push", healthy: true },
-      ],
-      held: false,
-      chosen: `node:${VM}`,
-    },
+    plan: { allowed: ["node:mac", `node:${VM}`], held: false, source: "rule:3 (bot=cos)" },
+    tuples: [
+      { tuple: "mac/claude-1", node: "node:mac", runtime: "claude-1", entry: "claude-code", status: "offline", chosen: false },
+      { tuple: `${VM}/claude-1`, node: `node:${VM}`, runtime: "claude-1", entry: "claude-code", status: "live", chosen: true },
+    ],
+    chosen: `${VM}/claude-1`,
   });
   return api;
 }
 
 describe("bot placement in the status line", () => {
-  it("shows the nodes a multi-node bot's next wake tries, the one it picks now marked", async () => {
+  it("shows the tuples a multi-node bot's next wake tries, the one it picks now marked", async () => {
     const api = twoNodes();
     mountApp(api);
     await eventually(() => expect(document.querySelector('[data-testid="bot-placement"]')).toBeTruthy());
     const line = document.querySelector<HTMLElement>('[data-testid="bot-placement"]')!;
     const chain = within(line).getByRole("list", { name: "cos's next wake tries" });
-    expect(within(chain).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["macoffline", "vmlivenow"]);
-    expect(chain.querySelector('[aria-current="true"]')?.getAttribute("data-node")).toBe(VM);
+    expect(within(chain).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["mac/claude-1offline", "vm/claude-1livenow"]);
+    expect(chain.querySelector('[aria-current="true"]')?.getAttribute("data-node")).toBe(`${VM}/claude-1`);
     expect(line.textContent).not.toContain(VM);
     expect(within(line).queryAllByRole("button")).toHaveLength(0);
     expect(api.calls.some((c) => c.method === "getPlacement" && JSON.stringify(c.args) === JSON.stringify([{ bot: "cos" }]))).toBe(true);

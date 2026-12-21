@@ -70,15 +70,16 @@ export { StateBadge, Facts, Chips, PaneSection, type Tone, type Fact } from "./c
 export { StoreFacts } from "./components/store-facts";
 export { NodeChain, type ChainNode } from "./components/node-chain";
 export {
-  stage1From,
+  placementFrom,
+  chosenNode,
   nodeIdOf,
-  onTargetText,
   taskNodeOf,
   waitingFor,
   type NodeLink,
-  type Stage1Candidate,
-  type Stage1View,
+  type PlacementView,
   type TaskNodeHow,
+  type TupleItem,
+  type TupleStatus,
 } from "./lib/placement";
 export {
   codeLanguage,

@@ -46,9 +46,9 @@ fn drops(c: &rusqlite::Connection, name: &str) -> Vec<Value> {
 fn two_bots(srv: &Server) -> (rusqlite::Connection, String, String) {
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
-          VALUES('a','x','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z','node:default'),
-                ('b','x','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z','node:default');
+        "INSERT INTO bots(name, state, created_at, updated_at, node)
+          VALUES('a','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z','node:default'),
+                ('b','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z','node:default');
          INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
           VALUES(1,'x','fresh','c','d','g','2026-12-11T00:00:00Z'),
                 (2,'x','fresh','c','d','g','2026-12-11T00:00:00Z');",

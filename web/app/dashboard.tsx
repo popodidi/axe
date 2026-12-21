@@ -180,7 +180,7 @@ type Snapshot = {
 let userNavigation = false;
 /**
  * A task row's node (task 4143): `waiting for <node>` while it is pending on
- * a node that is not live, else its node, `auto` when Stage 1 picks among
+ * a node that is not live, else its node, `auto` when its tuples pick among
  * its bot's allowed nodes at dispatch, `-` for no bot.
  */
 function TaskNodeCell({

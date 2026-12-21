@@ -336,13 +336,11 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// The runtime of bot `name`'s next run: its primary (the bot's agent)
-    /// while healthy, else its backup ([`bot::Bot::backup`]) while healthy,
-    /// else none (its wakes wait). A run on another runtime than its
-    /// session's starts a fresh session (`spawn_bot`), so moving to the
-    /// backup and back each start fresh; notes carry over. A stored rule
-    /// naming the bot only sets the model and effort of the picked runtime's
-    /// harness ([`crate::runtime_config`]).
+    /// The runtime of bot `name`'s next run: the first entry of its list
+    /// (the rule naming it, projected onto this node) a healthy runtime
+    /// runs, its session's runtime first; else none (its wakes wait). A run
+    /// on another runtime than its session's starts a fresh session
+    /// (`spawn_bot`); notes carry over.
     /// Also returns the resolved config, which says whether the bot's voice
     /// messages are transcribed and gives the run's bot arguments.
     pub(super) fn bot_pick(

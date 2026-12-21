@@ -2,9 +2,9 @@
 // Settings' cross-node sections (multi-node phase 3, task 3644; store doc
 // harvis/docs/decisions/axe-multi-node-ux.md): Runtimes grouped by node
 // (task 3724, replacing the nodes x harnesses matrix) and Rules
-// (each selection rule's match, the nodes it orders (`--on`, task 4143),
-// what it selects, the bot and nodes it runs on and whether a node has a
-// ready runtime for it). Read-only.
+// (each selection rule's match, its ordered (node, runtime) entries, the
+// bot and nodes it runs on and whether a node has a ready runtime for it).
+// Read-only.
 import { useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
@@ -14,13 +14,12 @@ import {
   matchText,
   nodeStatus,
   nodeTitle,
-  onText,
   ready,
   ruleBot,
   ruleCheck,
-  ruleNode,
+  ruleNodes,
   titleOf,
-  useText,
+  entryText,
   type Rule,
   type RuleCheck,
 } from "../../lib/nodes";
@@ -156,10 +155,10 @@ function Check({ check }: { check: RuleCheck }) {
 
 /**
  * Settings → Rules: the selection rules (`GET /api/rules`) by priority, what
- * each matches, the nodes it tries in order (Stage 1, `--on`) and the
- * runtimes it selects (Stage 2), the bot and nodes its runs land on, and
- * whether one of them has a ready runtime for it (store doc
- * harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §2.2, §6.2).
+ * each matches, the (node, runtime) entries it tries in order (a bare
+ * harness entry: every runtime of it on the bot's allowed nodes;
+ * crates/axe-core/src/placement.rs), the bot and nodes its runs land on,
+ * and whether one of them has a ready runtime for it.
  * Display only.
  */
 export function Rules({
@@ -204,8 +203,9 @@ export function Rules({
         meta={live.value ? `${rules.length} rule${rules.length === 1 ? "" : "s"}` : undefined}
       />
       <p className={styles.lede}>
-        Which nodes work tries first (On nodes) and which tool, model and effort runs it there (Selects). Work only
-        runs on its bot&apos;s allowed nodes, so each rule is checked against those nodes&apos; runtimes.
+        Which node and runtime work tries, in order, with which model and effort (Tries). A bare tool runs on any of
+        its bot&apos;s allowed nodes; <code>node/runtime</code> names one. Work only runs on its bot&apos;s allowed
+        nodes, so each rule is checked against those nodes&apos; runtimes.
       </p>
       {live.error && !live.value ? (
         <Alert>Could not load rules: {live.error}</Alert>
@@ -220,8 +220,7 @@ export function Rules({
               <tr>
                 <Th numeric>Priority</Th>
                 <Th>Match</Th>
-                <Th>On nodes</Th>
-                <Th>Selects</Th>
+                <Th>Tries</Th>
                 <Th>Target bot / nodes</Th>
                 <Th>Runtime check</Th>
               </tr>
@@ -230,15 +229,13 @@ export function Rules({
               {rules.map((r) => {
                 const bot = ruleBot(r);
                 const title = (id: string) => titleOf(id, nodes);
-                const on = onText(r.on, title);
-                // A `node=` rule runs on that node; a bot's rule on its allowed nodes.
-                const pinned = ruleNode(r);
-                const names = pinned ? [pinned] : bot ? (botNodes?.get(bot) ?? []) : [];
+                // A bot's rule runs on its allowed nodes; another on the nodes its tuples name.
+                const tupled = ruleNodes(r);
+                const pinned = !bot && tupled.length > 0;
+                const names = bot ? (botNodes?.get(bot) ?? []) : tupled;
                 const targets = names.map((n) => nodes.find((x) => x.name === n));
                 const checks = targets.map((n) => ruleCheck(r, n, n ? views[n.name] : undefined));
-                const check: RuleCheck = !r.use.length
-                  ? { tone: "neutral", text: "Orders nodes only" }
-                  : !bot && !pinned
+                const check: RuleCheck = !bot && !pinned
                     ? anyCheck(r)
                     : !botNodes && !pinned
                       ? { tone: "neutral", text: "Checking…" }
@@ -247,22 +244,19 @@ export function Rules({
                   <tr key={r.id} data-rule={r.id}>
                     <Td numeric>{r.priority}</Td>
                     <Td mono className={styles.wrap}>
-                      {matchText(r, title)}
+                      {matchText(r)}
                       {r.owner && <div className={styles.sub}>{r.owner}&apos;s rule</div>}
                     </Td>
-                    <Td mono className={styles.wrap} data-label="On nodes">
-                      {on.length ? (
-                        <ol className={styles.onList} aria-label={`Rule ${r.id} nodes in order`}>
-                          {on.map((t, i) => (
-                            <li key={`${i} ${t}`}>{t}</li>
+                    <Td mono className={styles.wrap} data-label="Tries">
+                      {r.use.length ? (
+                        <ol className={styles.entryList} aria-label={`Rule ${r.id} entries in order`}>
+                          {r.use.map((u, i) => (
+                            <li key={`${i} ${entryText(u)}`}>{entryText(u, title)}</li>
                           ))}
                         </ol>
                       ) : (
                         <span className={styles.sub}>–</span>
                       )}
-                    </Td>
-                    <Td mono className={styles.wrap}>
-                      {r.use.length ? r.use.map(useText).join(" → ") : <span className={styles.sub}>–</span>}
                     </Td>
                     <Td>
                       {bot || pinned ? (

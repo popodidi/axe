@@ -1,67 +1,91 @@
-// Two-stage placement as the Web Portal and Axe Desktop show it, read-only
-// (store doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §2.4,
-// §6.2): a bot's ordered allowed nodes, a task's pinned or requested node,
-// and Stage 1's candidate chain from `GET /api/runtime-config?task=|?bot=`
-// (`stage1`, crates/axe-server/src/server.rs `runtime_config_view`).
+// Placement as the Web Portal and Axe Desktop show it, read-only: a rule's
+// ordered (node, runtime) tuples with each one's status and the one chosen
+// now, from `GET /api/runtime-config?task=|?bot=` (`plan` and `tuples`,
+// crates/axe-server/src/server.rs `runtime_config_view`; the walk is
+// crates/axe-core/src/placement.rs `walk`).
 
-/** A candidate node's state as Stage 1 reads it. */
+/** A node's link state (fleet view): `live`, `offline`, `draining`, `removed`. */
 export type NodeLink = "live" | "offline" | "draining" | "removed";
 
-/** One Stage 1 candidate: its node (`node:<id>`), state, dispatch mode and Stage 2 health. */
-export type Stage1Candidate = {
+/** A tuple's status in the walk (`placement::Status`). */
+export type TupleStatus = "live" | "offline" | "full" | "out" | "filtered";
+
+/** One (node, runtime) tuple of the list, in walk order. */
+export type TupleItem = {
+  /** `node/runtime` as `axe rule explain` prints it. */
+  tuple: string;
+  /** Its node principal (`node:<id>`). */
   node: string;
-  state: NodeLink;
-  /** `push` or `pull` from its last register; null when it never said. */
-  mode: "push" | "pull" | null;
-  /** A runtime the work can use is healthy there; null when it has not reported. */
-  healthy: boolean | null;
+  /** Its runtime; null when the node has not reported its runtimes. */
+  runtime: string | null;
+  /** The `--use` entry it comes from, as written. */
+  entry: string;
+  status: TupleStatus;
+  /** Why it is out or filtered. */
+  why: string | null;
+  chosen: boolean;
+  /** It holds the bot's session, so it went first. */
+  session: boolean;
+  /** Its node dispatches by legacy pull. */
+  pull: boolean;
+  draining: boolean;
 };
 
-/** Stage 1 of a task or bot (`placement::Stage1` plus the server's per-candidate view). */
-export type Stage1View = {
+/** A task's or bot's placement (`placement::Plan` plus the walk). */
+export type PlacementView = {
   allowed: string[];
   requested: string | null;
   pinned: string | null;
-  /** The winning `--on` rule (`rule:N (match)`), if any. */
-  rule: string | null;
-  on: string[];
-  candidates: Stage1Candidate[];
   /** Locked to its pinned node: it waits there and never moves (OD-2). */
   held: boolean;
-  /** The node Stage 1 picks now; null when none takes it. */
+  /** Where its list comes from (`rule:N (match)`, a use layer, `no rule`). */
+  source: string | null;
+  tuples: TupleItem[];
+  /** The tuple chosen now (`node/runtime`); null when none can run it. */
   chosen: string | null;
 };
 
-const LINKS: NodeLink[] = ["live", "offline", "draining", "removed"];
+const STATUSES: TupleStatus[] = ["live", "offline", "full", "out", "filtered"];
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
-/** Stage 1 of a `GET /api/runtime-config` reply; null when the server sent none (before v60). */
-export function stage1From(reply: unknown): Stage1View | null {
-  const s = reply && typeof reply === "object" ? (reply as { stage1?: unknown }).stage1 : null;
-  if (!s || typeof s !== "object") return null;
-  const r = s as Record<string, unknown>;
-  const candidates: Stage1Candidate[] = [];
-  for (const c of Array.isArray(r.candidates) ? r.candidates : []) {
-    if (!c || typeof c !== "object" || typeof (c as { node?: unknown }).node !== "string") continue;
-    const x = c as Record<string, unknown>;
-    candidates.push({
-      node: x.node as string,
-      state: LINKS.includes(x.state as NodeLink) ? (x.state as NodeLink) : "offline",
-      mode: x.mode === "push" || x.mode === "pull" ? x.mode : null,
-      healthy: typeof x.healthy === "boolean" ? x.healthy : null,
+/** The placement of a `GET /api/runtime-config` reply; null when the server sent no tuple list. */
+export function placementFrom(reply: unknown): PlacementView | null {
+  const r = obj(reply);
+  if (!Array.isArray(r.tuples)) return null;
+  const tuples: TupleItem[] = [];
+  for (const t of r.tuples) {
+    const x = obj(t);
+    if (typeof x.tuple !== "string" || typeof x.node !== "string") continue;
+    tuples.push({
+      tuple: x.tuple,
+      node: x.node,
+      runtime: str(x.runtime),
+      entry: str(x.entry) ?? "",
+      status: STATUSES.includes(x.status as TupleStatus) ? (x.status as TupleStatus) : "offline",
+      why: str(x.why),
+      chosen: x.chosen === true,
+      session: x.session === true,
+      pull: x.mode === "pull",
+      draining: x.draining === true,
     });
   }
+  const plan = obj(r.plan);
   return {
-    allowed: strings(r.allowed),
-    requested: str(r.requested),
-    pinned: str(r.pinned),
-    rule: str(r.rule),
-    on: strings(r.on),
-    candidates,
-    held: r.held === true,
+    allowed: strings(plan.allowed),
+    requested: str(plan.requested),
+    pinned: str(plan.pinned),
+    held: plan.held === true,
+    source: str(plan.source),
+    tuples,
     chosen: str(r.chosen),
   };
+}
+
+/** The node principal of the chosen tuple, if any. */
+export function chosenNode(s: PlacementView | null | undefined): string | null {
+  return s?.tuples.find((t) => t.chosen)?.node ?? null;
 }
 
 /** A node principal's id: `mac` of `node:mac`; null for none (`node:default`, `node:none`). */
@@ -71,10 +95,7 @@ export function nodeIdOf(principal: string | null | undefined): string | null {
   return id && id !== "default" && id !== "none" ? id : null;
 }
 
-/** An `--on` target as people read it: `mac`, `label:local`, `any`. */
-export const onTargetText = (t: string) => (t.startsWith("node:") ? t.slice("node:".length) : t);
-
-/** How a task's node was set: stamped by its first run, asked for before it, or left to Stage 1. */
+/** How a task's node was set: stamped by its first run, asked for before it, or picked at dispatch. */
 export type TaskNodeHow = "pinned" | "requested" | "auto";
 
 /** A task's node: `pinned_node ?? requested_node ?? auto` (ids, not principals). */
@@ -90,13 +111,14 @@ export function taskNodeOf(t: { pinned_node?: string | null; requested_node?: st
 }
 
 /**
- * The node a held task waits for: its pinned (or requested) node when that
- * is its only candidate and it is not live. Null when it can run, or moves.
+ * The node a held task waits for: its pinned (or requested) node while no
+ * tuple there sees it live (connected and not draining). Null when it can
+ * run, or moves.
  */
-export function waitingFor(s: Stage1View | null | undefined): string | null {
+export function waitingFor(s: PlacementView | null | undefined): string | null {
   if (!s) return null;
   const only = s.pinned ?? s.requested;
   if (!only) return null;
-  const c = s.candidates.find((x) => x.node === only);
-  return !c || c.state !== "live" ? nodeIdOf(only) : null;
+  const up = s.tuples.some((t) => t.node === only && !t.draining && (t.status === "live" || t.status === "full" || t.status === "out"));
+  return up ? null : nodeIdOf(only);
 }

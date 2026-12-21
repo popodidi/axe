@@ -44,19 +44,19 @@ the next entry. `axe rule explain --task 42` shows the selected entry and
 runtime from the last report, including why earlier entries were skipped.
 The node checks health and load again when it claims the task.
 
-**Per node.** Each node has its own runtimes. With a bot allowed on several
-nodes, `--match node=ID` (or `node-label=KEY[=VALUE]`) scopes a rule to runs
-placed on that node, and its entries replace the bot's primary and backup
-there; the node itself is picked first, by `--on` rules (owner only):
+**Per node.** Each node has its own runtimes. A `--use` entry may name one
+(node, runtime) tuple as `node/runtime[:model[:effort]]`; a bare harness
+entry stands for every runtime of it on the bot's allowed nodes, in allowed
+order. Work runs on the first usable tuple, so this tries `mac`'s Claude 1,
+then any Codex runtime on the bot's nodes:
 
 ```sh
-axe rule add --match bot=ops --on mac --on vm
-axe rule add --match bot=ops --match node=mac --use claude-code:claude-opus-5-5:medium
+axe rule add --match bot=ops --use mac/claude-1:claude-opus-5-5:medium --use codex:gpt-6.3-astra:high
 ```
 
-`axe rule explain --bot ops` shows Stage 1 (the candidate nodes and the
-chosen one) and then this list on the chosen node
-([Two-stage routing](architecture.md)).
+A tuple on a node outside the bot's allowed nodes is refused.
+`axe rule explain --bot ops` lists every tuple with its status and the
+chosen one ([Tuple routing](architecture.md)).
 
 For a single task, `axe task add --owner bot:ops --title "Check logs" --agent codex-2`
 accepts a runtime reported on the owner's node or a configured agent.
@@ -329,9 +329,9 @@ a harness that takes the provider table gets `provider/model`, and a row's
 `model_effort_args` passes model and effort as one argument when a rule sets
 both (`harness.rs`). An entry naming no provider (`claude-code`,
 `claude-code:opus`) runs on a Claude runtime on an Anthropic login only, and a
-`claude` pin (`--agent claude`, a bot with no primary) prefers one too, so
-Claude and Codex picks are as before. A runtime picked by a pin, a bot's
-primary or backup, a resumed session or failover gets the first entry of the
+`claude` pin (`--agent claude`) prefers one too, so
+Claude and Codex picks are as before. A runtime picked by a pin, a runtime
+entry with no model or effort, a resumed session or failover gets the first entry of the
 use layer and then the rule for its harness that it serves, else its own default model, never a model
 it has no login for (`RuntimeConfig::with`). A runtime stores no model of
 its own: models come only from rules, and a provider login runs its row's
@@ -340,14 +340,13 @@ bot for a rule (`axe rule add --use opencode:openrouter/openai/gpt-6.2-sol`),
 or for one task, routine, wake or schedule with the same `--use` there
 (`axe task add --use`; see [Architecture](architecture.md)).
 
-**Multi-hop failover for bots.** A bot stays sticky on its primary runtime
-(`--agent`) while healthy. When the primary is unhealthy, the node tries the
-bot's optional `--backup` override first, then walks the matching `bot=<name>`
-rule's ordered `--use` entries (each naming a runtime or harness plus optional
-model and effort). For a harness entry with multiple healthy sibling runtimes,
-the node prefers the bot's last `session_agent` so consecutive fallback wakes
-resume the same fallback session instead of bouncing between siblings. Bots
-stay strictly within `[primary, backup, ...rule_uses]` and never spill over to
-unlisted runtimes. When a higher-priority runtime recovers, the next wake
+**Multi-hop failover for bots.** A bot walks its `bot=<name>` rule's ordered
+`--use` entries (each a tuple, a runtime or a harness plus optional model and
+effort); its primary (`--agent`) and backup (`--backup`) are that rule's
+first two runtimes. For a harness entry with multiple healthy sibling
+runtimes, the node prefers the bot's last `session_agent` so consecutive
+fallback wakes resume the same fallback session instead of bouncing between
+siblings. Bots stay strictly within their rule's entries and never spill over
+to unlisted runtimes. When a higher-priority runtime recovers, the next wake
 returns to it automatically. `axe runtimes list` labels rule-targeted fallback
 runtimes as `fallback of <bots>`.

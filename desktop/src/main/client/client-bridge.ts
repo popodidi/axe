@@ -781,7 +781,7 @@ export class ClientBridge {
     return { ok: true, value: { state: typeof r.value?.state === "string" ? r.value.state : "", error: typeof r.value?.error === "string" ? r.value.error : null } };
   }
 
-  /** A bot's or task's runtime config with its two-stage placement (`stage1`); read-only. */
+  /** A bot's or task's runtime config with its placement (`plan`, `tuples`); read-only. */
   async placement(of: PlacementOf, signal?: AbortSignal): Promise<Result<unknown>> {
     const q = "task" in of ? `task=${of.task}` : `bot=${encodeURIComponent(of.bot)}`;
     return this.request<unknown>("GET", `/api/runtime-config?${q}`, undefined, signal);

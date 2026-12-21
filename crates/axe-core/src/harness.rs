@@ -1172,6 +1172,7 @@ mod tests {
         assert_eq!(h.cli.min, "1.7.0");
         assert_eq!(
             crate::rule::Use {
+                node: None,
                 harness: "pi".into(),
                 model: Some("deepseek/deepseek-flash".into()),
                 effort: Some("high".into()),
@@ -1210,6 +1211,7 @@ mod tests {
         assert_eq!(crate::provider::of_harness("antigravity").count(), 0);
         assert_eq!(
             crate::rule::Use {
+                node: None,
                 harness: "antigravity".into(),
                 model: Some("gemini-4-neon-high".into()),
                 effort: Some("high".into()),

@@ -47,7 +47,7 @@ td.wrap {
 
 
 /* A rule's `--on` targets in order: `mac → label:remote`. */
-.onList {
+.entryList {
   display: flex;
   flex-wrap: wrap;
   gap: 0 var(--space-half);
@@ -56,7 +56,7 @@ td.wrap {
   list-style: none;
 }
 
-.onList > li + li::before {
+.entryList > li + li::before {
   content: "→" / "";
   margin-right: var(--space-half);
   color: var(--text-tertiary);

@@ -326,6 +326,7 @@ impl Routing {
             uses: winner(&default).map_or_else(
                 || {
                     vec![Use {
+                        node: None,
                         harness: crate::harness::DEFAULT_HARNESS.into(),
                         model: None,
                         effort: None,
@@ -664,7 +665,6 @@ mod tests {
             matcher.set(p).unwrap();
         }
         Rule {
-            on: Vec::new(),
             id,
             matcher,
             uses: uses.split(' ').map(|u| u.parse().unwrap()).collect(),
@@ -890,7 +890,6 @@ mod tests {
         let mut matcher = crate::rule::Match::default();
         matcher.set("bot=cos").unwrap();
         let multi = Rule {
-            on: Vec::new(),
             id: 1,
             matcher,
             uses: vec![

@@ -530,7 +530,7 @@ harness = "antigravity"
     );
     let explain_before = s.ok(&["rule", "explain", "--task", &still_pinned.to_string()]);
     assert!(
-        explain_before.contains("runtime: claude (task agent)"),
+        explain_before.contains("task agent: claude (first)"),
         "{explain_before}"
     );
     dispatch_once(&s);
@@ -589,7 +589,7 @@ harness = "antigravity"
 
     let explain_pinned = s.ok(&["rule", "explain", "--task", &pinned.to_string()]);
     assert!(
-        explain_pinned.contains("runtime: claude (task agent)")
+        explain_pinned.contains("task agent: claude (first)")
             && explain_pinned.contains("use layer: task use (antigravity:gemini-4-neon-medium)"),
         "{explain_pinned}"
     );
@@ -641,7 +641,7 @@ harness = "antigravity"
 
     let explain_cleared = s.ok(&["rule", "explain", "--task", &pinned.to_string()]);
     assert!(
-        !explain_cleared.contains("runtime: claude")
+        !explain_cleared.contains("task agent:")
             && !explain_cleared.contains("(task agent)")
             && explain_cleared.contains("use layer: task use (antigravity:gemini-4-neon-medium)"),
         "{explain_cleared}"

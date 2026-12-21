@@ -95,7 +95,7 @@ export class MockApi implements AxeApi {
   keysSent: string[] = [];
   /** The enrolled nodes (`GET /api/nodes`): one connected node by default. */
   nodes: NodeSummary[] = [{ name: "mac", state: "active", connected: true }];
-  /** `GET /api/runtime-config` replies by `bot:<name>` / `task:<id>` (their `stage1` is the placement); none: no stage1. */
+  /** `GET /api/runtime-config` replies by `bot:<name>` / `task:<id>` (their `plan` and `tuples` are the placement); none: no placement. */
   placements = new Map<string, unknown>();
   /** The node's runtimes: one signed in by default. */
   runtimes: RuntimeReport[] = [runtimeOf("claude", "claude-1", true)];

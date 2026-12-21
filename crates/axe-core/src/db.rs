@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 62;
+const SCHEMA_VERSION: i64 = 63;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -549,13 +549,16 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     // v60: allowed nodes, task pins, service nodes and Stage 1 rules
     // (same store doc, Phase 2; additive).
     crate::node_bind::migrate_allowed(tx)?;
-    crate::rule::migrate_on_nodes(tx)?;
     // v61: the node of each bot context's session and each wake's node
     // (same store doc, Phase 3; additive).
     crate::bot_context::migrate_session_node(tx)?;
     // v62: services.node NOT NULL (same store doc, services and tunnels
     // ST-1 A; one-way rebuild).
     crate::service::migrate_node_not_null(tx)?;
+    // v63: flat (node, runtime) tuple rules: Stage 1 rules, node keys and
+    // each bot's primary and backup become tuples; their columns go (same
+    // store doc, "Flat tuple rules"; destructive).
+    crate::rule_migrate::migrate(tx)?;
     Ok(())
 }
 
@@ -738,11 +741,10 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// `work_fence` (`lease.rs`), so a v59 database lowered to 58 still opens
 /// with that binary (which neither reads nor writes them: its nodes pull).
 /// v60 only adds `bot_nodes`, the nullable `tasks.requested_node`,
-/// `tasks.pinned_node`, `services.node` and `rules.on_nodes`
-/// (`node_bind::migrate_allowed`, `rule::migrate_on_nodes`), so a v60
-/// database lowered to 59 still opens with that binary (which runs every
-/// bot on `bots.node`, kept synced to the first allowed node, and ignores
-/// `--on`-only rules' empty `use` lists: see `rule::migrate_on_nodes`).
+/// `tasks.pinned_node`, `services.node` and (in its release)
+/// `rules.on_nodes` (`node_bind::migrate_allowed`), so a v60 database
+/// lowered to 59 still opens with that binary (which runs every bot on
+/// `bots.node`, kept synced to the first allowed node).
 /// v61 only adds the nullable `bot_contexts.session_node` and
 /// `bot_wakes.node` (`bot_context::migrate_session_node`), so a v61
 /// database lowered to 60 still opens with that binary (which rotates
@@ -750,7 +752,9 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// every service's node and rebuilds `services` with `node` NOT NULL
 /// (`service::migrate_node_not_null`): a v61 binary declares services
 /// without a node, so going back below v62 means restoring the backup
-/// taken before the upgrade.
+/// taken before the upgrade. v63 rewrites rules as (node, runtime) tuples
+/// and drops `rules.on_nodes`, `bots.agent` and `bots.backup`
+/// (`rule_migrate`): going back below v63 also means restoring that backup.
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }
