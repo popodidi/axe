@@ -35,6 +35,7 @@ type LabHandle = {
       zoomedPaneId: string | null;
       panes: Record<string, { paneId: string; componentId: string; configRev: number; config: Record<string, unknown> }>;
       configurePane: (id: string, input: Record<string, unknown>) => { ok: boolean; error?: { code: string } };
+      openAutoSplitPane: (input: { componentId: string; bindings: Record<string, unknown> }) => { ok: boolean };
     };
   };
 };
@@ -972,5 +973,51 @@ test("presets draw no colored left edges, use borderless surfaces and wrap table
     expect(found.rowRadius.every((r) => r > 0)).toBe(true);
     expect(found.metaBorder).toBe("0px");
     expect(found.cellLines).toBe(1);
+  }
+});
+
+test("the Tasks and Cost & Usage overviews draw no colored left edges and keep rounded borderless rows", async ({ page }) => {
+  await openCanvasLab(page);
+  await page.evaluate(() => {
+    const { workspace } = (window as unknown as { lab: LabHandle }).lab;
+    workspace.getState().openAutoSplitPane({ componentId: "axe.tasks", bindings: {} });
+    workspace.getState().openAutoSplitPane({ componentId: "axe.cost", bindings: {} });
+  });
+  await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
+  await expect(page.getByTestId("tasks-row-4102")).toBeVisible();
+  await expect(page.getByText("$412.50").first()).toBeVisible();
+
+  for (const theme of ["dark", "light"] as const) {
+    await page.evaluate((t) => (window as unknown as { lab: LabHandle }).lab.api.setAppSettings({ theme: t }), theme);
+    if (theme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    const found = await page.evaluate(() => {
+      const chromatic = (c: string) => {
+        const m = c.match(/[\d.]+/g);
+        if (!m || m.length < 3 || (m.length > 3 && Number(m[3]) === 0)) return false;
+        const [r, g, b] = m.slice(0, 3).map(Number);
+        return Math.max(r, g, b) - Math.min(r, g, b) > 24;
+      };
+      const edges: string[] = [];
+      for (const pane of Array.from(document.querySelectorAll('[data-testid^="canvas-pane-"]'))) {
+        for (const el of Array.from(pane.querySelectorAll("*")) as HTMLElement[]) {
+          const cs = getComputedStyle(el);
+          const leftOnly = parseFloat(cs.borderLeftWidth) > 0 && parseFloat(cs.borderTopWidth) === 0;
+          if (leftOnly && chromatic(cs.borderLeftColor)) edges.push(`border ${el.className}`);
+          for (const m of cs.boxShadow.matchAll(/(rgba?\([^)]*\))\s+([\d.]+)px\s+0px\s+0px(?:\s+0px)?\s+inset/g)) {
+            if (parseFloat(m[2]) > 0 && chromatic(m[1])) edges.push(`shadow ${el.className}`);
+          }
+        }
+      }
+      const rows = Array.from(document.querySelectorAll('[data-testid^="tasks-row-"]')) as HTMLElement[];
+      return {
+        edges,
+        rowBorders: rows.map((r) => getComputedStyle(r).borderTopWidth),
+        rowRadius: rows.map((r) => parseFloat(getComputedStyle(r).borderTopLeftRadius)),
+      };
+    });
+    expect(found.edges).toEqual([]);
+    expect(found.rowBorders.length).toBeGreaterThan(0);
+    expect(found.rowBorders.every((w) => w === "0px")).toBe(true);
+    expect(found.rowRadius.every((r) => r > 0)).toBe(true);
   }
 });

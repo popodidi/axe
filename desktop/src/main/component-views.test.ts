@@ -247,6 +247,52 @@ describe("ComponentViewManager", () => {
     hub.dispose();
   });
 
+  it("forwards app chords (Cmd/Ctrl+K, pane focus) from a focused generated component view and leaves Cmd/Ctrl+L to it (task 4282)", async () => {
+    const hub = makeHub();
+    const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
+    const sha = sha256Hex(code);
+    let view!: FakeView;
+    const received: string[] = [];
+    const mgr = new ComponentViewManager({
+      hub,
+      fetchDoc: async () => ({ ok: false, status: 404, error: "unused" }),
+      fetchBlobBytes: async (s) => (s === sha ? { ok: true, value: Buffer.from(code, "utf8") } : { ok: false, status: 404, error: "missing" }),
+      preloadPath: "/fake/component-sandbox.cjs",
+      emit: () => {},
+      onAppKey: (input) => received.push(`${input.alt ? "alt+" : ""}${input.key}`),
+      createView: () => {
+        view = new FakeView();
+        return view;
+      },
+      configurePartition: () => {},
+      createChannel: () => ({ port1: new FakePort(), port2: {} }),
+    });
+    mgr.attachWindow({ addChildView: () => {}, removeChildView: () => {} });
+    const mounted = await mgr.mount("pane_1", {
+      manifest: makeManifest(code),
+      configRev: 1,
+      config: { since: "7d" },
+      bindings: {},
+      theme: "dark",
+      reducedMotion: false,
+      focused: true,
+      visible: true,
+      bounds: { x: 0, y: 0, width: 400, height: 300 },
+    });
+    expect(mounted.ok).toBe(true);
+    const mod = process.platform === "darwin" ? { meta: true, control: false } : { meta: false, control: true };
+    const claimed = vi.fn();
+    view.emit("before-input-event", { preventDefault: claimed }, { type: "keyDown", key: "k", code: "KeyK", ...mod, shift: false, alt: false });
+    view.emit("before-input-event", { preventDefault: claimed }, { type: "keyDown", key: "ArrowLeft", code: "ArrowLeft", ...mod, shift: false, alt: true });
+    expect(claimed).toHaveBeenCalledTimes(2);
+    const page = vi.fn();
+    view.emit("before-input-event", { preventDefault: page }, { type: "keyDown", key: "l", code: "KeyL", ...mod, shift: false, alt: false });
+    view.emit("before-input-event", { preventDefault: page }, { type: "keyDown", key: "k", code: "KeyK", meta: false, control: false, shift: false, alt: false });
+    expect(page).not.toHaveBeenCalled();
+    expect(received).toEqual(["k", "alt+ArrowLeft"]);
+    hub.dispose();
+  });
+
   it("enforces host-owned capabilities, hidden-pane pause, network/navigation blocking, live config, and crash/destroy cleanup", async () => {
     const hub = makeHub();
     const code = "export default function mount(root, host) { host.setReadiness('ready'); }";

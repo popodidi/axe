@@ -236,6 +236,8 @@ export type AxeApi = {
   onChatShortcut?(cb: (cmd: ChatShortcutEvent) => void): () => void;
   /** Canonical select-canvas-tab command from Main (Cmd/Ctrl+1..9 in the host window or a focused child view). */
   onSelectTab?(cb: (cmd: SelectTabCommand) => void): () => void;
+  /** An app chord Main claimed from a focused child view, to replay as a window `keydown`. */
+  onAppKey?(cb: (ev: AppKeyEvent) => void): () => void;
   /** Moves native Electron keyboard focus back to the host window (e.g. when opening chat from a focused browser WebContentsView). */
   focusHost?(): void;
 
@@ -296,6 +298,19 @@ export type SelectTabCommand = {
 };
 
 /** Canonical app-scoped chat visibility/layout shortcut dispatched from Main to the renderer. */
+/** An app chord pressed in a focused child view (web page, Control Plane,
+ * generated component) that Main claimed for the app (`isChildViewAppKey`);
+ * the renderer replays it as a window `keydown` (task 4282). */
+export type AppKeyEvent = {
+  key: string;
+  code: string;
+  meta: boolean;
+  control: boolean;
+  shift: boolean;
+  alt: boolean;
+  repeat: boolean;
+};
+
 export type ChatShortcutEvent = {
   command: ChatShortcutCommand;
   source: "shortcut" | "child-view";
@@ -410,6 +425,7 @@ export const CH = {
   chatShortcut: "axe:chat-shortcut",
   selectTab: "axe:select-tab",
   focusHost: "axe:focus-host",
+  appKey: "axe:app-key",
   rcCall: "axe:rc-call",
   rcReply: "axe:rc-reply",
   rcState: "axe:rc-state",
@@ -449,6 +465,31 @@ export const MAX_COPY = 1 << 20;
 const text = (v: unknown, what: string, max: number): string => {
   if (typeof v !== "string" || v.length > max) throw new InvalidPayload(`${what}: a string of at most ${max} characters`);
   return v;
+};
+const TASKS_LIST_SORTS = new Set(["updated", "created", "id"]);
+/** A `tasks.list` view spec: optional server filters, search, sort and limit. */
+const tasksListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "tasks.list" }> => {
+  const opt = (k: "state" | "owner" | "label" | "node" | "repo" | "q", max: number) => {
+    const v = r[k] === undefined ? undefined : text(r[k], k, max);
+    return v ? { [k]: v } : {};
+  };
+  if (r.sort !== undefined && (typeof r.sort !== "string" || !TASKS_LIST_SORTS.has(r.sort))) {
+    throw new InvalidPayload("sort: updated, created or id");
+  }
+  if (r.limit !== undefined && (typeof r.limit !== "number" || !Number.isSafeInteger(r.limit) || r.limit < 1 || r.limit > 5000)) {
+    throw new InvalidPayload("limit: an integer from 1 to 5000");
+  }
+  return {
+    kind: "tasks.list",
+    ...opt("state", 32),
+    ...opt("owner", 128),
+    ...opt("label", 128),
+    ...opt("node", 128),
+    ...opt("repo", 128),
+    ...opt("q", 256),
+    ...(r.sort !== undefined ? { sort: r.sort as "updated" | "created" | "id" } : {}),
+    ...(r.limit !== undefined ? { limit: r.limit as number } : {}),
+  };
 };
 const record = (v: unknown, what: string): Record<string, unknown> => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new InvalidPayload(`${what}: an object`);
@@ -875,6 +916,11 @@ export const validate = {
         const version = r.version === undefined ? undefined : text(r.version, "version", 128);
         return [{ kind: "doc.comments", path, ...(version ? { version } : {}) }] as const;
       }
+      case "docs.list": {
+        const prefix = text(r.prefix, "prefix", 512);
+        if (!prefix) throw new InvalidPayload("prefix: required");
+        return [{ kind: "docs.list", prefix }] as const;
+      }
       case "blob.meta": {
         const sha256 = text(r.sha256, "sha256", 64).toLowerCase();
         if (!SHA.test(sha256)) throw new InvalidPayload("sha256: 64 hex digits");
@@ -890,10 +936,8 @@ export const validate = {
         return [{ kind: "run.log", runId: id(r.runId, "runId") }] as const;
       case "run.meta":
         return [{ kind: "run.meta", runId: id(r.runId, "runId") }] as const;
-      case "tasks.list": {
-        const state = r.state === undefined ? undefined : text(r.state, "state", 32);
-        return [{ kind: "tasks.list", ...(state ? { state } : {}) }] as const;
-      }
+      case "tasks.list":
+        return [tasksListSpec(r)] as const;
       case "tunnels.list":
         return [{ kind: "tunnels.list" }] as const;
       case "tunnels.detail": {
@@ -905,7 +949,16 @@ export const validate = {
         const since = r.since === undefined ? undefined : text(r.since, "since", 64);
         const until = r.until === undefined ? undefined : text(r.until, "until", 64);
         const breakdown = r.breakdown === undefined ? undefined : text(r.breakdown, "breakdown", 32);
-        return [{ kind: "stats.cost", ...(since ? { since } : {}), ...(until ? { until } : {}), ...(breakdown ? { breakdown } : {}) }] as const;
+        const stepDays = r.stepDays === undefined ? undefined : id(r.stepDays, "stepDays");
+        return [
+          {
+            kind: "stats.cost",
+            ...(since ? { since } : {}),
+            ...(until ? { until } : {}),
+            ...(breakdown ? { breakdown } : {}),
+            ...(stepDays !== undefined ? { stepDays } : {}),
+          },
+        ] as const;
       }
       case "stats.history": {
         const since = r.since === undefined ? undefined : text(r.since, "since", 64);
@@ -1006,8 +1059,8 @@ export const validate = {
   },
   browserAction(paneId: unknown, action: unknown): readonly [string, BrowserNavAction] {
     const [pid] = validate.browserPaneId(paneId);
-    if (action !== "back" && action !== "forward" && action !== "reload" && action !== "stop" && action !== "authenticate") {
-      throw new InvalidPayload("action: back, forward, reload, stop, or authenticate");
+    if (action !== "back" && action !== "forward" && action !== "reload" && action !== "stop" && action !== "authenticate" && action !== "focus") {
+      throw new InvalidPayload("action: back, forward, reload, stop, authenticate, or focus");
     }
     return [pid, action] as const;
   },
@@ -1106,8 +1159,7 @@ export const validate = {
       } else if (r.kind === "run.meta") {
         parsedScope = { kind: "run.meta", runId: id(r.runId, "runId") };
       } else if (r.kind === "tasks.list") {
-        const state = r.state === undefined ? undefined : text(r.state, "state", 32);
-        parsedScope = { kind: "tasks.list", ...(state ? { state } : {}) };
+        parsedScope = tasksListSpec(r);
       } else if (r.kind === "tunnels.detail") {
         parsedScope = { kind: "tunnels.detail", tunnelId: text(r.tunnelId, "tunnelId", 128) };
       } else if (r.kind === "stats") {

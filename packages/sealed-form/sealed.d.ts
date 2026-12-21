@@ -61,6 +61,12 @@ export function tokenFrom(hash: string | null | undefined, search?: string | nul
 export function fingerprint(rawKey: Uint8Array): Promise<string>;
 /** Verifies the token's signature, expiry and fields; throws on any mismatch. */
 export function openSpec(token: string, now?: number): Promise<OpenedSpec>;
+/**
+ * The spec's shape (form id, expiry, fields) without checking its signature:
+ * for laying out a form something else seals (no WebCrypto needed). Throws on
+ * a bad shape or past the expiry. Never seal to a key it returns.
+ */
+export function peekSpec(token: string, now?: number): { spec: Spec; expires: number };
 /** Encrypts `values` to the spec's key; returns `sealed.v1.<form>.<…>`. */
 export function seal(spec: Spec, rawKey: Uint8Array, values: Record<string, unknown>): Promise<string>;
 /** The first problem with `v` under a format check (follows the field's label), or null. */

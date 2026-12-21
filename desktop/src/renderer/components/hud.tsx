@@ -851,7 +851,7 @@ export function Hud({
             const openInNewTab = !intent && (!!pickOpts?.newTab || s.cmdkNewTab);
             s.setCmdk(false);
 
-            const isChatDestination = !i.url && !i.resource && !i.action && !i.controlPlane;
+            const isChatDestination = !i.url && !i.resource && !i.action && !i.controlPlane && !i.overview;
             // Owner routing amendment (chat3 #1443):
             // 1. Explicit split-picker (`intent`) always splits the target pane (including chat).
             // 2. Cmd-Enter / Cmd-click (`openInNewTab`) creates & activates a NEW canvas workspace
@@ -870,6 +870,20 @@ export function Hud({
               if (i.thread !== null) s.openThread(i.thread);
               else if (s.threadId !== null || s.threadDraft !== null) s.closeThread();
               if (!i.readonly) s.focusComposer(i.thread ?? i.chat);
+              return;
+            }
+
+            if (i.overview) {
+              if (!links) return;
+              const res = links.openOverview(
+                i.overview,
+                intent
+                  ? { splitPlacement: { anchorPaneId: intent.anchorPaneId, position: intent.position } }
+                  : openInNewTab
+                    ? { newTab: true }
+                    : {},
+              );
+              if (!res.ok && res.message) toast.error(`Could not open ${i.label}`, res.message);
               return;
             }
 

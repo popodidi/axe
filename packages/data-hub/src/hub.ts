@@ -37,6 +37,7 @@ import {
   type TaskRun,
 } from "@axe-os/api-types";
 import { viewKey } from "./diff";
+import { selectTasks, tasksListFetchKey } from "./tasks-list";
 import type {
   AxeTransport,
   BlobMetaSnapshot,
@@ -48,6 +49,7 @@ import type {
   DocCommentsSnapshot,
   DocDetailSnapshot,
   DocLogSnapshot,
+  DocsListSnapshot,
   FormDetailSnapshot,
   HubAction,
   HubActionResult,
@@ -260,6 +262,7 @@ type CanvasResourceSpec = Extract<
   | { kind: "doc.detail" }
   | { kind: "doc.log" }
   | { kind: "doc.comments" }
+  | { kind: "docs.list" }
   | { kind: "blob.meta" }
   | { kind: "task.detail" }
   | { kind: "task.events" }
@@ -292,6 +295,7 @@ function isCanvasResourceSpec(spec: { kind: string }): spec is CanvasResourceSpe
     case "doc.detail":
     case "doc.log":
     case "doc.comments":
+    case "docs.list":
     case "blob.meta":
     case "task.detail":
     case "task.events":
@@ -967,7 +971,10 @@ export class AxeDataHub {
       return;
     }
     if (scope === "docs") {
-      this.refreshCanvasViews((s) => s.kind === "doc.detail" || s.kind === "doc.log" || s.kind === "doc.comments", force);
+      this.refreshCanvasViews(
+        (s) => s.kind === "doc.detail" || s.kind === "doc.log" || s.kind === "doc.comments" || s.kind === "docs.list",
+        force,
+      );
       return;
     }
     if (scope === "blobs") {
@@ -2959,7 +2966,7 @@ export class AxeDataHub {
       }
       default: {
         if (isCanvasResourceSpec(spec)) {
-          const slice = this.canvasViews.get(viewKey(spec));
+          const slice = this.canvasViews.get(canvasKey(spec));
           if (slice) {
             slice.refCount = Math.max(0, slice.refCount - 1);
             if (slice.refCount === 0) {
@@ -3447,7 +3454,7 @@ export class AxeDataHub {
         return snap;
       }
       case "doc.detail": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: DocDetailSnapshot = {
           kind: "doc.detail",
           path: spec.path,
@@ -3458,8 +3465,19 @@ export class AxeDataHub {
         };
         return snap;
       }
-      case "doc.log": {
+      case "docs.list": {
         const slice = this.canvasViews.get(viewKey(spec));
+        const snap: DocsListSnapshot = {
+          kind: "docs.list",
+          prefix: spec.prefix,
+          status: slice?.status ?? "idle",
+          docs: (slice?.data as DocsListSnapshot["docs"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "doc.log": {
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: DocLogSnapshot = {
           kind: "doc.log",
           path: spec.path,
@@ -3470,7 +3488,7 @@ export class AxeDataHub {
         return snap;
       }
       case "doc.comments": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: DocCommentsSnapshot = {
           kind: "doc.comments",
           path: spec.path,
@@ -3482,7 +3500,7 @@ export class AxeDataHub {
         return snap;
       }
       case "blob.meta": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: BlobMetaSnapshot = {
           kind: "blob.meta",
           sha256: spec.sha256,
@@ -3493,7 +3511,7 @@ export class AxeDataHub {
         return snap;
       }
       case "task.detail": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: TaskDetailSnapshot = {
           kind: "task.detail",
           taskId: spec.taskId,
@@ -3504,7 +3522,7 @@ export class AxeDataHub {
         return snap;
       }
       case "task.events": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: TaskEventsSnapshot = {
           kind: "task.events",
           taskId: spec.taskId,
@@ -3515,7 +3533,7 @@ export class AxeDataHub {
         return snap;
       }
       case "task.runs": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: TaskRunsSnapshot = {
           kind: "task.runs",
           taskId: spec.taskId,
@@ -3526,7 +3544,7 @@ export class AxeDataHub {
         return snap;
       }
       case "run.meta": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: RunMetaSnapshot = {
           kind: "run.meta",
           runId: spec.runId,
@@ -3560,18 +3578,19 @@ export class AxeDataHub {
         return snap;
       }
       case "tasks.list": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const { tasks, total } = selectTasks((slice?.data as TasksListSnapshot["tasks"]) ?? [], spec);
         const snap: TasksListSnapshot = {
-          kind: "tasks.list",
-          ...(spec.state !== undefined ? { state: spec.state } : {}),
+          ...spec,
           status: slice?.status ?? "idle",
-          tasks: (slice?.data as TasksListSnapshot["tasks"]) ?? [],
+          tasks,
+          total,
           error: slice?.error ?? null,
         };
         return snap;
       }
       case "tunnels.list": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: TunnelsListSnapshot = {
           kind: "tunnels.list",
           status: slice?.status ?? "idle",
@@ -3581,7 +3600,7 @@ export class AxeDataHub {
         return snap;
       }
       case "tunnels.detail": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: TunnelsDetailSnapshot = {
           kind: "tunnels.detail",
           tunnelId: spec.tunnelId,
@@ -3592,12 +3611,13 @@ export class AxeDataHub {
         return snap;
       }
       case "stats.cost": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: StatsCostSnapshot = {
           kind: "stats.cost",
           ...(spec.since !== undefined ? { since: spec.since } : {}),
           ...(spec.until !== undefined ? { until: spec.until } : {}),
           ...(spec.breakdown !== undefined ? { breakdown: spec.breakdown } : {}),
+          ...(spec.stepDays !== undefined ? { stepDays: spec.stepDays } : {}),
           status: slice?.status ?? "idle",
           data: (slice?.data as StatsCostSnapshot["data"]) ?? null,
           error: slice?.error ?? null,
@@ -3605,7 +3625,7 @@ export class AxeDataHub {
         return snap;
       }
       case "stats.history": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: StatsHistorySnapshot = {
           kind: "stats.history",
           ...(spec.since !== undefined ? { since: spec.since } : {}),
@@ -3617,7 +3637,7 @@ export class AxeDataHub {
         return snap;
       }
       case "stats.attention": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: StatsAttentionSnapshot = {
           kind: "stats.attention",
           ...(spec.since !== undefined ? { since: spec.since } : {}),
@@ -3630,7 +3650,7 @@ export class AxeDataHub {
         return snap;
       }
       case "stats.flow": {
-        const slice = this.canvasViews.get(viewKey(spec));
+        const slice = this.canvasViews.get(canvasKey(spec));
         const snap: StatsFlowSnapshot = {
           kind: "stats.flow",
           ...(spec.since !== undefined ? { since: spec.since } : {}),
@@ -3964,7 +3984,7 @@ export class AxeDataHub {
   }
 
   private ensureCanvasViewSlice(spec: CanvasResourceSpec): CanvasViewSlice {
-    const key = viewKey(spec);
+    const key = canvasKey(spec);
     let slice = this.canvasViews.get(key);
     if (!slice) {
       slice = {
@@ -3989,6 +4009,7 @@ export class AxeDataHub {
       case "doc.detail":
       case "doc.log":
       case "doc.comments":
+      case "docs.list":
         return this.freshMs.docs;
       case "blob.meta":
         return this.freshMs.blobs;
@@ -4011,8 +4032,13 @@ export class AxeDataHub {
 
   private refreshCanvasViews(pred: (spec: CanvasResourceSpec) => boolean, force: boolean): void {
     for (const slice of this.canvasViews.values()) {
-      if (slice.refCount > 0 && pred(slice.spec)) {
+      if (!pred(slice.spec)) continue;
+      if (slice.refCount > 0) {
         void this.fetchCanvasView(slice.spec, force);
+      } else {
+        // A lingering, unobserved view missed this change: the next
+        // subscriber fetches it again instead of reading it as fresh.
+        slice.updatedAt = 0;
       }
     }
   }
@@ -4036,6 +4062,8 @@ export class AxeDataHub {
           return this.transport.getDocLog ? this.transport.getDocLog(spec.path, signal) : null;
         case "doc.comments":
           return this.transport.getDocComments ? this.transport.getDocComments(spec.path, spec.version, signal) : null;
+        case "docs.list":
+          return this.transport.listDocs ? this.transport.listDocs(spec.prefix, signal) : null;
         case "blob.meta":
           return this.transport.getBlobMeta ? this.transport.getBlobMeta(spec.sha256, signal) : null;
         case "task.detail":
@@ -4047,14 +4075,29 @@ export class AxeDataHub {
         case "run.meta":
           return this.transport.getRunMeta ? this.transport.getRunMeta(spec.runId, signal) : null;
         case "tasks.list":
-          return this.transport.listTasks ? this.transport.listTasks({ state: spec.state }, signal) : null;
+          return this.transport.listTasks
+            ? this.transport.listTasks(
+                {
+                  ...(spec.state !== undefined ? { state: spec.state } : {}),
+                  ...(spec.owner !== undefined ? { owner: spec.owner } : {}),
+                  ...(spec.label !== undefined ? { label: spec.label } : {}),
+                  ...(spec.node !== undefined ? { node: spec.node } : {}),
+                  ...(spec.repo !== undefined ? { repo: spec.repo } : {}),
+                },
+                signal,
+              )
+            : null;
         case "tunnels.list":
           return this.transport.listTunnels ? this.transport.listTunnels(signal) : null;
         case "tunnels.detail":
           return this.transport.getTunnel ? this.transport.getTunnel(spec.tunnelId, signal) : null;
         case "stats.cost":
           return this.transport.getStats
-            ? this.transport.getStats("cost", { since: spec.since, until: spec.until, breakdown: spec.breakdown }, signal)
+            ? this.transport.getStats(
+                "cost",
+                { since: spec.since, until: spec.until, breakdown: spec.breakdown, stepDays: spec.stepDays },
+                signal,
+              )
             : null;
         case "stats.history":
           return this.transport.getStats ? this.transport.getStats("history", { since: spec.since, until: spec.until }, signal) : null;
@@ -4104,7 +4147,7 @@ export class AxeDataHub {
 
   private notifyCanvasView(key: string): void {
     for (const sub of this.subs.values()) {
-      if (isCanvasResourceSpec(sub.spec) && viewKey(sub.spec) === key) {
+      if (isCanvasResourceSpec(sub.spec) && canvasKey(sub.spec) === key) {
         this.emitSub(sub);
       }
     }
@@ -4414,7 +4457,7 @@ export class AxeDataHub {
 
         // When a live run finishes, refresh its metadata so usage/cost/outcome appear.
         if (wasLive && reply.run.ended_at) {
-          const metaKey = viewKey({ kind: "run.meta", runId });
+          const metaKey = canvasKey({ kind: "run.meta", runId });
           const metaSlice = this.canvasViews.get(metaKey);
           if (metaSlice && metaSlice.refCount > 0) {
             void this.fetchCanvasView({ kind: "run.meta", runId }, true);
@@ -4505,6 +4548,12 @@ function insertSortedUnique(sorted: number[], id: number): number[] {
   return out;
 }
 
+/** A canvas slice's key: `tasks.list` variants that differ only in the
+ * client-side search, sort or limit share one fetched list. */
+function canvasKey(spec: CanvasResourceSpec): string {
+  return spec.kind === "tasks.list" ? tasksListFetchKey(spec) : viewKey(spec);
+}
+
 function touchKey(scope: TouchScope): string {
   if (typeof scope === "string") return scope;
   if (scope.kind === "chat.messages") return `chat.messages:${scope.chatId}`;
@@ -4516,7 +4565,7 @@ function touchKey(scope: TouchScope): string {
   }
   if (scope.kind === "stats") return `stats:${scope.metric ?? "all"}`;
   if (scope.kind === "run.log") return `run.log:${scope.runId}`;
-  if (isCanvasResourceSpec(scope)) return viewKey(scope);
+  if (isCanvasResourceSpec(scope)) return canvasKey(scope);
   return `chats.search:${scope.limit ?? DEFAULT_SEARCH_LIMIT}:${scope.chatKind ?? ""}:${scope.q.trim()}`;
 }
 

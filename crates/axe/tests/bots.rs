@@ -379,7 +379,8 @@ fn vm_steps(conn: &rusqlite::Connection, f: impl FnOnce()) -> u64 {
 /// and each Telegram typing loop asks for its live chats twice a second
 /// (task 4276: a live scheduler grew to a third of a core as one bot's
 /// contexts multiplied a scan of its every run). With no wake due, neither
-/// grows with the bot's run history or its number of contexts.
+/// grows with the bot's run history or its number of contexts; with wakes
+/// due, the work grows with the contexts only.
 #[test]
 fn ready_and_live_chats_do_not_grow_with_run_history() {
     let dir = tempfile::tempdir().unwrap();
@@ -431,13 +432,23 @@ fn ready_and_live_chats_do_not_grow_with_run_history() {
         let chats = vm_steps(conn, || {
             assert!(axe::channel::live_chats(conn, "b").unwrap().is_empty());
         });
-        (ready, chats)
+        // Every context due, as when the bot's node has no room yet: the
+        // scheduler asks again each tick.
+        let due = vm_steps(conn, || {
+            assert_eq!(bot::ready(conn, T0 + 86_400).unwrap(), ["b"]);
+            assert!(!axe::lease::ready(conn, (T0 + 86_400) * 1000)
+                .unwrap()
+                .is_empty());
+        });
+        (ready, chats, due)
     };
     grow(&conn, 4, 50);
-    let (ready, chats) = steps(&conn);
+    let (ready, chats, due) = steps(&conn);
     // Ten times the contexts and over a hundred times the runs.
     grow(&conn, 36, 600);
-    let (ready_big, chats_big) = steps(&conn);
+    let (ready_big, chats_big, due_big) = steps(&conn);
+    // With wakes due, the open runs are counted per context, not per run.
+    assert!(due_big < due * 15, "due: {due} -> {due_big} VM steps");
     // Per context, a few index lookups: not one per run.
     assert!(
         ready_big < ready + 36 * 200,

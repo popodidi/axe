@@ -597,6 +597,14 @@ export type DocBody = {
   updated_at?: string;
 };
 
+/** One doc in a `GET /api/docs?prefix=` listing. */
+export type DocEntry = {
+  path: string;
+  size: number;
+  version: string;
+  updated_at: string;
+};
+
 export type DocVersion = {
   version: string;
   at: string;

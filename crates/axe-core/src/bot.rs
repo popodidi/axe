@@ -2453,14 +2453,22 @@ pub fn change_in(
 /// fewer than its `max_concurrent_runs`, and no postponed wake holds it.
 /// A wake a model-API outage returned and postponed (redelivered, due later) holds
 /// the whole bot until its retry time; no other wake is redelivered into the future.
-/// The run count reads every run the bot ever had (no index on `ended_at`),
-/// so it is checked once per bot and only for a bot with a [`CONTEXT_DUE`]
-/// context: the scheduler asks several times a second (task 4276).
+/// It is checked once per bot and only for a bot with a [`CONTEXT_DUE`]
+/// context, and counts runs as [`OPEN_RUNS`] does: the scheduler asks
+/// several times a second (task 4276).
 const BOT_READY: &str = "b.state='active'
- AND (SELECT COUNT(*) FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL)
-   < b.max_concurrent_runs
+ AND (SELECT COUNT(*) FROM bot_contexts x JOIN bot_runs r ON r.id=x.live_run_id
+   WHERE x.bot_id=b.id AND r.ended_at IS NULL) < b.max_concurrent_runs
  AND NOT EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL
    AND w.redelivered=1 AND julianday(w.due_at)>julianday(?1))";
+
+/// SQL, a row per open run of bot `b` (`x` its context, `r` the run): each
+/// open run holds its context's run slot (`live_run_id`, set by [`claim`]
+/// with the run, cleared when it ends), so this reads one row per context,
+/// where `bot_runs` alone (no index on `ended_at`) would read every run the
+/// bot ever had (task 4276).
+pub(crate) const OPEN_RUNS: &str = "FROM bot_contexts x JOIN bot_runs r ON r.id=x.live_run_id
+ WHERE x.bot_id=b.id AND r.ended_at IS NULL";
 
 /// SQL: context `c` has no live run and a wake due at `?1` (due times
 /// compare through `julianday()`, as message wakes' carry milliseconds).

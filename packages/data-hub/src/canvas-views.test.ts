@@ -135,6 +135,91 @@ describe("AxeDataHub canvas primitive views", () => {
     sub3.unsubscribe();
   });
 
+  it("lists docs under a prefix (docs.list), refreshes on the docs topic, and reports transport errors", async () => {
+    const clock = fakeClock();
+    let listing = [
+      { path: "components/ops-pulse/manifest.json", size: 512, version: "c1", updated_at: "2026-12-21T00:00:00Z" },
+    ];
+    const listDocs = vi.fn(async (prefix: string) => {
+      expect(prefix).toBe("components");
+      return { ok: true as const, value: listing.map((d) => ({ ...d })) };
+    });
+    const hub = new AxeDataHub({ transport: makeTransport({ listDocs }), clock, coalesceMs: 0, lingerMs: 1000 });
+
+    const seen: string[][] = [];
+    const sub1 = hub.subscribe({ kind: "docs.list", prefix: "components" }, (s) => {
+      if (s.status === "ready") seen.push(s.docs.map((d) => d.path));
+    });
+    const sub2 = hub.subscribe({ kind: "docs.list", prefix: "components" }, () => {});
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listDocs).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual([["components/ops-pulse/manifest.json"]]);
+    expect(hub.snapshot({ kind: "docs.list", prefix: "components" })).toMatchObject({
+      kind: "docs.list",
+      prefix: "components",
+      status: "ready",
+      error: null,
+    });
+
+    // A removal lands as a docs topic change: the listing is fetched again.
+    listing = [];
+    hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["docs"] });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listDocs).toHaveBeenCalledTimes(2);
+    expect(seen.at(-1)).toEqual([]);
+
+    // Other topics leave it alone.
+    hub.applyEvent({ type: "topics_changed", seq: 2, topics: ["tasks"] });
+    await Promise.resolve();
+    expect(listDocs).toHaveBeenCalledTimes(2);
+    sub1.unsubscribe();
+    sub2.unsubscribe();
+
+    // A change while nobody watches (the view lingers in the cache) is not
+    // missed: the next subscriber fetches again instead of reading it as fresh.
+    const again = hub.subscribe({ kind: "docs.list", prefix: "components" }, () => {});
+    await Promise.resolve();
+    expect(listDocs).toHaveBeenCalledTimes(2);
+    again.unsubscribe();
+    listing = [{ path: "components/new/manifest.json", size: 1, version: "c2", updated_at: "2026-12-21T01:00:00Z" }];
+    hub.applyEvent({ type: "topics_changed", seq: 3, topics: ["docs"] });
+    await Promise.resolve();
+    expect(listDocs).toHaveBeenCalledTimes(2);
+    const later: string[][] = [];
+    const sub3 = hub.subscribe({ kind: "docs.list", prefix: "components" }, (s) => {
+      if (s.status === "ready") later.push(s.docs.map((d) => d.path));
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listDocs).toHaveBeenCalledTimes(3);
+    expect(later.at(-1)).toEqual(["components/new/manifest.json"]);
+    sub3.unsubscribe();
+
+    const failing = new AxeDataHub({
+      transport: makeTransport({ listDocs: async () => ({ ok: false as const, status: 403, error: "forbidden" }) }),
+      clock,
+      coalesceMs: 0,
+    });
+    let last: { status: string; error: string | null } | null = null;
+    failing.subscribe({ kind: "docs.list", prefix: "components" }, (s) => {
+      last = { status: s.status, error: s.error };
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(last).toEqual({ status: "error", error: "forbidden" });
+
+    const unsupported = new AxeDataHub({ transport: makeTransport(), clock, coalesceMs: 0 });
+    expect(unsupported.snapshot({ kind: "docs.list", prefix: "x" }).status).toBe("idle");
+    let unsupportedErr: string | null = null;
+    unsupported.subscribe({ kind: "docs.list", prefix: "x" }, (s) => {
+      unsupportedErr = s.error;
+    });
+    await Promise.resolve();
+    expect(unsupportedErr).toBe("Transport does not support docs.list");
+  });
+
   it("streams live run.log updates via shared hub, refreshes run.meta on completion, and cleans up timers on unsubscribe", async () => {
     const clock = fakeClock();
     let poll = 0;
