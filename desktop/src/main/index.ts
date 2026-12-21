@@ -34,6 +34,7 @@ import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
 import { BLOB_SCHEME, CH, type AppKeyEvent, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
 import { EDGE, STABLE, appIdentity, resolveUserDataPath, stableAxeCandidates } from "./app-identity";
+import { setLocalNetworkApp } from "./local-network";
 import { declineImport, edgeHasRun, importDetail, importPlan, runImport } from "./edge-import";
 import { AppMenu, updateDialogSpec } from "./app-menu";
 import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
@@ -94,6 +95,8 @@ protocol.registerSchemesAsPrivileged([
 // Axe or Axe Edge (app-identity.ts): side by side, nothing shared.
 const build = readBuildInfo(app.getAppPath());
 const id = appIdentity({ env: process.env.AXE_DESKTOP_EDGE, build: build.app });
+// macOS asks Local Network permission per app: connection errors name this one.
+setLocalNetworkApp(id.name);
 // Before the main loop names the Keychain item after the app: Axe keeps
 // `axe-desktop Safe Storage` across the rename to Axe.app, Axe Edge gets
 // `Axe Edge Safe Storage`.

@@ -68,7 +68,7 @@ describe("lanFetch", () => {
     const f = lanFetch(async () => Promise.reject(unreachable()), main);
     expect(await probeServer({ serverUrl: "http://box.lan" }, f)).toMatchObject({
       status: "offline",
-      detail: "Can't reach box.lan (net::ERR_ADDRESS_UNREACHABLE: EHOSTUNREACH: connect EHOSTUNREACH 192.168.1.20:80)",
+      detail: "Can't reach box.lan (net::ERR_ADDRESS_UNREACHABLE: EHOSTUNREACH: connect EHOSTUNREACH 192.168.1.20:80). macOS refused a local network connection: allow Axe in System Settings → Privacy & Security → Local Network",
     });
   });
 

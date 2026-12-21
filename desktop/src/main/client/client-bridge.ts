@@ -52,6 +52,8 @@ import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, maxBlobBytes } from "..
 import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
 import { sttFrom, type SttView } from "../../shared/stt";
+import { withLocalNetworkHint } from "../local-network";
+import { networkReason } from "./probe";
 
 export type BridgeConfig = { serverUrl: string; bearerToken?: string };
 
@@ -438,9 +440,9 @@ export class ClientBridge {
     let health: Response;
     try {
       health = await this.raw("GET", "/healthz");
-    } catch {
+    } catch (e) {
       if (epoch !== this.epoch) return;
-      this.set({ status: "offline", detail: `Can't reach ${this.state.host}` });
+      this.set({ status: "offline", detail: withLocalNetworkHint(`Can't reach ${this.state.host} (${networkReason(e)})`) });
       return this.schedule(epoch);
     }
     if (epoch !== this.epoch) return;

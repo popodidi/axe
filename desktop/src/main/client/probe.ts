@@ -17,6 +17,7 @@ import type { ProbeResult } from "../../shared/profiles";
 import { CAP, DESKTOP_PROTOCOL, PROTOCOL_HEADER } from "../../shared/protocol";
 import { refusal, type AppGate } from "../../shared/desktop-compat";
 import type { BridgeConfig } from "./client-bridge";
+import { withLocalNetworkHint } from "../local-network";
 
 /** Features the HUD uses, by capability. */
 const WANTED = [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm];
@@ -77,7 +78,7 @@ export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fe
   } catch (e) {
     if (e instanceof Error && e.name === "TimeoutError") return { ...out, detail: `${host} did not answer in time` };
     console.warn(`axe-desktop: GET ${cfg.serverUrl}/healthz failed:`, e);
-    return { ...out, detail: `Can't reach ${host} (${networkReason(e)})` };
+    return { ...out, detail: withLocalNetworkHint(`Can't reach ${host} (${networkReason(e)})`) };
   }
   try {
     const v = await get("/api/version");
@@ -97,7 +98,7 @@ export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fe
     if (!chats.ok) return { ...out, detail: `${host} answered HTTP ${chats.status}` };
   } catch (e) {
     console.warn(`axe-desktop: probing ${cfg.serverUrl} failed:`, e);
-    return { ...out, detail: `${host} stopped answering (${networkReason(e)})` };
+    return { ...out, detail: withLocalNetworkHint(`${host} stopped answering (${networkReason(e)})`) };
   }
   return { ...out, status: "connected", missing: WANTED.filter((c) => !out.capabilities.includes(c)) };
 }

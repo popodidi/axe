@@ -98,10 +98,15 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   `http://192.168.1.20`): macOS 15 and later asks once whether **Axe**
   may find and connect to devices on your local network. Click **Allow**; it
   is listed under **System Settings** → **Privacy & Security** → **Local
-  Network**. If Connect still fails, the message names the reason after the
-  host, for example **Can't reach axe.lan (net::ERR_ADDRESS_UNREACHABLE)**
-  (blocked by Local Network privacy) or **(net::ERR_NAME_NOT_RESOLVED)** (the
-  name does not resolve on this Mac).
+  Network**. macOS asks each app on its own: **Axe Edge** needs its own
+  **Allow** even when Axe has it. If Connect still fails, the message names
+  the reason after the host, for example **Can't reach axe.lan
+  (net::ERR_ADDRESS_UNREACHABLE)** (blocked by Local Network privacy: the
+  connection banner, Connect and pairing then add **macOS refused a local
+  network connection: allow Axe in System Settings → Privacy & Security →
+  Local Network**, naming Axe Edge in Axe Edge;
+  `desktop/src/main/local-network.ts`) or **(net::ERR_NAME_NOT_RESOLVED)**
+  (the name does not resolve on this Mac).
 - With no chat yet, the chat window shows a **Set up** card that walks you to
   the first one (`desktop/src/renderer/components/hud.tsx`, `onboarding.tsx`):
   it waits for a node to come online, then **Sign in to a runtime** (step 1),
@@ -778,8 +783,8 @@ API key reads `unauthorized: this node has no identity file (…) and no API
 key`; **Retry** puts the file back from the Keychain. A node that
 cannot reach its server keeps trying (every 1 s, doubling up to 30 s) and
 reads `Not connected`, with the reason below it. For `No route to host (os
-error 65)` the reason adds where to allow Axe in Local Network
-(`desktop/src/main/node/node-controller.ts`). The banner's **Copy** puts the
+error 65)` the reason adds where to allow the app in Local Network
+(`desktop/src/main/local-network.ts`). The banner's **Copy** puts the
 error on the clipboard. The node writes whatever stops it to its own log,
 `profiles/<id>/node/log/node.log`, as an `ERROR` line ending
 `stopped: <cause>`, and exits non-zero. Each failed try to reach

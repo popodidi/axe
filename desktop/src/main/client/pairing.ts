@@ -7,6 +7,7 @@
  */
 import { DESKTOP_PROTOCOL, PROTOCOL_HEADER } from "../../shared/protocol";
 import { networkReason } from "./probe";
+import { withLocalNetworkHint } from "../local-network";
 
 export class PairingError extends Error {
   constructor(
@@ -28,7 +29,7 @@ export async function redeemPairing(serverUrl: string, code: string, label: stri
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
-    throw new PairingError(502, `Can't reach ${host} (${networkReason(e)})`);
+    throw new PairingError(502, withLocalNetworkHint(`Can't reach ${host} (${networkReason(e)})`));
   }
   if (res.status === 201) {
     const v = (await res.json().catch(() => null)) as { secret?: unknown } | null;

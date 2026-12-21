@@ -51,6 +51,7 @@ import type { NodePart, StopHow } from "../profile/parts";
 import type { Profile } from "../profile/profile-store";
 import { realClock, tomlStr, writeOnce, writeSecret, type BaseEnv, type Clock } from "../supervisor/daemon-files";
 import type { DaemonSpec, DaemonSupervisor } from "../supervisor/daemon-supervisor";
+import { withLocalNetworkHint } from "../local-network";
 
 export type NodeControllerOptions = {
   supervisor: DaemonSupervisor | null;
@@ -190,11 +191,8 @@ export function waiting(dir: string, since?: LogMarks): string | undefined {
 }
 
 /** `reason` with what to do when it is macOS refusing a local network
- * connection (EHOSTUNREACH, Local Network privacy). */
-export function withHint(reason: string): string {
-  if (!/No route to host|os error 65\b/.test(reason)) return reason;
-  return `${reason}. macOS refused a local network connection: allow Axe in System Settings → Privacy & Security → Local Network`;
-}
+ * connection (local-network.ts). */
+export const withHint = withLocalNetworkHint;
 
 /** The node exited while starting: its status and the reason it gave. */
 export class NodeStartError extends Error {
