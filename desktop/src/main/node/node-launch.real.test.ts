@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { fakeBox } from "../../test/fake-box";
 import { ProfileStore } from "../profile/profile-store";
-import type { DaemonName, DaemonSpec, DaemonStatus, DaemonSupervisor } from "../supervisor/daemon-supervisor";
+import type { DaemonSpec, DaemonStatus, DaemonSupervisor } from "../supervisor/daemon-supervisor";
 import { NodeController } from "./node-controller";
 import { identityFile, NodeEnroller } from "./node-enroller";
 
@@ -40,7 +40,7 @@ class ProcessSupervisor implements DaemonSupervisor {
   private lastExit: number | undefined;
   specs: DaemonSpec[] = [];
   async start(spec: DaemonSpec) {
-    await this.stop(spec.name);
+    await this.stop();
     this.spec = spec;
     this.specs.push(spec);
     this.lastExit = undefined;
@@ -53,7 +53,7 @@ class ProcessSupervisor implements DaemonSupervisor {
     });
     this.child = c;
   }
-  async stop(_name: DaemonName) {
+  async stop() {
     const c = this.child;
     this.child = null;
     this.spec = null;
@@ -62,11 +62,10 @@ class ProcessSupervisor implements DaemonSupervisor {
     c.kill("SIGTERM");
     await gone;
   }
-  async restart(name: DaemonName) {
+  async restart() {
     if (this.spec) await this.start(this.spec);
-    void name;
   }
-  async status(_name: DaemonName): Promise<DaemonStatus> {
+  async status(): Promise<DaemonStatus> {
     if (!this.spec) return { state: "absent" };
     if (this.child) return { state: "running", pid: this.child.pid, profile: this.spec.profile, core: this.spec.core };
     return { state: "exited", lastExit: this.lastExit, profile: this.spec.profile, core: this.spec.core };
