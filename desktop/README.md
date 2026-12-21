@@ -298,6 +298,7 @@ npm run lint -w desktop && npm run typecheck -w desktop && npm test -w desktop
 npm -w desktop run build
 cd desktop && npx playwright install chromium && npm run test:browser   # browser lab
 xvfb-run -a npm -w desktop run test:electron   # needs target/debug/axe (or AXE_BIN), openssl and certutil (NSS); drop xvfb-run with a display
+# control-plane-seal.spec.ts (task 4269) also needs the OpenCode CLI on PATH (skipped without); AXE_SEAL_SHOTS_DIR=<dir> saves light/dark composites
 # updates.spec.ts alone needs no axe: npx electron-vite build && xvfb-run -a npx playwright test --config playwright.electron.config.ts tests/electron/updates.spec.ts
 cargo build --release --locked -p axe-os && npm -w desktop run dist:mac   # on an Apple Silicon Mac: dist/Axe-Desktop-<version>-arm64.dmg and -arm64-mac.zip, ad-hoc signed (scripts/dist_mac.mjs)
 ```
