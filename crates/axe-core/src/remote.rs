@@ -1057,3 +1057,87 @@ pub fn reconcile_node_to(
     }
     Ok(())
 }
+
+/// Seconds a task run must be open before [`end_unreported_runs`] may end
+/// it: a run prepared while the node built its report is not in it yet.
+pub const UNREPORTED_GRACE_SECS: i64 = 120;
+
+/// [`UNREPORTED_GRACE_SECS`]; `$AXE_UNREPORTED_GRACE_SECONDS` overrides it
+/// (tests only).
+pub fn unreported_grace() -> i64 {
+    std::env::var("AXE_UNREPORTED_GRACE_SECONDS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|v: &i64| *v >= 0)
+        .unwrap_or(UNREPORTED_GRACE_SECS)
+}
+
+/// Node `id` reported `open` as every task run it still runs (its
+/// `reattach_runs` frame after a reconnect). Its other open task runs,
+/// started at least [`unreported_grace`] seconds before `now`, have no process
+/// left: each ends `reconciled` with a `run_end` event, its token is
+/// revoked and its task's lease settles; a task still `in_progress` under
+/// that run's claim is escalated (`runtime`) as [`reconcile_node`] does.
+/// Returns the runs it ended.
+pub fn end_unreported_runs(
+    conn: &Connection,
+    id: &str,
+    open: &[i64],
+    now: i64,
+) -> Result<Vec<i64>> {
+    let tx = conn.unchecked_transaction()?;
+    let candidates: Vec<(i64, i64, String)> = tx
+        .prepare(
+            "SELECT r.id, r.task_id, r.claim FROM runs r
+               JOIN dispatch_runs d ON d.run_id = r.id
+              WHERE r.ended_at IS NULL AND d.dispatcher = ?1
+                AND julianday(r.started_at) <= julianday(?2, 'unixepoch') ORDER BY r.id",
+        )?
+        .query_map(params![id, now - unreported_grace()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let actor = Actor::new("ops");
+    let mut ended = Vec::new();
+    for (run, task, claim) in candidates {
+        if open.contains(&run) {
+            continue;
+        }
+        let note = format!("node {id} no longer runs it (reattach report)");
+        db::end_run_with(&tx, run, None, None, "reconciled")?;
+        tx.execute(
+            "UPDATE dispatch_runs SET phase='finished' WHERE run_id=?1 AND phase!='aborted'",
+            [run],
+        )?;
+        let end = json!({"exit_code": null, "end_reason": "reconciled", "run": run, "note": note});
+        db::write_event(
+            &tx,
+            &actor,
+            task,
+            "run_end",
+            None,
+            Some(&claim),
+            Some(&end.to_string()),
+        )?;
+        crate::iam::revoke_run(&tx, run, true, now)?;
+        let t = db::get_task(&tx, task)?;
+        if t.state == "in_progress" && t.claimed_by.as_deref() == Some(claim.as_str()) {
+            db::apply_changes(
+                &tx,
+                &actor,
+                task,
+                &Changes {
+                    state: Some("escalated".into()),
+                    escalation_class: Some("runtime".into()),
+                    note: Some(format!("dispatcher reconciliation: run {run}: {note}")),
+                    ..Default::default()
+                },
+                Some(&claim),
+            )?;
+        }
+        crate::lease::settle_task(&tx, task)?;
+        ended.push(run);
+    }
+    tx.commit()?;
+    Ok(ended)
+}

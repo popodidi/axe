@@ -15,7 +15,8 @@
 //! - work a node holds live (a task claim, a bot run) is never leased to
 //!   the other node, and a pulled claim never takes leased work (I4);
 //! - a sweep drops offers and acknowledged leases past their expiry, keeps
-//!   a task lease whose claim lives whatever the clock, and fences a bot
+//!   a task lease whose claim or open run lives whatever the clock (an
+//!   agent moves its task on before its process exits), and fences a bot
 //!   run past its lease only once the reattach grace is over: the run ends
 //!   `fenced` and its wakes return to the queue.
 //!
@@ -71,6 +72,11 @@ enum Action {
     Finish {
         item: usize,
     },
+    /// The agent of a task's open run moves the task on (`axe task wait`):
+    /// the claim ends while the process still runs.
+    MoveOn {
+        item: usize,
+    },
     Wake,
     Renew {
         node: usize,
@@ -98,6 +104,7 @@ fn action() -> impl Strategy<Value = Action> {
         2 => (0..2usize, any::<bool>()).prop_map(|(item, stale)| Action::Prepare { item, stale }),
         2 => (item.clone(), any::<bool>()).prop_map(|(item, stale)| Action::Activity { item, stale }),
         2 => item.clone().prop_map(|item| Action::Finish { item }),
+        2 => (0..2usize).prop_map(|item| Action::MoveOn { item }),
         2 => Just(Action::Wake),
         1 => node.clone().prop_map(|node| Action::Renew { node }),
         1 => (node.clone(), any::<bool>()).prop_map(|(node, stale)| Action::Reattach { node, stale }),
@@ -122,6 +129,8 @@ struct Live {
     claim: String,
     run: Option<i64>,
     pushed: bool,
+    /// A task still claimed (in progress); false once its agent moved it on.
+    claimed: bool,
 }
 
 struct Rig {
@@ -310,6 +319,10 @@ impl Rig {
                 }
             }
             Action::Claim { node, item, stale } => {
+                // A node does not claim work its own run still holds.
+                if self.live.get(&item).is_some_and(|l| !l.claimed) {
+                    return;
+                }
                 let n = NODES[node];
                 let f = self.fence(item, stale);
                 let matches = self
@@ -354,6 +367,7 @@ impl Rig {
                                 claim,
                                 run: (item == BOT_ITEM).then_some(run),
                                 pushed: true,
+                                claimed: true,
                             },
                         );
                     }
@@ -366,6 +380,9 @@ impl Rig {
                 }
             }
             Action::Pull { node, item } => {
+                if self.live.get(&item).is_some_and(|l| !l.claimed) {
+                    return;
+                }
                 let n = NODES[node];
                 let claim = format!("p{}", self.seq);
                 let elsewhere = self.leases.get(&item).is_some_and(|l| l.node != n);
@@ -396,6 +413,7 @@ impl Rig {
                             claim,
                             run: (item == BOT_ITEM).then_some(run),
                             pushed: false,
+                            claimed: true,
                         },
                     );
                 }
@@ -404,7 +422,7 @@ impl Rig {
                 let Some(l) = self.live.get(&item).cloned() else {
                     return;
                 };
-                if l.run.is_some() || !l.pushed {
+                if l.run.is_some() || !l.pushed || !l.claimed {
                     return;
                 }
                 let f = self.fence(item, stale);
@@ -492,6 +510,24 @@ impl Rig {
                     (want, got) => panic!("{op} (current {want}): {got:?}"),
                 }
             }
+            Action::MoveOn { item } => {
+                let Some(l) = self.live.get(&item).cloned() else {
+                    return;
+                };
+                if l.run.is_none() || !l.claimed {
+                    return;
+                }
+                let changes = db::Changes {
+                    state: Some("pending".into()),
+                    note: Some("waiting".into()),
+                    ..Default::default()
+                };
+                let tx = self.conn.unchecked_transaction().unwrap();
+                db::apply_changes(&tx, &Actor::new("agent"), self.tasks[item], &changes, None)
+                    .unwrap();
+                tx.commit().unwrap();
+                self.live.get_mut(&item).unwrap().claimed = false;
+            }
             Action::Wake => {
                 let now = remote::epoch();
                 bot::add_wake(
@@ -554,8 +590,12 @@ impl Rig {
             if row.expires_at > self.now {
                 continue;
             }
-            // A claim (task) or live run (bot) of the lease's node backs it.
-            let backed = self.live.get(item).is_some_and(|l| l.node == h.node);
+            // A claim or open run (task) or live run (bot) of the lease's
+            // node backs it.
+            let backed = self
+                .live
+                .get(item)
+                .is_some_and(|l| l.node == h.node && (l.claimed || l.run.is_some()));
             if h.state == "dispatching" || !backed {
                 gone.push(*item);
             } else if *item == BOT_ITEM && expire_runs {

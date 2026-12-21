@@ -150,7 +150,8 @@ impl Push {
 }
 
 /// The `reattach_runs` frame for the open runs of a journal: each pushed
-/// run (one with a fence) and its fence.
+/// run (one with a fence) and its fence, and every open task run, pushed or
+/// pulled (`open_tasks`): the server ends this node's others (`remote::end_unreported_runs`).
 pub fn reattach_frame(
     fences: &BTreeMap<String, i64>,
     open_tasks: &[i64],
@@ -167,7 +168,7 @@ pub fn reattach_frame(
             runs.push(json!({"kind": "bot", "run": run, "fence": f}));
         }
     }
-    json!({"kind": "reattach_runs", "runs": runs})
+    json!({"kind": "reattach_runs", "runs": runs, "open_tasks": open_tasks})
 }
 
 /// The journal key of the fence operation `op` with `body` runs under:
@@ -299,6 +300,11 @@ mod tests {
         assert_eq!(
             f["runs"],
             json!([{"kind":"task","run":3,"fence":7},{"kind":"bot","run":5,"fence":8}])
+        );
+        assert_eq!(
+            f["open_tasks"],
+            json!([3, 4]),
+            "every open task run, pulled too"
         );
     }
 }

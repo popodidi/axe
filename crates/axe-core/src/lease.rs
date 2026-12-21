@@ -14,7 +14,7 @@
 //!   lapses after [`DISPATCH_TTL`] unless the node takes it.
 //! - **running**: the node acknowledged it ([`ack`]) or claimed it with its
 //!   fence ([`take`]). A task lease then lasts as long as the node's claim
-//!   on the task: it never lapses into failover (a protected deploy must
+//!   on the task or its open run: it never lapses into failover (a protected deploy must
 //!   not be cut off by a network blip). A bot-context lease with a live run
 //!   is renewed while the node's link answers ([`renew`]); past its expiry
 //!   the run is fenced ([`sweep`]): it ends `fenced`, its token is revoked
@@ -269,18 +269,25 @@ pub fn release_node(conn: &Connection, node: &str) -> Result<usize> {
     Ok(conn.execute("DELETE FROM work_leases WHERE node_id=?1", [node])?)
 }
 
-/// SQL: task lease `l` is backed by its node's claim on the task.
-const TASK_CLAIMED: &str = "EXISTS (SELECT 1 FROM tasks t JOIN dispatch_claims c
+/// SQL: task lease `l` is backed by its node's claim on the task, or by
+/// the task's newest run while it is open on that node: an agent that
+/// moves its task on (`axe task wait`, `done`, `escalate`) ends the claim
+/// before its process exits, and the node's `finish` must still name a live
+/// fence or the run would never end (task 4212).
+const TASK_CLAIMED: &str = "(EXISTS (SELECT 1 FROM tasks t JOIN dispatch_claims c
     ON c.claim = t.claimed_by WHERE t.id = CAST(l.work_id AS INTEGER)
-    AND t.state = 'in_progress' AND c.dispatcher = l.node_id)";
+    AND t.state = 'in_progress' AND c.dispatcher = l.node_id)
+  OR EXISTS (SELECT 1 FROM runs r JOIN dispatch_runs d ON d.run_id = r.id
+    WHERE r.id = (SELECT MAX(id) FROM runs WHERE task_id = CAST(l.work_id AS INTEGER))
+    AND r.ended_at IS NULL AND d.dispatcher = l.node_id))";
 
 /// SQL: bot lease `l` is backed by a live run of its node in the context.
 const BOT_LIVE: &str = "EXISTS (SELECT 1 FROM bot_contexts x JOIN bot_runs r
     ON r.id = x.live_run_id WHERE x.id = CAST(l.work_id AS INTEGER)
     AND r.ended_at IS NULL AND r.dispatcher = l.node_id)";
 
-/// Drops task `task`'s lease once no claim of its node backs it (the run
-/// ended, the task was released, blocked or finished).
+/// Drops task `task`'s lease once neither a claim nor an open run of its
+/// node backs it (the run ended, the task was released or blocked).
 pub fn settle_task(conn: &Connection, task: i64) -> Result<()> {
     conn.execute(
         &format!(

@@ -51,9 +51,11 @@ the run `fenced`, revokes its token and queues its wakes again, and tells
 the node to cancel it when the link is back (`cancel_run`). The node kills
 its pushed bot runs itself after 45 s with no word from the server
 (`axe-node` `push.rs`), before the lease can lapse. A task run's lease
-lasts as long as its claim. After a server restart, leases are not
-expired for 60 s while nodes reconnect and report their live runs
-(`reattach_runs`). A node without the capability (an older release, or
+lasts as long as its claim or its open run (an agent that moves its task
+on with `axe task wait` still ends its run at its fence). After a server
+restart, leases are not expired for 60 s while nodes reconnect and report
+their live runs (`reattach_runs`); on every reconnect the server ends the
+node's open task runs it no longer reports (`reconciled`). A node without the capability (an older release, or
 `push_dispatch = false`) keeps polling, and the server keeps pushed work
 out of its polls.
 

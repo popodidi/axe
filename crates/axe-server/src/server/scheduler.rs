@@ -523,7 +523,8 @@ fn push_cancels(st: &Arc<State>, nodes: &[String]) -> Result<()> {
 }
 
 /// Node `node` reattached its open runs after a reconnect: those whose
-/// lease moved on get `cancel_run` (`fenced`); the rest go on.
+/// lease moved on get `cancel_run` (`fenced`); the rest go on. Its open
+/// task runs it did not list (`open_tasks`) end `reconciled`.
 pub(super) fn reattach(st: &Arc<State>, node: &str, frame: &Value) -> Result<()> {
     let runs: Vec<Attached> = serde_json::from_value(frame["runs"].clone()).unwrap_or_default();
     let stale = lease::reattach(&st.conn(), node, &runs, remote::epoch(), lease::run_ttl())?;
@@ -533,6 +534,18 @@ pub(super) fn reattach(st: &Arc<State>, node: &str, frame: &Value) -> Result<()>
             runs.len(),
             stale.len()
         );
+    }
+    // Every task run it still runs (a node that sends the list): its other
+    // open runs have no process left and end `reconciled`.
+    if let Some(open) = frame["open_tasks"].as_array() {
+        let open: Vec<i64> = open.iter().filter_map(|v| v.as_i64()).collect();
+        let ended = remote::end_unreported_runs(&st.conn(), node, &open, remote::epoch())?;
+        if !ended.is_empty() {
+            axe_core::info!(
+                "axe server: node {node} no longer runs {} task run(s); ended reconciled: {ended:?}",
+                ended.len()
+            );
+        }
     }
     for a in stale {
         cancel(st, node, &a.kind, a.run, "fenced");
