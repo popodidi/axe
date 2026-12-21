@@ -445,7 +445,23 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
     let st = Arc::clone(&ctx.st);
     let (parts, body) = req.into_parts();
     let mut r = request_of(&parts);
-    if r.method == "GET" && r.path == ["api", "stream"] && streams_here(&st, &r) {
+    // Whether a stream is served here is a credential check: off the
+    // runtime ([`checked`]), and only for the routes that stream.
+    let mut here = false;
+    if r.method == "GET"
+        && (r.path == ["api", "stream"]
+            || (r.path.len() == 5
+                && r.path[0] == "api"
+                && r.path[1] == "rc"
+                && r.path[2] == "clients"
+                && r.path[4] == "watch"))
+    {
+        (here, r) = match checked(&st, r, streams_here).await {
+            Ok(v) => v,
+            Err(_) => return internal("the request handler failed"),
+        };
+    }
+    if here && r.path == ["api", "stream"] {
         let peer = parts.extensions.get::<Peer>().map(|p| Arc::clone(&p.0));
         st.metrics
             .observe("GET", crate::metrics::route(&r.path), 200, start, 0.0);
@@ -457,14 +473,7 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
             cors_of(&st, origin),
         );
     }
-    if r.method == "GET"
-        && r.path.len() == 5
-        && r.path[0] == "api"
-        && r.path[1] == "rc"
-        && r.path[2] == "clients"
-        && r.path[4] == "watch"
-        && streams_here(&st, &r)
-    {
+    if here {
         let peer = parts.extensions.get::<Peer>().map(|p| Arc::clone(&p.0));
         let origin = r.headers.get("origin").map(String::as_str);
         let cors = cors_of(&st, origin);
@@ -490,9 +499,18 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
             upload = Some(body);
         }
         Some(len) => {
-            let authorized = bearer_credential(&st, &r.headers);
-            if len > body_limit(&r.method, &r.path, authorized) {
-                return fail(413, "request body too large").await;
+            // Only an authorized request may send more than the anonymous
+            // limit, so only then is its credential looked up ([`checked`]).
+            if len > body_limit(&r.method, &r.path, false) {
+                let authorized;
+                (authorized, r) =
+                    match checked(&st, r, |st, r| bearer_credential(st, &r.headers)).await {
+                        Ok(v) => v,
+                        Err(_) => return internal("the request handler failed"),
+                    };
+                if len > body_limit(&r.method, &r.path, authorized) {
+                    return fail(413, "request body too large").await;
+                }
             }
             match http_body_util::Limited::new(body, len).collect().await {
                 Ok(b) => r.body = b.to_bytes().to_vec(),
@@ -508,7 +526,12 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
         None => {}
     }
     if let Some(matched) = rc_unary_op(&r) {
-        if streams_here(&st, &r) {
+        let here;
+        (here, r) = match checked(&st, r, streams_here).await {
+            Ok(v) => v,
+            Err(_) => return internal("the request handler failed"),
+        };
+        if here {
             let peer = parts.extensions.get::<Peer>().map(|p| Arc::clone(&p.0));
             let origin = r.headers.get("origin").map(String::as_str);
             let cors = cors_of(&st, origin);
@@ -675,6 +698,21 @@ async fn spool(
     }
     let s = Arc::clone(st);
     hop(st, move || s.blobs.finish(up)).await?
+}
+
+/// Runs `check` on `r` on a blocking thread and hands `r` back with its
+/// answer. A credential check reads the DB and may write the token's last
+/// use ([`super::access::resolve_token`]): while another writer holds the
+/// database that waits on the write connection and SQLite's busy timeout,
+/// seconds. On the runtime the wait would hold a worker, and with every
+/// worker held nothing is served, `/healthz` included.
+async fn checked<T: Send + 'static>(
+    st: &Arc<State>,
+    r: Request,
+    check: fn(&State, &Request) -> T,
+) -> Result<(T, Request), tokio::task::JoinError> {
+    let s = Arc::clone(st);
+    hop(st, move || (check(&s, &r), r)).await
 }
 
 /// Runs `job` on the blocking pool once a slot is free, waiting at most

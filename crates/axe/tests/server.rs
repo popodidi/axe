@@ -1787,11 +1787,15 @@ fn signing_in_returns_to_the_page_that_asked() {
 
 /// `/healthz` must answer while a request waits on the DB (task 1587): a
 /// write blocked behind another SQLite writer holds the shared connection, and
-/// the accept loop must not wait for it.
+/// the accept loop must not wait for it. One runtime worker: a request that
+/// waits on the DB on the runtime (its token check) would hold
+/// it, however many cores the machine has.
 #[test]
 fn healthz_answers_while_the_db_is_busy() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = Server::start(dir.path());
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, "[server]\nworkers = 1\n").unwrap();
+    let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     common::seed_owner_bot(&srv.db, common::OWNER);
     let other = rusqlite::Connection::open(&srv.db).unwrap();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
