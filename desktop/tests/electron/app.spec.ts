@@ -13,6 +13,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PRELOAD_API_KEYS } from "../../src/test/preload-api-keys";
 import { LocalAxe } from "./axe-server";
 
 type Msg = { id: number; text: string; sender: string; chat_id: number };
@@ -57,10 +58,10 @@ test("handshake, send, live reply, thread, quit and reopen", async () => {
   const surface = await page.evaluate(() => ({
     require: typeof (window as unknown as { require?: unknown }).require,
     process: typeof (window as unknown as { process?: unknown }).process,
-    axe: Object.keys((window as unknown as { axe: object }).axe).length,
+    axe: Object.keys((window as unknown as { axe: object }).axe).sort(),
   }));
-  // The exact preload surface: one key per entry in desktop/src/preload/index.test.ts.
-  expect(surface).toEqual({ require: "undefined", process: "undefined", axe: 121 });
+  // The exact preload surface, the same list the preload unit test checks.
+  expect(surface).toEqual({ require: "undefined", process: "undefined", axe: [...PRELOAD_API_KEYS].sort() });
   const prefs = await app.evaluate(({ BrowserWindow }) => {
     // Present at runtime, missing from Electron's typings.
     const wc = BrowserWindow.getAllWindows()[0].webContents as unknown as { getLastWebPreferences(): Record<string, unknown> };
