@@ -43,5 +43,5 @@
   height: var(--monogram-pip);
   border: var(--monogram-pip-border);
   border-radius: 50%;
-  background: var(--status-info);
+  background: var(--status-warning);
 }

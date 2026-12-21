@@ -805,8 +805,9 @@
   height: var(--unread-size);
   padding: 0 var(--space-4px);
   border-radius: var(--radius-lg);
-  background: var(--action-bg);
-  color: var(--action-fg);
+  background: var(--status-info-bg);
+  color: var(--status-info);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status-info) 32%, transparent);
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;

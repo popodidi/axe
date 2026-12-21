@@ -1,3 +1,5 @@
+@value narrow from "../styles/breakpoints.module.css";
+
 .prose {
   overflow-wrap: anywhere;
   font-size: var(--text-body);
@@ -38,10 +40,19 @@
   background: var(--surface-2);
 }
 .code {
+  container-name: code-block;
+  container-type: inline-size;
   position: relative;
 }
 .code pre {
   padding-right: var(--space-6);
+}
+/* Narrow (a thread pane): long lines would run under Copy, so the code starts
+   below it instead of beside it. */
+@container code-block narrow {
+  .code pre {
+    padding-top: calc(var(--control-height-compact) + var(--space-6px) * 2);
+  }
 }
 .copy {
   position: absolute;

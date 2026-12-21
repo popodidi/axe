@@ -2,7 +2,7 @@
   width: var(--working-glyph);
   height: var(--working-glyph);
   flex-shrink: 0;
-  color: var(--text-primary);
+  color: var(--status-warning);
   overflow: visible;
 }
 .orbit {
@@ -37,7 +37,7 @@
 }
 .core {
   fill: currentcolor;
-  opacity: 0.4;
+  opacity: 0.72;
 }
 /* The light arrives at full strength and fades over most of a turn: a short
    comet running clockwise. */
@@ -69,7 +69,11 @@
   background: var(--text-tertiary);
 }
 .dot[data-state="working"] {
-  background: var(--text-primary);
+  background: var(--status-warning);
+}
+.dot[data-state="waiting"] {
+  background: var(--status-warning);
+  opacity: 0.6;
 }
 .dot[data-state="idle"],
 .dot[data-state="archived"] {
