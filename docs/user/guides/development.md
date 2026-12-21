@@ -112,10 +112,13 @@ gate, weekly minors and daily patches alike:
   `test:electron` under `xvfb`), a native `macos-15` arm64 Rust and
   `test:macos` capability probe, and self-contained synthetic real-clock
   profiling (`web/perf/adapter.mjs`, `desktop/perf/adapter.mjs`,
-  `scripts/perf_gate.py`). A measurement that is invalid only because the
-  profiler's overhead exceeded the baseline maximum is retaken once in the
-  same run (`perf_gate.py retake-eligible`), with both verdicts kept; any
-  other invalid measurement or a regressed metric still fails.
+  `scripts/perf_gate.py`). Web profiler overhead is the median per-action
+  delta over three alternating control/discovery pass pairs, and Desktop
+  renderer latency pools four fresh-app windows. A measurement that is invalid
+  only because the profiler's overhead exceeded the baseline maximum is
+  retaken once in the same run (`perf_gate.py retake-eligible`), with both
+  verdicts kept; any other invalid measurement or a regressed metric still
+  fails.
 - **N-1 minor compatibility** (`compat-n1`, `scripts/compat_n1.sh`): the
   previous minor's public `v<X>.<Y-1>.0` Linux release writes a database
   that the candidate server migrates to its `SCHEMA_VERSION`, then that

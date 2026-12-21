@@ -75,6 +75,37 @@ function computeStats(values) {
   return out;
 }
 
+// Extra control/discovery pass pairs for the overhead estimate, on top of the
+// main pair: one launch each times every action once, too few to tell a 15%
+// observer cost from runner noise.
+const OVERHEAD_EXTRA_PAIRS = 2;
+
+// Profiler overhead of discovery vs control: for each action signature seen in
+// both, compare the median of its steady (iter >= 2) timings across all passes,
+// then take the median of those per-action deltas. Pooling all actions into one
+// median instead lets a single slow navigation decide the result.
+function overheadPct(controlObs, discoveryObs) {
+  const bySig = (rows) => {
+    const m = new Map();
+    for (const r of rows) {
+      if ((r.iter ?? 0) < 2) continue;
+      if (!m.has(r.signature)) m.set(r.signature, []);
+      m.get(r.signature).push(r.value_ms);
+    }
+    return m;
+  };
+  const ctrl = bySig(controlObs);
+  const disc = bySig(discoveryObs);
+  const deltas = [];
+  for (const [sig, cv] of ctrl) {
+    const dv = disc.get(sig);
+    if (!dv) continue;
+    const c = computeStats(cv).median;
+    deltas.push(((computeStats(dv).median - c) / Math.max(0.001, c)) * 100);
+  }
+  return deltas.length ? Number(computeStats(deltas).median.toFixed(2)) : null;
+}
+
 function linearSlope(xs, ys) {
   const n = xs.length;
   if (n < 2) return 0;
@@ -391,7 +422,7 @@ async function drainPageObservers(page) {
   });
 }
 
-async function runSequence(ctx, { baseUrl, server, mode, runStartMs, seededDefect = false, cycles = 12, idleSeconds = 15 }) {
+async function runSequence(ctx, { baseUrl, server, mode, runStartMs, seededDefect = false, cycles = 12, idleSeconds = 15, actionsOnly = false }) {
   const actions = [];
   const observations = [];
   const pushObs = (row) => observations.push(row);
@@ -460,6 +491,8 @@ async function runSequence(ctx, { baseUrl, server, mode, runStartMs, seededDefec
   } finally {
     if (sseTimer) clearInterval(sseTimer);
   }
+  // An overhead pass needs only the timed actions above.
+  if (actionsOnly) return { actions, observations, cycleSnapshots: [], idleReport: null };
 
   // Drain LoAF + Event Timing from navigation & concurrent burst
   if (mode !== "control") {
@@ -703,6 +736,8 @@ async function runFullProfile(opts) {
   const runStartMs = Number(process.hrtime.bigint()) / 1e6;
   let controlRes;
   let discoveryRes;
+  let overheadCtrlObs;
+  let overheadDiscObs;
   let clockDomains;
 
   try {
@@ -737,6 +772,22 @@ async function runFullProfile(opts) {
       });
     } finally {
       await cleanup(discCtx);
+    }
+
+    // More control/discovery pairs, alternated so runner drift hits both
+    // sides alike; they feed only the overhead estimate.
+    overheadCtrlObs = [...controlRes.observations];
+    overheadDiscObs = [...discoveryRes.observations];
+    for (let k = 1; k <= OVERHEAD_EXTRA_PAIRS; k++) {
+      for (const mode of ["control", "discovery"]) {
+        const extraCtx = await launch(mode, { baseUrl: server.baseUrl, runId: `${runId}-ovh${k}-${mode}`, seededDefect: opts.seededDefect });
+        try {
+          const res = await runSequence(extraCtx, { baseUrl: server.baseUrl, server, mode, runStartMs, seededDefect: opts.seededDefect, cycles: 0, idleSeconds: 0, actionsOnly: true });
+          (mode === "control" ? overheadCtrlObs : overheadDiscObs).push(...res.observations);
+        } finally {
+          await cleanup(extraCtx);
+        }
+      }
     }
 
     writeCheckpoint(outDir, runId, "discovery", "ok", {
@@ -911,15 +962,7 @@ async function runFullProfile(opts) {
     const wallSecondsUsed = Number(((Date.now() - wallStart) / 1000).toFixed(2));
     const diskPeakMb = Number((dirSizeBytes(outDir) / (1024 * 1024)).toFixed(3));
 
-    const ctrlSigs = new Set(controlRes.observations.map((r) => r.signature));
-    const ctrlVals = controlRes.observations.filter((r) => (r.iter ?? 0) >= 2).map((r) => r.value_ms);
-    const discActionVals = discoveryRes.observations
-      .filter((r) => (r.iter ?? 0) >= 2 && ctrlSigs.has(r.signature))
-      .map((r) => r.value_ms);
-    const overheadDiscovery =
-      ctrlVals.length && discActionVals.length
-        ? Number((((computeStats(discActionVals).median - computeStats(ctrlVals).median) / Math.max(0.001, computeStats(ctrlVals).median)) * 100).toFixed(2))
-        : null;
+    const overheadDiscovery = overheadPct(overheadCtrlObs, overheadDiscObs);
 
     const steadyCycles = (discoveryRes.cycleSnapshots || []).filter((c) => !c.warmup);
     const heapSlopeKb =

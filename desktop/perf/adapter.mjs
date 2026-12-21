@@ -93,6 +93,11 @@ function computeStats(values) {
   return out;
 }
 
+// Extra renderer-latency windows pooled into renderer_loaf_ms and
+// input_delay_ms. One window yields about five long frames, so its median moves
+// by tens of ms between identical runs.
+const LATENCY_EXTRA_WINDOWS = 3;
+
 function linearSlope(xs, ys) {
   const n = xs.length;
   if (n < 2) return 0;
@@ -614,7 +619,7 @@ async function drainPageObservers(page) {
   });
 }
 
-async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = false, cycles = 12, idleSeconds = 15 }) {
+async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = false, cycles = 12, idleSeconds = 15, windowOnly = false }) {
   const actions = [];
   const observations = [];
   const pushObs = (row) => observations.push(row);
@@ -772,6 +777,8 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
       });
     }
   }
+  // An extra renderer-latency window needs only the typing and chat steps above.
+  if (windowOnly) return { actions, observations, rendererLatency: { loafDurations, inputDelays } };
 
   // 3. Repeated mount/unmount cycles (Cmd/Ctrl+K + thread pane) with boundary GC ONLY
   const cycleSnapshots = [];
@@ -1070,6 +1077,7 @@ async function runFullProfile(opts) {
   const runStartMs = Number(process.hrtime.bigint()) / 1e6;
   let controlRes;
   let discoveryRes;
+  let latencyWindows;
   let clockDomains;
 
   try {
@@ -1102,6 +1110,27 @@ async function runFullProfile(opts) {
       });
     } finally {
       await cleanup(discCtx);
+    }
+
+    // Each extra window repeats the main pass's setup on a fresh scratch
+    // server (seed chats, control pass, then discovery), so its chats hold the
+    // same messages as the main window's; reusing the server would grow them.
+    latencyWindows = [discoveryRes.rendererLatency];
+    for (let k = 1; k <= LATENCY_EXTRA_WINDOWS; k++) {
+      const extraScratch = await startScratchAxe({ seedMessages: 100 });
+      try {
+        for (const mode of ["control", "discovery"]) {
+          const extraCtx = await launch(mode, { scratch: extraScratch, runId: `${runId}-win${k}-${mode}`, seededDefect: opts.seededDefect });
+          try {
+            const res = await runSequence(extraCtx, { scratch: extraScratch, mode, runStartMs, seededDefect: opts.seededDefect, cycles: 0, idleSeconds: 0, windowOnly: true });
+            if (mode === "discovery") latencyWindows.push(res.rendererLatency);
+          } finally {
+            await cleanup(extraCtx);
+          }
+        }
+      } finally {
+        await extraScratch.stop();
+      }
     }
 
     writeCheckpoint(outDir, runId, "discovery", "ok", {
@@ -1345,12 +1374,10 @@ async function runFullProfile(opts) {
           )
         : null;
     const idleCpuVal = discoveryRes.idleReport?.renderer_cdp_task_cpu_pct_1core ?? null;
-    const loafStats = discoveryRes.rendererLatency.loafDurations.length
-      ? computeStats(discoveryRes.rendererLatency.loafDurations)
-      : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
-    const inputDelayStats = discoveryRes.rendererLatency.inputDelays.length
-      ? computeStats(discoveryRes.rendererLatency.inputDelays)
-      : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
+    const loafDurations = latencyWindows.flatMap((w) => w.loafDurations);
+    const inputDelays = latencyWindows.flatMap((w) => w.inputDelays);
+    const loafStats = loafDurations.length ? computeStats(loafDurations) : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
+    const inputDelayStats = inputDelays.length ? computeStats(inputDelays) : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
 
     const manifest = {
       schema_version: "0.2.0",
