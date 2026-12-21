@@ -163,8 +163,9 @@ on the others.
   (the CLI asks again for a code it cannot use, such as one missing its
   `#...` part) is stopped and fails, with a card, and a new sign-in can start
   (`runtime::DEVICE_CODE_WAIT`); one that never gets a code is stopped after
-  an hour (`runtime::DEVICE_LOGIN_MAX`). While a sign-in waits, another of
-  the same runtime is refused. Or *Paste token* (a `claude setup-token` token) or *Paste API key* arrives in a
+  an hour (`runtime::DEVICE_LOGIN_MAX`). Starting a sign-in of the same
+  runtime while one waits gives back the one that waits (its link, and a
+  new form for its code), not a second login (`sealed::Desk::device_login`). Or *Paste token* (a `claude setup-token` token) or *Paste API key* arrives in a
   sealed form (see [Sealed forms and messages](../concepts/sealed-forms.md)). It is kept as `<name>/login/CLAUDE_CODE_OAUTH_TOKEN`
   or `ANTHROPIC_API_KEY` (0600) and set in the runtime's environment, where it
   takes precedence over the login directory.

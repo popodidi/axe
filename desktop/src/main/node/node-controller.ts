@@ -316,7 +316,10 @@ export class NodeController implements NodePart {
   async stale(p: Profile) {
     if (this.managed !== p.id || !this.o.supervisor) return false;
     const st = await this.o.supervisor.status("node");
-    return st.state !== "absent" && st.core !== (await this.o.core());
+    // Another build, or the same one from another app path (Axe Desktop.app
+    // renamed Axe.app): run it again from this app.
+    const program = this.o.host ?? this.o.axe;
+    return st.state !== "absent" && (st.core !== (await this.o.core()) || (st.program !== undefined && st.program !== program));
   }
 
   /** Runs in the journal of this profile's running node (none when it is

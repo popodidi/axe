@@ -7,7 +7,7 @@
  * streams bytes through Main's `axe-blob://blob/<sha256>` protocol.
  */
 import { useEffect, useState } from "react";
-import { Alert, formatBytes, previewKind, Skeleton, StoreFacts, TEXT_PREVIEW_BYTES } from "@axe-os/ui";
+import { Alert, Button, formatBytes, previewKind, Skeleton, StoreFacts, TEXT_PREVIEW_BYTES } from "@axe-os/ui";
 import type { BlobMetaSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useAxe } from "../../api";
@@ -108,24 +108,23 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
         <div className={styles.controls}>
           {kind === "image" && (
             <>
-              <button type="button" className={styles.btn} aria-pressed={fitMode === "fit"} onClick={() => setFitMode("fit")}>
+              <Button size="sm" aria-pressed={fitMode === "fit"} onClick={() => setFitMode("fit")}>
                 Fit
-              </button>
-              <button type="button" className={styles.btn} aria-pressed={fitMode === "actual"} onClick={() => setFitMode("actual")}>
+              </Button>
+              <Button size="sm" aria-pressed={fitMode === "actual"} onClick={() => setFitMode("actual")}>
                 Actual
-              </button>
+              </Button>
             </>
           )}
-          <button
-            type="button"
-            className={styles.btn}
+          <Button
+            size="sm"
             onClick={() => {
               if (links) void links.openLink(`blob:${sha256}`, { explicitExternal: true, download: true });
               else void api.openPortal(`blob:${sha256}`);
             }}
           >
             Open / Download ↗
-          </button>
+          </Button>
         </div>
       </div>
 

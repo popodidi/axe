@@ -8,7 +8,7 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # - axe-<tag>-linux-x86_64.tar.gz: the image's `axe` binary (dashboard embedded)
 # - axe-<tag>-macos-aarch64.tar.gz: a macOS arm64 `axe` (dashboard embedded),
 #   built by the `macos` job (build-macos.yml) on a GitHub-hosted runner
-# - Axe Desktop on the beta update channel (job desktop, build-desktop.yml,
+# - Axe (`Axe.app`) on the beta update channel (job desktop, build-desktop.yml,
 #   around the macos job's `axe-macos-aarch64`): Axe-Desktop-<version>-arm64.dmg,
 #   Axe-Desktop-<version>-arm64-mac.zip (+ .blockmap) and beta-mac.yml, the feed
 #   Axe Desktop's UpdateService reads (desktop/src/main/updater/)
@@ -265,7 +265,7 @@ jobs:
             echo
             echo "## Axe"
             echo
-            echo "macOS on Apple Silicon: open \`Axe-Desktop-$VERSION-arm64.dmg\` and drag Axe into Applications (replaces an existing installation in-place, preserving profiles, settings, and Keychain credentials). It checks this repository's releases for updates (the beta channel; Settings → Updates)."
+            echo "macOS on Apple Silicon: open \`Axe-Desktop-$VERSION-arm64.dmg\` and drag Axe into Applications. An earlier \`Axe Desktop.app\` keeps its profiles, settings and keys (delete the old app once Axe runs). It checks this repository's releases for updates (the beta channel; Settings → Updates)."
             echo
             echo "## Assets (sha256)"
             echo

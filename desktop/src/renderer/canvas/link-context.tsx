@@ -8,10 +8,13 @@ import { useHudStore } from "../hud-store";
 import {
   dispatchAppLink,
   openControlPlane as dispatchControlPlane,
+  openOverview as dispatchOverview,
   type AppLinkOptions,
   type BrowserLinkResolver,
   type DispatchOutcome,
   type OpenControlPlaneOptions,
+  type OpenOverviewOptions,
+  type OverviewComponentId,
 } from "../link-router";
 import { useConnection } from "../use-connection";
 import { useWorkspaceStore } from "../workspace-store";
@@ -19,6 +22,8 @@ import { useWorkspaceStore } from "../workspace-store";
 export type LinkDispatcher = {
   openLink(target: string, opts?: AppLinkOptions): Promise<DispatchOutcome>;
   openControlPlane(opts?: OpenControlPlaneOptions): Promise<DispatchOutcome>;
+  /** Focuses or opens a bundled overview pane (`axe.tasks`, `axe.cost`). */
+  openOverview(componentId: OverviewComponentId, opts?: OpenOverviewOptions): DispatchOutcome;
   originPaneId: string | null;
 };
 
@@ -65,9 +70,15 @@ export function LinkDispatchProvider({
     [api, workspace, hud, conn.host, conn.serverUrl, browserResolver, originPaneId],
   );
 
+  const openOverview = useCallback(
+    (componentId: OverviewComponentId, opts: OpenOverviewOptions = {}) =>
+      dispatchOverview({ workspace, hud }, componentId, { originPaneId: opts.originPaneId ?? originPaneId, ...opts }),
+    [workspace, hud, originPaneId],
+  );
+
   const value = useMemo<LinkDispatcher>(
-    () => ({ openLink, openControlPlane, originPaneId }),
-    [openLink, openControlPlane, originPaneId],
+    () => ({ openLink, openControlPlane, openOverview, originPaneId }),
+    [openLink, openControlPlane, openOverview, originPaneId],
   );
   return <LinkDispatchContext.Provider value={value}>{children}</LinkDispatchContext.Provider>;
 }

@@ -39,7 +39,9 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  /* clip, not hidden: never scrollable, so focus inside a page still
+     sliding in cannot scroll it into place and skip the slide. */
+  overflow: clip;
   border-radius: inherit;
 }
 .pageRoot {

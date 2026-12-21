@@ -38,6 +38,8 @@ export function installText(r: CliInstallResult): string {
       return `axe is already linked at ${r.path}`;
     case "manual_present":
       return `Left your own axe at ${r.path} as it is`;
+    case "owned":
+      return "axe in your shell is Axe's; Axe Edge leaves it as it is";
     case "repaired":
       return `Repaired the link at ${r.path}`;
     default:
@@ -57,6 +59,7 @@ export function activeText(cli: CliStatus): string {
   if (!a) return "No axe on your PATH";
   if (a.kind === "bundled") return `Desktop's axe (${a.path})`;
   if (a.kind === "stale") return `A broken link to an old Axe (${a.path})`;
+  if (a.kind === "app") return `Axe's axe (${a.path})`;
   return `Your own axe (${a.path})`;
 }
 
@@ -91,7 +94,7 @@ export function CliSettings({ onBusy }: { onBusy?: (b: boolean) => void }) {
   const install = (o: CliInstallOptions = {}) =>
     run(async () => {
       const r = await unwrap(api.installCli(o));
-      if (r.outcome === "manual_present" || !r.offPath) return { text: installText(r), status: r.status };
+      if (r.outcome === "manual_present" || r.outcome === "owned" || !r.offPath) return { text: installText(r), status: r.status };
       const dir = r.path.replace(/\/axe$/, "");
       // Desktop never edits a shell profile: it hands over the line.
       const user = dir === r.status.userDir;
@@ -103,7 +106,7 @@ export function CliSettings({ onBusy }: { onBusy?: (b: boolean) => void }) {
     });
   const stale = cli.entries.filter((e) => e.kind === "stale");
   const manualActive = cli.active?.kind === "manual";
-  const canSwitch = manualActive && cli.bundled !== null;
+  const canSwitch = manualActive && cli.bundled !== null && cli.owner === null;
 
   return (
     <>
@@ -118,7 +121,7 @@ export function CliSettings({ onBusy }: { onBusy?: (b: boolean) => void }) {
             <li key={e.path} data-kind={e.kind}>
               <code className={styles.path}>{e.path}</code>
               <span className={styles.hint}>
-                {e.kind === "bundled" ? "Desktop's" : e.kind === "stale" ? "stale link" : "yours"}
+                {e.kind === "bundled" ? "Desktop's" : e.kind === "stale" ? "stale link" : e.kind === "app" ? "Axe's" : "yours"}
                 {e.onPath ? "" : " · not on PATH"}
               </span>
             </li>
@@ -133,6 +136,10 @@ export function CliSettings({ onBusy }: { onBusy?: (b: boolean) => void }) {
       <div className={styles.actionsRow}>
         {cli.bundled === null ? (
           <span className={styles.hint}>This build has no bundled axe</span>
+        ) : cli.owner !== null ? (
+          <span className={styles.hint} data-testid="cli-owner">
+            Axe is installed: axe in your shell is Axe&apos;s. Agent runs here use Axe Edge&apos;s own axe.
+          </span>
         ) : stale.length > 0 ? (
           <Button
             onClick={() =>
@@ -200,7 +207,7 @@ export function CliBanner() {
   const api = useAxe();
   const [cli, setCli] = useCli();
   const [error, setError] = useState<string | null>(null);
-  const stale = cli?.bundled ? cli.entries.filter((e) => e.kind === "stale") : [];
+  const stale = cli?.bundled && !cli.owner ? cli.entries.filter((e) => e.kind === "stale") : [];
   if (!stale.length) return null;
   const text = error ?? `axe at ${stale.map((e) => e.path).join(", ")} points to an old Axe`;
   return (

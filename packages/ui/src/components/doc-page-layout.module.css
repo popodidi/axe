@@ -204,16 +204,20 @@
   list-style: none;
 }
 
+/* Version rows are rounded padded rows; the open version takes the selected
+   fill (no left rule). */
 .entry {
   display: grid;
   gap: var(--space-quarter);
+  justify-self: start;
+  max-width: 100%;
   min-width: 0;
-  padding: var(--space-half) 0 var(--space-half) var(--space-snug);
-  box-shadow: inset var(--space-quarter) 0 0 var(--border-subtle);
+  padding: var(--space-half) var(--space-1);
+  border-radius: var(--radius-sm);
 }
 
 .entry.open {
-  box-shadow: inset var(--space-quarter) 0 0 var(--link);
+  background: var(--surface-selected);
 }
 
 .when {

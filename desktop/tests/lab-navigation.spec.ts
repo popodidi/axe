@@ -973,3 +973,84 @@ test("bot switch expand/collapse and selection pill run on the compositor: trans
     await expect(page.getByTestId(`chat-threads-collapse-${to}`)).toHaveAttribute("data-expanded", "true");
   }
 });
+
+/** Per-frame visual left edge of the thread page and its viewport's scroll while `act` runs (task 4259). */
+async function pageFrames(page: Page, act: () => Promise<void>, ms = 420) {
+  await page.evaluate((dur) => {
+    const w = window as unknown as { __frames: Array<{ t: number; x: number | null; scroll: number }> };
+    w.__frames = [];
+    const t0 = performance.now();
+    const tick = () => {
+      const el = document.querySelector('[data-testid="sidebar-threads-page"]');
+      const nav = document.querySelector('[data-testid="chat-rail"]');
+      const viewport = document.querySelector('[data-testid="sidebar-root-page"]')?.parentElement;
+      w.__frames.push({
+        t: performance.now() - t0,
+        x: el && nav ? el.getBoundingClientRect().left - nav.getBoundingClientRect().left : null,
+        scroll: viewport?.scrollLeft ?? 0,
+      });
+      if (performance.now() - t0 < dur) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, ms);
+  await act();
+  await page.waitForTimeout(ms + 80);
+  return page.evaluate(() => (window as unknown as { __frames: Array<{ t: number; x: number | null; scroll: number }> }).__frames);
+}
+
+test("thread page slides in and out from the right, reverses mid-flight, and is instant under reduced motion (task 4259)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByTestId("chat-surface")).toBeVisible();
+  await seedCrowdedWorkspace(page);
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
+  await page.waitForTimeout(320);
+  const railW = (await page.getByTestId("chat-rail").boundingBox())!.width;
+  const between = (x: number | null) => x !== null && x > 4 && x < railW - 4;
+  const settledX = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('[data-testid="sidebar-threads-page"]')!;
+      return Math.round(el.getBoundingClientRect().left - document.querySelector('[data-testid="chat-rail"]')!.getBoundingClientRect().left);
+    });
+
+  // Open: the page starts off the right edge and glides in; focus lands on the
+  // search box without scrolling the rail viewport (that skipped the slide).
+  const open = await pageFrames(page, () => page.getByTestId("all-threads-1").click());
+  expect(open.every((f) => f.scroll === 0)).toBe(true);
+  const shown = open.filter((f) => f.x !== null);
+  expect(shown[0].x).toBeGreaterThan(railW - 4);
+  expect(shown.filter((f) => between(f.x)).length).toBeGreaterThanOrEqual(4);
+  await expect.poll(settledX).toBe(0);
+  await expect(page.getByTestId("sidebar-threads-search")).toBeFocused();
+
+  // Back: glides out to the right, then unmounts.
+  const close = await pageFrames(page, () => page.getByTestId("sidebar-threads-back").click());
+  expect(close.filter((f) => between(f.x)).length).toBeGreaterThanOrEqual(4);
+  await expect(page.getByTestId("sidebar-threads-page")).toHaveCount(0);
+  await expect(page.getByTestId("all-threads-1")).toBeFocused();
+
+  // Rapid toggle: Back mid-slide reverses from where the page is; reopening lands fully in.
+  const rapid = await pageFrames(page, async () => {
+    await page.getByTestId("all-threads-1").click();
+    await page.waitForTimeout(90);
+    // force: click while the page still moves (a plain click waits for it to settle).
+    await page.getByTestId("sidebar-threads-back").click({ force: true });
+  });
+  // It turned back before arriving: never reached the left edge.
+  expect(Math.min(...rapid.filter((f) => f.x !== null).map((f) => f.x!))).toBeGreaterThan(4);
+  expect(rapid.every((f) => f.scroll === 0)).toBe(true);
+  await expect(page.getByTestId("sidebar-threads-page")).toHaveCount(0);
+  await page.getByTestId("all-threads-1").click();
+  await expect.poll(settledX).toBe(0);
+  await page.getByTestId("sidebar-threads-back").click();
+  await expect(page.getByTestId("sidebar-threads-page")).toHaveCount(0);
+
+  // Reduced motion: in and out at once, no frames in between.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const instantOpen = await pageFrames(page, () => page.getByTestId("all-threads-1").click(), 200);
+  expect(instantOpen.filter((f) => between(f.x))).toEqual([]);
+  await expect(page.getByTestId("sidebar-threads-search")).toBeFocused();
+  const instantClose = await pageFrames(page, () => page.getByTestId("sidebar-threads-back").click(), 200);
+  expect(instantClose.filter((f) => between(f.x))).toEqual([]);
+  await expect(page.getByTestId("sidebar-threads-page")).toHaveCount(0);
+});

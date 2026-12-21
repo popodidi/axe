@@ -194,6 +194,18 @@ describe("shell geometry", () => {
     expect(k.clipPath).toContain("round 16px");
     expect(flipFrom(to, from, 16).clipPath).toBe("inset(0px 0px 0px 0px round 16px)");
   });
+
+  it("starts Full's exit clip outside the off-edge box, showing the whole Full face (task 4259)", () => {
+    const full = companionRect(WIN, "full", "right", 380);
+    const hidden = companionRect(WIN, "hidden", "right", 380);
+    const k = flipFrom(full, hidden, 16, { overflow: true });
+    const [top, right, bottom, left] = k.clipPath.match(/-?[\d.]+px/g)!.slice(0, 4).map(parseFloat);
+    // The clip spans the Full rect: wider than the 380 px box by the difference, split evenly.
+    expect(top).toBe(0);
+    expect(bottom).toBe(0);
+    expect(left).toBe(right);
+    expect(-(left + right)).toBe(full.w - hidden.w);
+  });
 });
 
 describe("full-area chat rail items", () => {

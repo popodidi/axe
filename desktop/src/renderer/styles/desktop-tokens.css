@@ -97,6 +97,11 @@
   --companion-ease: var(--ease-layout);
   --companion-fade: var(--duration-feedback);
   --companion-fade-delay: 60ms;
+  /* Hiding from Full plays the enter backwards: the curves time-reversed,
+     the fade ending where the enter's begins. */
+  --companion-exit-ease: cubic-bezier(0.8, 0, 0.8, 0.2);
+  --companion-exit-fade-ease: cubic-bezier(1, 0, 0.8, 1);
+  --companion-exit-fade-delay: calc(var(--companion-duration) - var(--companion-fade) - var(--companion-fade-delay));
   --companion-radius-pill: 24px;
   --companion-radius-full: var(--companion-radius-side);
   --companion-radius-side: 16px;
@@ -206,6 +211,10 @@
   /* Thread focus motion: how far past the card its moving clip keeps (the
      docked shadow's reach, thread-focus-motion.ts). */
   --focus-cap-tail: 48px;
+  /* Canvas inset surfaces (task metadata, run rows, run details, previews):
+     borderless, one step off the pane in either theme, like a bot bubble. */
+  --canvas-inset-bg: var(--surface-1);
+  --canvas-inset-hover: var(--surface-hover);
   /* Message bubbles: solid, one step off the card in either theme. */
   --bubble-own: var(--surface-3);
   --bubble-bot: var(--surface-1);
@@ -360,6 +369,8 @@
   --preview-modal-shadow: 0 24px 64px rgba(0, 0, 0, 0.16), 0 4px 14px rgba(0, 0, 0, 0.08);
   --preview-modal-scrim: rgba(0, 0, 0, 0.24);
   --bubble-bot: var(--surface-2);
+  --canvas-inset-bg: var(--surface-2);
+  --canvas-inset-hover: var(--surface-selected);
   --reply-bubble-bg: var(--surface-nav);
   --reply-bubble-hover: var(--surface-selected);
   --reply-bubble-border: 1px solid #0000000d;

@@ -56,6 +56,45 @@ describe("CliInstaller", () => {
     expect(st).toMatchObject({ installed: join(r.dirs.sys, "axe"), manual: false, shadow: null, active: { kind: "bundled" } });
   });
 
+  // Owner #1877: Axe owns `axe`; Axe Edge links it only while Axe is not
+  // installed; no `axe-edge` command.
+  it("Axe Edge links axe only while Axe is not installed, and Axe takes it over", async () => {
+    const r = rig();
+    const edgeAxe = join(r.root, "Applications/Axe Edge.app/Contents/Resources/bin/axe");
+    mkdirSync(dirname(edgeAxe), { recursive: true });
+    writeFileSync(edgeAxe, "#!/bin/sh\necho edge\n", { mode: 0o755 });
+    let stable: string | null = null;
+    const edge = new CliInstaller({ bundled: edgeAxe, home: join(r.root, "home"), systemDir: r.dirs.sys, userDir: r.dirs.user, pathDirs: () => [r.dirs.sys, r.dirs.user], owner: () => stable });
+    // No Axe: Axe Edge links its own.
+    expect(await edge.install()).toMatchObject({ outcome: "installed", path: join(r.dirs.sys, "axe") });
+    expect(execFileSync(join(r.dirs.sys, "axe"), { encoding: "utf8" })).toBe("edge\n");
+    // Axe installed: Axe Edge's link is Axe's to repair, and Axe does.
+    stable = r.bundled;
+    const st = await edge.inspect();
+    expect(st).toMatchObject({ owner: r.bundled, active: { kind: "bundled" } });
+    expect((await r.installer.inspect()).active).toMatchObject({ path: join(r.dirs.sys, "axe"), kind: "stale" });
+    expect((await r.installer.repair()).repaired).toEqual([join(r.dirs.sys, "axe")]);
+    expect(execFileSync(join(r.dirs.sys, "axe"), { encoding: "utf8" })).toBe("bundled\n");
+    // From now on Axe Edge leaves it alone: no install, no repair.
+    expect((await edge.inspect()).active).toMatchObject({ path: join(r.dirs.sys, "axe"), kind: "app" });
+    expect(await edge.install()).toMatchObject({ outcome: "owned", path: r.bundled });
+    expect(await edge.install({ replaceManual: true })).toMatchObject({ outcome: "owned" });
+    expect((await edge.repair()).repaired).toEqual([]);
+    expect(readlinkSync(join(r.dirs.sys, "axe"))).toBe(r.bundled);
+    expect(existsSync(join(r.dirs.user, "axe"))).toBe(false);
+    expect(existsSync(join(r.dirs.sys, "axe-edge"))).toBe(false);
+  });
+
+  // An `Axe Desktop.app` link made before the rename is an old app's: Axe repairs it.
+  it("repairs a link to Axe Desktop.app to Axe.app's axe", async () => {
+    const r = rig();
+    const old = join(r.root, "Applications/Axe Desktop.app/Contents/Resources/bin/axe");
+    symlinkSync(old, join(r.dirs.sys, "axe"));
+    expect((await r.installer.inspect()).active).toMatchObject({ kind: "stale" });
+    expect(await r.installer.install()).toMatchObject({ outcome: "repaired", path: join(r.dirs.sys, "axe") });
+    expect(readlinkSync(join(r.dirs.sys, "axe"))).toBe(r.bundled);
+  });
+
   it("never silently overwrites a manual axe; replaceManual keeps it as axe.bak", async () => {
     const r = rig();
     r.manual(join(r.dirs.sys, "axe"));

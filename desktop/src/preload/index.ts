@@ -46,6 +46,7 @@ const api: AxeApi = {
   onBrowserEvent: (cb) => listen<BrowserEvent>(CH.browserEvent, cb),
   componentLoadManifest: (manifestRef) => ipcRenderer.invoke(CH.componentLoadManifest, manifestRef),
   componentMount: (paneId, opts) => ipcRenderer.invoke(CH.componentMount, paneId, opts),
+  componentInspect: (paneId) => ipcRenderer.invoke(CH.componentInspect, paneId),
   componentUpdateConfig: (paneId, next) => ipcRenderer.send(CH.componentUpdateConfig, paneId, next),
   componentUpdateEnv: (paneId, patch) => ipcRenderer.send(CH.componentUpdateEnv, paneId, patch),
   componentSetBounds: (paneId, bounds, visible) => ipcRenderer.send(CH.componentSetBounds, paneId, bounds, visible),

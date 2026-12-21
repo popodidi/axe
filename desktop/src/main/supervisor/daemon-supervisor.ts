@@ -38,6 +38,8 @@ export type DaemonStatus = {
   /** From the loaded spec. */
   profile?: string;
   core?: string;
+  /** The program the loaded spec runs (its first argument). */
+  program?: string;
 };
 
 export type StopOptions = {

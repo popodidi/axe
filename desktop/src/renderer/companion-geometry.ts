@@ -53,16 +53,19 @@ export function paletteRect(win: { w: number; h: number }, width = 600): { x: nu
  * (in its own box) that shows only `from`, rounded like it. Animating both
  * to none moves the visible box from `from` to `to` without a reflow.
  */
-export function flipFrom(from: Rect, to: Rect, radius: number) {
+export function flipFrom(from: Rect, to: Rect, radius: number, opts?: { overflow?: boolean }) {
   const dx = from.x + from.w / 2 - (to.x + to.w / 2);
   const dy = from.y + from.h - (to.y + to.h);
   // `from` in the content's own (untransformed) box.
   const x = from.x - dx - to.x;
   const y = from.y - dy - to.y;
-  const top = Math.max(0, y);
-  const left = Math.max(0, x);
-  const right = Math.max(0, to.w - (x + from.w));
-  const bottom = Math.max(0, to.h - (y + from.h));
+  // Clamped to the box unless `overflow`: then a `from` larger than `to`
+  // shows the face overflowing the box (negative insets), as on Full's exit.
+  const c = (n: number) => (opts?.overflow ? n : Math.max(0, n));
+  const top = c(y);
+  const left = c(x);
+  const right = c(to.w - (x + from.w));
+  const bottom = c(to.h - (y + from.h));
   const r = (n: number) => Math.round(n * 100) / 100;
   return {
     transform: `translate(${r(dx)}px, ${r(dy)}px)`,

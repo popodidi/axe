@@ -94,7 +94,7 @@ export function cleanDisplayTitle(raw: string): string {
 }
 
 /** Visual item kind for leading icon and metadata treatment. */
-export type CmdkItemKind = "bot" | "thread" | "readonly" | "task" | "doc" | "blob" | "browser" | "action";
+export type CmdkItemKind = "bot" | "thread" | "readonly" | "task" | "doc" | "blob" | "browser" | "action" | "board" | "cost";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
  * a global resource (`task`, `doc`, `blob`), a validated browser URL (`browser`),
@@ -121,6 +121,8 @@ export type CmdkItem = {
   url?: string;
   /** True for the built-in Control Plane entry (`axe.browser` authenticated session). */
   controlPlane?: boolean;
+  /** A bundled overview pane to open (`board`: "Tasks", `cost`: "Cost & Usage"). */
+  overview?: "axe.tasks" | "axe.cost";
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
   /** Optional shell action (e.g. "take_over" for ⌘. in global search). */
@@ -374,7 +376,43 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
           <path d="M8.75 2.25 4.25 9h3.75l-.75 4.75L11.75 7H8l.75-4.75Z" />
         </svg>
       );
+    case "board":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <path d="M6.5 4.25h6.75M6.5 8h6.75M6.5 11.75h6.75" />
+          <path d="M2.75 4.25 3.5 5l1.25-1.5M2.75 8l.75.75L4.75 7.25M2.75 11.75l.75.75 1.25-1.5" />
+        </svg>
+      );
+    case "cost":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <path d="M2.75 13.25h10.5" />
+          <path d="M4.25 13.25v-4M7.25 13.25v-7M10.25 13.25v-5M13.25 13.25V3.5" />
+        </svg>
+      );
   }
+}
+
+/** Bundled overview panes reachable from ⌘K by name (shown when the query matches one of `words`). */
+export const CMDK_OVERVIEWS: readonly {
+  id: string;
+  overview: "axe.tasks" | "axe.cost";
+  kind: "board" | "cost";
+  label: string;
+  hint: string;
+  words: string;
+}[] = [
+  { id: "open-tasks-view", overview: "axe.tasks", kind: "board", label: "Tasks", hint: "Task board", words: "tasks task board progress overview" },
+  { id: "open-cost-view", overview: "axe.cost", kind: "cost", label: "Cost & Usage", hint: "Spend and usage", words: "cost & usage spend tokens stats" },
+];
+
+/** Whether every token of `raw` is a word of `words` or a prefix of one of at least 4 characters
+ * (case-insensitive), so a bot named `cos` never offers "Cost & Usage". */
+export function matchesOverviewQuery(raw: string, words: string): boolean {
+  const tokens = raw.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  const list = words.split(" ");
+  return tokens.every((tok) => list.some((w) => w === tok || (tok.length >= 4 && w.startsWith(tok))));
 }
 
 /** The server's chats for `query` (and optional `chatKind`), page by page,
@@ -430,6 +468,7 @@ export function Cmdk({
   fresh = [],
   activeDriver = null,
   splitIntent = null,
+  newTabIntent = false,
   onTakeOver,
   onPick,
   onClose,
@@ -438,6 +477,8 @@ export function Cmdk({
   fresh?: BotSummary[];
   activeDriver?: { bot: string } | null;
   splitIntent?: { position: "right" | "bottom" } | null;
+  /** Opened by ⌘T / File → New Tab / tab rail +: every pick opens in a new canvas tab. */
+  newTabIntent?: boolean;
   onTakeOver?: () => void;
   onPick: (i: CmdkItem, opts?: CmdkPickOptions) => void;
   onClose: () => void;
@@ -519,6 +560,26 @@ export function Cmdk({
           at: null,
         });
       }
+    }
+    if (activeFilter === null && settledChatFilter === null && !browserTarget) {
+      const views = CMDK_OVERVIEWS.filter((v) => matchesOverviewQuery(q, v.words));
+      items.unshift(
+        ...views.map<CmdkItem>((v) => ({
+          id: v.id,
+          kind: v.kind,
+          label: v.label,
+          hint: `Open ${v.label} in canvas`,
+          meta: v.hint,
+          chat: 0,
+          thread: null,
+          bot: null,
+          overview: v.overview,
+          rank: 0,
+          state: "idle",
+          unread: 0,
+          at: null,
+        })),
+      );
     }
     if (activeFilter === null && browserTarget) {
       items.unshift({
@@ -733,7 +794,9 @@ export function Cmdk({
     ? splitIntent.position === "right"
       ? "Split right: global search"
       : "Split down: global search"
-    : "Global search";
+    : newTabIntent
+      ? "New tab: global search"
+      : "Global search";
   const moreFilterActive = activeFilterDef?.tier === "more";
 
   return (
@@ -769,6 +832,7 @@ export function Cmdk({
         aria-label={dialogLabel}
         data-testid="cmdk-panel"
         data-split-intent={splitIntent?.position}
+        data-new-tab-intent={newTabIntent || undefined}
       >
         <div ref={content} className={styles.content}>
           <div className={styles.searchRow}>
@@ -979,11 +1043,15 @@ export function Cmdk({
                 <span>
                   <kbd className={styles.kbd}>↵</kbd> Run command
                 </span>
+              ) : newTabIntent ? (
+                <span>
+                  <kbd className={styles.kbd}>↵</kbd> Open in new tab
+                </span>
               ) : (
                 <>
                   <span>
                     <kbd className={styles.kbd}>↵</kbd>{" "}
-                    {active.resource || active.url || active.controlPlane ? "Open in canvas" : "Open in chat"}
+                    {active.resource || active.url || active.controlPlane || active.overview ? "Open in canvas" : "Open in chat"}
                   </span>
                   <span>
                     <kbd className={styles.kbd}>⌘↵</kbd> New canvas tab

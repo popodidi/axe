@@ -7,8 +7,8 @@
  */
 import { useToast } from "@axe-os/ui";
 import { useEffect } from "react";
-import { authorizeTier2Capabilities } from "../shared/component-sandbox";
-import type { ReadinessState } from "../shared/canvas/contract";
+import { authorizeTier2Capabilities, type ComponentBlockedEvent } from "../shared/component-sandbox";
+import type { PaneInstance, ReadinessState } from "../shared/canvas/contract";
 import type { AxeApi } from "../shared/ipc";
 import type { CompanionSide } from "../shared/profiles";
 import { rcError, type RcUiCall, type RcUiReply } from "../shared/rc";
@@ -340,10 +340,13 @@ async function runWorkspaceOp(
       }
       const inst = ws.getState().panes[paneId];
       let nextVersion = typeof args.version === "string" ? args.version : undefined;
+      let nextEntryRef: string | undefined;
       if (typeof args.manifest === "string") {
         const ensured = await ensureComponentRegistered(ws, api, inst.componentId, args.manifest);
         if (!ensured.ok) return ensured;
-        nextVersion = ws.getState().registry.get(inst.componentId)?.manifest.version ?? nextVersion;
+        const loaded = ws.getState().registry.get(inst.componentId)?.manifest;
+        nextVersion = loaded?.version ?? nextVersion;
+        if (loaded?.entry.kind === "blob") nextEntryRef = loaded.entry.ref;
       }
       const mode = args.mode === "replace" ? "replace" : "patch";
       const res = ws.getState().configurePane(paneId, {
@@ -352,6 +355,7 @@ async function runWorkspaceOp(
         config: args.config && typeof args.config === "object" && !Array.isArray(args.config) ? (args.config as Record<string, unknown>) : undefined,
         bindings: args.bindings && typeof args.bindings === "object" && !Array.isArray(args.bindings) ? (args.bindings as Record<string, unknown>) : undefined,
         version: nextVersion,
+        entryRef: nextEntryRef,
       });
       if (!res.ok) {
         const extra = res.error.code === "rc_conflict" ? { rev: res.error.currentRev } : undefined;
@@ -363,6 +367,7 @@ async function runWorkspaceOp(
           paneId,
           componentId: res.value.instance.componentId,
           version: res.value.instance.version,
+          ...(res.value.instance.entryRef ? { entryRef: res.value.instance.entryRef } : {}),
           configRev: res.value.instance.configRev,
           applied: res.value.applied,
         },
@@ -580,10 +585,36 @@ async function measureScreenshotTarget(
   };
 }
 
+/**
+ * Tier-2 sandbox diagnostics for `workspace.pane.inspect`: Main's live view
+ * state, or `unmounted` when no sandbox runs for the pane (an inactive tab,
+ * a mount that never started, or a build without generated components).
+ */
+async function inspectSandbox(
+  api: Pick<AxeApi, "componentInspect">,
+  inst: PaneInstance,
+): Promise<{ status: string; error: string | null; entryRef: string | null; blockedEvents: ComponentBlockedEvent[] }> {
+  const live = api.componentInspect ? await api.componentInspect(inst.paneId) : null;
+  if (live?.ok && live.value) {
+    return {
+      status: live.value.status,
+      error: live.value.error,
+      entryRef: live.value.entryRef || inst.entryRef || null,
+      blockedEvents: live.value.blockedEvents,
+    };
+  }
+  return {
+    status: "unmounted",
+    error: live && !live.ok ? live.error : null,
+    entryRef: inst.entryRef ?? null,
+    blockedEvents: [],
+  };
+}
+
 export async function applyRc(
   call: RcUiCall,
   store: HudStore,
-  api: Pick<AxeApi, "updateProfile" | "componentLoadManifest" | "browserAction" | "browserNavigate">,
+  api: Pick<AxeApi, "updateProfile" | "componentLoadManifest" | "componentInspect" | "browserAction" | "browserNavigate">,
   profile: string | undefined,
   toast?: (text: string) => void,
   workspace?: WorkspaceStoreApi,
@@ -668,6 +699,7 @@ export async function applyRc(
         const requestedCapabilities = reg?.manifest.requestedCapabilities ?? [];
         const authorizedCapabilities =
           reg?.manifest.source === "store" ? authorizeTier2Capabilities(reg.manifest) : requestedCapabilities;
+        const sandbox = !reg || reg.manifest.source === "store" ? await inspectSandbox(api, inst) : null;
         const bindings =
           inst.componentId === "axe.browser" && typeof inst.bindings.url === "string"
             ? { ...inst.bindings, url: redactBrowserUrl(inst.bindings.url) }
@@ -690,6 +722,7 @@ export async function applyRc(
             ...(wsState.readiness[paneId]?.detail ? { readinessDetail: wsState.readiness[paneId].detail } : {}),
             ...(wsState.titles[paneId] ? { title: wsState.titles[paneId].title, badge: wsState.titles[paneId].badge } : {}),
             ...(inst.uiState ? { uiState: inst.uiState } : {}),
+            ...(sandbox ?? {}),
           },
         };
       }

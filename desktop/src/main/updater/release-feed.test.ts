@@ -41,6 +41,33 @@ describe("release feed", () => {
     expect(classify({ tag_name: "v0.12.0", assets: [asset("Axe-Desktop-0.12.0-arm64.dmg"), asset("edge-mac.yml")] })).toBeNull();
   });
 
+  // Axe and Axe Edge install side by side: each reads only its own files.
+  it("Axe Edge reads only Axe Edge's files on edge; Axe never takes them", () => {
+    const asset = (name: string) => ({ name, browser_download_url: `https://x/${name}` });
+    const edge = { tag_name: "edge", html_url: "e", assets: [asset("Axe-Edge-0.17.0-edge.9.ab12cd3-arm64.dmg"), asset("Axe-Edge-0.17.0-edge.9.ab12cd3-arm64-mac.zip"), asset("edge-mac.yml")] };
+    expect(classify(edge, "edge")).toMatchObject({ version: "0.17.0-edge.9.ab12cd3", channel: "edge", tag: "edge", dmg: "https://x/Axe-Edge-0.17.0-edge.9.ab12cd3-arm64.dmg" });
+    expect(classify(edge)).toBeNull();
+    expect(classify(edge, "stable")).toBeNull();
+    const beta = { tag_name: "v0.17.0", html_url: "p", assets: [asset("Axe-Desktop-0.17.0-arm64.dmg"), asset("beta-mac.yml")] };
+    expect(classify(beta, "edge")).toBeNull();
+    // An edge build from before the two apps is Axe's, not Axe Edge's.
+    const old = { tag_name: "edge", html_url: "e", assets: [asset("Axe-Desktop-0.16.0-edge.42.ab12cd3-arm64.dmg"), asset("edge-mac.yml")] };
+    expect(classify(old, "edge")).toBeNull();
+  });
+
+  it("Axe Edge sees edge builds only; Axe on its beta channel sees releases only", async () => {
+    const gh = new FakeGithub();
+    gh.publish({ version: "0.16.0", channel: "beta", schema: 62 });
+    gh.publish({ version: "0.17.0-edge.9.ab12cd3", channel: "edge", schema: 63, asset: "Axe-Edge" });
+    const edge = new ReleaseFeed({ app: "edge", fetch: (u, i) => gh.fetch(u, i), now: () => NOW, api: API });
+    expect(await edge.newest("edge", "0.16.0-edge.400.aaaaaaa")).toMatchObject({ version: "0.17.0-edge.9.ab12cd3", channel: "edge", schema: 63 });
+    gh.publish({ version: "0.17.0", channel: "beta", schema: 63 });
+    expect(await edge.newest("edge", "0.17.0-edge.9.ab12cd3")).toBeNull();
+    const axe = feed(gh);
+    expect(await axe.newest("beta", "0.16.0")).toMatchObject({ version: "0.17.0", channel: "beta" });
+    expect(await axe.newest("edge", "0.17.0")).toBeNull();
+  });
+
   it("reads top-level scalars of a channel file", () => {
     const yml = "version: 0.12.0\nfiles:\n  - url: a.zip\n    version: nested\nreleaseDate: '2026-12-15T00:00:00.000Z'\naxeSchemaVersion: 52\n";
     expect(ymlScalar(yml, "version")).toBe("0.12.0");

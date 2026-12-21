@@ -53,8 +53,26 @@ const added = (name: string, harness: string): Rt => ({
   login_providers: harness === "opencode" || harness === "pi" ? tableProviders : harness === "claude-code" ? claudeProviders : [],
 });
 
-async function mockRuntimes(page: Page, opts: { failAdds?: number } = {}) {
+async function mockRuntimes(
+  page: Page,
+  opts: {
+    failAdds?: number;
+    /** An add installs its tool's CLI first (task 4271): the new runtime
+     * reports `installing` for this many reads, then `needs_login`, or
+     * `not_installed` with `installError`. */
+    installReads?: number;
+    installError?: string;
+    /** How long a login start takes on the node. */
+    loginDelayMs?: number;
+    /** Login starts the server answers with an error while the node
+     * starts them anyway (its answer came too late). */
+    lateLogins?: number;
+  } = {},
+) {
   let failAdds = opts.failAdds ?? 0;
+  let lateLogins = opts.lateLogins ?? 0;
+  let installReads = 0;
+  const installing: Rt[] = [];
   const calls: { method: string; path: string; body: unknown }[] = [];
   const list: Rt[] = [
     { name: "claude-1", harness: "claude-code", state: "ok", healthy: true, in_use: 1, meter: "window", quota: { window: "seven_day", utilization: 0.47, resets_at: Math.floor(Date.now() / 1000) + 86400 }, logins: claudeLogins, login_providers: claudeProviders },
@@ -82,8 +100,13 @@ async function mockRuntimes(page: Page, opts: { failAdds?: number } = {}) {
     const url = new URL(req.url());
     const path = url.pathname;
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
-    if (req.method() === "GET" && path === "/api/runtimes")
+    if (req.method() === "GET" && path === "/api/runtimes") {
+      // The install ends after its reads: ready to sign in, or failed.
+      if (installing.length && ++installReads > (opts.installReads ?? 0))
+        for (const rt of installing.splice(0))
+          Object.assign(rt, opts.installError ? { state: "not_installed", install: opts.installError } : { state: "needs_login" });
       return reply(route, { managed: true, stale: false, report_age_seconds: 3, runtimes: list, not_installed: ["pi"], harnesses: HARNESSES, key: { fingerprint: "SHA256:ab12cd34" } });
+    }
     const body = req.postData() ? JSON.parse(req.postData()!) : null;
     calls.push({ method: req.method(), path: path + url.search, body });
     if (path === "/api/runtimes" && failAdds > 0) {
@@ -94,10 +117,21 @@ async function mockRuntimes(page: Page, opts: { failAdds?: number } = {}) {
       const harness = body.harness as string;
       const prefix = harness === "claude-code" ? "claude" : harness;
       const name = `${prefix}-${list.filter((r) => r.harness === harness).length + 1}`;
-      list.push(added(name, harness));
+      const rt = added(name, harness);
+      if (opts.installReads !== undefined) {
+        rt.state = "installing";
+        installing.push(rt);
+        installReads = 0;
+      }
+      list.push(rt);
       return reply(route, { runtime: name, primary_of: null }, 201);
     }
     const m = path.match(/^\/api\/runtimes\/([^/]+)(?:\/(\w+))?$/);
+    if (m && m[2] === "login" && opts.loginDelayMs) await new Promise((r) => setTimeout(r, opts.loginDelayMs));
+    if (m && m[2] === "login" && lateLogins > 0) {
+      lateLogins -= 1;
+      return reply(route, { error: "the node did not answer in time" }, 504);
+    }
     if (m && m[2] === "login" && body.method === "api_key")
       return reply(route, {
         runtime: m[1],
@@ -542,3 +576,66 @@ for (const theme of ["dark", "light"]) {
     await expect(retry).toBeEnabled();
   });
 }
+
+// The first add of a tool installs its CLI before it can sign in (task
+// 4271): the dialog says so while it waits, then offers the sign-in
+// choices by itself; a slow login start says what it waits on.
+for (const theme of ["dark", "light"]) {
+  test(`runtimes add waits for its CLI install ${theme}`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
+    await mockDesk(page);
+    const calls = await mockRuntimes(page, { installReads: 3, loginDelayMs: 1500 });
+    await page.goto("/settings?server=http://axe.test");
+    const { dialog } = settings(page);
+    await addRuntime(page, "Codex");
+    await expect(dialog).toHaveAccessibleName("Sign in to Codex 2");
+    await expect(dialog).toContainText("Installing the Codex CLI on the node.");
+    await expect(dialog.getByRole("status", { name: /^Installing the Codex CLI/ })).toBeVisible();
+    await dialog.screenshot({ path: info.outputPath(`runtimes-installing-${theme}.png`), animations: "disabled" });
+    // Installed: the choices open in the same dialog, nothing pressed.
+    await expect(dialog.getByRole("button", { name: "Device code" })).toBeVisible({ timeout: 10_000 });
+    await expect(dialog).not.toContainText("Installing the Codex CLI");
+    await dialog.getByRole("button", { name: "Device code" }).click();
+    await expect(dialog.getByRole("status")).toHaveText("Starting the login on the node…");
+    await dialog.screenshot({ path: info.outputPath(`runtimes-login-starting-${theme}.png`), animations: "disabled" });
+    await expect(dialog.getByRole("link", { name: "https://auth.openai.com/codex/device" })).toBeVisible();
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/runtimes", "POST /api/runtimes/codex-2/login"]);
+  });
+}
+
+test("runtimes add whose CLI install fails says why", async ({ page }) => {
+  await mockDesk(page);
+  await mockRuntimes(page, { installReads: 1, installError: "npm install @openai/codex failed: EACCES" });
+  await page.goto("/settings?server=http://axe.test");
+  const { row, dialog } = settings(page);
+  await addRuntime(page, "Codex");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "The Codex CLI could not be installed on the node: npm install @openai/codex failed: EACCES",
+  );
+  await expect(dialog.getByRole("button", { name: "Device code" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Cancel add" }).click();
+  await expect(row("Codex 2")).toHaveCount(0);
+});
+
+// Log in again while a device login runs on the node (task 4271): the
+// first start's answer was lost (the node started it anyway), and the
+// second gets that login back from the server (the node resumes it): its
+// link and code, no "already in progress" error.
+test("runtimes log in again resumes the running sign-in", async ({ page }) => {
+  await mockDesk(page);
+  const calls = await mockRuntimes(page, { lateLogins: 1 });
+  await page.goto("/settings?server=http://axe.test");
+  const { row, dialog } = settings(page);
+  await row("Codex 1").getByRole("button", { name: "Log in" }).click();
+  await dialog.getByRole("button", { name: "Device code" }).click();
+  await expect(notice(page, "the node did not answer in time (HTTP 504).")).toBeVisible();
+  await dialog.getByRole("button", { name: "Device code" }).click();
+  await expect(dialog.getByRole("link", { name: "https://auth.openai.com/codex/device" })).toBeVisible();
+  await expect(dialog).toContainText("WXYZ-12AB3");
+  await expect(page.getByText(/already in progress/)).toHaveCount(0);
+  expect(calls.filter((c) => c.path.endsWith("/login")).map((c) => c.path)).toEqual([
+    "/api/runtimes/codex-1/login",
+    "/api/runtimes/codex-1/login",
+  ]);
+});

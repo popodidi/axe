@@ -326,3 +326,25 @@ describe("ClientBridge topic frames opt-in", () => {
     b.stop();
   });
 });
+
+describe("ClientBridge.listTasks", () => {
+  const list = { cursor: 1, full: true, tasks: [{ id: 1, state: "done" }, { id: 2, state: "escalated" }] };
+  it("sends the server filters: active is the server's default list, any other state or none adds all=1", async () => {
+    const { b, seen } = recorder(() => Response.json(list));
+    await b.listTasks({ state: "active", owner: "bot:cos", label: "axe-os", node: "mac", repo: "axe" });
+    await b.listTasks();
+    const r = await b.listTasks({ state: "escalated" });
+    expect(seen.map((s) => s.path)).toEqual([
+      "/api/tasks?fields=list&owner=bot%3Acos&label=axe-os&node=mac&repo=axe",
+      "/api/tasks?fields=list&all=1",
+      "/api/tasks?fields=list&all=1&state=escalated",
+    ]);
+    // Rows the server did not filter (an older server) are dropped by state.
+    expect(r).toEqual({ ok: true, value: [{ id: 2, state: "escalated" }] });
+  });
+
+  it("keeps a refusal", async () => {
+    const { b } = recorder(() => Response.json({ error: "forbidden" }, { status: 403 }));
+    expect(await b.listTasks()).toEqual({ ok: false, status: 403, error: "forbidden" });
+  });
+});

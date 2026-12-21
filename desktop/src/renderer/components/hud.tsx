@@ -148,6 +148,7 @@ export function Hud({
   const titlePopoverOpen = useHud((s) => s.titlePopoverOpen);
   const cmdk = useHud((s) => s.cmdk);
   const cmdkIntent = useHud((s) => s.cmdkIntent);
+  const cmdkNewTab = useHud((s) => s.cmdkNewTab);
   const preview = useHud((s) => s.preview);
   const connected = conn.status === "connected" || conn.status === "reconnecting";
   const chats = useHubChats();
@@ -168,8 +169,11 @@ export function Hud({
   const titleTriggerRef = useRef<HTMLButtonElement>(null);
   const [refs] = useState(() => ({ frame, content, chat: card, resizer: resizerRef }));
   const win = useWindowSize();
-  useCompanionLayout(refs, form, side, store);
-  const isFull = form === "full";
+  // The form the chat face is laid out in: hidden keeps the last shown one,
+  // so the exit glides the same surface the enter brought in. What depends
+  // on the chat really showing (remote-control frames) follows `form`.
+  const shown = useCompanionLayout(refs, form, side, store);
+  const isFull = shown === "full";
   const isNarrowFull = win.w < FULL_RAIL_MIN_WIDTH;
   useEffect(() => {
     if (narrowRailOpen && (!isFull || !isNarrowFull)) {
@@ -726,8 +730,8 @@ export function Hud({
         splitSurface={isFull}
         threadFocus={isFull && threadFocus}
         onThreadFocus={isFull ? setThreadFocus : undefined}
-        drive={isFull ? drive : undefined}
-        flashWindow={isFull ? flashWindow : false}
+        drive={form === "full" ? drive : undefined}
+        flashWindow={form === "full" ? flashWindow : false}
       />
     );
   }
@@ -737,6 +741,7 @@ export function Hud({
     <div
       className={styles.stage}
       data-form={form}
+      data-shown={shown}
       data-side={side}
       data-resizing={resizing || undefined}
       data-rail-resizing={railResizing || undefined}
@@ -808,7 +813,7 @@ export function Hud({
             )}
             <div className={styles.main} data-chat={showsChat || undefined}>
               {body}
-              {isFull && !showsChat && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-main" primary />}
+              {form === "full" && !showsChat && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-main" primary />}
             </div>
           </div>
           {docked && <RcDriveFrame drive={drive} flash={flashCompanion} surface="companion" />}
@@ -836,15 +841,17 @@ export function Hud({
           fresh={fresh}
           activeDriver={drive?.driver ?? drive?.watcher ?? null}
           splitIntent={cmdkIntent ? { position: cmdkIntent.position } : null}
+          newTabIntent={!cmdkIntent && cmdkNewTab}
           onTakeOver={() => void api.rcTakeOver()}
           onClose={() => store.getState().setCmdk(false)}
           onPick={(i, pickOpts) => {
             const s = store.getState();
             const intent = s.cmdkIntent;
-            const openInNewTab = !intent && !!pickOpts?.newTab;
+            // ⌘T / File → New Tab / tab rail + open ⌘K in new-tab mode: the pick takes the ⌘↵ path.
+            const openInNewTab = !intent && (!!pickOpts?.newTab || s.cmdkNewTab);
             s.setCmdk(false);
 
-            const isChatDestination = !i.url && !i.resource && !i.action && !i.controlPlane;
+            const isChatDestination = !i.url && !i.resource && !i.action && !i.controlPlane && !i.overview;
             // Owner routing amendment (chat3 #1443):
             // 1. Explicit split-picker (`intent`) always splits the target pane (including chat).
             // 2. Cmd-Enter / Cmd-click (`openInNewTab`) creates & activates a NEW canvas workspace
@@ -863,6 +870,20 @@ export function Hud({
               if (i.thread !== null) s.openThread(i.thread);
               else if (s.threadId !== null || s.threadDraft !== null) s.closeThread();
               if (!i.readonly) s.focusComposer(i.thread ?? i.chat);
+              return;
+            }
+
+            if (i.overview) {
+              if (!links) return;
+              const res = links.openOverview(
+                i.overview,
+                intent
+                  ? { splitPlacement: { anchorPaneId: intent.anchorPaneId, position: intent.position } }
+                  : openInNewTab
+                    ? { newTab: true }
+                    : {},
+              );
+              if (!res.ok && res.message) toast.error(`Could not open ${i.label}`, res.message);
               return;
             }
 

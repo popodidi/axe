@@ -87,6 +87,8 @@ const KIND_LABEL: Record<string, string> = {
   "axe.task": "Task",
   "axe.chat": "Chat",
   "axe.browser": "Browser",
+  "axe.tasks": "Tasks",
+  "axe.cost": "Cost",
 };
 
 function defaultTitle(pane: PaneInstance): string {
@@ -106,6 +108,10 @@ function defaultTitle(pane: PaneInstance): string {
       return typeof pane.bindings.tunnelId === "string"
         ? `Tunnel ${pane.bindings.tunnelId}`
         : String(pane.bindings.url ?? "Browser");
+    case "axe.tasks":
+      return "Overview";
+    case "axe.cost":
+      return "Usage";
     default:
       return pane.componentId;
   }
@@ -1233,13 +1239,12 @@ export function CanvasWorkspace({
     return api.onNewTab((cmd) => {
       createCanvasTabCommand({
         cmd,
-        store,
         hudStore,
         activeProfileId: profileId,
         loading,
       });
     });
-  }, [api, store, hudStore, profileId, loading]);
+  }, [api, hudStore, profileId, loading]);
 
   // Canonical select-tab command from Main (Cmd/Ctrl+1..9 in the host window or a focused child view).
   useEffect(() => {
@@ -1294,14 +1299,13 @@ export function CanvasWorkspace({
       // ⌘T / Ctrl+T fallback when running outside Electron Main (e.g. browser lab).
       // In Electron, Main intercepts `before-input-event` with `preventDefault()` so this does not double-fire.
       if (!e.shiftKey && !e.altKey && key === "t") {
-        const created = createCanvasTabCommand({
+        const opened = createCanvasTabCommand({
           cmd: { source: "shortcut", profileId },
-          store,
           hudStore,
           activeProfileId: profileId,
           loading,
         });
-        if (created) e.preventDefault();
+        if (opened) e.preventDefault();
         return;
       }
 
@@ -1385,12 +1389,10 @@ export function CanvasWorkspace({
     [store],
   );
 
+  // Tab rail +: same as ⌘T, pick first in ⌘K (new-tab mode); dismissing creates nothing.
   const handleCreateTab = useCallback(() => {
-    store.getState().createTab({ activate: true });
-    if (hudStore && hudStore.getState().form === "full") {
-      hudStore.getState().setForm("side");
-    }
-  }, [store, hudStore]);
+    hudStore?.getState().openCmdkForNewTab();
+  }, [hudStore]);
 
   const isVertical = tabRail.placement === "left" || tabRail.placement === "right";
 

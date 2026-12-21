@@ -15,7 +15,7 @@ import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, 
 import type { UpdateState } from "./updates";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
 import type { ComponentManifest } from "./canvas/contract";
-import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneState } from "./component-sandbox";
+import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneDiagnostics, ComponentPaneState } from "./component-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import type { ChatShortcutCommand, TabNumber } from "./shortcuts";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
@@ -92,6 +92,8 @@ export type AxeApi = {
   // Main-managed isolated WebContentsView Tier-2 generated components (Phase 3).
   componentLoadManifest?(manifestRef: string): Promise<Result<ComponentManifest>>;
   componentMount?(paneId: string, opts: ComponentMountOptions): Promise<Result<ComponentPaneState>>;
+  /** Live sandbox diagnostics for a pane; `null` when Main has no view mounted for it. */
+  componentInspect?(paneId: string): Promise<Result<ComponentPaneDiagnostics | null>>;
   componentUpdateConfig?(paneId: string, next: { configRev: number; config: Record<string, unknown>; bindings: Record<string, unknown> }): void;
   componentUpdateEnv?(paneId: string, patch: { theme?: "dark" | "light"; reducedMotion?: boolean; focused?: boolean; visible?: boolean }): void;
   componentSetBounds?(paneId: string, bounds: ComponentBounds, visible: boolean): void;
@@ -329,6 +331,7 @@ export const CH = {
   browserEvent: "axe:browser-event",
   componentLoadManifest: "axe:component-load-manifest",
   componentMount: "axe:component-mount",
+  componentInspect: "axe:component-inspect",
   componentUpdateConfig: "axe:component-update-config",
   componentUpdateEnv: "axe:component-update-env",
   componentSetBounds: "axe:component-set-bounds",
@@ -446,6 +449,31 @@ export const MAX_COPY = 1 << 20;
 const text = (v: unknown, what: string, max: number): string => {
   if (typeof v !== "string" || v.length > max) throw new InvalidPayload(`${what}: a string of at most ${max} characters`);
   return v;
+};
+const TASKS_LIST_SORTS = new Set(["updated", "created", "id"]);
+/** A `tasks.list` view spec: optional server filters, search, sort and limit. */
+const tasksListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "tasks.list" }> => {
+  const opt = (k: "state" | "owner" | "label" | "node" | "repo" | "q", max: number) => {
+    const v = r[k] === undefined ? undefined : text(r[k], k, max);
+    return v ? { [k]: v } : {};
+  };
+  if (r.sort !== undefined && (typeof r.sort !== "string" || !TASKS_LIST_SORTS.has(r.sort))) {
+    throw new InvalidPayload("sort: updated, created or id");
+  }
+  if (r.limit !== undefined && (typeof r.limit !== "number" || !Number.isSafeInteger(r.limit) || r.limit < 1 || r.limit > 5000)) {
+    throw new InvalidPayload("limit: an integer from 1 to 5000");
+  }
+  return {
+    kind: "tasks.list",
+    ...opt("state", 32),
+    ...opt("owner", 128),
+    ...opt("label", 128),
+    ...opt("node", 128),
+    ...opt("repo", 128),
+    ...opt("q", 256),
+    ...(r.sort !== undefined ? { sort: r.sort as "updated" | "created" | "id" } : {}),
+    ...(r.limit !== undefined ? { limit: r.limit as number } : {}),
+  };
 };
 const record = (v: unknown, what: string): Record<string, unknown> => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new InvalidPayload(`${what}: an object`);
@@ -887,10 +915,8 @@ export const validate = {
         return [{ kind: "run.log", runId: id(r.runId, "runId") }] as const;
       case "run.meta":
         return [{ kind: "run.meta", runId: id(r.runId, "runId") }] as const;
-      case "tasks.list": {
-        const state = r.state === undefined ? undefined : text(r.state, "state", 32);
-        return [{ kind: "tasks.list", ...(state ? { state } : {}) }] as const;
-      }
+      case "tasks.list":
+        return [tasksListSpec(r)] as const;
       case "tunnels.list":
         return [{ kind: "tunnels.list" }] as const;
       case "tunnels.detail": {
@@ -902,7 +928,16 @@ export const validate = {
         const since = r.since === undefined ? undefined : text(r.since, "since", 64);
         const until = r.until === undefined ? undefined : text(r.until, "until", 64);
         const breakdown = r.breakdown === undefined ? undefined : text(r.breakdown, "breakdown", 32);
-        return [{ kind: "stats.cost", ...(since ? { since } : {}), ...(until ? { until } : {}), ...(breakdown ? { breakdown } : {}) }] as const;
+        const stepDays = r.stepDays === undefined ? undefined : id(r.stepDays, "stepDays");
+        return [
+          {
+            kind: "stats.cost",
+            ...(since ? { since } : {}),
+            ...(until ? { until } : {}),
+            ...(breakdown ? { breakdown } : {}),
+            ...(stepDays !== undefined ? { stepDays } : {}),
+          },
+        ] as const;
       }
       case "stats.history": {
         const since = r.since === undefined ? undefined : text(r.since, "since", 64);
@@ -1103,8 +1138,7 @@ export const validate = {
       } else if (r.kind === "run.meta") {
         parsedScope = { kind: "run.meta", runId: id(r.runId, "runId") };
       } else if (r.kind === "tasks.list") {
-        const state = r.state === undefined ? undefined : text(r.state, "state", 32);
-        parsedScope = { kind: "tasks.list", ...(state ? { state } : {}) };
+        parsedScope = tasksListSpec(r);
       } else if (r.kind === "tunnels.detail") {
         parsedScope = { kind: "tunnels.detail", tunnelId: text(r.tunnelId, "tunnelId", 128) };
       } else if (r.kind === "stats") {

@@ -44,7 +44,8 @@ shown, runs with `securityLevel: "strict"` and SVG text labels, and a fence
 that does not parse stays a code block with Mermaid's whole error (the
 line, a caret under the token and what it expected).
 GitHub alert blockquotes (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
-`[!WARNING]`, `[!CAUTION]` on the quote's first line) draw as callout boxes
+`[!WARNING]`, `[!CAUTION]` on the quote's first line) draw as rounded, tinted
+callout boxes whose icon and title carry the type, with no colored edge
 (`callouts.ts`, after sanitizing). Math typesets with KaTeX
 (`math-formula.tsx`, loaded with its CSS and fonts only on
 a doc that has math, `trust: false`): `$$...$$`, ` ```math ` fences and a guarded inline

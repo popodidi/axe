@@ -98,7 +98,7 @@ export type AxeTransport = {
   listTaskRuns?(taskId: number, signal?: AbortSignal): Promise<Result<TaskRun[]>>;
   getRunLog?(runId: number, q?: RunLogQuery, signal?: AbortSignal): Promise<Result<RunLogReply>>;
   getRunMeta?(runId: number, signal?: AbortSignal): Promise<Result<RunMeta>>;
-  listTasks?(opts?: { state?: string }, signal?: AbortSignal): Promise<Result<TaskSummary[]>>;
+  listTasks?(opts?: TasksListQuery, signal?: AbortSignal): Promise<Result<TaskSummary[]>>;
   listTunnels?(signal?: AbortSignal): Promise<Result<Tunnel[]>>;
   getTunnel?(tunnelId: string, signal?: AbortSignal): Promise<Result<TunnelDetail>>;
   getStats?(metric: "cost" | "history" | "attention" | "flow", q?: StatsQuery, signal?: AbortSignal): Promise<Result<StatsData>>;
@@ -139,10 +139,32 @@ export type ViewSpec =
   | { kind: "task.runs"; taskId: number }
   | { kind: "run.log"; runId: number }
   | { kind: "run.meta"; runId: number }
-  | { kind: "tasks.list"; state?: string }
+  | {
+      kind: "tasks.list";
+      /** One task state, or `active` (every state but done). Omitted: every task. */
+      state?: string;
+      owner?: string;
+      label?: string;
+      /** A node id or `node:<id>`, matched against the pinned, else requested, node. */
+      node?: string;
+      repo?: string;
+      /** Free-text search over `#id`, title, owner, labels and repos (client-side, no refetch). */
+      q?: string;
+      /** Newest first by `updated` (default), `created` or `id` (client-side). */
+      sort?: TasksListSort;
+      /** At most this many rows (client-side); `total` counts every match. */
+      limit?: number;
+    }
   | { kind: "tunnels.list" }
   | { kind: "tunnels.detail"; tunnelId: string }
-  | { kind: "stats.cost"; since?: string; until?: string; breakdown?: string }
+  | {
+      kind: "stats.cost";
+      since?: string;
+      until?: string;
+      breakdown?: string;
+      /** Adds `series` with one bucket per this many days. */
+      stepDays?: number;
+    }
   | { kind: "stats.history"; since?: string; until?: string }
   | { kind: "stats.attention"; since?: string; until?: string; bot?: string }
   | { kind: "stats.flow"; since?: string; until?: string };
@@ -333,11 +355,25 @@ export type RunLogSnapshot = {
   error: string | null;
 };
 
+/** Server-side `tasks.list` filters (`GET /api/tasks`). */
+export type TasksListQuery = { state?: string; owner?: string; label?: string; node?: string; repo?: string };
+
+export type TasksListSort = "updated" | "created" | "id";
+
 export type TasksListSnapshot = {
   kind: "tasks.list";
   state?: string;
+  owner?: string;
+  label?: string;
+  node?: string;
+  repo?: string;
+  q?: string;
+  sort?: TasksListSort;
+  limit?: number;
   status: ViewStatus;
   tasks: TaskSummary[];
+  /** Matches before `limit`. */
+  total: number;
   error: string | null;
 };
 
@@ -361,6 +397,7 @@ export type StatsCostSnapshot = {
   since?: string;
   until?: string;
   breakdown?: string;
+  stepDays?: number;
   status: ViewStatus;
   data: StatsData | null;
   error: string | null;
@@ -593,7 +630,22 @@ export type TouchScope =
   | { kind: "task.runs"; taskId: number }
   | { kind: "run.log"; runId: number }
   | { kind: "run.meta"; runId: number }
-  | { kind: "tasks.list"; state?: string }
+  | {
+      kind: "tasks.list";
+      /** One task state, or `active` (every state but done). Omitted: every task. */
+      state?: string;
+      owner?: string;
+      label?: string;
+      /** A node id or `node:<id>`, matched against the pinned, else requested, node. */
+      node?: string;
+      repo?: string;
+      /** Free-text search over `#id`, title, owner, labels and repos (client-side, no refetch). */
+      q?: string;
+      /** Newest first by `updated` (default), `created` or `id` (client-side). */
+      sort?: TasksListSort;
+      /** At most this many rows (client-side); `total` counts every match. */
+      limit?: number;
+    }
   | { kind: "tunnels.detail"; tunnelId: string }
   | { kind: "stats"; metric?: "cost" | "history" | "attention" | "flow" };
 

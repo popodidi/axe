@@ -371,6 +371,47 @@ export function findExistingControlPlanePane(workspace: WorkspaceStoreApi, serve
   return ids.find(matches) ?? null;
 }
 
+/** Bundled read-only overviews with no bindings: one per tab is enough. */
+export type OverviewComponentId = "axe.tasks" | "axe.cost";
+
+export type OpenOverviewOptions = {
+  originPaneId?: string | null;
+  splitPlacement?: SplitPlacementOverride;
+  newTab?: boolean;
+};
+
+/**
+ * Opens an overview pane (`axe.tasks`, `axe.cost`): focuses the one already
+ * in the active tab, else splits beside the origin (or fills an empty tab);
+ * a split placement or `newTab` always opens a new pane.
+ */
+export function openOverview(
+  ctx: Pick<AppLinkContext, "workspace" | "hud">,
+  componentId: OverviewComponentId,
+  opts: OpenOverviewOptions = {},
+): DispatchOutcome {
+  if (!opts.splitPlacement && !opts.newTab) {
+    const ws = ctx.workspace.getState();
+    const existing = ws.root ? collectPaneIds(ws.root).find((id) => ws.panes[id]?.componentId === componentId) : undefined;
+    if (existing) {
+      if (ws.zoomedPaneId && ws.zoomedPaneId !== existing) ws.setZoom(null);
+      ws.focusPane(existing);
+      revealCanvasFromFullChat(ctx.hud);
+      return { ok: true, action: "pane", paneId: existing, position: "reuse" };
+    }
+  }
+  const opened = openPaneWithPlacement(ctx.workspace, {
+    componentId,
+    bindings: {},
+    originPaneId: opts.originPaneId,
+    splitPlacement: opts.splitPlacement,
+    newTab: opts.newTab,
+  });
+  if (!opened.ok) return { ok: false, reason: "open_failed", message: opened.message };
+  revealCanvasFromFullChat(ctx.hud);
+  return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
+}
+
 export type OpenControlPlaneOptions = {
   /** Specific path on the Control Plane (e.g. `/runtimes`). Defaults to `/`. */
   path?: string;

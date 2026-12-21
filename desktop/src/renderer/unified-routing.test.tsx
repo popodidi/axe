@@ -346,13 +346,16 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     await eventually(() => expect(composerValue(comp)).toBe("Unsent companion draft"));
 
     // 3. Cmd-click on an unchatted bot in Cmd-K pairs via DataHub and opens axe.chat in a NEW canvas tab,
-    //    revealing canvas via side mode while preserving main chat selection.
+    //    revealing canvas via side mode while preserving main chat selection. The empty sole tab gives
+    //    way to it (no empty tab beside others), so one tab remains, now holding the chat.
+    const emptyTabId = app.workspace.getState().activeTabId;
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
     const novaOpt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "nova")!;
     fireEvent.click(novaOpt, { metaKey: true });
     await eventually(() => expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "nova")).toBe(true));
-    await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(2));
+    await eventually(() => expect(app.workspace.getState().activeTabId).not.toBe(emptyTabId));
+    expect(app.workspace.getState().tabs).toHaveLength(1);
     expect(Object.values(app.workspace.getState().panes).some((p) => p.componentId === "axe.chat")).toBe(true);
     expect(app.hud.getState().form).toBe("side");
     expect(app.hud.getState().chatId).toBe(1);
@@ -395,10 +398,12 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     expect(app.hud.getState().preview).toMatchObject({ kind: "blob" });
     expect(Object.keys(app.workspace.getState().panes)).toHaveLength(0);
 
-    // Promote to new tab from Preview Modal works cleanly.
+    // Promote to new tab from Preview Modal works cleanly (replacing the empty sole tab: no empty tab beside it).
+    const emptyTabId = app.workspace.getState().activeTabId;
     await app.user.click(screen.getByTestId("preview-open-tab"));
     await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
-    await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(2));
+    await eventually(() => expect(app.workspace.getState().activeTabId).not.toBe(emptyTabId));
+    expect(app.workspace.getState().tabs).toHaveLength(1);
     expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
 
     // Show in text field still restores the pasted text cleanly.
