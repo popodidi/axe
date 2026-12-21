@@ -41,6 +41,11 @@
  * A reply's quote (Reply, or a bot's `reply_to`) scrolls its own list to
  * the original the same way, loading older history until it is there.
  *
+ * Wide, with `onThreadFocus` (Full chat, task 4197), the thread bar has a
+ * focus toggle (maximize / minimize): focused, the thread covers the whole
+ * surface and the primary chat stays mounted under it, hidden, at its
+ * width (scroll and draft kept). Show in chat leaves focus first.
+ *
  * The thread pane opens and closes with the shared side-panel motion
  * (`@axe-os/ui` SlidePane): wide, the boundary moves; narrow, the pane
  * slides over the primary chat from the right. Reduced motion: at once.
@@ -62,6 +67,7 @@ import { Composer } from "./composer";
 import { COMPOSER_PLACEHOLDER } from "./slash-commands";
 import { MessageView, type Decision } from "./message-view";
 import { RcDriveFrame } from "./rc-drive";
+import { EXPAND_PATH, RESTORE_PATH } from "./title-bar";
 import styles from "./chat-surface.module.css";
 
 /** Whether the window has focus and shows: only then does reading mark
@@ -719,6 +725,15 @@ function ArchiveGlyph() {
   );
 }
 
+/** The thread bar's focus toggle: maximize when beside the chat, minimize when focused. */
+function FocusGlyph({ focused }: { focused: boolean }) {
+  return (
+    <svg className={styles.headerActionGlyph} viewBox="0 0 16 16" aria-hidden="true">
+      <path d={focused ? RESTORE_PATH : EXPAND_PATH} />
+    </svg>
+  );
+}
+
 function PencilGlyph() {
   return (
     <svg className={styles.threadTitlePen} viewBox="0 0 16 16" aria-hidden="true">
@@ -755,6 +770,10 @@ export type ChatSurfaceProps = {
   onChat: (id: number) => void;
   /** Expanded mode: render primary and thread panes as separate rounded cards with a gutter. */
   splitSurface?: boolean;
+  /** The open thread fills the surface, the primary chat hidden under it (wide only). */
+  threadFocus?: boolean;
+  /** Shows the thread bar's focus button (Full chat): toggles `threadFocus`. */
+  onThreadFocus?: (on: boolean) => void;
   /** Remote-control drive state (framed on split full-area chat surfaces). */
   drive?: RcDriveView;
   /** One-shot window touched flash for split full-area chat surfaces. */
@@ -783,6 +802,8 @@ export function ChatSurface({
   onCloseThread,
   onChat,
   splitSurface = false,
+  threadFocus = false,
+  onThreadFocus,
   drive,
   flashWindow = false,
 }: ChatSurfaceProps) {
@@ -816,6 +837,8 @@ export function ChatSurface({
     // Narrow, the thread covers the chat: back to it first.
     const resizer = surface.current?.querySelector<HTMLElement>('[data-testid="thread-resizer"]');
     if (resizer && getComputedStyle(resizer).display === "none") onCloseThread();
+    // Focused, the thread covers it too: back beside it.
+    else if (threadFocus) onThreadFocus?.(false);
     setJump((j) => ({ id, n: (j?.n ?? 0) + 1, chat: chat.id }));
   };
   const threadArchived = Boolean(shown?.thread?.archived_at);
@@ -952,6 +975,7 @@ export function ChatSurface({
       data-thread={open ? "open" : "closed"}
       data-moving={motion.phase || undefined}
       data-split={splitSurface || undefined}
+      data-thread-focus={(open && threadFocus) || undefined}
       data-testid="chat-surface"
       ref={surface}
     >
@@ -1106,6 +1130,19 @@ export function ChatSurface({
                   data-testid="thread-archive-btn"
                 >
                   <ArchiveGlyph />
+                </button>
+              )}
+              {onThreadFocus && open && (
+                <button
+                  type="button"
+                  className={`${styles.headerAction} ${styles.focusAction}`}
+                  onClick={() => onThreadFocus(!threadFocus)}
+                  aria-label={threadFocus ? "Show main chat" : "Focus thread"}
+                  aria-pressed={threadFocus}
+                  title={threadFocus ? "Show main chat" : "Focus thread"}
+                  data-testid="thread-focus-btn"
+                >
+                  <FocusGlyph focused={threadFocus} />
                 </button>
               )}
               <button type="button" className={styles.close} onClick={onCloseThread} aria-label="Close thread" title="Close thread pane">

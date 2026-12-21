@@ -9,6 +9,8 @@
  * - `companion.form` and `lastExpanded`: Side / Full / Hidden (⌘⇧B, ⌘B);
  * - `companion.chatId` and `threadId`: the open chat and thread (a thread
  *   only with its chat; a draft thread is never stored);
+ * - `companion.threadFocus`: the open thread fills the Full chat area (only
+ *   with a stored thread; missing in older saves reads as false);
  * - `companion.railCollapsed`: the Full chat list collapsed;
  * - `settingsSection`: the Settings section shown last (Settings itself
  *   opens closed).
@@ -33,6 +35,7 @@ export type UiState = {
     lastExpanded: ExpandedForm;
     chatId: number | null;
     threadId: number | null;
+    threadFocus: boolean;
     railCollapsed: boolean;
   };
   settingsSection: SettingsSection | null;
@@ -58,13 +61,15 @@ const id = (v: unknown): number | null => (typeof v === "number" && Number.isSaf
 /** The persisted part of the companion store and the Settings section. */
 export function pickUiState(s: HudState, settingsSection: SettingsSection | null): PersistedUiState {
   const chatId = id(s.chatId);
+  const threadId = chatId !== null && s.threadDraft === null ? id(s.threadId) : null;
   return {
     version: UI_STATE_VERSION,
     companion: {
       form: s.form,
       lastExpanded: s.lastExpanded,
       chatId,
-      threadId: chatId !== null && s.threadDraft === null ? id(s.threadId) : null,
+      threadId,
+      threadFocus: threadId !== null && s.threadFocus,
       railCollapsed: s.railCollapsed,
     },
     settingsSection,
@@ -81,12 +86,14 @@ export function parseUiState(raw: unknown): UiState | null {
   const lastExpanded: ExpandedForm =
     c.lastExpanded === "full" || c.lastExpanded === "side" ? c.lastExpanded : form === "hidden" ? "side" : form;
   const chatId = id(c.chatId);
+  const threadId = chatId === null ? null : id(c.threadId);
   return {
     companion: {
       form,
       lastExpanded,
       chatId,
-      threadId: chatId === null ? null : id(c.threadId),
+      threadId,
+      threadFocus: threadId !== null && c.threadFocus === true,
       railCollapsed: c.railCollapsed === true,
     },
     settingsSection: typeof r.settingsSection === "string" && SECTIONS.has(r.settingsSection) ? (r.settingsSection as SettingsSection) : null,

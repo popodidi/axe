@@ -146,6 +146,13 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   nothing stored. Your first send creates the thread with that message;
   closing the draft leaves no thread. A thread opened earlier and never
   written in shows as none (`desktop/src/renderer/components/chat-surface.tsx`).
+  In **Full**, a wide chat shows the thread beside the main chat; the
+  thread bar's **Focus thread** button (maximize, next to archive and close)
+  gives the thread the whole chat area as one rounded card, with the main
+  chat kept as it was underneath (draft, scroll and selection). **Show main
+  chat** (the same button), **Esc** or closing the thread returns to the
+  side-by-side layout. In **Side** the thread already replaces the main chat,
+  so it has no focus button.
 - Very long sent messages — including tall attachment and image galleries
   as well as prose (both yours and a bot's, in main chats and threads) —
   render behind a viewport-responsive preview height with a soft bottom fade
@@ -336,8 +343,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 
 - **Reload and relaunch:** a reload (**⌘R**) or quitting and reopening Axe
   brings each profile back as you left it: the chat's form (Side, Full or
-  Hidden, and which one **⌘B** reopens), the open chat and thread, the Full
-  chat list collapsed or not, the canvas (tabs, active tab, splits and their
+  Hidden, and which one **⌘B** reopens), the open chat and thread (and
+  whether it is focused), the Full chat list collapsed or not, the canvas (tabs, active tab, splits and their
   sizes, the item in each pane), the Settings section shown last, the side
   and sidebar widths, and unsent drafts. Open layers (⌘K, a preview, a
   popover, a reply, a recording, remote control prompts) start closed. A
@@ -375,7 +382,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   profile.
 - **Esc** closes only the topmost thing: the Preview Modal, ⌘K, a voice recording,
   a pushed sidebar thread page, a narrow chat-list drawer, a local title
-  popover, a reply quote, the thread, and then **Full** (returning to **Side**
+  popover, a reply quote, a focused thread (back beside the main chat), the
+  thread, and then **Full** (returning to **Side**
   chat rather than hiding chat). Docked (**Side**) or **Hidden**, Esc never
   hides chat.
 - **⌘B** (**Ctrl+B**) and **⌘⇧B** (**Ctrl+Shift+B**) are app-scoped

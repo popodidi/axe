@@ -96,6 +96,36 @@ describe("companion store", () => {
     expect(h.getState().form).toBe("hidden");
   });
 
+  it("focuses a thread in Full; Esc, closing it or another chat return to the split (task 4197)", () => {
+    const s = createHud({ form: "full", chatId: 2 });
+    s.getState().setThreadFocus(true);
+    expect(s.getState().threadFocus).toBe(false); // nothing open to focus
+    s.getState().openThread(8);
+    s.getState().setThreadFocus(true);
+    s.getState().openThread(9); // another thread keeps the focus
+    expect(s.getState()).toMatchObject({ threadId: 9, threadFocus: true });
+    expect(s.getState().escape()).toBe("thread_focus");
+    expect(s.getState()).toMatchObject({ form: "full", threadId: 9, threadFocus: false });
+    expect(s.getState().escape()).toBe("thread");
+
+    s.getState().openThread(8);
+    s.getState().setThreadFocus(true);
+    s.getState().closeThread();
+    expect(s.getState().threadFocus).toBe(false);
+
+    s.getState().draftThread(31);
+    s.getState().setThreadFocus(true);
+    s.getState().setChat(3);
+    expect(s.getState()).toMatchObject({ threadDraft: null, threadFocus: false });
+
+    // Side: the thread already replaces the chat, so a kept focus is no Esc layer.
+    s.getState().openThread(10);
+    s.getState().setThreadFocus(true);
+    s.getState().toggleFull();
+    expect(s.getState()).toMatchObject({ form: "side", threadFocus: true });
+    expect(s.getState().escape()).toBe("thread");
+  });
+
   it("clamps the docked width to its drag range and has nothing to take over yet", () => {
     const s = createHud();
     s.getState().setWidth(100);

@@ -141,6 +141,7 @@ export function Hud({
   const chatId = useHud((s) => s.chatId);
   const threadId = useHud((s) => s.threadId);
   const threadDraft = useHud((s) => s.threadDraft);
+  const threadFocus = useHud((s) => s.threadFocus);
   const railCollapsed = useHud((s) => s.railCollapsed);
   const narrowRailOpen = useHud((s) => s.narrowRailOpen);
   const titlePopoverOpen = useHud((s) => s.titlePopoverOpen);
@@ -399,6 +400,10 @@ export function Hud({
           return;
         }
         const typing = typingInThread();
+        // Focus only shows side by side: narrow, the thread already covers
+        // the chat, so Esc closes it rather than leaving an unseen focus.
+        const focusBtn = card.current?.querySelector<HTMLElement>('[data-testid="thread-focus-btn"]');
+        if (store.getState().threadFocus && (!focusBtn || getComputedStyle(focusBtn).display === "none")) store.getState().setThreadFocus(false);
         const before = store.getState();
         const closed = before.escape();
         if (closed) e.preventDefault();
@@ -415,6 +420,7 @@ export function Hud({
     store.getState().closeThread();
     returnFocus(typing);
   }, [returnFocus, store]);
+  const setThreadFocus = useCallback((on: boolean) => store.getState().setThreadFocus(on), [store]);
   const handleSelectChatId = useCallback((id: number) => store.getState().setChat(id), [store]);
   const handleOpenThread = useCallback(
     (t: Chat, o: HTMLElement | null) => {
@@ -709,6 +715,8 @@ export function Hud({
         onCloseThread={closeThread}
         onChat={handleSelectChatId}
         splitSurface={isFull}
+        threadFocus={isFull && threadFocus}
+        onThreadFocus={isFull ? setThreadFocus : undefined}
         drive={isFull ? drive : undefined}
         flashWindow={isFull ? flashWindow : false}
       />

@@ -392,8 +392,11 @@
   text-align: center;
 }
 
-/* After the shared button rules: the layout decides back vs close. */
-.close {
+/* After the shared button rules: the layout decides back vs close, and
+   the focus toggle only exists side by side (narrow, the thread already
+   covers the chat). */
+.close,
+.focusAction {
   display: none;
 }
 
@@ -499,8 +502,29 @@
   .threadActions {
     display: none;
   }
-  .close {
+  .close,
+  .focusAction {
     display: inline-flex;
+  }
+  /* Focused (task 4197): the thread covers the whole surface, a rounded
+     card on its own in Full. The primary chat keeps its place and width
+     under it (scroll, draft and selection kept), hidden from pointer, Tab
+     and screen readers, as narrow. */
+  .surface[data-thread="open"][data-thread-focus] .primary,
+  .surface[data-thread-focus] .resizer {
+    visibility: hidden;
+  }
+  .surface[data-thread-focus] .thread,
+  .surface[data-thread-focus] .thread[data-phase] {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    width: auto;
+    /* As wide as the chat it covers: the chat's lane and composer insets. */
+    --composer-inset: var(--composer-inset-wide);
+  }
+  .surface[data-thread-focus] .thread .stream {
+    padding-inline: var(--lane-pad);
   }
 }
 
