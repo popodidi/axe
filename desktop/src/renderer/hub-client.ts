@@ -139,13 +139,13 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
         error: null,
       };
     case "tasks.list":
-      return { kind: "tasks.list", ...(spec.state ? { state: spec.state } : {}), status: "loading", tasks: [], error: null };
+      return { ...spec, status: "loading", tasks: [], total: 0, error: null };
     case "tunnels.list":
       return { kind: "tunnels.list", status: "loading", tunnels: [], error: null };
     case "tunnels.detail":
       return { kind: "tunnels.detail", tunnelId: spec.tunnelId, status: "loading", tunnel: null, error: null };
     case "stats.cost":
-      return { kind: "stats.cost", ...(spec.since ? { since: spec.since } : {}), ...(spec.until ? { until: spec.until } : {}), ...(spec.breakdown ? { breakdown: spec.breakdown } : {}), status: "loading", data: null, error: null };
+      return { ...spec, status: "loading", data: null, error: null };
     case "stats.history":
       return { kind: "stats.history", ...(spec.since ? { since: spec.since } : {}), ...(spec.until ? { until: spec.until } : {}), status: "loading", data: null, error: null };
     case "stats.attention":

@@ -275,8 +275,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 - **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
   When empty it shows the dot canvas; when populated it renders a recursive
   binary split-tree of bundled `canvas.component.v1` presets (`axe.doc`,
-  `axe.blob`, `axe.task`, `axe.chat`, `axe.browser`) backed by the shared
-  Main-hosted data hub (`@axe-os/data-hub`):
+  `axe.blob`, `axe.task`, `axe.chat`, `axe.browser`, and the overviews
+  `axe.tasks` and `axe.cost`) backed by the shared Main-hosted data hub
+  (`@axe-os/data-hub`):
   - **One visual system:** every preset and the preview modal use the Quiet
     tokens: rounded, padded, borderless surfaces (task metadata, run rows, run
     details, blob previews, version history), status as a tinted pill, a dot or
@@ -325,6 +326,28 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     ⌘K, and RC consent are never obscured (the page steps aside only while a
     dialog or menu actually covers the canvas, and reloads in place after a
     profile **Retry** or reconnect).
+  - **Read-only overviews** (`desktop/src/renderer/canvas/presets/`), opened
+    from **⌘K** (**Tasks**, **Cost & Usage**) or with `workspace.pane.open`,
+    with no action buttons (chat stays where you change things):
+    - `axe.tasks` is the task board: counts of in-progress, escalated,
+      waiting (including blocked) and pending tasks, a filter row (**Active**,
+      **Escalated**, **Done**, **All**, owner, label, a search over `#id`,
+      title, owner and labels, and sort by recently updated, newest or task
+      id) and a dense list showing each task's state as an icon and text tone.
+      It updates live as tasks change and shows the newest 200 matches with a
+      count of the rest. Clicking a row opens that task in an `axe.task` pane
+      beside the board, and the next click reuses that pane; **⌘-click**
+      opens it in a new canvas tab. The header names the scope
+      (`Active · cos · axe-os`) and counts escalated tasks.
+    - `axe.cost` shows estimated spend for the last **24h**, **7d** or
+      **30d** (`GET /api/stats/cost`): the total with runs, tasks done and
+      cost per task, a daily bar series (7d and 30d, a tooltip per day), and
+      a breakdown by **Model**, **Runtime** or **Bot** (the bot with the tasks
+      it owns), top rows plus *Other*. Runs with no recorded usage are
+      counted, not guessed.
+    - Filters, range and breakdown are pane config, so they persist with the
+      workspace and an RC `workspace.pane.open` can set them
+      (`config: {"filter": "escalated"}`, `config: {"range": "30d"}`).
   - **Pane interactions & persistence:** drag split gutters to resize (double-click
     for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** (or the pane header
     split buttons) to open global **⌘K** search and place the chosen resource to
@@ -440,8 +463,11 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   companion is full-area, docked left/right, hidden, or resized) over a scrim;
   selecting a normal chat, thread, or bot reveals chat when hidden (while canvas
   `axe.chat` panes stay independent), and blocking app dialogs stay above it.
-  - Type any text to search bots, threads, chats, tasks, docs, blobs, and
-    **Control Plane** together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
+  - Type any text to search bots, threads, chats, tasks, docs, blobs,
+    **Control Plane**, and the **Tasks** and **Cost & Usage** overviews
+    (typing `tasks`, `board`, `cost` or `usage` offers them; choosing one
+    focuses the one already open in the tab, else opens it beside the
+    focused pane, or in a new tab with **⌘↵** / **⌘-click**) together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
     metadata-only search, including `#<id>` task lookups), or pick a filter from
     the quiet filter row below the input (**Bots**, **Threads**, **Tasks**, plus
     **More** for **Docs** and **Blobs**) or type a leading prefix
@@ -824,7 +850,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
 | `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
-| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
+| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including `axe.tasks` and `axe.cost`, which take no bindings) or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
 | `workspace.pane.split` (action) | `position`, `component`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |

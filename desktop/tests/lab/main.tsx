@@ -564,6 +564,29 @@ if (state === "canvas") {
     },
   );
 }
+{
+  // Synthetic `/api/stats/cost` reply for the `axe.cost` overview (same for every range).
+  const DAY = 86_400;
+  const since = Math.floor(Date.now() / 1000) - 7 * DAY;
+  api.stats.set("cost", {
+    since,
+    total: { cost: 412.5, runs: 120, known_runs: 118, unknown_runs: 2 },
+    finished: { tasks: 30, cost: 300, cost_per_task: 10 },
+    breakdowns: {
+      model: [
+        { key: "claude-opus-5-5", cost: 300, runs: 60 },
+        { key: "claude-sonnet-5-5", cost: 100, runs: 40 },
+        { key: "gpt-5.5", cost: 12.5, runs: 20 },
+      ],
+      agent: [{ key: "claude-1", cost: 412.5, runs: 120 }],
+      owner: [{ key: "bot:cos", cost: 400, runs: 100 }],
+    },
+    series: {
+      step_days: 1,
+      buckets: Array.from({ length: 7 }, (_, i) => ({ start: since + i * DAY, end: since + (i + 1) * DAY, cost: 10 * (i + 1), runs: i + 1 })),
+    },
+  });
+}
 // A voice-like level, so the recording meter moves as it does on a Mac.
 setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);
 const hud = createHud();

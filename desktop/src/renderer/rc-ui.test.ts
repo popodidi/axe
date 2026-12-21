@@ -52,6 +52,45 @@ describe("applyRc", () => {
     expect(saved).toEqual([]);
   });
 
+  it("workspace.pane.open accepts the axe.tasks and axe.cost overviews, with config and without bindings", async () => {
+    const store = createHud({ form: "side" });
+    const ws = createWorkspaceStore();
+    const api = { updateProfile: vi.fn(async () => ({ ok: true as const, value: {} as never })) };
+    const tasks = await applyRc(
+      { op: "act", name: "workspace.pane.open", args: { component: "axe.tasks", config: { filter: "escalated", sort: "id" } } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(tasks.ok).toBe(true);
+    const cost = await applyRc(
+      { op: "act", name: "workspace.pane.open", args: { component: "axe.cost", config: { range: "30d", breakdown: "runtime" } } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(cost.ok).toBe(true);
+    const panes = Object.values(ws.getState().panes);
+    expect(panes.map((p) => [p.componentId, p.config])).toEqual([
+      ["axe.tasks", { filter: "escalated", sort: "id" }],
+      ["axe.cost", { range: "30d", breakdown: "runtime" }],
+    ]);
+    // Config outside the manifest schema is refused.
+    const bad = await applyRc(
+      { op: "act", name: "workspace.pane.open", args: { component: "axe.cost", config: { range: "1y" } } },
+      store,
+      api,
+      "p1",
+      undefined,
+      ws,
+    );
+    expect(bad.ok).toBe(false);
+  });
+
   it("saves the side and width with the active profile", async () => {
     const { store, api, saved } = setup();
     const r = await applyRc({ op: "apply", patch: { "companion.side": "left", "companion.width": 500 } }, store, api, "p1");

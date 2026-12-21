@@ -160,6 +160,8 @@ export class MockApi implements AxeApi {
   blobMetas = new Map<string, import("@axe-os/api-types").BlobMeta>();
   blobs = new Map<string, Uint8Array>();
   tasks = new Map<number, import("@axe-os/api-types").Task>();
+  /** `GET /api/stats/<metric>` replies by `<metric>:<since>` (or `<metric>`). */
+  stats = new Map<string, Record<string, unknown>>();
   taskEvents = new Map<number, import("@axe-os/api-types").TaskEvent[]>();
   taskRuns = new Map<number, import("@axe-os/api-types").TaskRun[]>();
   /** Per-run log responder: static reply or function handling `(q)` for pagination/live updates. */
@@ -263,6 +265,16 @@ export class MockApi implements AxeApi {
           const f = this.failing.get(key) ?? this.failing.get("task.events");
           if (f) return { ok: false, status: f.status, error: f.error };
           return { ok: true, value: structuredClone(this.taskEvents.get(taskId) ?? []) };
+        },
+        listTasks: async () => {
+          this.resourceReads.set("tasks.list", (this.resourceReads.get("tasks.list") ?? 0) + 1);
+          return { ok: true, value: structuredClone([...this.tasks.values()]) };
+        },
+        getStats: async (metric, q) => {
+          const key = `stats.${metric}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          const v = this.stats.get(`${metric}:${q?.since ?? ""}`) ?? this.stats.get(metric);
+          return v ? { ok: true, value: structuredClone(v) } : { ok: false, status: 404, error: `no ${metric} stats` };
         },
         listTaskRuns: async (taskId) => {
           const key = `task.runs:${taskId}`;

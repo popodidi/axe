@@ -1017,12 +1017,28 @@ export class ClientBridge {
     return this.request<import("@axe-os/api-types").RunMeta>("GET", `/api/runs/${runId}/meta`, undefined, signal);
   }
 
-  async listTasks(opts?: { state?: string }, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").TaskSummary[]>> {
-    const r = await this.request<{ tasks?: unknown } | unknown[]>("GET", "/api/tasks?all=1&fields=list", undefined, signal);
+  /**
+   * `GET /api/tasks?fields=list`, filtered by the server: `state: "active"`
+   * is the server's default (every task but done), any other state or none
+   * adds `all=1`; `owner`, `label`, `node` and `repo` pass through. The data
+   * hub filters the rows again, so a server that ignores one stays correct.
+   */
+  async listTasks(
+    opts?: import("@axe-os/data-hub").TasksListQuery,
+    signal?: AbortSignal,
+  ): Promise<Result<import("@axe-os/api-types").TaskSummary[]>> {
+    const p = new URLSearchParams({ fields: "list" });
+    if (opts?.state !== "active") p.set("all", "1");
+    if (opts?.state && opts.state !== "active") p.set("state", opts.state);
+    if (opts?.owner) p.set("owner", opts.owner);
+    if (opts?.label) p.set("label", opts.label);
+    if (opts?.node) p.set("node", opts.node);
+    if (opts?.repo) p.set("repo", opts.repo);
+    const r = await this.request<{ tasks?: unknown } | unknown[]>("GET", `/api/tasks?${p.toString()}`, undefined, signal);
     if (!r.ok) return r;
     const raw = Array.isArray(r.value) ? r.value : Array.isArray(r.value?.tasks) ? r.value.tasks : [];
     const list = raw as import("@axe-os/api-types").TaskSummary[];
-    return { ok: true, value: opts?.state ? list.filter((t) => t.state === opts.state) : list };
+    return { ok: true, value: opts?.state && opts.state !== "active" ? list.filter((t) => t.state === opts.state) : list };
   }
 
   async listTunnels(signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").Tunnel[]>> {
