@@ -48,7 +48,8 @@ describe("Settings → Local Node on a remote profile", () => {
     const why = "axe node exited (status 1): cannot reach axe server at http://axe.hlab: Connect error: No route to host (os error 65)";
     api.setProfiles({ activation: { ...api.profiles.activation, node: "failed", nodeError: why, error: `Local node: ${why}` } });
     const { user } = mountApp(api);
-    const banner = await eventually(() => screen.getByTestId("activation"));
+    await eventually(() => expect(screen.getByTestId("activation")).toBeTruthy());
+    const banner = screen.getByTestId("activation");
     await user.click(within(banner).getByRole("button", { name: "Copy" }));
     expect(api.clipboard[0]).toBe(`Local node: ${why}`);
     const node = within(await openSettings(user, "Local Node")).getByTestId("local-node");
