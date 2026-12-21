@@ -27,7 +27,7 @@ use axe_core::db::{self, Actor, NewTask};
 use axe_core::lease::{self, Attached};
 use axe_core::{bot, remote};
 use proptest::prelude::*;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 const NODES: [&str; 2] = ["na", "nb"];
@@ -143,6 +143,9 @@ struct Rig {
     live: BTreeMap<usize, Live>,
     max_fence: i64,
     seq: u64,
+    /// Wall-clock time spent before each node operation (zero but in the
+    /// regression test that puts a second boundary inside an operation).
+    gap: std::time::Duration,
     _dir: tempfile::TempDir,
 }
 
@@ -195,6 +198,7 @@ impl Rig {
             live: BTreeMap::new(),
             max_fence: 0,
             seq: 0,
+            gap: std::time::Duration::ZERO,
             _dir: dir,
         }
     }
@@ -215,6 +219,7 @@ impl Rig {
 
     fn op(&mut self, node: &str, op: &str, body: Value) -> Result<Value, anyhow::Error> {
         self.seq += 1;
+        std::thread::sleep(self.gap);
         remote::operation(
             &self.conn,
             &json!({"dispatcher": node, "generation": self.gens[node],
@@ -240,6 +245,37 @@ impl Rig {
                 )
                 .unwrap(),
         }
+    }
+
+    /// The wake time of `item` if it is a pending task asleep now: the wall
+    /// clock may pass it before the claim that follows reads the clock.
+    fn wake(&self, item: usize) -> Option<String> {
+        match item {
+            BOT_ITEM => None,
+            t => self
+                .conn
+                .query_row(
+                    "SELECT not_before FROM tasks WHERE id=?1 AND state='pending'
+                       AND julianday(not_before) > julianday('now')",
+                    [self.tasks[t]],
+                    |r| r.get(0),
+                )
+                .optional()
+                .unwrap(),
+        }
+    }
+
+    /// Whether a claim between the readiness read (`ready`, `wake`) and now
+    /// may have found `item` ready: it was, or its wake time has passed.
+    fn ready_by_now(&self, ready: bool, wake: &Option<String>) -> bool {
+        ready
+            || wake.as_ref().is_some_and(|w| {
+                self.conn
+                    .query_row("SELECT julianday(?1) <= julianday('now')", [w], |r| {
+                        r.get(0)
+                    })
+                    .unwrap()
+            })
     }
 
     fn fence(&self, item: usize, stale: bool) -> i64 {
@@ -329,7 +365,7 @@ impl Rig {
                     .leases
                     .get(&item)
                     .is_some_and(|l| l.node == n && l.fence == f);
-                let ready = self.ready(item);
+                let (ready, wake) = (self.ready(item), self.wake(item));
                 let claim = format!("c{}", self.seq);
                 let got = match item {
                     BOT_ITEM => ok(self.op(
@@ -348,10 +384,12 @@ impl Rig {
                     BOT_ITEM => got["run"].as_i64(),
                     _ => got.get("Claimed").map(|_| 0),
                 };
-                assert_eq!(
-                    claimed.is_some(),
-                    matches && ready,
-                    "claim of {item} at {f} by {n}: lease {:?}, ready {ready}: {got}",
+                // The claim reads the clock after the model: a task whose
+                // wake time passes in between may go either way.
+                let late = self.ready_by_now(ready, &wake);
+                assert!(
+                    [matches && ready, matches && late].contains(&claimed.is_some()),
+                    "claim of {item} at {f} by {n}: lease {:?}, ready {ready} (by now {late}): {got}",
                     self.leases.get(&item)
                 );
                 match claimed {
@@ -397,7 +435,7 @@ impl Rig {
                 let n = NODES[node];
                 let claim = format!("p{}", self.seq);
                 let elsewhere = self.leases.get(&item).is_some_and(|l| l.node != n);
-                let ready = self.ready(item);
+                let (ready, wake) = (self.ready(item), self.wake(item));
                 let got = match item {
                     BOT_ITEM => ok(self.op(
                         n,
@@ -410,10 +448,10 @@ impl Rig {
                     BOT_ITEM => got["run"].as_i64(),
                     _ => got.get("Claimed").map(|_| 0),
                 };
-                assert_eq!(
-                    claimed.is_some(),
-                    ready && !elsewhere,
-                    "pull of {item} by {n}: lease {:?}: {got}",
+                let late = self.ready_by_now(ready, &wake);
+                assert!(
+                    [ready && !elsewhere, late && !elsewhere].contains(&claimed.is_some()),
+                    "pull of {item} by {n}: lease {:?}, ready {ready} (by now {late}): {got}",
                     self.leases.get(&item)
                 );
                 if let Some(run) = claimed {
@@ -754,4 +792,128 @@ fn restart_grace_and_task_leases_never_fail_over() {
     });
     rig.check();
     assert_eq!(rig.live[&BOT_ITEM].node, "nb");
+}
+
+/// The shrunk sequence of a CI failure. A release puts the
+/// task to sleep until a wall-clock second; the failing run crossed that
+/// second between the model's readiness read and the node's pulled claim,
+/// so the claim took the task the model had called asleep. Replayed with
+/// the boundary forced inside the second pull.
+#[test]
+fn pull_across_a_task_wake_boundary() {
+    let actions = [
+        Action::Offer { node: 0, item: 0 },
+        Action::Activity {
+            item: 1,
+            stale: true,
+        },
+        Action::Prepare {
+            item: 0,
+            stale: true,
+        },
+        Action::Claim {
+            node: 1,
+            item: 2,
+            stale: false,
+        },
+        Action::Claim {
+            node: 0,
+            item: 2,
+            stale: true,
+        },
+        Action::Offer { node: 0, item: 0 },
+        Action::Ack { item: 1 },
+        Action::Nack { item: 2 },
+        Action::Finish { item: 0 },
+        Action::Pull { node: 0, item: 0 },
+        Action::Advance(28),
+        Action::Sweep { expire_runs: true },
+        Action::Advance(8),
+        Action::Advance(20),
+        Action::Advance(10),
+        Action::Finish { item: 0 },
+        Action::MoveOn { item: 1 },
+        Action::Claim {
+            node: 1,
+            item: 1,
+            stale: false,
+        },
+        Action::Sweep { expire_runs: false },
+        Action::Finish { item: 2 },
+        Action::Pull { node: 0, item: 0 },
+        Action::Reattach {
+            node: 0,
+            stale: true,
+        },
+        Action::Finish { item: 0 },
+        Action::Nack { item: 0 },
+        Action::Prepare {
+            item: 0,
+            stale: true,
+        },
+        Action::Finish { item: 2 },
+        Action::MoveOn { item: 1 },
+        Action::Claim {
+            node: 1,
+            item: 1,
+            stale: true,
+        },
+        Action::Advance(31),
+        Action::Offer { node: 0, item: 1 },
+        Action::Pull { node: 1, item: 2 },
+        Action::Offer { node: 0, item: 1 },
+        Action::Nack { item: 1 },
+        Action::Ack { item: 1 },
+        Action::Activity {
+            item: 0,
+            stale: true,
+        },
+        Action::Reattach {
+            node: 1,
+            stale: false,
+        },
+        Action::Wake,
+        Action::Offer { node: 1, item: 2 },
+        Action::Advance(13),
+        Action::Offer { node: 1, item: 1 },
+        Action::Reattach {
+            node: 0,
+            stale: false,
+        },
+    ];
+    // The second pull of task 0, after its release.
+    const AT: usize = 20;
+    let mut rig = Rig::new();
+    rig.check();
+    for (i, a) in actions.iter().enumerate() {
+        if i == AT {
+            assert!(matches!(a, Action::Pull { node: 0, item: 0 }));
+            // Put the task's wake one to two seconds out, then start the
+            // pull just before it so the claim lands just after.
+            let (wake, ms): (String, f64) = rig
+                .conn
+                .query_row(
+                    "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 seconds'),
+                       (julianday(strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 seconds'))
+                        - julianday('now')) * 86400000.0",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            rig.conn
+                .execute(
+                    "UPDATE tasks SET not_before=?1 WHERE id=?2 AND state='pending'",
+                    rusqlite::params![wake, rig.tasks[0]],
+                )
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(ms as u64 - 50));
+            rig.gap = std::time::Duration::from_millis(100);
+        }
+        rig.apply(a);
+        rig.check();
+        if i == AT {
+            assert!(rig.live.contains_key(&0), "the pull woke the task");
+        }
+        rig.gap = std::time::Duration::ZERO;
+    }
 }
