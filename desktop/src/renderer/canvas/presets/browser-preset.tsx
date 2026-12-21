@@ -225,6 +225,9 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
         if (nextZoom !== zoomFactorRef.current) {
           applyZoom(nextZoom, { fromNative: true });
         }
+      } else if (ev.type === "focus_address" && ev.paneId === pane.paneId) {
+        // ⌘L in the page: Main gave the host keyboard focus; onFocus selects the text.
+        addressInputRef.current?.focus();
       } else if (ev.type === "destroyed" && ev.evicted && ev.paneId === pane.paneId) {
         setMountSeq((n) => n + 1);
       } else if (ev.type === "zoom_shortcut") {
@@ -443,6 +446,8 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
       bindings: { url: checked.url },
     });
     addressInputRef.current?.blur();
+    // As in a web browser, typing goes to the page it navigated to.
+    void api.browserAction?.(pane.paneId, "focus");
   };
 
   const handleAddressKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -452,6 +457,8 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
       setLocalBlocked(null);
       setAddressDraft(quietUrl.displayUrl || (effectiveTunnelId ? `tunnel:${effectiveTunnelId}` : ""));
       addressInputRef.current?.blur();
+      // Escape returns keyboard focus to the page (⌘L's way back).
+      void api.browserAction?.(pane.paneId, "focus");
     }
   };
 

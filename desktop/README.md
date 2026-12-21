@@ -202,7 +202,7 @@ the server and reread every 3 s: wait for a node to come online (a local
 node's failure shows its reason, Retry and View Logs), then sign in to a
 runtime. A runtime login's form is verified and its secret sealed to the
 node's key in the renderer with the shared `@axe/sealed-form` module
-(`packages/sealed-form`, `src/renderer/sealing.ts`); only the sealed reply
+(`packages/sealed-form`, `src/shared/sealing.ts`); only the sealed reply
 crosses IPC (`validate.submitForm`). With bots but no chat, the companion opens one
 (one bot) or shows the Bot Picker.
 
@@ -310,7 +310,7 @@ at another GitHub API (the end-to-end check's fake), prompting only.
 | `src/main/updater/` | `UpdateService`, the GitHub release feed, the schema guard, the signed updater, build info |
 | `src/main/rc/` | `RcHost` (remote control: manifest, validation, who may) and the window channel; see [Remote control](#remote-control) |
 | `src/main/settings.ts` | App settings (`settings.json`): theme, update channel (the companion's side and width are per profile, in `profiles.json`) |
-| `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
+| `src/preload/` | `index.ts` exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else; `browser-pane.ts` gives only the connected server's Control Plane page `window.axeDesktop.seal` (`src/shared/pane-seal.ts`, Main half `src/main/pane-seal.ts`); `component-sandbox.ts` hands a generated component its port |
 | `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, TanStack Query (server data), Zustand (companion state) |
 | `build/` | The app icons: Axe in Light Porcelain (`icon.icns`, `icon.ico`, `icons/` for Linux and the window icon) and Axe Edge in Dark Porcelain with its EDGE pill (`icon-edge.icns`), drawn from the brand art in `brand/` and `web/app/icon.svg` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |
 | `src/shared/` | Wire types (type-only from `web/lib/api.ts`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |
@@ -324,6 +324,7 @@ npm run lint -w desktop && npm run typecheck -w desktop && npm test -w desktop
 npm -w desktop run build
 cd desktop && npx playwright install chromium && npm run test:browser   # browser lab
 xvfb-run -a npm -w desktop run test:electron   # needs target/debug/axe (or AXE_BIN), openssl and certutil (NSS); drop xvfb-run with a display
+# control-plane-seal.spec.ts (task 4269) also needs the OpenCode CLI on PATH (skipped without); AXE_SEAL_SHOTS_DIR=<dir> saves light/dark composites
 # updates.spec.ts alone needs no axe: npx electron-vite build && xvfb-run -a npx playwright test --config playwright.electron.config.ts tests/electron/updates.spec.ts
 cargo build --release --locked -p axe-os && npm -w desktop run dist:mac   # on an Apple Silicon Mac: dist/Axe-Desktop-<version>-arm64.dmg (Axe.app) and -arm64-mac.zip, ad-hoc signed (scripts/dist_mac.mjs); `-- --edge`: Axe Edge, dist/Axe-Edge-<version>-arm64.dmg
 ```

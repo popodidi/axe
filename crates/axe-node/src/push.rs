@@ -6,7 +6,7 @@
 //! claims each with its fence and answers it (`ack` as status `accepted`,
 //! else a `nack` status) through [`Push::outbox`], which the socket sends,
 //! together with `node_telemetry` on a change of room and `reattach_runs`
-//! after a reconnect. `cancel_run` frames for bot runs land in
+//! after a reconnect (and its open task runs every [`OPEN_RUNS_EVERY`]). `cancel_run` frames for bot runs land in
 //! [`Push::cancels`].
 //!
 //! The self-fence ([`watch`]): when the socket has heard nothing from the
@@ -171,6 +171,29 @@ pub fn reattach_frame(
     json!({"kind": "reattach_runs", "runs": runs, "open_tasks": open_tasks})
 }
 
+/// How often a node on a live link reports its open task runs again
+/// ([`open_runs_frame`]), so a run end the server never took heals without
+/// a reconnect.
+pub const OPEN_RUNS_EVERY: Duration = Duration::from_secs(300);
+
+/// [`OPEN_RUNS_EVERY`]; `$AXE_OPEN_RUNS_REPORT_SECONDS` overrides it (tests only).
+pub fn open_runs_every() -> Duration {
+    std::env::var("AXE_OPEN_RUNS_REPORT_SECONDS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|v: &u64| *v > 0)
+        .map_or(OPEN_RUNS_EVERY, Duration::from_secs)
+}
+
+/// The periodic report from a [`reattach_frame`]: only its `open_tasks`,
+/// no `runs`, so the server ends the node's task runs it no longer runs
+/// (`reconciled`) and confirms or fences no lease, as it does on a
+/// reconnect.
+pub fn open_runs_frame(mut reattach: Value) -> Value {
+    reattach["runs"] = json!([]);
+    reattach
+}
+
 /// The journal key of the fence operation `op` with `body` runs under:
 /// `task:<id>` before a task run exists, `run:<id>` for a task run,
 /// `bot_run:<id>` for a bot run. `None` for operations that name none.
@@ -305,6 +328,16 @@ mod tests {
             f["open_tasks"],
             json!([3, 4]),
             "every open task run, pulled too"
+        );
+    }
+
+    #[test]
+    fn the_periodic_report_lists_open_task_runs_only() {
+        let fences = BTreeMap::from([("run:3".to_string(), 7)]);
+        let f = open_runs_frame(reattach_frame(&fences, &[3, 4], &[5]));
+        assert_eq!(
+            f,
+            json!({"kind": "reattach_runs", "runs": [], "open_tasks": [3, 4]})
         );
     }
 }

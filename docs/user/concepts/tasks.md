@@ -39,7 +39,7 @@ deadline, or a self-upgrade could not hand it over; it resumes in the same
 session; a run handed over a self-upgrade ends `exit` as usual), `kill` (`axe task abort`),
 `node_stopped` (its node stopped and killed it), `reconciled` (its node went
 away without reporting it, and `axe node reconcile` or `axe node --reconcile-note`
-ended it; or its node reconnected and no longer reported it as running) or `spawn_failed` (it never started). Runs that ended before
+ended it; or its node no longer reported it as running, on a reconnect or its report every 5 minutes) or `spawn_failed` (it never started). Runs that ended before
 schema v55 have none. Code: `db::END_REASONS`.
 
 Tasks may declare prerequisites (`blocked_by`, `axe task deps`). A dependency wait

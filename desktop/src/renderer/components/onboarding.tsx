@@ -21,7 +21,7 @@ import { ApiError, unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { useHubNodes, useHubRuntimes, useHubTouch } from "../hub-client";
 import { useProfiles } from "../profiles";
-import { complete as allValid, openLoginForm, sealForm, type FormValue, type LoginForm } from "../sealing";
+import { complete as allValid, openLoginForm, sealForm, type FormValue, type LoginForm } from "../../shared/sealing";
 import { SealedFormFields } from "./sealed-form-fields";
 import styles from "./onboarding.module.css";
 

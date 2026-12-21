@@ -636,26 +636,33 @@ impl Store {
                     }
                     push.heard();
                     push.reconnected();
+                    // Its open runs from the journal: a log is finished only
+                    // once the server took the run's `finish`.
+                    let frame = || {
+                        let j = journal.lock().unwrap();
+                        let open = |l: &BTreeMap<i64, LocalLog>| -> Vec<i64> {
+                            l.iter()
+                                .filter(|(_, l)| !l.finished)
+                                .map(|(r, _)| *r)
+                                .collect()
+                        };
+                        crate::push::reattach_frame(&j.fences, &open(&j.logs), &open(&j.bot_logs))
+                    };
                     if push.on() {
                         // Its open pushed runs, for the server to confirm or fence.
-                        let frame = {
-                            let j = journal.lock().unwrap();
-                            let open = |l: &BTreeMap<i64, LocalLog>| -> Vec<i64> {
-                                l.iter()
-                                    .filter(|(_, l)| !l.finished)
-                                    .map(|(r, _)| *r)
-                                    .collect()
-                            };
-                            crate::push::reattach_frame(
-                                &j.fences,
-                                &open(&j.logs),
-                                &open(&j.bot_logs),
-                            )
-                        };
-                        push.send(frame);
+                        push.send(frame());
                     }
                     let mut last = std::time::Instant::now();
+                    let mut reported = std::time::Instant::now();
                     while !stop.load(Ordering::SeqCst) {
+                        // Every so often on a live link, its open task runs
+                        // again: a run whose end the server never took (a
+                        // refused or lost `finish`) ends `reconciled` there
+                        // without waiting for a reconnect (task 4288).
+                        if push.on() && reported.elapsed() >= crate::push::open_runs_every() {
+                            reported = std::time::Instant::now();
+                            push.send(crate::push::open_runs_frame(frame()));
+                        }
                         for frame in push.take_outbox() {
                             ws.send(tungstenite::Message::text(frame.to_string()))?;
                         }

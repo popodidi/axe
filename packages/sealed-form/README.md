@@ -12,7 +12,7 @@ that fills a sealed form runs this same file:
   ([`.github/workflows/form-page.yml`](../../.github/workflows/form-page.yml)
   stages this file);
 - Axe Desktop, which verifies a node-signed runtime login form and seals the
-  reply in the app (`desktop/src/renderer/sealing.ts`).
+  reply in the app (`desktop/src/shared/sealing.ts`).
 
 What it does (verify a spec link, format checks, fingerprint, seal, open a
 sealed message) is described in the form page's

@@ -36,6 +36,7 @@ export function bridgeTransport(bridge: ClientBridge): AxeTransport {
     removeNodeStt: (node, model) => bridge.removeNodeStt(node, model),
     getDoc: (path, version, signal) => bridge.getDoc(path, version, signal),
     getDocLog: (path, signal) => bridge.getDocLog(path, signal),
+    listDocs: (prefix, signal) => bridge.listDocs(prefix, signal),
     getDocComments: (path, version, signal) => bridge.getDocComments(path, version, signal),
     getBlobMeta: (sha256, signal) => bridge.getBlobMeta(sha256, signal),
     getTask: (taskId, signal) => bridge.getTask(taskId, signal),

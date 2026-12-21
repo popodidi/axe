@@ -1054,11 +1054,23 @@ pub fn task_subject(conn: &Connection, id: i64) -> Result<Subject> {
 }
 
 /// The subject of bot `name`: its name and repos.
+///
+/// Reads the bot's row only: the scheduler places a ready bot several
+/// times a second, and [`crate::bot::get`] also counts its runs and events
+/// (task 4276). A missing name still errors as `bot::get` does.
 pub fn bot_subject(conn: &Connection, name: &str) -> Result<Subject> {
-    let b = crate::bot::get(conn, name)?;
+    let row: Option<Option<String>> = conn
+        .query_row("SELECT repos FROM bots WHERE name=?1", [name], |r| r.get(0))
+        .optional()?;
+    let Some(repos) = row else {
+        crate::bot::get(conn, name)?;
+        bail!("bot {name} not found");
+    };
     Ok(Subject {
-        repos: b.repos.unwrap_or_default(),
-        bot: Some(b.name),
+        repos: repos
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default(),
+        bot: Some(name.to_string()),
         ..Subject::default()
     })
 }

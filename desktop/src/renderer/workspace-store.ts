@@ -120,6 +120,12 @@ export type WorkspaceState = {
   readiness: Record<string, PaneReadiness>;
   /** Transient per-pane title/badge across all tabs (never persisted). */
   titles: Record<string, PaneTitle>;
+  /** Store components whose manifest doc is gone (never persisted): their panes
+   * show a calm removed state now, and their cached manifests are left out of
+   * `serialize()` so the next hydrate prunes those panes. */
+  removedComponents: Record<string, true>;
+  /** Marks (or clears) a store component as removed from the store. */
+  setStoreComponentRemoved(componentId: string, removed: boolean): void;
 
   /** Creates a fresh blank canvas workspace tab (selected by default); RC `workspace.tab.create` only, for an agent to fill. */
   createTab(opts?: { title?: string | null; activate?: boolean }): WorkspaceTab;
@@ -368,6 +374,16 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
     ...mirrorActiveTab(initialTab),
     readiness: {},
     titles: {},
+    removedComponents: {},
+
+    setStoreComponentRemoved(componentId, removed) {
+      const cur = get().removedComponents;
+      if (Boolean(cur[componentId]) === removed) return;
+      const next = { ...cur };
+      if (removed) next[componentId] = true;
+      else delete next[componentId];
+      set({ removedComponents: next });
+    },
 
     createTab(opts = {}) {
       const s = get();
@@ -878,7 +894,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
       const s = get();
       const storeManifests = s.registry
         .list()
-        .filter((r) => r.manifest.source === "store")
+        .filter((r) => r.manifest.source === "store" && !s.removedComponents[r.manifest.id])
         .map((r) => r.manifest);
       return {
         version: 2,
@@ -917,6 +933,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
           ...mirrorActiveTab(tab),
           readiness: {},
           titles: {},
+          removedComponents: {},
         });
         return;
       }
@@ -971,6 +988,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         ...mirrorActiveTab(active),
         readiness: {},
         titles: {},
+        removedComponents: {},
       });
     },
 
@@ -983,6 +1001,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         ...mirrorActiveTab(fresh),
         readiness: {},
         titles: {},
+        removedComponents: {},
       });
     },
   }));

@@ -2,16 +2,16 @@
  * Shared ⌘K search filter registry and query grammar.
  *
  * Every entry corresponds to an actually searchable primitive backed by the
- * existing DataHub views (`chats.search` or `search.resources`). No speculative
- * kinds or separate search paths.
+ * existing DataHub views (`chats.search`, `search.resources`, or the
+ * `components/` doc listing for store components). No speculative kinds.
  */
 import type { ChatSearchKind, SearchKind } from "../../shared/api-types";
 
 /** Supported ⌘K kind filters across chat and global resource search. */
-export type CmdkFilter = "bot" | "thread" | "task" | "doc" | "blob";
+export type CmdkFilter = "bot" | "thread" | "task" | "doc" | "blob" | "component";
 
 /** Backing DataHub view family for a filter. */
-export type CmdkFilterSource = "chat" | "resource";
+export type CmdkFilterSource = "chat" | "resource" | "component";
 
 /** Resource kinds searchable via `GET /api/search` in ⌘K. */
 export type CmdkResourceKind = Extract<SearchKind, "task" | "doc" | "blob">;
@@ -95,6 +95,16 @@ export const CMDK_FILTERS: readonly CmdkFilterDef[] = [
     resourceKind: "blob",
     placeholder: "Search blobs…",
     emptyMessage: (q) => (q ? `No blobs matching “${q}”` : "No blobs found"),
+  },
+  {
+    id: "component",
+    label: "Components",
+    prefix: "component:",
+    aliases: ["component", "components"],
+    tier: "more",
+    source: "component",
+    placeholder: "Search store components…",
+    emptyMessage: (q) => (q ? `No components matching “${q}”` : "No components in the store"),
   },
 ] as const;
 
