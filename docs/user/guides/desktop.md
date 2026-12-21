@@ -391,7 +391,10 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   drawer, a reply quote, a focused thread (back beside the main chat), the
   thread, and then **Full** (returning to **Side**
   chat rather than hiding chat). Docked (**Side**) or **Hidden**, Esc never
-  hides chat.
+  hides chat. Below ⌘K and the other layers, Esc goes only to what has focus:
+  pressed in a canvas pane (a web page, its address bar, or any other pane) it
+  stays with that pane and never changes the chat; click into the chat to use
+  it there.
 - **⌘B** (**Ctrl+B**) and **⌘⇧B** (**Ctrl+Shift+B**) are app-scoped
   (never system-global) and work consistently from focused composers, popovers,
   and embedded browser panes (`WebContentsView`) while preserving browser text

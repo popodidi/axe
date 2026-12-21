@@ -14,6 +14,7 @@ import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contrac
 import type { ComponentBounds, ComponentPaneState } from "../../../shared/component-sandbox";
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
+import { noteChildViewFocus } from "../../key-scope";
 import styles from "./generated-component-pane.module.css";
 
 function boundsEqual(a: ComponentBounds | null, b: ComponentBounds): boolean {
@@ -88,6 +89,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
       } else if (ev.type === "ui_state" && ev.paneId === pane.paneId) {
         host.setState(ev.uiState);
       } else if (ev.type === "focus" && ev.paneId === pane.paneId) {
+        noteChildViewFocus();
         workspace.getState().focusPane(pane.paneId);
       } else if (ev.type === "destroyed" && ev.evicted && ev.paneId === pane.paneId) {
         // Main dropped the view (client reconnect): mount a fresh one.

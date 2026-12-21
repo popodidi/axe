@@ -18,7 +18,8 @@
  *   list's thread page (`chat-rail.tsx`) or the narrow chat list overlay,
  *   then a reply being written (its quote chip), a focused thread (back
  *   beside the main chat), the thread, Full (returns to Side chat). Docked
- *   or hidden, Esc never hides chat.
+ *   or hidden, Esc never hides chat. Below the layers Esc is a chat surface
+ *   key: with the canvas focused it is the canvas's (`key-scope.ts`).
  * Each open layer also marks itself in the DOM with `data-axe-layer`.
  *
  * `composerFocus` is a chat (or thread) whose composer takes focus the

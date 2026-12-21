@@ -34,6 +34,7 @@ import { useToast } from "@axe-os/ui";
 import { useCompanionLayout, useWindowSize } from "../companion-motion";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
 import { clampRailWidth, clampWidth, executeChatCommand, focusActiveChatComposer, overlayLayerOpen } from "../hud-store";
+import { chatOwnsKey, trackKeySurface } from "../key-scope";
 import { isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
@@ -364,6 +365,8 @@ export function Hud({
     });
   }, [api, runChatShortcut]);
 
+  useEffect(() => trackKeySurface(), []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // A dialog outside the HUD (Settings, Pairing, RC consent) owns the keys.
@@ -393,8 +396,13 @@ export function Hud({
         e.preventDefault();
         store.getState().takeOver();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
+        // Layer first (preview modal, ⌘K, recording, title popover); below
+        // that Esc is a chat surface key: with focus on the canvas (a pane,
+        // its web page or address bar) it never changes chat state.
+        const layer = overlayLayerOpen(store.getState());
+        if (!layer && !chatOwnsKey(e, store.getState().form)) return;
         // The narrow chat list closes after any layer drawn over it.
-        if (railOverlay && !overlayLayerOpen(store.getState())) {
+        if (railOverlay && !layer) {
           e.preventDefault();
           store.getState().setNarrowRailOpen(false);
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="chat-list-toggle"]')?.focus());

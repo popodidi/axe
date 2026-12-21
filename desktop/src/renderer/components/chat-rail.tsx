@@ -26,6 +26,7 @@ import { botsOf, isReadOnly, isThread, threadTitleProblem, type BotSummary, type
 import { useAxe } from "../api";
 import { hubUpdateChat, useHubChatThreads } from "../hub-client";
 import { overlayLayerOpen, useHudStore, type HudStore, type RailPage } from "../hud-store";
+import { chatOwnsKey } from "../key-scope";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import { chatTitle } from "./chat-surface";
@@ -1515,6 +1516,7 @@ function SidebarThreadsPage({
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector('[data-axe-layer]:not([data-hud-layer])')) return;
       if (overlayLayerOpen(hudStore.getState())) return;
+      if (!chatOwnsKey(e, hudStore.getState().form)) return;
       e.preventDefault();
       e.stopPropagation();
       onBack();
