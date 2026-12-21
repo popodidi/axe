@@ -1,7 +1,7 @@
 /**
- * Two-stage placement in real Chromium (task 4143, `?state=canvas&placement=1`),
- * read-only: cos's status line shows the nodes its next wake tries with the
- * one it picks now, and task 4101's pane its pinned node and `waiting for
+ * Tuple placement in real Chromium (tasks 4143, 4275, `?state=canvas&placement=1`),
+ * read-only: cos's status line shows the (node, runtime) tuples its next wake
+ * tries with the one it picks now, and task 4101's pane its pinned node and `waiting for
  * mac`. Screenshots in Dark and Light go to the test output folder for the
  * gallery.
  */
@@ -19,7 +19,7 @@ for (const theme of ["light", "dark"] as const)
     if (theme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     else await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
     const line = page.getByTestId("bot-placement");
-    await expect(line.getByRole("listitem")).toHaveText(["macoffline", "vmlivenow"]);
+    await expect(line.getByRole("listitem")).toHaveText(["mac/claude-1offline", "vm/claude-1livenow"]);
     await expect(line).not.toContainText("6f1c2a3b");
     await page.mouse.move(5, 5);
     await page.getByTestId("bot-status").screenshot({ path: info.outputPath(`desktop-status-placement-${theme}.png`) });

@@ -591,8 +591,8 @@ if (state === "canvas") {
 setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);
 const hud = createHud();
 const workspace = createWorkspaceStore();
-// `&placement=1` (task 4143): two nodes (`mac` offline, `vm` live under a
-// generated id), cos allowed on both with its next wake on vm, and task
+// `&placement=1` (tasks 4143, 4275): two nodes (`mac` offline, `vm` live
+// under a generated id), cos allowed on both with its next wake's tuple on vm, and task
 // 4101 (the canvas state's) pending, pinned to the offline mac.
 if (new URLSearchParams(location.search).get("placement")) {
   const VM = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
@@ -603,15 +603,12 @@ if (new URLSearchParams(location.search).get("placement")) {
   api.bots = api.bots.map((b) => (b.name === "cos" ? { ...b, allowed_nodes: ["node:mac", `node:${VM}`] } : { ...b, allowed_nodes: ["node:mac"] }));
   api.placements.set("bot:cos", {
     layers: [],
-    stage1: {
-      allowed: ["node:mac", `node:${VM}`],
-      candidates: [
-        { node: "node:mac", state: "offline", mode: "push", healthy: null },
-        { node: `node:${VM}`, state: "live", mode: "push", healthy: true },
-      ],
-      held: false,
-      chosen: `node:${VM}`,
-    },
+    plan: { allowed: ["node:mac", `node:${VM}`], held: false, source: "rule:3 (bot=cos)" },
+    tuples: [
+      { tuple: "mac/claude-1", node: "node:mac", runtime: "claude-1", entry: "claude-code", status: "offline", chosen: false },
+      { tuple: `${VM}/claude-1`, node: `node:${VM}`, runtime: "claude-1", entry: "claude-code", status: "live", chosen: true },
+    ],
+    chosen: `${VM}/claude-1`,
   });
   const t = api.tasks.get(4101);
   if (t) Object.assign(t, { state: "pending", status: "pending", pinned_node: "node:mac" });
