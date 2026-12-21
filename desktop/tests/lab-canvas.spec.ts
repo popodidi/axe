@@ -763,3 +763,79 @@ test("canvas task pane Runs tab shows readable run summaries and Control Plane-s
   await taskPane.getByTestId("task-run-row-501").click();
   await expect(taskPane.getByTestId("task-run-trace-501")).toContainText("Log pruned:");
 });
+
+// Task 4200: a native page view draws over the DOM, so the pane's CSS rim
+// cannot clip it. Its slot (the bounds Main gives the view) must sit inset in
+// the rim with the concentric radius Main applies, in every layout and theme.
+test("axe.browser native view slot sits inset in the rounded pane rim in split, zoomed and both themes", async ({ page }) => {
+  await openCanvasLab(page);
+  await page.getByTestId("hud").getByRole("link", { name: "External Docs" }).click({ modifiers: ["Meta"] });
+  await page.getByTestId("hud").getByRole("link", { name: "Live POC" }).click({ modifiers: ["Meta"] });
+  await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(2);
+
+  const measure = () =>
+    page.evaluate(() => {
+      const calls = (window as unknown as { lab: { api: { calls: { method: string; args: unknown[] }[] } } }).lab.api.calls;
+      const px = (v: string) => Number.parseFloat(v);
+      return Array.from(document.querySelectorAll<HTMLElement>('[data-component-id="axe.browser"]')).map((pane) => {
+        const paneId = pane.dataset.paneId!;
+        const last = [...calls].reverse().find((c) => (c.method === "browserSetBounds" || c.method === "browserMount") && c.args[0] === paneId);
+        const bounds = (last?.method === "browserSetBounds" ? last.args[1] : (last?.args[1] as { bounds?: unknown } | undefined)?.bounds) as
+          | { x: number; y: number; width: number; height: number }
+          | undefined;
+        const p = pane.getBoundingClientRect();
+        const header = pane.querySelector("header")!.getBoundingClientRect();
+        const viewport = pane.querySelector<HTMLElement>('[data-testid^="browser-viewport-"]')!;
+        const vs = getComputedStyle(viewport);
+        const root = getComputedStyle(document.documentElement);
+        const shown = last?.method === "browserSetBounds" ? last.args[2] === true : true;
+        return {
+          shown: shown && p.width > 0,
+          bounds: bounds ?? null,
+          pane: { left: p.left, right: p.right, bottom: p.bottom, headerBottom: header.bottom },
+          paneRadius: px(getComputedStyle(pane).borderTopLeftRadius),
+          viewportRadii: [vs.borderTopLeftRadius, vs.borderTopRightRadius, vs.borderBottomLeftRadius, vs.borderBottomRightRadius].map(px),
+          inset: px(root.getPropertyValue("--canvas-native-inset")),
+          radius: px(root.getPropertyValue("--canvas-native-radius")),
+        };
+      });
+    });
+
+  const check = async () => {
+    // Wait out split/zoom motion: the slot follows the pane every frame.
+    await expect
+      .poll(async () =>
+        (await measure()).filter((m) => m.shown).every(
+          (m) => m.bounds && m.bounds.width > 0 && Math.abs(m.bounds.x + m.bounds.width - (m.pane.right - m.inset)) <= 1,
+        ),
+      )
+      .toBe(true);
+    const shown = (await measure()).filter((m) => m.shown);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const m of shown) {
+      const b = m.bounds!;
+      expect(m.inset).toBeGreaterThan(0);
+      // Concentric with the rim, and the value Main applies (CANVAS_NATIVE_VIEW_RADIUS = 4).
+      expect(m.radius + m.inset).toBe(m.paneRadius);
+      expect(m.radius).toBe(4);
+      expect(m.viewportRadii).toEqual([m.radius, m.radius, m.radius, m.radius]);
+      // The view's left, right and bottom edges stay inside the rim by the inset (±1 DIP rounding).
+      expect(Math.abs(b.x - (m.pane.left + m.inset))).toBeLessThanOrEqual(1);
+      expect(Math.abs(b.x + b.width - (m.pane.right - m.inset))).toBeLessThanOrEqual(1);
+      expect(Math.abs(b.y + b.height - (m.pane.bottom - m.inset))).toBeLessThanOrEqual(1);
+      expect(b.y).toBeGreaterThanOrEqual(m.pane.headerBottom - 1);
+    }
+  };
+
+  for (const theme of ["dark", "light"] as const) {
+    await page.evaluate((t) => (window as unknown as { lab: LabHandle }).lab.api.setAppSettings({ theme: t }), theme);
+    await check();
+    await page.keyboard.press(`${mod}+Shift+Z`);
+    await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-layout-mode", "zoomed");
+    await page.waitForTimeout(400);
+    await check();
+    await page.keyboard.press(`${mod}+Shift+Z`);
+    await expect(page.getByTestId("canvas-workspace")).not.toHaveAttribute("data-layout-mode", "zoomed");
+    await page.waitForTimeout(400);
+  }
+});

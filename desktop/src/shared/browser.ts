@@ -10,6 +10,17 @@ export type BrowserBounds = {
   height: number;
 };
 
+/**
+ * Corner radius (DIP) of a canvas pane's native `WebContentsView` (web pages
+ * and generated components). Native views draw over the DOM, so the pane's CSS
+ * rim cannot clip them: Main rounds the view itself and the renderer insets its
+ * slot inside the rim. Must equal `--canvas-native-radius` in desktop-tokens.css.
+ */
+export const CANVAS_NATIVE_VIEW_RADIUS = 4;
+
+/** Corner radius (DIP) of the preview modal's browser view. */
+export const OVERLAY_NATIVE_VIEW_RADIUS = 10;
+
 export type BrowserNavAction = "back" | "forward" | "reload" | "stop" | "authenticate";
 
 export type ControlPlaneAuthState = {

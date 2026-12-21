@@ -595,7 +595,12 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
   );
 
   return (
-    <div className={styles.root} data-testid={`browser-pane-${pane.paneId}`} data-zoom-factor={zoomFactor}>
+    <div
+      className={styles.root}
+      data-testid={`browser-pane-${pane.paneId}`}
+      data-zoom-factor={zoomFactor}
+      data-overlay={overlay ? "" : undefined}
+    >
       <PaneHeaderSlot primary={headerPrimary} extraActions={headerExtraActions} />
 
       {effectiveTunnelId && (

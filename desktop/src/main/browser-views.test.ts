@@ -16,6 +16,8 @@ import {
   stripControlPlaneCookiesFromHeader,
   validateBrowserUrl,
   validateTunnelHandoffLocation,
+  CANVAS_NATIVE_VIEW_RADIUS,
+  OVERLAY_NATIVE_VIEW_RADIUS,
   type BrowserBounds,
   type BrowserEvent,
   type ControlPlaneSessionCookie,
@@ -123,9 +125,13 @@ class FakeView implements BrowserViewLike {
   readonly webContents = new FakeWebContents();
   bounds: BrowserBounds = { x: 0, y: 0, width: 0, height: 0 };
   visible = false;
+  borderRadius: number | null = null;
   constructor(readonly partition: string) {}
   setBounds(bounds: BrowserBounds): void {
     this.bounds = bounds;
+  }
+  setBorderRadius(radius: number): void {
+    this.borderRadius = radius;
   }
   setVisible(visible: boolean): void {
     this.visible = visible;
@@ -653,6 +659,36 @@ describe("quiet URL formatting and zoom shortcut helpers", () => {
     expect(stepBrowserZoom(2, "in")).toBe(2);
     expect(stepBrowserZoom(0.5, "out")).toBe(0.5);
     expect(stepBrowserZoom(1.4, "reset")).toBe(1);
+  });
+
+  it("rounds every native page view to sit inside its rim: canvas panes and preview overlays (task 4200)", async () => {
+    const createdViews: FakeView[] = [];
+    const mgr = new BrowserViewManager({
+      getActiveProfileId: () => "prof_1",
+      getServerUrl: () => "http://127.0.0.1:8790",
+      requestTunnelAuthHandoff: async () => ({ ok: false, status: 404, error: "nope" }),
+      emit: () => {},
+      createView: (partition) => {
+        const v = new FakeView(partition);
+        createdViews.push(v);
+        return v;
+      },
+      configurePartition: () => {},
+    });
+    mgr.attachWindow(new FakeHost());
+    const bounds = { x: 11, y: 81, width: 500, height: 400 };
+    await mgr.mount("pane_canvas", { url: "https://canvas.example", visible: true, bounds });
+    expect(CANVAS_NATIVE_VIEW_RADIUS).toBeGreaterThan(0);
+    expect(createdViews[0].borderRadius).toBe(CANVAS_NATIVE_VIEW_RADIUS);
+    // The view keeps the renderer's inset slot exactly; Main never widens it to the pane edge.
+    expect(createdViews[0].bounds).toEqual(bounds);
+    await mgr.mount("preview_1", { url: "https://preview.example", visible: true, overlay: true, bounds });
+    expect(createdViews[1].borderRadius).toBe(OVERLAY_NATIVE_VIEW_RADIUS);
+    // A canvas view promoted to an overlay (or back) takes that radius.
+    await mgr.mount("pane_canvas", { overlay: true });
+    expect(createdViews[0].borderRadius).toBe(OVERLAY_NATIVE_VIEW_RADIUS);
+    await mgr.mount("pane_canvas", { overlay: false });
+    expect(createdViews[0].borderRadius).toBe(CANVAS_NATIVE_VIEW_RADIUS);
   });
 
   it("mounts Preview Modal overlay views above occluded canvas views, survives reconcile/hideInactive, and emits escape on Esc/Cmd-W", async () => {

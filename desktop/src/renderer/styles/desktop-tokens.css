@@ -19,6 +19,12 @@
   --canvas-gutter-pill-thickness: 2px;
   --canvas-gutter-pill-inset: 20px;
   --canvas-pane-radius: 8px;
+  /* Native page views (web pages, generated components) sit inset in the
+     pane rim with concentric corners: radius = pane radius - inset. Main
+     applies the same radius to the WebContentsView (shared/browser.ts
+     CANVAS_NATIVE_VIEW_RADIUS); native views ignore CSS clipping. */
+  --canvas-native-inset: 4px;
+  --canvas-native-radius: 4px;
   --canvas-header-height: 34px;
   --canvas-bg: var(--bg);
   --canvas-pane-bg: #202020;

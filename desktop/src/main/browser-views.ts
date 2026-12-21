@@ -43,6 +43,8 @@ import {
   type BrowserPaneState,
   type BrowserZoomAction,
   type ControlPlaneSessionCookie,
+  CANVAS_NATIVE_VIEW_RADIUS,
+  OVERLAY_NATIVE_VIEW_RADIUS,
 } from "../shared/browser";
 import type { Result } from "../shared/ipc";
 import { matchChatShortcut, type ChatShortcutCommand } from "../shared/shortcuts";
@@ -438,8 +440,9 @@ export class BrowserViewManager {
       this.wireWebContents(managed);
       view.webContents.setZoomMode?.("isolated");
       view.webContents.setZoomFactor(zoomFactor);
+      // Native views draw over the DOM, so round the view itself to sit inside the rim.
+      view.setBorderRadius?.(overlay ? OVERLAY_NATIVE_VIEW_RADIUS : CANVAS_NATIVE_VIEW_RADIUS);
       if (overlay) {
-        view.setBorderRadius?.(10);
         this.syncAllVisibility();
       } else {
         this.syncViewVisibility(managed);
@@ -452,7 +455,10 @@ export class BrowserViewManager {
       }
       if (opts.bounds !== undefined) managed.bounds = opts.bounds;
       if (opts.visible !== undefined) managed.visible = opts.visible;
-      if (opts.overlay !== undefined) managed.overlay = Boolean(opts.overlay);
+      if (opts.overlay !== undefined && Boolean(opts.overlay) !== managed.overlay) {
+        managed.overlay = Boolean(opts.overlay);
+        managed.view.setBorderRadius?.(managed.overlay ? OVERLAY_NATIVE_VIEW_RADIUS : CANVAS_NATIVE_VIEW_RADIUS);
+      }
       if (managed.overlay) this.syncAllVisibility();
       else this.syncViewVisibility(managed);
     }
