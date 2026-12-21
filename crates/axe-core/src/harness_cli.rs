@@ -484,8 +484,25 @@ impl Store {
 }
 
 /// Runs `cmd` to its end or `timeout`: (success, stdout, stderr).
+/// Spawns `cmd`, retrying for up to a second while its program is still
+/// open for writing somewhere (ETXTBSY): an install finishing the file, or
+/// a process forked while it was written and not yet exec'd.
+fn spawn(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    const ETXTBSY: i32 = 26;
+    let mut tries = 0;
+    loop {
+        match cmd.spawn() {
+            Err(e) if e.raw_os_error() == Some(ETXTBSY) && tries < 40 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            r => return r,
+        }
+    }
+}
+
 fn run(mut cmd: Command, timeout: Duration) -> std::io::Result<(bool, String, String)> {
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut child = spawn(cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
     let mut readers = vec![];
     for pipe in [
         child
@@ -902,6 +919,25 @@ pub fn write_script(path: &Path, body: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A CLI still open for writing (ETXTBSY: an install finishing it, or a
+    /// process forked while it was written) is probed once it is closed,
+    /// not reported as printing no version.
+    #[test]
+    fn probes_a_cli_that_is_briefly_busy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let h = crate::harness::get("claude-code").unwrap();
+        let bin = tmp.path().join("claude");
+        write_script(&bin, "#!/bin/sh\necho '2.1.335 (Claude Code)'\n");
+        let writer = std::fs::OpenOptions::new().append(true).open(&bin).unwrap();
+        let probe = std::thread::spawn({
+            let bin = bin.clone();
+            move || version_of(&bin, h)
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        drop(writer);
+        assert_eq!(probe.join().unwrap(), Some(Version(2, 1, 335)));
+    }
 
     #[test]
     fn versions_parse_and_lines_accept_patches_at_or_above_the_pin() {

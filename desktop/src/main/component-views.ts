@@ -43,7 +43,7 @@ import {
 import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
 import type { Result } from "../shared/ipc";
 import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
-import { matchChatShortcut, type ChatShortcutCommand } from "../shared/shortcuts";
+import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
 import { WEB_PREFERENCES } from "./security";
 
 export interface MessagePortLike {
@@ -92,6 +92,8 @@ export interface ComponentViewManagerDeps {
   /** Dispatched when the user presses Cmd/Ctrl-T while a generated component view is focused. */
   onNewTab?: () => void;
   onChatShortcut?: (command: ChatShortcutCommand) => void;
+  /** Dispatched when the user presses Cmd/Ctrl+1..9 while a generated component view is focused. */
+  onSelectTab?: (tab: TabNumber) => void;
   /** Called after destroying a focused child view so Main can restore host window focus. */
   onFocusedViewDestroyed?: () => void;
   createView?: (partition: string, preloadPath: string) => ComponentViewLike;
@@ -891,6 +893,14 @@ export class ComponentViewManager {
         return;
       }
       if (inp.type === "keyDown") {
+        const tab = matchTabNumberShortcut(inp);
+        if (tab) {
+          (e as { preventDefault(): void }).preventDefault();
+          if (!inp.isAutoRepeat) {
+            this.deps.onSelectTab?.(tab);
+          }
+          return;
+        }
         const chatCmd = matchChatShortcut(inp);
         if (chatCmd) {
           (e as { preventDefault(): void }).preventDefault();

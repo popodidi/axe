@@ -44,7 +44,9 @@
  * Wide, with `onThreadFocus` (Full chat, task 4197), the thread bar has a
  * focus toggle (maximize / minimize): focused, the thread covers the whole
  * surface and the primary chat stays mounted under it, hidden, at its
- * width (scroll and draft kept). Show in chat leaves focus first.
+ * width (scroll and draft kept). Show in chat leaves focus first. The
+ * toggle moves (task 4245, thread-focus-motion.ts): the card's left edge
+ * glides between the split and the whole surface.
  *
  * The thread pane opens and closes with the shared side-panel motion
  * (`@axe-os/ui` SlidePane): wide, the boundary moves; narrow, the pane
@@ -67,6 +69,7 @@ import { Composer } from "./composer";
 import { COMPOSER_PLACEHOLDER } from "./slash-commands";
 import { MessageView, toggleMotion, type Decision } from "./message-view";
 import { RcDriveFrame } from "./rc-drive";
+import { useThreadFocusMotion } from "../thread-focus-motion";
 import { EXPAND_PATH, RESTORE_PATH } from "./title-bar";
 import styles from "./chat-surface.module.css";
 
@@ -1003,6 +1006,7 @@ export function ChatSurface({
   };
   const [threadWidth, setThreadWidth] = useState(storedWidth);
   const surface = useRef<HTMLElement>(null);
+  const [focusMotion, focusCap] = useThreadFocusMotion(surface, Boolean(open && threadFocus), Boolean(open && splitSurface && onThreadFocus));
   // The chosen width as a custom property; CSS clamps it to the card.
   useLayoutEffect(() => {
     surface.current?.style.setProperty("--thread-chosen", `${threadWidth}px`);
@@ -1042,10 +1046,11 @@ export function ChatSurface({
       data-moving={motion.phase || undefined}
       data-split={splitSurface || undefined}
       data-thread-focus={(open && threadFocus) || undefined}
+      data-focus-motion={focusMotion || undefined}
       data-testid="chat-surface"
       ref={surface}
     >
-      <div className={styles.primary} data-pane="primary">
+      <div className={styles.primary} data-pane="primary" inert={focusMotion === "in" || undefined}>
         <header className={styles.header}>
           <div className={styles.headerLeft}>
             {leading}
@@ -1115,6 +1120,7 @@ export function ChatSurface({
         {splitSurface && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-primary" primary />}
       </div>
       {open && <ThreadResizer width={threadWidth} onWidth={resize} />}
+      {focusMotion && <div ref={focusCap} className={styles.focusCap} aria-hidden="true" data-testid="thread-focus-cap" />}
       {shown && (
         <SlidePane
           phase={motion.phase}

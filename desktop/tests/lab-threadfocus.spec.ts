@@ -6,7 +6,7 @@
  * side-by-side split. Side chat has no focus button (the thread already
  * replaces the chat there).
  */
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const box = async (loc: Locator) => (await loc.boundingBox())!;
 
@@ -116,4 +116,182 @@ test("focus button toggles the thread over the whole Full chat area and back, ke
   await expect(surface).not.toHaveAttribute("data-thread-focus");
   await expect(primary).toBeVisible();
   await expect(primaryInput).toHaveText("Unsent primary draft");
+});
+
+/** Seeds a scrollable chat with a 6-reply thread in Full and opens it. */
+async function openFocusThread(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector('[data-testid="chat-surface"]');
+  const msgId = await page.evaluate(async () => {
+    const lab = (window as unknown as { lab: { api: Record<string, unknown>; hud: { getState: () => { setForm: (f: string) => void } } } }).lab;
+    const api = lab.api as {
+      messages: Map<number, unknown[]>;
+      chats: Array<{ id: number; kind?: string; root_message_id?: number; title?: string }>;
+      say: (chatId: number, sender: string, text: string) => { id: number };
+      openThread: (chatId: number, rootId: number) => Promise<{ value?: { id: number; title?: string } }>;
+      emit: (ev: unknown) => void;
+    };
+    lab.hud.getState().setForm("full");
+    api.messages.set(1, []);
+    let root: { id: number } | null = null;
+    for (let i = 0; i < 30; i++) {
+      const m = api.say(1, i % 2 === 0 ? "owner" : "bot:cos", `Primary message #${i + 1}: synthetic text to make the lane scrollable.`);
+      if (i === 4) root = m;
+    }
+    const res = await api.openThread(1, root!.id);
+    const t = res.value ?? api.chats.find((c) => c.kind === "thread" && c.root_message_id === root!.id)!;
+    t.title = "Focus topic";
+    for (let r = 1; r <= 6; r++) api.say(t.id, r % 2 ? "owner" : "bot:cos", `Focus reply #${r}`);
+    api.emit({ type: "chat_updated", chat: api.chats.find((c) => c.id === 1) });
+    return root!.id;
+  });
+  const primary = page.locator('[data-pane="primary"]');
+  const pill = primary.locator(`[data-message-id="${msgId}"] button`, { hasText: /6 replies/ });
+  await pill.scrollIntoViewIfNeeded();
+  await pill.click();
+  await expect(page.locator('[data-pane="thread"]')).toBeVisible();
+  await expect(page.getByTestId("chat-surface")).not.toHaveAttribute("data-moving");
+}
+
+type Frame = { t: number; edge: number | null; phase: string | null; primaryW: number; primaryShown: boolean; scroll: number; threadW: number };
+
+/** Samples every animation frame until `stop()`: the cap's edge (px from the surface's left), the phase and the main chat. */
+async function startFrames(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __frames: unknown[]; __stop: boolean };
+    w.__frames = [];
+    w.__stop = false;
+    const surface = document.querySelector<HTMLElement>('[data-testid="chat-surface"]')!;
+    const primary = surface.querySelector<HTMLElement>('[data-pane="primary"]')!;
+    const stream = primary.querySelector<HTMLElement>('[role="log"]')!;
+    const t0 = performance.now();
+    const tick = () => {
+      const cap = surface.querySelector<HTMLElement>('[data-testid="thread-focus-cap"]');
+      const thread = surface.querySelector<HTMLElement>('[data-pane="thread"]');
+      w.__frames.push({
+        t: performance.now() - t0,
+        edge: cap ? new DOMMatrixReadOnly(getComputedStyle(cap).transform).m41 : null,
+        phase: surface.getAttribute("data-focus-motion"),
+        primaryW: primary.getBoundingClientRect().width,
+        primaryShown: getComputedStyle(primary).visibility === "visible",
+        scroll: stream.scrollTop,
+        threadW: thread?.getBoundingClientRect().width ?? 0,
+      });
+      if (!w.__stop) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+const stopFrames = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { __frames: Frame[]; __stop: boolean };
+    w.__stop = true;
+    return w.__frames;
+  });
+
+test("focus toggle glides the thread card's left edge both ways on the compositor, holding the main chat, drafts, scroll and focus", async ({ page }) => {
+  await openFocusThread(page);
+  const surface = page.getByTestId("chat-surface");
+  const primary = page.locator('[data-pane="primary"]');
+  const thread = page.locator('[data-pane="thread"]');
+  const primaryInput = primary.locator('[data-composer="primary"]');
+  await primaryInput.fill("Unsent primary draft");
+  await thread.locator('[data-composer="thread"]').fill("Unsent thread draft");
+  const s = await box(surface);
+  const split = await box(thread);
+  const splitEdge = split.x - s.x;
+  const focus = thread.getByTestId("thread-focus-btn");
+
+  // Maximize: the edge moves from the split to the surface's left, every frame, never back.
+  await startFrames(page);
+  await focus.click();
+  await expect(surface).toHaveAttribute("data-thread-focus", "true");
+  await expect(surface).not.toHaveAttribute("data-focus-motion");
+  let frames = await stopFrames(page);
+  let moving = frames.filter((f) => f.phase === "in" && f.edge !== null);
+  expect(moving.length).toBeGreaterThanOrEqual(5);
+  expect(moving[0]!.edge!).toBeGreaterThan(splitEdge - 40);
+  expect(moving.some((f) => f.edge! > 20 && f.edge! < splitEdge - 20)).toBe(true);
+  for (let i = 1; i < moving.length; i++) expect(moving[i]!.edge!).toBeLessThanOrEqual(moving[i - 1]!.edge! + 0.5);
+  // The main chat never reflows or scrolls; it shows under the growing card, hidden once covered.
+  const primaryW = frames[0]!.primaryW;
+  const scroll = frames[0]!.scroll;
+  expect(frames.every((f) => Math.abs(f.primaryW - primaryW) < 1 && Math.abs(f.scroll - scroll) < 1)).toBe(true);
+  expect(moving.every((f) => f.primaryShown)).toBe(true);
+  await expect(primary).toBeHidden();
+  await expect(page.getByTestId("thread-focus-cap")).toHaveCount(0);
+  // Settled as before (task 4197): the whole surface, one rounded card.
+  const t = await box(thread);
+  expect(Math.abs(t.x - s.x)).toBeLessThan(2);
+  expect(Math.abs(t.width - s.width)).toBeLessThan(2);
+  expect(await thread.evaluate((el) => getComputedStyle(el).clipPath)).toBe("none");
+  await expect(focus).toBeFocused();
+
+  // Restore: the edge moves back to the split; the thread lands at its split width.
+  await startFrames(page);
+  await focus.click();
+  await expect(surface).not.toHaveAttribute("data-thread-focus");
+  await expect(surface).not.toHaveAttribute("data-focus-motion");
+  frames = await stopFrames(page);
+  moving = frames.filter((f) => f.phase === "out" && f.edge !== null);
+  expect(moving.length).toBeGreaterThanOrEqual(5);
+  expect(moving[0]!.edge!).toBeLessThan(40);
+  for (let i = 1; i < moving.length; i++) expect(moving[i]!.edge!).toBeGreaterThanOrEqual(moving[i - 1]!.edge! - 0.5);
+  expect(moving.at(-1)!.edge!).toBeGreaterThan(splitEdge - 40);
+  expect(frames.every((f) => Math.abs(f.primaryW - primaryW) < 1 && Math.abs(f.scroll - scroll) < 1)).toBe(true);
+  // Shown from the first moving frame on (before the press it is covered, hidden).
+  expect(frames.slice(frames.findIndex((f) => f.phase === "out")).every((f) => f.primaryShown)).toBe(true);
+  const back = await box(thread);
+  expect(Math.abs(back.x - split.x)).toBeLessThan(1);
+  expect(Math.abs(back.width - split.width)).toBeLessThan(1);
+  await expect(primary).toBeVisible();
+  await expect(primaryInput).toHaveText("Unsent primary draft");
+  await expect(thread.locator('[data-composer="thread"]')).toHaveText("Unsent thread draft");
+  await expect(focus).toBeFocused();
+
+  // Rapid toggle: the newest press reverses from where the edge is, no jump to either end.
+  await startFrames(page);
+  await focus.click();
+  await page.waitForTimeout(90);
+  await focus.click();
+  await expect(surface).not.toHaveAttribute("data-focus-motion");
+  frames = await stopFrames(page);
+  const edges = frames.filter((f) => f.edge !== null);
+  const turn = edges.findIndex((f) => f.phase === "out");
+  expect(turn).toBeGreaterThan(0);
+  expect(Math.abs(edges[turn]!.edge! - edges[turn - 1]!.edge!)).toBeLessThan(splitEdge / 3);
+  await expect(surface).not.toHaveAttribute("data-thread-focus");
+  expect(Math.abs((await box(thread)).width - split.width)).toBeLessThan(1);
+  await expect(primary).toBeVisible();
+
+  // Closing mid-motion: the thread closes, nothing is left mid-way.
+  await focus.click();
+  await page.waitForTimeout(60);
+  await thread.getByRole("button", { name: "Close thread" }).click();
+  await expect(thread).toHaveCount(0);
+  await expect(surface).not.toHaveAttribute("data-focus-motion");
+  await expect(surface).not.toHaveAttribute("data-thread-focus");
+  await expect(page.getByTestId("thread-focus-cap")).toHaveCount(0);
+  await expect(primary).toBeVisible();
+  await expect(primaryInput).toHaveText("Unsent primary draft");
+  expect(Math.abs((await box(primary)).width - s.width)).toBeLessThan(2);
+});
+
+test("focus toggle applies at once under prefers-reduced-motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openFocusThread(page);
+  const surface = page.getByTestId("chat-surface");
+  const thread = page.locator('[data-pane="thread"]');
+  const split = await box(thread);
+  for (const on of [true, false]) {
+    await startFrames(page);
+    await thread.getByTestId("thread-focus-btn").click();
+    if (on) await expect(surface).toHaveAttribute("data-thread-focus", "true");
+    else await expect(surface).not.toHaveAttribute("data-thread-focus");
+    await page.waitForTimeout(100);
+    const frames = await stopFrames(page);
+    expect(frames.every((f) => f.phase === null && f.edge === null)).toBe(true);
+  }
+  expect(Math.abs((await box(thread)).width - split.width)).toBeLessThan(1);
 });

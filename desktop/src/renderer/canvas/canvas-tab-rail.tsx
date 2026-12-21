@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { PaneInstance } from "../../shared/canvas/contract";
 import { collectPaneIds } from "../../shared/canvas/split-tree";
 import type { PaneTitle, TabRailPlacement, WorkspaceTab } from "../workspace-store";
+import { tabNumberKeycap, type TabNumber } from "../../shared/shortcuts";
 import styles from "./canvas-tab-rail.module.css";
 
 function defaultPaneTitle(pane: PaneInstance): string {
@@ -298,6 +299,9 @@ export function CanvasTabRail({
           const label = deriveTabLabel(tab, titles);
           const paneCount = collectPaneIds(tab.root).length;
           const tooltip = paneCount > 1 ? `${label} (${paneCount} panes)` : label;
+          // ⌘1-⌘8 select tabs 1-8 and ⌘9 the last one (browser convention).
+          const tabNumber: TabNumber | null = idx < 8 ? ((idx + 1) as TabNumber) : idx === tabs.length - 1 ? 9 : null;
+          const tabKey = tabNumber ? tabNumberKeycap(tabNumber) : null;
           const isEditing = editingTabId === tab.id && !isCollapsed;
 
           return (
@@ -316,7 +320,8 @@ export function CanvasTabRail({
               className={styles.tab}
               data-testid={`canvas-tab-${tab.id}`}
               data-tab-id={tab.id}
-              title={tooltip}
+              title={tabKey ? `${tooltip} (${tabKey})` : tooltip}
+              aria-keyshortcuts={tabKey ? tabKey.replace("⌘", "Meta+").replace("Ctrl+", "Control+") : undefined}
               onClick={() => onSelectTab(tab.id)}
               onDoubleClick={() => startRename(tab)}
               onKeyDown={(e) => handleTabKeyDown(e, idx, tab)}
