@@ -42,6 +42,12 @@
  * returns to the side-by-side layout. It is kept with the open thread
  * (`ui-state.ts`) and has no effect in Side, where the thread already
  * replaces the main chat.
+ *
+ * `railPage` (task 4236): the Full chat list's pushed thread page (a bot's
+ * `All N threads` view) with its filter text and archived toggle. The list
+ * only mounts in Full, so it lives here to survive Full -> Side -> Full and
+ * hide -> show (⌘⇧B, ⌘B, the top-bar button); Back or Esc clears it. It is
+ * kept per profile (`profileId`) and is not persisted across reloads.
  */
 import { createContext, useContext } from "react";
 import type { ChatMessage } from "../shared/api-types";
@@ -85,6 +91,16 @@ export const clampRailWidth = (w: number, max: number = RAIL_WIDTH.max) => {
   return Math.round(Math.min(hi, Math.max(RAIL_WIDTH.min, w)));
 };
 
+/** The Full chat list's open thread page and its filter (see `railPage` above). */
+export type RailPage = {
+  profileId: string | null;
+  parentChatId: number;
+  parentTitle: string;
+  total: number;
+  q: string;
+  includeArchived: boolean;
+};
+
 export type HudState = {
   form: Form;
   /** The expanded form the collapsed HUD pill expands back to (default `"side"`). */
@@ -108,6 +124,8 @@ export type HudState = {
   railCollapsed: boolean;
   /** Full-area narrow overlay left sidebar open state. */
   narrowRailOpen: boolean;
+  /** Full chat list's open thread page (null: the list's home). */
+  railPage: RailPage | null;
   /** Anchored local chat/thread title popover open state. */
   titlePopoverOpen: boolean;
   cmdk: boolean;
@@ -157,6 +175,10 @@ export type HudState = {
   toggleRail(narrow: boolean): void;
   setRailCollapsed(collapsed: boolean): void;
   setNarrowRailOpen(open: boolean): void;
+  /** Opens (or with null closes) the Full chat list's thread page. */
+  setRailPage(page: RailPage | null): void;
+  /** Updates the open thread page's filter text or archived toggle. */
+  patchRailPage(patch: Partial<Pick<RailPage, "q" | "includeArchived">>): void;
   setTitlePopoverOpen(open: boolean): void;
   setPreview(p: PreviewModalItem | null): void;
   setRecording(on: boolean): void;
@@ -193,6 +215,7 @@ export function createHud(init: HudInit = {}) {
     threadFocus: false,
     railCollapsed: false,
     narrowRailOpen: false,
+    railPage: null,
     titlePopoverOpen: false,
     cmdk: false,
     cmdkIntent: null,
@@ -261,6 +284,8 @@ export function createHud(init: HudInit = {}) {
       set((s) => (narrow ? { narrowRailOpen: !s.narrowRailOpen } : { railCollapsed: !s.railCollapsed })),
     setRailCollapsed: (railCollapsed) => set({ railCollapsed }),
     setNarrowRailOpen: (narrowRailOpen) => set({ narrowRailOpen }),
+    setRailPage: (railPage) => set({ railPage }),
+    patchRailPage: (patch) => set((s) => (s.railPage ? { railPage: { ...s.railPage, ...patch } } : {})),
     setTitlePopoverOpen: (titlePopoverOpen) => set({ titlePopoverOpen }),
     setPreview: (preview) => set({ preview }),
     setRecording: (recording) => set({ recording }),

@@ -16,13 +16,16 @@
  * - Full-sidebar sliding thread browser page (`All N threads · Filter…`):
  *   pushes in from the right to occupy 100% of the sidebar width, slides right
  *   out on Back or Escape, shares DataHub bounded cursor paging, and restores
- *   root scroll position, expanded state, and focus.
+ *   root scroll position, expanded state, and focus. The open page and its
+ *   filter are mirrored into the HUD store (`railPage`), so the list comes
+ *   back on the same page after Full -> Side -> Full or hide -> show.
  * - Compact single-line read-only bot-to-bot rows with eye glyph.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { botsOf, isReadOnly, isThread, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
 import { useAxe } from "../api";
 import { hubUpdateChat, useHubChatThreads } from "../hub-client";
+import { useHudStore, type HudStore, type RailPage } from "../hud-store";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import { chatTitle } from "./chat-surface";
@@ -1466,6 +1469,10 @@ function SidebarThreadsPage({
   fallbackThreads,
   phase,
   overlay,
+  autoFocus,
+  q,
+  includeArchived,
+  onFilter,
   onSelectThread,
   onBack,
   onClose,
@@ -1478,21 +1485,24 @@ function SidebarThreadsPage({
   fallbackThreads: Chat[];
   phase: "enter" | "open" | "closing";
   overlay: boolean;
+  /** Focus the filter once open: a fresh push, not a page restored on remount. */
+  autoFocus: boolean;
+  q: string;
+  includeArchived: boolean;
+  onFilter: (patch: { q?: string; includeArchived?: boolean }) => void;
   onSelectThread: (thread: Chat) => void;
   onBack: () => void;
   onClose?: () => void;
 }) {
-  const [q, setQ] = useState("");
-  const [includeArchived, setIncludeArchived] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const threadListRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
-    if (phase === "open") {
+    if (phase === "open" && autoFocus) {
       inputRef.current?.focus();
     }
-  }, [phase]);
+  }, [phase, autoFocus]);
 
   // Escape pops the sidebar thread page before HUD's window Escape handler can
   // dismiss the narrow overlay or collapse Full mode.
@@ -1611,7 +1621,7 @@ function SidebarThreadsPage({
           className={styles.pageSearchInput}
           data-testid="sidebar-threads-search"
           value={q}
-          onChange={(e) => setQ(e.target.value)}
+          onChange={(e) => onFilter({ q: e.target.value })}
           placeholder={`Filter ${parentTitle} threads…`}
           aria-label={`Filter threads in ${parentTitle}`}
         />
@@ -1700,7 +1710,7 @@ function SidebarThreadsPage({
           <input
             type="checkbox"
             checked={includeArchived}
-            onChange={(e) => setIncludeArchived(e.target.checked)}
+            onChange={(e) => onFilter({ includeArchived: e.target.checked })}
             data-testid="sidebar-threads-include-archived"
           />
           <span>Include archived</span>
@@ -1710,7 +1720,21 @@ function SidebarThreadsPage({
   );
 }
 
-type ThreadsPageTarget = { parentChatId: number; parentTitle: string; total: number };
+type ThreadsPageTarget = { parentChatId: number; parentTitle: string; total: number; q: string; includeArchived: boolean };
+type PageState = {
+  profileId?: string;
+  target: ThreadsPageTarget | null;
+  phase: "enter" | "open" | "closing" | null;
+  autoFocus: boolean;
+};
+
+/** The page this profile's list was on when it last unmounted (`railPage`), shown open with no motion. */
+function restoredPageState(store: HudStore, profileId: string | undefined): PageState {
+  const p = store.getState().railPage;
+  if (!p || p.profileId !== (profileId ?? null)) return { profileId, target: null, phase: null, autoFocus: false };
+  const { parentChatId, parentTitle, total, q, includeArchived } = p;
+  return { profileId, target: { parentChatId, parentTitle, total, q, includeArchived }, phase: "open", autoFocus: false };
+}
 
 export function ChatRail({
   chats,
@@ -1858,14 +1882,13 @@ export function ChatRail({
     [profileId],
   );
 
-  // Full-sidebar pushed thread browser page state & transition phase.
-  const [pageState, setPageState] = useState<{
-    profileId?: string;
-    target: ThreadsPageTarget | null;
-    phase: "enter" | "open" | "closing" | null;
-  }>(() => ({ profileId, target: null, phase: null }));
+  // Full-sidebar pushed thread browser page state & transition phase. The
+  // page and its filter are mirrored into the HUD store so a remount (Side or
+  // hidden and back) restores them.
+  const hudStore = useHudStore();
+  const [pageState, setPageState] = useState<PageState>(() => restoredPageState(hudStore, profileId));
   if (pageState.profileId !== profileId) {
-    setPageState({ profileId, target: null, phase: null });
+    setPageState(restoredPageState(hudStore, profileId));
   }
   const pageTarget = pageState.target;
   const pagePhase = pageState.phase;
@@ -1890,11 +1913,12 @@ export function ChatRail({
       clearPageTimers();
       returnFocusElRef.current = triggerEl;
       savedRootScrollRef.current = rootScrollRef.current?.scrollTop ?? 0;
-      const target = { parentChatId, parentTitle, total };
+      const target = { parentChatId, parentTitle, total, q: "", includeArchived: false };
+      hudStore.getState().setRailPage({ profileId: profileId ?? null, ...target } satisfies RailPage);
       if (prefersReducedMotion()) {
-        setPageState({ profileId, target, phase: "open" });
+        setPageState({ profileId, target, phase: "open", autoFocus: true });
       } else {
-        setPageState({ profileId, target, phase: "enter" });
+        setPageState({ profileId, target, phase: "enter", autoFocus: true });
         pageRafRef.current = requestAnimationFrame(() => {
           pageRafRef.current = requestAnimationFrame(() => {
             pageRafRef.current = null;
@@ -1903,11 +1927,20 @@ export function ChatRail({
         });
       }
     },
-    [clearPageTimers, profileId],
+    [clearPageTimers, hudStore, profileId],
+  );
+
+  const filterThreadsPage = useCallback(
+    (patch: { q?: string; includeArchived?: boolean }) => {
+      hudStore.getState().patchRailPage(patch);
+      setPageState((prev) => (prev.target ? { ...prev, target: { ...prev.target, ...patch } } : prev));
+    },
+    [hudStore],
   );
 
   const closeThreadsPage = useCallback(() => {
     clearPageTimers();
+    hudStore.getState().setRailPage(null);
     const restoreRoot = () => {
       if (rootScrollRef.current) {
         rootScrollRef.current.scrollTop = savedRootScrollRef.current;
@@ -1920,7 +1953,7 @@ export function ChatRail({
       }
     };
     if (prefersReducedMotion()) {
-      setPageState({ profileId, target: null, phase: null });
+      setPageState({ profileId, target: null, phase: null, autoFocus: false });
       requestAnimationFrame(restoreRoot);
       return;
     }
@@ -1928,9 +1961,9 @@ export function ChatRail({
     requestAnimationFrame(restoreRoot);
     pageTimerRef.current = window.setTimeout(() => {
       pageTimerRef.current = null;
-      setPageState((prev) => (prev.phase === "closing" ? { profileId: prev.profileId, target: null, phase: null } : prev));
+      setPageState((prev) => (prev.phase === "closing" ? { profileId: prev.profileId, target: null, phase: null, autoFocus: false } : prev));
     }, PAGE_EXIT_MS);
-  }, [clearPageTimers, pageTarget, profileId]);
+  }, [clearPageTimers, hudStore, pageTarget, profileId]);
 
   const isPageActive = pageTarget !== null && pagePhase !== null && pagePhase !== "closing";
 
@@ -2189,6 +2222,10 @@ export function ChatRail({
             fallbackThreads={threadsByParent.get(pageTarget.parentChatId) ?? []}
             phase={pagePhase}
             overlay={overlay}
+            autoFocus={pageState.autoFocus}
+            q={pageTarget.q}
+            includeArchived={pageTarget.includeArchived}
+            onFilter={filterThreadsPage}
             onSelectThread={handleSelectThread}
             onBack={closeThreadsPage}
             onClose={onClose}

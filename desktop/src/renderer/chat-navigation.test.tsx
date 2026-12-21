@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Chat } from "../shared/api-types";
 import { RAIL_WIDTH } from "../shared/profiles";
@@ -15,7 +15,7 @@ import {
   rankInlineThreads,
   rankSidebarThreads,
 } from "./components/chat-rail";
-import { createHud } from "./hud-store";
+import { createHud, executeChatCommand } from "./hud-store";
 
 function makeChat(id: number, overrides: Partial<Chat> = {}): Chat {
   return {
@@ -370,6 +370,67 @@ describe("Desktop chat navigation, sidebar page, ordering, resize, and animation
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("sidebar-threads-page")).toBeNull(), { timeout: 1000 });
     expect(hud.getState().form).toBe("full");
+  });
+
+  it("keeps the all-threads page, filter and selected thread across Full <-> Side and hide -> show; Home stays Home", async () => {
+    const mock = setupMockWithThreads();
+    const hud = createHud({ form: "full", chatId: 1 });
+    render(<App api={mock} hud={hud} />);
+
+    // Home stays Home across Full -> Side -> Full and hide -> show.
+    await screen.findByTestId("all-threads-1");
+    act(() => void executeChatCommand("toggle_chat_layout", hud));
+    expect(hud.getState().form).toBe("side");
+    await waitFor(() => expect(screen.queryByTestId("chat-rail")).toBeNull());
+    act(() => void executeChatCommand("toggle_chat_layout", hud));
+    await screen.findByTestId("all-threads-1");
+    expect(screen.queryByTestId("sidebar-threads-page")).toBeNull();
+    expect(hud.getState().railPage).toBeNull();
+
+    // Drill into ops-bot's all-threads page, filter it and pick a thread.
+    fireEvent.click(screen.getByTestId("all-threads-1"));
+    await screen.findByTestId("sidebar-threads-page");
+    fireEvent.change(screen.getByTestId("sidebar-threads-search"), { target: { value: "Staging" } });
+    const row = async (id: number) =>
+      waitFor(() => {
+        const el = screen.getByTestId("sidebar-threads-page").querySelector<HTMLButtonElement>(`button[data-thread-id="${id}"]`);
+        expect(el).toBeTruthy();
+        return el!;
+      });
+    fireEvent.click(await row(102));
+    await waitFor(() => expect(hud.getState().threadId).toBe(102));
+
+    const expectSamePage = async () => {
+      const page = await screen.findByTestId("sidebar-threads-page");
+      expect((screen.getByTestId("sidebar-threads-search") as HTMLInputElement).value).toBe("Staging");
+      expect(screen.getByTestId("sidebar-root-page").hasAttribute("inert")).toBe(true);
+      await waitFor(() => expect(page.textContent).not.toContain("Cloud billing Polar webhook retry"));
+      expect((await row(102)).hasAttribute("data-selected")).toBe(true);
+      expect(hud.getState().threadId).toBe(102);
+    };
+
+    // Full -> Side -> Full (⌘⇧B, the top-bar button).
+    act(() => void executeChatCommand("toggle_chat_layout", hud));
+    await waitFor(() => expect(screen.queryByTestId("sidebar-threads-page")).toBeNull());
+    act(() => void executeChatCommand("toggle_chat_layout", hud));
+    expect(hud.getState().form).toBe("full");
+    await expectSamePage();
+
+    // Full -> hidden -> Full (⌘B).
+    act(() => void executeChatCommand("toggle_chat_visibility", hud));
+    expect(hud.getState().form).toBe("hidden");
+    act(() => void executeChatCommand("toggle_chat_visibility", hud));
+    expect(hud.getState().form).toBe("full");
+    await expectSamePage();
+
+    // Back returns to Home, which then also survives a switch.
+    fireEvent.click(screen.getByTestId("sidebar-threads-back"));
+    await waitFor(() => expect(screen.queryByTestId("sidebar-threads-page")).toBeNull(), { timeout: 1000 });
+    expect(hud.getState().railPage).toBeNull();
+    act(() => void executeChatCommand("toggle_chat_layout", hud));
+    act(() => void executeChatCommand("toggle_chat_layout", hud));
+    await screen.findByTestId("all-threads-1");
+    expect(screen.queryByTestId("sidebar-threads-page")).toBeNull();
   });
 
   it("keeps unread-first ordering without promoting selected read thread, separates unread dot from selection, and persists collapse", async () => {

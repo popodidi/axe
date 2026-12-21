@@ -370,7 +370,10 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   reduced motion). Clicking **All N threads · Filter…** pushes a full-sidebar
   thread browser page in from the right (with Back / **Esc** sliding it right
   out and restoring root scroll position, expanded state, and focus) for
-  cursor-paged search and optional archived threads. Drag the sidebar's right
+  cursor-paged search and optional archived threads. The page, its filter
+  text and archived toggle stay put when you switch to Side and back (**⌘⇧B**
+  or the top-bar button) or hide and show chat (**⌘B**); only Back or **Esc**
+  returns the sidebar to its home list. Drag the sidebar's right
   edge (or focus the separator and use arrow, Home, or End keys; double-click
   to reset) to adjust the sidebar width from 200 to 420 px (clamped to the
   window); the width is saved per profile and shared by both sidebar pages.
