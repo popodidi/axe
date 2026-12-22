@@ -220,6 +220,20 @@ impl Node {
         .unwrap();
     }
 
+    /// How many offers of kind `kind` arrive within `d`, each answered
+    /// `status` at once.
+    fn refuse_all(&mut self, kind: &str, status: &str, d: Duration) -> usize {
+        let end = Instant::now() + d;
+        let mut n = 0;
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            if let Some(q) = self.gets(kind, left.as_secs_f64().ceil() as u64) {
+                self.answer(&q, status);
+                n += 1;
+            }
+        }
+        n
+    }
+
     fn answer(&mut self, q: &Value, status: &str) {
         self.send(json!({"rid":q["rid"],"status":status}));
     }
@@ -362,6 +376,48 @@ fn a_nack_reoffers_under_a_new_fence_and_old_fences_are_refused() {
         json!({"run":run,"activity":"x","fence":f2}),
     )
     .unwrap();
+}
+
+/// A wake its node refuses for want of a healthy runtime is offered again
+/// after a growing delay, not on every pass; the runtime's recovery ends
+/// the delay.
+#[test]
+fn refused_work_waits_and_the_runtimes_recovery_ends_the_wait() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let mut n = Node::connect(&srv);
+    add_bot(&srv, t.path());
+    n.report_runtimes(&srv, &[("botrun", false)]);
+    n.telemetry(0, 1);
+    srv.ok(&["bot", "wake", "b1", "--now", "--note", "go"]);
+    // Offered at about 0, 1, 3 and 7 s; the next is due at 15 s.
+    let offers = n.refuse_all("dispatch_bot", "runtime_unhealthy", Duration::from_secs(9));
+    println!("offers in 9 s: {offers}");
+    assert!((3..=5).contains(&offers), "{offers} offers in 9 s");
+    n.report_runtimes(&srv, &[("botrun", true)]);
+    assert!(
+        n.gets("dispatch_bot", 3).is_some(),
+        "the healthy runtime gets the wake at once"
+    );
+}
+
+/// Work one node refused goes to the next allowed node at once, and the
+/// first one is not asked again meanwhile.
+#[test]
+fn refused_work_goes_to_another_allowed_node_at_once() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let mut n1 = Node::connect_as(&srv, "n1");
+    add_bot(&srv, t.path());
+    let mut n2 = Node::connect_as(&srv, "n2");
+    srv.ok(&["bot", "set", "b1", "--allow-node", "n2", "--why", "two"]);
+    n1.telemetry(0, 1);
+    n2.telemetry(0, 1);
+    srv.ok(&["bot", "wake", "b1", "--now", "--note", "go"]);
+    let offer = n1.next("dispatch_bot");
+    n1.answer(&offer, "runtime_unhealthy");
+    let offer = n2.gets("dispatch_bot", 3).expect("n2 is tried at once");
+    assert_eq!(offer["work"]["bot"], "b1", "{offer}");
 }
 
 /// Task run `run`'s `(ended, end_reason)`, read from the server's database.

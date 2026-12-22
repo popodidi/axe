@@ -8,7 +8,8 @@
 //! `dispatch_bot` frame; the node claims the work with that fence and
 //! replies `accepted`, or refuses it (`busy`, `draining`,
 //! `runtime_unhealthy`, `admission_blocked`, `stale_fence`) with its fresh
-//! telemetry, and the lease goes. Stops, pauses, aborts and fenced runs go
+//! telemetry, and the lease goes. Refused work waits before that node gets
+//! it again (`refusals.rs`); another node is offered it at once. Stops, pauses, aborts and fenced runs go
 //! out as `cancel_run`.
 //!
 //! Routing is flat (store doc, "Flat tuple rules"): the work's rule list
@@ -48,9 +49,11 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use axe_core::lease::{self, Attached};
 use axe_core::node_bind::{self, Scope};
+use axe_core::placement::Plan;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::refusals::{Condition, Refusals};
 use super::{node_gate, node_link, reading, State};
 use crate::remote;
 use crate::service;
@@ -90,6 +93,8 @@ struct Entry {
     telemetry: Option<Telemetry>,
     /// Offers out and not answered: (kind, work).
     offers: HashSet<(String, String)>,
+    /// What it refused and is not offered again yet.
+    refusals: Refusals,
     /// `cancel_run` frames sent: (kind, run).
     cancels: HashSet<(String, i64)>,
     services: service::Pushed,
@@ -110,6 +115,14 @@ struct Pass {
 }
 
 impl Entry {
+    /// Whether it is not offered `work`, to run by `plan`, now: that is out
+    /// to it, or it refused it (in this pass, or a moment ago).
+    fn holds_off(&mut self, work: &(String, String), plan: &Plan, now: Instant) -> bool {
+        self.offers.contains(work)
+            || self.pass.as_ref().is_some_and(|p| p.refused.contains(work))
+            || self.refusals.waits(work, plan, now)
+    }
+
     /// The node speaks for its services on this link: it takes them pushed.
     fn reports(&self) -> bool {
         self.services.speaks()
@@ -117,12 +130,18 @@ impl Entry {
 }
 
 /// A node's answer to an offer, applied by the next pass.
+#[derive(Clone)]
 struct Answer {
     kind: String,
     work: String,
     fence: i64,
     node: String,
     status: String,
+    /// The link it was offered on, with what plan and in what state the
+    /// node was.
+    connection: String,
+    plan: Plan,
+    condition: Condition,
 }
 
 /// The node registry's push state and the scheduler's signal.
@@ -218,6 +237,7 @@ impl Push {
         self.on_link(node, connection, |e| {
             e.telemetry = Some(t);
             e.pass = Some(Pass::default());
+            e.refusals = Refusals::default();
         });
         self.notify();
     }
@@ -229,15 +249,6 @@ impl Push {
             .filter(|(_, e)| e.pass.is_some() && e.offers.is_empty())
             .map(|(n, _)| n.clone())
             .collect()
-    }
-
-    /// Whether node `node` refused `kind` work `work` in its pass.
-    fn refused(&self, node: &str, kind: &str, work: &str) -> bool {
-        let key = (kind.to_string(), work.to_string());
-        self.entries()
-            .get(node)
-            .and_then(|e| e.pass.as_ref())
-            .is_some_and(|p| p.refused.contains(&key))
     }
 
     /// Node `node` said what its services do.
@@ -284,9 +295,14 @@ impl Push {
         (self.boot.elapsed().as_secs() as i64) < lease::reattach_grace()
     }
 
-    fn answered(&self, a: Answer, telemetry: Option<&Value>) {
+    fn answered(&self, mut a: Answer, telemetry: Option<&Value>) {
         let (node, key) = (a.node.clone(), (a.kind.clone(), a.work.clone()));
         let accepted = a.status == "accepted";
+        let telemetry: Option<Telemetry> =
+            telemetry.and_then(|t| serde_json::from_value(t.clone()).ok());
+        if let Some(t) = &telemetry {
+            a.condition.telemetry = t.clone();
+        }
         // First: a pass that sees no offer out has its answer to apply.
         self.answers
             .lock()
@@ -294,8 +310,8 @@ impl Push {
             .push(a);
         if let Some(e) = self.entries().get_mut(&node) {
             e.offers.remove(&key);
-            if let Some(t) = telemetry.and_then(|t| serde_json::from_value(t.clone()).ok()) {
-                e.telemetry = Some(t);
+            if telemetry.is_some() {
+                e.telemetry = telemetry;
             }
             if let Some(p) = e.pass.as_mut().filter(|_| !accepted) {
                 p.refused.insert(key);
@@ -361,18 +377,34 @@ pub(super) fn pass(st: &Arc<State>) -> Result<()> {
     if !answers.is_empty() {
         let conn = st.conn();
         for a in answers {
+            let work = (a.kind.clone(), a.work.clone());
             if a.status == "accepted" {
                 lease::ack(&conn, &a.kind, &a.work, a.fence, now, lease::run_ttl())?;
-            } else if lease::nack(&conn, &a.kind, &a.work, a.fence)? {
-                axe_core::info!(
-                    "axe server: node {} refused {} {} (fence {}): {}",
-                    a.node,
-                    a.kind,
-                    a.work,
-                    a.fence,
-                    a.status
-                );
+                st.push
+                    .on_link(&a.node, &a.connection, |e| e.refusals.accepted(&work));
+                continue;
             }
+            let released = lease::nack(&conn, &a.kind, &a.work, a.fence)?;
+            // An answer about an offer the work has moved on from (another
+            // lease has it) says nothing of the next one.
+            if !released && lease::get(&conn, &a.kind, &a.work)?.is_some() {
+                continue;
+            }
+            let mut wait = Duration::ZERO;
+            st.push.on_link(&a.node, &a.connection, |e| {
+                wait = e
+                    .refusals
+                    .refused(work, &a.status, a.plan, a.condition, Instant::now());
+            });
+            axe_core::info!(
+                "axe server: node {} refused {} {} (fence {}): {}; not offered to it again for {} s",
+                a.node,
+                a.kind,
+                a.work,
+                a.fence,
+                a.status,
+                wait.as_secs()
+            );
         }
     }
     let fenced = lease::sweep(&st.conn(), now, !st.push.in_grace())?;
@@ -696,6 +728,35 @@ pub(super) fn report(st: &State, n: &str) -> Option<Vec<Value>> {
     }
 }
 
+/// What node `node` (its id) last said of its room and its runtimes, for
+/// the work it refuses ([`Refusals`]).
+fn condition(st: &State, node: &str, now: i64) -> Condition {
+    let mut healthy = std::collections::BTreeSet::new();
+    for r in report(st, &node_bind::of_dispatcher(node)).unwrap_or_default() {
+        let Some(name) = r["name"].as_str() else {
+            continue;
+        };
+        if !axe_core::runtime::listed_runs(&r, None, now) {
+            continue;
+        }
+        healthy.insert(name.to_string());
+        for p in r["providers"].as_array().into_iter().flatten() {
+            if let (Some(id), Some("ok" | "unchecked")) = (p["id"].as_str(), p["state"].as_str()) {
+                healthy.insert(format!("{name}/{id}"));
+            }
+        }
+    }
+    let telemetry = st
+        .push
+        .entries()
+        .get(node)
+        .and_then(|e| e.telemetry.clone());
+    Condition {
+        telemetry: telemetry.unwrap_or_default(),
+        healthy,
+    }
+}
+
 /// How the walk sees one candidate node.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Seen {
@@ -764,19 +825,23 @@ pub(super) struct Resolved {
 }
 
 /// [`Resolved`] for `plan` of work `kind` at `now`, `push`: the nodes given
-/// work ([`push_nodes`]).
+/// work ([`push_nodes`]); `held`: whether a node (its id) is offered nothing
+/// for this work now, as if it had no room.
 pub(super) fn resolve(
     st: &State,
     push: &[String],
     plan: &axe_core::placement::Plan,
     kind: &str,
     now: i64,
+    held: &dyn Fn(&str) -> bool,
 ) -> Result<Resolved> {
     let tuples = axe_core::placement::tuples(plan, &|n| report(st, n));
     let mut seen: HashMap<String, Seen> = HashMap::new();
     for t in tuples.iter().filter(|t| t.filtered.is_none()) {
         if !seen.contains_key(&t.node) {
-            seen.insert(t.node.clone(), self::seen(st, push, &t.node, kind)?);
+            let mut s = self::seen(st, push, &t.node, kind)?;
+            s.view.room &= !s.id.as_deref().is_some_and(held);
+            seen.insert(t.node.clone(), s);
         }
     }
     let (status, chosen) = axe_core::placement::walk(
@@ -796,9 +861,18 @@ pub(super) fn resolve(
 /// connected node with room, taking work, its runtime healthy by its last
 /// report); else the first live node with room among its tuples (or
 /// its nodes, with none), which holds or releases it on its own runtimes.
-/// `None`: it waits (nothing fits).
+/// A node that refused it a moment ago has no room for it
+/// ([`Entry::holds_off`]). `None`: it waits (nothing fits).
 fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Result<Option<String>> {
-    let res = resolve(st, nodes, &r.plan, r.kind, now)?;
+    let work = (r.kind.to_string(), r.work.clone());
+    let at = Instant::now();
+    let held = |id: &str| {
+        let mut entries = st.push.entries();
+        entries
+            .get_mut(id)
+            .is_some_and(|e| e.holds_off(&work, &r.plan, at))
+    };
+    let res = resolve(st, nodes, &r.plan, r.kind, now, &held)?;
     if let Some(i) = res.chosen {
         return Ok(res.seen.get(&res.tuples[i].node).and_then(|s| s.id.clone()));
     }
@@ -807,7 +881,8 @@ fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Resul
             Some(s) => s.clone(),
             None => seen(st, nodes, n, r.kind)?,
         };
-        Ok((s.view.live && s.view.room).then_some(s))
+        let room = s.view.room && !s.id.as_deref().is_some_and(held);
+        Ok((s.view.live && room).then_some(s))
     };
     let mut order: Vec<&str> = res
         .tuples
@@ -829,6 +904,15 @@ fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Resul
 /// Offers each ready unit of work to the first of its candidate nodes that
 /// fits ([`place`]).
 fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
+    for n in nodes {
+        let waits = |e: &Entry| !e.refusals.is_empty();
+        if st.push.entries().get(n).is_some_and(waits) {
+            let c = condition(st, n, now);
+            if let Some(e) = st.push.entries().get_mut(n) {
+                e.refusals.observe(&c, Instant::now());
+            }
+        }
+    }
     // A kind no node has room for would not be offered ([`place`]),
     // so it is not looked up: a full node otherwise costs every tick the
     // ready tasks' lookup (task 4276).
@@ -842,9 +926,6 @@ fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
         let Some(node) = place(st, nodes, &r, now)? else {
             continue;
         };
-        if st.push.refused(&node, r.kind, &r.work) {
-            continue;
-        }
         let task = r.kind == lease::TASK;
         let conn = st.conn();
         let Some(generation) = remote::generation(&conn, &node)? else {
@@ -863,13 +944,14 @@ fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
             continue;
         };
         drop(conn);
+        let condition = condition(st, &node, now);
         let key = (r.kind.to_string(), r.work.clone());
-        st.push
-            .entries()
-            .entry(node.clone())
-            .or_default()
-            .offers
-            .insert(key);
+        let connection = {
+            let mut entries = st.push.entries();
+            let e = entries.entry(node.clone()).or_default();
+            e.offers.insert(key);
+            e.connection.clone()
+        };
         let frame = if task {
             "dispatch_task"
         } else {
@@ -887,21 +969,24 @@ fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
             r.work
         );
         let gate = Arc::clone(st);
-        let answer = |status: &str| Answer {
+        let pending = Answer {
             kind: r.kind.to_string(),
             work: r.work.clone(),
             fence,
             node: node.clone(),
-            status: status.to_string(),
+            status: "unavailable".into(),
+            connection,
+            plan: r.plan.clone(),
+            condition,
         };
-        let pending = answer("");
+        let unsent = pending.clone();
         let sent = node_link::submit(st, Some(&node), query, move |v| {
             let status = v["status"].as_str().unwrap_or("timeout").to_string();
             gate.push
                 .answered(Answer { status, ..pending }, v.get("telemetry"));
         });
         if sent.is_err() {
-            st.push.answered(answer("unavailable"), None);
+            st.push.answered(unsent, None);
         }
     }
     Ok(())

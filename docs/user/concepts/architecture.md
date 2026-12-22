@@ -43,7 +43,11 @@ offers each ready task or bot wake to the node it is placed on over the
 node's WebSocket (`dispatch_task`, `dispatch_bot`), and the node answers
 `accepted` or why not (`busy`, `draining`, ...) and reports its free slots
 (`node_telemetry`; `axe node --once` asks for one pass with `node_pass`,
-answered by `pass_done`). Each offer takes a lease on the work under a new,
+answered by `pass_done`). Work a node refused goes to another allowed node at
+once, if one can take it; the node that refused gets it again after a delay
+that doubles from 1 s up to 60 s, or as soon as what caused the refusal is
+gone (a runtime is healthy again, a slot is free, the node takes work again)
+or the work's rules change (`server/refusals.rs`). Each offer takes a lease on the work under a new,
 ever-increasing fence (`work_leases`, `lease.rs`); the node names that
 fence on every operation of the run and on its run token, and any older
 fence is refused (409 `stale_fence`), so a unit of work never runs on two
