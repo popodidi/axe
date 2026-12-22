@@ -112,6 +112,7 @@ type HubSubRecord = {
   key: string;
   spec: ViewSpec;
   unsub: () => void;
+  setHubPaused: (paused: boolean) => void;
   paused: boolean;
   dirty: boolean;
   latestSnapshot: ViewSnapshot;
@@ -490,6 +491,7 @@ export class WidgetViewManager {
   private readonly networkBlockedHandlers = new Map<string, (url: string) => void>();
   private host: WidgetContentHostLike | null = null;
   private occluded = false;
+  private windowHidden = false;
 
   constructor(deps: WidgetViewManagerDeps) {
     this.deps = deps;
@@ -520,6 +522,16 @@ export class WidgetViewManager {
     }
     this.host = nextHost;
     this.syncAllVisibility();
+  }
+
+  /** The window was hidden or minimized, or shown again: its widgets' subscriptions pause with it. */
+  setWindowHidden(hidden: boolean): void {
+    if (this.windowHidden === hidden) return;
+    this.windowHidden = hidden;
+    for (const m of this.views.values()) {
+      this.syncPaused(m, !m.state.visible || hidden);
+      this.syncSubCounts(m);
+    }
   }
 
   setOccluded(occluded: boolean): void {
@@ -999,9 +1011,9 @@ export class WidgetViewManager {
         }
         const spec = checked.spec;
         const key = viewKey(spec);
-        const paused = !managed.state.visible;
+        const paused = !managed.state.visible || this.windowHidden;
         let rec: HubSubRecord | null = null;
-        const { snapshot, rev, unsubscribe } = this.deps.hub.subscribe(spec, (nextSnap, nextRev) => {
+        const { snapshot, rev, unsubscribe, setPaused } = this.deps.hub.subscribe(spec, (nextSnap, nextRev) => {
           if (!rec || this.views.get(managed.paneId) !== managed) return;
           rec.latestSnapshot = nextSnap;
           rec.latestRev = nextRev;
@@ -1017,6 +1029,7 @@ export class WidgetViewManager {
           key,
           spec,
           unsub: unsubscribe,
+          setHubPaused: setPaused,
           paused,
           dirty: paused,
           latestSnapshot: snapshot,
@@ -1024,7 +1037,9 @@ export class WidgetViewManager {
         };
         managed.subs.set(msg.subId, rec);
         this.syncSubCounts(managed);
-        if (!paused) {
+        if (paused) {
+          setPaused(true);
+        } else {
           this.postToSandbox(managed, { type: "hub_snapshot", subId: msg.subId, snapshot, rev });
         }
         return;
@@ -1190,20 +1205,7 @@ export class WidgetViewManager {
     const nextVisible = shouldShow;
     const visChanged = managed.state.visible !== nextVisible;
     // Pause or resume all hub subscriptions for this pane on visibility transition.
-    if (visChanged) {
-      for (const rec of managed.subs.values()) {
-        rec.paused = !nextVisible;
-        if (nextVisible && rec.dirty) {
-          rec.dirty = false;
-          this.postToSandbox(managed, {
-            type: "hub_snapshot",
-            subId: rec.subId,
-            snapshot: rec.latestSnapshot,
-            rev: rec.latestRev,
-          });
-        }
-      }
-    }
+    if (visChanged) this.syncPaused(managed, !nextVisible || this.windowHidden);
     if (visChanged || managed.state.attached !== managed.attached) {
       managed.state = {
         ...managed.state,
@@ -1212,6 +1214,24 @@ export class WidgetViewManager {
         pausedSubscriptions: [...managed.subs.values()].filter((s) => s.paused).length,
       };
       this.emitState(managed);
+    }
+  }
+
+  /** Pauses `managed`'s hub subscriptions (no request, no snapshot), or resumes them with the last data first. */
+  private syncPaused(managed: ManagedWidgetView, paused: boolean): void {
+    for (const rec of managed.subs.values()) {
+      if (rec.paused === paused) continue;
+      rec.paused = paused;
+      if (!paused && rec.dirty) {
+        rec.dirty = false;
+        this.postToSandbox(managed, {
+          type: "hub_snapshot",
+          subId: rec.subId,
+          snapshot: rec.latestSnapshot,
+          rev: rec.latestRev,
+        });
+      }
+      rec.setHubPaused(paused);
     }
   }
 
