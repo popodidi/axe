@@ -378,6 +378,7 @@ export class MockApi implements AxeApi {
       connected: true,
       principal: this.state.principal,
       coalesceMs: 0,
+      topicPaceMs: 0,
     });
     this.hubBridge = new HubIpcBridge({ hub: this.hub, flushMs: 0 });
     this.hubSender = {

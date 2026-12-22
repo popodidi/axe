@@ -79,10 +79,12 @@ export function lastRun(s: Service, now: number): string {
   return `${exit || "no exit"}, ${span(now - started)} ago`;
 }
 
-// Seconds since the last report when it is stale, else null.
-export function staleFor(s: Service, now: number): number | null {
-  const at = epoch(s.status.reported_at);
-  return at !== null && now - at > STALE_SECONDS ? now - at : null;
+// Seconds since the last report when it was stale as `s` was read (`at`),
+// else null: a node that goes silent is announced, so the rows are read again
+// then, and rows held since are as good as new.
+export function staleFor(s: Service, now: number, at = now): number | null {
+  const reported = epoch(s.status.reported_at);
+  return reported !== null && at - reported >= STALE_SECONDS ? now - reported : null;
 }
 
 // Service names are unique on the server: the name is the key.

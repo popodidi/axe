@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
+import { scriptedFeed } from "./feed";
 import { choose, mockDesk } from "./fixtures";
 import { openView } from "./nav";
 
@@ -167,9 +168,12 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
       await page.mouse.move(0, 0);
     }
     // The server goes away: the list stays, and the alert reads plainly.
+    const feed = await scriptedFeed(page);
     await page.goto("/services?server=http://axe.test");
     await expect(page.getByRole("button", { name: "feed", exact: true })).toBeVisible();
     await page.route("http://axe.test/api/services", (route) => route.abort("connectionrefused"));
+    await expect.poll(() => feed.stream.connected).toBe(1);
+    feed.change("services");
     await expect(page.getByRole("alert").filter({ hasText: "Unable to load services" })).toHaveText(
       "Unable to load services. Could not reach the server; showing the last list and retrying automatically.",
       { timeout: 12000 },

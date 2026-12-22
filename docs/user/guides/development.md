@@ -77,7 +77,7 @@ is known (`crates/axe-core/build.rs`).
 
 ## Traffic rules
 
-A client reads when the server says something changed, and an idle fleet costs
+A client reads when the server says something changed, and an idle one asks
 almost nothing. Each rule is a test that fails when a change breaks it; its
 message says what to do.
 
@@ -85,9 +85,12 @@ message says what to do.
 |---|---|
 | R1: every route has its own metrics label, never `unknown` | `every_route_has_a_metrics_label` in `crates/axe-server/src/server/access.rs` |
 | R2: a periodic node write that repeats itself announces no topic | `crates/axe/tests/quiet_reports.rs` |
+| R3: no timer reads the API, except through `poll()` while the change feed is down | the lint rule `packages/ui/lint/no-api-timer.mjs`; reviewed exceptions and their reasons in `timer-allowlist.mjs` beside it |
+| R4: a live read declares its topics, and follows only those, at most once a second | the types in `web/lib/topics.ts` and `packages/data-hub/src/topics.ts`; `packages/data-hub/src/idle.test.ts` |
+| R5: an open view over two idle nodes makes at most 6 requests a minute | `web/tests/idle.spec.ts`, `packages/data-hub/src/idle.test.ts` |
 | R6: the reads clients repeat stay within a budget of SQLite steps on a large database, and scan no growing table | `crates/axe/tests/read_budget.rs` |
 
-Over a budget, find the cause (a write that announces nothing new, a
+Over a budget, find the cause (a timer, a topic the view does not show, a
 query without an index) before you consider the number.
 
 ## Tagged release gate

@@ -30,7 +30,7 @@ const CLOSED = 2;
 type Msg =
   | { t: "hello"; id: string }
   | { t: "beat"; id: string; live: boolean }
-  | { t: "change"; id: string }
+  | { t: "change"; id: string; topics?: string[] }
   | { t: "bye"; id: string };
 
 export type Channel = {
@@ -43,7 +43,7 @@ export type Source = {
   readyState?: number;
   onopen: (() => void) | null;
   onerror: (() => void) | null;
-  addEventListener(type: "change", f: () => void): void;
+  addEventListener(type: "change", f: (e: { data?: unknown }) => void): void;
   close(): void;
 };
 export type Env = {
@@ -72,14 +72,28 @@ export function browserEnv(): Env {
   };
 }
 
+/** Every topic: a change that named none, or changes missed. */
+const ALL = ["*"];
+
+/** The topics a `change` event names; every one from a server that names none. */
+function topicsOf(data: unknown): string[] {
+  try {
+    const topics = JSON.parse(String(data)).topics;
+    return Array.isArray(topics) ? topics : ALL;
+  } catch {
+    return ALL;
+  }
+}
+
 /**
  * Follows server changes at `url` with at most one stream per browser:
- * `onChange` on every change (and once when a hidden tab is shown again),
+ * `onChange` with the topics of every change (`["*"]`: any may have changed,
+ * as when a hidden tab is shown again),
  * `onStatus` when this tab's view of the stream changes. Returns the stop.
  */
 export function shareStream(
   url: string,
-  onChange: () => void,
+  onChange: (topics: string[]) => void,
   onStatus: (s: StreamStatus) => void,
   env: Env = browserEnv(),
 ): () => void {
@@ -108,21 +122,24 @@ export function shareStream(
     // Changes made while the stream was down were never sent: a stream that
     // opens again after an error reloads every tab once.
     let behind = again;
+    // A new stream first says where it starts (no topics): this tab read
+    // before it opened, so it catches up once.
+    let started = again;
     s.onopen = () => {
       open = true;
       set("live");
       post({ t: "beat", id: me, live: true });
       if (behind) {
         behind = false;
-        post({ t: "change", id: me });
-        onChange();
+        post({ t: "change", id: me, topics: ALL });
+        onChange(ALL);
       }
     };
     s.onerror = () => {
       // EventSource reconnects by itself after a network error; followers
       // poll meanwhile. After an HTTP error it is closed: open a new one.
       open = false;
-      behind = true;
+      behind = started = true;
       set("reconnecting");
       post({ t: "beat", id: me, live: false });
       if (s.readyState === CLOSED)
@@ -135,9 +152,13 @@ export function shareStream(
           }, REOPEN_MS),
         );
     };
-    s.addEventListener("change", () => {
-      post({ t: "change", id: me });
-      onChange();
+    s.addEventListener("change", (e) => {
+      const topics = topicsOf(e?.data);
+      if (topics.length) {
+        post({ t: "change", id: me, topics });
+        onChange(topics);
+      } else if (!started) onChange(ALL);
+      started = true;
     });
   }
   function resign(tell: boolean) {
@@ -185,7 +206,7 @@ export function shareStream(
         lastBeat = now();
         set(m.live ? "live" : "reconnecting");
       } else if (m.t === "change") {
-        if (!source) onChange();
+        if (!source) onChange(m.topics ?? ALL);
       } else if (m.t === "bye") {
         if (leader === m.id) {
           leader = null;
@@ -202,7 +223,7 @@ export function shareStream(
     if (env.visible()) {
       if (joined) return;
       join();
-      onChange(); // catch up on what changed while hidden
+      onChange(ALL); // catch up on what changed while hidden
     } else leave();
   };
   const unwatch = env.onVisibility(visibility);

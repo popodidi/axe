@@ -90,9 +90,7 @@ describe("bot placement in the status line", () => {
       tuples: placement.tuples.map((x) => (x.node === "node:mac" ? { ...x, status: "live", chosen: x.tuple === "mac/claude-1" } : { ...x, status: "offline", chosen: false })),
       chosen: "mac/claude-1",
     });
-    act(() => {
-      for (const seq of [2, 3, 4]) api.emit({ type: "topics_changed", seq, topics: ["node"] });
-    });
+    act(() => api.emit({ type: "topics_changed", seq: 2, topics: ["node"] }));
     await eventually(() => expect(screen.getByTestId("bot-placement-now").textContent).toBe("onmac/claude-1livenow"));
     expect(reads()).toBe(before + 1);
   });

@@ -209,6 +209,7 @@ jobs:
         if: inputs.full || steps.scope.outputs.desktop == 'true'
         run: |
           npm ci
+          npx eslint -c packages/eslint.config.mjs packages
           npm run typecheck -w @axe-os/api-types -w @axe-os/data-hub
           npm test -w @axe-os/data-hub
           npm run lint -w desktop

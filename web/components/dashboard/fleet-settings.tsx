@@ -163,13 +163,11 @@ function Check({ check }: { check: RuleCheck }) {
  */
 export function Rules({
   base,
-  revision,
   fleet,
   views,
   botNodes,
 }: {
   base: string;
-  revision: number;
   fleet: Fleet;
   views: Record<string, RuntimesView | undefined>;
   botNodes: Map<string, string[]> | null;
@@ -177,7 +175,7 @@ export function Rules({
   const live = useLive(
     (signal) => getJson<unknown>(`${base}/api/rules`, { signal }).then((v) => (Array.isArray(v) ? (v as Rule[]) : [])),
     base,
-    revision,
+    ["*"],
   );
   const nodes = enrolled(fleet.nodes ?? []);
   const rules = [...(live.value ?? [])].sort((a, b) => a.priority - b.priority || a.id - b.id);

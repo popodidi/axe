@@ -55,6 +55,8 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 - **Every API route has its own metrics label.** `/metrics` no longer counts any served route as `unknown`, a server test fails when a new one has no label, and writes that change nothing (a run or bot reporting the activity it already shows) announce no change. Repeated list reads (nodes, bots, setup, cost, tasks) no longer read the whole run and event history. See [Traffic rules](https://github.com/popodidi/axe/blob/main/docs/user/guides/development.md#traffic-rules).
 
+- **An idle Portal or Axe asks almost nothing.** The Portal and Axe Desktop no longer reread on timers: each view reads again when the server says something it shows changed, at most once a second, and an untouched view over two idle nodes makes 0 to 5 requests a minute (14 to 142 before; an open service log still tails every 5 s). While the change stream is down one 15 s poll stands in. CI fails when a timer that reads the API or a busier idle view comes back. See [Traffic rules](https://github.com/popodidi/axe/blob/main/docs/user/guides/development.md#traffic-rules).
+
 ## v0.15.0
 
 Upgrading from v0.14.0: the server moves the database from schema v57 to v58 in place on first open (v58 adds the shared metadata-only substring search index); back up first (`axe backup`). (#611)

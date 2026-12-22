@@ -84,7 +84,7 @@ import { TaskPlacement } from "../components/dashboard/placement";
 import { botLabels, visibleBots } from "../lib/bots";
 import { GoalList, GoalPane, useGoals } from "../components/dashboard/goals";
 import { Chips, Facts, PaneHeader, StateBadge } from "../components/dashboard/side-pane";
-import { SlidePane, usePaneMotion } from "@axe-os/ui";
+import { POLL_FLOOR_MS, SlidePane, usePaneMotion } from "@axe-os/ui";
 import { ItemPanePhase } from "../components/dashboard/item-pane-phase";
 import { goalScope, goalStateFilters } from "../lib/goals";
 import { Dependencies } from "../components/dashboard/dependencies";
@@ -95,7 +95,9 @@ import {
 import { usePaneScroll, snapshotPaneScroll } from "../lib/use-pane-scroll";
 import { useNavCollapsed } from "../lib/layout";
 import { buildLine } from "../lib/version";
-import { shareStream, type StreamStatus } from "../lib/shared-stream";
+import { FeedProvider, useFeed, useFeedStatus } from "../lib/feed";
+import { LiveLoad, useLive } from "../lib/live-load";
+import type { StreamStatus } from "../lib/shared-stream";
 import { useMotionReady } from "../lib/motion";
 import {
   type Task,
@@ -173,6 +175,23 @@ const itemParams: Record<string, string> = {
 type Snapshot = {
   tasks: TaskRow[];
 };
+type Held = { base: string; cursor: number; tasks: TaskRow[] };
+type Detail = { task: Task; events: Event[]; runs: Run[] };
+async function read<T>(base: string, path: string, signal: AbortSignal): Promise<T> {
+  const r = await fetch(base + path, { signal });
+  if (!r.ok) throw Error(`${path}: HTTP ${r.status}`);
+  return r.json();
+}
+const connections: Record<StreamStatus, string> = {
+  connecting: "Connecting",
+  live: "Live · SSE",
+  reconnecting: `Reconnecting · polling ${POLL_FLOOR_MS / 1000}s`,
+  hidden: "Paused · tab hidden",
+};
+// The embedded UI talks to the server that serves it; `?server=` points a
+// standalone build at another axe server (which must allow it in CORS).
+const serverBase = (p: Pick<URLSearchParams, "get">) =>
+  (p.get("server") || (typeof location === "undefined" ? "" : location.origin)).replace(/\/+$/, "");
 // True while a URL change made by this app (update) is being rendered; cleared
 // after each URL render. A change without it (Back/Forward) is a restore. Kept
 // outside React state: the router renders a popstate URL before any listener
@@ -200,7 +219,17 @@ function TaskNodeCell({
   return <>{owner && owner.length > 1 ? "auto" : "-"}</>;
 }
 
+/** The portal, on the change stream of its server (lib/feed.tsx). */
 export default function Dashboard() {
+  const params = useSearchParams();
+  return (
+    <FeedProvider base={serverBase(params)}>
+      <Portal />
+    </FeedProvider>
+  );
+}
+
+function Portal() {
   // The state is the path (view and item) plus the query (lib/route.ts).
   const search = useSearchParams().toString();
   const pathname = usePathname();
@@ -213,35 +242,24 @@ export default function Dashboard() {
   const botRun = p.get("botrun");
   const overlay = !!(watched || botRun);
   const tab = p.get("tab") || "spec";
-  // The embedded UI talks to the server that serves it; `?server=` points a
-  // standalone build at another axe server (which must allow it in CORS).
-  const base = (
-    p.get("server") || (typeof location === "undefined" ? "" : location.origin)
-  ).replace(/\/+$/, "");
+  const base = serverBase(p);
   const [data, setData] = useState<Snapshot | null>(null);
   // The list rows held and the cursor they are current to: each later read
   // asks only for what changed since (task 3549), also across a task opening
   // or closing.
-  const held = useRef<{ base: string; cursor: number; tasks: TaskRow[] } | null>(null);
-  const [detail, setDetail] = useState<{
-    task: Task;
-    events: Event[];
-    runs: Run[];
-  } | null>(null);
+  const held = useRef<Held | null>(null);
   const [error, setError] = useState("");
-  const [detailError, setDetailError] = useState("");
-  const [connection, setConnection] = useState("Connecting");
+  const feed = useFeed();
+  const status = useFeedStatus();
+  const connection = connections[status];
   const [now, setClock] = useState(() => Date.now());
-  // Bumped on every server change (SSE, or polling while disconnected) so views
-  // with their own reads (Bots) reload with the task list.
-  const [revision, setRevision] = useState(0);
   // The server's build for the footer. Read again whenever the stream
   // (re)connects; a server that now runs another commit serves a newer
   // portal, so the page reloads instead of keeping this bundle (owner #8374:
   // a two-day-old tab still ran a Select fixed since).
   const [build, setBuild] = useState<ReturnType<typeof buildLine>>(null);
   const loadedCommit = useRef<{ base: string; commit: string } | null>(null);
-  const live = connection.startsWith("Live");
+  const live = status === "live";
   useEffect(() => {
     const controller = new AbortController();
     fetch(base + "/api/version", { signal: controller.signal })
@@ -307,109 +325,59 @@ export default function Dashboard() {
   // megabytes the report ignored (task 3087).
   const tasksLive = !!selected || statsSection !== "delivery";
   useEffect(() => {
-    let disposed = false;
-    let busy = false;
-    let again = false;
     // The first load fetches the list wherever it is needed.
     let listDue = true;
-    const controller = new AbortController();
-    async function get<T>(path: string): Promise<T> {
-      const r = await fetch(base + path, { signal: controller.signal });
-      if (!r.ok) throw Error(`${path}: HTTP ${r.status}`);
-      return r.json();
-    }
-    async function load() {
-      if (busy) {
-        again = true;
-        return;
-      }
-      busy = true;
-      try {
-        if (tasksNeeded && (tasksLive || listDue)) {
-          const asked = listDue;
-          listDue = false;
-          const was = held.current?.base === base ? held.current : null;
-          const list = await get<TaskList>(
-            "/api/tasks?all=1&fields=list" + (was ? "&since=" + was.cursor : ""),
-          );
-          if (!disposed) {
-            const tasks = mergeTaskList(was?.tasks ?? null, list);
-            held.current = { base, cursor: list.cursor, tasks };
-            // A read asked for (first load, Refresh) always hands over a new
-            // list: Stats snapshots on it.
-            if (asked || tasks !== was?.tasks)
-              setData({ tasks: asked && tasks === was?.tasks ? tasks.slice() : tasks });
-            setError("");
-          }
-        } else if (!disposed) {
-          setError("");
-        }
-        if (selected) {
-          try {
-            const [task, events, runs] = await Promise.all([
-              get<Task>("/api/tasks/" + selected),
-              get<Event[]>("/api/tasks/" + selected + "/events"),
-              get<Run[]>("/api/runs?task=" + selected + "&limit=1000"),
-            ]);
-            if (!disposed) {
-              setDetail({ task, events, runs });
-              setDetailError("");
-            }
-          } catch (e) {
-            if (!disposed) setDetailError(String(e));
-          }
-        }
-      } catch (e) {
-        if (!disposed) setError(String(e));
-      } finally {
-        busy = false;
-        if (again && !disposed) {
-          again = false;
-          void load();
-        }
-      }
-    }
-    void load();
+    const list = new LiveLoad<{ was: Held | null; asked: boolean; list: TaskList } | null>(
+      async (signal) => {
+        if (!tasksNeeded || !(tasksLive || listDue)) return null;
+        const asked = listDue;
+        listDue = false;
+        const was = held.current?.base === base ? held.current : null;
+        const path = "/api/tasks?all=1&fields=list" + (was ? "&since=" + was.cursor : "");
+        return { was, asked, list: await read<TaskList>(base, path, signal) };
+      },
+      (got) => {
+        setError("");
+        if (!got) return;
+        const { was, asked, list } = got;
+        const tasks = mergeTaskList(was?.tasks ?? null, list);
+        held.current = { base, cursor: list.cursor, tasks };
+        // A read asked for (first load, Refresh) always hands over a new
+        // list: Stats snapshots on it.
+        if (asked || tasks !== was?.tasks)
+          setData({ tasks: asked && tasks === was?.tasks ? tasks.slice() : tasks });
+      },
+      (e) => setError(String(e)),
+    );
+    list.refresh();
+    const leave = feed.subscribe(() => ["tasks"], () => list.refresh());
     reload.current = (full = false) => {
       if (full) listDue = true;
-      setRevision((n) => n + 1);
-      void load();
+      feed.refresh();
     };
     return () => {
-      disposed = true;
-      controller.abort();
+      leave();
+      list.stop();
     };
-  }, [base, selected, tasksNeeded, tasksLive]);
-  // Server changes: one stream shared by this browser's visible tabs, none in
-  // a hidden tab (`shared-stream.ts`, task 2301). Polls while it is down.
+  }, [base, feed, tasksNeeded, tasksLive]);
+  // The open task. A run's activity line shows in its pane.
+  const { value: detail, error: detailError } = useLive<Detail>(
+    async (signal) => {
+      const [task, events, runs] = await Promise.all([
+        read<Task>(base, "/api/tasks/" + selected, signal),
+        read<Event[]>(base, "/api/tasks/" + selected + "/events", signal),
+        read<Run[]>(base, "/api/runs?task=" + selected + "&limit=1000", signal),
+      ]);
+      return { task, events, runs };
+    },
+    `${base} ${selected}`,
+    ["tasks", "activity"],
+    !!selected,
+  );
   useEffect(() => {
-    let status: StreamStatus = "connecting";
-    const stop = shareStream(
-      base + "/api/stream",
-      () => reload.current(),
-      (s) => {
-        status = s;
-        setConnection(
-          s === "live"
-            ? "Live · SSE"
-            : s === "reconnecting"
-              ? "Reconnecting · polling 5s"
-              : s === "hidden"
-                ? "Paused · tab hidden"
-                : "Connecting",
-        );
-      },
-    );
-    const poll = setInterval(() => {
-      if (status === "reconnecting") reload.current();
-    }, 5000);
     const tick = setInterval(() => setClock(Date.now()), 1000);
-    return () => {
-      stop();
-      clearInterval(poll);
-      clearInterval(tick);
-    };
-  }, [base]);
+    return () => clearInterval(tick);
+  }, []);
   // The list rows carry no detail, so the task search asks the server which
   // details hold it (task 3549); ids and titles match at once meanwhile.
   // `q` reaches the URL once typing pauses (SearchBox), so this asks once per
@@ -435,7 +403,7 @@ export default function Dashboard() {
   const sorting = taskSort(p.get("sort"));
   // Each task's node is its owner bot's (task 3644): Tasks show it and
   // filter by it once the work spans two nodes.
-  const placed = useBotNodes(base, view === "tasks", revision);
+  const placed = useBotNodes(base, view === "tasks");
   const taskNodes = (data?.tasks || []).map((t) => (placed ? taskNode(t, placed) : null));
   const taskPills = nodePills(taskNodes);
   const nodeFilter = taskPills.length ? p.get("node") || "" : "";
@@ -560,14 +528,14 @@ export default function Dashboard() {
   useEffect(() => setTabTitle(label, tabItem), [label, tabItem]);
   const routines = useRoutines(base, view === "routines");
   const services = useServices(base, view === "services");
-  const bots = useBots(base, view === "bots", revision);
+  const bots = useBots(base, view === "bots");
   // Tasks read the fleet for node titles and `waiting for <node>` once
   // they show nodes, or a task is open.
-  const fleet = useFleet(base, view === "nodes" || (view === "tasks" && (taskPills.length > 0 || !!shown)), revision);
+  const fleet = useFleet(base, view === "nodes" || (view === "tasks" && (taskPills.length > 0 || !!shown)));
   // Progressive setup (task 2996): the checklist is in Settings (task 3031);
   // on first onboarding the views hint at it until Settings is opened or the
   // hint hidden (lib/setup.ts `settingsHintShown`).
-  const setup = useSetup(base, revision);
+  const setup = useSetup(base);
   const [hintSeen, setHintSeen] = useState(() => {
     try {
       return typeof localStorage !== "undefined" && !!localStorage.getItem(HINT_SEEN);
@@ -596,7 +564,7 @@ export default function Dashboard() {
   const waiting = runtimeMissing(setup.value);
   const openRuntimes = () =>
     update({ ...(waiting?.state === "blocked" ? { view: "nodes" } : { view: "settings", section: "runtimes" }), task: null, routine: null, bot: null });
-  const goals = useGoals(base, view === "goals", revision);
+  const goals = useGoals(base, view === "goals");
   // Closing returns focus to the item's row when focus was in the pane (or
   // nowhere), before the pane unmounts.
   const closeItem = useCallback(() => {
@@ -1164,11 +1132,11 @@ export default function Dashboard() {
             ) : statsSection === "node" ? (
               <Node base={base} params={p} onRange={(patch) => update(patch)} />
             ) : view === "access" ? (
-              <Access base={base} revision={revision} section={p.get("section")} />
+              <Access base={base} section={p.get("section")} />
             ) : view === "settings" ? (
               <Settings
                 base={base}
-                revision={revision}
+               
                 setup={setup}
                 section={p.get("section")}
                 onOpen={(to) => update({ ...to, task: null, routine: null, service: null, bot: null, goal: null })}
@@ -1380,7 +1348,7 @@ export default function Dashboard() {
               base={base}
               name={shownKey}
               params={p}
-              revision={revision}
+             
               now={now}
               telegram={bots.bots ? (bots.bots.find((b) => b.name === shownKey)?.telegram ?? null) : undefined}
               onClose={closeItem}
@@ -1403,7 +1371,7 @@ export default function Dashboard() {
               key={base + shownKey}
               base={base}
               name={shownKey}
-              revision={revision}
+             
               selectedTask={selected}
               onClose={closeItem}
               onOpenTask={(id) => update({ task: String(id), tab: null })}
@@ -1554,7 +1522,7 @@ export default function Dashboard() {
                             key={activeDetail.task.id}
                             base={base}
                             task={activeDetail.task}
-                            revision={revision}
+                           
                             nodes={fleet.nodes}
                           />
                         ),

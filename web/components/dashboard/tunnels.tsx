@@ -4,9 +4,8 @@
 // view charts requests over a range and lists every open tunnel, opening one
 // with its access log in the item pane; the bot page shows the bot's own.
 // Hidden when the server has tunnels off (a Telegram-only install).
-import { useEffect, useState } from "react";
 import { Alert, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th, Tooltip, cx } from "../ui";
-import { readError } from "../../lib/portal-write";
+import { useLive } from "../../lib/live-load";
 import { CopyMenu, itemLink } from "./copy-actions";
 import { formatBytes, getJson } from "../../lib/store";
 import { NODE_RANGES, nodeRangeOptions, type NodeRange } from "../../lib/node";
@@ -41,43 +40,26 @@ import {
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Fact } from "./side-pane";
 import styles from "./tunnels.module.css";
 
-const REFRESH_MS = 10_000;
-/** The stats refetch, as the Node view's: the grid's finest step is 15 s. */
-const STATS_REFRESH_MS = 15_000;
-
-// Polls the server's open tunnels with one request in flight; keeps the
-// last rows on errors. A 404 means tunnels are off on this server. With
-// `poll` false it loads once, which is enough to know whether they are on
-// (the dashboard's nav; the portal reloads when the server restarts).
-export function useTunnels(base: string, poll = true): TunnelsState {
-  const [state, setState] = useState<TunnelsState>({ rows: null, off: false, error: "", at: 0 });
-  useEffect(() => {
-    const c = new AbortController();
-    let busy = false;
-    const load = async () => {
-      if (busy) return;
-      busy = true;
+// The server's open tunnels, read again when one opens, closes or carries
+// traffic; keeps the last rows on errors. A 404 means tunnels are off on this
+// server. With `live` false it loads once, which is enough to know whether
+// they are on (the dashboard's nav; the portal reloads when the server
+// restarts).
+export function useTunnels(base: string, live = true): TunnelsState {
+  const { value, error } = useLive<Omit<TunnelsState, "error">>(
+    async (signal) => {
       try {
-        const rows = await getJson<TunnelView[]>(`${base}/api/tunnels`, { signal: c.signal });
-        if (!c.signal.aborted) setState({ rows, off: false, error: "", at: Date.now() });
+        const rows = await getJson<TunnelView[]>(`${base}/api/tunnels`, { signal });
+        return { rows, off: false, at: Date.now() };
       } catch (e) {
-        if (!c.signal.aborted)
-          setState((s) =>
-            isOff(e) ? { rows: null, off: true, error: "", at: Date.now() } : { ...s, error: readError(e) },
-          );
-      } finally {
-        busy = false;
+        if (isOff(e)) return { rows: null, off: true, at: Date.now() };
+        throw e;
       }
-    };
-    void load();
-    if (!poll) return () => c.abort();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [base, poll]);
-  return state;
+    },
+    base,
+    live ? ["tunnels"] : ["*"],
+  );
+  return { ...(value ?? { rows: null, off: false, at: 0 }), error };
 }
 
 // The bot page's Tunnels section: the open tunnels of `owner`
@@ -140,29 +122,23 @@ export function Tunnels({ base, owner, now }: { base: string; owner: string; now
   );
 }
 
+type StatsState = { range: NodeRange; data?: TunnelStats; off?: boolean; error?: string };
 /** `GET /api/node/tunnels` for `range`; `off` when the server has tunnels turned off (404). */
-export function useTunnelStats(base: string, range: NodeRange) {
-  const [state, setState] = useState<{ range: NodeRange; data?: TunnelStats; off?: boolean; error?: string } | null>(
-    null,
+export function useTunnelStats(base: string, range: NodeRange): StatsState | null {
+  const { value, error } = useLive<StatsState>(
+    async (signal) => {
+      try {
+        return { range, data: await getJson<TunnelStats>(base + tunnelStatsPath(range), { signal }) };
+      } catch (e) {
+        if (isOff(e)) return { range, off: true };
+        throw e;
+      }
+    },
+    `${base} ${range}`,
+    ["tunnels", "window"],
   );
-  useEffect(() => {
-    const c = new AbortController();
-    const load = () =>
-      getJson<TunnelStats>(base + tunnelStatsPath(range), { signal: c.signal })
-        .then((data) => setState({ range, data }))
-        .catch((e) => {
-          if (c.signal.aborted) return;
-          if (isOff(e)) setState({ range, off: true });
-          else setState((s) => ({ range, data: s?.data, error: readError(e) }));
-        });
-    void load();
-    const timer = setInterval(load, STATS_REFRESH_MS);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [base, range]);
-  return state;
+  if (!value) return error ? { range, error } : null;
+  return error ? { range, data: value.data, error } : value;
 }
 
 /** The requests chart's range (`?range=`): the Node view's ranges, the last 24 hours by default. */
@@ -360,35 +336,17 @@ export function TunnelPane({
   now: number;
   onClose: () => void;
 }) {
-  const [detail, setDetail] = useState<TunnelDetail | null>(null);
-  const [error, setError] = useState<{ text: string; missing: boolean } | null>(null);
-  useEffect(() => {
-    const c = new AbortController();
-    let busy = false;
-    const load = async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const d = await getJson<TunnelDetail>(`${base}/api/tunnels/${encodeURIComponent(id)}`, {
-          signal: c.signal,
-        });
-        if (!c.signal.aborted) {
-          setDetail(d);
-          setError(null);
-        }
-      } catch (e) {
-        if (!c.signal.aborted) setError({ text: readError(e), missing: isOff(e) });
-      } finally {
-        busy = false;
-      }
-    };
-    void load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [base, id]);
+  const { value, error: failed } = useLive<TunnelDetail | "missing">(
+    (signal) =>
+      getJson<TunnelDetail>(`${base}/api/tunnels/${encodeURIComponent(id)}`, { signal }).catch((e) => {
+        if (isOff(e)) return "missing";
+        throw e;
+      }),
+    `${base} ${id}`,
+    ["tunnels"],
+  );
+  const detail = value === "missing" ? null : value;
+  const error = value === "missing" ? { text: "", missing: true } : failed ? { text: failed, missing: false } : null;
   const row = state.rows?.find((t) => t.id === id);
   const t: TunnelView | null = detail ? { ...detail, access: row?.access } : (row ?? null);
   const secs = Math.floor(now / 1000);

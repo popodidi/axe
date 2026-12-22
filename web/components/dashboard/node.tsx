@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useLive } from "../../lib/live-load";
 import {
   age,
   coreCount,
@@ -49,8 +49,6 @@ import stats from "./stats.module.css";
 import styles from "./node.module.css";
 
 const GIB = 2 ** 30;
-/** How often the view refetches; the node samples every `sample_seconds`. */
-const REFRESH_MS = 15000;
 
 function Kpi({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
@@ -62,46 +60,24 @@ function Kpi({ label, value, detail }: { label: string; value: string; detail: s
   );
 }
 
+/** Follows the node's samples (every `sample_seconds`). */
 function useNodeSeries(base: string, range: NodeRange, node: string | null) {
-  const [state, setState] = useState<{ range: NodeRange; node: string | null; data?: NodeSeries; error?: string } | null>(
-    null,
+  const { value, error } = useLive<{ range: NodeRange; node: string | null; data?: NodeSeries }>(
+    async (signal) => ({ range, node, data: await getJson<NodeSeries>(base + nodePath(range, node), { signal }) }),
+    `${base} ${range} ${node}`,
+    ["node_samples"],
   );
-  useEffect(() => {
-    const c = new AbortController();
-    const load = () =>
-      getJson<NodeSeries>(base + nodePath(range, node), { signal: c.signal })
-        .then((data) => setState({ range, node, data }))
-        .catch((e) => {
-          if (!c.signal.aborted) setState((s) => ({ range, node, data: s?.data, error: String(e) }));
-        });
-    void load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [base, range, node]);
-  return state;
+  if (!value) return error ? { range, node, data: undefined, error } : null;
+  return error ? { range, node, data: value.data, error } : { ...value, error: undefined };
 }
 
 function useRuntimes(base: string, node: string | null) {
-  const [state, setState] = useState<{ data?: RuntimesView; error?: string } | null>(null);
-  useEffect(() => {
-    const c = new AbortController();
-    const load = () =>
-      getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal: c.signal })
-        .then((data) => setState({ data }))
-        .catch((e) => {
-          if (!c.signal.aborted) setState((s) => ({ data: s?.data, error: String(e) }));
-        });
-    void load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [base, node]);
-  return state;
+  const { value, error } = useLive<RuntimesView>(
+    (signal) => getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal }),
+    `${base} ${node}`,
+    ["runtimes", "node"],
+  );
+  return value || error ? { data: value ?? undefined, error: error || undefined } : null;
 }
 
 /**

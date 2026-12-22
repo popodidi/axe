@@ -182,7 +182,7 @@ describe("AxeDataHub operations views", () => {
     expect(viewKey({ kind: "service.logs", name: "web" })).not.toBe(viewKey({ kind: "service.logs", name: "web", lines: 100 }));
   });
 
-  it("keeps a log tail in flight while services report, refetching it once stale", async () => {
+  it("keeps a log tail in flight when its service changes, and reads it again after", async () => {
     let release: (() => void) | null = null;
     const getServiceLog = vi.fn(
       () =>
@@ -195,16 +195,16 @@ describe("AxeDataHub operations views", () => {
     let snap: ServiceLogsSnapshot | null = null;
     hub.subscribe({ kind: "service.logs", name: "web" }, (s) => (snap = s));
     await flush();
-    // A status report while the tail is in flight neither aborts nor repeats it.
-    hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["services"] });
-    await flush();
+    // Restarts while the tail is in flight neither abort it nor add a read beside it.
+    for (let seq = 1; seq <= 3; seq++) {
+      hub.applyEvent({ type: "topics_changed", seq, topics: ["services"] });
+      clock.advance(1000);
+      await flush();
+    }
     expect(getServiceLog).toHaveBeenCalledTimes(1);
     release!();
     await flush();
     expect(snap!.log?.text).toBe("tick\n");
-    clock.advance(16_000);
-    hub.applyEvent({ type: "topics_changed", seq: 2, topics: ["services"] });
-    await flush();
     expect(getServiceLog).toHaveBeenCalledTimes(2);
   });
 
@@ -246,7 +246,8 @@ describe("AxeDataHub operations views", () => {
 
   it("lists routines as summaries and refetches when a firing creates a task or on every-topic writes", async () => {
     const listRoutines = vi.fn(async () => ({ ok: true as const, value: [ROUTINE] as unknown[] }));
-    const hub = new AxeDataHub({ transport: makeTransport({ listRoutines }), clock: fakeClock(), coalesceMs: 0 });
+    const clock = fakeClock();
+    const hub = new AxeDataHub({ transport: makeTransport({ listRoutines }), clock, coalesceMs: 0 });
     let snap: RoutinesListSnapshot | null = null;
     hub.subscribe({ kind: "routines.list", label: "ops" }, (s) => (snap = s));
     await flush();
@@ -255,6 +256,7 @@ describe("AxeDataHub operations views", () => {
     expect(JSON.stringify(snap)).not.toContain("secret spec");
     hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["tasks"] });
     await flush();
+    clock.advance(1000);
     hub.applyEvent({ type: "topics_changed", seq: 2, topics: ["*"] });
     await flush();
     hub.applyEvent({ type: "topics_changed", seq: 3, topics: ["docs"] });

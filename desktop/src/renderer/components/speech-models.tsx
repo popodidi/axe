@@ -176,7 +176,7 @@ export function VoiceModels() {
 export function NodeModels({ active, preferred }: { active: boolean; preferred?: string }) {
   const api = useAxe();
   const [picked, setPicked] = useState<string | null>(null);
-  const nodesView = useHubNodes(active, false);
+  const nodesView = useHubNodes(active);
   const nodes = nodesView.data ?? null;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

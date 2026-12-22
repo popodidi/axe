@@ -133,7 +133,7 @@ export type BotListData = {
  * The bot list and its per-row extras: live runs (one read) and the latest
  * message times (one metadata read per bot). Reloads on every server change.
  */
-export function useBots(base: string, enabled: boolean, revision: number) {
+export function useBots(base: string, enabled: boolean) {
   const live = useLive<Omit<BotListData, "error">>(
     async (signal) => {
       const [bots, live, admission] = await Promise.all([
@@ -157,7 +157,8 @@ export function useBots(base: string, enabled: boolean, revision: number) {
       return { bots, admission, live: new Map(live.map((r) => [r.id, r])), last };
     },
     base,
-    revision,
+    // Its activity and messages come through its own topic and the chats'.
+    ["bots", "bot", "activity", "chats", "node"],
     enabled,
   );
   return {
@@ -398,7 +399,6 @@ export function BotPane({
   base,
   name,
   params,
-  revision,
   now,
   telegram,
   onClose,
@@ -408,7 +408,6 @@ export function BotPane({
   base: string;
   name: string;
   params: URLSearchParams;
-  revision: number;
   now: number;
   /** Its Telegram channel from the bots list (`null`: none). */
   telegram?: ChannelBadge;
@@ -441,7 +440,7 @@ export function BotPane({
       return { bot, wakes, events, runs, activity, schedules, board, contexts, filtered };
     },
     `${base} ${name} ${filtered}`,
-    revision,
+    ["bot", "bots", "activity", "chats", "tasks"],
   );
   const detail = live.value;
   const error = live.error;
@@ -535,7 +534,6 @@ export function BotPane({
             <BotSettings
               base={base}
               bot={d.bot}
-              revision={revision}
               now={now}
               onOpenRuntimes={() => onChange({ view: "settings", section: "runtimes", bot: null, task: null })}
             />

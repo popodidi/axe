@@ -2,7 +2,7 @@
 // (`crates/axe-core/src/setup.rs`): each step's readiness, derived by the
 // server from state; the start panel's goals; the prompts at the point of
 // use (a task or routine waiting for a runtime, a bot with no channel).
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { getJson } from "./store";
 import { useLive } from "./live-load";
 import { portalWrite } from "./portal-write";
@@ -139,26 +139,21 @@ export const HINT_SEEN = "axe.settingsHint.seen";
 export const settingsHintShown = (s: Setup, seenHere: boolean) =>
   !seenHere && checklistIncomplete(s) && !s.dismissed.includes("start_panel");
 
-/** How often the checklist is read again: runtime logins finish on the node,
- * which the change stream does not carry. */
-const REFRESH_MS = 10_000;
-
-/** `/api/setup`, again after each server change and every few seconds. */
-export function useSetup(base: string, revision: number) {
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), REFRESH_MS);
-    return () => clearInterval(t);
-  }, []);
+/** `/api/setup`: what its steps look at (nodes, runtimes, bots) is its
+ * topics, and tasks only while work waits for an owner (the `owners` step). */
+export function useSetup(base: string) {
+  const [unowned, setUnowned] = useState(false);
   return useLive<Setup>(
     async (signal) => {
       const v = await getJson<Partial<Setup>>(`${base}/api/setup`, { signal });
       // An older server has no checklist: nothing to show.
       if (!Array.isArray(v?.steps)) throw Error("no setup checklist on this server");
-      return { steps: v.steps, dismissed: v.dismissed ?? [] };
+      const setup = { steps: v.steps, dismissed: v.dismissed ?? [] };
+      setUnowned(!!step(setup, "owners"));
+      return setup;
     },
     base,
-    revision + tick,
+    unowned ? ["node", "runtimes", "bots", "tasks"] : ["node", "runtimes", "bots"],
   );
 }
 

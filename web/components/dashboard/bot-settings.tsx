@@ -34,8 +34,6 @@ import { BotPlacement } from "./placement";
 import styles from "./bot-settings.module.css";
 
 const enc = encodeURIComponent;
-/** While a pairing link is open the card also polls, in case the stream is down. */
-const PAIRING_POLL_MS = 3000;
 
 /**
  * The bot pane's Settings tab (design §3.4.1, §3.4.8; task 2995): its
@@ -44,20 +42,18 @@ const PAIRING_POLL_MS = 3000;
 export function BotSettings({
   base,
   bot,
-  revision,
   now,
   onOpenRuntimes,
 }: {
   base: string;
   bot: Bot;
-  revision: number;
   now: number;
   onOpenRuntimes: () => void;
 }) {
   return (
     <>
-      <TelegramCard base={base} bot={bot.name} revision={revision} now={now} />
-      <PlacementCard key={`placement ${bot.name}`} base={base} bot={bot} revision={revision} />
+      <TelegramCard base={base} bot={bot.name} now={now} />
+      <PlacementCard key={`placement ${bot.name}`} base={base} bot={bot} />
       <RuntimeCard key={bot.name} base={base} bot={bot} onOpenRuntimes={onOpenRuntimes} />
       <ArchiveCard key={`archive ${bot.name}`} base={base} bot={bot} />
     </>
@@ -77,9 +73,8 @@ function Status({ note }: { note: Note }) {
 /** The one-use pairing link the last connect, re-pair or new-bot token returned. */
 type Pair = { url: string; expires: string };
 
-function useChannel(base: string, bot: string, revision: number) {
-  const [tick, setTick] = useState(0);
-  const live = useLive<{ channel: Channel | null; owner: Identity | null }>(
+function useChannel(base: string, bot: string) {
+  return useLive<{ channel: Channel | null; owner: Identity | null }>(
     async (signal) => {
       const [c, o] = await Promise.all([
         getJson<{ channels: Channel[] }>(`${base}/api/bots/${enc(bot)}/channels`, { signal }),
@@ -91,24 +86,21 @@ function useChannel(base: string, bot: string, revision: number) {
       };
     },
     `${base} ${bot}`,
-    revision + tick,
+    ["bots", "bot"],
   );
-  return { ...live, reload: () => setTick((n) => n + 1) };
 }
 
 /** The Telegram card: not connected, pairing, connected, error, disabled (§3.4.8). */
 export function TelegramCard({
   base,
   bot,
-  revision,
   now,
 }: {
   base: string;
   bot: string;
-  revision: number;
   now: number;
 }) {
-  const { value, error, reload } = useChannel(base, bot, revision);
+  const { value, error, refresh } = useChannel(base, bot);
   const [pair, setPair] = useState<Pair | null>(null);
   const [note, setNote] = useState<Note>(null);
   // The action waiting on the server (its control is busy); every other
@@ -121,13 +113,6 @@ export function TelegramCard({
   const c = value?.channel;
   const state = value ? cardState(c) : null;
   const pairing = state === "pairing";
-  // Polls while pairing: the flip to active also arrives on the change stream.
-  useEffect(() => {
-    if (!pairing) return;
-    const t = setInterval(reload, PAIRING_POLL_MS);
-    return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pairing]);
   // Paired: the link is used up.
   const prev = useRef(state);
   useEffect(() => {
@@ -149,7 +134,7 @@ export function TelegramCard({
       if (rethrow) throw e;
     } finally {
       setPending(null);
-      reload();
+      refresh();
     }
   };
   const took = (r: Channel) => {
@@ -728,22 +713,22 @@ function runtimeOn(agent: string, v: RuntimesView | null | undefined) {
  * wake tries and the one it runs on now (no controls).
  * A bot on one node keeps the move below (single-node parity).
  */
-function PlacementCard({ base, bot, revision }: { base: string; bot: Bot; revision: number }) {
+function PlacementCard({ base, bot }: { base: string; bot: Bot }) {
   const allowed = bot.allowed_nodes?.length ? bot.allowed_nodes : [];
   return allowed.length > 1 ? (
-    <AllowedNodesCard base={base} bot={bot} allowed={allowed} revision={revision} />
+    <AllowedNodesCard base={base} bot={bot} allowed={allowed} />
   ) : (
     <MoveCard base={base} bot={bot} />
   );
 }
 
 /** A multi-node bot's placement, display only (`BotPlacement`). */
-function AllowedNodesCard({ base, bot, allowed, revision }: { base: string; bot: Bot; allowed: string[]; revision: number }) {
-  const { nodes } = useFleet(base, true, revision);
+function AllowedNodesCard({ base, bot, allowed }: { base: string; bot: Bot; allowed: string[] }) {
+  const { nodes } = useFleet(base, true);
   return (
     <Panel aria-label="Placement" className={styles.card}>
       <PanelHead label="Placement" meta={`${allowed.length} allowed nodes`} />
-      <BotPlacement base={base} bot={bot.name} allowed={allowed} revision={revision} nodes={nodes} />
+      <BotPlacement base={base} bot={bot.name} allowed={allowed} nodes={nodes} />
       <p className={styles.note}>
         Each wake goes to the first node in this order that is live with a ready runtime. Its session starts fresh
         when a wake lands on another node than the last one; notes and history stay.

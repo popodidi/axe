@@ -190,9 +190,11 @@ for (const scheme of ["dark", "light"] as const) {
     await expect(ob.getByRole("heading", { name: "No node is online on this server yet" })).toBeVisible();
     await expect(ob.locator('[data-testid="waiting-for-node"]')).toBeVisible();
     await shot("1-waiting");
-    // A node connects: the next 3 s poll moves on by itself.
+    // A node connects: the change feed says so, and it moves on by itself.
     await page.evaluate(() => {
-      (window as unknown as { lab: { api: { nodes: unknown[] } } }).lab.api.nodes = [{ name: "mac", state: "active", connected: true }];
+      const api = (window as unknown as { lab: { api: { nodes: unknown[]; emit(e: object): void } } }).lab.api;
+      api.nodes = [{ name: "mac", state: "active", connected: true }];
+      api.emit({ type: "topics_changed", seq: 1001, topics: ["node"] });
     });
     await expect(ob.getByRole("radiogroup", { name: "Runtime" })).toBeVisible({ timeout: 8000 });
     await expect(ob.getByRole("list", { name: "Setup steps" })).toContainText("Runtime");
@@ -263,10 +265,11 @@ for (const scheme of ["dark", "light"] as const) {
     await expect(ob.getByLabel("Role (optional)")).toHaveValue("Chief of staff");
     await expect(ob.getByRole("button", { name: "Create & Start Chatting" })).toBeDisabled();
     await shot("8-name-taken");
-    // A second ready runtime: the dropdown, on the next 3 s poll.
+    // A second ready runtime: the dropdown, on the next change.
     await page.evaluate(() => {
-      const api = (window as unknown as { lab: { api: { runtimes: unknown[] } } }).lab.api;
+      const api = (window as unknown as { lab: { api: { runtimes: unknown[]; emit(e: object): void } } }).lab.api;
       api.runtimes = [...api.runtimes, { name: "codex-1", harness: "codex", state: "ok", pending: false, healthy: true, never_logged_in: false, last_failure: null, logins: [], login_providers: [] }];
+      api.emit({ type: "topics_changed", seq: 1002, topics: ["runtimes"] });
     });
     await expect(ob.getByRole("combobox", { name: "Runtime" })).toBeVisible({ timeout: 8000 });
     await ob.getByRole("combobox", { name: "Runtime" }).click();

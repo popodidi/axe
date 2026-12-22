@@ -780,7 +780,7 @@ describe("AxeDataHub", () => {
     // Unsubscribed slice is NOT refetched even on wildcard "*"
     sRt.unsubscribe();
     hub.applyEvent({ type: "topics_changed", seq: 6, topics: ["*"] });
-    clock.advance(250);
+    clock.advance(1000); // within a second of the last read: at the pace
     await Promise.resolve();
     expect(listBots).toHaveBeenCalledTimes(3);
     expect(listNodes).toHaveBeenCalledTimes(3);

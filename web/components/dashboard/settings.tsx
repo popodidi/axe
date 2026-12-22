@@ -31,23 +31,20 @@ import stats from "./stats.module.css";
  */
 export function Settings({
   base,
-  revision,
   setup,
   section,
   onOpen,
 }: {
   base: string;
-  revision: number;
   setup: { value?: Setup | null; error?: string | null };
   section: string | null;
   onOpen: (to: { view: string; section?: string }) => void;
 }) {
-  const [tick, setTick] = useState(0);
   const live = useLive<Identity[]>(
     async (signal) =>
       (await getJson<{ identities: Identity[] }>(`${base}/api/owner/identities`, { signal })).identities,
     base,
-    revision + tick,
+    ["*"],
   );
   const [confirm, setConfirm] = useState(false);
   const toast = useToast();
@@ -55,10 +52,10 @@ export function Settings({
   const owner = live.value?.find((i) => i.kind === "telegram");
   // Runtimes are grouped by node (task 3724), and Rules checks each rule
   // on its node (task 3644).
-  const fleet = useFleet(base, true, revision);
+  const fleet = useFleet(base, true);
   const nodes = enrolled(fleet.nodes ?? []);
   const views = useNodeRuntimes(base, nodes.map((n) => n.name));
-  const placed = useBotNodes(base, true, revision);
+  const placed = useBotNodes(base, true);
   // No node listed (none enrolled yet, or the list unreadable): the server's
   // default node's runtimes, ungrouped.
   const ungrouped = fleet.nodes ? !nodes.length : !!fleet.error;
@@ -74,7 +71,7 @@ export function Settings({
       await portalWrite(base, "DELETE", "/api/owner/identities/telegram");
       toast.success("Owner reset. The next Telegram pairing sets the new owner.");
     } finally {
-      setTick((n) => n + 1);
+      live.refresh();
     }
   };
   return (
@@ -114,7 +111,7 @@ export function Settings({
       ) : (
         <RuntimesByNode base={base} fleet={fleet} controls={runtimes} />
       )}
-      <Rules base={base} revision={revision} fleet={fleet} views={views} botNodes={placed} />
+      <Rules base={base} fleet={fleet} views={views} botNodes={placed} />
       <Panel aria-label="Owner">
         <PanelHead
           label={
