@@ -304,7 +304,7 @@ describe("HUD: no runtime on this Mac", () => {
     await user.click(within(banner).getByRole("button", { name: "Connect runtime ↗" }));
     await eventually(() => {
       const mount = api.calls.find((c) => c.method === "browserMount");
-      expect(mount?.args[1]).toMatchObject({ url: "http://127.0.0.1:8790/runtimes" });
+      expect(mount?.args[1]).toMatchObject({ url: "http://127.0.0.1:8790/settings?section=runtimes" });
     });
     expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(0);
   });
