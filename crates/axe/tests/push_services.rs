@@ -233,6 +233,30 @@ impl Rig {
     }
 }
 
+/// What a killed node leaves running: it would outlive the test, and keep
+/// every file it inherited open (a build lock).
+impl Drop for Rig {
+    fn drop(&mut self) {
+        for f in std::fs::read_dir(&self.base)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = f.file_name().to_string_lossy().to_string();
+            if name != "runs" && !name.ends_with(".starts") {
+                continue;
+            }
+            let pids = std::fs::read_to_string(f.path()).unwrap_or_default();
+            for pid in pids.split_whitespace().filter_map(|w| w.parse().ok()) {
+                let cmd = std::fs::read(format!("/proc/{pid}/cmdline"));
+                if cmd.is_ok_and(|c| c == b"sleep\x00300\x00") {
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+            }
+        }
+    }
+}
+
 /// A server on `base` whose bots (agent `botrun`) work until stopped.
 fn serve(base: &Path, env: &[(&str, &str)]) -> Server {
     let cfg = config(base, "server");
