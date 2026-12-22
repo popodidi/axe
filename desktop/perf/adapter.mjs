@@ -99,6 +99,9 @@ function computeStats(values) {
 // between identical runs.
 const LATENCY_EXTRA_WINDOWS = 3;
 
+// Chat switches per window after both chats were shown (renderer_revisit_script_ms).
+const REVISIT_SWITCHES = 8;
+
 function linearSlope(xs, ys) {
   const n = xs.length;
   if (n < 2) return 0;
@@ -622,12 +625,45 @@ async function readAppMetrics(app) {
   );
 }
 
+// Resolves once the primary pane's message count has held for two frames (a
+// chat's history fills in a chunk per frame), or after about two seconds.
+async function settleChat(page) {
+  await page.evaluate(
+    () =>
+      new Promise((done) => {
+        const count = () => document.querySelectorAll('[data-pane="primary"] article').length;
+        let last = -1;
+        let held = 0;
+        let frames = 0;
+        const tick = () => {
+          const n = count();
+          held = n === last ? held + 1 : 0;
+          last = n;
+          frames += 1;
+          if (held >= 2 || frames >= 120) done(n);
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+}
+
 async function drainPageObservers(page) {
   return page.evaluate(() => {
     const p = window.__axePerf;
     if (!p) return { loafs: [], events: [] };
     return { loafs: p.loafs.splice(0), events: p.events.splice(0) };
   });
+}
+
+// The bot whose chat is on screen, read from the chat switcher's label. The
+// typing workload streams into it so the stream is rendered while measured.
+async function visibleChatBot(page, chats) {
+  const switcher = page.getByRole("button", { name: /^Switch chat \(current: / }).first();
+  const label = (await switcher.getAttribute("aria-label", { timeout: 10_000 })) || "";
+  const name = /\(current: (.+)\)$/.exec(label)?.[1];
+  if (!name || !chats[name]) throw new Error(`visible chat not recognized from switcher label ${JSON.stringify(label)}`);
+  return name;
 }
 
 async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = false, cycles = 12, idleSeconds = 15, windowOnly = false }) {
@@ -637,17 +673,20 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
   const mainDriftWindowMax = [];
   const ipcBatchSamples = [];
   const loafDurations = [];
+  const revisitScriptMs = [];
   const inputDelays = [];
 
-  // 1. Typing under concurrent live WebSocket bot stream (+ Main-loop drift & local IPC batch probes)
-  progress(`${mode}: typing`);
+  // 1. Typing under concurrent live WebSocket bot stream into the visible chat
+  // (+ Main-loop drift & local IPC batch probes)
+  const visibleBot = await visibleChatBot(ctx.page, scratch.chats);
+  progress(`${mode}: typing under a stream into ${visibleBot}`);
   let streamSeq = 0;
   let streamActive = true;
   const streamLoop = (async () => {
     while (streamActive) {
       streamSeq += 1;
       try {
-        await scratch.postBotStreamChunk("cos", streamSeq);
+        await scratch.postBotStreamChunk(visibleBot, streamSeq);
       } catch {
         // ignore if closing
       }
@@ -791,8 +830,26 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
       });
     }
   }
+  // 2b. Revisit switches: both chats were shown above, so each switch here
+  // re-renders a chat already rendered. Each one's renderer script time runs
+  // from before the switch until the chat's messages stop changing. They come
+  // after the drain (their frames are dropped), so renderer_loaf_ms and
+  // input_delay_ms keep the same samples.
+  if (mode !== "control") {
+    progress(`${mode}: revisit switches`);
+    for (let i = 0; i < REVISIT_SWITCHES; i++) {
+      const targetBot = i % 2 === 0 ? "ops" : "cos";
+      const before = await readPerfMetrics(ctx.cdp);
+      await executeAction(ctx, { actionId: `chat:revisit:${targetBot}`, type: "switch_chat", botName: targetBot });
+      await settleChat(ctx.page);
+      const after = await readPerfMetrics(ctx.cdp);
+      revisitScriptMs.push(Number(((after.ScriptDuration - before.ScriptDuration) * 1000).toFixed(3)));
+    }
+    await drainPageObservers(ctx.page);
+  }
+
   // An extra renderer-latency window needs only the typing and chat steps above.
-  if (windowOnly) return { actions, observations, rendererLatency: { loafDurations, inputDelays } };
+  if (windowOnly) return { actions, observations, rendererLatency: { loafDurations, revisitScriptMs, inputDelays } };
 
   // 3. Repeated mount/unmount cycles (Cmd/Ctrl+K + thread pane) with boundary GC ONLY
   progress(`${mode}: mount cycles`);
@@ -930,7 +987,7 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
     cycleSnapshots,
     idleReport,
     mainLoopAndIpc,
-    rendererLatency: { loafDurations, inputDelays },
+    rendererLatency: { loafDurations, revisitScriptMs, inputDelays },
   };
 }
 
@@ -971,13 +1028,14 @@ export async function replay(recipe) {
         }
       }
 
+      const visibleBot = await visibleChatBot(ctx.page, scratch.chats);
       let active = true;
       let seq = 1000 + r * 100;
       const streamLoop = (async () => {
         while (active) {
           seq += 1;
           try {
-            await scratch.postBotStreamChunk("cos", seq);
+            await scratch.postBotStreamChunk(visibleBot, seq);
           } catch {
             // ignore
           }
@@ -1398,6 +1456,13 @@ async function runFullProfile(opts) {
     // jumps between the short and long frame groups with their mix.
     const windowMedians = latencyWindows.map((w) => (w.loafDurations.length ? computeStats(w.loafDurations).median : 0));
     const loafStats = { ...computeStats(windowMedians), window_medians: windowMedians };
+    // renderer_revisit_script_ms is the same estimator over the revisit
+    // switches: each window's median renderer script time per switch, then the
+    // median of the windows. A render that stops reusing work for a chat it
+    // already showed (such as a markdown re-parse, #694) shows here, even when a
+    // chunked render keeps every frame under the 50 ms long-frame line.
+    const revisitMedians = latencyWindows.map((w) => (w.revisitScriptMs.length ? computeStats(w.revisitScriptMs).median : 0));
+    const revisitStats = { ...computeStats(revisitMedians), window_medians: revisitMedians };
     const inputDelays = latencyWindows.flatMap((w) => w.inputDelays);
     const inputDelayStats = inputDelays.length ? computeStats(inputDelays) : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
 
@@ -1473,6 +1538,12 @@ async function runFullProfile(opts) {
           unit: "ms",
           median: loafStats.median,
           stats: loafStats,
+        },
+        renderer_revisit_script_ms: {
+          status: "available",
+          unit: "ms",
+          median: revisitStats.median,
+          stats: revisitStats,
         },
         input_delay_ms: {
           status: "available",

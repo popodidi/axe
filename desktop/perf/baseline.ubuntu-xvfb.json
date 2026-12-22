@@ -60,6 +60,16 @@
       "noise_floor": 90.0,
       "min_sample_n": 1
     },
+    "renderer_revisit_script_ms": {
+      "status": "informational",
+      "unit": "ms",
+      "baseline_median": 54.0,
+      "abs_delta_threshold": 10.0,
+      "rel_delta_pct": 25.0,
+      "noise_floor": 0.0,
+      "min_sample_n": 1,
+      "calibration_note": "Provisional (local xvfb runs 53.5, 54.7, 53.5 ms) until hosted calibration: renderer script time per chat switch back to a chat already shown, median of the four windows' medians over 8 switches each. Recorded, not blocking, until >=3 hosted calibration probe runs set its baseline."
+    },
     "idle_cpu_pct": {
       "status": "blocking",
       "unit": "pct_of_1_core",
