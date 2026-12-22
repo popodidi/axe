@@ -64,6 +64,22 @@ node restart. A node without the capability (an older release, or
 `push_dispatch = false`) keeps polling, and the server keeps pushed work
 out of its polls.
 
+**Services and voice over the link.** The server pushes such a node the
+rest of its work the same way, and the node polls for nothing: its services
+(`services`, the whole numbered list, when a declaration, a binding, a
+lease or a token setting changes) and each voice message queued for a live
+bot run (`voices`). The node writes only status, when it changes: what its
+services do (`service_status`, which names the last list it applied) and
+its admission report, sent also with each CPU and memory sample
+(`[node_metrics] sample_seconds`). Every (re)connect is one full sync:
+services, queued voice messages, pending stops and the node's status, so a
+change made while the link was down is not lost. The server renews the
+node's bot and service leases just before each frame it sends, at least
+every 10 s, so a lease always outlasts the node's 45 s self-fence; a moved
+service's lease goes to its new node only once the old one applied the last
+list and stopped it (`service::Pushed`, `lease::renew`, `push_work` in
+`server/scheduler.rs`).
+
 **Tuple routing.** A rule picks an ordered list of (node, runtime) tuples,
 and work runs on the first usable one (`crates/axe-core/src/placement.rs`:
 `Plan`, `tuples`, `walk`; the scheduler in `axe-server`

@@ -513,7 +513,7 @@ impl Store {
         };
         std::thread::spawn(move || {
             let mut first = true;
-            while !stop.load(Ordering::SeqCst) {
+            while !stop.load(Ordering::SeqCst) && !push.closed.load(Ordering::SeqCst) {
                 let result = (|| -> Result<()> {
                     let client = control.clone();
                     let (id, generation) = {
@@ -556,6 +556,9 @@ impl Store {
                         );
                     }
                     push.on.store(pushed, Ordering::SeqCst);
+                    // A server before v0.17 pushes no services: poll them.
+                    push.full
+                        .store(registered["push_services"] == true, Ordering::SeqCst);
                     set_drain(&server_drain, ServerDrain::of(&registered));
                     // A server before per-node models says nothing.
                     if let Some(m) = registered.get("stt_model") {
@@ -654,7 +657,8 @@ impl Store {
                     }
                     let mut last = std::time::Instant::now();
                     let mut reported = std::time::Instant::now();
-                    while !stop.load(Ordering::SeqCst) {
+                    // At a stop it stays until the node loop said its last word.
+                    while !push.ending(&stop) {
                         // Every so often on a live link, its open task runs
                         // again: a run whose end the server never took (a
                         // refused or lost `finish`) ends `reconciled` there
@@ -663,8 +667,9 @@ impl Store {
                             reported = std::time::Instant::now();
                             push.send(crate::push::open_runs_frame(frame()));
                         }
-                        for frame in push.take_outbox() {
+                        while let Some(frame) = push.next_out() {
                             ws.send(tungstenite::Message::text(frame.to_string()))?;
+                            push.pop_out();
                         }
                         let message = match ws.read() {
                             Ok(m) => m,
@@ -709,7 +714,8 @@ impl Store {
                         // `*_meta` returns the files recorded beside the log instead.
                         let kind = q["kind"].as_str().unwrap_or_default();
                         // Pushed work: the node loop claims it and answers.
-                        if matches!(kind, "dispatch_task" | "dispatch_bot") && push.on() {
+                        let work = matches!(kind, "dispatch_task" | "dispatch_bot");
+                        if work && push.on() && !stop.load(Ordering::SeqCst) {
                             push.inbox.lock().unwrap().push_back(crate::push::Dispatch {
                                 rid: q["rid"].clone(),
                                 kind: kind.to_string(),
@@ -719,8 +725,21 @@ impl Store {
                             });
                             continue;
                         }
-                        let response = if matches!(kind, "dispatch_task" | "dispatch_bot") {
-                            json!({"status": "busy"})
+                        let response = if work {
+                            let stopping = stop.load(Ordering::SeqCst);
+                            json!({"status": if stopping { "draining" } else { "busy" }})
+                        } else if kind == "services" {
+                            // Whole: only the last one counts.
+                            *push.services.lock().unwrap() = Some(crate::push::Declared {
+                                seq: q["seq"].as_u64().unwrap_or_default(),
+                                services: serde_json::from_value(q["services"].clone())?,
+                            });
+                            json!({"ok": true})
+                        } else if kind == "voices" {
+                            let voices: Vec<crate::bot::QueuedVoice> =
+                                serde_json::from_value(q["voices"].clone())?;
+                            push.voices.lock().unwrap().extend(voices);
+                            json!({"ok": true})
                         } else if kind == "cancel_run" {
                             let run = q["run"].as_i64().unwrap_or_default();
                             let reason = q["reason"].as_str().unwrap_or("stop").to_string();
@@ -835,8 +854,30 @@ impl Store {
                         }
                         ws.send(tungstenite::Message::text(response.to_string()))?;
                     }
+                    // What is still queued, then a close the server answers
+                    // once it read all of it.
+                    while let Some(frame) = push.next_out() {
+                        ws.send(tungstenite::Message::text(frame.to_string()))?;
+                        push.pop_out();
+                    }
+                    ws.close(None)?;
+                    let end = std::time::Instant::now() + Duration::from_secs(2);
+                    while std::time::Instant::now() < end {
+                        match ws.read() {
+                            Err(tungstenite::Error::Io(e))
+                                if matches!(
+                                    e.kind(),
+                                    std::io::ErrorKind::WouldBlock
+                                        | std::io::ErrorKind::TimedOut
+                                        | std::io::ErrorKind::Interrupted
+                                ) => {}
+                            Err(_) => break,
+                            Ok(_) => {}
+                        }
+                    }
                     Ok(())
                 })();
+                push.linked.store(false, Ordering::SeqCst);
                 if let Err(e) = result {
                     if first {
                         let _ = ready_tx.send(Err(e.to_string()));

@@ -245,8 +245,8 @@ before a self-upgrade to a build that does not: `false` waits for every
 task and bot run, `true` aborts unprotected task runs after
 `drain_abort_seconds` and waits only for protected ones, as a rollout drain
 does. `axe mono` never upgrades itself. `push_dispatch` (`true`) asks
-the server to push work to the node over its link instead of the node
-polling for it ([Push dispatch](../concepts/architecture.md)); a server
+the server to push work (tasks, bot runs, stops, services, voice messages)
+to the node over its link instead of the node polling for it ([Push dispatch](../concepts/architecture.md)); a server
 without push keeps the node polling, and `false` keeps it polling always.
 
 ```toml

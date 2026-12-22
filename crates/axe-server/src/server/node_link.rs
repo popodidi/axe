@@ -169,6 +169,27 @@ pub(super) fn submit(
         .map_err(|_| Refused::Busy)
 }
 
+/// Queues `query` for node `node` if its link is still `connection`; the
+/// reply says nothing.
+pub(super) fn submit_on(
+    st: &State,
+    node: &str,
+    connection: &str,
+    query: serde_json::Value,
+) -> std::result::Result<(), Refused> {
+    let relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
+    let slot = relay
+        .get(node)
+        .filter(|s| s.connection == connection)
+        .ok_or(Refused::Unavailable)?;
+    slot.sender
+        .try_send(Job {
+            query,
+            reply: Box::new(|_| {}),
+        })
+        .map_err(|_| Refused::Busy)
+}
+
 /// Drops node `id`'s link (`axe node rm`): its relay ends at once.
 pub(super) fn kick(st: &State, id: &str) {
     st.relay
@@ -186,7 +207,7 @@ const IN_FLIGHT: usize = 256;
 /// A heartbeat goes out after this long without a job, and the node's
 /// reply (to any query) must come within it.
 const IDLE: Duration = Duration::from_secs(10);
-/// A multiplexed link renews the node's lease and re-reads its pending
+/// A multiplexed link renews the node's leases and re-reads its pending
 /// aborts at most this often (a lockstep link does both per query).
 const REFRESH: Duration = Duration::from_millis(500);
 
@@ -304,6 +325,10 @@ struct Link {
     /// The dialling process (`?instance=`).
     instance: Option<String>,
     accept: String,
+    /// Whose work its credential runs.
+    scope: axe_core::node_bind::Scope,
+    /// This connection's id ([`Slot::connection`]).
+    connection: String,
 }
 
 /// How long a live link has to answer the probe a second connection for
@@ -398,6 +423,9 @@ fn handshake(st: &State, req: &Request) -> Result<Link> {
         .context("missing generation")?
         .to_string();
     remote::heartbeat(&st.conn(), &id, &generation)?;
+    // Its answer is the first the node hears of the server: its self-fence
+    // counts from it.
+    renew(st, &id)?;
     let key = req
         .headers
         .get("sec-websocket-key")
@@ -412,8 +440,10 @@ fn handshake(st: &State, req: &Request) -> Result<Link> {
         bail!("invalid websocket upgrade");
     }
     Ok(Link {
+        scope: access::node_scope(st, req, &id)?,
         id,
         generation,
+        connection: uuid::Uuid::new_v4().to_string(),
         instance: req.query("instance").map(str::to_string),
         accept: tungstenite::handshake::derive_accept_key(key.as_bytes()),
     })
@@ -436,17 +466,26 @@ where
 {
     let mux = relay_ids(st, &link.id);
     let (sender, receiver) = mpsc::channel::<Job>(if mux { MUX_QUEUE } else { QUEUE });
-    let connection = uuid::Uuid::new_v4().to_string();
-    st.relay.lock().unwrap_or_else(|e| e.into_inner()).insert(
-        link.id.clone(),
-        Slot {
-            connection: connection.clone(),
-            instance: link.instance.clone(),
-            sender,
-        },
-    );
-    // A push node gets work again once it tells its room (`scheduler.rs`).
-    st.push.notify();
+    {
+        // Together: work the scheduler marks as sent on this link goes out
+        // on it (`submit_on`).
+        let mut relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
+        relay.insert(
+            link.id.clone(),
+            Slot {
+                connection: link.connection.clone(),
+                instance: link.instance.clone(),
+                sender,
+            },
+        );
+        // A push node gets work again once it tells its room (`scheduler.rs`).
+        st.push.connected(
+            &link.id,
+            &link.connection,
+            &link.generation,
+            link.scope.clone(),
+        );
+    }
     st.changes.bump(&Topics::of([Topic::Node]));
     let result = if mux {
         multiplexed(st, ws, link, receiver, stop).await
@@ -456,11 +495,11 @@ where
     let mut relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
     if relay
         .get(&link.id)
-        .is_some_and(|s| s.connection == connection)
+        .is_some_and(|s| s.connection == link.connection)
     {
         relay.remove(&link.id);
         drop(relay);
-        st.push.disconnected(&link.id);
+        st.push.disconnected(&link.id, &link.connection);
         st.changes.bump(&Topics::of([Topic::Node]));
     }
     result
@@ -510,6 +549,13 @@ where
     }
 }
 
+/// Renews node `id`'s bot and service leases ([`axe_core::lease::renew`]).
+fn renew(st: &State, id: &str) -> Result<()> {
+    let ttl = axe_core::lease::run_ttl();
+    axe_core::lease::renew(&st.conn(), id, remote::epoch(), ttl)?;
+    Ok(())
+}
+
 /// Whether `query` is a pushed dispatch (`scheduler.rs`): the node answers
 /// it once it claimed the work, which may take longer than a query, so its
 /// reply does not count toward the link's liveness; it lapses after the
@@ -522,12 +568,19 @@ fn patient(query: &serde_json::Value) -> bool {
 }
 
 /// A frame the node sends unasked (no `rid`, store doc §3.4):
-/// `node_telemetry` (its room, at once on a change) and `reattach_runs`
-/// (its open runs after a reconnect). Anything else is an error.
+/// `node_telemetry` (its room, at once on a change), `service_status` (what
+/// its services do, the same) and `reattach_runs` (its open runs after a
+/// reconnect). Anything else is an error.
 fn unasked(st: &Arc<State>, link: &Link, frame: &serde_json::Value) -> Result<()> {
     match frame["kind"].as_str() {
         Some("node_telemetry") => {
-            st.push.telemetry(&link.id, &frame["telemetry"]);
+            st.push
+                .telemetry(&link.id, &link.connection, &frame["telemetry"]);
+            Ok(())
+        }
+        Some("service_status") => {
+            let r = serde_json::from_value(frame.clone()).context("a service_status frame")?;
+            st.push.service_status(&link.id, &link.connection, r);
             Ok(())
         }
         Some("reattach_runs") => db(|| super::scheduler::reattach(st, &link.id, frame)),
@@ -557,7 +610,8 @@ where
     let offer_ttl = Duration::from_secs(axe_core::lease::dispatch_ttl() as u64);
     let mut rid: u64 = 0;
     let mut sent = Instant::now();
-    // The last lease renewal and aborts read; `None`: due now.
+    // The last heartbeat, lease renewal and aborts read; `None`: due now.
+    let mut beat: Option<Instant> = None;
     let mut renewed: Option<Instant> = None;
     let mut read: Option<Instant> = None;
     loop {
@@ -590,18 +644,17 @@ where
                 };
                 offers.remove(&id);
                 if let Some((_, job)) = pending.remove(&id) {
-                    if renewed.is_none_or(|t| t.elapsed() >= REFRESH) {
+                    if beat.is_none_or(|t| t.elapsed() >= REFRESH) {
                         db(|| remote::heartbeat(&st.conn(), &link.id, &link.generation))?;
-                        // Its running bot leases last while it answers (OD-5).
-                        db(|| {
-                            axe_core::lease::renew(
-                                &st.conn(),
-                                &link.id,
-                                remote::epoch(),
-                                axe_core::lease::run_ttl(),
-                            )
-                        })?;
-                        renewed = Some(Instant::now());
+                        // It reports its state only when that changes: its
+                        // last report holds while it answers.
+                        if st.push.reports(&link.id) {
+                            let mut a = st.admission.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some((_, at)) = a.get_mut(&link.id) {
+                                *at = Instant::now();
+                            }
+                        }
+                        beat = Some(Instant::now());
                     }
                     if let Some(job) = job {
                         (job.reply)(response);
@@ -642,6 +695,12 @@ where
             read = Some(Instant::now());
         }
         query["dispatcher_generation"] = json!(link.generation);
+        // The node's bot and service leases outlast what it hears of the
+        // server (OD-5): renewed before each frame, not on its reply.
+        if renewed.is_none_or(|t| t.elapsed() >= REFRESH) {
+            db(|| renew(st, &link.id))?;
+            renewed = Some(Instant::now());
+        }
         rid += 1;
         query["rid"] = json!(rid);
         tokio::time::timeout(IO_TIMEOUT, sink.send(Message::text(query.to_string())))

@@ -111,7 +111,7 @@ The tunnel keeps one id, and so one address, for as long as the service
 declares it: a restart, a changed definition, `axe service stop` and
 `start`, a node restart or a node away for a while all keep it, so a link
 sent in chat stays good. It is open while the service is on (the server
-renews it as the node reports the service), closed while the service is
+renews it while the node is connected), closed while the service is
 stopped, and closed for good with `axe service rm` or a `set` without
 `--tunnel` (a later `--tunnel` gets a new address). The service gets the
 address as `AXE_TUNNEL_URL` (such as `https://t-<id>.<domain>/`); `axe service set`,

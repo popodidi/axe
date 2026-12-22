@@ -330,6 +330,7 @@ impl Rig {
         let leases = Leases {
             fences,
             aware: true,
+            unsettled: false,
         };
         let decls = service::sync(
             &mut self.conn,

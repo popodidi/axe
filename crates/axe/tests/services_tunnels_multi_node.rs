@@ -617,7 +617,7 @@ fn a_node_cut_off_from_the_server_fences_its_multi_node_services() {
             ("AXE_CONFIG", node_cfg.to_str().unwrap()),
             ("AXE_TOKEN", &ka),
             ("HOME", home.to_str().unwrap()),
-            ("AXE_SELF_FENCE_SECONDS", "3"),
+            ("AXE_SELF_FENCE_SECONDS", "15"),
         ],
     );
     let pid = |name: &str| -> Option<i32> {
@@ -641,7 +641,7 @@ fn a_node_cut_off_from_the_server_fences_its_multi_node_services() {
     let server = srv.child.id() as i32;
     unsafe { libc::kill(server, libc::SIGSTOP) };
     let fenced = {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(35);
         while alive(xs) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
         }

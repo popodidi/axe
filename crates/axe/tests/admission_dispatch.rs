@@ -262,8 +262,9 @@ fn gated_work_stays_pending_unclaimed_and_resumes_oldest_first() {
         (true.into(), false.into())
     );
     assert_eq!(served["reason"], v["reason"]);
+    // It said so when it changed; its link keeps the report fresh since.
     assert!(
-        served["report_age_seconds"].as_u64().unwrap() <= 1,
+        served["report_age_seconds"].as_u64().unwrap() <= 15,
         "{served}"
     );
 

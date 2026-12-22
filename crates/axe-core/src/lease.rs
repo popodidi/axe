@@ -16,7 +16,7 @@
 //!   fence ([`take`]). A task lease then lasts as long as the node's claim
 //!   on the task or its open run: it never lapses into failover (a protected deploy must
 //!   not be cut off by a network blip). A bot-context lease with a live run
-//!   is renewed while the node's link answers ([`renew`]); past its expiry
+//!   is renewed while the node's link is up ([`renew`]); past its expiry
 //!   the run is fenced ([`sweep`]): it ends `fenced`, its token is revoked
 //!   and its wakes go back to the queue for the next dispatch.
 //!
@@ -33,7 +33,8 @@ pub const TASK: &str = "task";
 pub const BOT: &str = "bot_context";
 /// A service (`work_id` = its name; store doc
 /// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md, ST-2 B): the
-/// node that runs it holds it while its reports renew it ([`hold_service`]).
+/// node that runs it holds it while its link (or, for a node that polls,
+/// its reports) renews it ([`renew`], [`hold_service`]).
 pub const SERVICE: &str = "service";
 
 /// Seconds an offered lease waits for the node to take it.
@@ -311,13 +312,17 @@ pub fn settle_context(conn: &Connection, ctx: i64) -> Result<()> {
     Ok(())
 }
 
-/// Node `node`'s link answered at `now`: each of its running bot leases
-/// with a live run lasts another `ttl` seconds. Returns how many.
+/// The server is about to send node `node` something on its live link at
+/// `now`: each of its running bot leases with a live run, and each of its
+/// service leases, lasts another `ttl` seconds. Renewed before the frame
+/// goes out, so a lease always outlasts the node's self-fence, which counts
+/// from the last frame it heard. Returns how many.
 pub fn renew(conn: &Connection, node: &str, now: i64, ttl: i64) -> Result<usize> {
     Ok(conn.execute(
         &format!(
             "UPDATE work_leases AS l SET expires_at=?2 WHERE l.node_id=?1
-              AND l.work_kind='bot_context' AND l.state='running' AND {BOT_LIVE}"
+              AND l.state='running' AND (l.work_kind='service'
+                OR (l.work_kind='bot_context' AND {BOT_LIVE}))"
         ),
         params![node, now + ttl],
     )?)

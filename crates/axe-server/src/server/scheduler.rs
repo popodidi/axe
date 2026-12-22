@@ -29,6 +29,14 @@
 //! parity). A connected pull node reached in the walk pulls the work
 //! itself: the walk stops there (OD-6 dual mode).
 //!
+//! It also pushes what a node runs besides ([`push_work`]): the services
+//! declared to it (`services`, whole and numbered) and the voice messages
+//! queued for its live bot runs (`voices`). A node that says what its
+//! services do on its link (`service_status`: on each (re)connect, on a
+//! change and after applying a push) polls neither; the first word on a
+//! new link starts a full sync, so nothing pushed while it was down is
+//! lost.
+//!
 //! The scheduler is one thread: a pass on each signal ([`Push::notify`]:
 //! a node registers, connects, sends telemetry or answers an offer; the
 //! database changes), else every [`TICK`] while a push node is connected
@@ -39,12 +47,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use axe_core::lease::{self, Attached};
-use axe_core::node_bind;
+use axe_core::node_bind::{self, Scope};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{node_link, reading, State};
 use crate::remote;
+use crate::service;
 
 /// A pass at least this often while a push node is connected: bot wakes
 /// fall due by the clock (a quiet window, a scheduled wake), as the node's
@@ -77,13 +86,32 @@ pub(super) struct Telemetry {
     pub bots: bool,
 }
 
+/// What the server knows of one link: a new one per connection.
 #[derive(Default)]
 struct Entry {
+    /// The connection ([`node_link`]) it is about.
+    connection: String,
+    generation: String,
+    /// Whose work the node's credential runs.
+    scope: Option<Scope>,
     telemetry: Option<Telemetry>,
     /// Offers out and not answered: (kind, work).
     offers: HashSet<(String, String)>,
     /// `cancel_run` frames sent: (kind, run).
     cancels: HashSet<(String, i64)>,
+    services: service::Pushed,
+    /// When its services are next synced ([`push_work`]).
+    services_due: Option<Instant>,
+    /// Voice messages sent and still without a transcript: (run, wake).
+    voices: HashSet<(i64, i64)>,
+}
+
+impl Entry {
+    /// The node speaks for its services on this link: it takes them, and
+    /// its voice messages, pushed.
+    fn reports(&self) -> bool {
+        self.services.speaks()
+    }
 }
 
 /// A node's answer to an offer, applied by the next pass.
@@ -103,6 +131,19 @@ pub(super) struct Push {
     boot: Instant,
     /// When the pinned-offline check (OD-3) last ran.
     stranded_at: Mutex<Option<Instant>>,
+    /// Links that ended with a service report not synced yet (a stopping
+    /// node's last one).
+    ended: Mutex<Vec<(String, Entry)>>,
+    looked: Mutex<Looked>,
+}
+
+/// What [`push_work`] last looked at.
+#[derive(Default)]
+struct Looked {
+    /// The change counter then, and when; `None`: look again now.
+    at: Option<(u64, Instant)>,
+    /// [`service::placement_key`] then.
+    placement: String,
 }
 
 impl Push {
@@ -113,6 +154,8 @@ impl Push {
             signal: (Mutex::new(false), Condvar::new()),
             boot: Instant::now(),
             stranded_at: Mutex::new(None),
+            ended: Mutex::default(),
+            looked: Mutex::default(),
         }
     }
 
@@ -136,21 +179,73 @@ impl Push {
         self.nodes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Node `node` has a new link, `connection`: what went out on an
+    /// earlier one may be lost, so all of it goes out again.
+    pub(super) fn connected(&self, node: &str, connection: &str, generation: &str, scope: Scope) {
+        let entry = Entry {
+            connection: connection.to_string(),
+            generation: generation.to_string(),
+            scope: Some(scope),
+            ..Default::default()
+        };
+        self.entries().insert(node.to_string(), entry);
+        self.look();
+    }
+
+    /// `f` on what the server knows of node `node`'s link `connection`;
+    /// nothing when a newer one replaced it.
+    fn on_link(&self, node: &str, connection: &str, f: impl FnOnce(&mut Entry)) {
+        if let Some(e) = self.entries().get_mut(node) {
+            if e.connection == connection {
+                f(e);
+            }
+        }
+    }
+
     /// Node `node` said how much room it has.
-    pub(super) fn telemetry(&self, node: &str, t: &Value) {
+    pub(super) fn telemetry(&self, node: &str, connection: &str, t: &Value) {
         if let Ok(t) = serde_json::from_value::<Telemetry>(t.clone()) {
-            self.entries()
-                .entry(node.to_string())
-                .or_default()
-                .telemetry = Some(t);
+            self.on_link(node, connection, |e| e.telemetry = Some(t));
             self.notify();
         }
     }
 
-    /// Node `node`'s link ended: nothing more goes to it until it is back
-    /// and says how much room it has.
-    pub(super) fn disconnected(&self, node: &str) {
-        self.entries().remove(node);
+    /// Node `node` said what its services do.
+    pub(super) fn service_status(&self, node: &str, connection: &str, r: service::Report) {
+        self.on_link(node, connection, |e| {
+            if !e.reports() {
+                self.looked.lock().unwrap_or_else(|e| e.into_inner()).at = None;
+            }
+            e.services.told(r);
+            e.services_due = Some(Instant::now());
+        });
+        self.notify();
+    }
+
+    /// Whether node `node` says what its services do on its link.
+    pub(super) fn reports(&self, node: &str) -> bool {
+        self.entries().get(node).is_some_and(Entry::reports)
+    }
+
+    /// Node `node`'s link `connection` ended: nothing more goes to it
+    /// until it is back and says how much room it has.
+    pub(super) fn disconnected(&self, node: &str, connection: &str) {
+        {
+            let mut nodes = self.entries();
+            if nodes.get(node).is_some_and(|e| e.connection == connection) {
+                let e = nodes.remove(node).expect("the entry just read");
+                if e.reports() && e.services_due.is_some_and(|t| t <= Instant::now()) {
+                    let mut ended = self.ended.lock().unwrap_or_else(|e| e.into_inner());
+                    ended.push((node.to_string(), e));
+                }
+            }
+        }
+        self.notify();
+    }
+
+    /// The next pass looks for work to push, whatever changed.
+    fn look(&self) {
+        self.looked.lock().unwrap_or_else(|e| e.into_inner()).at = None;
         self.notify();
     }
 
@@ -162,10 +257,11 @@ impl Push {
     fn answered(&self, a: Answer, telemetry: Option<&Value>) {
         {
             let mut nodes = self.entries();
-            let e = nodes.entry(a.node.clone()).or_default();
-            e.offers.remove(&(a.kind.clone(), a.work.clone()));
-            if let Some(t) = telemetry.and_then(|t| serde_json::from_value(t.clone()).ok()) {
-                e.telemetry = Some(t);
+            if let Some(e) = nodes.get_mut(&a.node) {
+                e.offers.remove(&(a.kind.clone(), a.work.clone()));
+                if let Some(t) = telemetry.and_then(|t| serde_json::from_value(t.clone()).ok()) {
+                    e.telemetry = Some(t);
+                }
             }
         }
         self.answers
@@ -222,8 +318,9 @@ fn cancel(st: &Arc<State>, node: &str, kind: &str, run: i64, reason: &str) {
 }
 
 /// One pass: apply offer answers, expire leases (fencing bot runs past
-/// theirs once the reattach grace is over), offer ready work to push
-/// nodes with room, and push stops, pauses and aborts.
+/// theirs once the reattach grace is over), push services and voice
+/// messages, offer ready work to push nodes with room, and push stops,
+/// pauses and aborts.
 pub(super) fn pass(st: &Arc<State>) -> Result<()> {
     let now = remote::epoch();
     let answers = std::mem::take(&mut *st.push.answers.lock().unwrap_or_else(|e| e.into_inner()));
@@ -252,12 +349,192 @@ pub(super) fn pass(st: &Arc<State>) -> Result<()> {
         cancel(st, &f.node, "bot", f.run, "fenced");
     }
     escalate_stranded(st, now)?;
+    push_work(st)?;
     let nodes = push_nodes(st);
     if nodes.is_empty() {
         return Ok(());
     }
     offer_ready(st, &nodes, now)?;
     push_cancels(st, &nodes)?;
+    Ok(())
+}
+
+/// [`push_work`] looks at the database at least this often, for what
+/// changes without an announcement.
+const LOOK: Duration = Duration::from_secs(5);
+
+/// How often a node's services are synced when nothing changed: it renews
+/// their tunnels ([`service::sync`]), well within their life.
+fn services_every(st: &State) -> Duration {
+    Duration::from_secs((st.cfg.tunnels.default_ttl_seconds / 4).clamp(1, 30))
+}
+
+/// Syncs the services of each node that said something new of them, or of
+/// all when a declaration, a binding or a lease moved, and pushes a node
+/// its declarations when they differ from the last it got (`services`);
+/// pushes the voice messages queued for its live bot runs (`voices`).
+fn push_work(st: &Arc<State>) -> Result<()> {
+    let ended = std::mem::take(&mut *st.push.ended.lock().unwrap_or_else(|e| e.into_inner()));
+    for (node, e) in ended {
+        if let (Some((statuses, leases)), Some(scope)) = (e.services.reported(), &e.scope) {
+            if let Err(e) = sync_services(st, &node, &e.generation, &statuses, &leases, scope) {
+                axe_core::warn!("axe server: node {node}: last services report: {e:#}");
+            }
+        }
+    }
+    if !st.push.entries().values().any(Entry::reports) {
+        return Ok(());
+    }
+    let seq = st.changes.current();
+    let look = {
+        let mut l = st.push.looked.lock().unwrap_or_else(|e| e.into_inner());
+        let due = l.at.is_none_or(|(s, t)| s != seq || t.elapsed() >= LOOK);
+        if due {
+            l.at = Some((seq, Instant::now()));
+        }
+        due
+    };
+    if look {
+        let key = reading(|| service::placement_key(&st.conn()))?;
+        let mut l = st.push.looked.lock().unwrap_or_else(|e| e.into_inner());
+        if l.placement != key {
+            l.placement = key;
+            drop(l);
+            for e in st.push.entries().values_mut() {
+                e.services_due = Some(Instant::now());
+            }
+        }
+    }
+    // A node's trouble (a stale generation, a full queue) is its own.
+    let nodes: Vec<String> = st
+        .push
+        .entries()
+        .iter()
+        .filter(|(_, e)| e.reports())
+        .map(|(n, _)| n.clone())
+        .collect();
+    for node in nodes {
+        if let Err(e) = push_services(st, &node) {
+            axe_core::warn!("axe server: node {node}: services: {e:#}");
+        }
+        if look {
+            if let Err(e) = push_voices(st, &node) {
+                axe_core::warn!("axe server: node {node}: voice messages: {e:#}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One node's part of [`push_work`]: its services.
+fn push_services(st: &Arc<State>, node: &str) -> Result<()> {
+    let (connection, generation, scope, (statuses, leases)) = {
+        let mut nodes = st.push.entries();
+        let Some(e) = nodes.get_mut(node) else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        let (Some(told), Some(scope)) = (e.services.reported(), e.scope.clone()) else {
+            return Ok(());
+        };
+        if e.services_due.is_some_and(|t| t > now) {
+            return Ok(());
+        }
+        // Until this one is through; a failed one is tried again soon.
+        e.services_due = Some(now + LOOK);
+        (e.connection.clone(), e.generation.clone(), scope, told)
+    };
+    let services = sync_services(st, node, &generation, &statuses, &leases, &scope)?;
+    // It may have released a lease another node waits for.
+    st.push.look();
+    let seq = {
+        let mut nodes = st.push.entries();
+        let Some(e) = nodes.get_mut(node).filter(|e| e.connection == connection) else {
+            return Ok(());
+        };
+        if e.services_due.is_some_and(|t| t > Instant::now()) {
+            e.services_due = Some(Instant::now() + services_every(st));
+        }
+        e.services.push(&services)
+    };
+    let Some(seq) = seq else { return Ok(()) };
+    let query = json!({"kind": "services", "seq": seq, "services": services});
+    if node_link::submit_on(st, node, &connection, query).is_ok() {
+        st.push
+            .on_link(node, &connection, |e| e.services.pushed(&services));
+    } else {
+        st.push
+            .on_link(node, &connection, |e| e.services_due = Some(Instant::now()));
+    }
+    Ok(())
+}
+
+/// Node `dispatcher` reported its services `statuses`: applies them
+/// ([`service::sync`]), announces what changed and returns the node's
+/// declarations as it gets them.
+pub(super) fn sync_services(
+    st: &State,
+    dispatcher: &str,
+    generation: &str,
+    statuses: &std::collections::BTreeMap<String, service::Status>,
+    leases: &service::Leases,
+    scope: &Scope,
+) -> Result<Vec<service::Service>> {
+    use axe_core::topic::{Topic, Topics};
+    // Only the services bound to the node and leased to it.
+    let synced = service::sync(
+        &mut st.conn(),
+        dispatcher,
+        generation,
+        statuses,
+        leases,
+        scope,
+        super::service_tunnels(st).as_ref(),
+        remote::epoch(),
+    )?;
+    // A report that changed nothing is silent (`write_topics` names nothing).
+    if synced.changed || synced.tunnels_changed {
+        let mut topics = Topics::of([Topic::Services, Topic::Node]);
+        if synced.tunnels_changed {
+            topics.add(Topic::Tunnels);
+        }
+        st.changes.bump(&topics);
+    }
+    Ok(synced
+        .services
+        .into_iter()
+        .map(|s| super::service_view(st, s))
+        .collect())
+}
+
+/// One node's part of [`push_work`]: each voice message queued for one of
+/// its live bot runs, once per link.
+fn push_voices(st: &Arc<State>, node: &str) -> Result<()> {
+    let Some((connection, generation)) = st
+        .push
+        .entries()
+        .get(node)
+        .map(|e| (e.connection.clone(), e.generation.clone()))
+    else {
+        return Ok(());
+    };
+    let queued = reading(|| axe_core::bot::queued_voices(&st.conn(), node, &generation))?;
+    let wanted: HashSet<(i64, i64)> = queued.iter().map(|v| (v.run, v.wake)).collect();
+    let mut new = Vec::new();
+    st.push.on_link(node, &connection, |e| {
+        e.voices.retain(|v| wanted.contains(v));
+        new = queued;
+        new.retain(|v| !e.voices.contains(&(v.run, v.wake)));
+    });
+    if new.is_empty() {
+        return Ok(());
+    }
+    let query = json!({"kind": "voices", "voices": new});
+    if node_link::submit_on(st, node, &connection, query).is_ok() {
+        st.push.on_link(node, &connection, |e| {
+            e.voices.extend(new.iter().map(|v| (v.run, v.wake)));
+        });
+    }
     Ok(())
 }
 
