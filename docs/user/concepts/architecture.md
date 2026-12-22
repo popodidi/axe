@@ -31,20 +31,19 @@ instead of exiting, and a node that stops before it connects logs why
 runs refuses to start until `axe node --reconcile-note '<note>'` escalates them;
 its error names that command and says whether the server's protocol is newer
 than the node's (then install a matching node first).
-Its read operations (polled every tick) send no change on the stream.
+Its read operations send no change on the stream.
 Worker logs stay on the node host and the server relays reads over the
 node's WebSocket without storing them (`run_log.rs`, `relay_log` in `server.rs`).
-A node that registers with `relay_ids` gets many relayed queries (log
-reads, tunnel opens) at once, each with a request id it echoes; an older
-node gets one at a time (`axe-server` `server/node_link.rs`).
+It relays many queries (log reads, tunnel opens) at once, each with a
+request id the node echoes (`axe-server` `server/node_link.rs`).
 
-**Push dispatch and fencing.** A node that registers with `push_dispatch`
-(and `relay_ids`; `[node] push_dispatch`, on by default) no longer polls
-for work: the server's scheduler (`axe-server` `server/scheduler.rs`)
+**Push dispatch and fencing.** A node never asks for work: the server's
+scheduler (`axe-server` `server/scheduler.rs`)
 offers each ready task or bot wake to the node it is placed on over the
 node's WebSocket (`dispatch_task`, `dispatch_bot`), and the node answers
 `accepted` or why not (`busy`, `draining`, ...) and reports its free slots
-(`node_telemetry`). Each offer takes a lease on the work under a new,
+(`node_telemetry`; `axe node --once` asks for one pass with `node_pass`,
+answered by `pass_done`). Each offer takes a lease on the work under a new,
 ever-increasing fence (`work_leases`, `lease.rs`); the node names that
 fence on every operation of the run and on its run token, and any older
 fence is refused (409 `stale_fence`), so a unit of work never runs on two
@@ -60,12 +59,12 @@ restart, leases are not expired for 60 s while nodes reconnect and report
 their live runs (`reattach_runs`); on every reconnect, and every 5 minutes
 on a live link, the server ends the node's open task runs it no longer
 reports (`reconciled`), so a run end the server never took heals without a
-node restart. A node without the capability (an older release, or
-`push_dispatch = false`) keeps polling, and the server keeps pushed work
-out of its polls.
+node restart. A node from before v0.17 that asks for work instead gets
+HTTP 426 `upgrade_required` and pauses (`server/node_gate.rs`): it finishes
+its runs, gets no new work, and work with another allowed node goes there
+([Upgrade to v0.17](../getting-started/upgrade-to-v0.17.md)).
 
-**Services and voice over the link.** The server pushes such a node the
-rest of its work the same way, and the node polls for nothing: its services
+**Services and voice over the link.** The server pushes the rest of a node's work the same way: its services
 (`services`, the whole numbered list, when a declaration, a binding, a
 lease or a token setting changes) and each voice message queued for a live
 bot run (`voices`). The node writes only status, when it changes: what its
@@ -108,8 +107,8 @@ files stay on the other node), with `$AXE_NODE_PREV` and a prompt notice
 naming the node it left; every run has `$AXE_NODE`. The chosen node gets the
 list projected onto it (`Layers::on` in `runtime_config.rs`) and applies
 runtime health once more (`Dispatcher::pick`). When no tuple is usable, the
-first live node with room holds the work until one is. A connected node that
-polls among them takes the work itself. `axe rule explain --task N | --bot
+first live node with room holds the work until one is.
+`axe rule explain --task N | --bot
 NAME` prints the one list: each tuple with its status (`live`, `offline`,
 `full`, `out`, `filtered`, and why) and the chosen one. A bot on one node
 behaves as before. Schema v63 replaced the earlier two-stage selector
@@ -282,7 +281,7 @@ and at most, or up to 24 h with `--long` and a `--reason`. When it lapses the
 holder (its task or bot) is told (`admission.rs` `check_window`,
 `lapse_note`). For a non-urgent restart, wait for an idle queue without a
 hold and drain only then. The node never exits on version skew: below the
-server's `min_protocol` it pauses claims and keeps its runs, and `[node]
+server's `min_node_protocol` it pauses claims and keeps its runs, and `[node]
 auto_upgrade` lets it drain, fetch the server's build (a GitHub release, or
 the `ghcr.io/popodidi/axe` image of a `main` commit), swap and
 re-exec ([Install](../getting-started/install.md#node-self-upgrade)); its

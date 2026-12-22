@@ -15,7 +15,8 @@ or by its host name when its name is a generated id (a node enrolled
 before it had a name; the node sends its host name when it registers): its state as
 text (*Active*, *Draining*, *Offline* when it is not connected), its
 release (in the danger color when its protocol is below the server's
-`min_protocol`, so the server refuses it until it upgrades; in the warning
+`min_node_protocol`, so it finishes its runs and gets no new work until it is
+upgraded; in the warning
 color when it runs another release than the server), its labels, how many
 bots live on it, the runs it holds open and when it was last seen.
 

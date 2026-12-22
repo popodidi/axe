@@ -155,7 +155,10 @@ fn connect_draining(
     cfg.runtimes.dir = Some(env.dir.path().join("runtimes").display().to_string());
     std::fs::write(&config, toml::to_string(&cfg).unwrap()).unwrap();
     common::test_runtimes(&config);
-    let srv = Server::start_with(env.dir.path(), &config, Some(TOKEN), &[], &[]);
+    // An offer waits for the ones before it, however slow this machine is:
+    // one that lapsed would come again and take another gate reading.
+    let ttl = [("AXE_DISPATCH_TTL_SECONDS", "120")];
+    let srv = Server::start_with(env.dir.path(), &config, Some(TOKEN), &[], &ttl);
     let stop = Arc::new(AtomicBool::new(false));
     let client =
         axe::client::Client::at(srv.url.clone(), "dispatcher".into()).with_token(srv.node_key());

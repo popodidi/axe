@@ -988,6 +988,11 @@ protocol: number,
  */
 min_protocol: number, 
 /**
+ * The oldest level of a node it gives work to ([`MIN_NODE_PROTOCOL`]);
+ * 0 from a server that has no separate one.
+ */
+min_node_protocol?: number, 
+/**
  * Optional features ([`CAPABILITIES`]) and `max_blob_bytes:<n>`;
  * empty from a server before protocol 2.
  */

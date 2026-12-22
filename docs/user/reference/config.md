@@ -114,7 +114,7 @@ node has connected; a draining or removed node has none):
 `silent` when it has not reported for 60 s (or `[server]
 node_silent_seconds`, if shorter), `upgrading` while it reports a
 self-upgrade, `upgrade_required` when it registered below the server's
-`min_protocol` or its self-upgrade failed. Owner alerts name the node
+`min_node_protocol` or its self-upgrade failed. Owner alerts name the node
 (`axe node <id> silent: ...`).
 `axe_replay_rows` counts the replay cache (node operation replies and CLI
 request ids, each kept 1 h and then deleted by the server; no setting), and
@@ -133,7 +133,7 @@ The server tells the owner about its node itself, through its own Telegram
 gateway (the ops bot, else any connected bot; no bot run, so it works while
 the node and every bot are down), one message per event: no node report for
 `[server] node_silent_seconds` (default 600), again at 1 h of silence and
-then every 6 h; the node registered below `min_protocol` and does not
+then every 6 h; the node registered below `min_node_protocol` and does not
 upgrade itself (`auto_upgrade` off, or a node from before protocol levels);
 a self-upgrade failed. One "node back" message follows once the node is
 `ok` again. Nothing is sent before a node has connected. The server keeps
@@ -235,7 +235,7 @@ max_body_bytes = 67108864
 `[node]` (node): whether the node replaces itself with its server's build
 ([Install](../getting-started/install.md#node-self-upgrade)).
 `auto_upgrade` is `"off"` (default: never; below the server's
-`min_protocol` the node pauses claims, keeps its runs and logs once a
+`min_node_protocol` the node pauses claims, keeps its runs and logs once a
 minute `server needs protocol >= M, this node is N: run axe upgrade`),
 `"breaking"` (only when the server needs a newer protocol level) or
 `"match"` (whenever the server's build differs, down as well as up after a
@@ -244,16 +244,12 @@ adopts them. `upgrade_abort_unprotected` (`false`) is the drain policy
 before a self-upgrade to a build that does not: `false` waits for every
 task and bot run, `true` aborts unprotected task runs after
 `drain_abort_seconds` and waits only for protected ones, as a rollout drain
-does. `axe mono` never upgrades itself. `push_dispatch` (`true`) asks
-the server to push work (tasks, bot runs, stops, services, voice messages)
-to the node over its link instead of the node polling for it ([Push dispatch](../concepts/architecture.md)); a server
-without push keeps the node polling, and `false` keeps it polling always.
+does. `axe mono` never upgrades itself.
 
 ```toml
 [node]
 auto_upgrade = "off"               # "off" | "breaking" | "match"
 upgrade_abort_unprotected = false
-push_dispatch = true
 ```
 
 `[upgrade]` (CLI): `channel` is what `axe upgrade` installs and its daily

@@ -148,6 +148,19 @@ pub const REPLAY_SECS: i64 = 3600;
 /// under [`REPLAY_SECS`] covers node and server clock skew.
 pub const REPLAY_GUARD_SECS: i64 = REPLAY_SECS - 600;
 
+/// An operation [`operation`] does not have: a node of another protocol
+/// level asks for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownOperation(pub String);
+
+impl std::fmt::Display for UnknownOperation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown dispatcher operation {}", self.0)
+    }
+}
+
+impl std::error::Error for UnknownOperation {}
+
 /// A node operation resent past [`REPLAY_GUARD_SECS`] with no stored reply:
 /// it may have applied once already, so the node must reconcile (HTTP 409).
 #[derive(Debug)]
@@ -762,7 +775,7 @@ pub fn operation_to(
             node_bind::bind_token(&tx, run, task.is_some(), &scope.node)?;
             json!({ "token": token })
         }
-        _ => bail!("unknown dispatcher operation {op}"),
+        _ => return Err(UnknownOperation(op.to_string()).into()),
     };
     // Writes are replayable after a lost response, for `REPLAY_SECS`. A
     // claimed bot run's reply is rebuilt from the run (`bot::claimed_run`).
@@ -817,7 +830,6 @@ pub fn topics(conn: &Connection, v: &Value) -> Topics {
     }
 }
 
-/// Operations that change nothing; they are neither journaled nor retained.
 /// Operations an outdated node (`version::MIN_NODE_PROTOCOL`) may still send, so it
 /// finishes what it runs (HTTP 426 answers every other one): a run's
 /// progress, finish and drain bookkeeping, a claim given back, and the same
@@ -844,6 +856,7 @@ pub fn journaled(op: &str) -> bool {
     !read_only(op) && !matches!(op, "activity" | "bot_activity" | "run_token")
 }
 
+/// Operations that change nothing; they are neither journaled nor retained.
 pub fn read_only(op: &str) -> bool {
     matches!(
         op,

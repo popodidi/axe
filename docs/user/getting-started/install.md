@@ -171,7 +171,7 @@ server still serves, `GET /api/version`) gets HTTP 426 for any work, prints
 ## Node self-upgrade
 
 The node never exits because its server is newer. Below the server's
-`min_protocol` it pauses: it claims no task and starts no bot run, keeps
+`min_node_protocol` it pauses: it claims no task and starts no bot run, keeps
 every run it has and logs why once a minute; the server tells the owner
 once. `[node] auto_upgrade` ([Configuration](../reference/config.md)) lets
 it replace itself with the server's build instead:
@@ -179,7 +179,7 @@ it replace itself with the server's build instead:
 | `auto_upgrade` | Upgrades when | Use |
 |---|---|---|
 | `off` (default) | Never: a person runs `axe upgrade` on it | A node that changes only when you change it |
-| `breaking` | The server needs a newer protocol level (a 426, or `min_protocol` above the node's) | Never stuck, otherwise left alone |
+| `breaking` | The server needs a newer protocol level (a 426, or `min_node_protocol` above the node's) | Never stuck, otherwise left alone |
 | `match` | The server's build differs from the node's, after every server deploy and after a rollback (it follows the server down) | Node and server always one build: deploying the server is the whole rollout |
 
 The node learns the server's build when it registers (a server restart

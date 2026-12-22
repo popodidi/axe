@@ -4824,7 +4824,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         ("POST", ["api", "dispatcher", "operation"]) => {
             let start = Instant::now();
             let v = req.json::<serde_json::Value>()?;
-            if node_gate::unknown_operation(&v) {
+            if node_gate::unoffered(&v) {
                 if let Some(r) = node_gate::unknown(st, req) {
                     return Ok(r);
                 }
@@ -4835,6 +4835,13 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             });
             let op = v["op"].as_str().unwrap_or("");
             st.metrics.observe_op(op, start, used);
+            if let Err(e) = &result {
+                if e.downcast_ref::<remote::UnknownOperation>().is_some() {
+                    if let Some(r) = node_gate::unknown(st, req) {
+                        return Ok(r);
+                    }
+                }
+            }
             let mut result = result?;
             // Bot claim: attach eligible connected rc clients from the relay's
             // in-memory connection list (no server policy logic, never for tasks).

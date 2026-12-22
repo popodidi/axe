@@ -1191,3 +1191,198 @@ fn channel_rules_place_each_context_of_a_bot() {
     n1.telemetry(0, 1);
     offered(&mut n1, "background", 10).expect("background goes to n1");
 }
+
+/// Registers node `id` as the build before `MIN_NODE_PROTOCOL` does: the
+/// same body from one that polls for its services and from one that is
+/// pushed everything.
+fn register_before(srv: &Server, id: &str, generation: &str) -> Value {
+    post(
+        srv,
+        "/api/dispatcher/register",
+        json!({"id":id,"generation":generation,"protocol":axe::version::FIRST_PUSHED,
+            "relay_ids":true,"push_dispatch":true}),
+    )
+    .unwrap()
+}
+
+/// `GET /api/version`'s `min_protocol` as a node of level `level` reads it.
+fn version_min(srv: &Server, level: u32) -> i64 {
+    let v: Value = ureq::get(&format!("{}/api/version", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .set(axe::version::PROTOCOL_HEADER, &level.to_string())
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    v["min_protocol"].as_i64().unwrap()
+}
+
+fn upgrade_required(r: Result<Value, (u16, String)>) {
+    match r {
+        Err((426, text)) => {
+            let v: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(v["code"], "upgrade_required", "{v}");
+            assert_eq!(v["min_protocol"], axe::version::MIN_NODE_PROTOCOL, "{v}");
+        }
+        other => panic!("expected 426, got {other:?}"),
+    }
+}
+
+/// A node one level below the nodes' minimum that is pushed everything
+/// (it says what its services do on its link) goes on as before.
+#[test]
+fn a_node_of_the_level_before_that_never_polls_is_served() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let reg = register_before(&srv, "n1", "");
+    assert_eq!(reg["push_dispatch"], true, "{reg}");
+    assert_eq!(reg["push_services"], true, "{reg}");
+    assert_eq!(reg["server"]["min_protocol"], 0, "{reg}");
+    let mut n = Node::link(&srv, reg["generation"].as_str().unwrap().into());
+    n.telemetry(1, 0);
+    add_task(&srv);
+    assert!(
+        n.gets("dispatch_task", 2).is_none(),
+        "offered before it showed that it does not poll"
+    );
+    n.send(json!({"kind":"service_status","seq":0,"statuses":{},"fences":{}}));
+    n.telemetry(1, 0);
+    let (f, run) = pushed_run(&srv, &mut n, 1);
+    let token = json!({"run":run,"task":1,"fence":f});
+    assert!(n.op(&srv, "run_token", token).unwrap()["token"].is_string());
+    n.op(&srv, "started", json!({"run":run,"fence":f})).unwrap();
+    assert_eq!(version_min(&srv, axe::version::FIRST_PUSHED), 0);
+    let node = srv.get("/api/nodes")[0].clone();
+    assert_eq!(node["min_protocol"], 0, "{node}");
+}
+
+/// A node that asks for its work (a v0.16 build) after the server's
+/// upgrade: a clean 426 for that, its run finishes, it is offered nothing
+/// and told the minimum it is paused by; the new build on the same machine
+/// goes on under the same identity.
+#[test]
+fn a_node_that_polls_is_paused_until_it_is_upgraded() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let old = axe::version::FIRST_PUSHED;
+    let reg = register_before(&srv, "n1", "");
+    let generation = reg["generation"].as_str().unwrap().to_string();
+    let mut n = Node::link(&srv, generation.clone());
+    // The run it has, from before the server was upgraded.
+    add_task(&srv);
+    let claim = json!({"task":1,"claim":"c1"});
+    let claim = common::dispatched_at(&srv.db, "n1", "claim", claim);
+    n.op(&srv, "claim", claim).unwrap();
+    let body = json!({"task":1,"claim":"c1","agent":"fixture","mode":"new","log":"/unused"});
+    let run = n.op(&srv, "prepare", body).unwrap().as_i64().unwrap();
+    n.telemetry(1, 1);
+
+    let poll = json!({"id":"n1","generation":generation,"statuses":{},"leases":true});
+    upgrade_required(post(&srv, "/api/dispatcher/services", poll));
+    for (op, body) in [
+        ("ready", json!({})),
+        ("bot_ready", json!({})),
+        ("claim", json!({"claim":"c2"})),
+        ("bot_claim", json!({"bot":"b1","claim":"c3"})),
+        // Work it was offered before it showed what it is.
+        ("claim", json!({"task":1,"claim":"c2","fence":1})),
+    ] {
+        upgrade_required(n.op(&srv, op, body));
+    }
+    // Its link is dropped, so that it registers again and learns why.
+    wait("the link is dropped", 10, || n.ws.read().is_err());
+    let reg = register_before(&srv, "n1", &generation);
+    let min = i64::from(axe::version::MIN_NODE_PROTOCOL);
+    assert_eq!(reg["server"]["min_protocol"], min, "{reg}");
+    assert_eq!(version_min(&srv, old), min);
+    // The CLI (no node of its own) and older clients are not held to it.
+    assert_eq!(version_min(&srv, 0), 0);
+    assert!(srv
+        .run(&["rule", "explain", "--task", "1"])
+        .status
+        .success());
+
+    // Its run goes on and finishes; a new task is not offered to it.
+    let mut n = Node::link(&srv, generation.clone());
+    n.telemetry(1, 1);
+    n.op(&srv, "activity", json!({"run":run,"activity":"working"}))
+        .unwrap();
+    let end = json!({"run":run,"code":0,"resumed":false,"note":"exit","event":{}});
+    n.op(&srv, "finish", end).unwrap();
+    assert!(task_run(&srv, run).0, "its run ended");
+    add_task(&srv);
+    assert!(
+        n.gets("dispatch_task", 3).is_none(),
+        "a paused node got work"
+    );
+    let node = srv.get("/api/nodes")[0].clone();
+    assert_eq!(node["min_protocol"], min, "{node}");
+
+    // Upgraded: the same node, and work again at once.
+    let reg = post(
+        &srv,
+        "/api/dispatcher/register",
+        json!({"id":"n1","generation":generation,"relay_ids":true,
+            "protocol":axe::version::PROTOCOL}),
+    )
+    .unwrap();
+    assert_eq!(reg["generation"], generation.as_str(), "{reg}");
+    let mut n = Node::link(&srv, generation);
+    n.telemetry(1, 1);
+    let offer = n.gets("dispatch_task", 15).expect("resumes once upgraded");
+    assert!(offer["fence_token"].as_i64().is_some(), "{offer}");
+    assert_eq!(version_min(&srv, old), 0);
+}
+
+/// Work with a second allowed node goes there while the first is paused:
+/// a fresh task and a bot wake, whatever room the paused node says it has.
+#[test]
+fn work_goes_to_the_other_allowed_node_while_one_is_paused() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let mut n1 = Node::connect_as(&srv, "n1");
+    add_bot(&srv, t.path());
+    let mut n2 = Node::connect_as(&srv, "n2");
+    let allow = ["bot", "set", "b1", "--allow-node", "n2", "--why", "two"];
+    srv.ok(&allow);
+    // n1 goes back to a build that polls.
+    let reg = register_before(&srv, "n1", &n1.generation);
+    assert_eq!(reg["generation"], n1.generation.as_str());
+    let poll = json!({"id":"n1","generation":n1.generation,"statuses":{},"leases":true});
+    upgrade_required(post(&srv, "/api/dispatcher/services", poll));
+    n1 = Node::link_as(&srv, "n1", n1.generation.clone());
+    n1.telemetry(1, 1);
+    n2.telemetry(1, 1);
+    let task = ["task", "add", "--owner", "bot:b1", "--title", "either"];
+    srv.ok(&task);
+    srv.ok(&["bot", "wake", "b1", "--now", "--note", "go"]);
+    let offer = n2.gets("dispatch_bot", 15).expect("the wake goes to n2");
+    assert_eq!(offer["work"]["bot"], "b1", "{offer}");
+    let offer = n2.gets("dispatch_task", 15).expect("the task goes to n2");
+    assert!(offer["work"]["id"].is_i64(), "{offer}");
+    assert!(
+        n1.gets("dispatch_task", 2).is_none(),
+        "a paused node got work"
+    );
+}
+
+/// A config that still names the removed `push_dispatch` settings starts
+/// the node, which says so, and `axe node --once` runs what is ready.
+#[test]
+fn a_config_with_the_removed_setting_still_starts_the_node() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let cfg = config(dir);
+    let mut text = std::fs::read_to_string(&cfg).unwrap();
+    text.push_str("[node]\npush_dispatch = false\n[dispatcher]\npush_dispatch = false\n");
+    std::fs::write(&cfg, text).unwrap();
+    let srv = Server::start_with(dir, &cfg, Some(TOKEN), &[], &[]);
+    add_task(&srv);
+    let out = srv
+        .dispatcher(&["--once"], &[("AXE_BIN", common::BIN)])
+        .wait();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert!(err.contains("push_dispatch"), "warned: {err}");
+    assert_eq!(srv.get("/api/tasks/1")["state"], "done", "{err}");
+}

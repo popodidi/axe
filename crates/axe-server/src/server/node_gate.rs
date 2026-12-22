@@ -107,13 +107,9 @@ pub(super) fn refuse(st: &State, req: &Request) -> Option<Response> {
     Some(refusal(st, level(req)))
 }
 
-/// Whether `v` is an operation this server does not have, or a claim of work
-/// it did not offer.
-pub(super) fn unknown_operation(v: &Value) -> bool {
-    match v["op"].as_str().unwrap_or("") {
-        "claim" | "bot_claim" => v["body"]["fence"].is_null(),
-        op => crate::metrics::op_label(op) == "other",
-    }
+/// Whether operation `v` claims work the server did not offer.
+pub(super) fn unoffered(v: &Value) -> bool {
+    matches!(v["op"].as_str(), Some("claim" | "bot_claim")) && v["body"]["fence"].is_null()
 }
 
 /// `req` asks for something this server does not have. From a node below the
@@ -132,10 +128,12 @@ pub(super) fn unknown(st: &State, req: &Request) -> Option<Response> {
         }
         if n["outdated"].is_null() {
             n["outdated"] = json!(remote::epoch());
+            let asked = req.json::<Value>().unwrap_or_default();
             axe_core::warn!(
-                "axe server: node {id} is outdated (protocol {}, needs {}): it finishes its runs and gets no new work until it is upgraded",
+                "axe server: node {id} is outdated (protocol {}, needs {}; it asked for {}): it finishes its runs and gets no new work until it is upgraded",
                 n["protocol"],
-                min_level(st)
+                min_level(st),
+                asked["op"].as_str().unwrap_or(&req.path[2])
             );
         }
     }

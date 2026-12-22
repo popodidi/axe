@@ -284,8 +284,7 @@ is unbound (`node:none`, `service::node_of`, `service::follow_nodes`; see
 [Which node runs it](../primitives/service.md#which-node-runs-it)). A service of a bot allowed on several nodes runs
 under a `work_leases` lease of kind `service` with a fence token: a node
 says the `"fences"` it runs each service at with its statuses
-(`service_status` on its link; a node that polls, `POST
-/api/dispatcher/services` with `"leases": true`), the server counts a status only from the lease holder
+(`service_status` on its link), the server counts a status only from the lease holder
 at its fence (or, with no lease, the service's node) and declares the
 service with its `fence` to its node once no other node holds it. A stale
 fence on `POST /api/dispatcher/service-token` (`"fence"`) or
@@ -333,9 +332,8 @@ the runtime and reason from the last report, `skipped` lists earlier misses
 and `stale` flags an old report. A node that cannot run a pick says so with
 its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`
 in `crates/axe-node/src/dispatch.rs`). A node's
-`ready`, `bot_ready`, `claim` and `bot_claim` operations, `POST /api/claim`
-with a node key, the services it is handed (over its link, or `POST
-/api/dispatcher/services`)
+`claim` and `bot_claim` operations (each at the fence of the server's offer),
+`POST /api/claim` with a node key, the services it is handed over its link
 and the service tokens it may mint cover only work bound to it (a bot allowed
 on the node, a task on its pinned or requested node, else its owner's allowed
 nodes, `node_bind::task_nodes`; a service on its node), so a
@@ -995,8 +993,8 @@ credentials; see [MCP and live operation discovery](../guides/mcp.md).
 `GET /api/version` is open to any signed-in client and reports the server's
 `build` (`version`, the whole `commit` when known, and `artifact`, the GitHub
 release a node fetches that build as: `v<tag>` for a release, else
-`sha-<commit>`), its `protocol` level and `min_protocol`, the oldest node or
-CLI level it still serves, its `capabilities` (optional features a client checks before using them:
+`sha-<commit>`), its `protocol` level, `min_protocol` and `min_node_protocol`, the oldest CLI
+(or Axe Desktop) and node level it still serves, its `capabilities` (optional features a client checks before using them:
 `CAPABILITIES` in `crates/axe-core/src/version.rs` — including `chat_ws_user`,
 `chat_ws_topics`, `node_samples_topic`, `rc` ([Remote control](#remote-control)), and
 `chat_kind_filter` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
@@ -1011,12 +1009,15 @@ reads its absence as no bound. Protocol 2 is the one user-scoped chat socket and
 Protocol 3 adds runtime names in a stored rule's existing `use[].harness`
 string and the optional selection preview in `GET /api/runtime-config`.
 Older nodes skip exact runtime entries. Upgrade nodes before relying on them.
+Protocol 4 is the node that never asks for work: `min_node_protocol` is 4,
+while CLIs of any level are served.
 The node, the CLI and Axe Desktop send their level on every request and
 WebSocket upgrade as
 `x-axe-protocol: N` (`crates/axe-core/src/version.rs`); a request without it
 is level 0, every build from before the header. The node also sends
 `protocol`, `build` and its `[node] auto_upgrade` mode in `POST /api/dispatcher/register`, whose reply's
-`server` object carries the server's `build`, `protocol` and `min_protocol`;
+`server` object carries the server's `build`, `protocol` and `min_protocol`
+(here the oldest level it serves that node at; so is `min_protocol` on `GET /api/nodes`);
 `GET /api/node` returns what the node last registered with (`id`,
 `protocol`, `build`, `auto_upgrade`, `host`, `registered_at`), or `null`. A node
 reports each self-upgrade step with `POST /api/dispatcher/upgrade`
@@ -1024,7 +1025,7 @@ reports each self-upgrade step with `POST /api/dispatcher/upgrade`
 the step holds until the next one, or until the node registers with
 `build.artifact` equal to `to`.
 
-Below `min_protocol` a request gets HTTP 426
+Below `min_protocol` (a node: `min_node_protocol`) a request gets HTTP 426
 `{"code": "upgrade_required", "error": "server needs protocol >= M, this client is N: run axe upgrade", "min_protocol": M, "protocol": P, "client_protocol": N, "build": {...}}`,
 and `axe` prints `server needs protocol >= M; run: axe upgrade (this axe speaks N)` and exits 2;
 the node pauses instead of exiting ([Install](../getting-started/install.md#node-self-upgrade)). Exempt, so an old node finishes what it runs:
@@ -1034,5 +1035,6 @@ and bot-run operations `started`, `activity`, `finish`, `drain_abort`,
 `release`, `block`, `bot_started`, `bot_activity`, `bot_transcript` and
 `bot_finish` (`protocol_gated` in `server.rs`, `remote::liveness`). The
 portal ships with the server and is never gated (a browser sends
-`Sec-Fetch-Site`). A node that still schedules by project (`pending`) gets the
-same 426. How levels move: [Development](../guides/development.md#node-and-cli-protocol).
+`Sec-Fetch-Site`). A main-branch node
+of protocol 3 that is already pushed all of its work keeps being served; one
+that asks for work gets the 426 from then on (`server/node_gate.rs`). How levels move: [Development](../guides/development.md#node-and-cli-protocol).

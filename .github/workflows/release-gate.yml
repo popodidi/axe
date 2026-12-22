@@ -21,7 +21,8 @@ run-name: release-gate ${{ inputs.candidate_sha != '' && inputs.candidate_sha ||
 #     a measurement invalid only by profiler overhead is retaken once.
 #   - N-1 minor compatibility (compat-n1, scripts/compat_n1.sh): the previous
 #     minor's public v<X>.<Y-1>.0 release writes a database that the candidate
-#     migrates, then that release's node and CLI work against the candidate.
+#     migrates, then that release's CLI and node work against the candidate (a
+#     node below a raised minimum pauses cleanly and resumes once upgraded).
 #
 # Every release tag runs this whole gate, the weekly minor (vX.Y.0, cut as
 # release/vX.Y) and each daily patch (vX.Y.Z, cherry-picks on that branch)

@@ -33,19 +33,21 @@ Desktop tests.
 
 ## Node and CLI protocol
 
-Nodes and CLIs may lag the server down to its `min_protocol`, so the server
-is always upgraded first and must keep serving older levels
+CLIs may lag the server down to its `min_protocol` and nodes down to its
+`min_node_protocol`, so the server is always upgraded first and must keep
+serving those levels
 ([HTTP API](../reference/api.md#versions-and-protocol-levels)). The levels are
-`PROTOCOL` and `MIN_PROTOCOL` in `crates/axe-core/src/version.rs`. A change
+`PROTOCOL`, `MIN_PROTOCOL` and `MIN_NODE_PROTOCOL` in
+`crates/axe-core/src/version.rs`; a change only nodes see raises only theirs. A change
 to what a node or the CLI and the server say to each other ships in two
 releases:
 
 - **Expand.** Bump `PROTOCOL`. The server serves the new shape and every
-  level down to `MIN_PROTOCOL`: new request fields are optional, new response
+  level down to the minimums: new request fields are optional, new response
   fields decode with `#[serde(default)]`, old operations and fields stay, and
-  `MIN_PROTOCOL` is unchanged.
+  the minimums are unchanged.
 - **Contract**, a later release, once the installs that matter run the
-  expand build: raise `MIN_PROTOCOL` and delete the old paths. Clients below
+  expand build: raise the minimum and delete the old paths. Clients below
   it get HTTP 426 `upgrade_required`. A migration that drops what the old
   shape needs belongs here.
 
@@ -55,12 +57,12 @@ and degrades without it. Protocol 2 replaced the per-chat chat socket with
 the user-scoped one in a single release: no node or CLI used it.
 
 `crates/axe/tests/wire_compat.rs` holds the guard: the responses a node or
-CLI at `MIN_PROTOCOL` decodes (`tests/fixtures/wire_compat.json`) must keep
+CLI at its minimum decodes (`tests/fixtures/wire_compat.json`) must keep
 every field, with the same JSON type, and each must decode into today's
 client structs. Add a response there when you add a node- or CLI-facing
 call; refresh the golden with
 `AXE_BLESS=1 cargo test --locked --test wire_compat`, which refuses to drop a
-field until `MIN_PROTOCOL` is raised. To rehearse a contract release, start
+field until that minimum is raised. To rehearse a contract release, start
 the server with `AXE_MIN_PROTOCOL=<level>` (for tests and rehearsals only)
 and check that older nodes and CLIs get 426 for work and still finish their
 runs. `AXE_BUILD_ARTIFACT=<v<tag>|sha-<commit>>` (also for tests and rehearsals
@@ -132,7 +134,10 @@ gate, weekly minors and daily patches alike:
 - **N-1 minor compatibility** (`compat-n1`, `scripts/compat_n1.sh`): the
   previous minor's public `v<X>.<Y-1>.0` Linux release writes a database
   that the candidate server migrates to its `SCHEMA_VERSION`, then that
-  release's node and CLI run a task against the candidate server.
+  release's CLI and node work against the candidate server. When the
+  candidate's `MIN_NODE_PROTOCOL` is above that node's level, the node must
+  pause cleanly instead (426, its run finishes, new work waits) and the
+  candidate's node must run what waited.
 - **Explicitly deferred coverage**: rendered Electron full-layer MBT,
   doc store/comments Rust MBT, and sealed forms Rust MBT remain explicitly
   listed under `deferred_not_yet_implemented` in `release-gate-evidence.json`.

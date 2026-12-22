@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The N-1 minor contract for a candidate `axe` (release-gate.yml, job
 # compat-n1): a database written by the previous minor's release opens and
-# migrates under the candidate, and that release's node and CLI work against
-# the candidate server. Disposable state in a scratch HOME on loopback; no
+# migrates under the candidate, that release's CLI works against the candidate
+# server, and so does its node, unless the candidate raised the nodes' minimum
+# protocol past it: then it is paused cleanly until it is upgraded. Disposable state in a scratch HOME on loopback; no
 # network beyond 127.0.0.1.
 #
 # 1. The previous release's server, node and CLI run a stub task (its
@@ -10,8 +11,13 @@
 # 2. The candidate server opens the same database: it migrates to this
 #    checkout's SCHEMA_VERSION (crates/axe-core/src/db.rs) and the first task
 #    reads back.
-# 3. The previous release's node and CLI run a second stub task against the
-#    candidate server, and `GET /api/version` serves the node's protocol.
+# 3. The previous release's CLI adds and reads tasks on the candidate server,
+#    and `GET /api/version` serves its protocol. Its node, by protocol:
+#    - served (`min_node_protocol` or above): it runs a second stub task;
+#    - older (a contract release): it stays connected across the server's
+#      upgrade, gets HTTP 426 `upgrade_required` for new work, finishes the
+#      run it has, starts nothing, and the candidate's node, started in its
+#      place, runs what waited.
 #
 # Usage: scripts/compat_n1.sh <candidate-axe> <previous-axe>
 set -euo pipefail
@@ -23,8 +29,10 @@ schema=$(sed -n 's/^const SCHEMA_VERSION: i64 = \([0-9]*\);/\1/p' "$root/crates/
 test -n "$schema" || { echo "FAIL: no SCHEMA_VERSION in crates/axe-core/src/db.rs" >&2; exit 1; }
 
 work=$(mktemp -d)
-pid=
+pid= node=
 cleanup() {
+  rm -f "$work/hold"
+  if [ -n "$node" ]; then kill "$node" 2>/dev/null || true; wait "$node" 2>/dev/null || true; fi
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   rm -rf "$work"
 }
@@ -59,12 +67,33 @@ serve() {
 }
 stop() { kill "$pid"; wait "$pid" 2>/dev/null || true; pid=; }
 user_version() { python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("PRAGMA user_version").fetchone()[0])' "$db"; }
+state_of() { with new task show "$1" | sed -n 's/^state: //p'; }
+# add_stub <which> <title>: add a stub task, print its id.
+add_stub() {
+  local out
+  out=$(with "$1" task add --owner bot:cos --label compat --title "$2" --agent stub) || fail "$1 CLI: task add"
+  printf '%s\n' "$out" | grep -Eo '[0-9]+' | head -n 1
+}
+# daemon <old|new>: that release's node, running until stop_node.
+daemon() {
+  env -i HOME="$work/home" PATH="$work/$1:/usr/bin:/bin" AXE_SERVER="$url" \
+    "$work/$1/axe" node > "$work/daemon-$1.log" 2>&1 &
+  node=$!
+}
+stop_node() { kill "$node"; wait "$node" 2>/dev/null || true; node=; }
+# until_state <id> <state> <seconds>
+until_state() {
+  for _ in $(seq "$3"); do
+    test "$(state_of "$1")" = "$2" && return 0
+    kill -0 "$node" 2>/dev/null || fail "the node exited while task $1 was to be $2"
+    sleep 1
+  done
+  fail "task $1 is '$(state_of "$1")', not $2, after $3 s"
+}
 # stub_task <which> <title>: add a stub task, run one node pass, expect done.
 stub_task() {
   local which=$1 title=$2 id state
-  id=$(with "$which" task add --owner bot:cos --label compat --title "$title" --agent stub) \
-    || fail "$which CLI: task add"
-  id=$(printf '%s\n' "$id" | grep -Eo '[0-9]+' | head -n 1)
+  id=$(add_stub "$which" "$title")
   with "$which" node --once > "$work/node-$which.log" 2>&1 || fail "$which node --once"
   state=$(with "$which" task show "$id" | sed -n 's/^state: //p')
   test "$state" = done || fail "$which node: task $id is '$state', not done"
@@ -73,12 +102,21 @@ stub_task() {
 
 echo "previous: $(with old --version)  candidate: $(with new --version)  schema: $schema"
 with old init > /dev/null
+# The stub agent waits while $work/hold exists: a run in progress.
+config=$work/home/.config/axe/config.toml
+sed -i "s|^cmd = \[\"sh\", \"-c\", \"|&while [ -e $work/hold ]; do sleep 1; done; |" "$config"
+grep -qF "$work/hold" "$config" || fail "no stub agent to hold in $config"
 
 # 1. The fixture: the previous release's own database.
 serve old
 with old bot add cos > /dev/null || fail "old CLI: bot add"
 old_protocol=$(curl -fsS "$url/api/version" | python3 -c 'import json, sys; print(json.load(sys.stdin)["protocol"])')
 first=$(stub_task old "written by the previous release")
+# A run in progress, with its node, across the server's upgrade.
+touch "$work/hold"
+running=$(add_stub old "in progress when the server is upgraded")
+daemon old
+until_state "$running" in_progress 60
 stop
 before=$(user_version)
 echo "ok: previous release wrote schema $before (task $first done)"
@@ -101,8 +139,49 @@ lo, hi = v["min_protocol"], v["protocol"]
 assert lo <= p <= hi, f"protocol {p} outside {lo}..{hi}"
 print(f"ok: candidate serves protocols {lo}..{hi}, previous release speaks {p}")
 ' "$old_protocol" || fail "candidate does not serve protocol $old_protocol"
-second=$(stub_task old "run by the previous node on the candidate server")
+min_node=$(curl -fsS "$url/api/version" | python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+print(v.get("min_node_protocol", v["min_protocol"]))')
+if [ "$old_protocol" -ge "$min_node" ]; then
+  rm "$work/hold"
+  until_state "$running" done 90
+  stop_node
+  second=$(stub_task old "run by the previous node on the candidate server")
+  echo "ok: previous node ran task $second on the candidate server"
+else
+  # Paused: its log says why, its run goes on, new work waits.
+  for _ in $(seq 90); do
+    grep -q "server needs protocol >= $min_node" "$work/daemon-old.log" && break
+    kill -0 "$node" 2>/dev/null || fail "the previous node exited instead of pausing"
+    sleep 1
+  done
+  grep -q "server needs protocol >= $min_node" "$work/daemon-old.log" \
+    || fail "the previous node did not say it is below protocol $min_node"
+  second=$(add_stub old "waits for the node's upgrade")
+  code=$(curl -sS -o "$work/426.json" -w '%{http_code}' -H "x-axe-protocol: $old_protocol" \
+    -H 'content-type: application/json' "$url/api/dispatcher/operation" -d "$(python3 - "$db" <<'PY'
+import json, sqlite3, sys
+node, generation = sqlite3.connect(sys.argv[1]).execute("SELECT id, generation FROM dispatcher").fetchone()
+print(json.dumps({"dispatcher": node, "generation": generation, "operation_id": "compat-n1",
+                  "op": "claim", "body": {"claim": "dispatch:compat-n1"}}))
+PY
+)")
+  test "$code" = 426 && grep -q '"upgrade_required"' "$work/426.json" \
+    || fail "a claim by the previous node got $code $(cat "$work/426.json"), not 426 upgrade_required"
+  test "$(state_of "$running")" = in_progress || fail "task $running did not survive the pause"
+  rm "$work/hold"
+  until_state "$running" done 60
+  sleep 10
+  test "$(state_of "$second")" = pending || fail "the paused node took task $second"
+  echo "ok: previous node is paused (426, needs $min_node); it finished task $running and left task $second"
+  stop_node
+  daemon new
+  until_state "$second" done 60
+  stop_node
+  echo "ok: the candidate's node in its place ran task $second"
+fi
 with old task list --all > /dev/null || fail "old CLI: task list"
-echo "ok: previous node ran task $second on the candidate server; previous CLI reads it"
+echo "ok: previous CLI reads the candidate server"
 stop
 echo "compat-n1 ok"

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axe::version::{MIN_NODE_PROTOCOL, PROTOCOL};
 use common::{Server, TOKEN};
 use serde_json::{json, Value};
 
@@ -1388,7 +1389,7 @@ fn silent_node_alerts_the_owner_once_and_once_back() {
     let rig = Rig::with("[server]\nnode_silent_seconds = 2\n", &[]);
     connect_ops(&rig);
     assert_eq!(node_state(rig.srv()), "none");
-    let node = FakeNode::register(rig.srv(), 1, "sha-a");
+    let node = FakeNode::register(rig.srv(), PROTOCOL, "sha-a");
     for _ in 0..6 {
         node.report();
         std::thread::sleep(Duration::from_millis(300));
@@ -1417,21 +1418,15 @@ fn silent_node_alerts_the_owner_once_and_once_back() {
     assert_eq!(node_alerts(&rig).len(), 2, "{:?}", node_alerts(&rig));
 }
 
-/// Below `min_protocol` (level 0, a node from before levels) with no
+/// Below the nodes' minimum (level 0, a node from before levels) with no
 /// self-upgrade: one alert however often it
 /// registers; a failed self-upgrade (reported on the liveness route
-/// `/api/dispatcher/upgrade`, served below `min_protocol`) is one more;
+/// `/api/dispatcher/upgrade`, served below it too) is one more;
 /// registering on the target build is "node back".
 #[test]
 fn below_min_and_failed_upgrade_alert_once_each() {
-    // Set up below the gate (the test's reads carry no level), then restart
-    // the server serving level 1 and up; its channel starts from the database.
-    let mut rig = Rig::new();
+    let rig = Rig::new();
     connect_ops(&rig);
-    rig.stop();
-    rig.env = vec![("AXE_MIN_PROTOCOL".into(), "1".into())];
-    rig.start();
-    wait_for("cos polls again", 15, || rig.stub.polls(COS) > 1);
     let node = FakeNode::register(rig.srv(), 0, "sha-a");
     node.report();
     wait_for("below-min alert", 15, || !node_alerts(&rig).is_empty());
@@ -1450,7 +1445,8 @@ fn below_min_and_failed_upgrade_alert_once_each() {
     let alerts = node_alerts(&rig);
     assert_eq!(alerts.len(), 2, "{alerts:?}");
     assert!(
-        alerts[0].contains("protocol 0") && alerts[0].contains("needs 1"),
+        alerts[0].contains("protocol 0")
+            && alerts[0].contains(&format!("needs {MIN_NODE_PROTOCOL}")),
         "{alerts:?}"
     );
     assert!(
@@ -1464,7 +1460,7 @@ fn below_min_and_failed_upgrade_alert_once_each() {
         .send_json(json!({"state": "maybe"}));
     assert!(matches!(r, Err(ureq::Error::Status(400, _))));
     // Upgraded by hand to the target build at the new level: back.
-    let fixed = FakeNode::register(rig.srv(), 1, "sha-b");
+    let fixed = FakeNode::register(rig.srv(), PROTOCOL, "sha-b");
     fixed.report();
     wait_for("back", 15, || node_alerts(&rig).len() == 3);
     assert!(node_alerts(&rig)[2].starts_with("axe node node-a back"));
@@ -1495,8 +1491,8 @@ fn node_alerts_off_sends_nothing() {
 fn a_second_node_alerts_by_name_while_the_first_stays_ok() {
     let rig = Rig::with("[server]\nnode_silent_seconds = 2\n", &[]);
     connect_ops(&rig);
-    let a = FakeNode::register_as(rig.srv(), "node-a", 1, "sha-a");
-    let b = FakeNode::register_as(rig.srv(), "node-b", 1, "sha-a");
+    let a = FakeNode::register_as(rig.srv(), "node-a", PROTOCOL, "sha-a");
+    let b = FakeNode::register_as(rig.srv(), "node-b", PROTOCOL, "sha-a");
     for _ in 0..6 {
         a.report();
         b.report();
@@ -1554,13 +1550,9 @@ fn a_second_node_alerts_by_name_while_the_first_stays_ok() {
 /// by its name; the first, on the current level, says nothing.
 #[test]
 fn a_second_node_below_min_protocol_alerts_by_name() {
-    let mut rig = Rig::new();
+    let rig = Rig::new();
     connect_ops(&rig);
-    rig.stop();
-    rig.env = vec![("AXE_MIN_PROTOCOL".into(), "1".into())];
-    rig.start();
-    wait_for("cos polls again", 15, || rig.stub.polls(COS) > 1);
-    let a = FakeNode::register_as(rig.srv(), "node-a", 1, "sha-b");
+    let a = FakeNode::register_as(rig.srv(), "node-a", PROTOCOL, "sha-b");
     a.report();
     let b = FakeNode::register_as(rig.srv(), "node-b", 0, "sha-a");
     b.report();
