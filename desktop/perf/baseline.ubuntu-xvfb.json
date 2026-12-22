@@ -61,14 +61,14 @@
       "min_sample_n": 1
     },
     "renderer_revisit_cost_pct": {
-      "status": "informational",
+      "status": "blocking",
       "unit": "pct_of_first_render",
-      "baseline_median": 46.0,
+      "baseline_median": 53.584,
       "abs_delta_threshold": 20.0,
       "rel_delta_pct": 25.0,
       "noise_floor": 0.0,
-      "min_sample_n": 1,
-      "calibration_note": "Provisional until hosted calibration: renderer script time of a switch back to a chat already shown, as a percentage of its first render (two twin chats of the large chat, three revisits each), median of the four windows. Local xvfb runs: 45.3 and 41.7% with the #694 markdown cache, 79.7 and 78.2% with it disabled. Recorded, not blocking, until >=3 hosted calibration probe runs set its baseline."
+      "min_sample_n": 3,
+      "calibration_note": "Renderer script time of a switch back to a chat already shown, as a percentage of its first render (two twin chats of the large chat, three revisits each), median of the four windows. Calibrated from 4 hosted probe runs on 2026-12-22 (51021699924, 51021732176 at 23abbcf9; 51023787470, 51025845873 at af5be664, a CSS-only change): 54.26, 52.908, 55.35, 47.922%, median 53.584%. Window values 44.5-65.1%. With the #694 markdown cache disabled, local xvfb runs measured 79.7 and 78.2% (45.3 and 41.7% with it), above the 73.584% ceiling. min_sample_n 3 fails a run where fewer than three windows measured a first render."
     },
     "idle_cpu_pct": {
       "status": "blocking",

@@ -391,6 +391,26 @@ class TestPerfGateCompare(unittest.TestCase):
         self.assertEqual(v_ok["verdict"], "pass")
         self.assertTrue(v_ok["validity_checks"]["hosted_calibration_valid"])
 
+    def test_committed_desktop_baseline_flags_lost_revisit_cache(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        baseline = json.loads((repo_root / "desktop/perf/baseline.ubuntu-xvfb.json").read_text(encoding="utf-8"))
+        self.assertEqual(baseline["metrics"]["renderer_revisit_cost_pct"]["status"], "blocking")
+
+        def evidence(median: float) -> str:
+            m = _make_manifest()
+            m["metrics"]["renderer_revisit_cost_pct"] = {
+                "status": "available",
+                "unit": "pct_of_first_render",
+                "median": median,
+                "stats": {"median": median, "iqr": [median, median], "min": median, "max": median, "sample_n": 4},
+            }
+            v = perf_gate.compare_against_baseline(m, baseline)
+            return next(c for c in v["comparisons"] if c["metric"] == "renderer_revisit_cost_pct")["comparison_evidence"]
+
+        # Highest hosted calibration run, then the lower local run with the #694 cache disabled.
+        self.assertEqual(evidence(55.35), "within_threshold")
+        self.assertEqual(evidence(78.2), "regressed_repeatable")
+
     def test_committed_hosted_baselines_pass_calibration_check(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
         for rel in ("web/perf/baseline.ubuntu-xvfb.json", "desktop/perf/baseline.ubuntu-xvfb.json"):
