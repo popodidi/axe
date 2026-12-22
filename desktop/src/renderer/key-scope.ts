@@ -37,11 +37,6 @@ export function surfaceOf(node: EventTarget | null): KeySurface | null {
   return null;
 }
 
-/** Records the surface the user engaged last (a click, a focus, a child view's focus). */
-export function noteSurface(surface: KeySurface): void {
-  lastSurface = surface;
-}
-
 /**
  * A native canvas child view (web or widget pane) took keyboard focus:
  * the canvas owns keys from now on, and the renderer drops its stale focused

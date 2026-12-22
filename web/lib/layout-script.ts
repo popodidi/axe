@@ -4,7 +4,6 @@
 // app/layout.tsx applies it before first paint, like the theme; lib/layout.ts
 // reads and updates it.
 export const layoutKey = "axe-layout";
-export const detailSizeVar = "--detail-size";
 export const paneVars = {
   detail: "--detail-size",
   item: "--item-size",

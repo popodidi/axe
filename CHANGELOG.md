@@ -6,6 +6,10 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ## Unreleased
 
+### Breaking
+
+- **Removed what nothing used.** `axe task claim` (a node claims work: `axe node --once`) and `GET /api/overview` with its MCP tool `meta_overview` (read tasks, runs, bots and admission from their own routes). See [Upgrade to v0.17](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.17.md).
+
 ### Highlights
 
 - **Multi-node session handoff and node views.** A bot context whose next run lands on another node starts a fresh session there, and its prompt names the node it left (its scratch files and secrets are not here); every run gets `$AXE_NODE`, and `$AXE_NODE_PREV` after a switch; a bot allowed on several nodes also sees its node and the secret names there. `axe bot wake NAME --node ID` runs one wake on one of the bot's allowed nodes; `axe task list --node ID` lists the tasks pinned to (else requested on) a node; `axe bot contexts` shows each context's node. The portal and Axe Desktop show a bot's allowed nodes, a task's pinned or requested node and the tuple placement (read-only). A bot on one node behaves as before. Schema v61 (additive: `bot_contexts.session_node`, `bot_wakes.node`).

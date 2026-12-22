@@ -79,11 +79,6 @@ export const SearchGlyph = () => (
     <path d="M10.25 10.25 13.5 13.5" />
   </Svg>
 );
-export const PortalGlyph = () => (
-  <Svg>
-    <path d="M6.5 3.5h-3v9h9v-3M9 2.5h4.5V7M13.5 2.5 7.5 8.5" />
-  </Svg>
-);
 export const SunGlyph = () => (
   <Svg>
     <circle cx="8" cy="8" r="2.25" />

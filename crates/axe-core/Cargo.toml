@@ -14,7 +14,6 @@ ts = ["dep:ts-rs"]
 
 [dependencies]
 anyhow.workspace = true
-clap.workspace = true
 dirs.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
@@ -23,7 +22,6 @@ sha2.workspace = true
 similar.workspace = true
 p256.workspace = true
 aes-gcm.workspace = true
-hkdf.workspace = true
 hmac.workspace = true
 sha2_10.workspace = true
 rand_core.workspace = true

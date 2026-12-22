@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 
 use crate::bot::{self, epoch_of, ts, ts_ms, BURST_CAP_SECONDS, QUIET_MS};
 use crate::bot_context;
-use crate::db::{Actor, Forbidden};
+use crate::db::{has_column, Actor, Forbidden};
 use crate::iam;
 
 /// The tables (v41; `chats` as of v52) and their indexes ([`INDEXES`]).
@@ -632,14 +632,6 @@ pub fn run_context_event(conn: &Connection, run: i64) -> Result<Option<CoreEvent
 /// The chat of a context key `axe_chat:<id>`.
 pub fn chat_of_key(key: &str) -> Option<i64> {
     key.strip_prefix(CHANNEL)?.strip_prefix(':')?.parse().ok()
-}
-
-fn has_column(tx: &Transaction, table: &str, col: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
-        params![table, col],
-        |r| r.get(0),
-    )?)
 }
 
 /// v57: the client's build version beside its client, on chat messages

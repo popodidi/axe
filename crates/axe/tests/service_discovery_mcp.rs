@@ -269,7 +269,6 @@ fn meta_ops_filters_by_caller_scope_and_outlet() {
     let stats_ids: BTreeSet<&str> = stats_cat.ops.iter().map(|o| o.id.as_str()).collect();
     assert!(stats_ids.contains("meta.version"));
     assert!(stats_ids.contains("stats.cost"));
-    assert!(stats_ids.contains("meta.overview"));
     assert!(!stats_ids.contains("task.list"));
     assert!(!stats_ids.contains("task.add"));
     assert!(!stats_ids.contains("iam.grant"));

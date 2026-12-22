@@ -2380,17 +2380,17 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     });
     {
         let st = Arc::clone(&state);
-        spawn_named("forms", move || form_loop(&st));
+        crate::metrics::spawn_named("forms", move || form_loop(&st));
     }
     channel_api::startup(&state);
     state.metrics.refresh_from(&state.db)?;
     {
         let st = Arc::clone(&state);
-        spawn_named("housekeeping", move || housekeeping_loop(&st));
+        crate::metrics::spawn_named("housekeeping", move || housekeeping_loop(&st));
     }
     {
         let st = Arc::clone(&state);
-        spawn_named("search-backfill", move || {
+        crate::metrics::spawn_named("search-backfill", move || {
             if let Err(e) = axe_core::search::ensure_backfilled(
                 &st.db,
                 Some(&st.docs),
@@ -2403,7 +2403,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     }
     {
         let st = Arc::clone(&state);
-        spawn_named("doc-maintain", move || doc_maintain_loop(&st));
+        crate::metrics::spawn_named("doc-maintain", move || doc_maintain_loop(&st));
     }
     {
         let st = Arc::clone(&state);
@@ -2411,18 +2411,9 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     }
     {
         let st = Arc::clone(&state);
-        spawn_named("scheduler", move || scheduler::run(&st));
+        crate::metrics::spawn_named("scheduler", move || scheduler::run(&st));
     }
     ingress::run(state, listener, opts.ready, cfg.server.workers)
-}
-
-/// Starts a long-lived thread named `name` (one of
-/// [`crate::metrics::THREADS`]: `/metrics` reports CPU by thread name).
-fn spawn_named(name: &str, f: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new()
-        .name(name.into())
-        .spawn(f)
-        .expect("spawn thread");
 }
 
 struct Request {
@@ -5369,25 +5360,6 @@ fn archive_notes(st: &State, b: &bot::Bot, actor: &str, text: &str) -> Result<se
     }
 }
 
-/// A retro card's `limit` (query or body): a positive count, at most
-/// `ask::RETRO_ITEMS`; none is the default.
-fn retro_limit(s: Option<&str>) -> Result<Option<usize>> {
-    let Some(s) = s else {
-        return Ok(None);
-    };
-    match s.trim().parse::<usize>() {
-        Ok(n) if (1..=crate::ask::RETRO_ITEMS).contains(&n) => Ok(Some(n)),
-        _ => Err(HttpError(
-            400,
-            format!(
-                "limit {s:?}: expected 1 to {} asks",
-                crate::ask::RETRO_ITEMS
-            ),
-        )
-        .into()),
-    }
-}
-
 /// Sends a runtime card through the gateway, when one is configured.
 fn runtime_alert(st: &State, b: &serde_json::Value) -> Result<serde_json::Value> {
     match &st.telegram {
@@ -5547,7 +5519,8 @@ fn tg_json_action(
         "retro" => {
             let limit = match &body["limit"] {
                 serde_json::Value::Null => None,
-                l => retro_limit(Some(&l.to_string()))?,
+                l => crate::ask::retro_limit(Some(&l.to_string()))
+                    .map_err(|e| HttpError(400, format!("{e:#}")))?,
             };
             let o: telegram::SendOpts = serde_json::from_value(body)
                 .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")))?;

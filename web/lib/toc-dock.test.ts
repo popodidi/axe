@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DOCK_GAIN, DOCK_REACH, dockFalloff, dockFocus, dockLayout, dockPosition } from "./toc-dock";
+import { DOCK_GAIN, DOCK_REACH, dockFalloff, dockFocus, dockLayout, dockPosition } from "@axe-os/ui";
 
 describe("contents rail dock", () => {
   it("falls off smoothly from the pointer to the reach", () => {

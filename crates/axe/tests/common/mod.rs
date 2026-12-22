@@ -368,6 +368,17 @@ pub fn server_cmd(db: &Path, config: &Path, token_file: &Path, args: &[&str]) ->
     c
 }
 
+/// Claims the oldest ready task at server `url` ([`Server::claim`]).
+pub fn claim(url: &str, by: &str) -> Option<i64> {
+    let v: serde_json::Value = ureq::post(&format!("{url}/api/claim"))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(serde_json::json!({ "by": by, "actor": "human" }))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    v["task"]["id"].as_i64()
+}
+
 impl Server {
     /// Starts a server with `extra` args (e.g. `--once`) and `env` overrides.
     pub fn start_with(
@@ -573,6 +584,11 @@ impl Server {
 
     pub fn get(&self, path: &str) -> serde_json::Value {
         self.request(path).call().unwrap().into_json().unwrap()
+    }
+
+    /// Claims the oldest ready task for `by` as `human` (`POST /api/claim`).
+    pub fn claim(&self, by: &str) -> Option<i64> {
+        claim(&self.url, by)
     }
 
     /// The owner's chat with the paused fixture bot ([`OWNER`]), created on

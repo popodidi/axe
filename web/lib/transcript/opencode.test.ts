@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { opencode } from "./opencode";
+import { parseOpencodeTranscript as opencode } from "@axe-os/ui";
 import { fixture, lines } from "./test-lines";
 // ds-trial run 4488 plus a failed read from task run 2442, strings trimmed.
 const run = fixture(

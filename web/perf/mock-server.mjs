@@ -190,14 +190,6 @@ export async function startMockPortalServer({ staticDir, seed = 42, scale }) {
     });
   }
 
-  function countsOf(list) {
-    const c = { pending: 0, in_progress: 0, escalated: 0, blocked: 0, waiting: 0, done: 0 };
-    for (const t of list) {
-      if (t.state in c) c[t.state] += 1;
-    }
-    return c;
-  }
-
   function handleApi(req, res, url) {
     const p = url.pathname;
     if (p === "/api/stream") {
@@ -215,19 +207,6 @@ export async function startMockPortalServer({ staticDir, seed = 42, scale }) {
     let body = null;
     if (p === "/api/version") {
       body = { commit: "synthetic-local", version: "0.13.0-perf" };
-    } else if (p === "/api/overview") {
-      const opsQueue = fixture.tasks
-        .filter((t) => t.state === "escalated" || t.state === "blocked")
-        .slice(0, 25)
-        .map((t) => ({
-          ...t,
-          kind: "hold",
-          actionable: true,
-          blocked_by: "agent",
-          blocked_at: t.updated_at,
-          blocker: "synthetic hold for profiling",
-        }));
-      body = { counts: countsOf(fixture.tasks), ops_queue: opsQueue, running: 3 };
     } else if (p === "/api/tasks") {
       const q = (url.searchParams.get("q") || "").toLowerCase();
       const fields = url.searchParams.get("fields");

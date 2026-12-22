@@ -802,7 +802,6 @@ CLI and the registry against each other.
 | `stats.flow` | Read | `GET /api/stats/flow` | | | `stats.read` | |
 | `usage.catalog` | Read | `GET /api/usage/catalog` | | | `stats.read` | |
 | `usage.ingest` | Write | `POST /api/usage/ingest` | | | `usage.rw` | Collaboration |
-| `meta.overview` | Read | `GET /api/overview` | | | `stats.read` | |
 | `meta.view` | Read | `GET /api/views/{view}` | | | `stats.read` | |
 | `meta.refs` | Read | `GET /api/refs` | | | `chat.member` | |
 | `meta.search` | Read | `GET /api/search` | | | `chat.member` | |

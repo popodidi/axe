@@ -218,7 +218,7 @@ fn cli_commands_match_pre_server_behavior() {
     )
     .unwrap();
 
-    assert_eq!(srv.ok(&["task", "claim", "--by", "me"]), "1\n");
+    assert_eq!(srv.claim("me"), Some(1));
     assert!(matches!(
         db::claim(&mut reference, &human, "me", None).unwrap(),
         Claim::Claimed(_)
@@ -235,9 +235,7 @@ fn cli_commands_match_pre_server_behavior() {
         },
     )
     .unwrap();
-    let none = srv.run(&["task", "claim", "--by", "me2"]);
-    assert_eq!(none.status.code(), Some(1), "{none:?}");
-    assert!(none.stdout.is_empty());
+    assert_eq!(srv.claim("me2"), None);
     assert!(matches!(
         db::claim(&mut reference, &human, "me2", None).unwrap(),
         Claim::None
@@ -397,7 +395,6 @@ fn writes_and_reads_require_the_token() {
         "/api/tasks/1",
         "/api/tasks/1/events",
         "/api/runs",
-        "/api/overview",
         "/api/config",
         "/api/version",
         "/api/stream",
@@ -554,25 +551,14 @@ fn concurrent_cli_claims_have_one_winner() {
         "--title",
         "t",
     ]);
-    let children: Vec<_> = (0..12)
+    let claims: Vec<_> = (0..12)
         .map(|i| {
-            srv.cli(&["task", "claim", "--by", &format!("c{i}")])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap()
+            let url = srv.url.clone();
+            std::thread::spawn(move || common::claim(&url, &format!("c{i}")))
         })
         .collect();
-    let outputs: Vec<_> = children
-        .into_iter()
-        .map(|c| c.wait_with_output().unwrap())
-        .collect();
-    let winners = outputs.iter().filter(|o| o.status.success()).count();
-    assert_eq!(winners, 1, "{outputs:?}");
-    assert!(outputs
-        .iter()
-        .filter(|o| !o.status.success())
-        .all(|o| o.status.code() == Some(1)));
+    let winners = claims.into_iter().filter_map(|c| c.join().unwrap()).count();
+    assert_eq!(winners, 1);
     let t = srv.get("/api/tasks/1");
     assert_eq!(t["runs"], 1);
     assert_eq!(t["state"], "in_progress");
@@ -662,31 +648,6 @@ fn read_api_overview_sessions_cors_and_stream() {
         "done",
     ]);
 
-    // The ops queue is every blocked task.
-    let ov = srv.get("/api/overview");
-    assert_eq!(ov["running"], 0);
-    let ops: Vec<(i64, &str)> = ov["ops_queue"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| (t["id"].as_i64().unwrap(), t["state"].as_str().unwrap()))
-        .collect();
-    assert_eq!(ops, [(3, "blocked"), (4, "blocked")]);
-    let d = &ov["ops_queue"][1];
-    assert_eq!(d["blocked_by"], "owner");
-    assert_eq!(
-        d["blocker"],
-        "blocked: PR head moved\nresolver: ops\nresume: re-verify"
-    );
-    assert_eq!(ov["ops_queue"][0]["blocker"], Value::Null);
-    assert_eq!(
-        ov["counts"],
-        serde_json::json!([
-            {"state": "blocked", "count": 2},
-            {"state": "done", "count": 1},
-            {"state": "pending", "count": 2},
-        ])
-    );
     // Task filters select by state.
     let blocked: Vec<db::Task> =
         json_of(&srv.ok(&["task", "list", "--state", "blocked", "--json"]));

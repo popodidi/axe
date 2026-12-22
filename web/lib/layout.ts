@@ -62,5 +62,3 @@ export function setPaneWidth(pane: Pane, px: number | null, persist = true) {
   if (persist)
     save({ [pane === "nav" ? "navWidth" : pane]: px ?? undefined });
 }
-export const setDetailWidth = (px: number | null, persist = true) =>
-  setPaneWidth("detail", px, persist);

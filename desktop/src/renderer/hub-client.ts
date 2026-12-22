@@ -16,15 +16,11 @@ import {
   DEFAULT_HISTORY_LIMIT,
   DEFAULT_SEARCH_LIMIT,
   viewKey,
-  type BlobMetaSnapshot,
   type BotsListSnapshot,
   type ChatMessagesSnapshot,
   type ChatsSearchSnapshot,
   type ChatsSummarySnapshot,
   type ChatThreadsSnapshot,
-  type DocCommentsSnapshot,
-  type DocDetailSnapshot,
-  type DocLogSnapshot,
   type FormDetailSnapshot,
   type HubAction,
   type HubActionResult,
@@ -33,12 +29,7 @@ import {
   type RefsBatchSnapshot,
   type RuntimesListSnapshot,
   type SearchResourcesSnapshot,
-  type TaskDetailSnapshot,
-  type TaskEventsSnapshot,
-  type TasksListSnapshot,
   type TouchScope,
-  type TunnelsDetailSnapshot,
-  type TunnelsListSnapshot,
   type DocsListSnapshot,
   type ViewPatch,
   type ViewSnapshot,
@@ -57,10 +48,6 @@ export const BOTS_FRESH_MS = DEFAULT_FRESH_MS.bots;
 export const BOTS_REFRESH_DEBOUNCE_MS = DEFAULT_COALESCE_MS;
 /** How often onboarding rereads nodes and runtimes. */
 export const ONBOARDING_POLL_MS = 3000;
-/** Messages per page: the latest on open, then older history. */
-export const HISTORY_PAGE = DEFAULT_HISTORY_LIMIT;
-/** How long a resolved ref is shown before a chip that mounts reads it again. */
-export const REF_STALE_MS = DEFAULT_FRESH_MS.refs;
 /** Whether message `m` has a thread with messages in it. */
 export const hasReplies = (m: Pick<ChatMessage, "thread">) => (m.thread?.reply_count ?? 0) > 0;
 
@@ -901,62 +888,8 @@ export async function hubUpdateChat(api: AxeApi, chatId: number, body: ChatEditB
   return unwrap(api.hubAction({ type: "updateChat", chatId, body }));
 }
 
-/** Subscribes to `doc.detail` via the Main-hosted data hub. */
-export function useHubDoc(path: string | null, version?: string) {
-  const spec = useMemo<ViewSpec | null>(() => (path ? { kind: "doc.detail", path, ...(version ? { version } : {}) } : null), [path, version]);
-  return useHubView(spec) as DocDetailSnapshot | null;
-}
-
-/** Subscribes to `doc.log` via the Main-hosted data hub. */
-export function useHubDocLog(path: string | null) {
-  const spec = useMemo<ViewSpec | null>(() => (path ? { kind: "doc.log", path } : null), [path]);
-  return useHubView(spec) as DocLogSnapshot | null;
-}
-
-/** Subscribes to `doc.comments` via the Main-hosted data hub. */
-export function useHubDocComments(path: string | null, version?: string) {
-  const spec = useMemo<ViewSpec | null>(() => (path ? { kind: "doc.comments", path, ...(version ? { version } : {}) } : null), [path, version]);
-  return useHubView(spec) as DocCommentsSnapshot | null;
-}
-
-/** Subscribes to `blob.meta` via the Main-hosted data hub. */
-export function useHubBlobMeta(sha256: string | null) {
-  const spec = useMemo<ViewSpec | null>(() => (sha256 ? { kind: "blob.meta", sha256: sha256.toLowerCase() } : null), [sha256]);
-  return useHubView(spec) as BlobMetaSnapshot | null;
-}
-
-/** Subscribes to `task.detail` via the Main-hosted data hub. */
-export function useHubTask(taskId: number | null) {
-  const spec = useMemo<ViewSpec | null>(() => (taskId && taskId > 0 ? { kind: "task.detail", taskId } : null), [taskId]);
-  return useHubView(spec) as TaskDetailSnapshot | null;
-}
-
-/** Subscribes to `task.events` via the Main-hosted data hub. */
-export function useHubTaskEvents(taskId: number | null) {
-  const spec = useMemo<ViewSpec | null>(() => (taskId && taskId > 0 ? { kind: "task.events", taskId } : null), [taskId]);
-  return useHubView(spec) as TaskEventsSnapshot | null;
-}
-
-/** Subscribes to `tasks.list` via the Main-hosted data hub. */
-export function useHubTasksList(state?: string) {
-  const spec = useMemo<ViewSpec>(() => ({ kind: "tasks.list", ...(state ? { state } : {}) }), [state]);
-  return useHubView(spec) as TasksListSnapshot;
-}
-
 /** Subscribes to `docs.list` (docs under `prefix`) via the Main-hosted data hub. */
 export function useHubDocsList(prefix: string | null) {
   const spec = useMemo<ViewSpec | null>(() => (prefix ? { kind: "docs.list", prefix } : null), [prefix]);
   return useHubView(spec) as DocsListSnapshot | null;
-}
-
-/** Subscribes to `tunnels.list` via the Main-hosted data hub. */
-export function useHubTunnelsList() {
-  const spec = useMemo<ViewSpec>(() => ({ kind: "tunnels.list" }), []);
-  return useHubView(spec) as TunnelsListSnapshot;
-}
-
-/** Subscribes to `tunnels.detail` via the Main-hosted data hub. */
-export function useHubTunnel(tunnelId: string | null) {
-  const spec = useMemo<ViewSpec | null>(() => (tunnelId ? { kind: "tunnels.detail", tunnelId } : null), [tunnelId]);
-  return useHubView(spec) as TunnelsDetailSnapshot | null;
 }

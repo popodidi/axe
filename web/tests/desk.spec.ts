@@ -6,8 +6,6 @@ for (const legacy of ["", "overview", "ops", "live"])
     page,
   }) => {
     await mockDesk(page);
-    const calls: string[] = [];
-    page.on("request", (r) => calls.push(r.url()));
     await page.goto(
       base + (legacy ? `&view=${legacy}` : "") + "&task=8&tab=events",
     );
@@ -26,7 +24,6 @@ for (const legacy of ["", "overview", "ops", "live"])
       page.getByRole("tab", { name: "events", exact: true }),
     ).toHaveAttribute("aria-selected", "true");
     expect(new URL(page.url()).pathname).toBe("/tasks/8");
-    expect(calls.some((u) => u.includes("/api/overview"))).toBe(false);
   });
 test("explicit filters survive legacy redirect; keyboard, pagination and search work", async ({
   page,

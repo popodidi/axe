@@ -18,7 +18,6 @@ import {
   pct,
   runNames,
   segments,
-  stackRuns,
   stale,
   timeLabel,
   timeTicks,
@@ -66,10 +65,6 @@ describe("node view model", () => {
     const pts = [0, 15, 30, 90, 105, 135].map((t) => ({ t }));
     expect(segments(pts, 15)).toEqual([[0, 1, 2], [3, 4, 5]]);
     expect(segments([], 15)).toEqual([]);
-  });
-
-  it("stacks run kinds bottom first: task, bot, service, scheduled", () => {
-    expect(stackRuns([point(0, { task: 2, bot: 1, service: 3 })])).toEqual([[2, 3, 6, 6]]);
   });
 
   it("lists names largest first", () => {

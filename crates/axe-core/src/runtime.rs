@@ -1831,16 +1831,6 @@ impl Registry {
         self.runtimes.iter().any(|r| r.healthy(now))
     }
 
-    /// When the earliest unhealthy runtime of `harnesses` may be healthy again
-    /// (a lapsing limit, else the next login probe).
-    pub fn next_healthy(&self, harnesses: &[&str], now: i64) -> i64 {
-        let of = self
-            .runtimes
-            .iter()
-            .filter(|r| harnesses.contains(&r.harness.as_str()));
-        next_healthy_of(of, now)
-    }
-
     /// Records a run's failure class on its runtime.
     /// Quota limits it until the reset (an hour when unknown), an invalid login
     /// needs a new one, an unavailable provider degrades it for `backoff`

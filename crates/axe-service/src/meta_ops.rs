@@ -1,6 +1,6 @@
-//! Stats, usage, overview, views, refs, config, version, routing and store
+//! Stats, usage, views, refs, config, version, routing and store
 //! stats operations.
-use axe_core::{attention, bot, channels, db, flow, refs, routine, usage};
+use axe_core::{attention, channels, db, flow, refs, routine, usage};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -253,39 +253,6 @@ pub static USAGE_INGEST: Op = Op {
         let changed = usage::ingest(&mut call.host.conn(false), &batch.items)
             .map_err(|e| ServiceError::bad_request(format!("{e:#}")))?;
         Reply::ok(json!({ "changed": changed }))
-    },
-};
-
-pub static OVERVIEW: Op = Op {
-    id: "meta.overview",
-    kind: OpKind::Read,
-    summary: "Show instance overview with admission and bot summaries",
-    http: Route {
-        method: "GET",
-        path: "/api/overview",
-    },
-    legacy: &[],
-    cli: None,
-    perm: "stats.read",
-    resource_of: None,
-    class: None,
-    work_of: None,
-    security_check: None,
-    handler: |call| {
-        let (overview, bots) = {
-            let conn = call.host.conn(true);
-            let overview = db::overview(&conn)?;
-            let bots = bot::list(&conn)?
-                .iter()
-                .map(bot::summary)
-                .collect::<Vec<_>>();
-            (overview, bots)
-        };
-        let mut v =
-            serde_json::to_value(overview).map_err(|e| ServiceError::new(500, format!("{e:#}")))?;
-        v["admission"] = call.host.admission_view();
-        v["bots"] = json!(bots);
-        Reply::ok(v)
     },
 };
 

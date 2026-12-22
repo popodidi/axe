@@ -301,7 +301,6 @@ pub static OPS: &[&Op] = &[
     &meta_ops::STATS_FLOW,
     &meta_ops::USAGE_CATALOG,
     &meta_ops::USAGE_INGEST,
-    &meta_ops::OVERVIEW,
     &meta_ops::VIEW,
     &meta_ops::REFS,
     &meta_ops::SEARCH,
@@ -453,7 +452,7 @@ pub mod ops {
         pub use crate::meta_ops::{UsageIngest, USAGE_CATALOG as CATALOG, USAGE_INGEST as INGEST};
     }
     pub mod meta {
-        pub use crate::meta_ops::{CONFIG, OPS, OVERVIEW, REFS, ROUTING, SEARCH, VERSION, VIEW};
+        pub use crate::meta_ops::{CONFIG, OPS, REFS, ROUTING, SEARCH, VERSION, VIEW};
     }
     pub mod store {
         pub use crate::meta_ops::STORE_STATS as STATS;

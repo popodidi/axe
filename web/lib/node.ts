@@ -146,14 +146,6 @@ export function segments(points: { t: number }[], step: number): number[][] {
   return out;
 }
 
-/** Per point, the cumulative top of each run kind (avg), bottom kind first. */
-export function stackRuns(points: NodePoint[]): number[][] {
-  return points.map((p) => {
-    let y = 0;
-    return RUN_KINDS.map((k) => (y += p[`${k.key}_avg`]));
-  });
-}
-
 /**
  * Nice ticks (epoch seconds) for a time axis of `span` seconds, on round
  * local clock times: whole local hours within a day, local midnights beyond.

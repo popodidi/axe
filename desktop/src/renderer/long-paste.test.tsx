@@ -31,7 +31,6 @@ import {
   MAX_ATTACHMENTS,
   encodeUtf8,
   filenameOfPastedText,
-  insertAtSelection,
   isLongPlainTextPaste,
   titleOfPastedText,
 } from "./components/long-paste";
@@ -81,11 +80,6 @@ describe("long-paste pure helpers", () => {
     expect(filenameOfPastedText([])).toBe("pasted-text.txt");
     expect(filenameOfPastedText(["pasted-text.txt"])).toBe("pasted-text-2.txt");
     expect(filenameOfPastedText(["pasted-text.txt", "pasted-text-2.txt"])).toBe("pasted-text-3.txt");
-  });
-
-  it("inserts restored text at caret or replacing selection", () => {
-    expect(insertAtSelection("hello world", "BIG", 6, 6)).toEqual({ text: "hello BIGworld", caret: 9 });
-    expect(insertAtSelection("hello world", "BIG", 0, 5)).toEqual({ text: "BIG world", caret: 3 });
   });
 });
 

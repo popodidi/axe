@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { codex as buildTranscript } from "./codex";
+import { parseCodexTranscript as buildTranscript } from "@axe-os/ui";
 import { lines } from "./test-lines";
 test("Codex snapshots merge by id with honest status and available reasoning", () => {
   const records = lines([

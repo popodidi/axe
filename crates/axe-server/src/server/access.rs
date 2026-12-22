@@ -1319,7 +1319,6 @@ mod tests {
             ("GET", &["api", "stats", "history"]),
             ("GET", &["api", "usage", "catalog"]),
             ("POST", &["api", "usage", "ingest"]),
-            ("GET", &["api", "overview"]),
             ("GET", &["api", "views", "status"]),
             ("GET", &["api", "refs"]),
             ("GET", &["api", "config"]),

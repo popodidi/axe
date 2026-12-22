@@ -28,8 +28,6 @@ async function mockServer(page: Page) {
     const result =
       path === "/api/tasks"
         ? taskListAnswer(url, tasks)
-        : path === "/api/overview"
-          ? { counts: [], running: 0 }
           : match
             ? tasks.find((t) => t.id === Number(match[1]))
             : [];

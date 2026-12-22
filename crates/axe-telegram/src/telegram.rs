@@ -581,11 +581,11 @@ fn method_label(method: &str, label: &str) -> String {
     match method {
         "device" if label == "web sign-in" => "Sign in on web".into(),
         // `Google sign-in` (Antigravity) as it is.
-        "device" if label.ends_with(" sign-in") => capitalize(label),
+        "device" if label.ends_with(" sign-in") => crate::form::capitalize(label),
         "device" => "Device code".into(),
         "token" => "Paste token".into(),
         "api_key" => "Paste API key".into(),
-        _ => capitalize(label),
+        _ => crate::form::capitalize(label),
     }
 }
 
@@ -905,15 +905,6 @@ fn card_buttons(a: &Value, r: &Routing) -> (Vec<(String, String)>, bool) {
         .filter(|(_, d)| d.len() <= CALLBACK_DATA_LIMIT)
         .collect();
     (buttons, state_card)
-}
-
-/// Starts a gateway thread named `name` (`axe_core::metrics::THREADS`:
-/// the server's `/metrics` reports CPU by thread name).
-fn spawn_named(name: &str, f: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new()
-        .name(name.into())
-        .spawn(f)
-        .expect("spawn thread");
 }
 
 /// First wait after a failed board edit; it doubles up to [`BOARD_RETRY_MAX`].
@@ -1600,13 +1591,13 @@ impl Gateway {
             .cloned()
             .expect("gateway started with service");
         let (gw, b2, store2) = (Arc::clone(self), Arc::clone(b), Arc::clone(&store));
-        spawn_named("tg-poll", move || gw.poll(&b2, store2.as_ref()));
+        axe_core::metrics::spawn_named("tg-poll", move || gw.poll(&b2, store2.as_ref()));
         let (b2, store2, svc2) = (Arc::clone(b), Arc::clone(&store), Arc::clone(&svc));
-        spawn_named("tg-board", move || {
+        axe_core::metrics::spawn_named("tg-board", move || {
             board_loop(&b2, store2.as_ref(), svc2.as_ref())
         });
         let (b, store) = (Arc::clone(b), Arc::clone(&store));
-        spawn_named("tg-typing", move || {
+        axe_core::metrics::spawn_named("tg-typing", move || {
             typing_loop(&b, store.as_ref(), svc.as_ref())
         });
     }
@@ -1735,9 +1726,9 @@ impl Gateway {
             self.spawn(&b, Arc::clone(&store));
         }
         let (gw, retro) = (Arc::clone(self), Arc::clone(&store));
-        spawn_named("tg-retro", move || gw.retro_loop(retro.as_ref()));
+        axe_core::metrics::spawn_named("tg-retro", move || gw.retro_loop(retro.as_ref()));
         let (gw, store) = (Arc::clone(self), Arc::clone(&store));
-        spawn_named("tg-notify", move || gw.notify_loop(store.as_ref()));
+        axe_core::metrics::spawn_named("tg-notify", move || gw.notify_loop(store.as_ref()));
     }
 
     /// The service layer host (`axe_service::Host`).
@@ -5245,14 +5236,6 @@ fn button_label(flags: &Value, data: &str) -> String {
 }
 
 /// At most `limit` characters.
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().chain(c).collect(),
-        None => String::new(),
-    }
-}
-
 fn truncate(s: &str, limit: usize) -> String {
     if s.chars().count() <= limit {
         return s.to_string();

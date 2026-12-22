@@ -14,8 +14,6 @@ export type Rect = { x: number; y: number; w: number; h: number };
 export const CHROME = 40;
 /** The frame around the workspace, and the gap beside a docked companion (`--frame`). */
 export const FRAME = 8;
-/** Minimum margin kept by the centered search palette from window edges. */
-const EDGE = 24;
 
 /** Each form's corner radius (`--companion-radius-*`). */
 export const RADIUS: Record<Form, number> = { hidden: 16, full: 16, side: 16 };
@@ -26,25 +24,12 @@ export function workspaceInsets(form: Form, side: CompanionSide, width: number) 
   return { left: FRAME + (side === "left" ? yield_ : 0), right: FRAME + (side === "right" ? yield_ : 0) };
 }
 
-export function workspaceRect(win: { w: number; h: number }, form: Form, side: CompanionSide, width: number): Rect {
-  const i = workspaceInsets(form, side, width);
-  return { x: i.left, y: CHROME, w: Math.max(0, win.w - i.left - i.right), h: Math.max(0, win.h - CHROME - FRAME) };
-}
-
 /** The companion's rect in `form` (off-edge beside `side` when `hidden` for smooth slide hide/open). */
 export function companionRect(win: { w: number; h: number }, form: Form, side: CompanionSide, width: number): Rect {
   const h = Math.max(0, win.h - CHROME - FRAME);
   if (form === "side") return { x: side === "left" ? FRAME : win.w - FRAME - width, y: CHROME, w: width, h };
   if (form === "full") return { x: FRAME, y: CHROME, w: Math.max(0, win.w - 2 * FRAME), h };
   return { x: side === "left" ? -width - FRAME : win.w + FRAME, y: CHROME, w: width, h };
-}
-
-/** The global search palette: centered horizontally on the full window,
- * 16% of the window height below the chrome strip, regardless of companion
- * form, side or docked width. */
-export function paletteRect(win: { w: number; h: number }, width = 600): { x: number; y: number; w: number } {
-  const w = Math.max(0, Math.min(width, win.w - 2 * FRAME - 2 * EDGE));
-  return { x: (win.w - w) / 2, y: CHROME + Math.round(win.h * 0.16), w };
 }
 
 /**

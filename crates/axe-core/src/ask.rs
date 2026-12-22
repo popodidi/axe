@@ -34,7 +34,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::board::utf16;
+use crate::board::{first_line, utf16};
 use crate::bot::{epoch_of, ts};
 use crate::db::Actor;
 
@@ -485,20 +485,6 @@ impl Ask {
     }
 }
 
-fn first_line(text: &str, html: bool) -> String {
-    let plain = if html {
-        crate::board::strip_html(text)
-    } else {
-        text.to_string()
-    };
-    plain
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("")
-        .to_string()
-}
-
 /// Whether a card was settled by its bot, not the owner: its buttons are
 /// gone, the owner never pressed one, and its text now starts `Decided:` or
 /// `Closed:` (`axe bot tg set <id> --clear-buttons "Decided: X"`). Such a
@@ -509,7 +495,7 @@ fn settled(text: &str, flags: &Value) -> bool {
     if live || !flags["answered"].is_null() {
         return false;
     }
-    let first = first_line(text, flags["html"] == true);
+    let first = first_line(text, flags);
     ["decided:", "closed:"].iter().any(|p| {
         first
             .get(..p.len())
@@ -554,8 +540,8 @@ fn cards(conn: &Connection, label: Option<&str>, only: Option<i64>) -> Result<Ve
             labels: label_list(r.get(5)?),
             task: None,
             at: r.get(3)?,
-            summary: first_line(&text, flags["html"] == true),
-            question: first_line(&text, flags["html"] == true),
+            summary: first_line(&text, &flags),
+            question: first_line(&text, &flags),
             asked: String::new(),
             rating: None,
             rated_by: None,
@@ -982,6 +968,19 @@ pub fn stats(conn: &Connection, label: Option<&str>, since: i64, until: i64) -> 
 
 /// The most items one retro card may hold (`--limit` is capped to it).
 pub const RETRO_ITEMS: usize = 1000;
+
+/// A retro card's `limit` as given: a positive count, at most
+/// [`RETRO_ITEMS`]; none is the default.
+pub fn retro_limit(s: Option<&str>) -> Result<Option<usize>> {
+    let Some(s) = s else {
+        return Ok(None);
+    };
+    match s.trim().parse::<usize>() {
+        Ok(n) if (1..=RETRO_ITEMS).contains(&n) => Ok(Some(n)),
+        _ => bail!("limit {s:?}: expected 1 to {RETRO_ITEMS} asks"),
+    }
+}
+
 /// Items a retro card holds by default: the most useful asks of the week
 /// ([`select`]); the rest are counted in `more` and stay unrated.
 pub const RETRO_LIMIT: usize = 5;
@@ -1529,7 +1528,7 @@ fn card_text(conn: &Connection, a: &Ask) -> Result<CardText> {
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
             )
             .optional()?
-            .map(|(t, f)| first_line(&plain(t, f), false))
+            .map(|(t, f)| first_line(&plain(t, f), &Value::Null))
             .filter(|l| !l.is_empty()),
         None => None,
     };

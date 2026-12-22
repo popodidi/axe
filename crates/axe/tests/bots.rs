@@ -2340,9 +2340,6 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
     assert_eq!(task_runs.len(), 1);
     assert_eq!(rig.runs().len(), 1);
     assert_eq!(rig.runs()[0]["exit_code"], 0);
-    let overview = rig.srv.get("/api/overview");
-    assert_eq!(overview["bots"][0]["name"], "b");
-    assert_eq!(overview["running"], 0);
 }
 
 #[test]
