@@ -826,8 +826,6 @@ pub fn create_on(
             &format!("bot {} added with --agent {a}", b.name),
         )?;
     }
-    // A new bot's board is bot-kept from the start.
-    event(&tx, id, actor, crate::board::CONVERTED, "{\"new\":true}")?;
     insert_wake(
         &tx,
         id,

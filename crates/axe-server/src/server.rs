@@ -2273,15 +2273,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     let no_auth = opts.no_auth || cfg.server.no_auth;
     let loopback = addrs.iter().all(|a| a.ip().is_loopback());
     let (writer_kib, reader_kib) = cfg.server.db_cache_kib();
-    let mut api_conn = db::open_cached(&opts.db_path, writer_kib)?;
-    // A failed conversion is retried at the next start; it never blocks this one.
-    match crate::board::convert(&mut api_conn, crate::remote::epoch()) {
-        Ok(0) => {}
-        Ok(n) => axe_core::info!("axe server: {n} bot boards are bot-kept now (board::convert)"),
-        Err(e) => {
-            axe_core::warn!("axe server: board conversion failed, retried at the next start: {e:#}")
-        }
-    }
+    let api_conn = db::open_cached(&opts.db_path, writer_kib)?;
     let blobs = blob::Store::open(&cfg.blobs, &opts.db_path).context("open the blob store")?;
     let docs = doc::Store::open(&cfg.docs, &opts.db_path)
         .context("open the doc store (is git installed?)")?;

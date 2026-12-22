@@ -67,7 +67,7 @@ const BOT_WRITE: &[&str] = &["bot::edit(", "bot::change("];
 /// actions since step 6 (zero). `channel.rs`, `board.rs` and `owner_views.rs`
 /// are the storage and queries those actions call (`bot_messages`, the
 /// board, the views): their SQL stays there, counted so it moves only on
-/// purpose (`board.rs` includes the one-time `board::convert`). Server route
+/// purpose. Server route
 /// arms call storage modules, never SQL: the one line left is the
 /// `rusqlite::Connection` import the shared connection needs. Its one bot
 /// write outside `Axe` is `runtime_add`'s primary, which checks a runtime the
@@ -507,8 +507,6 @@ const CHANNEL_ONLY: &[&str] = &[
     "board_view_default",
     "set_board_text",
     "drop_board_pin",
-    "legacy_pins",
-    "clear_legacy_pin",
     // The gateway loops.
     "stopping",
     "seq",

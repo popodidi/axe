@@ -4636,18 +4636,16 @@ fn board_loop(b: &TgBot, store: &dyn Axe, service: &dyn axe_service::Host) {
     }
 }
 
-/// One board pass: retires the old pins once ([`legacy_pins`]), asks the
-/// bot for the cards of escalated tasks when it has a home chat, closes the
-/// keyboards of parked cards, then keeps one board pin per view
-/// ([`board_pins`]). Each step is recorded in
-/// message flags, so a retry or a restart repeats only what is left.
+/// One board pass: asks the bot for the cards of escalated tasks when it has
+/// a home chat, closes the keyboards of parked cards, then keeps one board
+/// pin per view ([`board_pins`]). Each step is recorded in message flags, so
+/// a retry or a restart repeats only what is left.
 fn board_pass(b: &TgBot, store: &dyn Axe, service: &dyn axe_service::Host) -> Result<()> {
     if store.bot_id(&b.name()).is_err() {
         return Ok(());
     }
     voice_acks(b, store)?;
     runtime_cards(b, store)?;
-    legacy_pins(b, store)?;
     if store.board_home(&b.name())?.is_some() {
         task_cards(b, store)?;
     }
@@ -4897,35 +4895,6 @@ fn close_runtime_card(
                               "message": m.id, "skipped": true});
             store.bot_event(&b.name(), &Actor::new("telegram"), "board_error", &body)?;
         }
-    }
-    Ok(())
-}
-
-/// The old pins are retired (the board replaced card pins, goal pins and
-/// the overview): each message that still carries their flags is unpinned
-/// if it was pinned, a goal pin is edited to [`tg_board::LEGACY_TEXT`], and
-/// the flags are cleared. A refusal (400) is logged and skipped.
-fn legacy_pins(b: &TgBot, store: &dyn Axe) -> Result<()> {
-    for m in store.legacy_pins(&b.name())? {
-        let live = m.flags["deleted"] != true && b.allowed(m.chat_id).is_ok();
-        let mut unpinned = false;
-        if live && m.flags["pinned"] == true {
-            let p = json!({"chat_id": m.chat_id, "message_id": m.message_id});
-            if let Err(e) = b.paced(store, m.chat_id, || b.api.call("unpinChatMessage", &p)) {
-                skip_refused(b, store, "unpin old pin", m.id, e)?;
-            }
-            unpinned = true;
-        }
-        if live && m.flags["goal_pin"].is_i64() {
-            let p = json!({"chat_id": m.chat_id, "message_id": m.message_id,
-                "text": tg_board::LEGACY_TEXT});
-            match b.paced(store, m.chat_id, || b.api.call("editMessageText", &p)) {
-                Ok(_) => store.set_text_edited(m.id, tg_board::LEGACY_TEXT)?,
-                Err(e) if e.description.contains("message is not modified") => {}
-                Err(e) => skip_refused(b, store, "edit old goal pin", m.id, e)?,
-            }
-        }
-        store.clear_legacy_pin(m.id, unpinned)?;
     }
     Ok(())
 }

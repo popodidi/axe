@@ -533,126 +533,6 @@ fn park_moves_a_decision_to_review_and_closes_its_card() {
         .any(|l| l.starts_with("Decide")));
 }
 
-/// The switch to the bot-kept board: what the server derived becomes stored
-/// lines once per bot, and a bot created afterwards has nothing to convert.
-#[test]
-fn convert_turns_derived_decide_lines_into_stored_lines_once() {
-    let (_d, mut c) = setup();
-    // Bots made by an earlier release have no conversion mark.
-    c.execute("DELETE FROM bot_events WHERE kind=?1", [board::CONVERTED])
-        .unwrap();
-    let t1 = task(&mut c, "Deploy the site");
-    let t2 = task(&mut c, "Pick a host");
-    let t3 = task(&mut c, "Parked one");
-    let t4 = task(&mut c, "Write the notes");
-    let t5 = task(&mut c, "Finished");
-    for t in [t1, t2, t3] {
-        escalate(&mut c, t);
-    }
-    let c2 = card(&mut c, "Host A or B?", Some(t2));
-    let ask = card(&mut c, "Ship it?", None);
-    let g = active_goal(&mut c);
-    // Rows as the old release stored them: a note on t1's derived line,
-    // a parked task, items with no text of their own, one on a done task.
-    let ins = |c: &Connection, text: &str, r: &str, section: &str, source: Option<String>| {
-        c.execute(
-            "INSERT INTO board_items (bot_id, text, ref, section, source, created_at, updated_at)
-             VALUES ((SELECT id FROM bots WHERE name='cos'),?1,?2,?3,?4,?5,?5)",
-            rusqlite::params![text, r, section, source, bot::ts(T0)],
-        )
-        .unwrap();
-        c.last_insert_rowid()
-    };
-    let note = ins(&c, "waits on CI", &format!("task:{t1}"), "", None);
-    ins(&c, "Parked one", "", "Review", Some(format!("task:{t3}")));
-    let untitled = ins(&c, "", &format!("task:{t4}"), "", None);
-    let goal_item = ins(&c, "", &format!("goal:{g}"), "Later", None);
-    let finished = ins(&c, "ship notes", &format!("task:{t5}"), "", None);
-    c.execute(
-        "UPDATE tasks SET state='done', updated_at=?1 WHERE id=?2",
-        rusqlite::params![bot::ts(T0 + 60), t5],
-    )
-    .unwrap();
-
-    assert_eq!(
-        board::convert(&mut c, T0 + 100).unwrap(),
-        2,
-        "cos and other"
-    );
-    let b = show(&c, T0);
-    let decide: Vec<String> = lines(&b)
-        .into_iter()
-        .filter(|l| l.starts_with("Decide"))
-        .collect();
-    assert_eq!(
-        decide,
-        [
-            format!("Decide: item {note} Deploy the site — waits on CI"),
-            format!("Decide: item {} Host A or B?", note + 5),
-            format!("Decide: item {} Ship it?", note + 6),
-        ],
-        "t1 by its merged item, then the open cards; parked t3 is left out: {b:#?}"
-    );
-    let all = board::items(&c, "cos").unwrap();
-    let by_ref = |r: &str| {
-        all.iter()
-            .find(|i| i.reference.as_deref() == Some(r))
-            .unwrap()
-    };
-    assert_eq!(by_ref(&format!("card:{c2}")).section, "Decide");
-    assert_eq!(by_ref(&format!("card:{ask}")).created_at, bot::ts(T0));
-    assert_eq!(by_ref(&format!("task:{t4}")).text, "Write the notes");
-    assert_eq!(by_ref(&format!("goal:{g}")).text, "bot-cost");
-    assert!(
-        all.iter().all(|i| i.id != finished),
-        "the done task's item is ticked"
-    );
-    assert!(lines(&b).contains(&format!("Done today: item {finished} ship notes")));
-    assert!(lines(&b).contains(&format!("Later: item {goal_item} bot-cost")));
-    assert!(lines(&b).contains(&format!("Items: item {untitled} Write the notes")));
-    assert!(board::board(
-        &c,
-        "other",
-        0,
-        T0,
-        &Links {
-            web: None,
-            blob: &no_blob
-        }
-    )
-    .unwrap()
-    .sections
-    .is_empty());
-
-    // Idempotent: a second pass converts nothing, and new escalations stay
-    // off the board.
-    let t6 = task(&mut c, "Later escalation");
-    escalate(&mut c, t6);
-    assert_eq!(board::convert(&mut c, T0 + 200).unwrap(), 0);
-    assert_eq!(lines(&show(&c, T0)), lines(&b));
-    // A bot created now is bot-kept from the start.
-    let nb = NewBot {
-        name: "fresh".into(),
-        agent: Some("fake".into()),
-        identity: String::new(),
-        conduct: String::new(),
-        notes: String::new(),
-        heartbeat: None,
-        nudge_after: None,
-        labels: vec!["p".into()],
-    };
-    bot::create(&mut c, &human(), &nb, T0).unwrap();
-    assert_eq!(board::convert(&mut c, T0 + 300).unwrap(), 0);
-    let marks: i64 = c
-        .query_row(
-            "SELECT COUNT(*) FROM bot_events WHERE kind=?1",
-            [board::CONVERTED],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(marks, 3);
-}
-
 /// The wake that asks a bot for an escalated task's card names the Decide
 /// line, and no server card follows it.
 #[test]
@@ -786,24 +666,10 @@ fn migrates_v25_inbox_chats_into_views() {
     let v = board::views(&c, "cos").unwrap();
     assert_eq!(v.len(), 1, "the latest board message's chat: {v:?}");
     assert_eq!((v[0].chat_id, v[0].thread_id, v[0].pin), (-500, 9, true));
-    // The old pins wait for the gateway to unpin them.
-    let legacy: Vec<i64> = axe::channel::legacy_pins(&c, "cos")
-        .unwrap()
-        .iter()
-        .map(|m| m.message_id)
-        .collect();
-    assert_eq!(legacy, [1, 2, 3]);
     c.pragma_update(None, "user_version", 25).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
     assert_eq!(board::views(&c, "cos").unwrap().len(), 1);
-    // Once cleared, a message is no longer a legacy pin.
-    axe::channel::clear_legacy_pin(&c, 3, true).unwrap();
-    let f = axe::channel::get_message(&c, "cos", 3).unwrap().flags;
-    assert!(
-        f["card_pin"].is_null() && f["pinned"] == false && f["legacy_pin"] == true,
-        "{f}"
-    );
 }
 
 mod common;

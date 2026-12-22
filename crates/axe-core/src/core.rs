@@ -394,10 +394,6 @@ pub trait Axe: Send + Sync + 'static {
     fn board_pins(&self, bot: &str) -> Result<Vec<StoredMessage>> {
         snapshot(self.read_db(), |conn| channel::board_pins(conn, bot))
     }
-    /// Bot `bot`'s messages with a retired pin's flags.
-    fn legacy_pins(&self, bot: &str) -> Result<Vec<StoredMessage>> {
-        snapshot(self.read_db(), |conn| channel::legacy_pins(conn, bot))
-    }
     /// Bot `bot`'s parked cards whose keyboard is still shown.
     fn parked_cards(&self, bot: &str) -> Result<Vec<StoredMessage>> {
         snapshot(self.read_db(), |conn| channel::parked_cards(conn, bot))
@@ -782,12 +778,6 @@ pub trait Axe: Send + Sync + 'static {
         self.changed_message(msg);
         Ok(())
     }
-    /// Message `msg` no longer carries a retired pin's flags.
-    fn clear_legacy_pin(&self, msg: i64, unpinned: bool) -> Result<()> {
-        channel::clear_legacy_pin(&self.db(), msg, unpinned)?;
-        self.changed_message(msg);
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -841,7 +831,6 @@ mod tests {
             assert!(store.board_pins("test").unwrap().is_empty());
             assert!(store.board_home("test").unwrap().is_none());
             assert!(store.board_views("test").unwrap().is_empty());
-            assert!(store.legacy_pins("test").unwrap().is_empty());
             assert!(store.parked_cards("test").unwrap().is_empty());
             crate::metrics::Metrics::new(&[], &[])
                 .refresh_from(&store.0)

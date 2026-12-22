@@ -250,62 +250,6 @@ pub fn claim_close(conn: &Connection, msg: i64, text: &str, reason: &str) -> Res
     )?)
 }
 
-/// Keys of the retired pins: card pins, goal pins, the overview and the
-/// goal board (the board replaced them, `board.rs`).
-const LEGACY_PIN_KEYS: [&str; 9] = [
-    "card_pin",
-    "goal_pin",
-    "goal_pin_key",
-    "board",
-    "board_from",
-    "board_buttons",
-    "board_retired",
-    "goal_board",
-    "goal_board_key",
-];
-
-/// Bot `name`'s messages that still carry a retired pin's flags, oldest
-/// first: the gateway unpins each once and clears them ([`clear_legacy_pin`]).
-pub fn legacy_pins(conn: &Connection, name: &str) -> Result<Vec<StoredMessage>> {
-    let b = bot_id(conn, name)?;
-    let cond = LEGACY_PIN_KEYS
-        .iter()
-        .map(|k| format!("json_type(flags,'$.{k}') IS NOT NULL"))
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    let ids: Vec<i64> = conn
-        .prepare(&format!(
-            "SELECT id FROM bot_messages WHERE bot_id=?1 AND ({cond}) ORDER BY id"
-        ))?
-        .query_map([b], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    ids.into_iter()
-        .map(|id| get_message(conn, name, id))
-        .collect()
-}
-
-/// Message `msg` no longer carries a retired pin's flags; `unpinned`
-/// records that the gateway unpinned it.
-pub fn clear_legacy_pin(conn: &Connection, msg: i64, unpinned: bool) -> Result<()> {
-    let paths = LEGACY_PIN_KEYS
-        .iter()
-        .map(|k| format!("'$.{k}'"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let pinned = if unpinned {
-        ",'$.pinned',json('false')"
-    } else {
-        ""
-    };
-    conn.execute(
-        &format!(
-            "UPDATE bot_messages SET flags=json_set(json_remove(flags,{paths},'$.board_key'),'$.legacy_pin',json('true'){pinned}) WHERE id=?1"
-        ),
-        [msg],
-    )?;
-    Ok(())
-}
-
 /// Bot `name`'s board pins (`flags.board_view`, the view's id), oldest
 /// first.
 pub fn board_pins(conn: &Connection, name: &str) -> Result<Vec<StoredMessage>> {

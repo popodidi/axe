@@ -340,8 +340,7 @@ What the bot does with them (a Decide line per escalation it owns, ticking
 lines on wakes, pruning on scheduled reviews) is in the bot protocol
 (`crates/axe-core/src/bot_protocol.md`). An escalated task with no card still
 wakes one bot to post a card and add its line (`board::card_needs`); there
-is no server-posted card. The switch converted each bot's derived lines to
-stored ones once (`board::convert`, run at server start).
+is no server-posted card.
 
 Views are thin adapters. The web shows the board as the first tab of the bot
 pane, read-only (task 2094): one

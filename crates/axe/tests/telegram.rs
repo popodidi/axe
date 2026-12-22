@@ -4039,66 +4039,6 @@ fn a_changed_board_is_reposted_at_its_cadence() {
 }
 
 #[test]
-fn the_old_pins_are_retired_at_the_cutover() {
-    let rig = Rig::new();
-    let sent = |text: &str, buttons: bool| -> i64 {
-        let mut a = vec!["send"];
-        if buttons {
-            a.extend_from_slice(&["--buttons", "A=a"]);
-        }
-        a.push(text);
-        rig.tg_ok(&a)
-            .trim()
-            .trim_start_matches("sent #")
-            .parse()
-            .unwrap()
-    };
-    let card = sent("Old card", true);
-    let goal = sent("Goal: grow", false);
-    let inbox = sent("board", false);
-    for (id, flags) in [
-        (card, json!({"card_pin": true, "pinned": true})),
-        (
-            goal,
-            json!({"goal_pin": 5, "goal_pin_key": "x", "pinned": true}),
-        ),
-        (inbox, json!({"board": true, "board_retired": true})),
-    ] {
-        rig.db()
-            .execute(
-                "UPDATE bot_messages SET flags=json_patch(flags, ?1) WHERE id=?2",
-                rusqlite::params![flags.to_string(), id],
-            )
-            .unwrap();
-    }
-    board_ok(&rig, &["add", "Nudge"]);
-    wait_for("legacy flags cleared", 20, || {
-        flags_of(&rig, card)["card_pin"].is_null()
-            && flags_of(&rig, goal)["goal_pin"].is_null()
-            && flags_of(&rig, inbox)["board"].is_null()
-    });
-    let unpinned: Vec<Value> = rig
-        .stub
-        .calls("unpinChatMessage")
-        .into_iter()
-        .map(|c| c.params["message_id"].clone())
-        .collect();
-    assert_eq!(
-        unpinned,
-        [json!(tg_id(&rig, card)), json!(tg_id(&rig, goal))],
-        "only what was pinned"
-    );
-    assert_eq!(
-        last_edit(&rig, tg_id(&rig, goal)).unwrap()["text"],
-        axe::tg_board::LEGACY_TEXT
-    );
-    assert_eq!(flags_of(&rig, card)["pinned"], false);
-    // The card is still open, on Decide.
-    let v: Value = serde_json::from_str(&board_ok(&rig, &["show", "--json"])).unwrap();
-    assert_eq!(v["sections"][0]["lines"][0]["id"], card, "{v}");
-}
-
-#[test]
 fn a_new_bots_first_send_gets_a_board_pin() {
     let rig = Rig::new();
     rig.db().execute("DELETE FROM board_views", []).unwrap();

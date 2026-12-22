@@ -20,9 +20,6 @@ pub const NO_BUTTONS: &str = "The board has no buttons now; tell the bot instead
 pub const MOVED_TEXT: &str = "Moved to today's board.";
 /// Text a board pin is edited to when its chat's pin is turned off.
 pub const OFF_TEXT: &str = "The board pin is off in this chat (/board pin on).";
-/// Text a retired goal pin or overview is edited to.
-pub const LEGACY_TEXT: &str = "Moved to the board (the pinned message).";
-
 /// `Sat 28 Nov` for `now` in timezone `tz`.
 fn date(now: i64, tz: &str) -> String {
     let tz: chrono_tz::Tz = tz.parse().unwrap_or(chrono_tz::UTC);
