@@ -3874,21 +3874,6 @@ fn the_board_is_one_silent_pin_per_chat_edited_in_place() {
     let show = board_ok(&rig, &["show"]);
     assert!(show.contains("Decide\n  1. item 2  Which one?\n"), "{show}");
 
-    // A press on a button of a pin sent before they were removed: a toast,
-    // no change and no wake.
-    rig.stub.push(press(401, pin_tg, "brd:m:tick"));
-    rig.stub.wait_confirmed(401);
-    wait_for("no-buttons toast", 20, || {
-        rig.stub
-            .calls("answerCallbackQuery")
-            .iter()
-            .any(|c| c.params["text"] == axe::tg_board::NO_BUTTONS)
-    });
-    let wakes = bot::wakes(&rig.db(), "cos", true, 50).unwrap();
-    assert!(
-        wakes.iter().all(|w| w.kind != "button"),
-        "an old board press never wakes: {wakes:?}"
-    );
     assert_eq!(board_sends(&rig).len(), 1, "one board message throughout");
 }
 
@@ -3898,23 +3883,6 @@ fn the_pin_is_set_per_chat() {
     let (pin, pin_tg) = make_board(&rig);
     board_ok(&rig, &["add", "Contract"]);
     wait_board(&rig, "item", |t| t.contains("Contract"));
-    // The retired button switch says it is gone.
-    rig.stub
-        .push(text_msg(500, 600, OWNER, OWNER, "/board buttons off"));
-    rig.stub.wait_confirmed(500);
-    wait_for("reply", 20, || {
-        rig.sent_to(OWNER).iter().any(|p| {
-            p["parse_mode"] == "HTML"
-                && p["text"].as_str().is_some_and(|t| {
-                    t.starts_with("<b>/board buttons is removed</b>\n")
-                        && t.ends_with(
-                            "<b>Change</b>\n\
-                             <code>/board pin on|off</code>\n\
-                             <code>/board repost off|CRON</code>",
-                        )
-                })
-        })
-    });
     rig.stub.push(text_msg(504, 604, OWNER, OWNER, "/board"));
     rig.stub.wait_confirmed(504);
     wait_for("settings", 20, || {
@@ -4599,15 +4567,11 @@ fn the_retro_card_rates_each_ask_in_place_without_waking_the_bot() {
     assert!(rig.inbound().is_empty());
     assert!(rig.retro_wakes().is_empty(), "single ratings wake nobody");
 
-    // An ask not on the card is refused; a by-kind button rates nothing.
+    // An ask not on the card is refused.
     rig.stub.push(press(54, tg, "rate:t9.1:n"));
     rig.stub.wait_confirmed(54);
     let toast = rig.stub.calls("answerCallbackQuery").pop().unwrap();
     assert_eq!(toast.params["text"], "Not an item on this card");
-    rig.stub.push(press(55, tg, "rk:confirm:x"));
-    rig.stub.wait_confirmed(55);
-    let toast = rig.stub.calls("answerCallbackQuery").pop().unwrap();
-    assert_eq!(toast.params["text"], "Rate each ask on its own");
     let asks: Vec<Value> = serde_json::from_str(&rig.srv().ok(&["ask", "list", "--json"])).unwrap();
     assert_eq!(asks.iter().filter(|a| a["rating"].is_string()).count(), 2);
 
@@ -4920,45 +4884,6 @@ fn each_bot_retro_holds_only_its_own_asks_paged() {
     assert!(
         edited.contains("page 2/2") && edited.contains("#1: aux 1 = drop"),
         "{edited}"
-    );
-}
-
-#[test]
-fn a_retro_card_sent_by_kind_re_renders_one_line_per_ask() {
-    let rig = Rig::new();
-    rig.srv().ok(&[
-        "task",
-        "add",
-        "--project",
-        "p",
-        "--title",
-        "old",
-        "--owner",
-        "bot:cos",
-    ]);
-    escalate(&rig, "1");
-    rig.srv().ok(&["ask", "retro", "--bot", "cos"]);
-    let retro = rig.messages().len() as i64;
-    // As the by-kind cards stored it.
-    rig.db()
-        .execute(
-            "UPDATE bot_messages SET flags=json_set(flags,'$.retro',json(?1)) WHERE id=?2",
-            rusqlite::params![
-                json!({"items": [{"ask": "t1.1", "line": "cos task #1: old", "kind": "decision", "bot": "cos"}], "more": 0})
-                    .to_string(),
-                retro
-            ],
-        )
-        .unwrap();
-    rig.stub
-        .push(press(60, tg_id(&rig, retro), "ro:decision:0"));
-    rig.stub.wait_confirmed(60);
-    let edit = rig.stub.calls("editMessageText").pop().unwrap();
-    let edited = edit.params["text"].as_str().unwrap();
-    assert!(edited.contains("\n1. cos task #1: old\n"), "{edited}");
-    assert_eq!(
-        keyboard_of(&edit.params)[0][2],
-        ("1 drop".to_string(), "rate:t1.1:x".to_string())
     );
 }
 
@@ -8221,11 +8146,9 @@ fn ok_runtimes(dir: &Path) -> String {
     )
 }
 
-/// Routing is view only (owner msg #6140): the retired Primary, Backup, No
-/// backup and Cancel buttons of an old `/runtimes` message only get a toast;
-/// no bot changes and none wakes.
+/// Routing is view only: nothing on the `/runtimes` list routes a bot.
 #[test]
-fn retired_routing_buttons_change_nothing() {
+fn the_runtimes_list_has_no_routing_buttons() {
     let rts = tempfile::tempdir().unwrap();
     let tg = Rig::with(&ok_runtimes(rts.path()));
     tg.srv().ok(&["bot", "pause", "cos"]);
@@ -8238,7 +8161,6 @@ fn retired_routing_buttons_change_nothing() {
     tg.stub.push(text_msg(300, 1300, OWNER, OWNER, "/runtimes"));
     wait_for("the /runtimes list", 20, || !tg.sent_to(OWNER).is_empty());
     let list = tg.sent_to(OWNER).pop().unwrap();
-    // Nothing on the list routes a bot.
     let data: Vec<String> = keyboard_of(&list)
         .into_iter()
         .flatten()
@@ -8254,42 +8176,6 @@ fn retired_routing_buttons_change_nothing() {
             "rtdone"
         ]
     );
-    wait_for("the list recorded", 20, || {
-        tg.messages().iter().any(|m| m.2.starts_with("Runtimes"))
-    });
-    let list_tg = tg.messages().last().unwrap().3;
-    let from = last_event(&tg);
-    let before = tg.srv().get("/api/bots/cos");
-    for (update, data) in (301..).zip(["rtbak:codex-1", "rtbak-", "rtpri:codex-1", "rtrm-"]) {
-        tg.stub.push(press(update, list_tg, data));
-        tg.stub.wait_confirmed(update);
-    }
-    wait_for("the toasts", 20, || {
-        tg.stub
-            .calls("answerCallbackQuery")
-            .iter()
-            .filter(|c| {
-                c.params["text"]
-                    .as_str()
-                    .is_some_and(|t| t.starts_with("This button is retired"))
-            })
-            .count()
-            == 4
-    });
-    // No bot event (the trace's queued wakes are the rig's own).
-    let events: Vec<_> = owner_trace(&tg, from)
-        .into_iter()
-        .filter(|(k, _)| !k.starts_with("queued"))
-        .collect();
-    assert_eq!(events, vec![]);
-    let after = tg.srv().get("/api/bots/cos");
-    assert_eq!(
-        (&before["agent"], &before["backup"]),
-        (&after["agent"], &after["backup"])
-    );
-    assert!(tg.stub.calls("editMessageText").is_empty());
-    assert_eq!(tg.sent_to(OWNER).len(), 1);
-    assert!(tg.message_wakes().is_empty(), "no bot was woken");
 }
 
 /// A rig whose node has a runtime registry (empty) and fake `claude` and
@@ -8493,8 +8379,7 @@ fn runtime_login_from_the_api_sends_the_sealed_form() {
 }
 
 /// A press is checked against the owner first (task 2076, P5): a
-/// stranger's press on the board pin is refused; the owner's press on a
-/// retired board button only gets a toast and changes nothing.
+/// stranger's press on the board pin is refused.
 #[test]
 fn a_board_press_is_checked_against_the_owner() {
     let rig = Rig::new();
@@ -8503,32 +8388,11 @@ fn a_board_press_is_checked_against_the_owner() {
     wait_board(&rig, "item on the pin", |t| {
         t.contains("☐ Log retention cap")
     });
-    let board_events = || -> i64 {
-        rig.db()
-            .query_row(
-                "SELECT COUNT(*) FROM bot_events WHERE kind='board'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap()
-    };
-    let before = board_events();
-
     let mut stranger = press(500, pin_tg, "brd:d:1");
     stranger["callback_query"]["from"] = user(STRANGER);
     rig.stub.push(stranger);
     rig.stub.wait_confirmed(500);
     assert_eq!(rig.events("security_drop").len(), 1);
-
-    rig.stub.push(press(501, pin_tg, "brd:d:1"));
-    rig.stub.wait_confirmed(501);
-    wait_for("toast", 20, || {
-        rig.stub
-            .calls("answerCallbackQuery")
-            .iter()
-            .any(|c| c.params["text"] == axe::tg_board::NO_BUTTONS)
-    });
-    assert_eq!(board_events(), before, "a press changes nothing");
     assert!(board_ok(&rig, &["show"]).contains("Log retention cap"));
 }
 

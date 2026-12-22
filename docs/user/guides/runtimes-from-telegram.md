@@ -115,8 +115,7 @@ path (`Gateway::runtimes_press`):
 - **Other routing changes:** to change task routing or other bots, tell a live
   bot in free text ("give tn-cos Codex 1 as backup") or use `axe bot set` /
   `axe rule add` / `axe rule rm` (see the bot protocol's "Routing (free text)",
-  `crates/axe-core/src/bot_protocol.md`). Older `/runtimes` messages' retired
-  `rtpri:` / `rtbak:` / `rtbak-` buttons still only answer that they are retired.
+  `crates/axe-core/src/bot_protocol.md`).
 
 **Cards.** The ops bot (`axe bot channel telegram set BOT --ops`, default
 the oldest connected channel; see [Telegram](telegram.md)) sends

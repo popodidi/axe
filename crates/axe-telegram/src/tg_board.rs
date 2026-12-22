@@ -11,11 +11,6 @@ use chrono::TimeZone;
 
 use crate::board::{age, escape, utf16, Board, BoardLine, FOOTER_ROOM, TEXT_LIMIT};
 
-/// Callback data prefix of the retired board buttons: a press on a pin
-/// sent before they were removed only gets a toast.
-pub const PREFIX: &str = "brd:";
-/// The toast for such a press.
-pub const NO_BUTTONS: &str = "The board has no buttons now; tell the bot instead";
 /// Text a board pin is edited to when a newer one replaces it.
 pub const MOVED_TEXT: &str = "Moved to today's board.";
 /// Text a board pin is edited to when its chat's pin is turned off.

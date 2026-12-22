@@ -210,17 +210,8 @@ const PROVIDER_BUTTON: &str = "rtprov:";
 const KEY_BUTTON: &str = "rtkey:";
 /// Install a runtime's pinned CLI on the node (task 2735).
 const INSTALL_BUTTON: &str = "rtinst:";
-/// Buttons of the retired mixed `/runtimes` row (primary, backup, no
-/// backup, cancel a removal) and of the retired ready-card model pick
-/// (models come from routing rules): a press on an old message only gets
-/// a toast.
-const RETIRED_BUTTONS: &[&str] = &[
-    "rtpri:", "rtbak:", "rtbak-", "rtrm-", "rtmodel:", "rtmpage:",
-];
 /// The toast of a press on a runtime card that is already closed.
 const CARD_CLOSED_TOAST: &str = "This card is closed: /runtimes lists your runtimes.";
-const RETIRED_TOAST: &str =
-    "This button is retired: /runtimes lists your runtimes; tell me to change routing.";
 /// Callback data prefix of the `/cost` reply's buttons: `cost:<group>`
 /// shows that breakdown ([`crate::owner_views::COST_SPLITS`]), `cost:` the daily
 /// bars again.
@@ -269,7 +260,6 @@ enum RuntimePress<'a> {
         runtime: &'a str,
     },
     Done,
-    Retired,
 }
 
 impl<'a> RuntimePress<'a> {
@@ -283,9 +273,6 @@ impl<'a> RuntimePress<'a> {
             BOT_BACKUP_BUTTON => return Some(RuntimePress::BotPickBackup),
             DONE_BUTTON => return Some(RuntimePress::Done),
             _ => {}
-        }
-        if RETIRED_BUTTONS.iter().any(|r| data.starts_with(r)) {
-            return Some(RuntimePress::Retired);
         }
         if let Some(rest) = data.strip_prefix(BOT_APPLY_PREFIX) {
             let (kind, runtime) = rest.split_once(':')?;
@@ -2451,11 +2438,6 @@ impl Gateway {
         let tg_msg = cq["message"]["message_id"].as_i64();
         if let Some(t) = tg_msg {
             let q = cq["id"].as_str();
-            if data.starts_with(tg_board::PREFIX) {
-                // A button of a board pin sent before they were removed.
-                self.toast(b, q, tg_board::NO_BUTTONS);
-                return Ok(());
-            }
             if self.retro_press(b, store, &actor, chat, t, &data, q)? {
                 return Ok(());
             }
@@ -2522,7 +2504,7 @@ impl Gateway {
     }
 
     /// `/board` in a chat: this chat's view, or a change to it (`pin on|off`,
-    /// `repost off|CRON`). The retired `buttons` setting says it is gone.
+    /// `repost off|CRON`).
     fn board_command(
         &self,
         b: &TgBot,
@@ -2547,7 +2529,6 @@ impl Gateway {
                 e.pin = onoff(w);
                 Some("pin")
             }
-            (Some("buttons"), _) => return Ok(board_no_buttons()),
             (Some("repost"), Some(_)) => {
                 e.repost = Some(words[1..].join(" "));
                 Some("repost")
@@ -2678,9 +2659,7 @@ impl Gateway {
             return Ok(false);
         };
         let f = &stored.flags;
-        // Screens (and the menus and confirmations older versions sent).
-        let screen =
-            f["runtimes_list"] == true || f["runtime_menu"] == true || f["runtime_remove"] == true;
+        let screen = f["runtimes_list"] == true;
         let card = f["runtime_alert"] == true || f["runtime_ready"] == true;
         let ours = match &press {
             RuntimePress::List
@@ -2691,8 +2670,7 @@ impl Gateway {
             | RuntimePress::Check(_)
             | RuntimePress::Retry(_)
             | RuntimePress::Install(_)
-            | RuntimePress::Done
-            | RuntimePress::Retired => screen || card,
+            | RuntimePress::Done => screen || card,
             _ => screen,
         };
         if !ours {
@@ -2727,7 +2705,6 @@ impl Gateway {
         // A check answers with a toast; its outcome comes back as a card
         // (a passing one closes the out-of-credit card in place).
         let toast = match press {
-            RuntimePress::Retired => Some(RETIRED_TOAST.to_string()),
             RuntimePress::Check(name) => Some(match store.runtime_check(name) {
                 Ok(()) => {
                     self.login_started(name, &b.name(), chat);
@@ -2772,7 +2749,7 @@ impl Gateway {
             }
         };
         let next: Screen = match press {
-            RuntimePress::Retired | RuntimePress::Check(_) => return Ok(true),
+            RuntimePress::Check(_) => return Ok(true),
             RuntimePress::Done => {
                 if card {
                     store.claim_close(stored.id, &stored.text, "done")?;
@@ -3466,8 +3443,6 @@ impl Gateway {
                 };
                 (toast, Some(p))
             }
-            // A card sent when asks were rated by kind: shown per ask now.
-            Some(ask::Press::Retired) => ("Rate each ask on its own".to_string(), Some(0)),
             _ => ("Not an item on this card".to_string(), None),
         };
         if let Some(page) = page {
@@ -5223,13 +5198,6 @@ fn board_usage() -> String {
     format!("<b>/board: unknown setting</b>\n\n{BOARD_CHANGE}")
 }
 
-/// `/board buttons ...`: the setting is removed, the pin has no buttons.
-fn board_no_buttons() -> String {
-    format!(
-        "<b>/board buttons is removed</b>\nThe board pin has no buttons: to tick or park a line, tell the bot.\n\n{BOARD_CHANGE}"
-    )
-}
-
 /// A chat's board settings (HTML): a headline, one setting per line (the
 /// repost cron in words when it can be, in the bot's time zone), then the
 /// commands. `changed` (`pin` or `repost`) marks its line.
@@ -5981,21 +5949,6 @@ mod tests {
             assert_eq!(RuntimePress::parse("rtset:x:codex-1"), None);
             assert_eq!(RuntimePress::parse("rtset:p:"), None);
             assert_eq!(RuntimePress::parse("rtset!:b:"), None);
-            for retired in [
-                "rtpri:codex-1",
-                "rtbak:codex-1",
-                "rtbak-",
-                "rtrm-",
-                "rtmodel:x",
-                "rtmpage:1",
-            ] {
-                assert_eq!(
-                    RuntimePress::parse(retired),
-                    Some(RuntimePress::Retired),
-                    "{retired}"
-                );
-            }
-
             let c = clock();
             let bots = [bot("cos", "claude-1", Some("codex-1"), "active")];
             let r = routing(
@@ -6664,10 +6617,6 @@ mod tests {
                      model to run on it (e.g. \"run research tasks on OpenCode 1 with model X\")."
                 )
             );
-            // An old card's model pick only gets a toast.
-            for d in ["rtmodel:opencode-1:3", "rtmpage:opencode-1:1"] {
-                assert_eq!(RuntimePress::parse(d), Some(RuntimePress::Retired), "{d}");
-            }
             let msg = "DeepSeek: wrong API key (HTTP 401) {\"error\":\"invalid key\"}";
             let failed = a("login_failed", "removed", msg);
             assert_eq!(
@@ -6830,10 +6779,6 @@ mod tests {
             assert_eq!(P::parse("rtrm!:claude-1"), Some(P::Confirm("claude-1")));
             assert_eq!(P::parse("rtroute"), Some(P::Routing));
             assert_eq!(P::parse("rtdone"), Some(P::Done));
-            // The retired routing buttons do nothing.
-            for old in ["rtpri:codex-1", "rtbak:codex-1", "rtbak-", "rtrm-"] {
-                assert_eq!(P::parse(old), Some(P::Retired), "{old}");
-            }
         }
     }
 

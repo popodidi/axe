@@ -1286,16 +1286,10 @@ pub enum Press {
     Accept(usize),
     /// `rd` ([`DISMISS`]): close the card, leaving its asks as they are.
     Dismiss,
-    /// A button of a card sent when asks were rated by kind (`rk:`, `ro:`,
-    /// `rb`): kinds are no longer rated, so it shows the first page.
-    Retired,
 }
 
 impl Press {
     pub fn parse(data: &str) -> Option<Press> {
-        if data == "rb" {
-            return Some(Press::Retired);
-        }
         if data == DISMISS {
             return Some(Press::Dismiss);
         }
@@ -1307,7 +1301,6 @@ impl Press {
                 let (ask, code) = rest.rsplit_once(':')?;
                 Some(Press::Item(ask.into(), rating_of(code)?))
             }
-            "rk" | "ro" => rest.contains(':').then_some(Press::Retired),
             _ => None,
         }
     }
@@ -2640,11 +2633,7 @@ mod tests {
         );
         assert_eq!(Press::parse("rp:3"), Some(Press::Page(3)));
         assert_eq!(Press::parse("ra:2"), Some(Press::Accept(2)));
-        // Buttons of a card that rated by kind.
-        assert_eq!(Press::parse("rk:approval:c"), Some(Press::Retired));
-        assert_eq!(Press::parse("ro:decision:3"), Some(Press::Retired));
-        assert_eq!(Press::parse("rb"), Some(Press::Retired));
-        for bad in ["rate:t7.1:q", "rk:approval", "rp:x", "ra:", "zz:a:b", ""] {
+        for bad in ["rate:t7.1:q", "rp:x", "ra:", "zz:a:b", ""] {
             assert_eq!(Press::parse(bad), None, "{bad}");
         }
     }
