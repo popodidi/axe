@@ -127,3 +127,18 @@ test("⌘K: switching threads in the open chat leaves the main chat where it was
   await page.getByRole("option", { name: /Nightly build owners/ }).first().click();
   expect(stops(await frames(page, "Messages"))).toEqual([before]);
 });
+
+test("a scroll up just before one's own message does not stop the lane from following it to the end", async ({ page }) => {
+  await page.goto("/?state=history");
+  await expect(main(page).locator("article").first()).toBeVisible();
+  const fromEnd = () => main(page).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await expect.poll(fromEnd).toBeLessThan(2);
+  // In one task, so the scroll's event is only delivered once the message's glide is under way.
+  await main(page).evaluate((el) => {
+    el.scrollTop -= 40;
+    (window as unknown as { lab: Lab }).lab.api.say(1, "owner", "Approved, go ahead.");
+  });
+  await expect(main(page)).toContainText("Approved, go ahead.");
+  await expect.poll(fromEnd).toBeLessThan(2);
+  await expect(page.getByRole("button", { name: "Scroll to the latest message" })).toHaveCount(0);
+});
