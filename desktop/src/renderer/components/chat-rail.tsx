@@ -966,17 +966,6 @@ export function chatRailItems(
   return [...writable, ...unchattedItems, ...readOnly];
 }
 
-/** Quiet sidebar-left icon for toggling the full-area chat list. */
-export function ChatListGlyph() {
-  return (
-    <svg className={styles.glyph} viewBox="0 0 16 16" aria-hidden>
-      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.5" />
-      <path d="M6 2.75v10.5" />
-      <path d="M3.4 5.75h1.2M3.4 8h1.2M3.4 10.25h1.2" />
-    </svg>
-  );
-}
-
 function EyeGlyph() {
   return (
     <svg className={styles.eyeGlyph} viewBox="0 0 16 16" aria-hidden="true">

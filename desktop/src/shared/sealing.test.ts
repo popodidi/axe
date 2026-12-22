@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { MockNode } from "../test/mock-node";
-import { complete, keyTrust, openFormLink, openLoginForm, sealForm, sealLogin, trustKey, typedProblem } from "./sealing";
+import { complete, keyTrust, openFormLink, openLoginForm, sealForm, trustKey, typedProblem } from "./sealing";
 
 const FORM = "a".repeat(32);
 const fields = [{ name: "secret", label: "API key", type: "secret" as const, required: true, check: { prefix: "sk-ant-", min: 40, max: 256, chars: "nospace" as const } }];
@@ -20,7 +20,7 @@ describe("sealing a runtime login", () => {
     const f = await openLoginForm(link, FORM);
     expect(f.fingerprint).toMatch(/^SHA256:([0-9a-f]{4} ){7}[0-9a-f]{4}$/);
     const key = "sk-ant-" + "k".repeat(40);
-    const sealed = await sealLogin(f, { secret: key });
+    const sealed = await sealForm(f, { secret: key });
     expect(sealed.startsWith(`sealed.v1.${FORM}.`)).toBe(true);
     expect(sealed).not.toContain(key);
     expect(await node.open(sealed, f.spec)).toEqual({ secret: key });
@@ -41,8 +41,8 @@ describe("sealing a runtime login", () => {
     expect(typedProblem(f.spec.fields[0], "")).toBeNull();
     expect(typedProblem(f.spec.fields[0], "sk-ant-abc def")).toBe("API key contains 1 space: likely a wrapped line");
     expect(typedProblem(f.spec.fields[0], "sk-xyz")).toBe("API key must start with sk-ant-");
-    await expect(sealLogin(f, { secret: "" })).rejects.toThrow("API key is required");
-    await expect(sealLogin(f, { secret: "sk-ant-" + "k".repeat(40) }, f.expires + 1)).rejects.toThrow(/expired/);
+    await expect(sealForm(f, { secret: "" })).rejects.toThrow("API key is required");
+    await expect(sealForm(f, { secret: "sk-ant-" + "k".repeat(40) }, f.expires + 1)).rejects.toThrow(/expired/);
   });
 });
 

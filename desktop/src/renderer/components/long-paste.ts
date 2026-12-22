@@ -55,17 +55,3 @@ export function filenameOfPastedText(existingNames: Iterable<string>): string {
 export function encodeUtf8(raw: string): Uint8Array {
   return new TextEncoder().encode(raw);
 }
-
-/**
- * Insert restored text at the composer's current caret or selection using
- * ordinary paste semantics, preserving surrounding draft text.
- */
-export function insertAtSelection(current: string, insert: string, start: number, end: number): { text: string; caret: number } {
-  const clamp = (n: number) => Math.max(0, Math.min(current.length, n));
-  const from = Math.min(clamp(start), clamp(end));
-  const to = Math.max(clamp(start), clamp(end));
-  return {
-    text: current.slice(0, from) + insert + current.slice(to),
-    caret: from + insert.length,
-  };
-}

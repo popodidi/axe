@@ -70,12 +70,6 @@ export async function sealForm(f: OpenedForm, values: Record<string, FormValue>,
   return seal(f.spec, f.rawKey, out);
 }
 
-/** Seals a login's values (as [`sealForm`], worded for sign-in). */
-export async function sealLogin(f: LoginForm, values: Record<string, string>, now = Date.now()): Promise<string> {
-  if (now > f.expires) throw new Error(`this sign-in form expired at ${f.spec.expires}`);
-  return sealForm(f, values, now);
-}
-
 /**
  * The node key last seen for a dispatcher (trust on first use, as the form
  * page keeps it): `new` (remembered now), `same`, or the old fingerprint when

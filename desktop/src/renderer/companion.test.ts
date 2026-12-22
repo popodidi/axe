@@ -8,14 +8,13 @@
  * - Esc closes topmost layer: `full -> side`, docked/hidden never hide chat.
  */
 import { describe, expect, it } from "vitest";
-import { companionRect, flipFrom, paletteRect, workspaceInsets, workspaceRect } from "./companion-geometry";
+import { companionRect, flipFrom, workspaceInsets } from "./companion-geometry";
 import { chatRailItems } from "./components/chat-rail";
 import { createHud, normalizeExpandedForm, normalizeForm } from "./hud-store";
 import { matchChatShortcut, shortcutKeycap } from "../shared/shortcuts";
 import { botOf, chatOf } from "../test/mock-api";
 
 const WIN = { w: 1440, h: 900 };
-const center = (r: { x: number; w: number }) => r.x + r.w / 2;
 
 describe("companion store", () => {
   it("defaults first-run to visible side chat and migrates persisted pill/obsolete modes to hidden without losing selection", () => {
@@ -163,7 +162,6 @@ describe("shell geometry", () => {
   it("gives hidden mode full workspace width with zero gutter and insets full mode within the shell frame", () => {
     expect(workspaceInsets("hidden", "right", 380)).toEqual({ left: 8, right: 8 });
     expect(workspaceInsets("hidden", "left", 380)).toEqual({ left: 8, right: 8 });
-    expect(workspaceRect(WIN, "hidden", "right", 380)).toEqual({ x: 8, y: 40, w: 1424, h: 852 });
     expect(companionRect(WIN, "hidden", "right", 380)).toEqual({ x: 1448, y: 40, w: 380, h: 852 });
     expect(companionRect(WIN, "hidden", "left", 380)).toEqual({ x: -388, y: 40, w: 380, h: 852 });
     expect(companionRect(WIN, "full", "right", 380)).toEqual({ x: 8, y: 40, w: 1424, h: 852 });
@@ -171,20 +169,9 @@ describe("shell geometry", () => {
 
   it("docks the side outside the workspace, which yields its width and the gap", () => {
     expect(companionRect(WIN, "side", "right", 380)).toEqual({ x: 1440 - 8 - 380, y: 40, w: 380, h: 852 });
-    expect(workspaceRect(WIN, "side", "right", 380)).toEqual({ x: 8, y: 40, w: 1440 - 16 - 388, h: 852 });
+    expect(workspaceInsets("side", "right", 380)).toEqual({ left: 8, right: 8 + 388 });
     expect(companionRect(WIN, "side", "left", 420)).toEqual({ x: 8, y: 40, w: 420, h: 852 });
-    expect(workspaceRect(WIN, "side", "left", 420)).toEqual({ x: 8 + 428, y: 40, w: 1440 - 16 - 428, h: 852 });
-  });
-
-  it("centers ⌘K on the full window, independent of companion form or side, and fits narrow windows", () => {
-    const p = paletteRect(WIN);
-    expect(p.w).toBe(600);
-    expect(center(p)).toBe(WIN.w / 2);
-    expect(p.y).toBe(40 + Math.round(WIN.h * 0.16));
-    const narrow = paletteRect({ w: 560, h: 480 });
-    expect(narrow.w).toBe(560 - 16 - 48);
-    expect(narrow.x).toBe(32);
-    expect(center(narrow)).toBe(280);
+    expect(workspaceInsets("side", "left", 420)).toEqual({ left: 8 + 428, right: 8 });
   });
 
   it("starts the FLIP from the old rect between side and full", () => {
