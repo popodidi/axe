@@ -325,7 +325,7 @@ pub struct Dispatcher {
     /// one worker at a time (`dispatch/bots.rs`, `poll_queued_voices`).
     queued_voices: Option<bots::VoiceWorker>,
     /// Pushed voice messages waiting for that worker.
-    voices: Vec<bot::QueuedVoice>,
+    voices: Vec<crate::bot::QueuedVoice>,
     /// The server refused bot operations (an older server); logged once.
     bots_unsupported: bool,
     drain: Option<Drain>,
