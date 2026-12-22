@@ -179,9 +179,7 @@ pub fn run(client: &dyn Fn() -> Client, cmd: &WidgetCmd) -> Result<()> {
                 return print_json(&rows);
             }
             if rows.is_empty() {
-                println!(
-                    "no widgets: axe widget init <dir>, then axe widget publish <dir>"
-                );
+                println!("no widgets: axe widget init <dir>, then axe widget publish <dir>");
             }
             for r in &rows {
                 match r["error"].as_str() {
@@ -241,9 +239,7 @@ pub fn check_id(id: &str) -> Result<()> {
             .next()
             .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
     if !ok {
-        bail!(
-            "widget id {id:?}: 1-64 of a-z, 0-9, '.', '_', '-', starting with a letter or digit"
-        );
+        bail!("widget id {id:?}: 1-64 of a-z, 0-9, '.', '_', '-', starting with a letter or digit");
     }
     if id.starts_with("axe.") {
         bail!("widget id {id:?}: axe.* ids are Desktop's bundled presets");

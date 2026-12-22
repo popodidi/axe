@@ -55,10 +55,7 @@ fn init_publish_list_rm() {
         "export default function mount(root, host) { root.textContent = 'v2'; host.setReadiness('ready'); }\n",
     )
     .unwrap();
-    let v2 = json(&srv.ok_as(
-        "bot:cos",
-        &["widget", "publish", c, "-m", "v2", "--json"],
-    ));
+    let v2 = json(&srv.ok_as("bot:cos", &["widget", "publish", c, "-m", "v2", "--json"]));
     assert_eq!(v2["changed"], true);
     assert_ne!(v2["entry"], v["entry"]);
     let log = srv.ok(&["doc", "log", "widgets/ops-pulse/manifest.json"]);
