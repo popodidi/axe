@@ -49,6 +49,7 @@ mod node_gate;
 mod node_link;
 mod nodes_api;
 mod rc_hub;
+mod refusals;
 mod scheduler;
 mod tunnel_proxy;
 
@@ -1060,7 +1061,7 @@ fn runtime_config_view(
         }
     };
     let push = scheduler::push_nodes(st);
-    let res = scheduler::resolve(st, &push, &plan, kind, now)?;
+    let res = scheduler::resolve(st, &push, &plan, kind, now, &|_| false)?;
     let tuples: Vec<serde_json::Value> = res
         .tuples
         .iter()
