@@ -122,6 +122,23 @@ pub fn offerable(c: &rusqlite::Connection, node: &str) -> (Vec<i64>, Vec<String>
     (tasks, bots)
 }
 
+/// SQLite VM steps `f` runs on `conn` (its progress handler).
+pub fn vm_steps(conn: &rusqlite::Connection, f: impl FnOnce()) -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let n = std::sync::Arc::new(AtomicU64::new(0));
+    let counter = std::sync::Arc::clone(&n);
+    conn.progress_handler(
+        1,
+        Some(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            false
+        }),
+    );
+    f();
+    conn.progress_handler(1, None::<fn() -> bool>);
+    n.load(Ordering::Relaxed)
+}
+
 /// The body of operation `op` as a stand-in node sends it: a `claim` or
 /// `bot_claim` naming no fence gets that of an offer ([`offer`]) of its
 /// task or context, by default the first one ready for `node`.

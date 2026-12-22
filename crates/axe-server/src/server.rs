@@ -3092,13 +3092,16 @@ pub fn no_auth_warning(listen: &str) -> String {
 /// What a successful write request changed, for the change signal
 /// (`topic.rs`): a node operation by its op (`remote::topics`); a task,
 /// goal or bot route its task, goal or bot. Everything else touches every
-/// topic. `None`: the node's admission report, whose route announces only
-/// what it changed.
-fn write_topics(st: &State, req: &Request) -> Option<Topics> {
+/// topic. `None`: nothing changed, or the node's admission report, whose
+/// route announces only what it changed.
+fn write_topics(st: &State, req: &Request, resp: &Response) -> Option<Topics> {
     let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
     Some(match path.as_slice() {
         ["api", "dispatcher", "operation"] => match req.json::<serde_json::Value>() {
-            Ok(v) => remote::topics(&st.conn(), &v),
+            Ok(v) => {
+                let result = serde_json::from_slice(&resp.body).unwrap_or_default();
+                return remote::topics(&st.conn(), &v, &result);
+            }
             Err(_) => Topics::all(),
         },
         ["api", "dispatcher", "admission"] => return None,
@@ -3745,7 +3748,7 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     };
     observe(resp.status);
     if !read && resp.status < 300 && !read_only_operation(req) {
-        if let Some(topics) = write_topics(st, req) {
+        if let Some(topics) = write_topics(st, req, &resp) {
             st.changes.bump(&topics);
         }
     }

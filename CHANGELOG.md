@@ -50,6 +50,8 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 - **Renaming a chat or thread no longer bumps it.** A title change (the owner's, or a bot naming its thread) keeps the chat's last-activity time and its place in the list; only messages, member, wake and archive changes move it up. See [axe chat](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md#api).
 
+- **Every API route has its own metrics label.** `/metrics` no longer counts any served route as `unknown`, a server test fails when a new one has no label, and writes that change nothing (a run or bot reporting the activity it already shows) announce no change. Repeated list reads (nodes, bots, setup, cost, tasks) no longer read the whole run and event history. See [Traffic rules](https://github.com/popodidi/axe/blob/main/docs/user/guides/development.md#traffic-rules).
+
 ## v0.15.0
 
 Upgrading from v0.14.0: the server moves the database from schema v57 to v58 in place on first open (v58 adds the shared metadata-only substring search index); back up first (`axe backup`). (#611)

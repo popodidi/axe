@@ -1089,18 +1089,137 @@ pub(super) fn caller_of(st: &State, req: &Request) -> axe_service::Caller {
 mod tests {
     use super::*;
 
+    /// This crate's sources, each up to its tests: a new file counts by
+    /// itself.
+    fn sources() -> Vec<String> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let s = std::fs::read_to_string(&p).unwrap();
+                    let end = s.find("#[cfg(test)]\nmod ").unwrap_or(s.len());
+                    out.push(s[..end].to_string());
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut out,
+        );
+        out
+    }
+
+    /// Every path the server's sources match on (`["api", ...]` anywhere,
+    /// any other path compared with `path ==` or in a route arm), as sample
+    /// paths: one per combination of alternatives, `x` for a name.
+    fn matched_paths() -> std::collections::BTreeSet<Vec<String>> {
+        let flat = sources()
+            .iter()
+            .flat_map(|s| s.lines())
+            .map(str::trim)
+            .filter(|l| !l.starts_with("//"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut out = std::collections::BTreeSet::new();
+        for (i, _) in flat.match_indices("[\"") {
+            let before = &flat[..i];
+            let api = flat[i..].starts_with("[\"api\"")
+                && !before.ends_with(|c: char| c.is_alphanumeric() || c == ')' || c == ']');
+            let arm = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+                .iter()
+                .any(|m| before.ends_with(&format!("(\"{m}\", ")));
+            if !(api || arm || before.ends_with("path == ")) {
+                continue;
+            }
+            let mut depth = 0;
+            let body = flat[i..]
+                .char_indices()
+                .find_map(|(j, c)| {
+                    match c {
+                        '[' => depth += 1,
+                        ']' => depth -= 1,
+                        _ => {}
+                    }
+                    (depth == 0).then(|| &flat[i + 1..i + j])
+                })
+                .unwrap();
+            let mut paths: Vec<Vec<String>> = vec![vec![]];
+            for item in items(body) {
+                let names: Vec<&str> = item.split('"').skip(1).step_by(2).collect();
+                let names = if names.is_empty() { vec!["x"] } else { names };
+                paths = paths
+                    .iter()
+                    .flat_map(|p| {
+                        names
+                            .iter()
+                            .map(move |n| p.iter().cloned().chain([n.to_string()]).collect())
+                    })
+                    .collect();
+            }
+            // `["api", ..]` names no route.
+            out.extend(paths.into_iter().filter(|p| p.as_slice() != ["api"]));
+        }
+        out
+    }
+
+    /// A slice pattern's items but its rest (`..`), split at its own commas.
+    fn items(pattern: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let (mut depth, mut item) = (0, String::new());
+        for c in pattern.chars().chain([',']) {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth -= 1,
+                ',' if depth == 0 => {
+                    let it = std::mem::take(&mut item).trim().to_string();
+                    if !it.is_empty() && !it.ends_with("..") {
+                        out.push(it);
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            item.push(c);
+        }
+        out
+    }
+
+    /// Rule R1 (docs/user/guides/development.md): every path the server
+    /// routes, in the operation table or in its sources, has a bounded
+    /// metrics label, so its load is never hidden in `unknown`.
+    #[test]
+    fn every_route_has_a_metrics_label() {
+        let mut routed = matched_paths();
+        let own = routed.len();
+        assert!(own >= 40, "found only {own} paths in the sources");
+        for route in axe_service::OPS.iter().flat_map(|op| op.routes()) {
+            routed.insert(
+                route
+                    .segments()
+                    .map(|s| if s.starts_with('{') { "x" } else { s }.to_string())
+                    .collect(),
+            );
+        }
+        let unknown: Vec<String> = routed
+            .iter()
+            .filter(|p| crate::metrics::route(p) == "unknown")
+            .map(|p| format!("/{}", p.join("/")))
+            .collect();
+        assert!(
+            unknown.is_empty(),
+            "routes with no metrics label (add each to axe_core::metrics::route):\n{}",
+            unknown.join("\n")
+        );
+    }
+
     /// Every `("METHOD", [...])` route arm in the server's sources, as a
     /// method and a sample path (`name` and `_` become `x`, alternatives
     /// their first, `..` nothing).
     fn route_arms() -> Vec<(String, Vec<String>)> {
-        let sources = [
-            include_str!("../server.rs"),
-            include_str!("channel_api.rs"),
-            include_str!("chat_api.rs"),
-            include_str!("ingress.rs"),
-            include_str!("nodes_api.rs"),
-        ];
-        let flat: String = sources
+        let flat: String = sources()
             .join("\n")
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -1136,32 +1255,10 @@ mod tests {
 
     /// A pattern's sample path: `"api", "bots", name, action @ ("a" | "b"), ..`.
     fn sample(pattern: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut depth = 0;
-        let mut item = String::new();
-        for c in pattern.chars().chain([',']) {
-            match c {
-                '(' | '[' => depth += 1,
-                ')' | ']' => depth -= 1,
-                ',' if depth == 0 => {
-                    let it = item.trim().to_string();
-                    item.clear();
-                    if it.is_empty() || it == ".." {
-                        continue;
-                    }
-                    let lit = it
-                        .split('"')
-                        .nth(1)
-                        .map(str::to_string)
-                        .unwrap_or_else(|| "x".into());
-                    out.push(lit);
-                    continue;
-                }
-                _ => {}
-            }
-            item.push(c);
-        }
-        out
+        items(pattern)
+            .iter()
+            .map(|it| it.split('"').nth(1).unwrap_or("x").to_string())
+            .collect()
     }
 
     /// Routes served outside the match arms (`serve`, `handle`, ingress).

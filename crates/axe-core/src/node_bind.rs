@@ -928,13 +928,19 @@ fn view(conn: &Connection, name: &str, bots: &[Placement]) -> Result<Node> {
         leased: lease.is_some_and(|e| e > now),
         bots: bound,
         archived_bots: archived,
+        // An open run keeps its work's lease (`lease::settle_task`) or its
+        // context's run slot (`bot::OPEN_RUNS`): read from those, not from
+        // every run there ever was.
         live_runs: count(
-            "SELECT COUNT(*) FROM runs r JOIN dispatch_runs d ON d.run_id=r.id
-              WHERE r.ended_at IS NULL AND d.dispatcher=?1",
+            "SELECT COUNT(*) FROM work_leases l CROSS JOIN runs r ON r.task_id=CAST(l.work_id AS INTEGER)
+              CROSS JOIN dispatch_runs d ON d.run_id=r.id
+              WHERE l.node_id=?1 AND l.work_kind='task' AND r.ended_at IS NULL
+                AND d.dispatcher=l.node_id",
             name,
         )?,
         live_bot_runs: count(
-            "SELECT COUNT(*) FROM bot_runs WHERE ended_at IS NULL AND dispatcher=?1",
+            "SELECT COUNT(*) FROM bot_contexts x CROSS JOIN bot_runs r ON r.id=x.live_run_id
+              WHERE r.ended_at IS NULL AND r.dispatcher=?1",
             name,
         )?,
         services,

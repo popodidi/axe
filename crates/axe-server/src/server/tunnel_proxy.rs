@@ -50,6 +50,7 @@ use tokio::io::{
 use tokio::sync::{oneshot, watch};
 
 use crate::hosts::HostKind;
+use crate::topic::{Topic, Topics};
 use crate::tunnel;
 use crate::tunnel_wire::{self as wire, Activity};
 
@@ -279,7 +280,10 @@ impl Access {
         if !st.tunnel_log.queue(id, line) {
             return;
         }
-        let commit = move || st.tunnel_log.commit(&st);
+        let commit = move || {
+            st.tunnel_log.commit(&st);
+            AccessLog::announce(&st);
+        };
         match tokio::runtime::Handle::try_current() {
             Ok(rt) => drop(rt.spawn_blocking(commit)),
             Err(_) => commit(),
@@ -311,10 +315,18 @@ struct Slot {
     id: String,
 }
 
+/// Traffic announces the `tunnels` topic at most this often: one page load
+/// through a tunnel is many lines.
+const TRAFFIC_EVERY: Duration = Duration::from_secs(5);
+
 /// Access lines queued by [`Access::write`] and not committed yet, and
-/// whether a committer is pending.
+/// whether a committer is pending; when traffic was last announced (a time
+/// ahead: an announcement is due then).
 #[derive(Default)]
-pub(super) struct AccessLog(Mutex<(Vec<(String, tunnel::Request)>, bool)>);
+pub(super) struct AccessLog(
+    Mutex<(Vec<(String, tunnel::Request)>, bool)>,
+    Mutex<Option<Instant>>,
+);
 
 impl AccessLog {
     /// Queues a line; whether the caller must start a committer (none is
@@ -346,6 +358,34 @@ impl AccessLog {
                 "axe server: tunnel access log ({} lines): {e:#}",
                 batch.len()
             );
+        }
+    }
+
+    /// Announces new traffic: at once, or [`TRAFFIC_EVERY`] after the last
+    /// announcement.
+    fn announce(st: &Arc<State>) {
+        let now = Instant::now();
+        let due = {
+            let mut last = st.tunnel_log.1.lock().unwrap_or_else(|e| e.into_inner());
+            let due = match *last {
+                // One is due already.
+                Some(at) if at > now => return,
+                Some(at) => now.max(at + TRAFFIC_EVERY),
+                None => now,
+            };
+            *last = Some(due);
+            due
+        };
+        let bump = |st: &State| st.changes.bump(&Topics::of([Topic::Tunnels]));
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) if due > now => {
+                let st = Arc::clone(st);
+                rt.spawn(async move {
+                    tokio::time::sleep_until(due.into()).await;
+                    bump(&st);
+                });
+            }
+            _ => bump(st),
         }
     }
 }

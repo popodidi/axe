@@ -287,7 +287,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "tasks"] => "/api/tasks",
         ["api", "tasks", _] => "/api/tasks/:id",
         ["api", "tasks", _, "events" | "notes" | "artifacts" | "deps" | "approve" | "abort" | "protect" | "routine"
-        | "classify" | "done"] => "/api/tasks/:id/action",
+        | "classify" | "done" | "escalate" | "wait"] => "/api/tasks/:id/action",
         ["api", "routines"] => "/api/routines",
         ["api", "routines", _] => "/api/routines/:id",
         ["api", "routines", _, "history" | "tasks" | "events" | "pause" | "resume" | "archive" | "trigger"] => {
@@ -296,13 +296,14 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "bots"] => "/api/bots",
         ["api", "bots", _] => "/api/bots/:name",
         ["api", "bots", _, "wakes" | "events" | "activity" | "notes" | "inbox" | "pause" | "resume" | "stop"
-        | "rename" | "reset" | "archive" | "unarchive" | "schedules" | "subscriptions"] => {
-            "/api/bots/:name/action"
-        }
+        | "rename" | "reset" | "archive" | "unarchive" | "schedules" | "subscriptions"
+        | "access" | "contexts"] => "/api/bots/:name/action",
+        ["api", "bots", _, "wakes", _, "voice"] => "/api/bots/:name/voice",
         ["api", "bots", _, "notes" | "schedules" | "subscriptions", ..] => "/api/bots/:name/action",
         ["api", "bots", _, "board", ..] => "/api/bots/:name/board",
         ["api", "bots", _, "services", ..] => "/api/bots/:name/services",
-        ["api", "bots", _, "channels", ..] => "/api/bots/:name/channels",
+        // `telegram`: the channels route's old name.
+        ["api", "bots", _, "channels" | "telegram", ..] => "/api/bots/:name/channels",
         ["api", "bots", _, "tg", ..] => "/api/bots/:name/tg",
         ["api", "bot-wakes", _] => "/api/bot-wakes/:id",
         ["api", "goals"] => "/api/goals",
@@ -316,6 +317,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "node"] => "/api/node",
         ["api", "node", "metrics"] => "/api/node/metrics",
         ["api", "node", "tunnels"] => "/api/node/tunnels",
+        ["api", "node", "identity"] => "/api/node/identity",
         ["api", "stats", "history"] => "/api/stats/history",
         ["api", "stats", "flow"] => "/api/stats/flow",
         ["api", "stats", "attention"] => "/api/stats/attention",
@@ -328,8 +330,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "dispatcher", "tunnel", _] => "/api/dispatcher/tunnel",
         // Node reads and writes; `axe_dispatcher_operation_*` splits them by op.
         ["api", "dispatcher", "operation"] => "/api/dispatcher/operation",
-        ["api", "dispatcher", "connect" | "recovery" | "log-catalog" | "admission" | "adopt-logs" | "reconcile"
-        | "register" | "runtime-alert" | "service-notice" | "upgrade"] => "/api/dispatcher/action",
+        ["api", "dispatcher", ..] => "/api/dispatcher/action",
         ["api", "config"] => "/api/config",
         ["api", "version"] => "/api/version",
         ["api", "admission"] => "/api/admission",
@@ -339,6 +340,8 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "backup"] => "/api/backup",
         ["api", "session" | "session-end"] => "/api/session",
         ["login"] => "/login",
+        // The portal's hand-off to a tunnel's site, and that site's half.
+        ["tunnel", "auth"] | ["__axe_tunnel_auth"] => "/tunnel/auth",
         ["api", "login-links"] => "/api/login-links",
         ["api", "blobs"] => "/api/blobs",
         ["api", "blobs", "resolve"] => "/api/blobs/resolve",
@@ -355,19 +358,31 @@ pub fn route(path: &[String]) -> &'static str {
         // The rest of the API, one label per collection.
         ["api", "asks", ..] => "/api/asks",
         ["api", "channels", ..] => "/api/channels",
+        ["api", "chats", _, "messages", ..] => "/api/chats/:id/messages",
+        ["api", "chats", _, ..] => "/api/chats/:id",
+        ["api", "chats"] => "/api/chats",
         ["api", "forms", ..] => "/api/forms",
+        ["api", "iam", ..] => "/api/iam",
         ["api", "labels", ..] => "/api/labels",
+        ["api", "meta", ..] => "/api/meta",
         ["api", "nodes"] => "/api/nodes",
         ["api", "nodes", ..] => "/api/nodes/:name",
+        ["api", "notification-sinks", ..] => "/api/notification-sinks",
+        ["api", "notifications", ..] => "/api/notifications",
         ["api", "owner", ..] => "/api/owner",
+        ["api", "rc", ..] => "/api/rc",
+        ["api", "refs"] => "/api/refs",
         ["api", "repos", ..] => "/api/repos",
         ["api", "routing", ..] => "/api/routing",
         ["api", "rules", ..] => "/api/rules",
         ["api", "runtime-config", ..] => "/api/runtime-config",
         ["api", "runtimes", ..] => "/api/runtimes",
+        ["api", "search"] => "/api/search",
         ["api", "services", ..] => "/api/services",
         ["api", "sessions"] => "/api/sessions",
         ["api", "setup", ..] => "/api/setup",
+        ["api", "subscriptions", ..] => "/api/subscriptions",
+        ["api", "tokens", ..] => "/api/tokens",
         ["api", "tunnels", ..] => "/api/tunnels",
         ["api", "usage", ..] => "/api/usage",
         ["api", "views", ..] => "/api/views",

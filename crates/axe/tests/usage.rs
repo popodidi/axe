@@ -2127,6 +2127,13 @@ fn a_cost_report_is_reused_until_a_run_ends_or_a_task_finishes() {
         [],
     )
     .unwrap();
+    c.execute(
+        "INSERT INTO bot_runs (id, bot_id, agent, mode, claim, dispatcher, generation, started_at)
+         SELECT 3, bot_id, agent, 'resume', claim, dispatcher, generation, '2026-11-05T00:00:00Z'
+         FROM bot_runs WHERE id=2",
+        [],
+    )
+    .unwrap();
     assert!(!built("5d", WINDOW_END));
     // The run ends, then its usage arrives.
     c.execute(
@@ -2140,7 +2147,7 @@ fn a_cost_report_is_reused_until_a_run_ends_or_a_task_finishes() {
     assert!(built("5d", WINDOW_END));
     // A bot run ends.
     c.execute(
-        "UPDATE bot_runs SET ended_at='2026-11-05T02:00:00Z' WHERE id=2",
+        "UPDATE bot_runs SET ended_at='2026-11-05T02:00:00Z' WHERE id=3",
         [],
     )
     .unwrap();

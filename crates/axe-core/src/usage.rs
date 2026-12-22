@@ -1984,8 +1984,9 @@ impl<'a> CostQuery<'a> {
 struct CostMark {
     /// Ended task runs and bot runs: how many, and the last end.
     runs: [(i64, Option<String>); 2],
-    /// `run_usage` rows: all, `known` and `reset`.
-    usage: (i64, i64, i64),
+    /// The last rows of `run_usage` and `run_usage_models`: recording a
+    /// run's usage adds to one of them.
+    usage: (i64, i64),
     /// Names and labels the breakdowns read from bots and routines.
     names: String,
     /// The last task event that moves a report ([`CostCache::mark`]).
@@ -2012,9 +2013,45 @@ pub struct CostCache(std::sync::Mutex<Cached>);
 #[derive(Debug, Default)]
 struct Cached {
     mark: CostMark,
+    /// The runs and bot runs looked at so far.
+    seen: [Seen; 2],
     /// The highest event id already looked at for [`CostMark::event`].
     scanned: i64,
     reports: HashMap<String, (std::time::Instant, Value)>,
+}
+
+/// The runs of one table looked at so far: a look reads the new ones and
+/// those still open, never the history.
+#[derive(Debug, Default)]
+struct Seen {
+    /// The highest run id.
+    top: i64,
+    open: Vec<i64>,
+    /// How many ended, and the last end.
+    ended: (i64, Option<String>),
+}
+
+impl Seen {
+    fn look(&mut self, conn: &Connection, table: &str) -> Result<()> {
+        let open = std::mem::take(&mut self.open);
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id, ended_at FROM {table} WHERE id IN (SELECT value FROM json_each(?1))
+             UNION ALL SELECT id, ended_at FROM {table} WHERE id > ?2"
+        ))?;
+        let mut rows = stmt.query(params![serde_json::to_string(&open)?, self.top])?;
+        while let Some(r) = rows.next()? {
+            let (id, end): (i64, Option<String>) = (r.get(0)?, r.get(1)?);
+            self.top = self.top.max(id);
+            match end {
+                None => self.open.push(id),
+                Some(_) => {
+                    self.ended.0 += 1;
+                    self.ended.1 = self.ended.1.take().max(end);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// How long a report is reused at most: a range that ends now (`since=7d`)
@@ -2072,18 +2109,14 @@ impl CostCache {
 
 impl Cached {
     fn mark(&mut self, conn: &Connection) -> Result<CostMark> {
-        let ended = |table: &str| -> Result<(i64, Option<String>)> {
-            Ok(conn.query_row(
-                &format!("SELECT COUNT(ended_at), MAX(ended_at) FROM {table}"),
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?)
-        };
+        for (seen, table) in self.seen.iter_mut().zip(["runs", "bot_runs"]) {
+            seen.look(conn, table)?;
+        }
         let usage = conn.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(status='known'), 0), COALESCE(SUM(status='reset'), 0)
-             FROM run_usage",
+            "SELECT COALESCE((SELECT MAX(rowid) FROM run_usage), 0),
+               COALESCE((SELECT MAX(rowid) FROM run_usage_models), 0)",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let names = conn.query_row(
             "SELECT json_array(
@@ -2093,14 +2126,15 @@ impl Cached {
             [],
             |r| r.get(0),
         )?;
-        // Only the events since the last look: they are append-only.
+        // Only the events since the last look: they are append-only. `+kind`
+        // keeps SQLite on the id range, not an index of every event by kind.
         let last: i64 =
             conn.query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |r| r.get(0))?;
         let event = conn
             .query_row(
                 "SELECT id, at FROM events WHERE id > ?1 AND id <= ?2
-                   AND (kind IN ('goal', 'workload', 'labels', 'owner')
-                     OR (kind='state' AND (to_value IN ('done', 'escalated')
+                   AND (+kind IN ('goal', 'workload', 'labels', 'owner')
+                     OR (+kind='state' AND (to_value IN ('done', 'escalated')
                        OR from_value IN ('done', 'escalated'))))
                  ORDER BY id DESC LIMIT 1",
                 [self.scanned, last],
@@ -2110,7 +2144,7 @@ impl Cached {
             .or_else(|| self.mark.event.clone());
         self.scanned = last;
         Ok(CostMark {
-            runs: [ended("runs")?, ended("bot_runs")?],
+            runs: [self.seen[0].ended.clone(), self.seen[1].ended.clone()],
             usage,
             names,
             event,

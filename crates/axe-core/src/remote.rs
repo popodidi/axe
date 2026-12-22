@@ -512,8 +512,7 @@ pub fn operation_to(
         }
         "bot_activity" => {
             let run = check_bot_run()?;
-            crate::bot::set_activity(&tx, run, field(b, "activity")?)?;
-            Value::Null
+            json!(crate::bot::set_activity(&tx, run, field(b, "activity")?)?)
         }
         "bot_finish" => {
             let run = check_bot_run()?;
@@ -730,8 +729,7 @@ pub fn operation_to(
         }
         "activity" => {
             let run = check_run()?;
-            db::set_run_activity(&tx, run, field(b, "activity")?)?;
-            Value::Null
+            json!(db::set_run_activity(&tx, run, field(b, "activity")?)?)
         }
         // Decides and records in one step, so a later `protect` cannot race the kill.
         "drain_abort" => {
@@ -802,14 +800,23 @@ pub use crate::task_policy::{retry_wait, QUOTA_RETRY_SECONDS};
 /// What node operation `v` ([`operation`]) changes, for the server's
 /// change signal (`topic.rs`): run activity lines touch only `activity`, a
 /// bot run's steps only its bot, task operations `tasks`. Anything else (and
-/// a bot that cannot be found) touches every topic.
-pub fn topics(conn: &Connection, v: &Value) -> Topics {
+/// a bot that cannot be found) touches every topic. `None`: an activity line
+/// the run already shows, which `result` says changed nothing.
+pub fn topics(conn: &Connection, v: &Value, result: &Value) -> Option<Topics> {
+    let op = v["op"].as_str().unwrap_or("");
+    if matches!(op, "activity" | "bot_activity") && *result == json!(false) {
+        return None;
+    }
+    Some(topics_of(conn, op, v))
+}
+
+fn topics_of(conn: &Connection, op: &str, v: &Value) -> Topics {
     let b = &v["body"];
     let bot = |id: Result<Option<i64>>| match id {
         Ok(Some(id)) => Topics::bot(id),
         _ => Topics::all(),
     };
-    match v["op"].as_str().unwrap_or("") {
+    match op {
         "activity" | "bot_activity" | "run_token" => Topics::of([Topic::Activity]),
         "bot_claim" => match b["bot"].as_str() {
             Some(name) => bot(crate::bot::id_of(conn, name)).with(Topic::Node),

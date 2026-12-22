@@ -44,7 +44,7 @@ pub enum Topic {
     Forms,
     /// Long-running bot services.
     Services,
-    /// Tunnels: open, close, expire.
+    /// Tunnels: open, close, expire, traffic.
     Tunnels,
     /// Chat messages, threads and read cursors (also pushed on the chat WS).
     Chats,

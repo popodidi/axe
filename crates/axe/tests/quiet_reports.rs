@@ -1,5 +1,6 @@
-//! Periodic node reports (services, admission) announce only what they
-//! changed: an identical one moves no topic and writes no service row, yet
+//! Rule R2 (docs/user/guides/development.md): what a node repeats (services,
+//! admission, its open runs, its room, a run's activity) announces only what
+//! it changed: an identical one moves no topic and writes no service row, yet
 //! keeps the node's lease and its service leases; a visible change announces
 //! at once; host samples have their own topic.
 mod common;
@@ -239,6 +240,112 @@ fn an_unchanged_node_report_is_silent_and_a_change_announces_at_once() {
         .unwrap();
     changes.wait_for("node");
     assert_eq!(srv.get("/api/nodes")[0]["leased"], false);
+}
+
+/// The rest of what a node repeats: its open runs (every five minutes), its
+/// room and what a run is doing.
+#[test]
+fn a_repeated_run_report_is_silent() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, "[server]\nnode_alerts = false\n").unwrap();
+    let env = [("AXE_UNREPORTED_GRACE_SECONDS", "0")];
+    let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &env);
+    let reg = post(
+        &srv,
+        "/api/dispatcher/register",
+        json!({"id": "n1", "generation": "", "protocol": axe::version::PROTOCOL, "relay_ids": true}),
+    );
+    let generation = reg["generation"].as_str().unwrap().to_string();
+    let mut c = db::open(&srv.db).unwrap();
+    let task = db::NewTask {
+        agent: None,
+        title: "t",
+        detail: "",
+        state: "pending",
+    };
+    common::add_task(&mut c, &db::Actor::new("test"), &task).unwrap();
+    common::ensure_bot(&mut c, "b");
+    let op = |op: &str, body: Value| {
+        let body = common::dispatched_at(&srv.db, "n1", op, body);
+        post(
+            &srv,
+            "/api/dispatcher/operation",
+            json!({"dispatcher": "n1", "generation": generation,
+                "operation_id": uuid::Uuid::new_v4().to_string(), "op": op, "body": body}),
+        )
+    };
+    let claimed = op("claim", json!({"task": 1, "claim": "c1"}));
+    assert!(claimed.get("Claimed").is_some(), "{claimed}");
+    let prepare = json!({"task": 1, "claim": "c1", "agent": "fixture", "mode": "new", "log": "/l"});
+    let run = op("prepare", prepare);
+    let run = run.as_i64().unwrap_or_else(|| run["run"].as_i64().unwrap());
+    c.execute(
+        "INSERT INTO bot_wakes (bot_id, kind, key, due_at, created_at, actor)
+         SELECT id, 'wake', 'k', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 'test'
+         FROM bots WHERE name='b'",
+        [],
+    )
+    .unwrap();
+    let bot_run = op(
+        "bot_claim",
+        json!({"bot": "b", "claim": "bc1", "agent": "fixture"}),
+    );
+    let bot_run = bot_run["run"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{bot_run}"));
+
+    let mut link = connect(&srv, "n1", &generation);
+    // What the node sends unasked, and proof that the server took it: the
+    // answer to a services report behind it.
+    let mut send = |open: &[i64]| {
+        let services = json!({"kind": "service_status", "seq": 0, "fences": {}, "statuses": {}});
+        for f in [
+            json!({"kind": "reattach_runs", "runs": [], "open_tasks": open}),
+            json!({"kind": "node_telemetry", "telemetry":
+                {"tasks_free": 0, "bots_free": 0, "tasks": false, "bots": false}}),
+            services,
+        ] {
+            link.send(tungstenite::Message::text(f.to_string()))
+                .unwrap();
+        }
+        loop {
+            let m = link.read().unwrap();
+            if !m.is_text() {
+                continue;
+            }
+            let q: Value = serde_json::from_str(m.to_text().unwrap()).unwrap();
+            let reply = json!({"ok": true, "rid": q["rid"]});
+            link.send(tungstenite::Message::text(reply.to_string()))
+                .unwrap();
+            if q["kind"] == "services" {
+                return;
+            }
+        }
+    };
+    let report = |text: &str| {
+        op("activity", json!({"run": run, "activity": text}));
+        op("bot_activity", json!({"run": bot_run, "activity": text}));
+    };
+    let mut changes = Changes::open(&srv);
+    send(&[run]);
+    report("reading");
+    // The node's link opened and its runs told what they do.
+    let first = changes.seen(&srv);
+    assert!(first.iter().any(|t| t == "activity"), "{first:?}");
+
+    for _ in 0..5 {
+        send(&[run]);
+        report("reading");
+    }
+    assert_eq!(changes.seen(&srv), Vec::<String>::new());
+
+    // News announces at once: another line, a run the node lost.
+    report("testing");
+    assert_eq!(changes.seen(&srv), ["activity"]);
+    std::thread::sleep(Duration::from_secs(1));
+    send(&[]);
+    assert_eq!(changes.seen(&srv), ["node", "tasks"]);
 }
 
 /// Reports every 30 s for 10 minutes, all identical: the service's lease

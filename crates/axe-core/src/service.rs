@@ -622,7 +622,7 @@ impl Service {
             parts.push(format!("error: {e}"));
         }
         if let Some(t) = st.reported_at.as_deref().and_then(bot::epoch_of) {
-            if now - t > STALE_SECONDS {
+            if now - t >= STALE_SECONDS {
                 parts.push(format!(
                     "no report from {} for {}",
                     st.dispatcher.as_deref().unwrap_or("its node"),
@@ -634,7 +634,8 @@ impl Service {
 }
 
 /// A status is as fresh as its node's last heartbeat ([`seen_at`]); one
-/// older than this reads as stale (the node is down or cut off).
+/// this old reads as stale (the node is down or cut off): when the server
+/// announces a silent node, its lease (60 s) just ran out.
 pub const STALE_SECONDS: i64 = 60;
 
 /// `home` as [`bot::Bot::home`]: the name before the bot's first rename, else its name.

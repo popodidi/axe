@@ -3303,12 +3303,14 @@ pub fn started(
     Ok(())
 }
 
-pub fn set_activity(conn: &Connection, run: i64, activity: &str) -> Result<()> {
+pub fn set_activity(conn: &Connection, run: i64, activity: &str) -> Result<bool> {
+    let same = "SELECT current_activity IS ?1 FROM bot_runs WHERE id=?2";
+    let same: bool = conn.query_row(same, params![activity, run], |r| r.get(0))?;
     conn.execute(
         "UPDATE bot_runs SET current_activity=?1, last_activity_at=?2 WHERE id=?3",
         params![activity, ts(crate::remote::epoch()), run],
     )?;
-    Ok(())
+    Ok(!same)
 }
 
 /// Wakes a run took through its prompt go back to the queue (marked redelivered).

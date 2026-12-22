@@ -1,6 +1,6 @@
 ---
 title: "Development"
-description: "Run the checks CI runs; change the node and CLI protocol by expand, then contract."
+description: "Run the checks CI runs; keep idle clients quiet; change the node and CLI protocol by expand, then contract."
 ---
 
 ```sh
@@ -74,6 +74,21 @@ A build's `artifact` is `$AXE_ARTIFACT` when set at build time (a release
 build sets `v<tag>`: `.github/workflows/release.yml` and the `Dockerfile`'s
 `AXE_ARTIFACT` argument), else `sha-<commit>`, else `v<version>` when no commit
 is known (`crates/axe-core/build.rs`).
+
+## Traffic rules
+
+A client reads when the server says something changed, and an idle fleet costs
+almost nothing. Each rule is a test that fails when a change breaks it; its
+message says what to do.
+
+| Rule | Checked by |
+|---|---|
+| R1: every route has its own metrics label, never `unknown` | `every_route_has_a_metrics_label` in `crates/axe-server/src/server/access.rs` |
+| R2: a periodic node write that repeats itself announces no topic | `crates/axe/tests/quiet_reports.rs` |
+| R6: the reads clients repeat stay within a budget of SQLite steps on a large database, and scan no growing table | `crates/axe/tests/read_budget.rs` |
+
+Over a budget, find the cause (a write that announces nothing new, a
+query without an index) before you consider the number.
 
 ## Tagged release gate
 

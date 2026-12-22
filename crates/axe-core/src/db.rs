@@ -2096,9 +2096,13 @@ pub struct Filter<'a> {
 }
 
 /// The [`Filter`] query over `cols` (each with the derived `status`), in id
-/// order. `?6`, when set, keeps only tasks with an event after that id and
-/// their dependency neighbours (whose derived fields name them).
-fn list_sql(cols: &str) -> String {
+/// order. `?6` is a JSON array of the ids to keep, read by id, when `some`;
+/// else null, and every task is read.
+fn list_sql(cols: &str, some: bool) -> String {
+    let ids = match some {
+        true => "id IN (SELECT value FROM json_each(?6))",
+        false => "?6 IS NULL",
+    };
     format!(
         "SELECT * FROM (SELECT {cols} FROM tasks)
          WHERE (?1 IS NULL OR status = ?1)
@@ -2109,12 +2113,7 @@ fn list_sql(cols: &str) -> String {
            AND (?5 IS NULL OR EXISTS (SELECT 1 FROM json_each(COALESCE(repos, '[]'))
                 WHERE value = ?5))
            AND (?7 IS NULL OR COALESCE(pinned_node, requested_node) = ?7)
-           AND (?6 IS NULL
-                OR id IN (SELECT task_id FROM events WHERE id > ?6)
-                OR id IN (SELECT prereq_id FROM deps
-                          WHERE task_id IN (SELECT task_id FROM events WHERE id > ?6))
-                OR id IN (SELECT task_id FROM deps
-                          WHERE prereq_id IN (SELECT task_id FROM events WHERE id > ?6)))
+           AND {ids}
          ORDER BY id"
     )
 }
@@ -2134,7 +2133,7 @@ fn summary_cols() -> String {
 pub fn list_tasks(conn: &Connection, f: &Filter) -> Result<Vec<Task>> {
     query_tasks(
         conn,
-        &list_sql(&task_cols()),
+        &list_sql(&task_cols(), false),
         params![
             f.state,
             f.include_done,
@@ -2232,17 +2231,41 @@ pub enum ListShape {
     Summary,
 }
 
-/// Every task's dependency edges, in [`attach_deps`] order, from two queries
-/// instead of two per task.
-fn dep_index(conn: &Connection) -> Result<std::collections::HashMap<i64, Deps>> {
+/// The ids of the tasks with an event after `since` and of their dependency
+/// neighbours (whose derived fields name them), as a JSON array.
+fn changed_since(conn: &Connection, since: i64) -> Result<String> {
+    Ok(conn.query_row(
+        "WITH hit(id) AS (SELECT DISTINCT task_id FROM events WHERE id > ?1)
+         SELECT json_group_array(id) FROM (
+           SELECT id FROM hit
+           UNION SELECT d.prereq_id FROM hit JOIN deps d ON d.task_id = hit.id
+           UNION SELECT d.task_id FROM hit JOIN deps d ON d.prereq_id = hit.id)",
+        [since],
+        |r| r.get(0),
+    )?)
+}
+
+/// The dependency edges of every task, or of those in the JSON array `ids`,
+/// in [`attach_deps`] order, from two queries instead of two per task.
+fn dep_index(conn: &Connection, ids: Option<&str>) -> Result<std::collections::HashMap<i64, Deps>> {
     use std::collections::HashMap;
+    let edges = match ids {
+        None => "SELECT task_id, prereq_id FROM deps WHERE ?1 IS NULL",
+        Some(_) => {
+            "SELECT task_id, prereq_id FROM deps
+               WHERE task_id IN (SELECT value FROM json_each(?1))
+             UNION SELECT task_id, prereq_id FROM deps
+               WHERE prereq_id IN (SELECT value FROM json_each(?1))"
+        }
+    };
     let mut refs: HashMap<i64, DepRef> = HashMap::new();
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, title, state, status FROM (SELECT {} FROM tasks)
-         WHERE id IN (SELECT task_id FROM deps UNION SELECT prereq_id FROM deps)",
+        "WITH edge AS MATERIALIZED ({edges})
+         SELECT id, title, state, status FROM (SELECT {} FROM tasks)
+         WHERE id IN (SELECT task_id FROM edge UNION SELECT prereq_id FROM edge)",
         summary_cols()
     ))?;
-    let rows = stmt.query_map([], |r| {
+    let rows = stmt.query_map([ids], |r| {
         Ok(DepRef {
             id: r.get(0)?,
             title: r.get(1)?,
@@ -2255,8 +2278,8 @@ fn dep_index(conn: &Connection) -> Result<std::collections::HashMap<i64, Deps>> 
         refs.insert(d.id, d);
     }
     let mut out: HashMap<i64, Deps> = HashMap::new();
-    let mut stmt = conn.prepare("SELECT task_id, prereq_id FROM deps")?;
-    let edges = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+    let mut stmt = conn.prepare(edges)?;
+    let edges = stmt.query_map([ids], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
     for e in edges {
         let (task, prereq) = e?;
         if let (Some(t), Some(p)) = (refs.get(&task), refs.get(&prereq)) {
@@ -2286,19 +2309,20 @@ pub fn write_task_list(
     let tx = conn.unchecked_transaction()?;
     let cursor: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |r| r.get(0))?;
     let since = since.filter(|s| shape == ListShape::Summary && *s <= cursor);
-    let deps = dep_index(&tx)?;
+    let changed = since.map(|s| changed_since(&tx, s)).transpose()?;
+    let deps = dep_index(&tx, changed.as_deref())?;
     let cols = match shape {
         ListShape::Full => task_cols(),
         ListShape::Summary => summary_cols(),
     };
-    let mut stmt = tx.prepare(&list_sql(&cols))?;
+    let mut stmt = tx.prepare(&list_sql(&cols, changed.is_some()))?;
     let mut rows = stmt.query(params![
         f.state,
         f.include_done,
         serde_json::to_string(f.labels)?,
         f.owner,
         f.repo,
-        since,
+        changed,
         f.node
     ])?;
     match shape {
@@ -2341,14 +2365,14 @@ pub fn write_task_list(
 /// ignoring case: the portal's task search, which has no details to search.
 pub fn search_task_ids(conn: &Connection, f: &Filter, q: &str) -> Result<Vec<i64>> {
     let q = q.to_lowercase();
-    let mut stmt = conn.prepare(&list_sql(&task_cols()))?;
+    let mut stmt = conn.prepare(&list_sql(&task_cols(), false))?;
     let mut rows = stmt.query(params![
         f.state,
         f.include_done,
         serde_json::to_string(f.labels)?,
         f.owner,
         f.repo,
-        None::<i64>,
+        None::<String>,
         f.node
     ])?;
     let mut ids = vec![];
@@ -3306,12 +3330,14 @@ pub fn end_run_with(
     Ok(())
 }
 
-pub fn set_run_activity(conn: &Connection, id: i64, activity: &str) -> Result<()> {
+pub fn set_run_activity(conn: &Connection, id: i64, activity: &str) -> Result<bool> {
+    let same = "SELECT current_activity IS ?1 FROM runs WHERE id = ?2";
+    let same: bool = conn.query_row(same, params![activity, id], |r| r.get(0))?;
     conn.execute(
         "UPDATE runs SET current_activity = ?1, last_activity_at = ?2 WHERE id = ?3",
         params![activity, now(), id],
     )?;
-    Ok(())
+    Ok(!same)
 }
 
 /// Ends the open task runs of node `id` and those no node owns (end reason

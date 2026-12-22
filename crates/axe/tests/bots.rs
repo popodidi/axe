@@ -374,23 +374,6 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
     assert!(meta["files"]["unavailable"].is_string(), "{meta}");
 }
 
-/// SQLite VM steps `f` runs on `conn` (its progress handler).
-fn vm_steps(conn: &rusqlite::Connection, f: impl FnOnce()) -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    let n = std::sync::Arc::new(AtomicU64::new(0));
-    let counter = std::sync::Arc::clone(&n);
-    conn.progress_handler(
-        1,
-        Some(move || {
-            counter.fetch_add(1, Ordering::Relaxed);
-            false
-        }),
-    );
-    f();
-    conn.progress_handler(1, None::<fn() -> bool>);
-    n.load(Ordering::Relaxed)
-}
-
 /// The server's scheduler asks which bots are ready, and which runs to
 /// stop, four times a second, and each Telegram typing loop asks for its
 /// live chats twice a second
@@ -440,19 +423,19 @@ fn ready_and_live_chats_do_not_grow_with_run_history() {
         conn.commit().unwrap();
     };
     let steps = |conn: &rusqlite::Connection| {
-        let ready = vm_steps(conn, || {
+        let ready = common::vm_steps(conn, || {
             assert!(bot::ready(conn, T0 + 60).unwrap().is_empty());
             assert!(bot::ready_contexts_ms(conn, "b", (T0 + 60) * 1000)
                 .unwrap()
                 .is_empty());
         });
-        let chats = vm_steps(conn, || {
+        let chats = common::vm_steps(conn, || {
             assert!(axe::channel::live_chats(conn, "b").unwrap().is_empty());
             assert!(bot::control(conn, "d", "g").unwrap().is_empty());
         });
         // Every context due, as when the bot's node has no room yet: the
         // scheduler asks again each tick.
-        let due = vm_steps(conn, || {
+        let due = common::vm_steps(conn, || {
             assert_eq!(bot::ready(conn, T0 + 86_400).unwrap(), ["b"]);
             assert!(!axe::lease::ready(conn, (T0 + 86_400) * 1000)
                 .unwrap()
