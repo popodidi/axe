@@ -40,6 +40,8 @@ const DRAIN_CHECK: Duration = Duration::from_secs(10);
 const DRAIN_BOT_GRACE: Duration = Duration::from_secs(60);
 /// `finish` note of a run aborted by a bounded drain.
 const DRAIN_ABORT_NOTE: &str = "aborted by rollout drain";
+/// How often a settled run's task is read ([`Dispatcher::settled`]).
+const SETTLE_READ: Duration = Duration::from_secs(10);
 
 /// The runtime of a new run (`runtime.rs`), what picked it, and the `use`
 /// entry whose model and effort it runs with (none: the agent's own defaults).
@@ -125,6 +127,10 @@ struct Run {
     provider: Option<&'static str>,
     /// The `provider/model` it runs, when its log does not say ([`run_model`]).
     model: Option<String>,
+    /// Whether its session is over though its process lives on ([`Dispatcher::settled`]).
+    settle: agent_proc::Settle,
+    /// When the node last read the task for [`Dispatcher::settled`].
+    settle_read: Option<Instant>,
 }
 
 /// A session mode as configured (`Agent::session`), for a hand-off.
@@ -208,6 +214,8 @@ impl Run {
             harness: h.harness,
             provider,
             model: h.model,
+            settle: Default::default(),
+            settle_read: None,
         })
     }
 }
@@ -2401,6 +2409,8 @@ impl Dispatcher {
             harness: rt.harness.clone(),
             provider: run_provider(&rt, with),
             model: run_model(&rt, with),
+            settle: Default::default(),
+            settle_read: None,
         });
         Ok(())
     }
@@ -2427,12 +2437,54 @@ impl Dispatcher {
                 self.finish(run, None, "remote abort confirmed".into())?;
                 continue;
             }
+            if self.settled(i) {
+                let run_id = self.runs[i].run_id;
+                if let Err(e) = kill_tree(&mut self.runs[i].child) {
+                    axe_core::warn!("axe node: run {run_id} stop after hand-back: {e:#}");
+                    i += 1;
+                    continue;
+                }
+                let run = self.runs.swap_remove(i);
+                let note = settled_note(run_id);
+                self.finish(run, None, note)?;
+                continue;
+            }
             match self.runs[i].child.try_wait()? {
                 Some(status) => self.reap_one(i, status)?,
                 None => i += 1,
             }
         }
         Ok(())
+    }
+
+    /// Whether live run `i` is over but its process lives on: its session
+    /// wrote its final result ([`agent_proc::Settle`]) and handed its task
+    /// back (out of `in_progress` under this run's claim), yet the process
+    /// still waits on children it left behind. Its task's lease would hold
+    /// until they exit, so the node stops it (`settled`). Only on a server
+    /// that takes a `settled` end; a task read that fails waits for the next.
+    fn settled(&mut self, i: usize) -> bool {
+        if !self.store.server.lock().unwrap().run_settle {
+            return false;
+        }
+        let now = Instant::now();
+        let run = &mut self.runs[i];
+        let log = LogFormat::of(&run.harness, &run.log_path);
+        if run.drain_aborting
+            || !run
+                .settle
+                .due(log, &run.log_path, agent_proc::settle_grace(), now)
+            || run
+                .settle_read
+                .is_some_and(|t| now.duration_since(t) < SETTLE_READ)
+        {
+            return false;
+        }
+        run.settle_read = Some(now);
+        let (task, claim) = (run.task_id, run.claim.clone());
+        self.store
+            .request::<Task>("task", json!({ "task": task }))
+            .is_ok_and(|t| t.state != "in_progress" || t.claimed_by.as_deref() != Some(&claim))
     }
 
     fn reap_one(&mut self, i: usize, status: std::process::ExitStatus) -> Result<()> {
@@ -2507,6 +2559,7 @@ impl Dispatcher {
             "api_error": api_error, "quota_fallback": quota_fallback, "usage": usage,
             "run": run.run_id, "aborted": block_note == "remote abort confirmed",
             "drained": block_note == DRAIN_ABORT_NOTE, "resumed": run.resumed,
+            "settled": block_note == settled_note(run.run_id),
             "code": code, "note": block_note, "session": session, "session_id": run.session_id,
             "event": {"exit_code": code, "log": run.log_path, "agent": run.pick.agent, "session_id": run.session_id}
         }))?;
@@ -2849,6 +2902,17 @@ pub(crate) fn strip_node_token(cmd: &mut std::process::Command) {
             cmd.env_remove(k);
         }
     }
+}
+
+/// The note of a run the node stopped after its session handed the task
+/// back ([`Dispatcher::settled`]), as the task's log shows it.
+fn settled_note(run: i64) -> String {
+    format!(
+        "run {run} stopped by the node: the session handed the task back and wrote its \
+         final result, but its process was still running {}s later (background \
+         processes it left); stopped to release the task",
+        agent_proc::settle_grace().as_secs()
+    )
 }
 
 fn refresh_activity(store: &Store, run: &mut Run) -> Result<()> {

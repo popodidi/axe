@@ -1389,6 +1389,48 @@ fn migrates_v31_to_v32_labels_with_project_backfill_in_place() {
     assert_eq!(axe::bot::get(&c, "ops").unwrap().labels, ["axe-os"]);
 }
 
+/// A task still leased (its run ending after a hand-back, or pushed to a
+/// node) is not its owner's head: the owner's next ready task is, so one
+/// task cannot hold back the rest of its owner's queue. It is the head
+/// again once its lease is gone.
+#[test]
+fn a_leased_task_does_not_head_its_owners_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
+    let a = Actor::new("human");
+    let add = |conn: &mut rusqlite::Connection, owner: &str| {
+        let id = common::add_task(conn, &a, &new_task()).unwrap();
+        conn.execute(
+            "UPDATE tasks SET owner=?1 WHERE id=?2",
+            rusqlite::params![owner, id],
+        )
+        .unwrap();
+        id
+    };
+    let a1 = add(&mut conn, "bot:a");
+    let a2 = add(&mut conn, "bot:a");
+    let b1 = add(&mut conn, "bot:b");
+    let heads = |conn: &rusqlite::Connection| -> Vec<i64> {
+        db::ready_heads(conn)
+            .unwrap()
+            .iter()
+            .map(|r| r.id)
+            .collect()
+    };
+    assert_eq!(heads(&conn), [a1, b1]);
+    let work = a1.to_string();
+    let fence = axe::lease::offer(&conn, axe::lease::TASK, &work, "n1", "g1", 0, 60)
+        .unwrap()
+        .unwrap();
+    assert_eq!(heads(&conn), [a2, b1], "the owner's next ready task heads");
+    conn.execute(
+        "DELETE FROM work_leases WHERE work_kind='task' AND work_id=?1 AND fence_token=?2",
+        rusqlite::params![work, fence],
+    )
+    .unwrap();
+    assert_eq!(heads(&conn), [a1, b1]);
+}
+
 /// Admission is fair by owner: one ready task per owner, the owner with the
 /// fewest tasks in progress first, ties to the oldest; unowned tasks share
 /// one first-in-first-out queue. A claim by task takes that task only while

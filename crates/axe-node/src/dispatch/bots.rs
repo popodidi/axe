@@ -38,6 +38,8 @@ pub(super) struct BotRun {
     provider: Option<&'static str>,
     /// Its `provider/model`, when its log does not say ([`super::run_model`]).
     model: Option<String>,
+    /// Whether its session is over though its process lives on.
+    settle: agent_proc::Settle,
 }
 
 /// A claimed bot run waiting for its voice inputs' transcripts
@@ -847,6 +849,7 @@ impl Dispatcher {
             harness: rt.harness.clone(),
             provider: super::run_provider(&rt, with.as_ref()),
             model: super::run_model(&rt, with.as_ref()),
+            settle: Default::default(),
         });
         Ok(())
     }
@@ -906,6 +909,27 @@ impl Dispatcher {
                 self.finish_bot(run, status.code(), "exit", None)?;
                 continue;
             }
+            // Its session wrote its final result, but the process lives on
+            // waiting on children it left behind: it holds its context's
+            // lease, so stop it, as a task run after its hand-back.
+            if self.bot_settled(i) {
+                let mut run = self.bots.swap_remove(i);
+                if let Err(e) = kill_tree(&mut run.child) {
+                    axe_core::warn!(
+                        "axe node: bot {} run {} stop after its result: {e:#}; killing its group",
+                        run.name,
+                        run.run_id
+                    );
+                    kill_child(&mut run.child);
+                }
+                let note = format!(
+                    "stopped by the node: the session wrote its final result, but its \
+                     process was still running {}s later (background processes it left)",
+                    agent_proc::settle_grace().as_secs()
+                );
+                self.finish_bot(run, None, "settled", Some(note))?;
+                continue;
+            }
             let Some((_, reason)) = kills.iter().find(|(r, _)| *r == self.bots[i].run_id) else {
                 i += 1;
                 continue;
@@ -924,6 +948,22 @@ impl Dispatcher {
             self.finish_bot(run, None, &reason, Some(note))?;
         }
         Ok(())
+    }
+
+    /// Whether live bot run `i`'s session is over though its process lives
+    /// on ([`agent_proc::Settle`]), on a server that takes a `settled` end.
+    fn bot_settled(&mut self, i: usize) -> bool {
+        if !self.store.server.lock().unwrap().run_settle {
+            return false;
+        }
+        let run = &mut self.bots[i];
+        let log = LogFormat::of(&run.harness, &run.log_path);
+        run.settle.due(
+            log,
+            &run.log_path,
+            agent_proc::settle_grace(),
+            std::time::Instant::now(),
+        )
     }
 
     pub(super) fn update_bot_activity(&mut self) -> Result<()> {

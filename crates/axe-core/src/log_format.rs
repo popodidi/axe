@@ -151,6 +151,47 @@ impl LogFormat {
         }
     }
 
+    /// Whether the log's last event is the harness's final result: the
+    /// session finished its turn (a Claude `result`, a Codex
+    /// `turn.completed`, Pi's `agent_settled`, Antigravity's `result`). A
+    /// process still alive after it only waits on children it left behind.
+    /// OpenCode writes no final event: never. Lines that are not JSON
+    /// objects (stderr) are skipped. Reads the last 1 MiB only.
+    pub fn settled(self, path: &Path) -> bool {
+        use std::io::{Read, Seek, SeekFrom};
+        const TAIL: u64 = 1 << 20;
+        let Ok(mut file) = File::open(path) else {
+            return false;
+        };
+        let len = file.metadata().map_or(0, |m| m.len());
+        if file
+            .seek(SeekFrom::Start(len.saturating_sub(TAIL)))
+            .is_err()
+        {
+            return false;
+        }
+        let mut tail = Vec::new();
+        if file.read_to_end(&mut tail).is_err() {
+            return false;
+        }
+        // The last JSON event: stderr lines between events are not events.
+        let text = String::from_utf8_lossy(&tail);
+        let Some(v) = text.lines().rev().find_map(|l| {
+            serde_json::from_str::<Value>(l.trim())
+                .ok()
+                .filter(Value::is_object)
+        }) else {
+            return false;
+        };
+        match self {
+            LogFormat::Claude => v["type"] == "result",
+            LogFormat::Codex => v["type"] == "turn.completed",
+            LogFormat::Pi => v["type"] == "agent_settled",
+            LogFormat::Antigravity => v["event"] == "result",
+            LogFormat::OpenCode => false,
+        }
+    }
+
     /// The activity of one log line, if it is an item this format reports.
     pub fn activity(self, v: &Value) -> Option<String> {
         match self {
@@ -228,5 +269,44 @@ mod tests {
         )
         .unwrap();
         assert!(LogFormat::Pi.exit_failure(&pi, Some(0)).is_none());
+    }
+
+    /// Only a final event that is the log's last line settles a run: more
+    /// output after it (a new turn) does not.
+    #[test]
+    fn settled_reads_the_last_event() {
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("run.log");
+        let cases: &[(LogFormat, &str, bool)] = &[
+            (
+                LogFormat::Claude,
+                "{\"type\":\"assistant\"}\n{\"type\":\"result\",\"result\":\"ok\"}\n",
+                true,
+            ),
+            (
+                LogFormat::Claude,
+                "{\"type\":\"result\"}\n{\"type\":\"assistant\"}\n",
+                false,
+            ),
+            (
+                LogFormat::Claude,
+                "{\"type\":\"result\"}\nstray stderr line\n",
+                true,
+            ),
+            (LogFormat::Claude, "", false),
+            (LogFormat::Codex, "{\"type\":\"turn.completed\"}\n", true),
+            (LogFormat::Pi, "{\"type\":\"agent_settled\"}\n", true),
+            (
+                LogFormat::Antigravity,
+                "{\"event\":\"result\",\"result\":{}}\n",
+                true,
+            ),
+            (LogFormat::OpenCode, "{\"type\":\"step_finish\"}\n", false),
+        ];
+        for (format, text, want) in cases {
+            std::fs::write(&log, text).unwrap();
+            assert_eq!(format.settled(&log), *want, "{format:?} {text:?}");
+        }
+        assert!(!LogFormat::Claude.settled(&d.path().join("missing")));
     }
 }

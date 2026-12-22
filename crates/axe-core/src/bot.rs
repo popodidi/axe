@@ -3317,8 +3317,9 @@ fn undeliver(conn: &Connection, run: i64) -> Result<usize> {
 }
 
 /// Ends a run. `reason`: `exit` (with `code`), `stop` (owner interrupt), `pause`,
-/// `dispatcher_stopped`, `api_error`, `spawn_failed` or `error`. Exit 0 saves the
-/// session and resets failures; stop and pause keep the session and are not
+/// `dispatcher_stopped`, `api_error`, `spawn_failed`, `settled` or `error`.
+/// Exit 0 and `settled` (the node stopped a run alive past its final
+/// result) save the session and reset failures; stop and pause keep the session and are not
 /// failures; a node stop also returns the prompt's wakes. `api_error` (the
 /// dispatcher saw a model-API outage end the run) keeps the session and the
 /// failure count, and returns the prompt's wakes due after a backoff that grows
@@ -3366,7 +3367,9 @@ pub fn finish(
         "UPDATE bot_contexts SET live_run_id=NULL WHERE live_run_id=?1",
         [run],
     )?;
-    let ok = reason == "exit" && code == Some(0);
+    // `settled`: the session wrote its final result, but its process stayed
+    // alive on children it left behind; the node stopped it. A clean end.
+    let ok = (reason == "exit" && code == Some(0)) || reason == "settled";
     // `fenced`: the server ended a run whose node stopped answering
     // (`lease::sweep`), or the node killed it on losing the server.
     let interrupted = matches!(reason, "stop" | "pause" | "dispatcher_stopped" | "fenced");
@@ -4246,6 +4249,10 @@ pub struct ServerInfo {
     /// The oldest node level it serves.
     #[serde(default)]
     pub min_protocol: u32,
+    /// The server takes a run the node stopped after its final result
+    /// (`settled`); an older server would count it a failure.
+    #[serde(default)]
+    pub run_settle: bool,
     /// Control plane on: `portal_url` is set, or the server predates the
     /// `server` object. Not on the wire.
     #[serde(skip)]
@@ -4262,6 +4269,7 @@ impl Default for ServerInfo {
             build: None,
             protocol: 0,
             min_protocol: 0,
+            run_settle: false,
             control_plane: true,
         }
     }

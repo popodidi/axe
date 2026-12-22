@@ -4763,6 +4763,8 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 "protocol": PROTOCOL,
                 "min_protocol": st.min_protocol,
                 "relay_ids": true,
+                // Takes `settled` run ends (`bot::ServerInfo::run_settle`).
+                "run_settle": true,
                 // Always on; nodes one release older still read it
                 // (store doc harvis/docs/decisions/axe-chat-model.md §4.2,
                 // step 5). Drop it in the release after.

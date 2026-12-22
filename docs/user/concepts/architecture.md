@@ -184,6 +184,18 @@ or `--for`) is refunded too, so a task that waits daily never reaches
 `max_runs`; crashes and runs that end any other way still count
 (`task_policy.rs`).
 
+**A run that outlives its session.** A session can finish (hand its task
+back out of `in_progress` and write the harness's final result) while its
+process stays alive, waiting on a background process it started. The task's
+lease would hold until that exits, so nothing else could run it. Once the
+log has ended on the final result for 30 seconds and the task is no longer
+`in_progress` under that run, the node stops the process tree: the run
+ends `settled`, a note on the task says why, and a timed wait is refunded as
+for a clean exit. A bot run whose log has ended on its final result for 30
+seconds is stopped the same way and counts as a clean exit. OpenCode writes
+no final event, so its runs are never stopped this way
+(`LogFormat::settled`, `agent_proc::Settle`).
+
 **Admission.** A task session starts only when a pool slot is free, the
 optional resource gate is open, and no admission hold is set
 (`admission.rs`). Bots have their own pool and are held only at the resource
@@ -191,7 +203,9 @@ gate's hard floor, so a full task queue never delays a bot's reply. Waiting
 tasks stay `pending` and spend nothing. Each claim takes one owner's oldest
 ready task: the owner with the fewest tasks in progress goes first, ties to
 the oldest ready task, so one owner's backlog never holds back another's
-(`db::ready_heads`).
+(`db::ready_heads`). A task still leased to a node (pushed to it, or its
+last run not yet ended) is skipped, so the owner's next ready task goes
+instead of the whole queue waiting on it.
 Its run limits come from the node's `[[rule]]` matching the task's labels
 and owner. `axe admission show`, `axe task show` and
 `axe task list` show why; a pause or hold lasting past `[server]

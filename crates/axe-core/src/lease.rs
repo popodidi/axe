@@ -499,10 +499,8 @@ pub fn ready_of(conn: &Connection, now_ms: i64, tasks: bool, bots: bool) -> Resu
         true => crate::db::ready_heads(conn)?,
         false => Vec::new(),
     };
+    // `ready_heads` skips leased tasks.
     for r in heads {
-        if get(conn, TASK, &r.id.to_string())?.is_some() {
-            continue;
-        }
         out.push(Ready {
             kind: TASK,
             work: r.id.to_string(),

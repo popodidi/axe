@@ -31,6 +31,9 @@ case "$BOTTEST_MODE" in
     printf '%s\n' '{"type":"result","is_error":true,"result":"There is an issue with the selected model (neon).\nRun --model to pick a different model."}'
     exit 1 ;;
   wait) hold hold ;;
+  linger)
+    echo '{"type":"result","is_error":false,"result":"done"}'
+    sleep 300 & wait ;;
   hooks)
     hold hold
     "$AXE_BIN" bot inbox --take --hook post-tool > "$out/post-$run" < /dev/null
@@ -109,6 +112,19 @@ impl Rig {
         let args: &[&str] = if once { &["--once"] } else { &[] };
         self.srv
             .dispatcher(args, &[("BOTTEST_OUT", &out), ("BOTTEST_MODE", mode)])
+    }
+
+    /// [`Rig::dispatcher`] with a 1 s settle grace (`agent_proc::Settle`).
+    fn dispatcher_settling(&self, mode: &str) -> Worker {
+        let out = self.out.display().to_string();
+        self.srv.dispatcher(
+            &[],
+            &[
+                ("BOTTEST_OUT", &out),
+                ("BOTTEST_MODE", mode),
+                ("AXE_SETTLE_GRACE_SECONDS", "1"),
+            ],
+        )
     }
 
     fn create(&self, extra: Value) {
@@ -1022,6 +1038,27 @@ fn stop_is_not_a_failure_and_keeps_queued_wakes() {
     assert!(rig.file("prompt-2").contains("queued during run"));
     // Stopping with no live run is an error.
     assert!(!rig.srv.run(&["bot", "stop", "b"]).status.success());
+}
+
+/// A run whose session wrote its final result but whose process lives on
+/// (a background child) is stopped by the node after the settle grace, as
+/// a clean end: `settled`, no failure, the session kept.
+#[test]
+fn a_run_alive_after_its_final_result_is_stopped_as_a_clean_end() {
+    let rig = Rig::new(1);
+    rig.create(json!({}));
+    let _d = rig.dispatcher_settling("linger");
+    wait_for("run 1 settled", 30, || {
+        rig.runs().first().is_some_and(|r| r["live"] == false)
+    });
+    let runs = rig.runs();
+    assert_eq!(runs[0]["stop_reason"], "settled", "{:?}", runs[0]);
+    let b = rig.bot();
+    assert_eq!(
+        (b["failures"].clone(), b["state"].clone()),
+        (json!(0), json!("active"))
+    );
+    assert_eq!(b["session_id"], runs[0]["session_id"], "session kept");
 }
 
 #[test]

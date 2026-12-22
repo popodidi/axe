@@ -75,8 +75,9 @@ export type Event = { id: number, task_id: number, at: string, actor: string, se
 export type Run = { id: number, task_id: number, agent: string, mode: string, session_id: string | null, claim: string, started_at: string, ended_at: string | null, exit_code: number | null, 
 /**
  * Why the run ended: `exit`, `signal`, `drain`, `kill`,
- * `node_stopped`, `reconciled` or `spawn_failed` (`END_REASONS`); null
- * while it runs or for a run that ended before schema v55.
+ * `node_stopped`, `reconciled`, `spawn_failed` or `settled`
+ * (`END_REASONS`); null while it runs or for a run that ended before
+ * schema v55.
  */
 end_reason: string | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, };
 

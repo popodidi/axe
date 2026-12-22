@@ -572,11 +572,8 @@ pub fn operation_to(
         "pending" => return Err(project_node()),
         "ready" => {
             let mut ready = Vec::new();
+            // A task leased to a node (`lease.rs`) is not a head.
             for r in db::ready_heads(&tx)? {
-                // Leased to a node by a push (`lease.rs`): not for pulling.
-                if crate::lease::get(&tx, crate::lease::TASK, &r.id.to_string())?.is_some() {
-                    continue;
-                }
                 if scope.lists(&node_bind::task_nodes(&tx, r.id)?) {
                     ready.push(r);
                 }

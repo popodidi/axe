@@ -18,11 +18,14 @@ fn now_unix() -> i64 {
 /// Why the node's report `b` says run ended (`db::END_REASONS`), from the
 /// fields every node version sends: a confirmed abort is `kill`, a drain
 /// cut `drain`, a node stop `node_stopped`, a run that never started
-/// `spawn_failed`; otherwise `exit` with a code, `signal` without.
+/// `spawn_failed`, a run the node stopped after its hand-back `settled`;
+/// otherwise `exit` with a code, `signal` without.
 fn end_reason(aborted: bool, b: &Value, code: Option<i32>) -> &'static str {
     let note = b["note"].as_str().unwrap_or_default();
     if aborted && b["aborted"] == true {
         "kill"
+    } else if b["settled"] == true {
+        "settled"
     } else if b["drained"] == true {
         "drain"
     } else if note == "dispatcher stopped" {
@@ -62,8 +65,13 @@ pub fn finish(tx: &Transaction, actor: &Actor, run: i64, b: &Value) -> Result<Va
     // exit (`failure.rs`): keep the session, refund the run and retry later
     // instead of escalating.
     let outage = !aborted && b["drained"] != true && b["api_error"].is_object();
+    // The node stopped a run whose session handed its task back and wrote
+    // its final result, but whose process stayed alive (`settled`): a clean
+    // end, as if it had exited 0.
+    let settled = !aborted && b["settled"] == true;
     let retry = !aborted
         && !outage
+        && !settled
         && b["resumed"] == true
         && b["code"].as_i64() != Some(0)
         && !changed
@@ -105,6 +113,17 @@ pub fn finish(tx: &Transaction, actor: &Actor, run: i64, b: &Value) -> Result<Va
         Some(&r.claim),
         Some(&end.to_string()),
     )?;
+    if settled {
+        db::write_event(
+            tx,
+            actor,
+            r.task_id,
+            "note",
+            None,
+            None,
+            Some(field(b, "note")?),
+        )?;
+    }
     if aborted {
         db::write_event(
             tx,
@@ -204,7 +223,7 @@ pub fn finish(tx: &Transaction, actor: &Actor, run: i64, b: &Value) -> Result<Va
         }
     } else if !retry
         && !aborted
-        && b["code"].as_i64() == Some(0)
+        && (b["code"].as_i64() == Some(0) || settled)
         && timed_wait(tx, r.task_id, &events, start)?
     {
         // The session scheduled its own next run (`axe task wait --until/--for`):

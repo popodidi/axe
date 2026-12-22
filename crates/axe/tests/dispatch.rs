@@ -1047,6 +1047,86 @@ cmd = ["{gone}"]
         .all(|q| q.blocked_by.as_deref() == Some("dispatcher")));
 }
 
+/// A session that hands its task back (here a timed wait) and writes its
+/// final result, but whose process lives on waiting on a background child,
+/// is stopped by the node after the settle grace: the run ends `settled`,
+/// the task's lease is released (pending, in its timed wait, the run not
+/// counted) and the task's log says why. A session that wrote its result
+/// without handing its task back is left alone.
+#[test]
+fn a_run_alive_after_its_hand_back_is_stopped_and_releases_its_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            r#"
+workspace_root = "{ws}"
+log_dir = "{logs}"
+[pool]
+total = 4
+[defaults]
+agents = ["linger"]
+[agents.linger]
+harness = "codex"
+cmd = ["sh", "-c", "\"$AXE_BIN\" task wait \"$AXE_TASK\" --for 1h --note later; echo '{{\"type\":\"turn.completed\"}}'; sleep 300 & wait"]
+[agents.open]
+harness = "codex"
+cmd = ["sh", "-c", "echo '{{\"type\":\"turn.completed\"}}'; sleep 300 & wait"]
+"#,
+            ws = ws.display(),
+            logs = dir.path().join("logs").display(),
+        ),
+    )
+    .unwrap();
+    let path = dir.path().join("t.db");
+    let mut conn = db::open(&path).unwrap();
+    let handed = add_pinned(&mut conn, "l", None);
+    let open = add_pinned(&mut conn, "o", Some("open"));
+    let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
+    let mut worker = srv.dispatcher(&[], &[("AXE_SETTLE_GRACE_SECONDS", "1")]);
+    let run = poll("the handed-back run to end", || {
+        let runs: Vec<Value> = srv.get("/api/runs?limit=10").as_array().unwrap().clone();
+        runs.into_iter()
+            .find(|r| r["task_id"] == handed && !r["ended_at"].is_null())
+    });
+    assert_eq!(
+        (&run["end_reason"], &run["exit_code"]),
+        (&Value::from("settled"), &Value::Null),
+        "{run}"
+    );
+    let t = db::get_task(&conn, handed).unwrap();
+    assert_eq!(t.state, "pending", "{t:?}");
+    assert!(t.not_before.is_some(), "still in its timed wait: {t:?}");
+    assert_eq!(t.runs, 0, "a timed wait is not counted");
+    assert!(
+        axe::lease::get(&conn, axe::lease::TASK, &handed.to_string())
+            .unwrap()
+            .is_none(),
+        "lease released"
+    );
+    let log = axe_log(&srv, handed, &[]);
+    assert!(
+        log.contains("stopped by the node: the session handed the task back"),
+        "{log}"
+    );
+    // Its result written but its task still in progress: the session is
+    // not over, the node leaves it running.
+    std::thread::sleep(Duration::from_secs(3));
+    let o = db::get_task(&conn, open).unwrap();
+    assert_eq!(o.state, "in_progress", "{o:?}");
+    let runs: Vec<Value> = srv.get("/api/runs?limit=10").as_array().unwrap().clone();
+    let r = runs.iter().find(|r| r["task_id"] == open).unwrap();
+    assert!(r["ended_at"].is_null(), "{r}");
+    std::process::Command::new("kill")
+        .args(["-TERM", &worker.0.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(worker.0.wait().unwrap().success());
+}
+
 #[test]
 fn dispatcher_skips_waiting_tasks_without_using_slots_or_budget() {
     let dir = tempfile::tempdir().unwrap();

@@ -6,7 +6,6 @@ use std::fs::File;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
-#[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
@@ -143,6 +142,50 @@ pub fn otel_resource_attributes(inherited: Option<&str>, attrs: &[(&str, &str)])
     match inherited.map(str::trim).filter(|s| !s.is_empty()) {
         Some(prev) => format!("{prev},{ours}"),
         None => ours,
+    }
+}
+
+/// How long a run's process may outlive its session's final result
+/// ([`Settle`]) before the node stops it.
+pub const SETTLE_GRACE: Duration = Duration::from_secs(30);
+
+/// [`SETTLE_GRACE`]; `$AXE_SETTLE_GRACE_SECONDS` overrides it (tests only).
+pub fn settle_grace() -> Duration {
+    std::env::var("AXE_SETTLE_GRACE_SECONDS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|v: &u64| *v > 0)
+        .map_or(SETTLE_GRACE, Duration::from_secs)
+}
+
+/// Whether a live run's session is over: its log has ended on the harness's
+/// final result ([`crate::log_format::LogFormat::settled`]) and stayed
+/// so for a grace period. A process alive past that only waits on children
+/// its session left behind (a background poll loop), and keeps its work's
+/// lease while it lives. The log is read again only when it changed; any
+/// new output starts over.
+#[derive(Debug, Default)]
+pub struct Settle {
+    len: u64,
+    since: Option<Instant>,
+}
+
+impl Settle {
+    /// Whether the log at `path` has ended on its final result for at least
+    /// `grace` at `now`.
+    pub fn due(
+        &mut self,
+        log: crate::log_format::LogFormat,
+        path: &Path,
+        grace: Duration,
+        now: Instant,
+    ) -> bool {
+        let len = std::fs::metadata(path).map_or(0, |m| m.len());
+        if len != self.len {
+            self.len = len;
+            self.since = log.settled(path).then_some(now);
+        }
+        self.since.is_some_and(|t| now.duration_since(t) >= grace)
     }
 }
 

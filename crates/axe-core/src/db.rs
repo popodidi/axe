@@ -3084,15 +3084,21 @@ pub struct Ready {
     pub labels: Vec<String>,
 }
 
-/// One ready task (pending, prerequisites done, awake) per owner, the
-/// oldest, in admission order: owners with the fewest tasks in progress
-/// first, ties by the oldest ready task, so one owner's backlog cannot hold
-/// back another's work. Unowned tasks share one queue, first in first out.
+/// One ready task (pending, prerequisites done, awake, no work lease) per
+/// owner, the oldest, in admission order: owners with the fewest tasks in
+/// progress first, ties by the oldest ready task, so one owner's backlog
+/// cannot hold back another's work. Unowned tasks share one queue, first in
+/// first out. A leased task (its run still ending, or pushed to a node) is
+/// not its owner's head: the owner's next ready task is, so one task cannot
+/// hold back the rest of its owner's queue.
 pub fn ready_heads(conn: &Connection) -> Result<Vec<Ready>> {
     let mut stmt = conn.prepare(&format!(
         "WITH heads AS (
            SELECT COALESCE(owner, '') AS who, MIN(id) AS id FROM tasks
-           WHERE state = 'pending' AND {NO_UNMET} AND {AWAKE} GROUP BY who)
+           WHERE state = 'pending' AND {NO_UNMET} AND {AWAKE}
+             AND NOT EXISTS (SELECT 1 FROM work_leases l
+               WHERE l.work_kind = 'task' AND l.work_id = CAST(tasks.id AS TEXT))
+           GROUP BY who)
          SELECT t.id, t.owner, t.labels FROM heads h JOIN tasks t ON t.id = h.id
          ORDER BY (SELECT COUNT(*) FROM tasks r
                    WHERE r.state = 'in_progress' AND COALESCE(r.owner, '') = h.who), h.id"
@@ -3181,8 +3187,9 @@ pub struct RunRecord {
     pub ended_at: Option<String>,
     pub exit_code: Option<i32>,
     /// Why the run ended: `exit`, `signal`, `drain`, `kill`,
-    /// `node_stopped`, `reconciled` or `spawn_failed` (`END_REASONS`); null
-    /// while it runs or for a run that ended before schema v55.
+    /// `node_stopped`, `reconciled`, `spawn_failed` or `settled`
+    /// (`END_REASONS`); null while it runs or for a run that ended before
+    /// schema v55.
     pub end_reason: Option<String>,
     pub log_path: String,
     pub current_activity: Option<String>,
@@ -3250,7 +3257,10 @@ pub fn insert_run(conn: &Connection, r: &NewRun) -> Result<i64> {
 /// - `reconciled`: its node went away without reporting it (a node crash,
 ///   a removed node); the server ended it on reconciliation.
 /// - `spawn_failed`: the process never started (no run token, spawn error).
-pub const END_REASONS: [&str; 7] = [
+/// - `settled`: the session handed its task back (out of `in_progress`) and
+///   wrote its final result, but its process stayed alive (children it left
+///   behind); the node stopped it so the task's lease is released.
+pub const END_REASONS: [&str; 8] = [
     "exit",
     "signal",
     "drain",
@@ -3258,6 +3268,7 @@ pub const END_REASONS: [&str; 7] = [
     "node_stopped",
     "reconciled",
     "spawn_failed",
+    "settled",
 ];
 
 /// Marks a run ended; a known `session_id` replaces the stored one. Its
