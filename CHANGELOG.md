@@ -9,6 +9,8 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 ### Breaking
 
 - **Removed what nothing used.** `axe task claim` (a node claims work: `axe node --once`) and `GET /api/overview` with its MCP tool `meta_overview` (read tasks, runs, bots and admission from their own routes). See [Upgrade to v0.17](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.17.md).
+- **Old portal links return 404.** `/doc?path=PATH`, `/cost`, `/attention` and `/node` no longer redirect, and `/?view=NAME`, `/?bot=NAME`, `/?goal=NAME` and `/settings?section=keys` no longer open the page they named. Use `/d/PATH`, `/stats/cost`, `/stats/attention`, `/stats/node`, `/NAME`, `/bots/NAME`, `/goals/NAME` and `/access?section=keys`. See [Upgrade to v0.17](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.17.md).
+- **Handling of long-replaced data and messages is gone.** Telegram buttons retired in earlier releases and `/board buttons` have no special answer; `axe housekeeping` no longer looks at `<workspace_root>/.worktrees`, a task no longer resumes in a directory there, and a service log is read only from `services/<name>.log`; the one-time board conversion, the Desktop chat forms `pill`, `focus` and `card`, and the fallbacks for nodes and servers before v0.6 are removed. See [Upgrade to v0.17](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.17.md).
 
 ### Highlights
 

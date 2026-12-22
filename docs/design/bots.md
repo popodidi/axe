@@ -351,15 +351,12 @@ every change and, when it changed since it was posted, re-posted at the
 cadence (default workdays 10:00 in the bot's timezone) so it comes back into
 view; Telegram's 4096 limit drops Done today, then items, then Review before
 Decide, with a "+N more" line. The pin has no buttons (owner, task 2234):
-the owner reads it and asks the bot; a press on a button of a pin sent
-before then only gets a toast, and the pin's next edit clears them. The
+the owner reads it and asks the bot. The
 `board_views.keyboard` column is ignored. A goal line
 shows status, cost and attention against the weekly budgets. `/board pin on|off` and
 `/board repost off|CRON` set the chat's view. A bot's first send makes a
 view (pin on) in that chat when it has none, and the bot's first pinned view
-is its home chat: the server asks for task cards only when it has one. The old card pins, goal pins and overview were
-retired in one cutover (schema v26, 2026-11-28): the server unpinned them and
-each old inbox chat became a view.
+is its home chat: the server asks for task cards only when it has one.
 
 ## Capabilities
 

@@ -110,22 +110,6 @@ change wakes the portal's change stream.
 | `GET /api/bots/{n}/channels/telegram/events` | The channel's audit log (connect, pair, set, disable, enable, rotate, import, error, delete) |
 | `GET /api/owner/identities`, `DELETE /api/owner/identities/telegram` | Show or reset the install's owner |
 
-## Moving from `[telegram]` in config.toml
-
-Earlier releases configured Telegram in the server config (`[telegram]`
-with `owner_user_id` and `[[telegram.bot]]` entries). This release no
-longer reads it: a config with `[telegram]` fails to load, and the server
-does not start, with an error that says how to move on. Either:
-
-- Import it with the previous release: start that release's server once
-  (it imports the section into the database at startup) or run its
-  `server import-channels` command (`--dry-run` to see the plan first). Then
-  check `axe bot channel telegram status` shows your bots `active`.
-- Or connect each bot again with `axe bot channel telegram connect`
-  ([Scripted installs](#scripted-installs) keeps the same owner and chats).
-
-Then remove `[telegram]` and the token files, and upgrade.
-
 The Bot API base URL and the long-poll timeout are not settings: a test
 stub sets `$AXE_TELEGRAM_API_BASE` (and `$AXE_TELEGRAM_POLL_TIMEOUT`,
 1-50 s, default 30) on the server.

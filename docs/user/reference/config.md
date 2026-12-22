@@ -14,8 +14,7 @@ otherwise load still upgrades). Unknown keys fail validation.
 Telegram is not configured here: each bot's channel (token, chats, ops bot,
 `thinking_activity`) is stored by the server and managed with
 `axe bot channel telegram` ([Telegram](../guides/telegram.md)). A
-`[telegram]` section from an earlier release is an error: import it with
-the previous release first ([Telegram](../guides/telegram.md)).
+`[telegram]` section is an error.
 Removed keys (`REMOVED` in `crates/axe-core/src/config.rs`) still load
 for one release: `axe server` and `axe node` print a warning per key to
 remove and the key does nothing; the release after refuses them as unknown
