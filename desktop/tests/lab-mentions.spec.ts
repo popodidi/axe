@@ -424,7 +424,7 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
 
     // 4. Cmd+Click bot pill -> routes to axe.chat canvas pane via canonical link-router (pairChat -> axe.chat).
     await botPill.click({ modifiers: ["Meta"] });
-    await expect(page.locator('[data-component-id="axe.chat"]')).toBeVisible();
+    await expect(page.locator('[data-widget-id="axe.chat"]')).toBeVisible();
     const portalRefs = await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { calls: Array<{ method: string; args: unknown[] }> } } }).lab.api;
       return api.calls.filter((c) => c.method === "openPortal").map((c) => c.args[0]);
@@ -432,9 +432,9 @@ test.describe("Inline @ primitive mentions (real Chromium)", () => {
     expect(portalRefs).toHaveLength(0);
 
     // 5. Clicking unavailable pill does not open another pane, modal, or Portal.
-    const paneCountBefore = await page.locator("[data-component-id]").count();
+    const paneCountBefore = await page.locator("[data-widget-id]").count();
     await gonePill.click({ force: true });
-    await expect(page.locator("[data-component-id]")).toHaveCount(paneCountBefore);
+    await expect(page.locator("[data-widget-id]")).toHaveCount(paneCountBefore);
     await expect(page.getByTestId("preview-modal")).toHaveCount(0);
 
     // 6. Intentional keyboard activation: Tab/focus onto pill + Enter opens without submitting;

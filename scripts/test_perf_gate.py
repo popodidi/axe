@@ -304,6 +304,30 @@ class TestPerfGateCompare(unittest.TestCase):
         self.assertEqual(v["verdict"], "blocked_invalid")
         self.assertEqual(v["summary"]["blocking_unavailable_or_missing"], 1)
 
+    def test_informational_metric_over_ceiling_is_recorded_not_blocking(self) -> None:
+        b = _make_baseline()
+        b["metrics"]["renderer_revisit_script_ms"] = {
+            "status": "informational",
+            "unit": "ms",
+            "baseline_median": 54.0,
+            "abs_delta_threshold": 10.0,
+            "rel_delta_pct": 25.0,
+            "noise_floor": 0.0,
+        }
+        m = _make_manifest()
+        m["metrics"]["renderer_revisit_script_ms"] = {
+            "status": "available",
+            "unit": "ms",
+            "median": 84.1,
+            "stats": {"median": 84.1, "iqr": [79.3, 94.4], "min": 77.0, "max": 109.2, "sample_n": 4},
+        }
+        v = perf_gate.compare_against_baseline(m, b)
+        self.assertEqual(v["verdict"], "pass")
+        row = next(c for c in v["comparisons"] if c["metric"] == "renderer_revisit_script_ms")
+        self.assertEqual(row["comparison_evidence"], "informational_only")
+        self.assertEqual(row["candidate_median"], 84.1)
+        self.assertEqual(row["effective_ceiling"], 67.5)
+
     def test_blocks_on_exhausted_budget_or_synthetic_candidate(self) -> None:
         m_ex = _make_manifest(budget_status="exhausted")
         self.assertEqual(perf_gate.compare_against_baseline(m_ex, _make_baseline())["verdict"], "blocked_invalid")

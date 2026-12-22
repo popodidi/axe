@@ -1,7 +1,7 @@
 /**
  * Single source of truth for Main-process `Cmd+W` (macOS) / `Ctrl+W`
  * (Linux/Windows) shortcut detection across the main window and child
- * `WebContentsView`s (`BrowserViewManager`, `ComponentViewManager`).
+ * `WebContentsView`s (`BrowserViewManager`, `WidgetViewManager`).
  */
 export type BeforeInputLike = {
   type: string;
@@ -48,7 +48,7 @@ const ARROWS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
 
 /**
  * App chords that a focused child `WebContentsView` (a canvas web page, the
- * Control Plane, a generated component) must not swallow: Main claims them
+ * Control Plane, a generated widget) must not swallow: Main claims them
  * there and replays them in the host renderer, whose window `keydown`
  * handlers own the action (task 4282). `Cmd` on macOS, `Ctrl` elsewhere:
  * - `Cmd+K` global ⌘K search (unshifted);

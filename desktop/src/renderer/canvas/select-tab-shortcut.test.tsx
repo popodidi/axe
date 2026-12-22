@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Cmd/Ctrl+1..9 canvas tab switching (`selectCanvasTabCommand` + `CanvasWorkspace`
- * + `App`): Main dispatch (host window and focused browser / component child
+ * + `App`): Main dispatch (host window and focused browser / widget child
  * views), the renderer keydown fallback, Cmd+9 = last tab, out-of-range and
  * single-tab no-ops, composer focus, Full-area chat reveal, profile and modal
  * guards, and the tab tooltip hint.
@@ -99,7 +99,7 @@ describe("Cmd/Ctrl+1..9 switch canvas tabs", () => {
     expect(workspace.getState().activeTabId).toBe(ids[1]);
   });
 
-  it("works when focus is inside a browser or component pane (child-view dispatch)", async () => {
+  it("works when focus is inside a browser or widget pane (child-view dispatch)", async () => {
     const { workspace, ids, press } = await seed(4);
     press(4, "child-view");
     expect(workspace.getState().activeTabId).toBe(ids[3]);

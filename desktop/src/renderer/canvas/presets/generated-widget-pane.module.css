@@ -9,7 +9,7 @@
 }
 
 /* Inset in the pane rim with concentric corners; Main rounds the native
-   component view to the same radius (see browser-preset.module.css). */
+   widget view to the same radius (see browser-preset.module.css). */
 .viewport {
   flex: 1 1 auto;
   min-width: 0;

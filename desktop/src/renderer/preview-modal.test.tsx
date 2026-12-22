@@ -155,7 +155,7 @@ describe("PreviewModal", () => {
 
     await app.user.click(screen.getByTestId("preview-open-pane"));
     await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
-    await eventually(() => expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]));
+    await eventually(() => expect(Object.values(app.workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.blob"]));
     expect(app.hud.getState().form).toBe("side");
     expect(composerValue(comp)).toBe("Unsent preview draft");
 
@@ -165,7 +165,7 @@ describe("PreviewModal", () => {
     await app.user.click(screen.getByTestId("preview-open-tab"));
     await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(2));
-    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.browser"]);
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.browser"]);
   });
 
   it("handles backdrop dismiss cleanly", async () => {

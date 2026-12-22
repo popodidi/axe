@@ -1,5 +1,5 @@
 /**
- * Bundled `axe.tasks` preset (`canvas.component.v1`, Tier 1, read-only in v1).
+ * Bundled `axe.tasks` preset (`canvas.widget.v1`, Tier 1, read-only in v1).
  *
  * The task board: active-state counts, a filter row (state, owner, label,
  * search, sort) and a dense task list backed by the data hub's `tasks.list`
@@ -170,7 +170,7 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
   // The `axe.task` pane this board opened, while it is still in the active tab, and the task it shows.
   const linkedPaneId = useWorkspace((s) => {
     const id = (s.panes[pane.paneId]?.uiState as TasksUiState | undefined)?.linkedPaneId;
-    return id && s.panes[id]?.componentId === "axe.task" ? id : null;
+    return id && s.panes[id]?.widgetId === "axe.task" ? id : null;
   });
   const shownTaskId = useWorkspace((s) => {
     const n = linkedPaneId ? Number(s.panes[linkedPaneId]?.bindings.taskId) : NaN;

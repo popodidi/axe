@@ -7,7 +7,7 @@
  * 2. Surface: keys that act on a surface (Esc, arrows, Enter, Backspace) go
  *    only to the surface that has focus, the chat (`[data-testid="hud"]`) or
  *    the canvas (`[data-testid="workspace"]`, including its native web and
- *    component views, which report their focus through Main).
+ *    widget views, which report their focus through Main).
  * 3. Global: app shortcuts (⌘K, ⌘B, ⌘⇧B, ⌘., ⌘T, ⌘W) act from any surface.
  *
  * Keys typed inside a native child view (a web pane) never reach the
@@ -43,7 +43,7 @@ export function noteSurface(surface: KeySurface): void {
 }
 
 /**
- * A native canvas child view (web or component pane) took keyboard focus:
+ * A native canvas child view (web or widget pane) took keyboard focus:
  * the canvas owns keys from now on, and the renderer drops its stale focused
  * element so keys never land on a chat composer the user left.
  */

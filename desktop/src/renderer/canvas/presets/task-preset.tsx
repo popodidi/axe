@@ -1,5 +1,5 @@
 /**
- * Bundled `axe.task` preset (`canvas.component.v1`, Tier 1, read-only per D5).
+ * Bundled `axe.task` preset (`canvas.widget.v1`, Tier 1, read-only per D5).
  *
  * Directly reuses the shared control-plane presentation primitives from
  * `@axe-os/ui` (`PaneSection`, `Tabs`, `Alert`, `Skeleton`, `StatusIcon`,

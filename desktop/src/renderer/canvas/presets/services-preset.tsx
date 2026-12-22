@@ -1,5 +1,5 @@
 /**
- * Bundled `axe.services` preset (`canvas.component.v1`, Tier 1, read-only in v1).
+ * Bundled `axe.services` preset (`canvas.widget.v1`, Tier 1, read-only in v1).
  *
  * Every service (`GET /api/services`, the data hub's `services.list`): counts
  * of running, scheduled, failing and stopped services, a filter row

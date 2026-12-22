@@ -5,7 +5,7 @@
  * Empirically handles Electron's `WebContentsView` layering:
  * `mainWindow.webContents.capturePage(rect)` captures the main renderer only,
  * so visible child `WebContentsView`s (`axe.browser` and Tier-2 generated
- * components) are captured individually and pixel-composited onto the base
+ * widgets) are captured individually and pixel-composited onto the base
  * bitmap BEFORE sealed-form redaction masks are painted and BEFORE encoding.
  */
 import { nativeImage, type NativeImage } from "electron";
@@ -136,7 +136,7 @@ export async function captureScopedScreenshot(
   const pxPerDipX = baseSize.width / Math.max(1, rect.width);
   const pxPerDipY = baseSize.height / Math.max(1, rect.height);
 
-  // Composite visible child WebContentsViews (browser, POC, generated components)
+  // Composite visible child WebContentsViews (browser, POC, generated widgets)
   // whose bounds intersect the requested target rect.
   const childViews = deps.getChildViews();
   for (const child of childViews) {

@@ -62,7 +62,7 @@ test("composer image pills preview in lightbox across multiple sizes, keyboard, 
   await expect(chips.nth(4).getByRole("button", { name: "Open notes.txt" })).toHaveCount(1);
   await chips.nth(4).getByRole("button", { name: "Open notes.txt" }).click();
   await expect(page.getByTestId("preview-modal")).toBeVisible();
-  await expect(page.locator('[data-component-id="axe.blob"]')).toHaveCount(0);
+  await expect(page.locator('[data-widget-id="axe.blob"]')).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("preview-modal")).toHaveCount(0);
 
@@ -74,7 +74,7 @@ test("composer image pills preview in lightbox across multiple sizes, keyboard, 
   // Click large landscape thumbnail -> opens shared Preview Modal, draft preserved.
   await chips.nth(0).getByTestId("attachment-thumb").click();
   await expect(page.getByTestId("preview-modal")).toBeVisible();
-  await expect(page.locator('[data-component-id="axe.blob"]')).toHaveCount(0);
+  await expect(page.locator('[data-widget-id="axe.blob"]')).toHaveCount(0);
   await expect(input).toHaveText("Checking attached screenshots before sending");
   await page.screenshot({ path: info.outputPath("2-dark-preview-landscape.png") });
   await page.keyboard.press("Escape");
@@ -138,7 +138,7 @@ test("thread composer uploaded image opens Preview Modal and keeps the thread op
   await expect(page.locator('[data-pane="thread"] [aria-label="Attachments"] li')).toHaveAttribute("data-status", "ready");
   await previewBtn.click();
   await expect(page.getByTestId("preview-modal")).toBeVisible();
-  await expect(page.locator('[data-component-id="axe.blob"]')).toHaveCount(0);
+  await expect(page.locator('[data-widget-id="axe.blob"]')).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("preview-modal")).toHaveCount(0);
   await expect(page.locator('[data-pane="thread"]')).toBeVisible();

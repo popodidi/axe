@@ -1,6 +1,6 @@
 /**
  * Actual Electron end-to-end acceptance for Phase 3 (Task 3969):
- * - Tier-2 agent-generated components (`ops-pulse` axe stats dashboard &
+ * - Tier-2 agent-generated widgets (`ops-pulse` axe stats dashboard &
  *   `ext-snapshot` external snapshot dashboard) running in out-of-process
  *   `WebContentsView`s under strict all-channel CSP + host-authorized
  *   `MessagePort` Shared Data Hub bridge.
@@ -222,9 +222,9 @@ test.beforeAll(async () => {
 
   const opsSha = await uploadBlobBytes(OPS_PULSE_BUNDLE);
   await putDoc(
-    "canvas/components/ops-pulse.json",
+    "canvas/widgets/ops-pulse.json",
     JSON.stringify({
-      schemaVersion: "canvas.component.v1",
+      schemaVersion: "canvas.widget.v1",
       id: "ops-pulse",
       version: "2.0.0",
       source: "store",
@@ -252,9 +252,9 @@ test.beforeAll(async () => {
 
   const extSha = await uploadBlobBytes(EXT_SNAPSHOT_BUNDLE);
   await putDoc(
-    "canvas/components/ext-snapshot.json",
+    "canvas/widgets/ext-snapshot.json",
     JSON.stringify({
-      schemaVersion: "canvas.component.v1",
+      schemaVersion: "canvas.widget.v1",
       id: "ext-snapshot",
       version: "1.0.0",
       source: "store",
@@ -275,9 +275,9 @@ test.beforeAll(async () => {
 
   const malSha = await uploadBlobBytes(makeMaliciousBundle(exfilUrl));
   await putDoc(
-    "canvas/components/malicious.json",
+    "canvas/widgets/malicious.json",
     JSON.stringify({
-      schemaVersion: "canvas.component.v1",
+      schemaVersion: "canvas.widget.v1",
       id: "malicious-probe",
       version: "1.0.0",
       source: "store",
@@ -297,7 +297,7 @@ test.afterAll(async () => {
   axe.stop();
 });
 
-test("runs generated components in isolated WebContentsViews, drives workspace via axe rc, and captures redacted composite screenshots", async () => {
+test("runs generated widgets in isolated WebContentsViews, drives workspace via axe rc, and captures redacted composite screenshots", async () => {
   const userData = mkdtempSync(join(tmpdir(), "axe-phase3-userdata-"));
   const app: ElectronApplication = await electron.launch({
     args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
@@ -334,11 +334,11 @@ test("runs generated components in isolated WebContentsViews, drives workspace v
       "workspace.batch",
       "atomic=true",
       `ops=${JSON.stringify([
-        { op: "pane.open", component: "axe.doc", bindings: { path: "guides/release-checklist.md" } },
+        { op: "pane.open", widget: "axe.doc", bindings: { path: "guides/release-checklist.md" } },
         {
           op: "pane.open",
-          component: "ops-pulse",
-          manifest: "doc:canvas/components/ops-pulse.json",
+          widget: "ops-pulse",
+          manifest: "doc:canvas/widgets/ops-pulse.json",
           targetPaneId: "$0",
           position: "right",
           ratio: 0.44,
@@ -346,8 +346,8 @@ test("runs generated components in isolated WebContentsViews, drives workspace v
         },
         {
           op: "pane.open",
-          component: "ext-snapshot",
-          manifest: "doc:canvas/components/ext-snapshot.json",
+          widget: "ext-snapshot",
+          manifest: "doc:canvas/widgets/ext-snapshot.json",
           targetPaneId: "$1",
           position: "down",
           ratio: 0.52,
@@ -366,8 +366,8 @@ test("runs generated components in isolated WebContentsViews, drives workspace v
       .poll(
         async () => {
           return app.evaluate(async () => {
-            const h = (globalThis as unknown as { __axeDesktop?: { componentViews?: { inspect(): { views: { readiness: string; status: string }[] } } } }).__axeDesktop;
-            const views = h?.componentViews?.inspect().views ?? [];
+            const h = (globalThis as unknown as { __axeDesktop?: { widgetViews?: { inspect(): { views: { readiness: string; status: string }[] } } } }).__axeDesktop;
+            const views = h?.widgetViews?.inspect().views ?? [];
             return views.length === 2 && views.every((v) => v.readiness === "ready");
           });
         },
@@ -378,8 +378,8 @@ test("runs generated components in isolated WebContentsViews, drives workspace v
     const diag = await app.evaluate(async ({ BrowserWindow }) => {
       const mainWin = BrowserWindow.getAllWindows()[0];
       const mainPid = mainWin?.webContents.getOSProcessId() ?? null;
-      const h = (globalThis as unknown as { __axeDesktop?: { componentViews?: { inspect(): { views: { paneId: string; osProcessId: number | null; status: string; readiness: string; authorizedViews: string[] }[] } } } }).__axeDesktop;
-      return { mainPid, comp: h?.componentViews?.inspect() ?? null };
+      const h = (globalThis as unknown as { __axeDesktop?: { widgetViews?: { inspect(): { views: { paneId: string; osProcessId: number | null; status: string; readiness: string; authorizedViews: string[] }[] } } } }).__axeDesktop;
+      return { mainPid, comp: h?.widgetViews?.inspect() ?? null };
     });
     expect(diag.mainPid).not.toBeNull();
     expect(diag.comp?.views.length).toBe(2);
@@ -391,8 +391,8 @@ test("runs generated components in isolated WebContentsViews, drives workspace v
     // 3. Inspect both bundled and generated panes through the unified contract
     const docInspect = JSON.parse(rc("do", "workspace.pane.inspect", `paneId=${docPaneId}`, "--json").out);
     const opsInspect = JSON.parse(rc("do", "workspace.pane.inspect", `paneId=${opsPaneId}`, "--json").out);
-    expect(docInspect).toMatchObject({ componentId: "axe.doc", source: "bundled", trustTier: 1, configRev: 1 });
-    expect(opsInspect).toMatchObject({ componentId: "ops-pulse", source: "store", trustTier: 2, configRev: 1 });
+    expect(docInspect).toMatchObject({ widgetId: "axe.doc", source: "bundled", trustTier: 1, configRev: 1 });
+    expect(opsInspect).toMatchObject({ widgetId: "ops-pulse", source: "store", trustTier: 2, configRev: 1 });
 
     // 4. Live config patch + conflict + rollback
     const patchOk = rc("do", "workspace.pane.configure", `paneId=${opsPaneId}`, "mode=patch", "ifConfigRev=1", `config={"since":"30d"}`, "--json");
@@ -408,7 +408,7 @@ test("runs generated components in isolated WebContentsViews, drives workspace v
     expect(invalidPatch.err).toContain("rc_invalid");
 
     // Forged bundled identity rejection
-    const forged = rc("do", "workspace.pane.open", "component=axe.doc", "manifest=doc:canvas/components/ops-pulse.json");
+    const forged = rc("do", "workspace.pane.open", "widget=axe.doc", "manifest=doc:canvas/widgets/ops-pulse.json");
     expect(forged.ok).toBe(false);
     expect(forged.err).toContain("rc_denied");
 
@@ -467,12 +467,12 @@ test("runs generated components in isolated WebContentsViews, drives workspace v
     saveShot("06-rc-screenshot-companion-redacted", redactedPng);
     await page.evaluate(() => document.querySelector('[data-testid="sealed-form-card"]')?.remove());
 
-    // 8. Malicious component isolation test: network, popup, and unauthorized hub subscription all blocked
+    // 8. Malicious widget isolation test: network, popup, and unauthorized hub subscription all blocked
     const malOpen = rc(
       "do",
       "workspace.pane.open",
-      "component=malicious-probe",
-      "manifest=doc:canvas/components/malicious.json",
+      "widget=malicious-probe",
+      "manifest=doc:canvas/widgets/malicious.json",
       `targetPaneId=${opsPaneId}`,
       "position=replace",
       "waitReady=true",
@@ -482,8 +482,8 @@ test("runs generated components in isolated WebContentsViews, drives workspace v
     await page.waitForTimeout(300);
     expect(exfilHits).toBe(0);
     const malDiag = await app.evaluate(async () => {
-      const h = (globalThis as unknown as { __axeDesktop?: { componentViews?: { inspect(): { views: { paneId: string; blockedEvents: { kind: string }[]; authorizedViews: string[] }[] } } } }).__axeDesktop;
-      return h?.componentViews?.inspect() ?? null;
+      const h = (globalThis as unknown as { __axeDesktop?: { widgetViews?: { inspect(): { views: { paneId: string; blockedEvents: { kind: string }[]; authorizedViews: string[] }[] } } } }).__axeDesktop;
+      return h?.widgetViews?.inspect() ?? null;
     });
     const malView = malDiag?.views.find((v) => v.paneId === opsPaneId);
     expect(malView).toBeDefined();

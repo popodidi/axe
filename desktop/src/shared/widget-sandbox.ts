@@ -1,29 +1,29 @@
 /**
  * Shared types, host-owned capability authorization, and MessagePort protocol
- * for sandboxed Tier-2 agent-generated canvas components (Phase 3 —
+ * for sandboxed Tier-2 agent-generated canvas widgets (Phase 3 —
  * `axe-desktop-canvas-v1.md` §4, §8 D3).
  *
  * Zero Electron or React dependencies so Main, Preload, Renderer, and tests
  * share one authoritative contract.
  */
 import type { TouchScope, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
-import type { ComponentManifest, PaneBadge, ReadinessState, RequestedCapability, ResourceOpenRef } from "./canvas/contract";
+import type { WidgetManifest, PaneBadge, ReadinessState, RequestedCapability, ResourceOpenRef } from "./canvas/contract";
 
-/** Strict all-channel CSP enforced on every generated component sandbox
- * (`'self'` styles: the Quiet `axe-component://sandbox/tokens.css`). */
-export const COMPONENT_SANDBOX_CSP =
+/** Strict all-channel CSP enforced on every generated widget sandbox
+ * (`'self'` styles: the Quiet `axe-widget://sandbox/tokens.css`). */
+export const WIDGET_SANDBOX_CSP =
   "default-src 'none'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; navigate-to 'none'; frame-src 'none'";
 
-/** Max generated component JS bundle size loaded from `blob:<sha256>` (2 MiB). */
-export const MAX_COMPONENT_BUNDLE_BYTES = 2 * 1024 * 1024;
+/** Max generated widget JS bundle size loaded from `blob:<sha256>` (2 MiB). */
+export const MAX_WIDGET_BUNDLE_BYTES = 2 * 1024 * 1024;
 
 /**
  * Strictly host-owned read-only `ViewSpec` kinds that Tier-2 generated
- * components may request. Sensitive private views (`form.detail`,
+ * widgets may request. Sensitive private views (`form.detail`,
  * `chat.messages`, `chats.*`, `node.stt`) and all write `HubAction`s are
  * unconditionally excluded.
  *
- * Operations views, audited one by one (canvas components plan §3):
+ * Operations views, audited one by one (canvas widgets plan §3):
  * - `services.list`: the hub carries a summary only (name, owner, kind,
  *   schedule, node, labels, state, restarts, last exit); never a service's
  *   `env` (plain text, may hold secrets), `command`, `cwd`, folder or log path,
@@ -57,26 +57,26 @@ export const TIER2_ALLOWED_VIEW_KINDS: ReadonlySet<ViewSpec["kind"]> = new Set<V
   "routines.list",
 ]);
 
-export type ComponentBounds = {
+export type WidgetBounds = {
   x: number;
   y: number;
   width: number;
   height: number;
 };
 
-export type ComponentBlockedEvent = {
+export type WidgetBlockedEvent = {
   kind: "network" | "navigation" | "popup" | "capability";
   detail: string;
   at: number;
 };
 
-export type ComponentPaneStatus = "loading" | "ready" | "error" | "crashed";
+export type WidgetPaneStatus = "loading" | "ready" | "error" | "crashed";
 
-export type ComponentPaneState = {
+export type WidgetPaneState = {
   paneId: string;
-  componentId: string;
+  widgetId: string;
   version: string;
-  status: ComponentPaneStatus;
+  status: WidgetPaneStatus;
   error: string | null;
   readiness: ReadinessState;
   readinessDetail?: string;
@@ -88,25 +88,25 @@ export type ComponentPaneState = {
   authorizedViews: string[];
   activeSubscriptions: number;
   pausedSubscriptions: number;
-  blockedEvents: ComponentBlockedEvent[];
+  blockedEvents: WidgetBlockedEvent[];
 };
 
 /** Most recent blocked events `workspace.pane.inspect` returns per pane. */
 export const MAX_INSPECT_BLOCKED_EVENTS = 10;
 
 /** Live sandbox diagnostics for one mounted pane (`workspace.pane.inspect`). */
-export type ComponentPaneDiagnostics = {
-  status: ComponentPaneStatus;
+export type WidgetPaneDiagnostics = {
+  status: WidgetPaneStatus;
   error: string | null;
   /** The `blob:<sha256>` bundle the sandbox is running. */
   entryRef: string;
   /** Newest last, at most `MAX_INSPECT_BLOCKED_EVENTS`. */
-  blockedEvents: ComponentBlockedEvent[];
+  blockedEvents: WidgetBlockedEvent[];
   activeSubscriptions: number;
 };
 
-export type ComponentMountOptions = {
-  manifest: ComponentManifest;
+export type WidgetMountOptions = {
+  manifest: WidgetManifest;
   configRev: number;
   config: Record<string, unknown>;
   bindings: Record<string, unknown>;
@@ -115,11 +115,11 @@ export type ComponentMountOptions = {
   reducedMotion: boolean;
   focused: boolean;
   visible: boolean;
-  bounds: ComponentBounds;
+  bounds: WidgetBounds;
 };
 
-export type ComponentEvent =
-  | { type: "state"; state: ComponentPaneState }
+export type WidgetEvent =
+  | { type: "state"; state: WidgetPaneState }
   | { type: "open_resource"; paneId: string; ref: ResourceOpenRef }
   | { type: "ui_state"; paneId: string; uiState: Record<string, unknown> }
   | { type: "focus"; paneId: string }
@@ -127,7 +127,7 @@ export type ComponentEvent =
    * reconnect); the pane, if still mounted, mounts a new one. */
   | { type: "destroyed"; paneId: string; evicted?: boolean };
 
-/** Messages sent from Main host -> sandboxed component over MessagePort. */
+/** Messages sent from Main host -> sandboxed widget over MessagePort. */
 export type HostToSandboxMessage =
   | {
       type: "init";
@@ -170,7 +170,7 @@ export type HostToSandboxMessage =
       message: string;
     };
 
-/** Messages sent from sandboxed component -> Main host over MessagePort. */
+/** Messages sent from sandboxed widget -> Main host over MessagePort. */
 export type SandboxToHostMessage =
   | { type: "ready_port" }
   | { type: "hub_subscribe"; subId: string; spec: ViewSpec }
@@ -186,7 +186,7 @@ export type SandboxToHostMessage =
  * Computes host-authorized read-only capabilities for a Tier-2 manifest.
  * A manifest may request capabilities, but the host decides which are granted.
  */
-export function authorizeTier2Capabilities(manifest: ComponentManifest): RequestedCapability[] {
+export function authorizeTier2Capabilities(manifest: WidgetManifest): RequestedCapability[] {
   const seen = new Set<string>();
   const out: RequestedCapability[] = [];
   for (const cap of manifest.requestedCapabilities) {
@@ -199,7 +199,7 @@ export function authorizeTier2Capabilities(manifest: ComponentManifest): Request
   return out;
 }
 
-/** Validates that a `ViewSpec` object is well-formed and allowed for this component. */
+/** Validates that a `ViewSpec` object is well-formed and allowed for this widget. */
 export function validateTier2ViewSpec(
   raw: unknown,
   authorizedViews: ReadonlySet<string>,
@@ -213,7 +213,7 @@ export function validateTier2ViewSpec(
     return { ok: false, message: "view spec kind must be a string" };
   }
   if (!TIER2_ALLOWED_VIEW_KINDS.has(kind as ViewSpec["kind"]) || !authorizedViews.has(kind)) {
-    return { ok: false, message: `view ${kind} is not authorized for this component` };
+    return { ok: false, message: `view ${kind} is not authorized for this widget` };
   }
   switch (kind) {
     case "stats.cost":
@@ -342,7 +342,7 @@ export function validateTier2ViewSpec(
   }
 }
 
-/** Validates that a `TouchScope` is permitted by this component's authorized views. */
+/** Validates that a `TouchScope` is permitted by this widget's authorized views. */
 export function isTouchScopeAuthorized(scope: unknown, authorizedViews: ReadonlySet<string>): scope is TouchScope {
   if (typeof scope === "string") {
     switch (scope) {
@@ -384,7 +384,7 @@ export function isTouchScopeAuthorized(scope: unknown, authorizedViews: Readonly
   return authorizedViews.has(kind);
 }
 
-/** Validates an `openResource` payload coming from an untrusted component sandbox. */
+/** Validates an `openResource` payload coming from an untrusted widget sandbox. */
 export function validateOpenResourceRef(raw: unknown): ResourceOpenRef | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;

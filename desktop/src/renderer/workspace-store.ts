@@ -2,8 +2,8 @@
  * Per-profile Canvas Workspace store (Zustand).
  *
  * Owns workspace tabs (each tab owns its own recursive binary split-tree,
- * mounted `canvas.component.v1` pane instances validated through one
- * `ComponentRegistry`, and focus/zoom state), four-edge tab rail
+ * mounted `canvas.widget.v1` pane instances validated through one
+ * `WidgetRegistry`, and focus/zoom state), four-edge tab rail
  * placement/collapse state, and serialization/hydration (with lossless v1 -> v2
  * migration) for Main's `ProfileStateStore` (`workspaces.json`).
  *
@@ -22,8 +22,8 @@ import { createContext, useContext } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
 import {
   boundPaneUiState,
-  type ComponentManifest,
-  type ComponentRegistry,
+  type WidgetManifest,
+  type WidgetRegistry,
   type ConfigureInput,
   type ConfigureOutcome,
   type ContractResult,
@@ -82,7 +82,7 @@ export type PersistedWorkspaceV1 = {
   zoomedPaneId: string | null;
   /** Legacy alternation counter from earlier persisted workspaces; ignored on hydrate. */
   autoSplitCount?: number;
-  storeManifests?: ComponentManifest[];
+  storeManifests?: WidgetManifest[];
 };
 
 export type PersistedWorkspace = {
@@ -90,7 +90,7 @@ export type PersistedWorkspace = {
   tabs: WorkspaceTab[];
   activeTabId: string;
   tabRail: TabRailConfig;
-  storeManifests?: ComponentManifest[];
+  storeManifests?: WidgetManifest[];
 };
 
 export type PaneReadiness = {
@@ -104,7 +104,7 @@ export type PaneTitle = {
 };
 
 export type WorkspaceState = {
-  readonly registry: ComponentRegistry;
+  readonly registry: WidgetRegistry;
   tabs: WorkspaceTab[];
   activeTabId: string;
   tabRail: TabRailConfig;
@@ -120,12 +120,12 @@ export type WorkspaceState = {
   readiness: Record<string, PaneReadiness>;
   /** Transient per-pane title/badge across all tabs (never persisted). */
   titles: Record<string, PaneTitle>;
-  /** Store components whose manifest doc is gone (never persisted): their panes
+  /** Store widgets whose manifest doc is gone (never persisted): their panes
    * show a calm removed state now, and their cached manifests are left out of
    * `serialize()` so the next hydrate prunes those panes. */
-  removedComponents: Record<string, true>;
-  /** Marks (or clears) a store component as removed from the store. */
-  setStoreComponentRemoved(componentId: string, removed: boolean): void;
+  removedWidgets: Record<string, true>;
+  /** Marks (or clears) a store widget as removed from the store. */
+  setStoreWidgetRemoved(widgetId: string, removed: boolean): void;
 
   /** Creates a fresh blank canvas workspace tab (selected by default); RC `workspace.tab.create` only, for an agent to fill. */
   createTab(opts?: { title?: string | null; activate?: boolean }): WorkspaceTab;
@@ -144,18 +144,18 @@ export type WorkspaceState = {
   /** Toggles the collapsed state for left/right vertical rails. */
   toggleTabRailCollapsed(): void;
 
-  /** Creates and activates a new workspace tab containing a single validated component pane. */
+  /** Creates and activates a new workspace tab containing a single validated widget pane. */
   openPaneInNewTab(input: {
-    componentId: string;
+    widgetId: string;
     bindings: Record<string, unknown>;
     config?: Record<string, unknown>;
     title?: string | null;
     manifestRef?: string;
   }): ContractResult<{ tab: WorkspaceTab; pane: PaneInstance }>;
 
-  /** Opens a component via automatic BSP alternating placement in the active tab (fill if empty, else right -> bottom -> right -> bottom). */
+  /** Opens a widget via automatic BSP alternating placement in the active tab (fill if empty, else right -> bottom -> right -> bottom). */
   openAutoSplitPane(input: {
-    componentId: string;
+    widgetId: string;
     bindings: Record<string, unknown>;
     config?: Record<string, unknown>;
     originPaneId?: string | null;
@@ -166,7 +166,7 @@ export type WorkspaceState = {
   splitPaneManual(input: {
     targetPaneId?: string | null;
     position: SplitPosition | "replace";
-    componentId: string;
+    widgetId: string;
     bindings: Record<string, unknown>;
     config?: Record<string, unknown>;
     ratio?: number;
@@ -321,7 +321,7 @@ function pruneLayout(node: unknown, validPanes: Set<string>, seen: Set<string> =
 }
 
 function hydrateTabFields(
-  registry: ComponentRegistry,
+  registry: WidgetRegistry,
   raw: Record<string, unknown>,
   tabId: string,
   title: string | null,
@@ -333,10 +333,12 @@ function hydrateTabFields(
       if (usedPaneIds.has(id)) continue;
       if (!item || typeof item !== "object") continue;
       const p = item as Record<string, unknown>;
-      if (typeof p.componentId !== "string") continue;
+      // Layouts saved before the widget rename (v0.15) keep `componentId`.
+      const widgetId = typeof p.widgetId === "string" ? p.widgetId : p.componentId;
+      if (typeof widgetId !== "string") continue;
       const checked = registry.createInstance(
         id,
-        p.componentId,
+        widgetId,
         (p.bindings && typeof p.bindings === "object" ? p.bindings : {}) as Record<string, unknown>,
         (p.config && typeof p.config === "object" ? p.config : {}) as Record<string, unknown>,
         typeof p.manifestRef === "string" ? p.manifestRef : undefined,
@@ -381,7 +383,7 @@ function hydrateTabFields(
   };
 }
 
-export function createWorkspaceStore(registry: ComponentRegistry = createDefaultRegistry()) {
+export function createWorkspaceStore(registry: WidgetRegistry = createDefaultRegistry()) {
   const initialTab = makeEmptyTab("tab_1");
   return createStore<WorkspaceState>()((set, get) => ({
     registry,
@@ -391,15 +393,15 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
     ...mirrorActiveTab(initialTab),
     readiness: {},
     titles: {},
-    removedComponents: {},
+    removedWidgets: {},
 
-    setStoreComponentRemoved(componentId, removed) {
-      const cur = get().removedComponents;
-      if (Boolean(cur[componentId]) === removed) return;
+    setStoreWidgetRemoved(widgetId, removed) {
+      const cur = get().removedWidgets;
+      if (Boolean(cur[widgetId]) === removed) return;
       const next = { ...cur };
-      if (removed) next[componentId] = true;
-      else delete next[componentId];
-      set({ removedComponents: next });
+      if (removed) next[widgetId] = true;
+      else delete next[widgetId];
+      set({ removedWidgets: next });
     },
 
     createTab(opts = {}) {
@@ -509,10 +511,10 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
       set((s) => ({ tabRail: { ...s.tabRail, collapsed: !s.tabRail.collapsed } }));
     },
 
-    openPaneInNewTab({ componentId, bindings, config = {}, title = null, manifestRef }) {
+    openPaneInNewTab({ widgetId, bindings, config = {}, title = null, manifestRef }) {
       const s = get();
       const paneId = nextId("pane", takenPaneIds(s.tabs));
-      const created = s.registry.createInstance(paneId, componentId, bindings, config, manifestRef);
+      const created = s.registry.createInstance(paneId, widgetId, bindings, config, manifestRef);
       if (!created.ok) return created;
 
       const pane = created.value;
@@ -535,11 +537,11 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
       return { ok: true, value: { tab, pane } };
     },
 
-    openAutoSplitPane({ componentId, bindings, config = {}, originPaneId, manifestRef }) {
+    openAutoSplitPane({ widgetId, bindings, config = {}, originPaneId, manifestRef }) {
       const s = get();
       const active = getActiveTab(s.tabs, s.activeTabId);
       const paneId = nextId("pane", takenPaneIds(s.tabs));
-      const created = s.registry.createInstance(paneId, componentId, bindings, config, manifestRef);
+      const created = s.registry.createInstance(paneId, widgetId, bindings, config, manifestRef);
       if (!created.ok) return created;
 
       const pane = created.value;
@@ -589,7 +591,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
     splitPaneManual({
       targetPaneId,
       position,
-      componentId,
+      widgetId,
       bindings,
       config = {},
       ratio = DEFAULT_SPLIT_RATIO,
@@ -610,7 +612,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         };
       }
       if (position === "replace" && targetPaneId && active.root && hasPane(active.root, targetPaneId)) {
-        const created = s.registry.createInstance(targetPaneId, componentId, bindings, config, manifestRef);
+        const created = s.registry.createInstance(targetPaneId, widgetId, bindings, config, manifestRef);
         if (!created.ok) return created;
         const pane = created.value;
         const updated: WorkspaceTab = {
@@ -625,7 +627,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         return { ok: true, value: { pane } };
       }
       const paneId = nextId("pane", takenPaneIds(s.tabs));
-      const created = s.registry.createInstance(paneId, componentId, bindings, config, manifestRef);
+      const created = s.registry.createInstance(paneId, widgetId, bindings, config, manifestRef);
       if (!created.ok) return created;
 
       const pane = created.value;
@@ -920,7 +922,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
       const s = get();
       const storeManifests = s.registry
         .list()
-        .filter((r) => r.manifest.source === "store" && !s.removedComponents[r.manifest.id])
+        .filter((r) => r.manifest.source === "store" && !s.removedWidgets[r.manifest.id])
         .map((r) => r.manifest);
       return {
         version: 2,
@@ -959,7 +961,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
           ...mirrorActiveTab(tab),
           readiness: {},
           titles: {},
-          removedComponents: {},
+          removedWidgets: {},
         });
         return;
       }
@@ -1014,7 +1016,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         ...mirrorActiveTab(active),
         readiness: {},
         titles: {},
-        removedComponents: {},
+        removedWidgets: {},
       });
     },
 
@@ -1027,7 +1029,7 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
         ...mirrorActiveTab(fresh),
         readiness: {},
         titles: {},
-        removedComponents: {},
+        removedWidgets: {},
       });
     },
   }));

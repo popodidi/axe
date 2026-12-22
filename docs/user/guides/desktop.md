@@ -302,7 +302,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   Inner conversation headers hold only conversation and thread actions.
 - **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
   When empty it shows the dot canvas; when populated it renders a recursive
-  binary split-tree of bundled `canvas.component.v1` presets (`axe.doc`,
+  binary split-tree of bundled `canvas.widget.v1` presets (`axe.doc`,
   `axe.blob`, `axe.task`, `axe.chat`, `axe.browser`, and the overviews
   `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`,
   `axe.fleet` and `axe.goals`) backed by the shared Main-hosted data hub
@@ -359,7 +359,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     ⌘K, and RC consent are never obscured (the page steps aside only while a
     dialog or menu actually covers the canvas, and reloads in place after a
     profile **Retry** or reconnect). App shortcuts work while a web page (the
-    Control Plane included) or a generated component has focus: **⌘K**,
+    Control Plane included) or a generated widget has focus: **⌘K**,
     **⌘B**, **⌘⇧B**, **⌘T**, **⌘W**, **⌘1**–**⌘9**, **⌘.**,
     **⌘⌥←/→/↑/↓** and **⌘⌃←/→/↑/↓** (**Ctrl** on Linux/Windows) act on the
     app and never reach the page. Every other key is the page's, including
@@ -457,9 +457,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     browser, while the only open tab stays as an empty canvas with its hints;
     empty tabs beside others are also dropped when a saved workspace loads.
     None of this closes or hides Axe (also when a browser or generated
-    component view is focused, while respecting open modals and focused text
+    widget view is focused, while respecting open modals and focused text
     inputs; UI view only, preserving underlying resources). Each canvas tab owns
-    its own independent split-pane tree, focus, zoom, and preserved component
+    its own independent split-pane tree, focus, zoom, and preserved widget
     state (inactive native browser and generated views hide without reloading).
     The tab rail hides automatically when only one tab is open (reclaiming the
     full space for the canvas) and appears as soon as a second tab is created;
@@ -475,7 +475,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     (**Ctrl+1**–**Ctrl+8**) select the first to eighth tab and **⌘9**
     (**Ctrl+9**) the last tab, as in a browser (a number beyond the open tab
     count does nothing; a tab's tooltip shows its shortcut); they work from the
-    composer and from focused browser or generated component panes, and reveal
+    composer and from focused browser or generated widget panes, and reveal
     the canvas alongside chat if Full-area chat hid it. Use **⌘⇧W**
     (**File → Close Window**) or the window close button to hide/close the
     window, and **⌘Q** to quit. When the active tab canvas
@@ -484,7 +484,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     first row, with **⌘B** (**Ctrl+B**) — *Show / hide chat* and **⌘⇧B**
     (**Ctrl+Shift+B**) — *Side / full chat* side by side on the second row. Hints stay visible when chat is hidden on an empty canvas and never
     overlay populated panes. Narrow windows switch to a focused reading pane
-    with top switcher pills. Tabs, rail placement/collapse, layouts, component
+    with top switcher pills. Tabs, rail placement/collapse, layouts, widget
     configs, and bounded pane UI state
     persist per profile.
 - **Companion:** the chat, one surface in three presentation states that glide
@@ -560,17 +560,17 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   selecting a normal chat, thread, or bot reveals chat when hidden (while canvas
   `axe.chat` panes stay independent), and blocking app dialogs stay above it.
   - Type any text to search bots, threads, chats, tasks, docs, blobs, store
-    components, **Control Plane**, and the **Tasks**, **Cost & Usage**,
+    widgets, **Control Plane**, and the **Tasks**, **Cost & Usage**,
     **Runs**, **Attention**, **Services**, **Fleet** and **Goals** overviews
     (typing `tasks`, `board`, `cost`, `usage`, `runs`, `activity`,
     `attention`, `escalations`, `asks`, `services`, `cron`, `fleet`, `nodes`,
     `runtimes`, `goals` or `routines` offers them; choosing one focuses the one already open in the tab, else opens it
     beside the focused pane, or in a new tab with **⌘↵** / **⌘-click**)
     together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
-    metadata-only search, including `#<id>` task lookups, and the `components/`
+    metadata-only search, including `#<id>` task lookups, and the `widgets/`
     doc listing), or pick a filter from the quiet filter row below the input
     (**Bots**, **Threads**, **Tasks**, plus **More** for **Docs**, **Blobs**
-    and **Components**) or type a leading prefix (case-insensitive, singular
+    and **Widgets**) or type a leading prefix (case-insensitive, singular
     or plural):
     - `bot:` / `bots:` lists bot/direct chats (including bots with no chat yet).
     - `thread:` / `threads:` lists threads and searches thread titles and
@@ -578,8 +578,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     - `task:` / `tasks:` lists tasks (including `#<id>` lookup).
     - `doc:` / `docs:` lists docs.
     - `blob:` / `blobs:` lists blobs.
-    - `component:` / `components:` lists the store components (see
-      [Store components](#store-components) below) by title and id; picking
+    - `widget:` / `widgets:` lists the store widgets (see
+      [Store widgets](#store-widgets) below) by title and id; picking
       one mounts it in a canvas pane (**⌘Enter** for a new tab).
   - Selecting a suggestion or typing a recognized prefix at filter position
     commits an atomic filter pill ahead of an independent free-text query;
@@ -959,8 +959,8 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
 | `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
-| `workspace.pane.open` (action) | `component`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including the overviews `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet` and `axe.goals`, which take no bindings) or store-hosted `canvas.component.v1` generated component in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
-| `workspace.pane.split` (action) | `position`, `component`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
+| `workspace.pane.open` (action) | `widget`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including the overviews `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet` and `axe.goals`, which take no bindings) or store-hosted `canvas.widget.v1` generated widget in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
+| `workspace.pane.split` (action) | `position`, `widget`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |
 | `workspace.pane.navigate` (action) | `paneId` + resource binding or browser `action` | navigates a pane or browser history (`view`) |
@@ -1032,32 +1032,32 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   (or fail closed with `rc_redacted_blocked`), occluded targets fail with
   `rc_occluded`, and images (capped at 8 MiB) are uploaded directly to the
   private `axe blob` store.
-- **Generated canvas components (`canvas.component.v1`):** store-hosted
-  components (a manifest doc such as `doc:components/<id>/manifest.json`
+- **Generated canvas widgets (`canvas.widget.v1`):** store-hosted
+  widgets (a manifest doc such as `doc:widgets/<id>/manifest.json`
   referencing an immutable `blob:<sha256>` entry; see
-  [Store components](#store-components)) run in isolated out-of-process `WebContentsView`s on
+  [Store widgets](#store-widgets)) run in isolated out-of-process `WebContentsView`s on
   ephemeral partitions with strict all-channel CSP, outbound network/navigation
   blocking, and a host-authorized read-only `MessagePort` Shared Data Hub
   bridge. Desktop enforces host-owned trust tiers and rejects forged `axe.*`
   or `bundled` identities from store manifests.
-  - **Views a component may read** (`TIER2_ALLOWED_VIEW_KINDS` in
-    `desktop/src/shared/component-sandbox.ts`): stats, tasks, docs, blob
+  - **Views a widget may read** (`TIER2_ALLOWED_VIEW_KINDS` in
+    `desktop/src/shared/widget-sandbox.ts`): stats, tasks, docs, blob
     metadata, tunnels, bots, nodes, runtimes and, from the operations
     views, `services.list` (a summary without env, command or paths),
     `node.metrics`, `goals.list` and `routines.list` (a summary without the
     task spec or pre-check). Chats, forms, speech-to-text, service log tails
     (`service.logs`) and every write stay out of reach.
   - **Quiet styles:** the sandbox page loads
-    `axe-component://sandbox/tokens.css`, Desktop's own Quiet tokens
-    (`desktop/src/main/component-sandbox-tokens.ts`) keyed on
-    `<html data-theme>`, so a component styled with `var(--surface-2)`,
+    `axe-widget://sandbox/tokens.css`, Desktop's own Quiet tokens
+    (`desktop/src/main/widget-sandbox-tokens.ts`) keyed on
+    `<html data-theme>`, so a widget styled with `var(--surface-2)`,
     `var(--text-primary)`, `var(--text-secondary)`, `var(--border-color)`,
     `var(--radius-md)`, `var(--space-1)` or `var(--accent-teal)` matches the
     canvas in light and dark without shipping its own CSS; the body sits on
     the pane surface with tabular numerals, and `var(--card-bg)` with
     `var(--card-radius)` gives a rounded card that reads against it in both
     themes.
-  - **Live dev loop:** `axe component dev DIR` does this on every save
+  - **Live dev loop:** `axe widget dev DIR` does this on every save
     (see [From the CLI](#from-the-cli)). By hand: upload a new bundle blob,
     point the manifest doc's `entry.ref` at it (no semver bump needed), then
     `axe rc do workspace.pane.configure paneId=<id> manifest=doc:<path>`:
@@ -1069,60 +1069,60 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     store moves to a different bundle or version than the one on screen, a
     quiet **Update available** pill appears beside it; clicking it reloads.
     The pane never swaps itself mid-read, except through
-    `workspace.pane.configure` (`desktop/src/renderer/canvas/presets/generated-component-pane.tsx`).
+    `workspace.pane.configure` (`desktop/src/renderer/canvas/presets/generated-widget-pane.tsx`).
 - `axe rc watch [PATH…]` streams an initial `snapshot` followed by
   revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
   lifecycle events, ending with `offline` if Desktop disconnects or
   `rc_ended` if the watcher's lease ends.
 
-### Store components
+### Store widgets
 
-A component saved for everyone on the instance lives in the store as two
+A widget saved for everyone on the instance lives in the store as two
 things: its bundle, an immutable blob (`axe blob add bundle.js`), and its manifest doc at
-`components/<id>/manifest.json` whose `entry.ref` is `blob:<sha256>` and
-whose `id` matches the folder (`axe doc set components/<id>/manifest.json manifest.json`).
-There is no component registry or table on the server: the docs and blobs
+`widgets/<id>/manifest.json` whose `entry.ref` is `blob:<sha256>` and
+whose `id` matches the folder (`axe doc set widgets/<id>/manifest.json manifest.json`).
+There is no widget registry or table on the server: the docs and blobs
 carry the same permission as any other doc (`doc.rw`, `blob.rw`), so the
 owner, bots and task runs can all publish, read and iterate on them, and
-`axe doc log` keeps every version (`desktop/src/shared/canvas/store-components.ts`).
+`axe doc log` keeps every version (`desktop/src/shared/canvas/store-widgets.ts`).
 
-- **Discovery:** Desktop lists `GET /api/docs?prefix=components` through its
+- **Discovery:** Desktop lists `GET /api/docs?prefix=widgets` through its
   data hub (`docs.list`, refreshed whenever the server reports a docs
-  change), reads each `components/<id>/manifest.json` and keeps the valid
-  `canvas.component.v1` store manifests; they show in **⌘K** under the
-  **Components** filter and in unfiltered search
-  (`desktop/src/renderer/canvas/store-components.ts`).
+  change), reads each `widgets/<id>/manifest.json` and keeps the valid
+  `canvas.widget.v1` store manifests; they show in **⌘K** under the
+  **Widgets** filter and in unfiltered search
+  (`desktop/src/renderer/canvas/store-widgets.ts`).
 - **Opening:** picking one in **⌘K**, **⌘-clicking** a
-  `doc:components/<id>/manifest.json` ref, or **Open in pane** / **New tab**
-  in the Preview Modal of that ref mounts the component itself (a plain
+  `doc:widgets/<id>/manifest.json` ref, or **Open in pane** / **New tab**
+  in the Preview Modal of that ref mounts the widget itself (a plain
   click still previews the manifest doc, and other docs in the folder open
   as docs). The pane keeps the ref as its manifest, so **Reload** and
   **Update available** follow later saves (`desktop/src/renderer/link-router.ts`).
-- **Removal:** `axe doc rm components/<id>` takes the manifest out of the
-  store (its history stays). An open pane then hides the component and
+- **Removal:** `axe doc rm widgets/<id>` takes the manifest out of the
+  store (its history stays). An open pane then hides the widget and
   shows a calm **Removed** state with no actions; it comes back by itself
-  if the manifest returns. Desktop stops saving that component with the
+  if the manifest returns. Desktop stops saving that widget with the
   workspace, so on the next start the pane is dropped and its split
   collapses onto its neighbour, keeping the rest of the layout. Bundle
   blobs are immutable and stay.
 
 #### From the CLI
 
-`axe component` wraps those steps (`crates/axe/src/component.rs`):
+`axe widget` wraps those steps (`crates/axe/src/widget.rs`):
 
 ```sh
-axe component init ops-pulse          # manifest.json + index.js starter
-axe component dev ops-pulse           # publish, open a pane, remount on save
-axe component publish ops-pulse -m "first cut"
-axe component list
-axe component rm ops-pulse
+axe widget init ops-pulse          # manifest.json + index.js starter
+axe widget dev ops-pulse           # publish, open a pane, remount on save
+axe widget publish ops-pulse -m "first cut"
+axe widget list
+axe widget rm ops-pulse
 ```
 
-- `axe component init DIR` writes a starter `manifest.json` (a store
-  `canvas.component.v1`; `--id`, default the folder name, and `--title`) and
+- `axe widget init DIR` writes a starter `manifest.json` (a store
+  `canvas.widget.v1`; `--id`, default the folder name, and `--title`) and
   `index.js`: a read-only list of active tasks styled only with the
   sandbox's Quiet tokens. It never overwrites.
-- `axe component pack DIR` needs no server. It runs `--build CMD` in the
+- `axe widget pack DIR` needs no server. It runs `--build CMD` in the
   folder first when given (any bundler, such as
   `esbuild src/main.ts --bundle --format=esm --outfile=index.js`), then
   checks the entry (`--entry`, default `index.js`) is one self-contained ES
@@ -1130,10 +1130,10 @@ axe component rm ops-pulse
   the manifest passes Desktop's store checks, and writes `bundle.js` and the
   manifest with `entry.ref` stamped as `blob:<sha256>` to `--out` (default
   `dist`).
-- `axe component publish DIR` packs, uploads the bundle (`POST /api/blobs`)
-  and writes `components/<id>/manifest.json` (`-m` for the change message);
+- `axe widget publish DIR` packs, uploads the bundle (`POST /api/blobs`)
+  and writes `widgets/<id>/manifest.json` (`-m` for the change message);
   it prints the `doc:` ref to hand to a pane or a chat.
-- `axe component dev DIR` publishes, then opens the component in a canvas
+- `axe widget dev DIR` publishes, then opens the widget in a canvas
   pane through remote control (`workspace.pane.open`; `--pane ID` reloads
   that pane instead), watches the folder (polling every `--interval` ms;
   the output folder, `node_modules` and dot folders are skipped) and on each
@@ -1143,9 +1143,9 @@ axe component rm ops-pulse
   printed and the watch goes on. It needs Axe Desktop connected for remote
   control (`--client` with several); a task run is refused remote control,
   so it publishes and hands over the ref instead.
-- `axe component list` shows each `components/<id>/manifest.json` with its
-  version, bundle and title, flagging an invalid one; `axe component rm ID`
-  is `axe doc rm components/<id>`.
+- `axe widget list` shows each `widgets/<id>/manifest.json` with its
+  version, bundle and title, flagging an invalid one; `axe widget rm ID`
+  is `axe doc rm widgets/<id>`.
 
 ## 6. Updates and Check for Updates
 

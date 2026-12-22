@@ -26,7 +26,7 @@ import { tabNumberKeycap, type TabNumber } from "../../shared/shortcuts";
 import styles from "./canvas-tab-rail.module.css";
 
 function defaultPaneTitle(pane: PaneInstance): string {
-  switch (pane.componentId) {
+  switch (pane.widgetId) {
     case "axe.doc":
       return String(pane.bindings.path ?? "Document");
     case "axe.blob":
@@ -57,7 +57,7 @@ function defaultPaneTitle(pane: PaneInstance): string {
     case "axe.goals":
       return "Goals";
     default:
-      return pane.componentId;
+      return pane.widgetId;
   }
 }
 
@@ -74,18 +74,18 @@ export function deriveTabLabel(tab: WorkspaceTab, titles: Record<string, PaneTit
   const pane = primaryId ? tab.panes[primaryId] : undefined;
   if (!pane) return "Canvas";
   // Overview panes title their scope ("Active", "Last 7 days"); the tab names the view.
-  if (OVERVIEWS.has(pane.componentId)) return defaultPaneTitle(pane);
+  if (OVERVIEWS.has(pane.widgetId)) return defaultPaneTitle(pane);
   return titles[pane.paneId]?.title ?? defaultPaneTitle(pane);
 }
 
-function primaryComponentKind(tab: WorkspaceTab): string | null {
+function primaryWidgetKind(tab: WorkspaceTab): string | null {
   const ids = collectPaneIds(tab.root);
   if (ids.length === 0) return null;
   const primaryId =
     (tab.focusedPaneId && tab.panes[tab.focusedPaneId] ? tab.focusedPaneId : null) ??
     (tab.lastActivePaneId && tab.panes[tab.lastActivePaneId] ? tab.lastActivePaneId : null) ??
     ids[0];
-  return primaryId ? (tab.panes[primaryId]?.componentId ?? null) : null;
+  return primaryId ? (tab.panes[primaryId]?.widgetId ?? null) : null;
 }
 
 function TabKindIcon({ kind }: { kind: string | null }) {
@@ -660,7 +660,7 @@ export function CanvasTabRail({
               onPointerCancel={handleTabPointerCancel}
               onLostPointerCapture={handleTabPointerCancel}
             >
-              <TabKindIcon kind={primaryComponentKind(tab)} />
+              <TabKindIcon kind={primaryWidgetKind(tab)} />
               {!isCollapsed &&
                 (isEditing ? (
                   <input

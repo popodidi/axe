@@ -138,26 +138,26 @@ describe("AxeDataHub canvas primitive views", () => {
   it("lists docs under a prefix (docs.list), refreshes on the docs topic, and reports transport errors", async () => {
     const clock = fakeClock();
     let listing = [
-      { path: "components/ops-pulse/manifest.json", size: 512, version: "c1", updated_at: "2026-12-21T00:00:00Z" },
+      { path: "widgets/ops-pulse/manifest.json", size: 512, version: "c1", updated_at: "2026-12-21T00:00:00Z" },
     ];
     const listDocs = vi.fn(async (prefix: string) => {
-      expect(prefix).toBe("components");
+      expect(prefix).toBe("widgets");
       return { ok: true as const, value: listing.map((d) => ({ ...d })) };
     });
     const hub = new AxeDataHub({ transport: makeTransport({ listDocs }), clock, coalesceMs: 0, lingerMs: 1000 });
 
     const seen: string[][] = [];
-    const sub1 = hub.subscribe({ kind: "docs.list", prefix: "components" }, (s) => {
+    const sub1 = hub.subscribe({ kind: "docs.list", prefix: "widgets" }, (s) => {
       if (s.status === "ready") seen.push(s.docs.map((d) => d.path));
     });
-    const sub2 = hub.subscribe({ kind: "docs.list", prefix: "components" }, () => {});
+    const sub2 = hub.subscribe({ kind: "docs.list", prefix: "widgets" }, () => {});
     await Promise.resolve();
     await Promise.resolve();
     expect(listDocs).toHaveBeenCalledTimes(1);
-    expect(seen).toEqual([["components/ops-pulse/manifest.json"]]);
-    expect(hub.snapshot({ kind: "docs.list", prefix: "components" })).toMatchObject({
+    expect(seen).toEqual([["widgets/ops-pulse/manifest.json"]]);
+    expect(hub.snapshot({ kind: "docs.list", prefix: "widgets" })).toMatchObject({
       kind: "docs.list",
-      prefix: "components",
+      prefix: "widgets",
       status: "ready",
       error: null,
     });
@@ -179,22 +179,22 @@ describe("AxeDataHub canvas primitive views", () => {
 
     // A change while nobody watches (the view lingers in the cache) is not
     // missed: the next subscriber fetches again instead of reading it as fresh.
-    const again = hub.subscribe({ kind: "docs.list", prefix: "components" }, () => {});
+    const again = hub.subscribe({ kind: "docs.list", prefix: "widgets" }, () => {});
     await Promise.resolve();
     expect(listDocs).toHaveBeenCalledTimes(2);
     again.unsubscribe();
-    listing = [{ path: "components/new/manifest.json", size: 1, version: "c2", updated_at: "2026-12-21T01:00:00Z" }];
+    listing = [{ path: "widgets/new/manifest.json", size: 1, version: "c2", updated_at: "2026-12-21T01:00:00Z" }];
     hub.applyEvent({ type: "topics_changed", seq: 3, topics: ["docs"] });
     await Promise.resolve();
     expect(listDocs).toHaveBeenCalledTimes(2);
     const later: string[][] = [];
-    const sub3 = hub.subscribe({ kind: "docs.list", prefix: "components" }, (s) => {
+    const sub3 = hub.subscribe({ kind: "docs.list", prefix: "widgets" }, (s) => {
       if (s.status === "ready") later.push(s.docs.map((d) => d.path));
     });
     await Promise.resolve();
     await Promise.resolve();
     expect(listDocs).toHaveBeenCalledTimes(3);
-    expect(later.at(-1)).toEqual(["components/new/manifest.json"]);
+    expect(later.at(-1)).toEqual(["widgets/new/manifest.json"]);
     sub3.unsubscribe();
 
     const failing = new AxeDataHub({
@@ -203,7 +203,7 @@ describe("AxeDataHub canvas primitive views", () => {
       coalesceMs: 0,
     });
     let last: { status: string; error: string | null } | null = null;
-    failing.subscribe({ kind: "docs.list", prefix: "components" }, (s) => {
+    failing.subscribe({ kind: "docs.list", prefix: "widgets" }, (s) => {
       last = { status: s.status, error: s.error };
     });
     await Promise.resolve();

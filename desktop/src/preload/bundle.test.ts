@@ -41,7 +41,7 @@ describe("preload bundle", () => {
     const byFile = new Map(chunks.map((c) => [c.fileName, c.code]));
 
     expect(byFile.has("index.cjs")).toBe(true);
-    expect(byFile.has("component-sandbox.cjs")).toBe(true);
+    expect(byFile.has("widget-sandbox.cjs")).toBe(true);
     expect(byFile.has("browser-pane.cjs")).toBe(true);
 
     for (const [fileName, code] of byFile) {

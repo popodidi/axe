@@ -43,7 +43,7 @@ function goal(id: number, name: string, state: string, over: Partial<Goal> = {})
 }
 
 const GOALS = sortGoals([
-  goal(1, "canvas-components", "active", { budget: budget(12.4, 50), budget_cost_week: 50, deadline: "2026-12-31T00:00:00Z" }),
+  goal(1, "canvas-widgets", "active", { budget: budget(12.4, 50), budget_cost_week: 50, deadline: "2026-12-31T00:00:00Z" }),
   goal(2, "faster-ci", "active", { idle_since: "2026-12-19T10:00:00Z", budget: budget(80, 40), budget_cost_week: 40 }),
   goal(3, "voice-notes", "proposed"),
   goal(4, "old-thing", "done"),
@@ -88,8 +88,8 @@ describe("axe.goals preset", () => {
   it("lists open goals with state, intent, bots and budget, and opens one in full", () => {
     const { paneId, setTitle, store } = setup();
     const rows = within(screen.getByTestId(`goals-list-${paneId}`)).getAllByRole("button");
-    expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual(["goals-row-canvas-components", "goals-row-faster-ci", "goals-row-voice-notes"]);
-    expect(rows[0]!.textContent).toContain("canvas-components: ship it");
+    expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual(["goals-row-canvas-widgets", "goals-row-faster-ci", "goals-row-voice-notes"]);
+    expect(rows[0]!.textContent).toContain("canvas-widgets: ship it");
     expect(rows[0]!.textContent).toContain("$12.40 of $50.00/wk");
     expect(rows[1]!.textContent).toContain("Idle 2d");
     expect(rows[1]!.querySelector("[data-over]")).not.toBeNull();
@@ -98,11 +98,11 @@ describe("axe.goals preset", () => {
     expect(setTitle).toHaveBeenLastCalledWith("Goals · Open", { text: "1 over budget", tone: "warning" });
 
     fireEvent.click(rows[0]!);
-    const detail = screen.getByTestId("goals-detail-canvas-components");
-    expect(detail.textContent).toContain("canvas-components: ship it");
+    const detail = screen.getByTestId("goals-detail-canvas-widgets");
+    expect(detail.textContent).toContain("canvas-widgets: ship it");
     expect(detail.textContent).toContain("Deadline2026-12-31");
     expect(detail.textContent).toContain("Spend this week$12.40 of $50.00");
-    expect(store.getState().panes[paneId]!.uiState).toMatchObject({ open: "canvas-components" });
+    expect(store.getState().panes[paneId]!.uiState).toMatchObject({ open: "canvas-widgets" });
 
     fireEvent.click(screen.getByRole("radio", { name: "All" }));
     expect(screen.getByTestId("goals-row-old-thing")).toBeTruthy();
@@ -125,7 +125,7 @@ describe("axe.goals preset", () => {
 
     fireEvent.click(sweep);
     await act(async () => {});
-    const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.componentId === "axe.task");
+    const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.widgetId === "axe.task");
     expect(taskPanes()).toHaveLength(1);
     expect(taskPanes()[0]!.bindings).toEqual({ taskId: 4100 });
     expect(store.getState().panes[paneId]!.uiState).toMatchObject({ linkedPaneId: taskPanes()[0]!.paneId });

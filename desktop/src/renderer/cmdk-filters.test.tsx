@@ -99,7 +99,7 @@ describe("⌘K discoverable filters and atomic filter pills", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders compact primary suggestions (Bots, Threads, Tasks) plus keyboard-accessible More (Docs, Blobs, Components)", async () => {
+  it("renders compact primary suggestions (Bots, Threads, Tasks) plus keyboard-accessible More (Docs, Blobs, Widgets)", async () => {
     const api = seedApi();
     const onClose = vi.fn();
     render(
@@ -128,7 +128,7 @@ describe("⌘K discoverable filters and atomic filter pills", () => {
     expect(menuItems).toHaveLength(3);
     expect(menu.textContent).toContain("Docs");
     expect(menu.textContent).toContain("Blobs");
-    expect(menu.textContent).toContain("Components");
+    expect(menu.textContent).toContain("Widgets");
 
     // Escape closes ONLY the More menu, not ⌘K.
     fireEvent.keyDown(menu, { key: "Escape" });
@@ -512,7 +512,7 @@ describe("⌘K URL entry and Open in browser action", () => {
       expect(ws.root?.type).toBe("leaf");
       if (ws.root?.type === "leaf") {
         const pane = ws.panes[ws.root.paneId];
-        expect(pane?.componentId).toBe("axe.browser");
+        expect(pane?.widgetId).toBe("axe.browser");
         expect(pane?.bindings).toEqual({ url: targetUrl });
       }
     });

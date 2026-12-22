@@ -120,11 +120,11 @@ export const WORKSPACE_PANE_OPEN = defineRc({
   action: true,
   kind: "write",
   scope: "view",
-  summary: "Open a bundled preset or store-hosted generated component on the canvas (fills empty tab or splits right by default)",
+  summary: "Open a bundled preset or store-hosted generated widget on the canvas (fills empty tab or splits right by default)",
   schema: {
     type: "object",
     properties: {
-      component: { type: "string", minLength: 1, maxLength: 64 },
+      widget: { type: "string", minLength: 1, maxLength: 64 },
       manifest: { type: "string", minLength: 1, maxLength: 512 },
       targetPaneId: { type: "string", minLength: 1, maxLength: 64 },
       position: { enum: [...POSITION_ENUM] },
@@ -135,7 +135,7 @@ export const WORKSPACE_PANE_OPEN = defineRc({
       waitReady: { type: "boolean" },
       timeoutMs: { type: "integer", minimum: 100, maximum: 5000 },
     },
-    required: ["component"],
+    required: ["widget"],
     additionalProperties: false,
   },
 });
@@ -145,13 +145,13 @@ export const WORKSPACE_PANE_SPLIT = defineRc({
   action: true,
   kind: "write",
   scope: "view",
-  summary: "Split a target canvas pane in a chosen direction with a component",
+  summary: "Split a target canvas pane in a chosen direction with a widget",
   schema: {
     type: "object",
     properties: {
       targetPaneId: { type: "string", minLength: 1, maxLength: 64 },
       position: { enum: [...SPLIT_POSITION_ENUM] },
-      component: { type: "string", minLength: 1, maxLength: 64 },
+      widget: { type: "string", minLength: 1, maxLength: 64 },
       manifest: { type: "string", minLength: 1, maxLength: 512 },
       ratio: { type: "number", minimum: 0.15, maximum: 0.85 },
       bindings: { type: "object" },
@@ -160,7 +160,7 @@ export const WORKSPACE_PANE_SPLIT = defineRc({
       waitReady: { type: "boolean" },
       timeoutMs: { type: "integer", minimum: 100, maximum: 5000 },
     },
-    required: ["position", "component"],
+    required: ["position", "widget"],
     additionalProperties: false,
   },
 });
@@ -254,7 +254,7 @@ export const WORKSPACE_PANE_INSPECT = defineRc({
   action: true,
   kind: "read",
   scope: "view",
-  summary: "Inspect a mounted pane's component manifest metadata, config, bindings, configRev, capabilities, and readiness",
+  summary: "Inspect a mounted pane's widget manifest metadata, config, bindings, configRev, capabilities, and readiness",
   schema: {
     type: "object",
     properties: {
