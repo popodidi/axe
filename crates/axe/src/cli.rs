@@ -143,7 +143,7 @@ enum Cmd {
     /// The node starts every declared, enabled service, restarts it by
     /// its policy with backoff, wakes the owning bot on a crash loop and
     /// before a restart stops it. Names are unique on the server; the owner
-    /// is bot:$AXE_BOT from a bot, else human
+    /// is an active bot: bot:$AXE_BOT from a bot, else --owner bot:<name>
     Service {
         #[command(subcommand)]
         command: ServiceCmd,

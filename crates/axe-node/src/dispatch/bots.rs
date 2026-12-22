@@ -395,9 +395,8 @@ impl Dispatcher {
     /// Transcribes the voice inputs queued for this node's live bot runs
     /// while they work (one worker at a time, the same engine as before a
     /// spawn), and stores each transcript when it is
-    /// back; a hook then takes the message mid-run. A bot with
-    /// `transcribe_voice` off is skipped; a message a new run claims first
-    /// is transcribed again before its spawn.
+    /// back; a hook then takes the message mid-run. A message a new run
+    /// claims first is transcribed again before its spawn.
     pub(super) fn poll_queued_voices(&mut self) -> Result<()> {
         if let Some(w) = &self.queued_voices {
             let results = match w.done.try_recv() {
