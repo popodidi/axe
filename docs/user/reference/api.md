@@ -149,9 +149,9 @@ single-bot grant, run `axe iam revoke bot:ops --perm bot.runtime --on bot:worker
 
 No default bot role includes this permission. A bot or its task run may
 send `PATCH /api/bots/<name>` with `agent`, `backup` and a reason (`why`)
-on a granted target without `bot.control`, and may add or remove bare
-`bot=<target>` rules (`POST /api/rules`, `POST /api/rules/<id>/remove`,
-specificity 1 with `bot` only) for that target. The target's node must report
+on a granted target without `bot.control`, and may add or remove
+`bot=<target>` rules (`POST /api/rules`, `POST /api/rules/<id>/remove`;
+`bot` alone or with `channel`) for that target. The target's node must report
 each selected runtime (and every `--use` entry in the rule) as enabled. Use
 `none` to clear the backup. The target's [bot log](../primitives/bot.md#runtime-settings)
 and `axe rule log` record each change with the acting bot and reason.
@@ -159,7 +159,7 @@ and `axe rule log` record each change with the acting bot and reason.
 The grant gives no control over other settings, `owner=bot:<target>` task
 rules, shared rules, runtime creation or logins. If any field needs permission
 the caller lacks, the server refuses the whole request with 403. A bot can
-still change its own backup and bare `bot=<self>` rule without a grant.
+still change its own backup and `bot=<self>` rules (alone or with `channel`) without a grant.
 
 ### Owned work
 
@@ -173,7 +173,8 @@ bot creation). A bot or task run credential changes only its own work
 itself (a task run: its task's owner), or another bot's with `bot.control`
 on `bot:<name>`. Selection rules are owned work too: a rule's `owner` is
 `bot:<name>` or absent (the human owner's); a bot adds one only for its own
-work (match `owner=bot:<itself>` plus `label`, `workload` or `repo`, on
+work (match `owner=bot:<itself>` plus `label`, `workload` or `repo`) or its
+own runs (match `bot=<itself>`, alone or with `channel`; both on
 runtimes the node reports enabled) and removes only its own. Creating work for another owner (a task, goal or routine
 `owner`, a service under `/api/bots/<other>/services`, a tunnel for
 `bot:<other>` or `task:<N>`), moving one's own to it, and every write on
@@ -801,7 +802,11 @@ CLI and the registry against each other.
 
 `rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
 `?before=<event id>` (100 per page, newest first); `rule.explain` takes
-`?task=<id>` or `?bot=<name>`; `repo.set` takes `{"url", "default_branch"}`.
+`?task=<id>` or `?bot=<name>`, the latter with an optional
+`&channel=axe_chat|telegram|background` or `&context=<key>` for its runs there
+(the reply then has `channel`, and `context`; without either, `channel_rules`
+names the `channel=` rules left out). A rule's `match` takes `workload`, `repo`,
+`goal`, `label`, `bot`, `owner` and `channel`; `repo.set` takes `{"url", "default_branch"}`.
 Each write returns the rule or repo it wrote or removed.
 
 The task, goal and routine bodies are the typed requests in

@@ -3925,12 +3925,14 @@ enum RuleCmd {
     /// vm/codex-1`, or `--default --use claude-code`. Its `--use` entries
     /// resolve to ordered (node, runtime) tuples and the first usable one
     /// runs the work. From a bot (or its task run) the rule is confined to
-    /// its own area: either bare `bot=<itself>` or `owner=bot:<itself>`
-    /// (plus label, workload or repo), its tuples on its allowed nodes, and
+    /// its own area: either `bot=<itself>` (alone or with `channel=`) or
+    /// `owner=bot:<itself>` (plus label, workload or repo), its tuples on its allowed nodes, and
     /// each `--use` needs a runtime there that exists and is enabled
     Add {
         /// KEY=VALUE, repeatable; keys: workload, repo, goal, label, bot (a
-        /// bot's runs), owner
+        /// bot's runs), owner, channel (bot runs in axe_chat, telegram or
+        /// background contexts; with bot= for one bot's, alone for every
+        /// bot's)
         #[arg(
             long = "match",
             value_name = "KEY=VALUE",
@@ -3967,6 +3969,18 @@ enum RuleCmd {
         task: Option<i64>,
         #[arg(long)]
         bot: Option<String>,
+        /// The bot's runs on one channel, as its `channel=` rules place them
+        #[arg(
+            long,
+            value_name = "axe_chat|telegram|background",
+            value_parser = crate::rule::CHANNELS,
+            conflicts_with_all = ["task", "context"]
+        )]
+        channel: Option<String>,
+        /// The bot's next run in one context: background, telegram:<chat_id>,
+        /// axe_chat:<chat>, or telegram for its Telegram chat
+        #[arg(long, value_name = "KEY", conflicts_with = "task")]
+        context: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -4019,13 +4033,22 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                 }
             }
         }
-        RuleCmd::Explain { task, bot, json } => {
+        RuleCmd::Explain {
+            task,
+            bot,
+            channel,
+            context,
+            json,
+        } => {
             let q = match (&task, &bot) {
                 (Some(t), _) => ("task", t.to_string()),
                 (None, Some(b)) => ("bot", b.clone()),
                 (None, None) => unreachable!("clap requires --task or --bot"),
             };
-            let v: Value = c.get(&rule_op::EXPLAIN.url(&[]), &[(q.0, &q.1)])?;
+            let mut query = vec![(q.0, q.1.as_str())];
+            query.extend(channel.as_deref().map(|c| ("channel", c)));
+            query.extend(context.as_deref().map(|c| ("context", c)));
+            let v: Value = c.get(&rule_op::EXPLAIN.url(&[]), &query)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&v)?);
             } else {
@@ -4122,7 +4145,19 @@ fn print_explain(v: &Value) {
     let rule = layers.rule.as_ref().map_or("no rule".into(), |r| {
         format!("{} owned by {}", r.key(), r.owner_name())
     });
+    if let Some(c) = v["context"].as_str() {
+        println!("  context: {c}");
+    }
+    if let Some(c) = v["channel"].as_str() {
+        println!("  channel: {c}");
+    }
     println!("  rule: {rule}");
+    for r in v["channel_rules"].as_array().into_iter().flatten() {
+        println!(
+            "  channel rule (see --channel): {}",
+            r.as_str().unwrap_or_default()
+        );
+    }
     let entries: Vec<String> = p["entries"]
         .as_array()
         .into_iter()

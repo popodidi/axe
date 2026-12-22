@@ -1017,3 +1017,172 @@ fn a_context_moving_node_starts_fresh_and_a_wake_node_holds() {
     let one = srv.ok(&["task", "list", "--node", "node:n1"]);
     assert!(!one.contains("on-two"), "{one}");
 }
+
+/// Drops every undelivered wake (a new bot's first one).
+fn clear_wakes(srv: &Server) {
+    let c = axe::db::open(&srv.db).unwrap();
+    c.execute("DELETE FROM bot_wakes WHERE run_id IS NULL", [])
+        .unwrap();
+}
+
+/// Leaves bot `b1` one due wake, in context `key`.
+fn wake_in(srv: &Server, key: &str) {
+    let mut c = axe::db::open(&srv.db).unwrap();
+    let id: i64 = c
+        .query_row("SELECT id FROM bots WHERE name='b1'", [], |r| r.get(0))
+        .unwrap();
+    axe_core::bot_context::ensure(&c, id, key).unwrap();
+    clear_wakes(srv);
+    let ctx: i64 = c
+        .query_row(
+            "SELECT id FROM bot_contexts WHERE context_key=?1",
+            [key],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let tx = c.transaction().unwrap();
+    tx.execute(
+        "INSERT INTO bot_wakes(bot_id, context_id, kind, key, body, actor, created_at, due_at)
+         VALUES (?1, ?2, 'wake', ?3, 'go', 'human', ?4, ?4)",
+        rusqlite::params![id, ctx, format!("test-{key}"), axe_core::bot::ts(0)],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+}
+
+/// `channel=` rules place each context of one bot on its own: `axe_chat`
+/// runs try n2 and fall back to n1, `telegram` runs only ever go to n1, and
+/// `background` follows a rule for every bot. `axe rule explain` and the
+/// node's own list (`runtime_layers`) agree with the offers.
+#[test]
+fn channel_rules_place_each_context_of_a_bot() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[("AXE_REATTACH_GRACE_SECONDS", "0")]);
+    let mut n1 = Node::connect_as(&srv, "n1");
+    n1.telemetry(0, 0);
+    add_bot(&srv, t.path());
+    clear_wakes(&srv);
+    let mut n2 = Node::connect_as(&srv, "n2");
+    srv.ok(&["bot", "set", "b1", "--allow-node", "n2", "--why", "two"]);
+    for n in [&n1, &n2] {
+        n.report_runtimes(&srv, &[("botrun", true)]);
+    }
+    let add = |matches: &[&str], uses: &[&str]| {
+        let mut a = vec!["rule", "add"];
+        a.extend(matches.iter().flat_map(|m| ["--match", *m]));
+        a.extend(uses.iter().flat_map(|u| ["--use", *u]));
+        srv.run(&a)
+    };
+    for (m, u) in [
+        (
+            &["bot=b1", "channel=axe_chat"][..],
+            &["n2/botrun", "n1/botrun"][..],
+        ),
+        (&["bot=b1", "channel=telegram"], &["n1/botrun"]),
+        (&["channel=background"], &["n1/botrun"]),
+    ] {
+        let o = add(m, u);
+        assert!(o.status.success(), "{m:?}: {o:?}");
+    }
+    let o = add(&["bot=b1", "channel=slack"], &["n1/botrun"]);
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(!o.status.success() && err.contains("slack"), "{err}");
+    assert!(err.contains("axe_chat, telegram, background"), "{err}");
+
+    n1.telemetry(0, 1);
+    n2.telemetry(0, 1);
+    let explain = |args: &[&str]| {
+        let mut a = vec!["rule", "explain", "--bot", "b1"];
+        a.extend(args);
+        srv.ok(&a)
+    };
+    wait("both nodes show room", 10, || {
+        let e = explain(&["--channel", "axe_chat"]);
+        e.contains("* n2/botrun (live)") && e.contains("  n1/botrun (live)")
+    });
+    let e = explain(&["--channel", "axe_chat"]);
+    assert!(e.contains("(bot=b1,channel=axe_chat)"), "{e}");
+    assert!(e.contains("chosen: n2/botrun"), "{e}");
+    for on in [["--channel", "telegram"], ["--context", "telegram:42"]] {
+        let e = explain(&on);
+        assert!(e.contains("(bot=b1,channel=telegram)"), "{e}");
+        assert!(e.contains("chosen: n1/botrun"), "{e}");
+        assert!(!e.contains("n2/botrun"), "{e}");
+    }
+    let e = explain(&["--channel", "background"]);
+    assert!(
+        e.contains("rule:") && e.contains("chosen: n1/botrun"),
+        "{e}"
+    );
+    // With no channel, the rules it leaves out are named.
+    let e = explain(&[]);
+    assert!(
+        e.contains("channel rule (see --channel): rule:"),
+        "names them: {e}"
+    );
+    assert!(
+        srv.run(&["rule", "explain", "--bot", "b1", "--channel", "x"])
+            .status
+            .code()
+            != Some(0)
+    );
+    let bad = ureq::get(&format!("{}/api/runtime-config?bot=b1&channel=x", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .call();
+    assert!(matches!(bad, Err(ureq::Error::Status(400, _))), "{bad:?}");
+
+    // Live offers, with room on both nodes throughout.
+    wake_in(&srv, "axe_chat:7");
+    n2.telemetry(0, 1);
+    let offer = n2.gets("dispatch_bot", 10).expect("axe_chat goes to n2");
+    assert_eq!(offer["work"]["context"], "axe_chat:7", "{offer}");
+    // A node that names no context (an older one) is told of the offered
+    // one's rule, without the match key it cannot parse.
+    let old = n2.op(&srv, "runtime_layers", json!({"bot":"b1"})).unwrap();
+    assert_eq!(old["rule"]["match"], json!({"bot":"b1"}), "{old}");
+    assert_eq!(old["rule"]["use"].as_array().unwrap().len(), 1, "{old}");
+    let new = n2
+        .op(
+            &srv,
+            "runtime_layers",
+            json!({"bot":"b1","context":"axe_chat:7"}),
+        )
+        .unwrap();
+    assert_eq!(new["rule"]["match"]["channel"], "axe_chat", "{new}");
+    let tg = n2
+        .op(
+            &srv,
+            "runtime_layers",
+            json!({"bot":"b1","context":"telegram:42"}),
+        )
+        .unwrap();
+    assert_eq!(tg["rule"]["use"], json!([]), "none on n2: {tg}");
+    // n2 full: axe_chat falls back to n1.
+    n2.answer(&offer, "busy");
+    n2.telemetry(0, 0);
+    n1.telemetry(0, 1);
+    let offer = n1.gets("dispatch_bot", 10).expect("axe_chat falls back");
+    assert_eq!(offer["work"]["context"], "axe_chat:7", "{offer}");
+    run_offered(&srv, &mut n1, &offer, "s1");
+
+    // n1 full: a telegram wake waits; n2 never gets it.
+    n1.telemetry(0, 0);
+    wake_in(&srv, "telegram:42");
+    n2.telemetry(0, 1);
+    let got = n2.gets("dispatch_bot", 3);
+    assert!(got.is_none(), "telegram never goes to n2: {got:?}");
+    n1.telemetry(0, 1);
+    let offer = n1.gets("dispatch_bot", 10).expect("telegram goes to n1");
+    assert_eq!(offer["work"]["context"], "telegram:42", "{offer}");
+    run_offered(&srv, &mut n1, &offer, "s2");
+
+    // The rule for every bot's background runs.
+    n1.telemetry(0, 0);
+    wake_in(&srv, "background");
+    n2.telemetry(0, 1);
+    let got = n2.gets("dispatch_bot", 3);
+    assert!(got.is_none(), "background stays on n1: {got:?}");
+    n1.telemetry(0, 1);
+    let offer = n1.gets("dispatch_bot", 10).expect("background goes to n1");
+    assert_eq!(offer["work"]["context"], "background", "{offer}");
+}

@@ -2209,6 +2209,18 @@ pub fn next_wake_uses(
     }))
 }
 
+/// Bot `name`'s layers for its next queued wake (its channel's rule), as
+/// node `node` gets them: what may hold that wake (`runtime::wake_hold`).
+pub fn next_wake_layers(
+    conn: &Connection,
+    name: &str,
+    node: Option<&str>,
+) -> Result<crate::runtime_config::Layers> {
+    let key = crate::bot_context::next_queued(conn, name)?;
+    let channel = key.as_deref().and_then(crate::bot_context::channel_of);
+    crate::runtime_config::Layers::of_bot_on(conn, name, channel, node)
+}
+
 /// Edits queued wake `id`, one made by `axe bot wake` ([`add_wake`]);
 /// returns it as stored. Schedule, service and subscription wakes are
 /// rebuilt by axe: cancel those instead.
@@ -3426,7 +3438,11 @@ pub fn finish(
         // unhealthy.
         let bot_name: String =
             conn.query_row("SELECT name FROM bots WHERE id=?1", [bot], |r| r.get(0))?;
-        let rule_uses_count = crate::rule::bot_subject(conn, &bot_name)
+        let key = ctx
+            .map(|c| crate::bot_context::key_of(conn, c))
+            .transpose()?;
+        let channel = key.as_deref().and_then(crate::bot_context::channel_of);
+        let rule_uses_count = crate::rule::bot_subject(conn, &bot_name, channel)
             .ok()
             .and_then(|s| {
                 let rules = crate::rule::list(conn).ok()?;

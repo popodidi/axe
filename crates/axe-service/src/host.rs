@@ -10,6 +10,17 @@ use serde_json::{json, Value};
 use crate::op::Call;
 use crate::{Caller, Class, Op, Reply, Request, ServiceError, Work};
 
+/// Which of a bot's runs `rule.explain` is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExplainOn<'a> {
+    /// None in particular: `channel=` rules stay out.
+    Any,
+    /// Its runs on a channel (`rule::CHANNELS`).
+    Channel(&'a str),
+    /// Its next run in a context (`telegram:<chat>`).
+    Context(&'a str),
+}
+
 /// What the adapter serving the service layer (the server) provides: its
 /// database and the state only it holds.
 pub trait Host: Send + Sync + 'static {
@@ -27,7 +38,12 @@ pub trait Host: Send + Sync + 'static {
     ) -> Result<Vec<Value>, ServiceError>;
     /// The runtime config a task or bot resolves to, and what its node has
     /// of it (`axe rule explain`).
-    fn runtime_config(&self, task: Option<i64>, bot: Option<&str>) -> Result<Value, ServiceError>;
+    fn runtime_config(
+        &self,
+        task: Option<i64>,
+        bot: Option<&str>,
+        on: ExplainOn,
+    ) -> Result<Value, ServiceError>;
     /// A configured agent, or for a task, a runtime on its owner's node.
     fn check_agent(&self, agent: Option<&str>, owner: Option<&str>) -> Result<(), ServiceError>;
     /// Node `node`'s speech-to-text view (`GET /api/nodes/<id>`'s `stt`);
@@ -681,8 +697,8 @@ fn work_denial(
         });
     Ok(match work {
         Work::NewRule(rule) => {
-            // Only a rule for the caller's own area, or a bare `bot=<target>`
-            // rule when the caller holds `bot.runtime` (or `bot.control`) on
+            // Only a rule for the caller's own area, or a `bot=<target>`
+            // rule (alone or with `channel=`) when the caller holds `bot.runtime` (or `bot.control`) on
             // `bot:<target>`. The runtimes it uses are checked by the handler
             // (`Host::rule_runtimes`).
             let Some(o) = me else {
@@ -697,12 +713,7 @@ fn work_denial(
                 }));
             };
             if let Some(r) = rule.as_ref() {
-                if let Some(target) = r
-                    .matcher
-                    .bot
-                    .as_deref()
-                    .filter(|_| r.matcher.specificity() == 1)
-                {
+                if let Some(target) = r.matcher.bot_only() {
                     let res = format!("bot:{target}");
                     if o == res
                         || iam::check(conn, ctx, "bot.runtime", &res)?
@@ -735,9 +746,7 @@ fn work_denial(
                 .is_some_and(|m| axe_core::rule::in_bot_area(m, &r.matcher));
             let delegated_bot_rule = r
                 .matcher
-                .bot
-                .as_deref()
-                .filter(|_| r.matcher.specificity() == 1)
+                .bot_only()
                 .map(|target| format!("bot:{target}"))
                 .map(|res| {
                     Ok::<bool, anyhow::Error>(

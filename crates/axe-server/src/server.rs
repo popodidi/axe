@@ -550,7 +550,7 @@ fn wake_hold(st: &State, b: &bot::Bot) -> serde_json::Value {
     // Its list as that node gets it (tuples elsewhere dropped).
     let rule_uses = {
         let conn = st.conn();
-        crate::runtime_config::Layers::of_bot_on(&conn, &b.name, Some(node))
+        bot::next_wake_layers(&conn, &b.name, Some(node))
             .map(|l| {
                 crate::runtime_config::RuntimeConfig::resolve(
                     &l,
@@ -598,22 +598,31 @@ fn runtimes_view(st: &State) -> serde_json::Value {
             _ => true,
         })
         .map(|b| {
-            let subject = crate::rule::Subject {
-                bot: Some(b.name.clone()),
-                labels: b.labels.clone(),
-                repos: b.repos.clone().unwrap_or_default(),
-                ..Default::default()
-            };
-            let l = Layers {
-                rule: crate::rule::select(&rules, &subject).cloned(),
-                ..Default::default()
+            // Its list apart from any run, then what `channel=` rules add.
+            let channels = crate::rule::CHANNELS.iter().map(|c| Some(c.to_string()));
+            let mut uses: Vec<crate::rule::Use> = vec![];
+            for channel in std::iter::once(None).chain(channels) {
+                let subject = crate::rule::Subject {
+                    bot: Some(b.name.clone()),
+                    labels: b.labels.clone(),
+                    repos: b.repos.clone().unwrap_or_default(),
+                    channel,
+                    ..Default::default()
+                };
+                let l = Layers {
+                    rule: crate::rule::select(&rules, &subject).cloned(),
+                    ..Default::default()
+                }
+                .on(here.as_deref());
+                // Only a matched rule names fallbacks, not the built-in default.
+                if l.rule.is_some() {
+                    for u in RuntimeConfig::resolve(&l, limits).uses {
+                        if !uses.contains(&u) {
+                            uses.push(u);
+                        }
+                    }
+                }
             }
-            .on(here.as_deref());
-            // Only a matched rule names fallbacks, not the built-in default.
-            let uses = match l.rule {
-                Some(_) => RuntimeConfig::resolve(&l, limits).uses,
-                None => vec![],
-            };
             (b.name, b.agent, b.backup, uses)
         })
         .collect();
@@ -621,7 +630,7 @@ fn runtimes_view(st: &State) -> serde_json::Value {
         true => vec![Layers::default()],
         false => rules
             .into_iter()
-            .filter(|r| r.matcher.bot.is_none())
+            .filter(|r| r.matcher.bot.is_none() && r.matcher.channel.is_none())
             .map(|r| Layers {
                 rule: Some(r),
                 ..Default::default()
@@ -999,22 +1008,60 @@ fn runtimes_on_node(
 /// tuple in order with its status (`live`, `offline`, `full`, `out`,
 /// `filtered`, each with why) and the chosen one, and the resolved config
 /// on the chosen node (the node config's limits as this server reads
-/// them).
+/// them). `on`: a bot's runs on one channel or in one context; without it,
+/// `channel_rules` names the `channel=` rules left out.
 fn runtime_config_view(
     st: &State,
     task: Option<i64>,
     bot: Option<&str>,
+    on: axe_service::ExplainOn,
 ) -> Result<serde_json::Value> {
     use crate::runtime_config::{Layers, Limits, RuntimeConfig};
+    use axe_service::ExplainOn;
+    let now = remote::epoch();
+    let mut channel: Option<String> = None;
+    let mut context: Option<String> = None;
+    let mut channel_rules: Vec<String> = vec![];
     let (plan, kind) = {
         let conn = st.conn();
         match (task, bot) {
             (Some(id), None) => (axe_core::placement::for_task(&conn, id)?, lease_kind(true)),
-            (None, Some(b)) => (axe_core::placement::for_bot(&conn, b)?, lease_kind(false)),
+            (None, Some(b)) => {
+                let id = bot::get(&conn, b)?.id;
+                match on {
+                    ExplainOn::Any => {
+                        channel_rules = crate::rule::channel_rules(&conn, b)?
+                            .iter()
+                            .map(crate::rule::Rule::key)
+                            .collect();
+                    }
+                    ExplainOn::Channel(c) => {
+                        crate::rule::check_channel(c)
+                            .map_err(|e| HttpError(400, format!("{e:#}")))?;
+                        channel = Some(c.to_string());
+                    }
+                    ExplainOn::Context(k) => {
+                        let key = axe_core::bot_context::resolve(&conn, id, k)
+                            .map_err(|e| HttpError(400, format!("{e:#}")))?;
+                        channel = axe_core::bot_context::channel_of(&key).map(String::from);
+                        context = Some(key);
+                    }
+                }
+                let plan = axe_core::placement::for_bot(&conn, b, channel.as_deref())?;
+                // A context that has not run yet places as its channel does.
+                let ctx = match &context {
+                    Some(k) => axe_core::bot_context::find(&conn, id, k)?,
+                    None => None,
+                };
+                let plan = match ctx {
+                    Some(c) => axe_core::placement::for_context(&conn, plan, c, now * 1000)?,
+                    None => plan,
+                };
+                (plan, lease_kind(false))
+            }
             _ => bail!("give exactly one of task or bot"),
         }
     };
-    let now = remote::epoch();
     let push = scheduler::push_nodes(st);
     let res = scheduler::resolve(st, &push, &plan, kind, now)?;
     let tuples: Vec<serde_json::Value> = res
@@ -1074,7 +1121,7 @@ fn runtime_config_view(
                 )
             }
             (None, Some(b)) => (
-                Layers::of_bot_on(&conn, b, Some(&node))?,
+                Layers::of_bot_on(&conn, b, channel.as_deref(), Some(&node))?,
                 Limits::of(&st.cfg, &[], None),
                 node,
             ),
@@ -1083,7 +1130,7 @@ fn runtime_config_view(
     };
     let config = RuntimeConfig::resolve(&layers, limits);
     let on_node = runtimes_on_node(st, &node, &config);
-    Ok(json!({
+    let mut v = json!({
         "plan": plan,
         "tuples": tuples,
         "chosen": chosen.as_ref().map(|t| t.label()),
@@ -1091,7 +1138,17 @@ fn runtime_config_view(
         "config": config,
         "node": node,
         "on_node": on_node,
-    }))
+    });
+    if let Some(c) = channel {
+        v["channel"] = json!(c);
+    }
+    if let Some(c) = context {
+        v["context"] = json!(c);
+    }
+    if !channel_rules.is_empty() {
+        v["channel_rules"] = json!(channel_rules);
+    }
+    Ok(v)
 }
 
 /// The lease kind of a task (`true`) or bot.
@@ -1130,8 +1187,9 @@ impl axe_service::Host for State {
         &self,
         task: Option<i64>,
         bot: Option<&str>,
+        on: axe_service::ExplainOn,
     ) -> Result<serde_json::Value, axe_service::ServiceError> {
-        runtime_config_view(self, task, bot).map_err(service_error)
+        runtime_config_view(self, task, bot, on).map_err(service_error)
     }
 
     fn check_agent(

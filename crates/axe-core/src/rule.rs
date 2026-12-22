@@ -1,6 +1,7 @@
 //! Selection rules: server rows that pick where a run goes, on which
 //! runtime, with which model and effort. A rule matches a task or bot on any
-//! of workload, repo, goal, label, bot and owner (none set: the default) and
+//! of workload, repo, goal, label, bot, owner and channel (a bot run's:
+//! `axe_chat`, `telegram` or `background`; none set: the default) and
 //! holds an ordered `use` list; the most specific matching rule wins, then
 //! the higher priority, then the newer rule. Its list resolves to ordered
 //! (node, runtime) tuples ([`crate::placement`]): an entry `node/runtime` is
@@ -51,13 +52,30 @@ pub(crate) fn migrate_owner(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
+/// The values of match key `channel`: where a bot run's context lives
+/// (`bot_contexts.channel`, [`crate::bot_context::parse_key`]).
+pub const CHANNELS: [&str; 3] = [
+    crate::messaging::CHANNEL,
+    crate::channels::TELEGRAM,
+    crate::bot_context::BACKGROUND,
+];
+
+/// Errors unless `c` is one of [`CHANNELS`].
+pub fn check_channel(c: &str) -> Result<()> {
+    if !CHANNELS.contains(&c) {
+        bail!("channel {c:?}: expected {}", CHANNELS.join(", "));
+    }
+    Ok(())
+}
+
 /// The match keys a bot's own rule may set besides `owner=bot:<itself>`.
 pub const BOT_RULE_KEYS: [&str; 3] = ["label", "workload", "repo"];
 
 /// Whether match `m` is confined strictly to bot `owner` (`bot:<name>`)'s own
-/// area: either its own bot runs (`bot=<name>`, no `owner=`) or its own task
+/// area: either its own bot runs (`bot=<name>`, on any or one `channel=`, no
+/// `owner=`) or its own task
 /// work (`owner=bot:<name>`, no `bot=`). Setting both together is vacuous and
-/// rejected; `--default`, bare `label=`/`repo=`/`workload=`/`goal=`, and rules
+/// rejected; `--default`, bare `label=`/`repo=`/`workload=`/`goal=`/`channel=`, and rules
 /// naming another bot are outside its area.
 pub fn in_bot_area(owner: &str, m: &Match) -> bool {
     let Some(bot_name) = owner.strip_prefix("bot:").filter(|n| !n.is_empty()) else {
@@ -69,7 +87,8 @@ pub fn in_bot_area(owner: &str, m: &Match) -> bool {
 }
 
 /// Why bot `owner` (`bot:<name>`) may not add rule `r`: its match must name
-/// either bare `bot=<name>` (its own model/effort rule) or `owner=<owner>` plus
+/// either `bot=<name>`, alone or with `channel=` (its own runs), or
+/// `owner=<owner>` plus
 /// only [`BOT_RULE_KEYS`] (so a bot rule never reaches another principal's
 /// work, another bot, or every task as the default rule does). `None`: it may.
 pub fn check_bot_rule(owner: &str, r: &NewRule) -> Option<String> {
@@ -80,12 +99,12 @@ pub fn check_bot_rule(owner: &str, r: &NewRule) -> Option<String> {
             let other: Vec<&str> = m
                 .keys()
                 .iter()
-                .filter(|(k, v)| v.is_some() && *k != "bot")
+                .filter(|(k, v)| v.is_some() && *k != "bot" && *k != "channel")
                 .map(|(k, _)| *k)
                 .collect();
             if !other.is_empty() {
                 return Some(format!(
-                    "a bot's own model/effort rule matches only bot={name}: not {}",
+                    "a bot's own model/effort rule matches only bot={name}, alone or with channel=: not {}",
                     other.join(", ")
                 ));
             }
@@ -135,10 +154,14 @@ pub struct Match {
     pub bot: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// The channel of a bot run's context, one of [`CHANNELS`]. With no
+    /// `bot`, every bot's runs there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
 }
 
 impl Match {
-    fn keys(&self) -> [(&'static str, Option<&String>); 6] {
+    fn keys(&self) -> [(&'static str, Option<&String>); 7] {
         [
             ("workload", self.workload.as_ref()),
             ("repo", self.repo.as_ref()),
@@ -146,7 +169,15 @@ impl Match {
             ("label", self.label.as_ref()),
             ("bot", self.bot.as_ref()),
             ("owner", self.owner.as_ref()),
+            ("channel", self.channel.as_ref()),
         ]
+    }
+
+    /// The bot of a rule for one bot's runs and nothing else: `bot=<name>`,
+    /// alone or with `channel=`.
+    pub fn bot_only(&self) -> Option<&str> {
+        let keys = 1 + usize::from(self.channel.is_some());
+        self.bot.as_deref().filter(|_| self.specificity() == keys)
     }
 
     /// Number of keys set: more is more specific.
@@ -166,10 +197,11 @@ impl Match {
             "label" => &mut self.label,
             "bot" => &mut self.bot,
             "owner" => &mut self.owner,
+            "channel" => &mut self.channel,
             "node" | "node-label" | "node_label" => bail!(
                 "match key {key:?} was removed: name the node in the use entry instead (--use <node>/<runtime>)"
             ),
-            _ => bail!("match key {key:?}: expected workload, repo, goal, label, bot or owner"),
+            _ => bail!("match key {key:?}: expected workload, repo, goal, label, bot, owner or channel"),
         };
         if slot.is_some() {
             bail!("match key {key:?} given twice");
@@ -198,6 +230,21 @@ impl Match {
                 bail!("match owner: \"none\" is not an owner");
             }
         }
+        if let Some(c) = &self.channel {
+            check_channel(c).context("match")?;
+            // A task has no channel, a bot run none of these: it would
+            // never match.
+            for (k, v) in [
+                ("workload", &self.workload),
+                ("goal", &self.goal),
+                ("label", &self.label),
+                ("owner", &self.owner),
+            ] {
+                if v.is_some() {
+                    bail!("match channel={c} is for bot runs, which have no {k}: use it alone or with bot= or repo=");
+                }
+            }
+        }
         Ok(())
     }
 
@@ -213,6 +260,7 @@ impl Match {
             && within(&self.label, &s.labels)
             && eq(&self.bot, &s.bot)
             && eq(&self.owner, &s.owner)
+            && eq(&self.channel, &s.channel)
     }
 }
 
@@ -663,14 +711,25 @@ pub struct Subject {
     pub labels: Vec<String>,
     pub bot: Option<String>,
     pub owner: Option<String>,
+    /// A bot run's channel ([`CHANNELS`]); none for a task, or for a bot
+    /// seen apart from any run (no `channel=` rule then matches).
+    pub channel: Option<String>,
+}
+
+impl Subject {
+    /// Whether `m` holds here. A bot is matched only by rules that name a
+    /// bot or a channel.
+    fn takes(&self, m: &Match) -> bool {
+        m.matches(self) && (self.bot.is_none() || m.bot.is_some() || m.channel.is_some())
+    }
 }
 
 /// The rule that applies: most specific, then highest priority, then
-/// newest. A bot is matched only by rules that name a bot.
+/// newest. A bot is matched only by rules that name a bot or a channel.
 pub fn select<'a>(rules: &'a [Rule], s: &Subject) -> Option<&'a Rule> {
     rules
         .iter()
-        .filter(|r| r.matcher.matches(s) && (s.bot.is_none() || r.matcher.bot.is_some()))
+        .filter(|r| s.takes(&r.matcher))
         .max_by_key(|r| (r.matcher.specificity(), r.priority, r.id))
 }
 
@@ -1011,7 +1070,20 @@ pub fn drop_bot_target(
     Ok(true)
 }
 
-/// Moves bot `bot`'s own rule's tuples on `from` (`node:<id>`) to `to`
+/// The `channel=` rules that apply to bot `name` on some channel, in the
+/// order they win.
+pub fn channel_rules(conn: &Connection, name: &str) -> Result<Vec<Rule>> {
+    let mut s = bot_subject(conn, name, None)?;
+    Ok(list(conn)?
+        .into_iter()
+        .filter(|r| {
+            s.channel.clone_from(&r.matcher.channel);
+            s.channel.is_some() && s.takes(&r.matcher)
+        })
+        .collect())
+}
+
+/// Moves bot `bot`'s own rules' (`bot=<bot>`, alone or with `channel=`) tuples on `from` (`node:<id>`) to `to`
 /// (a one-node move, `axe bot set --node`).
 pub fn move_bot_tuples(
     conn: &Connection,
@@ -1026,26 +1098,31 @@ pub fn move_bot_tuples(
     ) else {
         return Ok(());
     };
-    let Some(rule) = bot_rule(conn, bot)? else {
-        return Ok(());
-    };
-    let mut out: Vec<Use> = Vec::new();
-    for u in &rule.uses {
-        let u = match u.node.as_deref() {
-            Some(n) if n == from => u.on_node(Some(to)),
-            _ => u.clone(),
-        };
-        if !out.contains(&u) {
-            out.push(u);
+    let own = bot_rule(conn, bot)?;
+    let channel = channel_rules(conn, bot)?;
+    let channel = channel
+        .into_iter()
+        .filter(|r| r.matcher.bot_only() == Some(bot));
+    for rule in own.into_iter().chain(channel) {
+        let mut out: Vec<Use> = Vec::new();
+        for u in &rule.uses {
+            let u = match u.node.as_deref() {
+                Some(n) if n == from => u.on_node(Some(to)),
+                _ => u.clone(),
+            };
+            if !out.contains(&u) {
+                out.push(u);
+            }
         }
+        set_uses(
+            conn,
+            actor,
+            rule.id,
+            &out,
+            &format!("bot {bot} moved to node {to}"),
+        )?;
     }
-    set_uses(
-        conn,
-        actor,
-        rule.id,
-        &out,
-        &format!("bot {bot} moved to node {to}"),
-    )
+    Ok(())
 }
 
 /// Removes a rule and logs a `removed` event holding what it was.
@@ -1165,15 +1242,17 @@ pub fn task_subject(conn: &Connection, id: i64) -> Result<Subject> {
         labels: t.labels,
         bot: None,
         owner: t.owner,
+        channel: None,
     })
 }
 
-/// The subject of bot `name`: its name and repos.
+/// The subject of bot `name`: its name and repos, on `channel` for a run
+/// there.
 ///
 /// Reads the bot's row only: the scheduler places a ready bot several
 /// times a second, and [`crate::bot::get`] also counts its runs and events
 /// (task 4276). A missing name still errors as `bot::get` does.
-pub fn bot_subject(conn: &Connection, name: &str) -> Result<Subject> {
+pub fn bot_subject(conn: &Connection, name: &str, channel: Option<&str>) -> Result<Subject> {
     let row: Option<Option<String>> = conn
         .query_row("SELECT repos FROM bots WHERE name=?1", [name], |r| r.get(0))
         .optional()?;
@@ -1186,6 +1265,7 @@ pub fn bot_subject(conn: &Connection, name: &str) -> Result<Subject> {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default(),
         bot: Some(name.to_string()),
+        channel: channel.map(String::from),
         ..Subject::default()
     })
 }
@@ -1321,6 +1401,79 @@ mod tests {
             ..Subject::default()
         };
         assert_eq!(select(&rules, &owned).map(|r| r.id), Some(3));
+    }
+
+    /// `channel=` narrows a bot's rule or, alone, holds for every bot;
+    /// specificity, then priority, then age, as for any key.
+    #[test]
+    fn channel_rules_match_bot_runs_on_that_channel() {
+        let rules = vec![
+            rule(1, &[], &["claude-code"], 0),
+            rule(2, &["bot=ops"], &["claude-code:sonnet"], 0),
+            rule(3, &["bot=ops", "channel=axe_chat"], &["mac/claude-1"], 0),
+            rule(4, &["bot=ops", "channel=telegram"], &["vm/claude-1"], 0),
+            rule(5, &["channel=background"], &["codex"], -1),
+            rule(6, &["channel=axe_chat"], &["codex"], 0),
+        ];
+        let pick = |bot: &str, channel: Option<&str>| {
+            let s = Subject {
+                bot: Some(bot.into()),
+                channel: channel.map(String::from),
+                ..Subject::default()
+            };
+            select(&rules, &s).map(|r| r.id)
+        };
+        // With bot=: more specific than either key alone.
+        assert_eq!(pick("ops", Some("axe_chat")), Some(3));
+        assert_eq!(pick("ops", Some("telegram")), Some(4));
+        // bot= and channel= alone tie: the higher priority wins.
+        assert_eq!(pick("ops", Some("background")), Some(2));
+        // Alone: every bot's runs there, and only there.
+        assert_eq!(pick("other", Some("axe_chat")), Some(6));
+        assert_eq!(pick("other", Some("background")), Some(5));
+        assert_eq!(pick("other", Some("telegram")), None);
+        // Apart from any run, no channel rule matches; nor does it a task.
+        assert_eq!(pick("ops", None), Some(2));
+        assert_eq!(pick("other", None), None);
+        assert_eq!(select(&rules, &task(&[], None)).map(|r| r.id), Some(1));
+        // Equal keys: priority, then the newer.
+        let tied = |a: i64, b: i64| {
+            let two = ["bot=ops", "channel=telegram"];
+            let rules = [rule(1, &two, &["codex"], a), rule(2, &two, &["codex"], b)];
+            let s = Subject {
+                bot: Some("ops".into()),
+                channel: Some("telegram".into()),
+                ..Subject::default()
+            };
+            select(&rules, &s).map(|r| r.id)
+        };
+        assert_eq!((tied(1, 0), tied(0, 0)), (Some(1), Some(2)));
+    }
+
+    /// A channel is one of [`CHANNELS`], and goes with no task-only key.
+    #[test]
+    fn channel_values_validate() {
+        let check = |pairs: &[&str]| {
+            let mut m = Match::default();
+            for p in pairs {
+                m.set(p).unwrap();
+            }
+            m.validate().map(|()| m.to_string())
+        };
+        for c in CHANNELS {
+            let one = format!("channel={c}");
+            assert_eq!(check(&[&one]).unwrap(), one);
+            assert_eq!(check(&[&one, "bot=x"]).unwrap(), format!("bot=x,{one}"));
+        }
+        for bad in ["channel=slack", "channel=", "channel=telegram:42"] {
+            let e = format!("{:#}", check(&[bad]).unwrap_err());
+            assert!(e.contains("expected axe_chat, telegram, background"), "{e}");
+        }
+        for k in ["workload=feature", "goal=g", "label=l", "owner=bot:x"] {
+            let e = check(&["channel=telegram", k]).unwrap_err().to_string();
+            assert!(e.contains("is for bot runs"), "{k}: {e}");
+        }
+        assert!(Match::default().set("chanel=telegram").is_err());
     }
 
     #[test]
@@ -1543,6 +1696,7 @@ mod tests {
         // Allowed on add and in_bot_area.
         for ok in [
             m(&["bot=x"]),
+            m(&["bot=x", "channel=axe_chat"]),
             m(&["owner=bot:x"]),
             m(&["owner=bot:x", "label=web"]),
             m(&["owner=bot:x", "workload=feature", "repo=axe"]),
@@ -1580,6 +1734,8 @@ mod tests {
             m(&["workload=feature"]),
             m(&["goal=g1"]),
             m(&["bot=y"]),
+            m(&["bot=y", "channel=axe_chat"]),
+            m(&["channel=axe_chat"]),
             m(&["owner=bot:y"]),
             m(&["owner=bot:y", "label=web"]),
             m(&["bot=x", "owner=bot:x"]),

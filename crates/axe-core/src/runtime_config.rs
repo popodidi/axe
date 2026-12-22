@@ -9,8 +9,10 @@
 //! (`Dispatcher::pick`); `axe rule explain` shows it.
 //!
 //! The rule layer keeps today's selectors (owner decision (a), task
-//! 1990): a rule matches on workload, repo, goal, label, owner or bot, and the most specific rule wins its whole `use`
-//! list ([`crate::rule::select`]); a bot sees only rules that name a bot.
+//! 1990): a rule matches on workload, repo, goal, label, owner, bot or a bot
+//! run's channel, and the most specific rule wins its whole `use`
+//! list ([`crate::rule::select`]); a bot sees only rules that name a bot or a
+//! channel.
 
 use anyhow::Result;
 use rusqlite::Connection;
@@ -79,16 +81,22 @@ impl Layers {
         .on(node))
     }
 
-    /// Bot `name`'s stored layers: the rule naming it and its next wake's
-    /// use list.
-    pub fn of_bot(conn: &Connection, name: &str) -> Result<Layers> {
-        Self::of_bot_on(conn, name, None)
+    /// Bot `name`'s stored layers for a run on `channel` (`None`: apart from
+    /// any run, so no `channel=` rule): the rule naming it and its next
+    /// wake's use list.
+    pub fn of_bot(conn: &Connection, name: &str, channel: Option<&str>) -> Result<Layers> {
+        Self::of_bot_on(conn, name, channel, None)
     }
 
     /// [`Layers::of_bot`] as node `node` gets it ([`Layers::on`]), with the
     /// runtime of the bot's last session there.
-    pub fn of_bot_on(conn: &Connection, name: &str, node: Option<&str>) -> Result<Layers> {
-        let subject = crate::rule::bot_subject(conn, name)?;
+    pub fn of_bot_on(
+        conn: &Connection,
+        name: &str,
+        channel: Option<&str>,
+        node: Option<&str>,
+    ) -> Result<Layers> {
+        let subject = crate::rule::bot_subject(conn, name, channel)?;
         let rules = crate::rule::list(conn)?;
         // Its id only: the scheduler asks for every ready bot each tick, and
         // `bot::get` counts its runs.

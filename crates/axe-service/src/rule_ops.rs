@@ -4,7 +4,7 @@ use axe_core::rule::{self, NewRule};
 use serde::Deserialize;
 
 use crate::op::{Call, Reply, Who};
-use crate::{Class, Op, OpKind, Request, Route, ServiceError, Work};
+use crate::{Class, ExplainOn, Op, OpKind, Request, Route, ServiceError, Work};
 
 pub static LIST: Op = Op {
     id: "rule.list",
@@ -84,7 +84,7 @@ pub static LOG: Op = Op {
 pub static EXPLAIN: Op = Op {
     id: "rule.explain",
     kind: OpKind::Read,
-    summary: "The runtime config a task or bot resolves to (`?task=` or `?bot=`) and what its node has of it",
+    summary: "The runtime config a task or bot resolves to (`?task=`, or `?bot=` with an optional `&channel=` or `&context=`) and what its node has of it",
     http: Route {
         method: "GET",
         path: "/api/runtime-config",
@@ -121,14 +121,12 @@ fn add(c: &Call) -> Result<Reply, ServiceError> {
     }
     let b: Add = c.req.json()?;
     // A bot's (or its task run's) rule is its own: for its own work (the
-    // owned-work gate; `rule::check_bot_rule` again in core), or a bare
-    // `bot=<target>` rule delegated via `bot.runtime`/`bot.control` (owned by
+    // owned-work gate; `rule::check_bot_rule` again in core), or a
+    // `bot=<target>` rule (alone or with `channel=`) delegated via `bot.runtime`/`bot.control` (owned by
     // `bot:<target>` and validated against `target`'s node's enabled runtimes).
     let caller_bot = c.caller.acts_as(&c.host.conn(true))?;
-    let owner = match (caller_bot, b.rule.matcher.bot.as_deref()) {
-        (Some(_), Some(target)) if b.rule.matcher.specificity() == 1 => {
-            Some(format!("bot:{target}"))
-        }
+    let owner = match (caller_bot, b.rule.matcher.bot_only()) {
+        (Some(_), Some(target)) => Some(format!("bot:{target}")),
         (o, _) => o,
     };
     let runtimes = c.host.rule_runtimes(owner.as_deref(), &b.rule)?;
@@ -152,10 +150,11 @@ fn rm(c: &Call) -> Result<Reply, ServiceError> {
     let by = match caller_bot {
         Some(me) => {
             let conn = c.host.conn(true);
-            match rule::get(&conn, id).ok() {
-                Some(r) if r.matcher.specificity() == 1 && r.matcher.bot.is_some() => Some(
-                    format!("bot:{}", r.matcher.bot.as_deref().unwrap_or_default()),
-                ),
+            let r = rule::get(&conn, id).ok();
+            match r {
+                Some(r) if r.matcher.bot_only().is_some() => {
+                    r.matcher.bot_only().map(|b| format!("bot:{b}"))
+                }
                 Some(r)
                     if r.owner
                         .as_deref()
@@ -199,5 +198,20 @@ fn explain(c: &Call) -> Result<Reply, ServiceError> {
     if task.is_some() == bot.is_some() {
         return Err(ServiceError::bad_request("give exactly one of task or bot"));
     }
-    Reply::ok(c.host.runtime_config(task, bot)?)
+    let on = match (c.req.query("channel"), c.req.query("context")) {
+        (None, None) => ExplainOn::Any,
+        (Some(_), Some(_)) => {
+            return Err(ServiceError::bad_request(
+                "give at most one of channel or context",
+            ))
+        }
+        (Some(ch), None) => ExplainOn::Channel(ch),
+        (None, Some(ctx)) => ExplainOn::Context(ctx),
+    };
+    if on != ExplainOn::Any && bot.is_none() {
+        return Err(ServiceError::bad_request(
+            "channel and context go with bot: a task has none",
+        ));
+    }
+    Reply::ok(c.host.runtime_config(task, bot, on)?)
 }

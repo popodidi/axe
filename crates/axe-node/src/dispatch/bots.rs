@@ -227,6 +227,14 @@ fn write_replace(path: &Path, body: &str) -> Result<()> {
     std::fs::rename(&tmp, path).with_context(|| format!("replace {}", path.display()))
 }
 
+/// One `bot_ready` entry: a ready context, or from an older server the bot.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum ReadyBot {
+    Context { bot: String, context: String },
+    Name(String),
+}
+
 impl Dispatcher {
     /// True while the bot pool has a free slot. Task runs never count here.
     pub(super) fn bot_slot_free(&self) -> bool {
@@ -239,7 +247,10 @@ impl Dispatcher {
         if !self.bot_slot_free() {
             return Ok(());
         }
-        let ready = match self.store.request::<Vec<String>>("bot_ready", json!({})) {
+        let ready = match self
+            .store
+            .request::<Vec<ReadyBot>>("bot_ready", json!({"contexts": true}))
+        {
             Ok(r) => {
                 self.bots_unsupported = false;
                 r
@@ -255,7 +266,17 @@ impl Dispatcher {
                 return Ok(());
             }
         };
-        for name in ready {
+        for r in ready {
+            // A server before contexts here names the bot: its contexts
+            // share one pick.
+            let (name, context) = match r {
+                ReadyBot::Context { bot, context } => (bot, Some(context)),
+                ReadyBot::Name(bot) => (bot, None),
+            };
+            let held = match &context {
+                Some(c) => format!("{name} {c}"),
+                None => name.clone(),
+            };
             if !self.bot_slot_free() {
                 break;
             }
@@ -265,12 +286,12 @@ impl Dispatcher {
                 }
             }
             let claim = format!("bot:{}", uuid::Uuid::new_v4());
-            let (config, pick) = self.bot_pick(&name)?;
+            let (config, pick) = self.bot_pick(&name, context.as_deref())?;
             let pick = match pick {
                 Ok(p) => {
-                    if self.bots_held.remove(&name).is_some() {
+                    if self.bots_held.remove(&held).is_some() {
                         axe_core::info!(
-                            "axe node: bot {name}: runtime {} healthy; running",
+                            "axe node: bot {held}: runtime {} healthy; running",
                             p.agent
                         );
                     }
@@ -281,9 +302,9 @@ impl Dispatcher {
                 // /runtimes login) waits too: a run could only fail, and
                 // failures pause it. It runs once the runtime is added.
                 Err(NoPick::Unhealthy { note, .. } | NoPick::Missing(note)) => {
-                    if self.bots_held.get(&name) != Some(&note) {
-                        axe_core::info!("axe node: bot {name} held: {note}");
-                        self.bots_held.insert(name.clone(), note);
+                    if self.bots_held.get(&held) != Some(&note) {
+                        axe_core::info!("axe node: bot {held} held: {note}");
+                        self.bots_held.insert(held, note);
                     }
                     continue;
                 }
@@ -291,12 +312,13 @@ impl Dispatcher {
             let agent = pick.agent.clone();
             // One claim per ready context of the bot (each its own run, up
             // to the bot's `max_concurrent_runs`, which the server keeps),
-            // while the pool has room.
+            // while the pool has room: this one, or all of them when the
+            // server names only the bot.
             let mut claim = claim;
             loop {
                 let Some(c) = self.store.request::<Option<Claimed>>(
                     "bot_claim",
-                    json!({"bot":name,"claim":claim,"agent":agent}),
+                    json!({"bot":name,"context":context,"claim":claim,"agent":agent}),
                 )?
                 else {
                     break;
@@ -304,7 +326,7 @@ impl Dispatcher {
                 let contexts = c.context.is_some();
                 self.start_claimed_bot(c, pick.clone(), config.clone())?;
                 // A server before contexts claims a bot once: no second run.
-                if !contexts || !self.bot_slot_free() {
+                if context.is_some() || !contexts || !self.bot_slot_free() {
                     break;
                 }
                 if let Some(g) = &mut self.gate {
@@ -338,9 +360,9 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// The runtime of bot `name`'s next run: the first entry of its list
-    /// (the rule naming it, projected onto this node) a healthy runtime
-    /// runs, its session's runtime first; else none (its wakes wait). A run
+    /// The runtime of bot `name`'s next run in `context` (`None`: the server
+    /// says which): the first entry of its list (the rule for it there,
+    /// projected onto this node) a healthy runtime runs, its session's runtime first; else none (its wakes wait). A run
     /// on another runtime than its session's starts a fresh session
     /// (`spawn_bot`); notes carry over.
     /// Also returns the resolved config, which says whether the bot's voice
@@ -348,9 +370,13 @@ impl Dispatcher {
     pub(super) fn bot_pick(
         &self,
         name: &str,
+        context: Option<&str>,
     ) -> Result<(RuntimeConfig, std::result::Result<Pick, NoPick>)> {
         // Bots run no task, so the config's task limits do not apply.
-        let config = self.runtime_config(json!({"bot":name}), self.limits(&[], None))?;
+        let config = self.runtime_config(
+            json!({"bot":name,"context":context}),
+            self.limits(&[], None),
+        )?;
         let pick = self.pick(&config, true);
         Ok((config, pick))
     }

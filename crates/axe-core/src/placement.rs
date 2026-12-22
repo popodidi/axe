@@ -113,12 +113,13 @@ pub fn for_task(conn: &Connection, task: i64) -> Result<Plan> {
     Ok(p)
 }
 
-/// [`Plan`] of bot `bot` (its wakes place afresh on every run), with its
-/// latest session first.
-pub fn for_bot(conn: &Connection, bot: &str) -> Result<Plan> {
+/// [`Plan`] of bot `bot`'s runs on `channel` ([`crate::rule::CHANNELS`];
+/// `None`: apart from any run) (its wakes place afresh on every run), with
+/// its latest session first.
+pub fn for_bot(conn: &Connection, bot: &str, channel: Option<&str>) -> Result<Plan> {
     use crate::runtime_config::{Layers, Limits, RuntimeConfig};
     let allowed = node_bind::allowed(conn, bot)?;
-    let layers = Layers::of_bot(conn, bot)?;
+    let layers = Layers::of_bot(conn, bot, channel)?;
     let c = RuntimeConfig::resolve(&layers, Limits::ANY);
     let mut p = Plan::new(allowed, &c);
     p.session = session(conn, bot)?;
@@ -139,7 +140,8 @@ fn session(conn: &Connection, bot: &str) -> Result<Option<(String, String)>> {
         .optional()?)
 }
 
-/// [`Plan`] of bot context `ctx` at `now_ms`: the bot's ([`for_bot`]),
+/// [`Plan`] of bot context `ctx` at `now_ms`: the bot's on its channel
+/// ([`for_bot`]),
 /// narrowed to the node its due wakes ask for (`axe bot wake --node`) when
 /// every due wake names one (the earliest's); a wake for any node keeps
 /// the bot's order, and the wakes for another node wait for a run there.

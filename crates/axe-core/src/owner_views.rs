@@ -722,7 +722,7 @@ pub fn status(conn: &Connection, name: &str, now: i64, runtimes: &Value) -> Resu
         .as_array()
         .map_or(&[][..], Vec::as_slice);
     // Its list as its node gets it (tuples elsewhere dropped).
-    let rule_uses = crate::runtime_config::Layers::of_bot_on(conn, &b.name, b.node.as_deref())
+    let rule_uses = bot::next_wake_layers(conn, &b.name, b.node.as_deref())
         .map(|l| {
             crate::runtime_config::RuntimeConfig::resolve(&l, crate::runtime_config::Limits::ANY)
                 .uses

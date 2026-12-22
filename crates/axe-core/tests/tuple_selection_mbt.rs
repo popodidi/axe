@@ -685,7 +685,7 @@ impl Setup {
                 .unwrap();
             assert!(!has, "{t}.{c} dropped");
         }
-        let plan = placement::for_bot(&conn, "b").unwrap();
+        let plan = placement::for_bot(&conn, "b", None).unwrap();
         let reports: [Option<Report>; 3] = self.reports.clone().map(Some);
         let report_of = |n: &str| {
             let i = NODES

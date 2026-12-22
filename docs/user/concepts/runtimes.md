@@ -55,6 +55,27 @@ axe rule add --match bot=ops --use mac/claude-1:claude-opus-5-5:medium --use cod
 ```
 
 A tuple on a node outside the bot's allowed nodes is refused.
+
+**Per channel.** `--match channel=axe_chat|telegram|background` matches a bot's
+runs by where the conversation is. With `bot=<name>` it is that bot's; alone,
+every bot's. This runs `ops`'s axe chat on `mac` while it can, else on `vm`, and
+keeps its Telegram and background runs on `vm`:
+
+```sh
+axe rule add --match bot=ops --match channel=axe_chat --use mac/claude-1 --use vm/claude-1
+axe rule add --match bot=ops --match channel=telegram --use vm/claude-1
+axe rule add --match bot=ops --match channel=background --use vm/claude-1
+axe rule explain --bot ops --channel axe_chat
+```
+
+A rule with both keys beats `bot=ops` alone (more keys win); `bot=ops` and
+`channel=telegram` alone tie, so `--priority`, then the newer rule, decides.
+A bot's primary and backup (`axe bot set --agent`, `--backup`) edit only its
+bare `bot=ops` rule. `axe rule explain --bot ops` with no `--channel` shows that
+rule and names the channel rules beside it; `--context telegram:<chat_id>`
+shows one context's next run. Before going back to an axe release without this
+key, remove the `channel=` rules: it cannot read them.
+
 `axe rule explain --bot ops` lists every tuple with its status and the
 chosen one ([Tuple routing](architecture.md)).
 

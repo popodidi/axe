@@ -1347,3 +1347,68 @@ fn bot_multi_hop_rule_failover_precedence_stickiness_and_no_spillover() {
         "harness rule entry should stay sticky on session_agent codex-2"
     );
 }
+
+/// A node that polls picks each ready context on its own channel's rule:
+/// two contexts of one bot, claimed in one pass, run on different harnesses.
+#[test]
+fn a_polling_node_picks_each_context_by_its_channel() {
+    let rig = Rig::new();
+    rig.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "bot=b",
+        "--use",
+        "claude-code:sonnet",
+    ]);
+    rig.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "bot=b",
+        "--match",
+        "channel=telegram",
+        "--use",
+        "codex:gpt-5",
+    ]);
+    rig.add_bot("claude-1");
+    for context in ["background", "telegram:42"] {
+        rig.ok(&[
+            "bot",
+            "wake",
+            "b",
+            "--now",
+            "--note",
+            "x",
+            "--context",
+            context,
+        ]);
+    }
+    rig.dispatch_once();
+    let log = rig.ok(&["bot", "log", "b", "--full", "--json"]);
+    let events: Vec<Value> = serde_json::from_str(&log).unwrap();
+    let mut picks: Vec<(String, String)> = events
+        .iter()
+        .filter(|e| e["kind"] == "run_start")
+        .map(|e| serde_json::from_str::<Value>(e["body"].as_str().unwrap()).unwrap())
+        .map(|b| {
+            let s = |k: &str| b[k].as_str().unwrap_or("").to_string();
+            (s("rule"), s("agent"))
+        })
+        .collect();
+    picks.sort();
+    let at = |rule: &str| {
+        picks
+            .iter()
+            .find(|(r, _)| r.ends_with(rule))
+            .unwrap_or_else(|| panic!("no run by {rule}: {picks:?}"))
+            .1
+            .clone()
+    };
+    assert_eq!(picks.len(), 2, "{picks:?}");
+    assert_eq!(at("(bot=b)"), "claude-1", "{picks:?}");
+    assert!(
+        at("(bot=b,channel=telegram)").starts_with("codex-"),
+        "{picks:?}"
+    );
+}

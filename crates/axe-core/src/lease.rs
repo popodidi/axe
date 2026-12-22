@@ -474,7 +474,9 @@ pub fn ready_of(conn: &Connection, now_ms: i64, tasks: bool, bots: bool) -> Resu
         if free <= 0 {
             continue;
         }
-        let plan = crate::placement::for_bot(conn, &name)?;
+        // One plan per channel: `channel=` rules place each on its own.
+        let mut plans: std::collections::BTreeMap<Option<&str>, crate::placement::Plan> =
+            std::collections::BTreeMap::new();
         for key in crate::bot::ready_contexts_ms(conn, &name, now_ms)? {
             if free <= 0 {
                 break;
@@ -486,10 +488,19 @@ pub fn ready_of(conn: &Connection, now_ms: i64, tasks: bool, bots: bool) -> Resu
                 continue;
             }
             free -= 1;
+            let channel = crate::bot_context::channel_of(&key);
+            let plan = match plans.get(&channel) {
+                Some(p) => p.clone(),
+                None => {
+                    let p = crate::placement::for_bot(conn, &name, channel)?;
+                    plans.insert(channel, p.clone());
+                    p
+                }
+            };
             out.push(Ready {
                 kind: BOT,
                 work: ctx.to_string(),
-                plan: crate::placement::for_context(conn, plan.clone(), ctx, now_ms)?,
+                plan: crate::placement::for_context(conn, plan, ctx, now_ms)?,
                 subject: name.clone(),
                 body: json!({"bot": name, "context": key}),
             });

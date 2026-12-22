@@ -163,6 +163,49 @@ pub fn parse_key(key: &str) -> Result<(&'static str, Option<i64>)> {
     bail!("unknown context {key:?}: use background, telegram:<chat_id> or axe_chat:<chat>")
 }
 
+/// The channel of context `key` (`rule::CHANNELS`); `None` for a malformed key.
+pub fn channel_of(key: &str) -> Option<&'static str> {
+    parse_key(key).ok().map(|(c, _)| c)
+}
+
+/// The key of bot `bot`'s context whose undelivered wake is due first, if
+/// any: the run its bot-wide views (a held wake) are about.
+pub fn next_queued(conn: &Connection, bot: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT c.context_key FROM bot_wakes w JOIN bot_contexts c ON c.id=w.context_id
+               JOIN bots b ON b.id=c.bot_id
+              WHERE b.name=?1 AND w.run_id IS NULL
+              ORDER BY julianday(w.due_at), w.id LIMIT 1",
+            [bot],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// The context of bot `bot` that node `node` asks about without naming it
+/// (a node from before `channel=` rules): the one offered to it now, else
+/// the one it would claim next.
+pub fn asked_by(conn: &Connection, bot: &str, node: &str, now_ms: i64) -> Result<Option<String>> {
+    let offered: Option<String> = conn
+        .query_row(
+            "SELECT c.context_key FROM work_leases l
+               JOIN bot_contexts c ON l.work_kind='bot_context' AND l.work_id=CAST(c.id AS TEXT)
+               JOIN bots b ON b.id=c.bot_id
+              WHERE b.name=?1 AND 'node:' || l.node_id=?2 AND c.live_run_id IS NULL
+              ORDER BY l.fence_token LIMIT 1",
+            params![bot, node],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match offered {
+        Some(k) => Ok(Some(k)),
+        None => Ok(crate::bot::ready_contexts_ms(conn, bot, now_ms)?
+            .into_iter()
+            .next()),
+    }
+}
+
 /// Bot `bot`'s context named by `key`: a key ([`parse_key`]), or
 /// `telegram` for its Telegram chat (its home context when that is one, else
 /// the Telegram context that ran last).

@@ -235,7 +235,7 @@ export const ready = (r: RuntimeReport) => !r.pending && r.state === "ok";
 /** A selection rule (`GET /api/rules`, `rule::Rule`). */
 export type Rule = {
   id: number;
-  match: Partial<Record<"workload" | "repo" | "goal" | "label" | "bot" | "owner", string>>;
+  match: Partial<Record<"workload" | "repo" | "goal" | "label" | "bot" | "owner" | "channel", string>>;
   /**
    * Its entries in order: `node` names a node id for one (node, runtime)
    * tuple (`harness` is then a runtime name, or a harness on that node);

@@ -874,3 +874,78 @@ fn multi_hop_bot_rules_delegated_runtime_scope_explain_and_migrate() {
     );
     assert_eq!(st, 200, "delegated rm: {removed}");
 }
+
+/// A bot's `bot=<itself>` rule may add `channel=`: it adds and removes its
+/// own (and the owner's for its area), never another bot's nor one for
+/// every bot's runs on a channel.
+#[test]
+fn bots_manage_only_their_own_channel_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    seed_bot(&s.db, "x");
+    seed_bot(&s.db, "y");
+    report(&s, json!([rt("claude-1", "claude-code", "ok")]));
+    let ch = |bot: &str, c: &str| json!({"bot": bot, "channel": c});
+
+    let (code, mine) = add_as(&s, "bot:x", ch("x", "axe_chat"), &["claude-code"]);
+    assert_eq!(code, 200, "{mine}");
+    assert_eq!(mine["owner"], "bot:x", "{mine}");
+    let listed = s.ok(&["rule", "list"]);
+    assert!(listed.contains("match bot=x,channel=axe_chat"), "{listed}");
+    let tuple = [serde_json::to_value(axe::rule::Use::rule_entry("d2/claude-1")).unwrap()];
+    let (code, v) = post_as(
+        &s,
+        "bot:x",
+        "/api/rules",
+        json!({"rule": {"match": ch("x", "telegram"), "use": tuple}}),
+    );
+    assert!((400..500).contains(&code), "not its node: {code} {v}");
+    for m in [
+        ch("y", "axe_chat"),
+        json!({"channel": "axe_chat"}),
+        json!({"bot": "x", "channel": "axe_chat", "repo": "r"}),
+    ] {
+        let (code, v) = add_as(&s, "bot:x", m.clone(), &["claude-code"]);
+        assert_eq!(code, 403, "{m}: {v}");
+    }
+    let owner = |matches: &[&str]| {
+        let mut a = vec!["rule", "add", "--use", "claude-code"];
+        a.extend(matches.iter().flat_map(|m| ["--match", *m]));
+        s.run(&a)
+    };
+    assert!(!owner(&["bot=x", "channel=slack"]).status.success());
+
+    // Removal: y may not; x removes its own and the owner's for it.
+    let rm = |who: &str, id: &Value| as_(&s, who, &["rule", "rm", &id.to_string()]);
+    let (ok, out) = rm("bot:y", &mine["id"]);
+    assert!(!ok && out.contains("outside its own area"), "{out}");
+    let added = |matches: &[&str]| {
+        let o = owner(matches);
+        assert!(o.status.success(), "{o:?}");
+        json!(rule_id(&String::from_utf8_lossy(&o.stdout)))
+    };
+    let owners = added(&["bot=x", "channel=telegram"]);
+    let every = added(&["channel=background"]);
+    for id in [&mine["id"], &owners] {
+        let (ok, out) = rm("bot:x", id);
+        assert!(ok, "{out}");
+    }
+    let (ok, out) = rm("bot:x", &every);
+    assert!(!ok, "{out}");
+
+    // `bot.runtime` on y covers y's channel rules, as its bare rule.
+    s.ok(&[
+        "iam",
+        "grant",
+        "bot:x",
+        "--perm",
+        "bot.runtime",
+        "--on",
+        "bot:y",
+    ]);
+    let (code, v) = add_as(&s, "bot:x", ch("y", "axe_chat"), &["claude-code"]);
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(v["owner"], "bot:y", "{v}");
+    let (ok, out) = rm("bot:x", &v["id"]);
+    assert!(ok, "{out}");
+}

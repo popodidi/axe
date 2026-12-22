@@ -122,18 +122,19 @@ impl Dispatcher {
         else {
             return Ok("unsupported");
         };
-        let (config, pick) = self.bot_pick(name)?;
+        let held = format!("{name} {context}");
+        let (config, pick) = self.bot_pick(name, Some(context))?;
         let pick = match pick {
             Ok(p) => {
-                if self.bots_held.remove(name).is_some() {
-                    axe_core::info!("axe node: bot {name}: runtime {} healthy; running", p.agent);
+                if self.bots_held.remove(&held).is_some() {
+                    axe_core::info!("axe node: bot {held}: runtime {} healthy; running", p.agent);
                 }
                 p
             }
             Err(NoPick::Unhealthy { note, .. } | NoPick::Missing(note)) => {
-                if self.bots_held.get(name) != Some(&note) {
-                    axe_core::info!("axe node: bot {name} held: {note}");
-                    self.bots_held.insert(name.to_string(), note);
+                if self.bots_held.get(&held) != Some(&note) {
+                    axe_core::info!("axe node: bot {held} held: {note}");
+                    self.bots_held.insert(held, note);
                 }
                 return Ok("runtime_unhealthy");
             }

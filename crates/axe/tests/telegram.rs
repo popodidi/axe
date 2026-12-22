@@ -9642,7 +9642,7 @@ fn telegram_recovery_rule_precedence_and_isolation() {
     );
 
     // RuntimeConfig::with("codex-1", "codex", &[]) yields None (no Claude model leakage).
-    let layers = axe_core::runtime_config::Layers::of_bot(&tg.db(), "cos").unwrap();
+    let layers = axe_core::runtime_config::Layers::of_bot(&tg.db(), "cos", None).unwrap();
     let limits = axe_core::runtime_config::Limits {
         max_runs: 1,
         max_resumes: None,

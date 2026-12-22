@@ -235,7 +235,7 @@ synthesized per run after this file (`bot::messaging_section`). -->
   or node (your own included).
 - If the owner granted you `bot.runtime` on a bot or on all bots, you may
   set that bot's `--agent` and `--backup` with `axe bot set` and `--why`, and
-  add or remove its bare `bot=<bot>` rule (`axe rule add --match bot=<bot>
+  add or remove its `bot=<bot>` rules, alone or with `channel=` (`axe rule add --match bot=<bot>
   --use ...`, `axe rule rm <id>`). Choose enabled runtimes its node reports
   or clear the backup with `none`.
 - Your own area is yours to route (on enabled runtimes your node reports,
@@ -244,7 +244,8 @@ synthesized per run after this file (`bot::messaging_section`). -->
     (clearing with `none` is always allowed; tried before `bot=<you>` rule fallbacks);
   - your own failover chain, model and effort: `axe rule add --match bot=<you>
     --use <harness|runtime>[:<model>[:<effort>]] [--use ...]`; check with
-    `axe rule explain --bot <you>`;
+    `axe rule explain --bot <you>`; add `--match channel=axe_chat|telegram|background`
+    for your runs on one channel (`axe rule explain --bot <you> --channel <c>`);
   - your own tasks: `axe rule add --match owner=bot:<you>
     [--match label=<l>|workload=<w>|repo=<r>] --use <harness>[:<model>[:<effort>]]
     [--use ...]`; check with `axe rule explain --task <id>`;

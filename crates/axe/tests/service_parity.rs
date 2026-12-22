@@ -7,7 +7,7 @@ mod common;
 use std::sync::{Mutex, MutexGuard};
 
 use axe_core::iam;
-use axe_service::{Caller, Host, Reply, Request, Service, ServiceError};
+use axe_service::{Caller, ExplainOn, Host, Reply, Request, Service, ServiceError};
 use serde_json::{json, Value};
 
 struct NoopChatSink;
@@ -61,7 +61,12 @@ impl Host for Db {
     ) -> Result<Vec<Value>, ServiceError> {
         Ok(vec![])
     }
-    fn runtime_config(&self, _: Option<i64>, _: Option<&str>) -> Result<Value, ServiceError> {
+    fn runtime_config(
+        &self,
+        _: Option<i64>,
+        _: Option<&str>,
+        _: ExplainOn,
+    ) -> Result<Value, ServiceError> {
         Err(ServiceError::bad_request("not in this test"))
     }
     fn check_agent(&self, _: Option<&str>, _: Option<&str>) -> Result<(), ServiceError> {

@@ -355,11 +355,17 @@ pub(super) fn migrate_plan(
             if b.archived || b.node.as_deref() != Some(principal.as_str()) {
                 continue;
             }
-            let layers = Layers::of_bot(&conn, &b.name)?;
-            out.push((
-                b,
-                RuntimeConfig::resolve(&layers, Limits::of(&st.cfg, &[], None)),
-            ));
+            let layers = Layers::of_bot(&conn, &b.name, None)?;
+            let mut config = RuntimeConfig::resolve(&layers, Limits::of(&st.cfg, &[], None));
+            // What its own `channel=` rules name moves with it too.
+            for r in crate::rule::channel_rules(&conn, &b.name)? {
+                for u in r.uses {
+                    if r.matcher.bot.is_some() && !config.uses.contains(&u) {
+                        config.uses.push(u);
+                    }
+                }
+            }
+            out.push((b, config));
         }
         out
     };

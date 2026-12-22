@@ -50,7 +50,7 @@ mod tunnel_ops;
 
 pub use caller::{Caller, Class, Work};
 pub use error::ServiceError;
-pub use host::{Host, Service};
+pub use host::{ExplainOn, Host, Service};
 pub use op::{encode_segment, Body, Op, OpKind, Reply, Request, Route};
 
 /// Every operation the service layer serves, grouped by noun.

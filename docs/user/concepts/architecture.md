@@ -125,7 +125,8 @@ rule: `task use (codex:gpt-5) > rule:1 (default)`.
 with the use layer's source. Stored rules can [prefer an exact runtime](runtimes.md)
 by giving its name in place of a harness in `--use`. The use layer on a task,
 routine, wake or schedule still names harnesses.
-A rule matches workload, repo, goal, label, bot and owner; a bot sees only `--use` rules that name it. A `use` entry's model may be
+A rule matches workload, repo, goal, label, bot, owner and channel; a bot sees only rules that name it (`bot=`) or a channel.
+`channel=axe_chat|telegram|background` matches a bot run by the channel of its context, with `bot=<name>` for one bot's runs there or alone for every bot's; tasks have no channel, so it goes with none of the task-only keys. Each ready context is placed by its own channel's rule (`lease::ready_of`), so one bot's contexts may run on different nodes at once. A `use` entry's model may be
 `provider/model`, which runs only on a runtime with that provider's login
 (see [Runtimes](runtimes.md)). The node imports the config's
 deprecated `[defaults]`/`[[rule]]` agent lists once

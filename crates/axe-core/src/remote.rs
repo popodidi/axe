@@ -426,10 +426,21 @@ pub fn operation_to(
         "bot_ready" if !scope.claims_bots(&tx)? => json!([]),
         "bot_claim" if !scope.claims_bots(&tx)? => Value::Null,
         "bot_ready" => {
+            // With `contexts`, one `{bot, context}` per ready context: each
+            // is picked on its own (`channel=` rules). An older node gets
+            // the bots' names.
+            let contexts = b["contexts"] == true;
             let mut ready = Vec::new();
             for name in crate::bot::ready_ms(&tx, epoch_ms())? {
-                if scope.lists(&node_bind::allowed(&tx, &name)?) {
-                    ready.push(name);
+                if !scope.lists(&node_bind::allowed(&tx, &name)?) {
+                    continue;
+                }
+                if !contexts {
+                    ready.push(json!(name));
+                    continue;
+                }
+                for key in crate::bot::ready_contexts_ms(&tx, &name, epoch_ms())? {
+                    ready.push(json!({"bot": name, "context": key}));
                 }
             }
             json!(ready)
@@ -675,11 +686,24 @@ pub fn operation_to(
         // (`runtime_config`); the node resolves and applies health.
         // Stage 2 on the asking node (`node=` / `node-label=` rules).
         "runtime_layers" => match b["bot"].as_str() {
-            Some(bot) => json!(crate::runtime_config::Layers::of_bot_on(
-                &tx,
-                bot,
-                Some(&scope.node)
-            )?),
+            Some(bot) => {
+                let named = b["context"].as_str().map(String::from);
+                let key = match &named {
+                    Some(k) => Some(k.clone()),
+                    None => crate::bot_context::asked_by(&tx, bot, &scope.node, epoch_ms())?,
+                };
+                let channel = key.as_deref().and_then(crate::bot_context::channel_of);
+                let mut layers =
+                    crate::runtime_config::Layers::of_bot_on(&tx, bot, channel, Some(&scope.node))?;
+                // A node that names no context predates the `channel` match
+                // key and refuses a rule holding it; its list is enough.
+                if named.is_none() {
+                    if let Some(r) = layers.rule.as_mut() {
+                        r.matcher.channel = None;
+                    }
+                }
+                json!(layers)
+            }
             None => json!(crate::runtime_config::Layers::of_task_on(
                 &tx,
                 task()?,
