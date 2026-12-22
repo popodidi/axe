@@ -8,6 +8,7 @@
  * (single-node parity); the placement is read from `getPlacement` and has no
  * controls.
  */
+import { placementFrom } from "@axe-os/ui";
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
@@ -83,7 +84,7 @@ describe("bot placement in the status line", () => {
     const before = reads();
     act(() => api.emit({ type: "topics_changed", seq: 1, topics: ["node_samples"] }));
     api.nodes = api.nodes.map((n) => ({ ...n, connected: n.name === "mac" }));
-    const placement = api.placements.get("bot:cos")!;
+    const placement = placementFrom(api.placements.get("bot:cos"))!;
     api.placements.set("bot:cos", {
       ...placement,
       tuples: placement.tuples.map((x) => (x.node === "node:mac" ? { ...x, status: "live", chosen: x.tuple === "mac/claude-1" } : { ...x, status: "offline", chosen: false })),
