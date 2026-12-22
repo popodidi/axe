@@ -1,13 +1,14 @@
 /**
  * A multi-node bot's placement in the status line above the composer, read-
  * only (store doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md
- * §2.4, §6.2): the (node, runtime) tuples its next wake tries in order with
- * each one's status, the one it goes to now marked `now`. From
+ * §2.4, §6.2): the (node, runtime) tuple its next wake goes to now (the first
+ * when none is chosen) with its status, and on hover or keyboard focus a
+ * card with every tuple it tries in order (task 4334). From
  * `GET /api/runtime-config?bot=` (`getPlacement`), read again when the
  * fleet's states change. A bot on one node shows nothing (single-node parity).
  */
 import { useEffect, useState } from "react";
-import { NodeChain, nodeIdOf, placementFrom, type ChainNode, type PlacementView } from "@axe-os/ui";
+import { NodeChain, nodeIdOf, placementFrom, Tooltip, type ChainNode, type PlacementView } from "@axe-os/ui";
 import type { NodeSummary } from "../../shared/api-types";
 import { useAxe } from "../api";
 import { useHubBots, useHubNodes } from "../hub-client";
@@ -56,10 +57,24 @@ export function BotPlacement({ bot }: { bot: string }) {
   }, [api, bot, multi, fleetKey]);
   const s = placement?.bot === bot ? placement.s : null;
   if (!multi || !s || !s.tuples.length) return null;
+  const chain = chainOf(s, nodes);
+  const now = chain.find((n) => n.id === s.chosen) ?? chain[0];
+  const card = (
+    <span className={styles.card}>
+      <span className={styles.cardTitle}>Next wake tries</span>
+      <NodeChain list className={styles.cardChain} label={`${bot}'s next wake tries`} nodes={chain} chosen={s.chosen} />
+    </span>
+  );
+  // One wrapping row one line tall: when the tuple does not fit it drops out
+  // of view whole, never clipped mid-word.
   return (
     <span className={styles.placement} data-testid="bot-placement">
-      <span className={styles.on}>on</span>
-      <NodeChain className={styles.chain} label={`${bot}'s next wake tries`} nodes={chainOf(s, nodes)} chosen={s.chosen} />
+      <Tooltip content={card}>
+        <span className={styles.tuple} tabIndex={0} data-testid="bot-placement-now">
+          <span className={styles.on}>on</span>
+          <NodeChain className={styles.chain} label={`${bot}'s next wake`} nodes={[now]} chosen={s.chosen} />
+        </span>
+      </Tooltip>
     </span>
   );
 }

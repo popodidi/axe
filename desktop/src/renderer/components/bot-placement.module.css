@@ -1,10 +1,28 @@
-/* BotPlacement (bot-placement.tsx): the status line's node chain, caption size. */
+/* BotPlacement (bot-placement.tsx): the status line's running tuple, caption
+   size, and the hover/focus card with the whole chain. */
 .placement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  min-width: 0;
+  height: var(--lh-caption);
+  overflow: clip;
+}
+
+/* A zero-width first item, so the tuple wraps (out of view) when it does not
+   fit rather than overflowing on the first row. Clip, not hidden: a scroll
+   container would scroll (anchor) the wrapped tuple back into view. */
+.placement::before {
+  content: "";
+  height: var(--lh-caption);
+}
+
+.tuple {
   display: inline-flex;
   align-items: baseline;
   gap: var(--space-4px);
-  min-width: 0;
-  overflow: hidden;
+  border-radius: var(--radius-xs);
+  outline-offset: calc(-1 * var(--space-quarter));
 }
 
 .on {
@@ -14,5 +32,21 @@
 .chain {
   flex-wrap: nowrap;
   font-size: var(--text-label);
+  line-height: var(--lh-caption);
+}
+
+.card {
+  display: grid;
+  gap: var(--space-quarter);
+  padding: var(--space-quarter) 0;
+  white-space: normal;
+}
+
+.cardTitle {
+  color: var(--text-secondary);
+}
+
+.cardChain {
+  font-size: var(--text-caption);
   line-height: var(--lh-caption);
 }
