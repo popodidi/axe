@@ -44,7 +44,8 @@ routines. Nothing in code or in the dashboard is specific to one kind of bot.
 | bot run | One spawned agent process. At most one live run per context, up to `max_concurrent_runs` contexts at once |
 | bot event | Append-only audit: identity, conduct and notes diffs, lifecycle, renames, run start and end, security drops |
 
-A bot context is ready when `READY` in `crates/axe-core/src/bot.rs` holds.
+A bot context is ready when `CONTEXT_DUE` and its bot's `BOT_READY` in
+`crates/axe-core/src/bot.rs` hold.
 Elapsed time alone never starts a run, and sleeping means exiting: a bot with
 no schedules sleeps until something wakes it. Recurring work is a named
 schedule with one objective each, not a periodic heartbeat, because a wake
@@ -104,18 +105,14 @@ degradation: a Codex run log has no Claude `result` usage, so
 context-size rotation (below) does not retire Codex sessions; Codex
 compacts natively. Agents of no known harness without `bot_args` cannot run bots.
 
-A bot is long running, so it stays sticky on its primary runtime (`agent`),
-with an optional `--backup` override (`Bot::backup`, the latest `backup` event).
-When the primary is unhealthy, `Dispatcher::bot_pick` tries `--backup` first
-and then walks the matching `bot=<name>` rule's ordered `--use` entries
-(preferring the bot's last `session_agent` among healthy siblings, with no
-cross-harness spillover), returning to the primary in a fresh session once it
-is healthy; notes carry over. While the primary is healthy, a matching rule
-only sets its model and effort.
-`axe bot set <name> --agent <agent|runtime> --why W` switches the primary
-(refused during a live run): the session ends, so the next run starts fresh
-there, and notes, wakes and history stay (event `agent`). `--backup
-<runtime|none>` sets the backup; Telegram `/runtimes` has both as buttons.
+A bot runs on the first healthy runtime of its `bot=<name>` rule, its
+session's runtime first (`Dispatcher::bot_pick`); a run on another runtime
+starts a fresh session, and notes carry over. Its primary and backup are
+that rule's first runtimes (`rule::first_targets`), so
+`axe bot set <name> --agent <agent|runtime> --why W` (refused during a live
+run; the session ends, notes, wakes and history stay) and `--backup
+<runtime|none>` edit the rule (`rule::put_bot_target`); Telegram `/runtimes`
+has both as buttons. See [Runtimes](../user/concepts/runtimes.md).
 
 Compaction is native. Everything durable is on the server, so nothing is
 lost when a session summarizes. Because native compaction did not keep

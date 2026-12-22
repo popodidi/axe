@@ -225,8 +225,9 @@ new_axe doc set "$p" "$MIGRATE_DIR/doc.tmp" -m "$WHY"
    "$MIGRATE_DIR/blob.tmp"` (same bytes, same SHA-256).
 4. **Rules:** compare `rules.json` with `new_axe rule list --json` and add the
    missing ones: `new_axe rule add --match <key>=<value> --use
-   <harness>[:<model>[:<effort>]] --priority <n>` (`--default` for an empty
-   match).
+   <[node/]target[:model[:effort]]> --priority <n>` (`--default` for an empty
+   match). A `node/` entry names an old node id: use the new node's id from
+   `new_axe node list`.
 5. **Bots:** for each `bot-<name>.json`, write
    `jq '{name,agent,identity,conduct,notes,labels,nudge_after:"\(.nudge_after_seconds)s"}'`
    to a file and create it on your node. Add `--owner-only` when

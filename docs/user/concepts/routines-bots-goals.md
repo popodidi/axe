@@ -41,7 +41,7 @@ code gains no branches for them.
   long-running or scheduled processes the node runs, each owned by an active
   bot; commands, owners, API tokens and tunnels are on
   [Service](../primitives/service.md). The server stores the declarations;
-  the node the owning bot lives on runs them (`service::on_node`).
+  the node recorded on each service runs it (`service::node_of`).
   `[services]` in `config.rs` lists every knob and default. Routines stay
   server-side and create tasks.
 - **Goals** (`axe goal`, `goal.rs`, `goal_board.rs`) are durable outcomes

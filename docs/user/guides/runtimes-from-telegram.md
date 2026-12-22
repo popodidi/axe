@@ -97,11 +97,9 @@ handles every callback directly via the owner-authenticated `Axe::bot_edit`
 path (`Gateway::runtimes_press`):
 
 - **Scope:** changes only the current chat's bot (`primary` or `backup`, or
-  *Clear backup*). Setting a backup acts as an immediate override ahead of any
-  `bot=<name>` rule fallbacks; clearing it lets failover walk the `bot=<name>`
-  rule directly. Task routing rules, other bots, and any `bot=<name>` rule
-  stay intact (each rule entry sets model/effort when that runtime runs and
-  serves as a fallback hop when higher-priority runtimes are down).
+  *Clear backup*). Primary and backup are the first runtimes of the bot's
+  `bot=<name>` rule, so changing either edits that rule
+  (`rule::put_bot_target`); task routing rules and other bots stay intact.
 - **Ready runtimes and fresh node health:** pickers list only healthy runtimes
   on the bot's node. When the node report is stale (> 60 s old), switching is
   blocked with a *Refresh* button until a fresh report arrives. Confirmation

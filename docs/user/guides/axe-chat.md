@@ -232,7 +232,7 @@ transcribes it like a Telegram one and stores `flags.transcript` on the
 message, which the socket sends again as `message_updated`.
 Attachments are blobs uploaded first (`POST /api/blobs`); a message carries
 their `sha256`, `name`, `mime` and `size`. Routes are in
-`crates/axe-server/src/server/chat_api.rs`.
+`crates/axe-service/src/chat_ops.rs`.
 
 ## Live WebSocket
 

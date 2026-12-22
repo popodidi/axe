@@ -73,7 +73,7 @@ is not cut short by the read limit. Each wake and each run shows its context.
 A wake row shows its kind, due time, context, sender and delivery, then a
 one-line summary that wraps (three lines, then **Show more**):
 `lib/wake-summary.ts`. Message text, files and owner notes not sent from
-the portal stay out of it (`redact` in `crates/axe-server/src/server.rs`),
+the portal stay out of it (`redact_wakes` in `crates/axe-service/src/bot_ops.rs`),
 so those rows are summarised from metadata: *Photo from the owner · message
 #12*, *Pressed button t12_a on message #15*, *Text message from hlab-admin ·
 chat 1 · message #3*, *Note from the owner (its text stays in Telegram)*. A
@@ -92,5 +92,5 @@ Each action is a portal write: the read session's cookie, from the
 server's own pages only (`portal_write` and `same_origin` in
 `crates/axe-server/src/server.rs`), recorded as the owner. A write from
 another site, or with no `Origin`, gets 401. The allowed routes are the
-list in `portal_write`; a `PATCH /api/bots/{name}` may carry only `agent`
-(and `why`, `runtime_only_edit`).
+list in `portal_write`; a `PATCH /api/bots/{name}` body must pass
+`runtime_only_edit` or `move_only_edit`.

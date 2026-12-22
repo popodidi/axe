@@ -73,10 +73,10 @@ The picker asks **Where does your axe server run?** and offers two modes
 (`desktop/src/renderer/components/profile-setup.tsx`,
 `desktop/src/main/profile/profile-store.ts`):
 
-- **This Mac (Local):** starts a local `axe server` (default listen
-  `127.0.0.1:8790`) and local `axe node` under `launchd`, each in its own
-  directory under `~/Library/Application Support/Axe Desktop/profiles/<id>/`.
-  - If an `axe` server is already answering `/healthz` on `127.0.0.1:8790`, the
+- **This Mac (Local):** starts a local `axe server` (on the app's local
+  server port, see [Install](#1-download-and-install-the-dmg)) and local `axe node` under `launchd`,
+  each in its own directory under the app's data folder, `profiles/<id>/`.
+  - If an `axe` server is already answering `/healthz` on that port, the
     card says **Existing local server detected — attach without restarting**;
     Desktop attaches read-only and never stops or restarts it.
   - Otherwise it says **A server and a node on this Mac**.
