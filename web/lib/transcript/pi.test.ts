@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { pi } from "./pi";
+import { parsePiTranscript as pi } from "@axe-os/ui";
 import { fixture, lines } from "./test-lines";
 // pi-trial run 5399 (owner screenshot msg #7955), long strings trimmed.
 const run = fixture(readFileSync(`${__dirname}/fixtures/pi.jsonl`, "utf8"));

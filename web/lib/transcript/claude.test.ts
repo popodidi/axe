@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { claude as buildTranscript } from "./claude";
+import { parseClaudeTranscript as buildTranscript } from "@axe-os/ui";
 import { lines } from "./test-lines";
 const message = (content: unknown[], id = "m", type = "assistant") => ({
   type,

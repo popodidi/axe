@@ -338,10 +338,6 @@ const CSP =
 // against the app and is dropped.
 const resolvable = (url: string) => /^(https?:|data:|mailto:|#)/i.test(url.trim());
 
-export function safeHtml(html: string): string {
-  return prepareHtml(html, false).doc;
-}
-
 // The cleaned document and, when `toc` is asked for and the doc is long
 // enough, its contents with the scroll spy added.
 export function prepareHtml(html: string, toc: boolean): { doc: string; entries: TocEntry[] } {

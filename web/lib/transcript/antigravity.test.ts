@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { antigravity } from "./antigravity";
+import { parseAntigravityTranscript as antigravity } from "@axe-os/ui";
 import { fixture, lines } from "./test-lines";
 // agy-trial run 5331 plus a denied tool step (tt-ceo run 5236) and a
 // plain-text line agy printed, strings trimmed.
