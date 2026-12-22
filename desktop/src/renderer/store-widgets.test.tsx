@@ -122,7 +122,7 @@ describe("store widget convention", () => {
       label: "Ops Pulse",
       meta: "Widget · ops-pulse",
       rank: 0,
-      resource: { ref: "doc:p", kind: "doc", id: "p" },
+      resource: { ref: "widget:ops-pulse", kind: "doc", id: "p" },
       at: null,
     });
   });
