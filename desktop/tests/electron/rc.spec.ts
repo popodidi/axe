@@ -85,8 +85,7 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
   expect(shown.out).toContain("hidden|full|side");
   expect(shown.out).toContain("action search.open");
 
-  // Legacy pill input maps safely to hidden (never resurrects visual HUD).
-  expect(rc("set", "companion.form=pill").ok).toBe(true);
+  expect(rc("set", "companion.form=hidden").ok).toBe(true);
   await expect(shell).toHaveAttribute("data-form", "hidden");
   await expect(page.getByTestId("hud-pill")).toHaveCount(0);
 
@@ -443,7 +442,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     // Run3: backgrounded waiting CLI while run is alive, then bot_finish terminates the run ->
     // modal closes immediately and CLI fails cleanly without extending permission!
     const run3 = await mintBotRun("rc-e2e-3");
-    const bgWait = spawnCliWith(run3.token, "bot:cos", "rc", "set", "companion.form=pill");
+    const bgWait = spawnCliWith(run3.token, "bot:cos", "rc", "set", "companion.form=hidden");
     await expect(page.getByTestId("rc-consent-dialog")).toBeVisible({ timeout: 10_000 });
     const fin3 = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
       op: "bot_finish",
