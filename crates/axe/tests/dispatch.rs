@@ -1037,12 +1037,16 @@ cmd = ["{gone}"]
             log.contains(&format!("\"end_reason\":\"{reason}\"")),
             "{log}"
         );
+        assert!(
+            log.contains("dispatcher state in_progress -> escalated"),
+            "{log}"
+        );
     }
-    let blocked = db::Filter {
-        state: Some("blocked"),
+    let escalated = db::Filter {
+        state: Some("escalated"),
         ..Default::default()
     };
-    let q: Vec<i64> = db::list_tasks(&conn, &blocked)
+    let q: Vec<i64> = db::list_tasks(&conn, &escalated)
         .unwrap()
         .iter()
         .map(|t| t.id)

@@ -11,8 +11,8 @@ instructions, and replace them.
 
 | Old | New |
 |---|---|
-| `axe task claim --by NAME` | None: a node claims ready tasks and runs them (`axe node`, or `axe node --once` for one pass) |
+| CLI command `task claim --by NAME` | None: a node claims ready tasks and runs them (`axe node`, or `axe node --once` for one pass) |
 | `GET /api/overview` (operation `meta.overview`, MCP tool `meta_overview`) | `GET /api/tasks?state=blocked` and `?state=escalated`, `GET /api/runs?live=1`, `GET /api/bots`, `GET /api/admission` |
 
-`POST /api/claim` stays, so a v0.16 `axe task claim` still works against a
-v0.17 server.
+`POST /api/claim` stays, so the `task claim` command of a v0.16 CLI still
+works against a v0.17 server.
