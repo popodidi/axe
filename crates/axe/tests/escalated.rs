@@ -134,16 +134,6 @@ fn cli_api_filters_attention_and_resume() {
         .contains("esc-c"));
     let tasks = s.get("/api/tasks?state=escalated");
     assert_eq!(tasks.as_array().unwrap().len(), 3);
-    let ov = s.get("/api/overview");
-    assert_eq!(
-        ov["ops_queue"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|t| t["actionable"] == true)
-            .count(),
-        3
-    );
     s.ok(&["task", "set", "1", "--state", "pending"]);
     assert_eq!(
         s.get("/api/tasks?state=escalated")

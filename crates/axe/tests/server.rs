@@ -397,7 +397,6 @@ fn writes_and_reads_require_the_token() {
         "/api/tasks/1",
         "/api/tasks/1/events",
         "/api/runs",
-        "/api/overview",
         "/api/config",
         "/api/version",
         "/api/stream",
@@ -662,31 +661,6 @@ fn read_api_overview_sessions_cors_and_stream() {
         "done",
     ]);
 
-    // The ops queue is every blocked task.
-    let ov = srv.get("/api/overview");
-    assert_eq!(ov["running"], 0);
-    let ops: Vec<(i64, &str)> = ov["ops_queue"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| (t["id"].as_i64().unwrap(), t["state"].as_str().unwrap()))
-        .collect();
-    assert_eq!(ops, [(3, "blocked"), (4, "blocked")]);
-    let d = &ov["ops_queue"][1];
-    assert_eq!(d["blocked_by"], "owner");
-    assert_eq!(
-        d["blocker"],
-        "blocked: PR head moved\nresolver: ops\nresume: re-verify"
-    );
-    assert_eq!(ov["ops_queue"][0]["blocker"], Value::Null);
-    assert_eq!(
-        ov["counts"],
-        serde_json::json!([
-            {"state": "blocked", "count": 2},
-            {"state": "done", "count": 1},
-            {"state": "pending", "count": 2},
-        ])
-    );
     // Task filters select by state.
     let blocked: Vec<db::Task> =
         json_of(&srv.ok(&["task", "list", "--state", "blocked", "--json"]));

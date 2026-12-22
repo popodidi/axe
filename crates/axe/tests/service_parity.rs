@@ -1710,14 +1710,6 @@ fn s4b_runtimes_setup_owner_label_runs_meta_parity() {
         let d = dispatch(&host, &owner, "GET", path, json!({}));
         assert_eq!(h, d, "GET {path}");
     }
-    // Overview shares the same DB payload (admission comes from the host's in-memory view).
-    let (ho_s, mut ho_v) = http(&srv, common::TOKEN, "GET", "/api/overview", json!({}));
-    let (do_s, mut do_v) = dispatch(&host, &owner, "GET", "/api/overview", json!({}));
-    assert_eq!((ho_s, do_s), (200, 200));
-    ho_v["admission"] = Value::Null;
-    do_v["admission"] = Value::Null;
-    assert_eq!(ho_v, do_v);
-
     // Read endpoints backed by server runtime state return 200 over HTTP.
     for path in [
         "/api/runtimes",

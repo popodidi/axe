@@ -11433,38 +11433,6 @@
       }
     },
     {
-      "id": "meta.overview",
-      "kind": "read",
-      "summary": "Show instance overview with admission and bot summaries",
-      "http": {
-        "method": "GET",
-        "path": "/api/overview"
-      },
-      "outlets": {
-        "api": true,
-        "cli": false,
-        "call": true,
-        "mcp": true
-      },
-      "mcp_name": "meta_overview",
-      "annotations": {
-        "title": "meta.overview",
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "input_schema": {
-        "additionalProperties": true,
-        "properties": {},
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": true,
-        "type": "object"
-      }
-    },
-    {
       "id": "meta.view",
       "kind": "read",
       "summary": "Render a named owner view",

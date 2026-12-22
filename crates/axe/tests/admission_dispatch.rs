@@ -498,7 +498,6 @@ fn server_reports_live_readings_and_show_explains_resource_wait() {
     assert_eq!(disk["pause"], "< 1048576 GiB free");
     assert_eq!(a["thresholds"]["disk_resume_above_gib"], 1048577.0);
     assert_eq!(a["signals"][1]["name"], "memory");
-    assert_eq!(s.get("/api/overview")["admission"]["enabled"], true);
 
     let show = s.ok(&["task", "show", &id]);
     assert!(

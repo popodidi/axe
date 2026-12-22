@@ -7383,26 +7383,6 @@
         "idempotentHint": true,
         "openWorldHint": false,
         "readOnlyHint": true,
-        "title": "meta.overview"
-      },
-      "description": "Show instance overview with admission and bot summaries",
-      "inputSchema": {
-        "additionalProperties": true,
-        "properties": {},
-        "type": "object"
-      },
-      "name": "meta_overview",
-      "outputSchema": {
-        "additionalProperties": true,
-        "type": "object"
-      }
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true,
         "title": "meta.view"
       },
       "description": "Render a named owner view",

@@ -1,8 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 import type { StatsRun } from "../lib/stats";
-// Read-only API fixture for the desk: an ops queue, live and ended runs,
-// per-state counts, and a spec that exercises compact Markdown.
+// Read-only API fixture for the desk: live and ended runs, and a spec that
+// exercises compact Markdown.
 const spec = `## Outcome
 
 The dashboard opens on one **Overview** desk page.
@@ -73,45 +73,12 @@ export const runs = [
     session_id: "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
   },
 ];
-// Block notes for the ops queue (`/api/overview` `ops_queue`), by task id.
-const blockers: Record<number, [string, string]> = {
-  1: ["dispatcher", "max_runs exceeded (20 >= 20)"],
-  2: ["agent", "ESCALATE tier=high ceiling=medium: needs approval"],
-  7: ["agent", "PR head moved since last review"],
-  22: ["ops", "human must confirm scope"],
-};
 type FixtureTask = (typeof tasks)[number] & {
   owner?: string | null;
   status?: string;
   not_before?: string | null;
   waiting_on?: number[];
 };
-// Mirrors the server: stored blocked is an actionable hold; a pending task with
-// unfinished prerequisites is a dependency wait without block context.
-const queueOf = (list: FixtureTask[]) =>
-  list
-    .filter((t) => ["blocked", "escalated"].includes(t.status || t.state))
-    .map((t) =>
-      ["blocked", "escalated"].includes(t.state)
-        ? {
-            ...t,
-            kind: "hold",
-            actionable: true,
-            blocked_by: blockers[t.id]?.[0] ?? null,
-            blocked_at: t.updated_at,
-            blocker: blockers[t.id]
-              ? `blocked: ${blockers[t.id][1]}\nresolver: ops: decide\nresume: axe task set ${t.id} --state pending`
-              : null,
-          }
-        : {
-            ...t,
-            kind: "dependency",
-            actionable: false,
-            blocked_by: null,
-            blocked_at: null,
-            blocker: null,
-          },
-    );
 /**
  * Fan-in: #22 (manual hold) and #23 wait on #21; #22 also needs done #20.
  * With `finished`, #21 is done: #23 becomes ready, #22 keeps its hold.
@@ -173,10 +140,6 @@ export function depTasks(finished = false) {
     },
   ];
 }
-export const counts = tasks.map((t) => ({
-  state: t.state,
-  count: 1,
-}));
 // Enough tasks for a second list page.
 export const manyTasks = [
   ...tasks,
@@ -237,8 +200,6 @@ export async function mockDesk(page: Page, list: FixtureTask[] = tasks) {
           ? serverVersion
         : url.pathname === "/api/stats/history"
           ? { events: [], routines: [], runs: [] }
-          : url.pathname === "/api/overview"
-          ? { counts, ops_queue: queueOf(list), running: 1 }
           : url.pathname === "/api/runs"
             ? url.searchParams.get("task")
               ? runs.filter(

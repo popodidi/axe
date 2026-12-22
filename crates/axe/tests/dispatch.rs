@@ -842,7 +842,7 @@ resource = {{ "service.namespace" = "orchid", "deployment.environment" = "prod-v
             assert_eq!(&sid, prev, "resume keeps the session");
         }
         session_id = Some(sid.clone());
-        assert_eq!(srv.get("/api/overview")["running"], 1);
+        assert_eq!(srv.get("/api/runs?live=1").as_array().unwrap().len(), 1);
         let session = srv.get(&format!("/api/sessions/{sid}"));
         assert_eq!(
             (&session["task_id"], &session["agent"]),
@@ -1038,13 +1038,16 @@ cmd = ["{gone}"]
             "{log}"
         );
     }
-    let ov = db::overview(&conn).unwrap();
-    let q: Vec<i64> = ov.ops_queue.iter().map(|q| q.task.id).collect();
-    assert_eq!(q, [hang, bad, sig, gone]);
-    assert!(ov
-        .ops_queue
+    let blocked = db::Filter {
+        state: Some("blocked"),
+        ..Default::default()
+    };
+    let q: Vec<i64> = db::list_tasks(&conn, &blocked)
+        .unwrap()
         .iter()
-        .all(|q| q.blocked_by.as_deref() == Some("dispatcher")));
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(q, [hang, bad, sig, gone]);
 }
 
 /// A session that hands its task back (here a timed wait) and writes its

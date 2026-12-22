@@ -357,19 +357,6 @@ fn dependency_completion_and_removal_never_clear_other_holds() {
         );
     }
     assert_eq!(claim(&mut conn), None);
-    let q = db::overview(&conn).unwrap().ops_queue;
-    let kinds: Vec<(i64, &str, bool)> = q
-        .iter()
-        .map(|i| (i.task.id, i.kind.as_str(), i.actionable))
-        .collect();
-    assert_eq!(
-        kinds,
-        [
-            (manual, "hold", false),
-            (approval, "hold", false),
-            (failed, "hold", false)
-        ]
-    );
     // Explicit resolution resumes each.
     set_state(&mut conn, manual, "pending");
     assert_eq!(claim(&mut conn), Some(manual));
@@ -425,16 +412,13 @@ fn pending_in_progress_and_approval_cannot_bypass_prerequisites() {
         ("pending", "blocked")
     );
     assert_eq!(claim(&mut conn), None);
-    let q = db::overview(&conn).unwrap().ops_queue;
-    assert!(q
-        .iter()
-        .all(|i| i.kind == "dependency" && !i.actionable && i.task.waiting_on == [a]));
-    assert_eq!(q.len(), 2);
+    for id in [held, approved] {
+        assert_eq!(get(&conn, id).waiting_on, [a]);
+    }
 
     set_state(&mut conn, a, "done");
     assert_eq!(claim(&mut conn), Some(held));
     assert_eq!(claim(&mut conn), Some(approved));
-    assert!(db::overview(&conn).unwrap().ops_queue.is_empty());
 }
 
 #[test]
@@ -598,9 +582,6 @@ fn list_and_counts_use_the_derived_status() {
     };
     assert_eq!(list(&conn, "pending"), [a]);
     assert_eq!(list(&conn, "blocked"), [waiting, held]);
-    let counts = db::overview(&conn).unwrap().counts;
-    let c: Vec<(&str, i64)> = counts.iter().map(|c| (c.state.as_str(), c.count)).collect();
-    assert_eq!(c, [("blocked", 2), ("pending", 1)]);
 }
 
 mod common;
@@ -701,34 +682,6 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     let none = srv.run(&["task", "claim", "--by", "w3"]);
     assert_eq!(none.status.code(), Some(1));
 
-    // Overview distinguishes the actionable hold from the dependency-only wait.
-    let ov = srv.get("/api/overview");
-    let q: Vec<(i64, String, bool)> = ov["ops_queue"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| {
-            (
-                i["id"].as_i64().unwrap(),
-                i["kind"].as_str().unwrap().to_string(),
-                i["actionable"].as_bool().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        q,
-        [(c, "hold".into(), false), (d, "dependency".into(), false)]
-    );
-    assert_eq!(ov["ops_queue"][1]["waiting_on"], serde_json::json!([a]));
-    assert_eq!(
-        ov["ops_queue"][0]["blocker"]
-            .as_str()
-            .unwrap()
-            .lines()
-            .next(),
-        Some("blocked: owner must confirm scope")
-    );
-
     // API errors: invalid ids, self edges, cycles, and unsafe active edits are 400s.
     let post = |path: &str, body: &str| -> (u16, String) {
         match ureq::post(&format!("{}{path}", srv.url))
@@ -825,9 +778,6 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     assert_eq!(id(srv.ok(&["task", "claim", "--by", "w4"])), d);
     let none = srv.run(&["task", "claim", "--by", "w5"]);
     assert_eq!(none.status.code(), Some(1));
-    let ov = srv.get("/api/overview");
-    assert_eq!(ov["ops_queue"].as_array().unwrap().len(), 1);
-    assert_eq!(ov["ops_queue"][0]["kind"], "hold");
 
     // Explicitly resolve the hold; C is claimed exactly once.
     srv.ok(&[
