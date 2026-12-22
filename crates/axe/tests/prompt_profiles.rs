@@ -309,11 +309,12 @@ fn register_reports_the_portal_and_tunnels() {
             "protocol": axe::version::PROTOCOL,
             "min_protocol": axe::version::MIN_PROTOCOL,
             "relay_ids": true,
+            "run_settle": true,
         }),
         "{reply}"
     );
     let info = ServerInfo::from_register(&reply);
-    assert!(info.control_plane && info.tunnels);
+    assert!(info.control_plane && info.tunnels && info.run_settle);
     assert_eq!(info.build, Some(axe::version::build()));
     assert_eq!(info.protocol, axe::version::PROTOCOL);
     drop(srv);
