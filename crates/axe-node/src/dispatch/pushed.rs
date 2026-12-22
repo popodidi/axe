@@ -127,13 +127,16 @@ impl Dispatcher {
         let pick = match pick {
             Ok(p) => {
                 if self.bots_held.remove(&held).is_some() {
-                    axe_core::info!("axe node: bot {held}: runtime {} healthy; running", p.agent);
+                    axe_core::info!(
+                        "axe node: bot {name}: runtime {} healthy; running (context {context})",
+                        p.agent
+                    );
                 }
                 p
             }
             Err(NoPick::Unhealthy { note, .. } | NoPick::Missing(note)) => {
                 if self.bots_held.get(&held) != Some(&note) {
-                    axe_core::info!("axe node: bot {held} held: {note}");
+                    axe_core::info!("axe node: bot {name} held: {note} (context {context})");
                     self.bots_held.insert(held, note);
                 }
                 return Ok("runtime_unhealthy");

@@ -277,6 +277,9 @@ impl Dispatcher {
                 Some(c) => format!("{name} {c}"),
                 None => name.clone(),
             };
+            let shown = context
+                .as_ref()
+                .map_or_else(String::new, |c| format!(" (context {c})"));
             if !self.bot_slot_free() {
                 break;
             }
@@ -291,7 +294,7 @@ impl Dispatcher {
                 Ok(p) => {
                     if self.bots_held.remove(&held).is_some() {
                         axe_core::info!(
-                            "axe node: bot {held}: runtime {} healthy; running",
+                            "axe node: bot {name}: runtime {} healthy; running{shown}",
                             p.agent
                         );
                     }
@@ -303,7 +306,7 @@ impl Dispatcher {
                 // failures pause it. It runs once the runtime is added.
                 Err(NoPick::Unhealthy { note, .. } | NoPick::Missing(note)) => {
                     if self.bots_held.get(&held) != Some(&note) {
-                        axe_core::info!("axe node: bot {held} held: {note}");
+                        axe_core::info!("axe node: bot {name} held: {note}{shown}");
                         self.bots_held.insert(held, note);
                     }
                     continue;
