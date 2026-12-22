@@ -260,7 +260,8 @@ capability `chat_ws_topics`, requiring `stats.read` like `GET /api/stream`)
 also multiplexes `{"type":"topics_changed","seq":N,"topics":[...]}` frames
 onto the socket so clients such as Axe Desktop can refresh bots, nodes,
 runtimes and forms on demand instead of polling; sockets without `?topics=1`
-never receive them. Without `after` it starts from the
+never receive them. With `&node_samples=1` (capability `node_samples_topic`)
+CPU and memory samples are named `node_samples` instead of `node`. Without `after` it starts from the
 newest message. Message ids are global, so messages come once each, in id
 order, with no gaps. A client that falls behind is closed with code
 `4000`: reconnect with `after=` the last id you got and reload the chat

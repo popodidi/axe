@@ -29,8 +29,10 @@ pub const PROTOCOL: u32 = 3;
 /// and a `client_version` beside every `client` (`client_version`: a
 /// button press may name it), remote control of a client that connects
 /// the chat WebSocket with `?rc=1` (`rc`: the `rc_*` frames, envelope level 1),
-/// and server-side `kind` filtering on `GET /api/chats` (`chat_kind_filter`).
-pub const CAPABILITIES: [&str; 8] = [
+/// server-side `kind` filtering on `GET /api/chats` (`chat_kind_filter`), and
+/// node samples on their own topic (`node_samples_topic`,
+/// `?topics=1&node_samples=1`; without it they arrive as `node`).
+pub const CAPABILITIES: [&str; 9] = [
     "chat_ws_user",
     "chat_ws_topics",
     "chat_threads",
@@ -39,6 +41,7 @@ pub const CAPABILITIES: [&str; 8] = [
     "rc",
     "client_version",
     "chat_kind_filter",
+    "node_samples_topic",
 ];
 
 /// The oldest node or CLI protocol level the server still serves; below it,

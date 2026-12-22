@@ -1262,6 +1262,17 @@ fn the_cost_endpoint_applies_filters_and_rejects_bad_breakdowns() {
     let local: Value = get("&tz=Asia%2FTaipei").unwrap().into_json().unwrap();
     assert_eq!(local["series"]["buckets"].as_array().unwrap().len(), 5);
     assert_eq!(get("&tz=Mars%2FOlympus").err(), Some(true));
+    // Reused as is, and never for another request.
+    let again: Value = get("&tz=Asia%2FTaipei").unwrap().into_json().unwrap();
+    assert_eq!(again, local);
+    let bots: Value = get("&tz=Asia%2FTaipei&source=bot")
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(
+        (&local["total"]["runs"], &bots["total"]["runs"]),
+        (&json!(8), &json!(2))
+    );
 }
 
 #[test]
@@ -2075,4 +2086,90 @@ fn a_label_breakdown_counts_tasks_per_label_and_mixed_bots_once() {
         },
     );
     assert_eq!(cost_of(&owner), 0.5);
+}
+
+/// A Cost report is reused until a run ends, its usage is recorded or a
+/// task finishes; notes and running work do not rebuild it.
+#[test]
+fn a_cost_report_is_reused_until_a_run_ends_or_a_task_finishes() {
+    let (_d, c) = open();
+    cost_fixture(&c);
+    let cache = usage::CostCache::default();
+    let builds = std::cell::Cell::new(0);
+    // Whether asking for `key` built the report anew; it always equals one.
+    let built = |key: &str, until: i64| -> bool {
+        let n = builds.get();
+        let fresh = || {
+            builds.set(builds.get() + 1);
+            usage::cost_stats(&c, DAY0, until, Some(1), &CostQuery::default())
+        };
+        let v = cache.report(&c, key.into(), until, fresh).unwrap();
+        let now = usage::cost_stats(&c, DAY0, until, Some(1), &CostQuery::default()).unwrap();
+        assert_eq!(v, now, "{key}");
+        builds.get() > n
+    };
+    assert!(built("5d", WINDOW_END));
+    assert!(!built("5d", WINDOW_END));
+    assert!(built("4d", WINDOW_END - 86_400), "its own range");
+    assert!(!built("5d", WINDOW_END));
+
+    // Work in progress: a note, a claim and an open run change nothing.
+    c.execute(
+        "INSERT INTO events (task_id, at, actor, kind, body)
+         VALUES (2, '2026-11-05T00:00:00Z', 'a', 'note', 'hi')",
+        [],
+    )
+    .unwrap();
+    moved(&c, 2, "2026-11-05T00:00:00Z", "pending", "in_progress");
+    c.execute(
+        "INSERT INTO runs (id, task_id, agent, mode, session_id, claim, started_at, log_path)
+         VALUES (7, 2, 'claude', 'resume', 's', 'c', '2026-11-05T00:00:00Z', 'x')",
+        [],
+    )
+    .unwrap();
+    assert!(!built("5d", WINDOW_END));
+    // The run ends, then its usage arrives.
+    c.execute(
+        "UPDATE runs SET ended_at='2026-11-05T01:00:00Z' WHERE id=7",
+        [],
+    )
+    .unwrap();
+    assert!(built("5d", WINDOW_END));
+    assert!(!built("5d", WINDOW_END));
+    record(&c, 7, &known("s8", &[("m1", totals(1, 3.0))]));
+    assert!(built("5d", WINDOW_END));
+    // A bot run ends.
+    c.execute(
+        "UPDATE bot_runs SET ended_at='2026-11-05T02:00:00Z' WHERE id=2",
+        [],
+    )
+    .unwrap();
+    assert!(built("5d", WINDOW_END));
+    // A task finishes, and one is relabelled.
+    c.execute("UPDATE tasks SET state='done' WHERE id=2", [])
+        .unwrap();
+    moved(&c, 2, "2026-11-05T03:00:00Z", "in_progress", "done");
+    assert!(built("5d", WINDOW_END));
+    assert!(!built("5d", WINDOW_END));
+    c.execute("UPDATE bots SET labels='[\"other\"]'", [])
+        .unwrap();
+    assert!(built("5d", WINDOW_END));
+}
+
+/// A range that ends in the very second a run ended leaves that run out, so
+/// it is not kept: the next request has it.
+#[test]
+fn a_cost_report_of_the_second_a_run_ended_is_not_kept() {
+    let (_d, c) = open();
+    task(&c, 1, "done");
+    let now = remote::epoch();
+    run(&c, 1, 1, Some(&axe::bot::ts(now)), "x");
+    let cache = usage::CostCache::default();
+    let runs = |until: i64| -> i64 {
+        let build = || usage::cost_stats(&c, now - 60, until, None, &CostQuery::default());
+        let v = cache.report(&c, "1m".into(), until, build).unwrap();
+        v["total"]["runs"].as_i64().unwrap()
+    };
+    assert_eq!(runs(now), 0);
+    assert_eq!(runs(now + 1), 1);
 }

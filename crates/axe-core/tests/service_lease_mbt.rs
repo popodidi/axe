@@ -148,8 +148,13 @@ impl Rig {
         lease::get(&self.conn, SERVICE, svc).unwrap()
     }
 
+    /// What was last reported of `svc`. Not when: `reported_at` follows the
+    /// node's heartbeat, whatever its report counted for.
     fn status(&self, svc: &str) -> Status {
-        service::get(&self.conn, svc).unwrap().status
+        Status {
+            reported_at: None,
+            ..service::get(&self.conn, svc).unwrap().status
+        }
     }
 
     fn alive(&self, node: usize, svc: &str) -> bool {
@@ -336,7 +341,8 @@ impl Rig {
             None,
             self.now,
         )
-        .unwrap();
+        .unwrap()
+        .services;
         self.last_ok[node] = self.now;
         // S2a: a report counts only from the lease holder at its fence.
         for svc in SERVICES {

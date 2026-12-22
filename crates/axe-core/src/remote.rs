@@ -908,15 +908,20 @@ pub fn topics(conn: &Connection, v: &Value) -> Topics {
     match v["op"].as_str().unwrap_or("") {
         "activity" | "bot_activity" | "run_token" => Topics::of([Topic::Activity]),
         "bot_claim" => match b["bot"].as_str() {
-            Some(name) => bot(crate::bot::id_of(conn, name)),
+            Some(name) => bot(crate::bot::id_of(conn, name)).with(Topic::Node),
             None => Topics::all(),
         },
-        "bot_started" | "bot_transcript" | "bot_finish" => match b["run"].as_i64() {
+        // The node list counts its live runs.
+        "bot_finish" => match b["run"].as_i64() {
+            Some(run) => bot(crate::bot::id_of_run(conn, run)).with(Topic::Node),
+            None => Topics::all(),
+        },
+        "bot_started" | "bot_transcript" => match b["run"].as_i64() {
             Some(run) => bot(crate::bot::id_of_run(conn, run)),
             None => Topics::all(),
         },
-        "claim" | "note" | "release" | "pre_check_done" | "block" | "prepare" | "started"
-        | "drain_abort" | "finish" => Topics::of([Topic::Tasks]),
+        "prepare" | "started" | "drain_abort" | "finish" => Topics::of([Topic::Tasks, Topic::Node]),
+        "claim" | "note" | "release" | "pre_check_done" | "block" => Topics::of([Topic::Tasks]),
         _ => Topics::all(),
     }
 }

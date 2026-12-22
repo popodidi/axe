@@ -845,7 +845,7 @@ pub fn list(conn: &Connection, all: bool) -> Result<Vec<Node>> {
         .prepare("SELECT name FROM nodes WHERE ?1 OR state!='removed' ORDER BY created_at, name")?
         .query_map([all], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let bots = crate::bot::list(conn)?;
+    let bots = placements(conn)?;
     let mut out = Vec::with_capacity(names.len());
     for n in names {
         out.push(view(conn, &n, &bots)?);
@@ -858,10 +858,40 @@ pub fn get(conn: &Connection, name: &str) -> Result<Node> {
     if state(conn, name)?.is_none() {
         bail!("node {name} not found");
     }
-    view(conn, name, &crate::bot::list(conn)?)
+    view(conn, name, &placements(conn)?)
 }
 
-fn view(conn: &Connection, name: &str, bots: &[crate::bot::Bot]) -> Result<Node> {
+/// A bot as the node list needs it: its name, whether it is archived and
+/// its allowed nodes ([`allowed`]).
+struct Placement {
+    name: String,
+    archived: bool,
+    nodes: Vec<String>,
+}
+
+/// Every bot's [`Placement`], oldest first: not [`crate::bot::list`], which
+/// also reads each bot's runs, wakes and settings.
+fn placements(conn: &Connection) -> Result<Vec<Placement>> {
+    let mut nodes = allowed_all(conn)?;
+    let rows: Vec<(i64, String, bool)> = conn
+        .prepare(
+            "SELECT b.id, b.name, COALESCE((SELECT e.kind='archive' FROM bot_events e
+              WHERE e.bot_id=b.id AND e.kind IN ('archive','unarchive')
+              ORDER BY e.id DESC LIMIT 1), 0) FROM bots b ORDER BY b.id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, archived)| Placement {
+            name,
+            archived,
+            nodes: nodes.remove(&id).unwrap_or_default(),
+        })
+        .collect())
+}
+
+fn view(conn: &Connection, name: &str, bots: &[Placement]) -> Result<Node> {
     let (state, created_at, seen): (String, String, Option<String>) = conn.query_row(
         "SELECT state, created_at, last_seen_at FROM nodes WHERE name=?1",
         [name],
@@ -882,7 +912,7 @@ fn view(conn: &Connection, name: &str, bots: &[crate::bot::Bot]) -> Result<Node>
     let principal = of_dispatcher(name);
     let mut bound = Vec::new();
     let mut archived = Vec::new();
-    for b in bots.iter().filter(|b| b.allows(&principal)) {
+    for b in bots.iter().filter(|b| b.nodes.contains(&principal)) {
         if b.archived {
             archived.push(b.name.clone());
         } else {
