@@ -8682,18 +8682,7 @@ fn a_cross_bot_refusal_alerts_the_owner_in_the_callers_chat() {
         .ok(&["bot", "access", "deny", "cos", "local_bots"]);
     let c = rig.db();
     let now = axe::remote::epoch();
-    let run_token = |name: &str| -> String {
-        let bot: i64 = c
-            .query_row("SELECT id FROM bots WHERE name=?1", [name], |r| r.get(0))
-            .unwrap();
-        c.execute(
-            "INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
-             VALUES(?1,'x','fresh','c','d','g','2026-12-12T00:00:00Z')",
-            [bot],
-        )
-        .unwrap();
-        axe::iam::mint_run(&c, c.last_insert_rowid(), None, now).unwrap()
-    };
+    let run_token = |name: &str| live_run_token(&c, name);
     let (_, owner_ops) = axe::iam::mint(
         &c,
         &axe::iam::NewToken {
@@ -8770,6 +8759,126 @@ fn a_cross_bot_refusal_alerts_the_owner_in_the_callers_chat() {
         )
         .unwrap();
     assert_eq!(on_cos, 3);
+}
+
+/// A run token of rig bot `name`, whose run is live.
+fn live_run_token(c: &rusqlite::Connection, name: &str) -> String {
+    let bot: i64 = c
+        .query_row("SELECT id FROM bots WHERE name=?1", [name], |r| r.get(0))
+        .unwrap();
+    c.execute(
+        "INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
+         VALUES(?1,'x','fresh','c','d','g','2026-12-12T00:00:00Z')",
+        [bot],
+    )
+    .unwrap();
+    axe::iam::mint_run(c, c.last_insert_rowid(), None, axe::remote::epoch()).unwrap()
+}
+
+impl Rig {
+    /// The status of a request with `bearer`: a GET without a body, a POST
+    /// with one.
+    fn status_as(&self, bearer: &str, path: &str, body: Option<Value>) -> u16 {
+        let url = format!("{}{path}", self.srv().url);
+        let auth = format!("Bearer {bearer}");
+        let r = match body {
+            None => ureq::get(&url).set("Authorization", &auth).call(),
+            Some(b) => ureq::post(&url).set("Authorization", &auth).send_json(b),
+        };
+        match r {
+            Ok(r) => r.status(),
+            Err(ureq::Error::Status(s, _)) => s,
+            Err(e) => panic!("{path}: {e}"),
+        }
+    }
+
+    /// The method of each `security_drop` of `principal`, oldest first.
+    fn refusals_of(&self, principal: &str) -> Vec<String> {
+        self.events("security_drop")
+            .iter()
+            .map(|b| serde_json::from_str::<Value>(b).unwrap())
+            .filter(|d| d["principal"] == principal)
+            .map(|d| d["method"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The owner alerts tried for `principal`: whether each was delivered.
+    fn refusal_alerts(&self, principal: &str) -> Vec<bool> {
+        let want = format!("axe: {principal} was refused on bot cos: ");
+        self.stub
+            .calls("sendMessage")
+            .iter()
+            .filter(|c| {
+                c.params["text"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with(&want))
+            })
+            .map(|c| c.sent_id.is_some())
+            .collect()
+    }
+}
+
+/// A refused read is audited and alerted as a refused write is, though a
+/// GET is served on a read-only connection. Each refusal is one
+/// `security_drop`; a caller's refusals on a bot within 10 minutes are one
+/// alert.
+#[test]
+fn a_refused_cross_bot_read_is_recorded_and_alerts_the_owner() {
+    let rig = Rig::new();
+    rig.add_bot("aux");
+    rig.add_bot("grp");
+    rig.srv()
+        .ok(&["bot", "access", "deny", "cos", "local_bots"]);
+    let c = rig.db();
+    let (aux, grp) = (live_run_token(&c, "aux"), live_run_token(&c, "grp"));
+    let history = "/api/bots/cos/tg/history";
+
+    assert_eq!(rig.status_as(&aux, history, None), 403);
+    assert_eq!(rig.refusals_of("bot:aux"), ["GET"]);
+    assert_eq!(rig.refusal_alerts("bot:aux"), [true]);
+
+    // Again, as a read and as a write: recorded, not alerted.
+    assert_eq!(rig.status_as(&aux, history, None), 403);
+    let stop = "/api/bots/cos/stop";
+    assert_eq!(rig.status_as(&aux, stop, Some(json!({}))), 403);
+    assert_eq!(rig.refusals_of("bot:aux"), ["GET", "GET", "POST"]);
+    assert_eq!(rig.refusal_alerts("bot:aux"), [true]);
+
+    // The limit is per caller: another one's refused write is alerted.
+    assert_eq!(rig.status_as(&grp, stop, Some(json!({}))), 403);
+    assert_eq!(rig.refusals_of("bot:grp"), ["POST"]);
+    assert_eq!(rig.refusal_alerts("bot:grp"), [true]);
+
+    // An allowed read writes nothing.
+    let own = "/api/bots/aux/tg/history";
+    assert_eq!(rig.status_as(&aux, own, None), 200);
+    assert_eq!(rig.events("security_drop").len(), 4);
+}
+
+/// An alert that was not delivered does not count against the 10 minutes:
+/// the next refusal tries again, and only a delivered one silences the rest.
+#[test]
+fn a_failed_refusal_alert_is_retried_on_the_next_refusal() {
+    let rig = Rig::new();
+    rig.add_bot("aux");
+    rig.srv()
+        .ok(&["bot", "access", "deny", "cos", "local_bots"]);
+    let aux = live_run_token(&rig.db(), "aux");
+    rig.stub
+        .state
+        .lock()
+        .unwrap()
+        .fail
+        .insert("sendMessage".into(), "Bad Request: chat not found".into());
+
+    let stop = || rig.status_as(&aux, "/api/bots/cos/stop", Some(json!({})));
+    assert_eq!(stop(), 403);
+    assert_eq!(rig.refusal_alerts("bot:aux"), [false]);
+    assert_eq!(stop(), 403);
+    assert_eq!(rig.refusal_alerts("bot:aux"), [false, true]);
+    assert_eq!(stop(), 403);
+    assert_eq!(rig.refusal_alerts("bot:aux"), [false, true]);
+    assert_eq!(rig.refusals_of("bot:aux").len(), 3);
 }
 
 /// A bot adds task `title` and escalates it: one owner notification

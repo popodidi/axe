@@ -442,8 +442,21 @@ const DROP_ALERT_SECS: u64 = 600;
 
 /// Side-effects of a refused cross-bot call (`security_drop` event and
 /// rate-limited owner alert), shared by `access::denied` and
-/// `axe_service::Host::on_cross_bot_denial`.
+/// `axe_service::Host::on_cross_bot_denial`. A refused GET gets here on a
+/// read-only connection, so both run on the writer ([`super::writing`]).
 pub(super) fn cross_bot_denial(
+    st: &State,
+    principal: &str,
+    bot: &str,
+    perm: Option<&str>,
+    policy: Option<&str>,
+    method: &str,
+    path: &[String],
+) {
+    super::writing(|| record_denial(st, principal, bot, perm, policy, method, path));
+}
+
+fn record_denial(
     st: &State,
     principal: &str,
     bot: &str,
@@ -480,6 +493,9 @@ pub(super) fn cross_bot_denial(
             "axe: {principal} was refused on bot {bot}: {principal} lacks {perm} ({method} {route}).{tail}"
         );
         let told = super::owner_alert(st, alert_bot(st, principal, bot), &text);
+        if told["sent"] != true {
+            drop_alert_failed(principal, bot);
+        }
         axe_core::info!("axe server: security_drop alert: {text} ({told})");
     }
 }
@@ -516,22 +532,32 @@ fn alert_bot<'a>(st: &State, principal: &'a str, target: &'a str) -> &'a str {
         .unwrap_or(target)
 }
 
-/// Whether a refused (caller, bot) pair may alert the owner now.
+/// When each refused (caller, bot) pair last alerted the owner.
+static DROP_ALERTS: std::sync::Mutex<
+    std::collections::BTreeMap<(String, String), std::time::Instant>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Whether a refused (caller, bot) pair may alert the owner now. Counted
+/// before the send, so refusals during it send no second one;
+/// [`drop_alert_failed`] takes it back.
 fn drop_alert_due(principal: &str, bot: &str) -> bool {
-    use std::collections::HashMap;
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    static LAST: Mutex<Option<HashMap<(String, String), Instant>>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let map = last.get_or_insert_with(HashMap::new);
+    let mut last = DROP_ALERTS.lock().unwrap_or_else(|e| e.into_inner());
     let key = (principal.to_string(), bot.to_string());
-    let due = map
+    let due = last
         .get(&key)
         .is_none_or(|t| t.elapsed() >= Duration::from_secs(DROP_ALERT_SECS));
     if due {
-        map.insert(key, Instant::now());
+        last.insert(key, Instant::now());
     }
     due
+}
+
+/// The alert [`drop_alert_due`] allowed was not sent: the pair's next
+/// refusal may alert.
+fn drop_alert_failed(principal: &str, bot: &str) {
+    let mut last = DROP_ALERTS.lock().unwrap_or_else(|e| e.into_inner());
+    last.remove(&(principal.to_string(), bot.to_string()));
 }
 
 /// Whether `ctx` may make the request: its route's permission

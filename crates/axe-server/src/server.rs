@@ -2168,13 +2168,25 @@ thread_local! {
 /// Runs `f` with [`State::conn`] on the read-only connections. A write
 /// inside fails ([`db::is_read_only_error`]) and never commits.
 fn reading<T>(f: impl FnOnce() -> T) -> T {
+    conn_scope(true, f)
+}
+
+/// Runs `f` with [`State::conn`] on the writer, also inside [`reading`]:
+/// for what the server itself records about a request it refuses, never
+/// for a GET's handler. The caller holds no connection.
+fn writing<T>(f: impl FnOnce() -> T) -> T {
+    conn_scope(false, f)
+}
+
+/// Runs `f` with [`READING`] set to `read`, then restores it.
+fn conn_scope<T>(read: bool, f: impl FnOnce() -> T) -> T {
     struct Reset(bool);
     impl Drop for Reset {
         fn drop(&mut self) {
             READING.set(self.0);
         }
     }
-    let _reset = Reset(READING.replace(true));
+    let _reset = Reset(READING.replace(read));
     f()
 }
 
@@ -6320,9 +6332,26 @@ fn form_prompt(st: &State, f: &form::Form, name: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        byte_range, device_view, origin_matches, portal_write, protocol_gate, reason, ByteRange::*,
-        Request,
+        byte_range, device_view, origin_matches, portal_write, protocol_gate, reading, reason,
+        writing, ByteRange::*, Request, READING,
     };
+
+    #[test]
+    fn a_read_is_read_only_again_after_a_write_inside_it() {
+        assert!(!READING.get());
+        reading(|| {
+            assert!(READING.get());
+            writing(|| {
+                assert!(!READING.get());
+                reading(|| assert!(READING.get()));
+                assert!(!READING.get());
+            });
+            assert!(READING.get());
+            let panicked = std::panic::catch_unwind(|| writing(|| panic!("inside")));
+            assert!(panicked.is_err() && READING.get());
+        });
+        assert!(!READING.get());
+    }
 
     fn req(method: &str, path: &str) -> Request {
         Request {
