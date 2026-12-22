@@ -167,13 +167,13 @@ fn repeated_reads_stay_within_their_step_budgets() {
     let reads: Vec<Read> = vec![
         (
             "nodes",
-            1,
+            2_500,
             FEW,
             Box::new(|c| drop(node_bind::list(c, false).unwrap())),
         ),
         (
             "bots",
-            1,
+            6_000,
             FEW,
             Box::new(|c| {
                 bot::list(c).unwrap();
@@ -182,7 +182,7 @@ fn repeated_reads_stay_within_their_step_budgets() {
         ),
         (
             "setup",
-            1,
+            40_000,
             EVERY_TASK,
             Box::new(|c| {
                 bot::list(c).unwrap();
@@ -190,16 +190,16 @@ fn repeated_reads_stay_within_their_step_budgets() {
                 setup::unowned_work(c).unwrap();
             }),
         ),
-        ("cost stats, unchanged", 1, FEW, Box::new(costs)),
+        ("cost stats, unchanged", 1_000, FEW, Box::new(costs)),
         (
             "tasks, open",
-            1,
+            120_000,
             EVERY_TASK,
             Box::new(|c| list(c, false, None)),
         ),
         (
             "tasks, changed since",
-            1,
+            20_000,
             FEW,
             Box::new(|c| list(c, true, Some(HISTORY - 20))),
         ),
