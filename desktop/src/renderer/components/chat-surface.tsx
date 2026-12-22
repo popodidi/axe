@@ -114,6 +114,11 @@ export type Glide = "end" | number;
 /** An active smooth-scroll animation on the message lane. */
 type ActiveGlide = { to: Glide; cancel: () => void };
 
+/** A chat's first render shows its newest messages only; older ones join a
+ * chunk per animation frame, so no single frame renders a long history. */
+const FIRST_RENDER = 20;
+const RENDER_CHUNK = 20;
+
 /** Smooth-scroll duration (ms): calm ~240ms for short arrivals, up to 360ms for longer jumps. */
 function glideDuration(distance: number): number {
   return Math.round(Math.min(360, Math.max(240, 220 + Math.abs(distance) * 0.12)));
@@ -318,6 +323,16 @@ const MessageList = memo(function MessageList({
   const stopFollow = useRef<(() => void) | null>(null);
   const list = q.data;
   const last = list?.[list.length - 1];
+  /** How many of the newest messages are rendered (per chat; see FIRST_RENDER). */
+  const [rendered, setRendered] = useState({ chat: chat.id, n: FIRST_RENDER });
+  const shownCount = rendered.chat === chat.id ? rendered.n : FIRST_RENDER;
+  const total = list?.length ?? 0;
+  useEffect(() => {
+    if (shownCount >= total) return;
+    const id = chat.id;
+    const raf = requestAnimationFrame(() => setRendered({ chat: id, n: shownCount + RENDER_CHUNK }));
+    return () => cancelAnimationFrame(raf);
+  }, [chat.id, shownCount, total]);
   const stopGlide = useCallback(() => {
     glide.current?.cancel();
     glide.current = null;
@@ -494,7 +509,7 @@ const MessageList = memo(function MessageList({
     el.scrollIntoView?.({ block: "center", behavior: reduced() ? "auto" : "smooth" });
     setAway(true);
     setFlash(target);
-  }, [target, list]);
+  }, [target, list, shownCount]);
   useEffect(() => {
     if (flash === null) return;
     const t = setTimeout(() => setFlash(null), FLASH_MS);
@@ -510,6 +525,11 @@ const MessageList = memo(function MessageList({
     }
     return out;
   }, [list]);
+  // A jump renders its target at once, with everything after it.
+  const targetAt = target === null || !list ? -1 : list.findIndex((m) => m.id === target);
+  if (targetAt >= 0 && list && list.length - targetAt > shownCount) {
+    setRendered({ chat: chat.id, n: list.length - targetAt });
+  }
   let content: ReactNode;
   if (draft) content = <p className={styles.note}>{empty}</p>;
   else if (q.isPending) content = <p className={styles.note}>Loading…</p>;
@@ -523,28 +543,33 @@ const MessageList = memo(function MessageList({
       </div>
     );
   else if (!list?.length) content = <p className={styles.note}>{empty}</p>;
-  else
-    content = list.map((m, i) => (
-      <MessageView
-        key={m.id}
-        chatId={chat.id}
-        m={m}
-        me={me}
-        inThread={inThread}
-        readOnly={readOnly}
-        canThread={canThread}
-        entering={entering.has(m.id) ? (m.sender === me ? "sent" : "received") : undefined}
-        follows={i > 0 && list[i - 1].sender === m.sender}
-        flash={m.id === flash}
-        expanded={expandedIds.has(m.id)}
-        onToggleExpand={handleToggleExpand}
-        decided={decided.get(m.id)}
-        quoted={m.reply_to != null ? byId.get(m.reply_to) : undefined}
-        onShowQuoted={showQuoted}
-        onOpenThread={handleOpenThread}
-        onChat={handleChat}
-      />
-    ));
+  else {
+    const from = Math.max(0, list.length - shownCount);
+    content = list.slice(from).map((m, j) => {
+      const i = from + j;
+      return (
+        <MessageView
+          key={m.id}
+          chatId={chat.id}
+          m={m}
+          me={me}
+          inThread={inThread}
+          readOnly={readOnly}
+          canThread={canThread}
+          entering={entering.has(m.id) ? (m.sender === me ? "sent" : "received") : undefined}
+          follows={i > 0 && list[i - 1].sender === m.sender}
+          flash={m.id === flash}
+          expanded={expandedIds.has(m.id)}
+          onToggleExpand={handleToggleExpand}
+          decided={decided.get(m.id)}
+          quoted={m.reply_to != null ? byId.get(m.reply_to) : undefined}
+          onShowQuoted={showQuoted}
+          onOpenThread={handleOpenThread}
+          onChat={handleChat}
+        />
+      );
+    });
+  }
   return (
     <div className={styles.lane}>
       <div
