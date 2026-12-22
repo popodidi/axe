@@ -36,7 +36,7 @@ function sample(over: Partial<NodeSample> = {}): NodeSample {
 const series = (node: string, current: NodeSample | null) => ({ node, range: "1h", current, points: [] }) as unknown as NodeSeries;
 
 function runtime(name: string, over: Partial<RuntimeReport> = {}): RuntimeReport {
-  return { name, harness: "claude-code", state: "ok", pending: false, healthy: true, never_logged_in: false, last_failure: null, logins: [], login_providers: [], ...over };
+  return { name, harness: "claude-code", state: "ok", pending: false, healthy: true, never_logged_in: false, last_failure: null, logins: [], login_providers: [], quota: null, in_use: 0, until: null, ...over };
 }
 
 const NODES = [

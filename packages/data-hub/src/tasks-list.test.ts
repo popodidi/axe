@@ -140,4 +140,22 @@ describe("AxeDataHub tasks.list", () => {
     expect(getStats).toHaveBeenCalledWith("cost", { since: "7d", until: undefined, breakdown: undefined, stepDays: 1 }, expect.anything());
     expect(snap).toMatchObject({ kind: "stats.cost", since: "7d", stepDays: 1, status: "ready", data: { total: { cost: 1 } } });
   });
+
+  it("forwards stats.attention heatmap params and keys each set apart", async () => {
+    const getStats = vi.fn(async () => ({ ok: true as const, value: { heatmap: { days: ["2026-12-21"], owner: [[0]], runs: [[0]] } } }));
+    const hub = new AxeDataHub({ transport: makeTransport({ getStats }), clock: fakeClock(), coalesceMs: 0 });
+    let snap: unknown = null;
+    hub.subscribe({ kind: "stats.attention", since: "14d", stepDays: 1, tz: "Europe/Berlin", heatmapDays: 14 }, (s) => (snap = s));
+    await flush();
+    expect(getStats).toHaveBeenCalledWith(
+      "attention",
+      { since: "14d", until: undefined, bot: undefined, stepDays: 1, tz: "Europe/Berlin", heatmapDays: 14 },
+      expect.anything(),
+    );
+    expect(snap).toMatchObject({ kind: "stats.attention", stepDays: 1, tz: "Europe/Berlin", heatmapDays: 14, status: "ready", data: { heatmap: { days: ["2026-12-21"] } } });
+    // Without the heatmap it is another view, fetched on its own.
+    hub.subscribe({ kind: "stats.attention", since: "14d" }, () => {});
+    await flush();
+    expect(getStats).toHaveBeenCalledTimes(2);
+  });
 });

@@ -1043,6 +1043,19 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     `node.metrics`, `goals.list` and `routines.list` (a summary without the
     task spec or pre-check). Chats, forms, speech-to-text, service log tails
     (`service.logs`) and every write stay out of reach.
+  - **Runtime and attention data:** `runtimes.list` gives each runtime
+    its `quota` (`window` such as `five_hour` or `seven_day`,
+    `utilization` 0-1, `resets_at`, `status`, `group`; `null` when its
+    harness reported none), `in_use` (live runs) and `until` (when an
+    unhealthy runtime is expected back), as `runtimesFrom` in
+    `packages/api-types/src/index.ts` reads them. The node keeps one
+    quota window per runtime (the last Claude Code reported, the most used
+    of Codex's and Antigravity's), so a widget gets one bar, not both the
+    5-hour and the weekly. `stats.attention` takes `since`, `until`,
+    `bot`, `stepDays`, `tz` and `heatmapDays` (sent as `step_days`, `tz`
+    and `heatmap_days`), so a widget can ask for the same day x hour
+    `heatmap` the control plane's Attention tab draws
+    ([Attention](../concepts/routines-bots-goals.md)).
   - **Quiet styles:** the sandbox page loads
     `axe-widget://sandbox/tokens.css`, Desktop's own Quiet tokens
     (`desktop/src/main/widget-sandbox-tokens.ts`) keyed on

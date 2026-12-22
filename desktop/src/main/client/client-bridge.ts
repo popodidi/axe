@@ -1271,7 +1271,9 @@ export class ClientBridge {
     if (q?.until) p.set("until", q.until);
     if (q?.breakdown) p.set("breakdown", q.breakdown);
     if (q?.stepDays !== undefined) p.set("step_days", String(q.stepDays));
+    if (q?.tz) p.set("tz", q.tz);
     if (q?.bot) p.set("bot", q.bot);
+    if (q?.heatmapDays !== undefined) p.set("heatmap_days", String(q.heatmapDays));
     const qs = p.toString();
     return this.request<import("@axe-os/api-types").StatsData>("GET", `/api/stats/${metric}${qs ? `?${qs}` : ""}`, undefined, signal);
   }

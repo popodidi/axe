@@ -1779,6 +1779,9 @@ export function runtimeOf(harness: string, name: string, ready: boolean): Runtim
     last_failure: null,
     logins: (h?.methods ?? []).map(({ method, label }) => ({ method, label })),
     login_providers: h?.providers ?? [],
+    quota: null,
+    in_use: 0,
+    until: null,
   };
 }
 

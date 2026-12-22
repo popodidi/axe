@@ -323,7 +323,38 @@ export type RuntimeReport = {
   last_failure: { class: string; message: string; at: number } | null;
   logins: LoginMethod[];
   login_providers: LoginProvider[];
+  /** Its latest quota report (`runtime::quota_from_log`, `codex_quota`, `quota_from_agy_usage`); `null` when none. */
+  quota: RuntimeQuota | null;
+  /** Runs it has live now. */
+  in_use: number;
+  /** While unhealthy: when it is expected back (Unix seconds); `null` when unknown or healthy. */
+  until: number | null;
 };
+
+/**
+ * One quota window, the one the node keeps per runtime (Claude Code: the last
+ * reported; Codex and Antigravity: the most used of their 5-hour and weekly).
+ */
+export type RuntimeQuota = {
+  /** `five_hour`, `seven_day`, else `<n>_day` or `<n>_minute`. */
+  window: string | null;
+  /** Share used, 0-1. */
+  utilization: number | null;
+  /** When the window resets (Unix seconds). */
+  resets_at: number | null;
+  /** `allowed`, `allowed_warning` or `rejected` (held until `resets_at`). */
+  status: string | null;
+  /** The model group whose window it is (Antigravity: `Gemini Models`). */
+  group: string | null;
+};
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const str = (v: unknown) => (typeof v === "string" ? v : null);
+
+function quotaFrom(v: unknown): RuntimeQuota | null {
+  if (!isObject(v)) return null;
+  return { window: str(v.window), utilization: num(v.utilization), resets_at: num(v.resets_at), status: str(v.status), group: str(v.group) };
+}
 
 export type Harness = { harness: string; display: string };
 
@@ -362,6 +393,9 @@ export function runtimesFrom(v: unknown): RuntimesView {
       login_providers: (Array.isArray(x.login_providers) ? x.login_providers : [])
         .filter((p): p is Record<string, unknown> => isObject(p) && typeof p.id === "string")
         .map((p) => ({ id: p.id as string, label: typeof p.label === "string" ? p.label : (p.id as string), custom: p.custom === true })),
+      quota: quotaFrom(x.quota),
+      in_use: typeof x.in_use === "number" && Number.isSafeInteger(x.in_use) && x.in_use > 0 ? x.in_use : 0,
+      until: num(x.until),
     });
   }
   const harnesses = (Array.isArray(r.harnesses) ? r.harnesses : [])
@@ -764,6 +798,10 @@ export type StatsQuery = {
   breakdown?: string;
   stepDays?: number;
   bot?: string;
+  /** IANA zone the buckets (and the attention heatmap) are in. */
+  tz?: string;
+  /** Attention only: adds a day x hour `heatmap` of this many local days (1-90). */
+  heatmapDays?: number;
 };
 
 export type StatsData = Record<string, unknown>;

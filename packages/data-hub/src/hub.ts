@@ -3803,6 +3803,9 @@ export class AxeDataHub {
           ...(spec.since !== undefined ? { since: spec.since } : {}),
           ...(spec.until !== undefined ? { until: spec.until } : {}),
           ...(spec.bot !== undefined ? { bot: spec.bot } : {}),
+          ...(spec.stepDays !== undefined ? { stepDays: spec.stepDays } : {}),
+          ...(spec.tz !== undefined ? { tz: spec.tz } : {}),
+          ...(spec.heatmapDays !== undefined ? { heatmapDays: spec.heatmapDays } : {}),
           status: slice?.status ?? "idle",
           data: (slice?.data as StatsAttentionSnapshot["data"]) ?? null,
           error: slice?.error ?? null,
@@ -4326,7 +4329,11 @@ export class AxeDataHub {
           return this.transport.getStats ? this.transport.getStats("history", { since: spec.since, until: spec.until }, signal) : null;
         case "stats.attention":
           return this.transport.getStats
-            ? this.transport.getStats("attention", { since: spec.since, until: spec.until, bot: spec.bot }, signal)
+            ? this.transport.getStats(
+                "attention",
+                { since: spec.since, until: spec.until, bot: spec.bot, stepDays: spec.stepDays, tz: spec.tz, heatmapDays: spec.heatmapDays },
+                signal,
+              )
             : null;
         case "stats.flow":
           return this.transport.getStats ? this.transport.getStats("flow", { since: spec.since, until: spec.until }, signal) : null;

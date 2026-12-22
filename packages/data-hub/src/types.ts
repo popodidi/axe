@@ -227,7 +227,18 @@ export type ViewSpec =
       stepDays?: number;
     }
   | { kind: "stats.history"; since?: string; until?: string }
-  | { kind: "stats.attention"; since?: string; until?: string; bot?: string }
+  | {
+      kind: "stats.attention";
+      since?: string;
+      until?: string;
+      bot?: string;
+      /** Adds `series` with one bucket per this many days. */
+      stepDays?: number;
+      /** IANA zone of the buckets and the heatmap. */
+      tz?: string;
+      /** Adds `heatmap` (`days`, `owner[d][24]`, `runs[d][24]`) over this many local days. */
+      heatmapDays?: number;
+    }
   | { kind: "stats.flow"; since?: string; until?: string };
 
 export type ViewStatus = "idle" | "loading" | "ready" | "error";
@@ -576,6 +587,9 @@ export type StatsAttentionSnapshot = {
   since?: string;
   until?: string;
   bot?: string;
+  stepDays?: number;
+  tz?: string;
+  heatmapDays?: number;
   status: ViewStatus;
   data: StatsData | null;
   error: string | null;

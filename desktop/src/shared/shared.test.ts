@@ -320,6 +320,15 @@ describe("Tier-2 operations views", () => {
     expect(TIER2_ALLOWED_VIEW_KINDS.has("service.logs")).toBe(false);
   });
 
+  it("lets a widget ask stats.attention for its series, zone and heatmap", () => {
+    const allowed = new Set(["stats.attention"]);
+    expect(validateTier2ViewSpec({ kind: "stats.attention", since: "14d", bot: "cos", stepDays: 1, tz: "Europe/Berlin", heatmapDays: 14, extra: 1 }, allowed)).toEqual({
+      ok: true,
+      spec: { kind: "stats.attention", since: "14d", bot: "cos", stepDays: 1, tz: "Europe/Berlin", heatmapDays: 14 },
+    });
+    expect(validateTier2ViewSpec({ kind: "stats.attention", stepDays: 0, tz: "", heatmapDays: 1.5 }, allowed)).toEqual({ ok: true, spec: { kind: "stats.attention" } });
+  });
+
   it("validates their specs and touch scopes", () => {
     const allowed = new Set(["services.list", "node.metrics", "goals.list", "routines.list"]);
     expect(validateTier2ViewSpec({ kind: "services.list", owner: "bot:cos", env: true }, allowed)).toEqual({ ok: true, spec: { kind: "services.list", owner: "bot:cos" } });

@@ -97,7 +97,7 @@ export function viewKey(spec: ViewSpec): string {
     case "stats.history":
       return `stats.history:${spec.since ?? ""}:${spec.until ?? ""}`;
     case "stats.attention":
-      return `stats.attention:${spec.since ?? ""}:${spec.until ?? ""}:${spec.bot ?? ""}`;
+      return `stats.attention:${spec.since ?? ""}:${spec.until ?? ""}:${spec.bot ?? ""}:${spec.stepDays ?? ""}:${spec.tz ?? ""}:${spec.heatmapDays ?? ""}`;
     case "stats.flow":
       return `stats.flow:${spec.since ?? ""}:${spec.until ?? ""}`;
   }

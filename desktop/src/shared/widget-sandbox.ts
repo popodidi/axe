@@ -199,6 +199,9 @@ export function authorizeTier2Capabilities(manifest: WidgetManifest): RequestedC
   return out;
 }
 
+/** A positive whole number of days, else `undefined` (dropped from the spec). */
+const dayCount = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined);
+
 /** Validates that a `ViewSpec` object is well-formed and allowed for this widget. */
 export function validateTier2ViewSpec(
   raw: unknown,
@@ -247,6 +250,9 @@ export function validateTier2ViewSpec(
           ...(typeof r.since === "string" ? { since: r.since } : {}),
           ...(typeof r.until === "string" ? { until: r.until } : {}),
           ...(typeof r.bot === "string" ? { bot: r.bot } : {}),
+          ...(dayCount(r.stepDays) !== undefined ? { stepDays: dayCount(r.stepDays) } : {}),
+          ...(typeof r.tz === "string" && r.tz && r.tz.length <= 64 ? { tz: r.tz } : {}),
+          ...(dayCount(r.heatmapDays) !== undefined ? { heatmapDays: dayCount(r.heatmapDays) } : {}),
         },
       };
     case "tasks.list":

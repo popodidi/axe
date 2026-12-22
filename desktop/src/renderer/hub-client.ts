@@ -166,7 +166,7 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
     case "stats.history":
       return { kind: "stats.history", ...(spec.since ? { since: spec.since } : {}), ...(spec.until ? { until: spec.until } : {}), status: "loading", data: null, error: null };
     case "stats.attention":
-      return { kind: "stats.attention", ...(spec.since ? { since: spec.since } : {}), ...(spec.until ? { until: spec.until } : {}), ...(spec.bot ? { bot: spec.bot } : {}), status: "loading", data: null, error: null };
+      return { ...spec, status: "loading", data: null, error: null };
     case "stats.flow":
       return { kind: "stats.flow", ...(spec.since ? { since: spec.since } : {}), ...(spec.until ? { until: spec.until } : {}), status: "loading", data: null, error: null };
   }

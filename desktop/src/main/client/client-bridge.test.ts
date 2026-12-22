@@ -167,6 +167,15 @@ describe("ClientBridge onboarding calls", () => {
         managed: true,
         runtimes: [
           { name: "claude-1", harness: "claude", state: "needs_login", pending: true, healthy: false, never_logged_in: true, logins: [{ method: "device", label: "web sign-in" }, { bad: 1 }], login_providers: [] },
+          {
+            name: "agy-1",
+            harness: "antigravity",
+            state: "limited",
+            healthy: false,
+            in_use: 2,
+            until: 1800000000,
+            quota: { window: "seven_day", utilization: 0.92, resets_at: 1800000000, status: "allowed_warning", group: "Gemini Models", extra: 1 },
+          },
           { harness: "codex" },
         ],
         harnesses: [{ harness: "claude", display: "Claude" }],
@@ -187,12 +196,37 @@ describe("ClientBridge onboarding calls", () => {
           last_failure: null,
           logins: [{ method: "device", label: "web sign-in" }],
           login_providers: [],
+          quota: null,
+          in_use: 0,
+          until: null,
+        },
+        {
+          name: "agy-1",
+          harness: "antigravity",
+          state: "limited",
+          pending: false,
+          healthy: false,
+          never_logged_in: false,
+          last_failure: null,
+          logins: [],
+          login_providers: [],
+          quota: { window: "seven_day", utilization: 0.92, resets_at: 1800000000, status: "allowed_warning", group: "Gemini Models" },
+          in_use: 2,
+          until: 1800000000,
         },
       ],
       harnesses: [{ harness: "claude", display: "Claude" }],
       not_installed: ["codex"],
       clis: { codex: { state: "missing", error: "no network" } },
     });
+  });
+
+  it("forwards the attention heatmap params to the request", async () => {
+    const { b, seen } = recorder(() => Response.json({ heatmap: { days: [], owner: [], runs: [] } }));
+    await b.getStats("attention", { since: "14d", stepDays: 1, tz: "Europe/Berlin", bot: "cos", heatmapDays: 14 });
+    expect(seen).toEqual([
+      { method: "GET", path: "/api/stats/attention?since=14d&step_days=1&tz=Europe%2FBerlin&bot=cos&heatmap_days=14", body: undefined },
+    ]);
   });
 
   it("adds, installs, logs in via the web and submits a sealed reply", async () => {

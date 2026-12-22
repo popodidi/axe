@@ -1052,7 +1052,20 @@ export const validate = {
         const since = r.since === undefined ? undefined : text(r.since, "since", 64);
         const until = r.until === undefined ? undefined : text(r.until, "until", 64);
         const bot = r.bot === undefined ? undefined : text(r.bot, "bot", 64);
-        return [{ kind: "stats.attention", ...(since ? { since } : {}), ...(until ? { until } : {}), ...(bot ? { bot } : {}) }] as const;
+        const stepDays = r.stepDays === undefined ? undefined : id(r.stepDays, "stepDays");
+        const tz = r.tz === undefined ? undefined : text(r.tz, "tz", 64);
+        const heatmapDays = r.heatmapDays === undefined ? undefined : id(r.heatmapDays, "heatmapDays");
+        return [
+          {
+            kind: "stats.attention",
+            ...(since ? { since } : {}),
+            ...(until ? { until } : {}),
+            ...(bot ? { bot } : {}),
+            ...(stepDays !== undefined ? { stepDays } : {}),
+            ...(tz ? { tz } : {}),
+            ...(heatmapDays !== undefined ? { heatmapDays } : {}),
+          },
+        ] as const;
       }
       case "stats.flow": {
         const since = r.since === undefined ? undefined : text(r.since, "since", 64);
