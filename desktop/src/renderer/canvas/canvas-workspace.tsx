@@ -1432,6 +1432,7 @@ export function CanvasWorkspace({
           onCreateTab={handleCreateTab}
           onCloseTab={handleCloseTab}
           onRenameTab={(id, title) => store.getState().renameTab(id, title)}
+          onMoveTab={(id, toIndex) => store.getState().moveTab(id, toIndex)}
           onSetPlacement={(p) => store.getState().setTabRailPlacement(p)}
           onToggleCollapsed={() => store.getState().toggleTabRailCollapsed()}
         />

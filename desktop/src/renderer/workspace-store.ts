@@ -135,6 +135,8 @@ export type WorkspaceState = {
   closeTab(tabId?: string | null): boolean;
   /** Sets a custom tab title, or clears to auto-derived when null/empty. */
   renameTab(tabId: string, title: string | null): boolean;
+  /** Moves a tab to `toIndex` in the final order (clamped); the active tab and its panes are untouched. */
+  moveTab(tabId: string, toIndex: number): boolean;
   /** Sets the tab rail edge (`top` | `left` | `right` | `bottom`). */
   setTabRailPlacement(placement: TabRailPlacement): void;
   /** Sets the collapsed state for left/right vertical rails. */
@@ -269,6 +271,21 @@ function withoutTab(tabs: WorkspaceTab[], idx: number, activeTabId: string): { t
   const nextActiveId =
     activeTabId === closingId ? (nextTabs[Math.min(idx, nextTabs.length - 1)] ?? nextTabs[0]).id : activeTabId;
   return { tabs: nextTabs, active: getActiveTab(nextTabs, nextActiveId) };
+}
+
+/**
+ * `tabs` with the tab at `from` moved to index `to` of the result (clamped to
+ * the list); the same array when nothing moves. Every tab strip renders
+ * `tabs` in order, so this is the one place tab order changes.
+ */
+export function moveTabInList<T>(tabs: readonly T[], from: number, to: number): readonly T[] {
+  if (from < 0 || from >= tabs.length || !Number.isFinite(to)) return tabs;
+  const target = Math.max(0, Math.min(tabs.length - 1, Math.trunc(to)));
+  if (target === from) return tabs;
+  const next = tabs.slice();
+  const [moved] = next.splice(from, 1);
+  next.splice(target, 0, moved);
+  return next;
 }
 
 function isValidPlacement(v: unknown): v is TabRailPlacement {
@@ -466,6 +483,15 @@ export function createWorkspaceStore(registry: ComponentRegistry = createDefault
       if (target.title === nextTitle) return true;
       const updated: WorkspaceTab = { ...target, title: nextTitle };
       set({ tabs: replaceTab(s.tabs, updated) });
+      return true;
+    },
+
+    moveTab(tabId, toIndex) {
+      const s = get();
+      const from = s.tabs.findIndex((t) => t.id === tabId);
+      if (from < 0) return false;
+      const next = moveTabInList(s.tabs, from, toIndex);
+      if (next !== s.tabs) set({ tabs: next as WorkspaceTab[] });
       return true;
     },
 

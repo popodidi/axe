@@ -58,6 +58,12 @@
   --canvas-tab-popover-width: 156px;
   --canvas-motion-duration: var(--duration-layout);
   --canvas-motion-ease: var(--ease-layout);
+  /* Tab drag reorder: a thin insertion line, the lifted row, and its settle. */
+  --canvas-tab-drop-line-size: 2px;
+  --canvas-tab-drop-line: rgba(255, 255, 255, 0.62);
+  --canvas-tab-drag-opacity: 0.88;
+  --canvas-tab-drag-shadow: 0 6px 16px #00000066, 0 1px 3px #00000047;
+  --canvas-tab-settle-duration: var(--duration-disclosure);
   --canvas-doc-toc-width: 204px;
   --canvas-doc-meta-width: 224px;
   --canvas-doc-body-max: 760px;
@@ -360,6 +366,8 @@
   --canvas-pane-edge-focused: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 0 0 1px rgba(0, 0, 0, 0.115), 0 1px 3px rgba(0, 0, 0, 0.075);
   --canvas-action-focus-edge: inset 0 0 0 1px rgba(0, 0, 0, 0.22);
   --canvas-tab-rail-border: 1px solid rgba(0, 0, 0, 0.07);
+  --canvas-tab-drop-line: rgba(0, 0, 0, 0.5);
+  --canvas-tab-drag-shadow: 0 6px 16px #0000001f, 0 1px 3px #00000014;
   --shadow-companion: 0 24px 64px #0000001f, 0 2px 12px #0000000f;
   --shadow-docked: 0 6px 20px #00000014, 0 1px 3px #0000000f;
   --shadow-pill: 0 10px 28px #0000001a, 0 1px 4px #0000000d;
@@ -472,6 +480,7 @@
     --rail-glide: 0px;
     --rail-page-under-shift: 0%;
     --canvas-motion-duration: 0ms;
+    --canvas-tab-settle-duration: 0ms;
   }
 }
 

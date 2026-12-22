@@ -467,7 +467,11 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     four edges (**top**, **left**, **right**, **bottom**), persisted per
     profile; **left** and **right** rails collapse into a compact icon rail with
     tooltips and an expand control, and tabs can be renamed inline (double-click
-    or **F2**) or closed explicitly with unsaved-work guards. **⌘1**–**⌘8**
+    or **F2**) or closed explicitly with unsaved-work guards. Drag a tab along
+    the rail to reorder it (a thin line marks where it lands; **Esc** cancels),
+    or press **⌥↑** / **⌥↓** (**Alt+Up** / **Alt+Down**; **⌥←** / **⌥→** also
+    on a top or bottom rail) on the focused tab; the order persists with the
+    tabs and the tab numbers follow it. **⌘1**–**⌘8**
     (**Ctrl+1**–**Ctrl+8**) select the first to eighth tab and **⌘9**
     (**Ctrl+9**) the last tab, as in a browser (a number beyond the open tab
     count does nothing; a tab's tooltip shows its shortcut); they work from the

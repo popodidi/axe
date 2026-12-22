@@ -80,6 +80,7 @@
 }
 
 .tabList {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
@@ -126,7 +127,10 @@
   min-width: 0;
   transition:
     background-color var(--transition-hover),
-    color var(--transition-hover);
+    color var(--transition-hover),
+    transform var(--canvas-tab-settle-duration) var(--ease-standard),
+    opacity var(--canvas-tab-settle-duration) var(--ease-standard),
+    box-shadow var(--canvas-tab-settle-duration) var(--ease-standard);
 }
 
 .rail[data-placement="top"] .tab,
@@ -169,6 +173,63 @@
 .tab[aria-selected="true"]:focus-visible {
   background: var(--surface-selected);
   box-shadow: var(--canvas-action-focus-edge);
+}
+
+/* Drag reorder: the dragged row lifts (soft shadow) and dims in its own slot,
+   nothing else moves while a thin insertion line marks the drop, then rows
+   settle into their new slots. */
+.rail[data-dragging] {
+  cursor: grabbing;
+}
+
+.rail[data-dragging] .tab {
+  cursor: grabbing;
+}
+
+.rail[data-dragging] .tab:not([data-dragging]):hover {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.rail[data-dragging] .tab[aria-selected="true"]:not([data-dragging]):hover {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+.rail[data-dragging] .tab:not([data-dragging]) .tabClose {
+  opacity: 0;
+}
+
+.tab[data-dragging] {
+  z-index: 2;
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  opacity: var(--canvas-tab-drag-opacity);
+  box-shadow: var(--canvas-tab-drag-shadow);
+}
+
+.tab[data-settling] {
+  z-index: 1;
+}
+
+.dropLine {
+  position: absolute;
+  z-index: 3;
+  border-radius: var(--radius-pill);
+  background: var(--canvas-tab-drop-line);
+  pointer-events: none;
+}
+
+.rail[data-placement="left"] .dropLine,
+.rail[data-placement="right"] .dropLine {
+  height: var(--canvas-tab-drop-line-size);
+  transform: translateY(-50%);
+}
+
+.rail[data-placement="top"] .dropLine,
+.rail[data-placement="bottom"] .dropLine {
+  width: var(--canvas-tab-drop-line-size);
+  transform: translateX(-50%);
 }
 
 /* Subtle edge indicator on collapsed vertical icon rail so active tab stays unmistakable. */
