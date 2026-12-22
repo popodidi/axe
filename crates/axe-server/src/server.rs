@@ -4653,12 +4653,21 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             ok(200, &result)
         }
         ("POST", ["api", "dispatcher", "admission"]) => {
-            let b: serde_json::Value = req.json()?;
+            let mut b: serde_json::Value = req.json()?;
             remote::heartbeat(
                 &st.conn(),
                 remote::field(&b, "id")?,
                 remote::field(&b, "generation")?,
             )?;
+            // With no cap on bot runs, each active bot has a slot.
+            let slots = &mut b["admission"]["pools"]["bots"];
+            if slots.is_object() && slots["total"].is_null() {
+                let active = reading(|| bot::list(&st.conn()))?
+                    .iter()
+                    .filter(|b| b.state == "active")
+                    .count();
+                slots["total"] = json!(active);
+            }
             // Only what the report changed is announced (`write_topics` names
             // nothing for it): `node` for a visible change, `runtimes` when
             // the listed ones changed (runtime cards close on it).
@@ -4824,6 +4833,9 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             v["stt_model"] = json!(node_bind::stt_model(&st.conn(), &id)?);
             // Whether this server pushes it work: it then stops pulling.
             v["push_dispatch"] = json!(scheduler::accepts(&b));
+            // It pushes services and voice messages too: the node polls for
+            // nothing and says what its services do on the link.
+            v["push_services"] = json!(scheduler::accepts(&b));
             st.push.notify();
             // On the build it was upgrading to: that upgrade is over.
             let mut up = st.upgrade.lock().unwrap_or_else(|e| e.into_inner());
@@ -5225,41 +5237,20 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
         #[serde(default)]
         leases: bool,
     }
-    let view = |s| service_view(st, s);
-    let views = |all: Vec<service::Service>| all.into_iter().map(view).collect::<Vec<_>>();
     let r = match (req.method.as_str(), path) {
+        // A node that polls; one the server pushes to sends `service_status`
+        // on its link instead (`scheduler.rs`).
         ("POST", ["api", "dispatcher", "services"]) => {
             let b: Report = req.json()?;
-            let tunnels = service_tunnels(st);
             let scope = access::node_scope(st, req, &b.id)?;
             let leases = service::Leases {
                 fences: b.fences,
                 aware: b.leases,
+                unsettled: false,
             };
-            // Only the services bound to the node and leased to it.
-            let synced = service::sync(
-                &mut st.conn(),
-                &b.id,
-                &b.generation,
-                &b.statuses,
-                &leases,
-                &scope,
-                tunnels.as_ref(),
-                crate::remote::epoch(),
-            )?;
-            // An unchanged report is silent (`write_topics` names nothing).
-            let mut topics = Topics::default();
-            if synced.changed || synced.tunnels_changed {
-                topics.add(Topic::Services);
-                topics.add(Topic::Node);
-            }
-            if synced.tunnels_changed {
-                topics.add(Topic::Tunnels);
-            }
-            if synced.changed || synced.tunnels_changed {
-                st.changes.bump(&topics);
-            }
-            ok(200, &views(synced.services))
+            let services =
+                scheduler::sync_services(st, &b.id, &b.generation, &b.statuses, &leases, &scope)?;
+            ok(200, &services)
         }
         // An opted-in service's API token, minted as the node starts it
         // (`service::mint_token`). Not journaled: a resend mints a fresh

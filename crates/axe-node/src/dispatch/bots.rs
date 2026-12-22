@@ -58,6 +58,7 @@ pub(super) struct Preparing {
 /// parallel with the run, so its hooks can deliver them like text (task
 /// 2710); [`Dispatcher::poll_queued_voices`] stores the results.
 pub(super) struct VoiceWorker {
+    voices: Vec<bot::QueuedVoice>,
     done: mpsc::Receiver<Vec<(bot::QueuedVoice, Transcript)>>,
 }
 
@@ -69,6 +70,14 @@ pub struct VoiceIn {
     pub message: i64,
     /// A Telegram voice note: an older server serves it at `tg/file` only.
     pub telegram: bool,
+}
+
+/// The transcript of a voice input whose worker is gone.
+fn lost_worker() -> Transcript {
+    Transcript {
+        error: Some("the transcription worker stopped".into()),
+        ..Default::default()
+    }
 }
 
 /// The voice inputs among `c`'s wakes still without a transcript, on any
@@ -425,15 +434,27 @@ impl Dispatcher {
 
     /// Transcribes the voice inputs queued for this node's live bot runs
     /// while they work (one worker at a time, the same engine as before a
-    /// spawn), and stores each transcript when it is
-    /// back; a hook then takes the message mid-run. A message a new run
-    /// claims first is transcribed again before its spawn.
+    /// spawn), and stores each transcript when it is back; a hook then takes
+    /// the message mid-run. The server pushes them (`voices`). A message a
+    /// new run claims first is transcribed again before its spawn. A lost
+    /// worker counts as a failed transcription.
     pub(super) fn poll_queued_voices(&mut self) -> Result<()> {
+        // One pushed again (a new link) may still be at work here.
+        for v in std::mem::take(&mut *self.store.push.voices.lock().unwrap()) {
+            let busy = self.queued_voices.iter().flat_map(|w| &w.voices);
+            if !busy.chain(&self.voices).any(|o| *o == v) {
+                self.voices.push(v);
+            }
+        }
         if let Some(w) = &self.queued_voices {
             let results = match w.done.try_recv() {
                 Ok(r) => r,
                 Err(mpsc::TryRecvError::Empty) => return Ok(()),
-                Err(mpsc::TryRecvError::Disconnected) => Vec::new(),
+                Err(mpsc::TryRecvError::Disconnected) => w
+                    .voices
+                    .iter()
+                    .map(|v| (v.clone(), lost_worker()))
+                    .collect(),
             };
             self.queued_voices = None;
             for (v, t) in &results {
@@ -458,14 +479,23 @@ impl Dispatcher {
             }
             return Ok(());
         }
-        if self.bots.is_empty() {
-            return Ok(());
-        }
-        // An older server has no such operation: nothing to do.
-        let voices: Vec<bot::QueuedVoice> = self
-            .store
-            .request("bot_queued_voices", json!({}))
-            .unwrap_or_default();
+        let voices: Vec<bot::QueuedVoice> = if self.store.push.full() {
+            // One whose run ended goes to its context's next run.
+            let mut v = std::mem::take(&mut self.voices);
+            v.retain(|v| {
+                self.bots.iter().any(|b| b.run_id == v.run)
+                    || self.preparing.iter().any(|p| p.claimed.run == v.run)
+            });
+            v
+        } else if self.bots.is_empty() {
+            Vec::new()
+        } else {
+            // A server that pushes none (one still older has no such
+            // operation: nothing to do).
+            self.store
+                .request("bot_queued_voices", json!({}))
+                .unwrap_or_default()
+        };
         if voices.is_empty() {
             return Ok(());
         }
@@ -480,7 +510,8 @@ impl Dispatcher {
             voices.iter().map(|v| v.message).collect::<Vec<_>>()
         );
         let jobs: Vec<(bot::QueuedVoice, VoiceIn)> = voices
-            .into_iter()
+            .iter()
+            .cloned()
             .map(|v| {
                 let input = VoiceIn {
                     wake: v.wake,
@@ -511,7 +542,7 @@ impl Dispatcher {
                 .collect();
             let _ = tx.send(results);
         });
-        self.queued_voices = Some(VoiceWorker { done: rx });
+        self.queued_voices = Some(VoiceWorker { voices, done: rx });
         Ok(())
     }
 
@@ -528,15 +559,7 @@ impl Dispatcher {
                 }
                 Err(mpsc::TryRecvError::Disconnected) => voice_wakes(&self.preparing[i].claimed)
                     .into_iter()
-                    .map(|v| {
-                        (
-                            v,
-                            Transcript {
-                                error: Some("the transcription worker stopped".into()),
-                                ..Default::default()
-                            },
-                        )
-                    })
+                    .map(|v| (v, lost_worker()))
                     .collect(),
             };
             let Preparing {
@@ -886,18 +909,15 @@ impl Dispatcher {
     pub(super) fn reap_bots(&mut self) -> Result<()> {
         self.poll_preparing()?;
         self.poll_queued_voices()?;
+        // Taken even with no run to stop: one for a run already over would
+        // keep the loop awake (`nap`).
+        let mut kills: Vec<(i64, String)> = self.take_cancels();
         if self.live_bots() == 0 {
             return Ok(());
         }
-        // Under push dispatch stops and pauses arrive as `cancel_run`; the
-        // poll is a safety net every few seconds.
-        let mut kills: Vec<(i64, String)> = self.take_cancels();
-        let poll = !self.store.push.on()
-            || self
-                .bot_control_at
-                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(5));
-        if poll {
-            self.bot_control_at = Some(std::time::Instant::now());
+        // Under push dispatch stops and pauses arrive as `cancel_run`; those
+        // missed while the link was down come again on the next one.
+        if !self.store.push.on() {
             kills.extend(
                 self.store
                     .request::<Vec<(i64, String)>>("bot_control", json!({}))

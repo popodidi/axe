@@ -633,8 +633,8 @@ impl Service {
     }
 }
 
-/// A node reports its services every few seconds; a report older
-/// than this reads as stale (the node is down or cut off).
+/// A status is as fresh as its node's last heartbeat ([`seen_at`]); one
+/// older than this reads as stale (the node is down or cut off).
 pub const STALE_SECONDS: i64 = 60;
 
 /// `home` as [`bot::Bot::home`]: the name before the bot's first rename, else its name.
@@ -1037,7 +1037,7 @@ pub const TUNNELS_OFF: &str =
 #[derive(Debug, Clone)]
 pub struct Tunnels {
     /// A service tunnel's life past its last renewal; the server renews it
-    /// at every node report while the service is on.
+    /// at every [`sync`] while the service is on.
     pub ttl: i64,
     pub caps: crate::tunnel::Caps,
     /// The default node (the only or primary one connected), which binds a
@@ -1434,6 +1434,10 @@ pub struct Leases {
     /// The node runs services under leases: it fences itself when it
     /// cannot reach the server, so its declarations carry their fences.
     pub aware: bool,
+    /// The node may still start a service these statuses do not show: it
+    /// has not said it applied the last declarations pushed to it
+    /// ([`Pushed`]). Its leases then go on whatever the statuses say.
+    pub unsettled: bool,
 }
 
 /// Whether a reported status says the service has no live process.
@@ -1453,7 +1457,8 @@ fn at_rest(st: Option<&Status>) -> bool {
 ///   node: a stale or other node's report changes nothing (S2a);
 /// - the node's lease on each service it no longer runs (moved, stopped,
 ///   removed, unbound) lasts while its report shows the process and is
-///   released once it shows none;
+///   released once it shows none (and the node applied every declaration
+///   pushed to it, [`Leases::unsettled`]);
 /// - each enabled service bound to the node ([`node_of`]) is leased to it,
 ///   renewed at every report; one another node still holds (it moved and
 ///   the old node has not stopped it) is withheld until that lease goes,
@@ -1559,7 +1564,7 @@ pub fn sync(
                 .find(|(k, _)| k.rsplit('/').next() == Some(name.as_str()))
                 .map(|(_, v)| v),
         );
-        if !keep && stopped {
+        if !keep && stopped && !leases.unsettled {
             lease::release(&tx, SERVICE, &name, dispatcher)?;
             crate::iam::revoke_service(&tx, &name, now)?;
         } else if !keep {
@@ -1623,6 +1628,106 @@ pub fn sync(
         changed,
         tunnels_changed,
     })
+}
+
+/// What a node says of its services over its link (a `service_status`
+/// frame): on every (re)connect, whenever it changes, and after applying
+/// each push.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    /// The last push the node applied on this link ([`Pushed::push`]); 0:
+    /// none yet.
+    pub seq: u64,
+    pub statuses: BTreeMap<String, Status>,
+    /// The fence each service runs under, by name.
+    pub fences: BTreeMap<String, i64>,
+}
+
+/// What the server pushed a node on one link and what the node said back:
+/// one per connection, so a reconnect starts with a full sync.
+///
+/// The lease rule of a move rests on `seq`: a service missing from a
+/// report is only known not to run, and not to start, once the node
+/// applied the last push on this link (an earlier one, still on its way,
+/// may start it).
+#[derive(Debug, Default)]
+pub struct Pushed {
+    report: Option<Report>,
+    /// The last declarations pushed, their statuses left out.
+    sent: Option<Vec<Service>>,
+    seq: u64,
+}
+
+impl Pushed {
+    /// The node said `r`. One that names no push after one went out has
+    /// none to follow (it fenced itself, or the push crossed its report):
+    /// it goes out again.
+    pub fn told(&mut self, r: Report) {
+        if r.seq == 0 {
+            self.sent = None;
+        }
+        self.report = Some(r);
+    }
+
+    /// Whether the node said anything: a node that polls never does.
+    pub fn speaks(&self) -> bool {
+        self.report.is_some()
+    }
+
+    /// The node's last statuses and what [`sync`] makes of them; `None`
+    /// until it [speaks](Pushed::speaks).
+    pub fn reported(&self) -> Option<(BTreeMap<String, Status>, Leases)> {
+        let r = self.report.as_ref()?;
+        let leases = Leases {
+            fences: r.fences.clone(),
+            aware: true,
+            unsettled: self.sent.is_none() || r.seq != self.seq,
+        };
+        Some((r.statuses.clone(), leases))
+    }
+
+    /// The number to push `services` under, when they differ from the last
+    /// ones pushed on this link; [`Pushed::pushed`] once they are queued.
+    pub fn push(&self, services: &[Service]) -> Option<u64> {
+        (self.sent.as_deref() != Some(&declared(services))).then_some(self.seq + 1)
+    }
+
+    /// `services` went out ([`Pushed::push`]).
+    pub fn pushed(&mut self, services: &[Service]) {
+        self.seq += 1;
+        self.sent = Some(declared(services));
+    }
+}
+
+/// `services` without what their node reports of them.
+fn declared(services: &[Service]) -> Vec<Service> {
+    services
+        .iter()
+        .map(|s| Service {
+            status: Status::default(),
+            ..s.clone()
+        })
+        .collect()
+}
+
+/// Everything [`sync`] derives a node's declarations from, but for the
+/// statuses nodes report: while it reads the same, no node has anything new
+/// to be told.
+pub fn placement_key(conn: &Connection) -> Result<String> {
+    Ok(conn.query_row(
+        "SELECT json_array(
+          (SELECT json_group_array(json_array(name, owner, command, cwd, env, restart, enabled,
+             schedule, tunnel, tunnel_id, tunnel_public, api_token, labels, node, updated_at)) FROM services),
+          (SELECT json_group_array(json_array(work_id, node_id, fence_token)) FROM work_leases
+             WHERE work_kind='service'),
+          (SELECT json_group_array(json_array(bot_id, node, position)) FROM bot_nodes),
+          (SELECT json_group_array(json_array(id, name, node)) FROM bots),
+          (SELECT json_group_array(json_array(name, state)) FROM nodes),
+          (SELECT json_group_array(json_array(t.id, t.state, t.node)) FROM tunnels t
+             JOIN services s ON s.tunnel_id = t.id))",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 /// What a node's services report did ([`sync`]).

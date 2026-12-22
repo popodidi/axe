@@ -308,9 +308,8 @@ pub struct Dispatcher {
     pre_checks: Vec<pre_check::PreCheck>,
     /// The server refused `routine_profile` (an older server); logged once.
     profiles_unsupported: bool,
-    /// Gate sample count, (task, bot) slot use, hold and time of the last
-    /// admission report to the server.
-    reported: Option<(u64, (usize, usize), Value, Instant)>,
+    /// The last admission report to the server.
+    reported: Option<Reported>,
     /// The manual admission hold file (`axe admission hold`).
     hold_path: PathBuf,
     /// Hold reason last written to the journal, so only changes are logged.
@@ -325,6 +324,8 @@ pub struct Dispatcher {
     /// Voice messages queued for live bot runs being transcribed on arrival,
     /// one worker at a time (`dispatch/bots.rs`, `poll_queued_voices`).
     queued_voices: Option<bots::VoiceWorker>,
+    /// Pushed voice messages waiting for that worker.
+    voices: Vec<bot::QueuedVoice>,
     /// The server refused bot operations (an older server); logged once.
     bots_unsupported: bool,
     drain: Option<Drain>,
@@ -348,13 +349,20 @@ pub struct Dispatcher {
     services: services::Supervisor,
     /// Service notices not yet accepted by the server, oldest first.
     service_notices: Vec<crate::service::Notice>,
-    /// When services last synced with the server.
+    /// The services the server last declared to this node, those the
+    /// self-fence killed left out; `None` until it did.
+    declared: Option<Vec<crate::service::Service>>,
+    /// The link they are followed on (`Push::link`), the last push applied
+    /// on it (0: none) and the last report sent on it.
+    service_link: u64,
+    service_seq: u64,
+    service_told: Option<crate::service::Report>,
+    /// When the declarations were last applied (polling: last asked for).
     service_sync: Option<Instant>,
     /// The last service sync or notice failed; logged once per streak.
     service_sync_failed: bool,
-    /// When services last synced with the server (the self-fence clock,
-    /// store doc ST-2 B), and whether the node fenced them since.
-    service_sync_ok: Instant,
+    /// The server has been silent for the self-fence time and the node
+    /// fenced its services (store doc ST-2 B).
     services_fenced: bool,
     /// A drain woke the owning bots: services keep running until then.
     services_warned_until: Option<Instant>,
@@ -365,9 +373,6 @@ pub struct Dispatcher {
     node_sampler: node_metrics::Sampler,
     /// When the next sample is due.
     next_sample: Instant,
-    /// When pushed dispatch last read `bot_control` (stops and pauses also
-    /// arrive pushed as `cancel_run`; the read is the safety net).
-    bot_control_at: Option<Instant>,
     /// Version skew and self-upgrade (`self_upgrade.rs`).
     up: crate::self_upgrade::Upgrader,
     /// What it said on its last tick: run, pause or drain for an upgrade.
@@ -377,6 +382,19 @@ pub struct Dispatcher {
     /// Task runs handed to the next process with `ready`: never killed on
     /// drop; [`Dispatcher::handoff_failed`] ends them if no exec worked.
     handing: Vec<Run>,
+}
+
+/// An admission report as sent ([`Dispatcher::report_admission`]).
+struct Reported {
+    /// Gate sample count.
+    samples: u64,
+    /// (task, bot) slot use.
+    used: (usize, usize),
+    held: Value,
+    view: Value,
+    at: Instant,
+    /// The link it went out during (`Push::link`).
+    link: u64,
 }
 
 /// The public half of the sealed form key at `path`, when it exists (the
@@ -619,6 +637,7 @@ impl Dispatcher {
             bots: Vec::new(),
             preparing: Vec::new(),
             queued_voices: None,
+            voices: Vec::new(),
             bots_unsupported: false,
             drain: None,
             drain_since: None,
@@ -638,13 +657,15 @@ impl Dispatcher {
             service_notices: Vec::new(),
             service_sync: None,
             service_sync_failed: false,
-            service_sync_ok: Instant::now(),
+            declared: None,
+            service_link: 0,
+            service_seq: 0,
+            service_told: None,
             services_fenced: false,
             services_warned_until: None,
             services_stopped_by_drain: false,
             node_sampler: node_metrics::Sampler::new(cfg.run_root()).with_limits(limits),
             next_sample: Instant::now(),
-            bot_control_at: None,
             up: crate::self_upgrade::Upgrader::new(
                 cfg.node.auto_upgrade,
                 cfg.node.upgrade_abort_unprotected,
@@ -1292,7 +1313,11 @@ impl Dispatcher {
     fn skew_tick(&mut self) {
         use crate::self_upgrade::Step;
         let now = Instant::now();
-        if self.up.poll_due(now, matches!(self.skew, Step::Pause(_))) {
+        // The register reply on each new link says the server's build; one
+        // that restarts drops the link. Only a paused node, with work held,
+        // asks in between.
+        let paused = matches!(self.skew, Step::Pause(_));
+        if self.up.poll_due(now, paused) && (paused || !self.store.push.full()) {
             self.poll_version();
         }
         let server = self.store.server.lock().unwrap().clone();
@@ -1444,10 +1469,12 @@ impl Dispatcher {
     }
 
     /// Task and bot slot use for `axe admission show`: `bots.total` is the
-    /// configured cap, or with none, the number of active bots.
+    /// configured cap; with none the server says how many bots are active.
     fn pools(&self) -> serde_json::Value {
         let bots_total = match self.cfg.pool_bots() {
             Some(n) => Some(n),
+            // The server counts them itself.
+            None if self.store.push.full() => None,
             None => self
                 .store
                 .client
@@ -1516,9 +1543,10 @@ impl Dispatcher {
         self.stop_all()
     }
 
-    /// Publishes the admission status to the server after each new resource
-    /// sample, and at least every `REPORT_EVERY`, so `axe admission show` and
-    /// `axe task show` describe this node. Best effort: a failed report only
+    /// Publishes the admission status to the server when it changes, with
+    /// each node sample and on a new link (polling: after each new resource
+    /// sample, and at least every `REPORT_EVERY`), so `axe admission show`
+    /// and `axe task show` describe this node. Best effort: a failed report only
     /// lets the server's copy go stale, which it then reports as unknown.
     fn report_admission(&mut self) {
         let samples = self.gate.as_ref().map_or(0, |g| g.samples());
@@ -1545,10 +1573,19 @@ impl Dispatcher {
         ]);
         // A due node sample rides on the report (`node_metrics.rs`).
         let sample = self.node_sample();
-        if sample.is_none()
-            && self.reported.as_ref().is_some_and(|(n, u, h, at)| {
-                *n == samples && *u == used && *h == held && at.elapsed() < REPORT_EVERY
-            })
+        let full = self.store.push.full();
+        let link = self.store.push.link();
+        let same = self
+            .reported
+            .as_ref()
+            .is_some_and(|r| r.used == used && r.held == held);
+        if !full
+            && same
+            && sample.is_none()
+            && self
+                .reported
+                .as_ref()
+                .is_some_and(|r| r.samples == samples && r.at.elapsed() < REPORT_EVERY)
         {
             return;
         }
@@ -1591,6 +1628,17 @@ impl Dispatcher {
             view["restarting"] = json!(false);
             view["draining"] = json!(true);
         }
+        if full
+            && same
+            && sample.is_none()
+            && self
+                .reported
+                .as_ref()
+                .is_some_and(|r| r.link == link && admission::same_view(&r.view, &view))
+        {
+            return;
+        }
+        let said = view.clone();
         view["pools"] = self.pools();
         view["runtimes"] = runtimes;
         view["forms"] = self.form_key.clone();
@@ -1626,11 +1674,27 @@ impl Dispatcher {
             }
             self.reported = None;
         } else {
-            self.reported = Some((samples, used, held, Instant::now()));
+            self.reported = Some(Reported {
+                samples,
+                used,
+                held,
+                view: said,
+                at: Instant::now(),
+                link,
+            });
         }
     }
 
     pub fn run(&mut self, once: bool, stop: Arc<AtomicBool>) -> Result<()> {
+        // The link outlives a stop until the loop is done, so the services'
+        // last state goes out on it.
+        self.store.push.held.store(true, Ordering::SeqCst);
+        let r = self.run_loop(once, stop);
+        self.store.push.close(Duration::from_secs(5));
+        r
+    }
+
+    fn run_loop(&mut self, once: bool, stop: Arc<AtomicBool>) -> Result<()> {
         // Below the server's `min_protocol` the import waits for the pause
         // to end (the node never exits on skew).
         let mut rules_pending = false;
@@ -1822,6 +1886,8 @@ impl Dispatcher {
             if !self.store.push.inbox.lock().unwrap().is_empty()
                 || !self.store.push.cancels.lock().unwrap().is_empty()
                 || !self.store.push.fenced.lock().unwrap().is_empty()
+                || self.store.push.services.lock().unwrap().is_some()
+                || !self.store.push.voices.lock().unwrap().is_empty()
             {
                 return;
             }
@@ -2628,6 +2694,11 @@ impl Dispatcher {
     /// [`Dispatcher::stop_all`], keeping task runs alive with `keep_runs`
     /// (handed to the next process across an upgrade re-exec).
     fn stop_all_but(&mut self, keep_runs: bool) -> Result<()> {
+        // The link lives on for the last reports: no more work on it.
+        if self.store.push.on() {
+            let none = json!({"tasks": false, "bots": false});
+            self.store.push.telemetry(none);
+        }
         // Services first: SIGTERM, then SIGKILL to any still running after
         // `stop_grace_seconds`; a plain stop (not a drain) tells their bots.
         let stopping = self.services.alive_by_bot();
@@ -2940,12 +3011,141 @@ impl Dispatcher {
         format!("{generation}:{}", now_unix())
     }
 
-    /// Syncs services with the server (at most every `TICK`), supervises
-    /// them and sends their notices. The server being unreachable changes
-    /// nothing that runs (the last declarations stay in force) except that
-    /// services under a lease fence stop after the self-fence time.
+    /// Follows the services the server declares, supervises them, says what
+    /// they do when it changes and sends their notices. The server being
+    /// unreachable changes nothing that runs (the last declarations stay in
+    /// force) except that services under a lease fence stop after the
+    /// self-fence time.
     fn services_tick(&mut self) {
         let now = Instant::now();
+        let full = self.store.push.full();
+        if !full {
+            self.poll_services(now);
+        }
+        self.fence_services();
+        if full {
+            self.follow_services(now);
+        }
+        // Every drain holds scheduled (cron) runs.
+        let draining = self.draining();
+        self.services.hold_runs(draining);
+        self.drain_services(now);
+        let notices = self.services.tick(now);
+        *self.store.push.service_pids.lock().unwrap() = self.services.fenced_pids();
+        if full {
+            self.report_services();
+        }
+        self.service_notices.extend(notices);
+        self.send_service_notices();
+    }
+
+    /// Applies the declarations: a new push at once, the last ones again
+    /// every `TICK` (a drain that held them may be over).
+    fn follow_services(&mut self, now: Instant) {
+        let link = self.on_service_link();
+        let new = {
+            // One of a link that came up just now waits for the next tick.
+            let mut slot = self.store.push.services.lock().unwrap();
+            match self.store.push.link() == link {
+                true => slot.take(),
+                false => None,
+            }
+        };
+        let due = new.is_some()
+            || self
+                .service_sync
+                .is_none_or(|t| now.duration_since(t) >= TICK);
+        if let Some(d) = new {
+            self.service_seq = d.seq;
+            self.declared = Some(d.services);
+        }
+        if due {
+            self.service_sync = Some(now);
+            self.apply_services(now);
+        }
+    }
+
+    /// The link the services are followed on, the current one: on a new one
+    /// nothing was pushed or reported yet.
+    fn on_service_link(&mut self) -> u64 {
+        let link = self.store.push.link();
+        if link != self.service_link {
+            self.service_link = link;
+            self.service_seq = 0;
+            self.service_told = None;
+        }
+        link
+    }
+
+    /// Follows the last declarations. A node draining to exit, or drained
+    /// with its services stopped, starts no new service and restarts none
+    /// for a changed definition.
+    fn apply_services(&mut self, now: Instant) {
+        if self.services_held() {
+            return;
+        }
+        if let Some(d) = &self.declared {
+            self.services.apply(d, now);
+        }
+    }
+
+    /// Tells the server what the services do (`service_status`) when that
+    /// changed, a push was applied or the link is new.
+    fn report_services(&mut self) {
+        let r = crate::service::Report {
+            seq: self.service_seq,
+            statuses: self.services.statuses(),
+            fences: self.services.fences(),
+        };
+        if self.service_told.as_ref() == Some(&r) {
+            return;
+        }
+        let mut frame = serde_json::to_value(&r).expect("report serializes");
+        frame["kind"] = json!("service_status");
+        if self.store.push.send_on(self.service_link, frame) {
+            self.service_told = Some(r);
+        }
+    }
+
+    /// ST-2 B: services running under a lease fence stop once the server
+    /// has been out of reach for the self-fence time, before their leases
+    /// lapse on the server and their nodes may run them.
+    /// The watcher thread kills them even while this loop is blocked on the
+    /// server; here they are forgotten, with their declarations, so nothing
+    /// runs them again before the server declares them anew.
+    fn fence_services(&mut self) {
+        let push = Arc::clone(&self.store.push);
+        let silent = push.services_synced.lock().unwrap().elapsed();
+        let lost = silent >= crate::push::self_fence();
+        let killed = !push.services_fenced.lock().unwrap().is_empty();
+        if killed || (lost && !self.services_fenced) {
+            if lost {
+                // Pushed before the silence: it may name fenced ones.
+                *push.services.lock().unwrap() = None;
+            }
+            let fenced = self.services.fence();
+            if !fenced.is_empty() {
+                axe_core::warn!(
+                    "axe node: no word from the server for {}s: fenced (killed) {}",
+                    crate::push::self_fence().as_secs(),
+                    fenced.join(", ")
+                );
+            }
+            if let Some(d) = &mut self.declared {
+                d.retain(|s| s.fence.is_none());
+            }
+            // Its next report names no push: the server sends them again.
+            self.service_seq = 0;
+            self.service_told = None;
+            push.service_pids.lock().unwrap().clear();
+            push.services_fenced.lock().unwrap().clear();
+        }
+        self.services_fenced = lost;
+    }
+
+    /// A server that pushes no services: asks for them, and reports their
+    /// state, at most every `TICK`.
+    fn poll_services(&mut self, now: Instant) {
         if self
             .service_sync
             .is_none_or(|t| now.duration_since(t) >= TICK)
@@ -2970,22 +3170,12 @@ impl Dispatcher {
                     if self.service_sync_failed {
                         axe_core::info!("axe node: services synced again");
                     }
-                    if self.services_fenced {
-                        axe_core::info!(
-                            "axe node: server reached again: fenced services start as it declares them"
-                        );
-                    }
                     self.service_sync_failed = false;
-                    self.service_sync_ok = now;
                     self.services_fenced = false;
                     *self.store.push.services_synced.lock().unwrap() = Instant::now();
                     self.store.push.services_fenced.lock().unwrap().clear();
-                    // A node draining to exit, or drained with its
-                    // services stopped, starts no new service and
-                    // restarts none for a changed definition.
-                    if !self.services_held() {
-                        self.services.apply(&decls, now);
-                    }
+                    self.declared = Some(decls);
+                    self.apply_services(now);
                 }
                 Err(e) => {
                     if !self.service_sync_failed {
@@ -2997,33 +3187,6 @@ impl Dispatcher {
                 }
             }
         }
-        // ST-2 B: services running under a lease fence stop once the server
-        // has been out of reach for the self-fence time, before their
-        // leases lapse on the server and their nodes may run them.
-        // The watcher thread kills them even while this loop is blocked on
-        // the server; here they are forgotten, so no restart policy runs
-        // them again before the server declares them.
-        let silent = now.duration_since(self.service_sync_ok);
-        let killed = !self.store.push.services_fenced.lock().unwrap().is_empty();
-        if !self.services_fenced && (killed || silent >= crate::push::self_fence()) {
-            let fenced = self.services.fence();
-            if !fenced.is_empty() {
-                axe_core::warn!(
-                    "axe node: no service sync for {}s: fenced (killed) {}",
-                    silent.as_secs(),
-                    fenced.join(", ")
-                );
-            }
-            self.services_fenced = true;
-        }
-        // Every drain holds scheduled (cron) runs.
-        let draining = self.draining();
-        self.services.hold_runs(draining);
-        self.drain_services(now);
-        let notices = self.services.tick(now);
-        *self.store.push.service_pids.lock().unwrap() = self.services.fenced_pids();
-        self.service_notices.extend(notices);
-        self.send_service_notices();
     }
 
     /// A server drain with `--stop-services`: warns the owning bots, then
@@ -3047,7 +3210,7 @@ impl Dispatcher {
             }
             self.services_stopped_by_drain = false;
             self.services_warned_until = None;
-            // Sync now: the declarations start them again.
+            // Now: the declarations start them again.
             self.service_sync = None;
         }
     }
@@ -3139,6 +3302,12 @@ impl Dispatcher {
             );
         }
         self.services.stop_all();
+        if self.store.push.full() {
+            self.on_service_link();
+            self.report_services();
+            self.send_service_notices();
+            return;
+        }
         let (id, generation) = {
             let j = self.store.journal.lock().unwrap();
             (j.id.clone(), j.generation.clone())

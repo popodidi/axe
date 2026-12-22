@@ -282,15 +282,16 @@ allowed on several nodes must name one. Since schema v62 (one-way)
 `services.node` is NOT NULL; a service whose node is no longer allowed
 is unbound (`node:none`, `service::node_of`, `service::follow_nodes`; see
 [Which node runs it](../primitives/service.md#which-node-runs-it)). A service of a bot allowed on several nodes runs
-under a `work_leases` lease of kind `service` with a fence token: a node's
-`POST /api/dispatcher/services` sends `"leases": true` and the `"fences"` it
-runs each service at, the server counts a status only from the lease holder
+under a `work_leases` lease of kind `service` with a fence token: a node
+says the `"fences"` it runs each service at with its statuses
+(`service_status` on its link; a node that polls, `POST
+/api/dispatcher/services` with `"leases": true`), the server counts a status only from the lease holder
 at its fence (or, with no lease, the service's node) and declares the
 service with its `fence` to its node once no other node holds it. A stale
 fence on `POST /api/dispatcher/service-token` (`"fence"`) or
 `POST /api/dispatcher/service-notice` (`"fences"`, plus `"id"`, checked
 against the node's key; a notice names only services of its `bot` the
-node runs) is a 409 `stale_fence`. A node that has not synced services for
+node runs) is a 409 `stale_fence`. A node that has not heard from the server for
 45 seconds kills those it runs under a fence (`push::watch`). A lease that
 lapses revokes the token of a service whose bot is allowed on several
 nodes (`lease::expire_services`); disallowing its node and `axe node rm`
@@ -333,7 +334,8 @@ and `stale` flags an old report. A node that cannot run a pick says so with
 its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`
 in `crates/axe-node/src/dispatch.rs`). A node's
 `ready`, `bot_ready`, `claim` and `bot_claim` operations, `POST /api/claim`
-with a node key, the services it is handed (`POST /api/dispatcher/services`)
+with a node key, the services it is handed (over its link, or `POST
+/api/dispatcher/services`)
 and the service tokens it may mint cover only work bound to it (a bot allowed
 on the node, a task on its pinned or requested node, else its owner's allowed
 nodes, `node_bind::task_nodes`; a service on its node), so a
@@ -517,7 +519,7 @@ of every chat the caller sees, protocol 2
 `GET /api/stream`) multiplexes `{"type":"topics_changed","seq":N,"topics":[...]}`
 frames onto that socket without changing frames for clients that do not opt in.
 
-Node reports arrive every few seconds but change a topic only when they
+Node reports change a topic only when they
 change something a reader sees: `node` for a node's connection, admission,
 versions, live runs, drain or speech models, `services` for a service's
 status, `runtimes` for the listed runtimes. A CPU and memory sample changes

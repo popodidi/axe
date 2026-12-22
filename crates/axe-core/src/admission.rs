@@ -316,7 +316,8 @@ pub fn view(h: &Handle) -> Value {
 }
 
 /// How long the server trusts a node report without a newer one: the
-/// node lease. Dispatchers report at least every 10 s.
+/// node lease. A node that polls reports at least every 10 s; the last report
+/// of one the server pushes to holds while its link answers.
 pub const REPORT_STALE: Duration = Duration::from_secs(60);
 
 /// Whether two node reports read the same but for their measurements: the
