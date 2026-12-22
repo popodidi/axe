@@ -323,14 +323,25 @@ const MessageList = memo(function MessageList({
   const stopFollow = useRef<(() => void) | null>(null);
   const list = q.data;
   const last = list?.[list.length - 1];
-  /** How many of the newest messages are rendered (per chat; see FIRST_RENDER). */
-  const [rendered, setRendered] = useState({ chat: chat.id, n: FIRST_RENDER });
-  const shownCount = rendered.chat === chat.id ? rendered.n : FIRST_RENDER;
+  /** How many of the newest messages are rendered (per chat; see FIRST_RENDER),
+   * and the newest message when the chat was first rendered. */
+  const [rendered, setRendered] = useState<{ chat: number; n: number; newest: number | null }>({
+    chat: chat.id,
+    n: FIRST_RENDER,
+    newest: null,
+  });
+  const fresh = rendered.chat === chat.id ? rendered : { chat: chat.id, n: FIRST_RENDER, newest: null };
+  if (fresh !== rendered || (fresh.newest === null && last)) {
+    setRendered({ ...fresh, newest: fresh.newest ?? last?.id ?? null });
+  }
   const total = list?.length ?? 0;
+  // Anything arriving while the history fills in renders it all at once, so
+  // arrivals glide on the whole lane as before.
+  const shownCount = last && fresh.newest !== null && last.id > fresh.newest ? total : fresh.n;
   useEffect(() => {
     if (shownCount >= total) return;
     const id = chat.id;
-    const raf = requestAnimationFrame(() => setRendered({ chat: id, n: shownCount + RENDER_CHUNK }));
+    const raf = requestAnimationFrame(() => setRendered((r) => (r.chat === id ? { ...r, n: shownCount + RENDER_CHUNK } : r)));
     return () => cancelAnimationFrame(raf);
   }, [chat.id, shownCount, total]);
   const stopGlide = useCallback(() => {
@@ -528,7 +539,7 @@ const MessageList = memo(function MessageList({
   // A jump renders its target at once, with everything after it.
   const targetAt = target === null || !list ? -1 : list.findIndex((m) => m.id === target);
   if (targetAt >= 0 && list && list.length - targetAt > shownCount) {
-    setRendered({ chat: chat.id, n: list.length - targetAt });
+    setRendered((r) => ({ ...r, chat: chat.id, n: list.length - targetAt }));
   }
   let content: ReactNode;
   if (draft) content = <p className={styles.note}>{empty}</p>;

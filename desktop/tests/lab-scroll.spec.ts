@@ -39,6 +39,13 @@ const frames = async (page: Page, lane: string) => {
 
 /** The distinct offsets a lane went through, in order. */
 const stops = (f: [number, number][]) => f.map(([top]) => top).filter((top, i, all) => i === 0 || top !== all[i - 1]);
+/** Frames from the first one that left offset `from`: a lane that jumps to
+ * its end is there in each of them; a glide passes through offsets short of
+ * it. (Its offset may still rise while older history renders in above.) */
+const fromMove = (f: [number, number][], from: number) => {
+  const i = f.findIndex(([top]) => top !== from);
+  return i < 0 ? [] : f.slice(i);
+};
 
 const main = (page: Page) => page.locator('[data-pane="primary"] [role="log"]');
 
@@ -73,9 +80,11 @@ test("⌘K: a thread in another chat opens that chat at its end at once, not by 
   await rail.locator('button[title="ops"]').click();
   await expect(main(page)).toContainText("Ship it after the canary.");
   const f = await frames(page, "Messages");
-  // One move, straight to ops' end: no offset in between (a glide passes through many).
-  expect(stops(f).filter((top) => top !== before)).toHaveLength(1);
-  expect(f.at(-1)![1]).toBeLessThan(2);
+  // One move, straight to ops' end: every frame after it is at the end (a
+  // glide passes through many offsets short of it).
+  const moved = fromMove(f, before);
+  expect(moved.length).toBeGreaterThan(0);
+  expect(moved.filter(([, gap]) => gap >= 2)).toEqual([]);
 });
 
 test("⌘K: switching threads in the open chat leaves the main chat where it was and the thread pane does not glide", async ({ page }) => {
@@ -108,8 +117,9 @@ test("⌘K: switching threads in the open chat leaves the main chat where it was
   expect(stops(await frames(page, "Messages"))).toEqual([before]);
   // The thread pane shows the new thread at its end in one step.
   const t = await frames(page, "Thread messages");
-  expect(stops(t).length).toBeLessThanOrEqual(2);
-  expect(t.at(-1)![1]).toBeLessThan(2);
+  const shown = fromMove(t, t[0][0]);
+  expect(shown.length).toBeGreaterThan(0);
+  expect(shown.filter(([, gap]) => gap >= 2)).toEqual([]);
 
   // Picking the open thread again changes nothing.
   await record(page);
