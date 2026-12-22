@@ -245,6 +245,8 @@
   padding: 0 var(--space-10px) var(--space-10px);
 }
 
+/* No surface of its own: the native view is inset with rounder corners, so any
+   other color would show around it as a rim. */
 .browserFrame {
   flex: 1 1 auto;
   min-width: 0;
@@ -253,7 +255,6 @@
   flex-direction: column;
   overflow: hidden;
   border-radius: var(--radius-md);
-  background: var(--bg);
 }
 
 .localImageStage {

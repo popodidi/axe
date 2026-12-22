@@ -191,6 +191,17 @@ test("chat preview modal on click, Cmd+click pane, Cmd+Shift+click new tab in da
   await expect(modal).toBeVisible();
   await expect(modal).toHaveAttribute("data-kind", "browser");
   await expect(modal).toContainText("example.com");
+  // Nothing around the native view paints a surface other than the modal's own.
+  const surfaces = await modal.locator('[data-testid^="browser-viewport-"]').evaluate((viewport) => {
+    const sheet = viewport.closest('[data-testid="preview-modal"]')!;
+    const colors = new Set<string>();
+    for (let el: Element | null = viewport; el; el = el === sheet ? null : el.parentElement) {
+      const color = getComputedStyle(el).backgroundColor;
+      if (color !== "rgba(0, 0, 0, 0)") colors.add(color);
+    }
+    return { colors: [...colors], sheet: getComputedStyle(sheet).backgroundColor };
+  });
+  expect(surfaces.colors).toEqual([surfaces.sheet]);
   await page.mouse.move(10, 10);
   await maybeShot(page, "03-dark-url-preview.png");
   await page.keyboard.press("Escape");

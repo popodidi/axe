@@ -347,6 +347,7 @@
 .root[data-overlay] .viewport {
   margin: 0;
   border-radius: 0 0 var(--canvas-pane-radius) var(--canvas-pane-radius);
+  background: transparent;
 }
 
 .stateCard {
