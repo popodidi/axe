@@ -406,14 +406,6 @@ fn short_age(s: i64) -> String {
     }
 }
 
-fn has_column(tx: &Transaction, table: &str, col: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
-        params![table, col],
-        |r| r.get(0),
-    )?)
-}
-
 /// v40: the context columns and, for each bot, its contexts. A bot's
 /// stored session moves into the context of the Telegram chat its owner
 /// wrote in last (`telegram:<chat_id>`, its home context), else into
@@ -451,7 +443,7 @@ pub(crate) fn add_columns(tx: &Transaction) -> Result<()> {
         ("bot_subscriptions", "context_key", "TEXT"),
     ];
     for (table, col, decl) in columns {
-        if !has_column(tx, table, col)? {
+        if !crate::db::has_column(tx, table, col)? {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {decl}"))?;
         }
     }

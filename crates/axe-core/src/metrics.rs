@@ -195,6 +195,15 @@ pub const THREADS: [&str; 11] = [
     "scheduler",
 ];
 
+/// Starts a long-lived thread named `name` (one of [`THREADS`]: `/metrics`
+/// reports CPU by thread name).
+pub fn spawn_named(name: &str, f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(f)
+        .expect("spawn thread");
+}
+
 /// The `op` label of a node operation (`POST /api/dispatcher/operation`,
 /// `remote::operation`): the op name when it is one of these, else `other`.
 pub fn op_label(op: &str) -> &'static str {

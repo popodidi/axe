@@ -416,7 +416,7 @@ pub fn open_card_list(conn: &Connection, bot: i64) -> Result<Vec<bot::OpenCard>>
 }
 
 /// The first non-empty line of a message's text, plain.
-fn first_line(text: &str, flags: &serde_json::Value) -> String {
+pub(crate) fn first_line(text: &str, flags: &serde_json::Value) -> String {
     let plain = if flags["html"] == true {
         strip_html(text)
     } else {

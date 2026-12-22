@@ -186,19 +186,6 @@ fn asks_until(c: &Call, now: i64) -> Result<i64, ServiceError> {
     }
 }
 
-fn retro_limit(s: Option<&str>) -> Result<Option<usize>, ServiceError> {
-    let Some(s) = s else {
-        return Ok(None);
-    };
-    match s.trim().parse::<usize>() {
-        Ok(n) if (1..=ask::RETRO_ITEMS).contains(&n) => Ok(Some(n)),
-        _ => Err(ServiceError::bad_request(format!(
-            "limit {s:?}: expected 1 to {} asks",
-            ask::RETRO_ITEMS
-        ))),
-    }
-}
-
 fn list(c: &Call) -> Result<Reply, ServiceError> {
     let now = routine::now();
     let since_s = c.req.query("since").unwrap_or("7d");
@@ -236,7 +223,8 @@ fn stats(c: &Call) -> Result<Reply, ServiceError> {
 }
 
 fn retro(c: &Call) -> Result<Reply, ServiceError> {
-    let limit = retro_limit(c.req.query("limit"))?;
+    let limit = ask::retro_limit(c.req.query("limit"))
+        .map_err(|e| ServiceError::bad_request(format!("{e:#}")))?;
     let now = routine::now();
     let conn = c.host.conn(true);
     let out = if let Some(b) = c.req.query("bot") {

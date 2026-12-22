@@ -578,15 +578,6 @@ fn check_telegram(conn: &Connection, config: &Value, enabled: bool) -> Result<()
     Ok(())
 }
 
-/// Capitalized first letter: `escalated` -> `Escalated`.
-fn title_case(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().chain(c).collect(),
-        None => String::new(),
-    }
-}
-
 /// A notification body from message or user text: plain text
 /// ([`crate::board::plain_text`]: no HTML tags, entities or Markdown
 /// markers), on one line, cut at `cap` chars.
@@ -637,7 +628,7 @@ pub(crate) fn task_event(
             kind: format!("task.{event}"),
             origin_channel: String::new(),
             source_ref: format!("task:{task_id}"),
-            title: format!("{} · task #{task_id}", title_case(event)),
+            title: format!("{} · task #{task_id}", crate::form::capitalize(event)),
             body: preview(title, PREVIEW_CAP),
             severity: if matches!(event, "escalated" | "blocked") {
                 "high"
@@ -675,7 +666,7 @@ pub(crate) fn source_event(
             kind: format!("{kind}.{event}"),
             origin_channel: String::new(),
             source_ref: format!("{kind}:{id}"),
-            title: format!("{} · {name}", title_case(event)),
+            title: format!("{} · {name}", crate::form::capitalize(event)),
             body: preview(line, PREVIEW_CAP),
             severity: if matches!(event, "failed" | "crash_loop") {
                 "high"
@@ -793,8 +784,8 @@ mod tests {
 
     #[test]
     fn titles_and_previews_are_one_line() {
-        assert_eq!(title_case("escalated"), "Escalated");
-        assert_eq!(title_case(""), "");
+        assert_eq!(crate::form::capitalize("escalated"), "Escalated");
+        assert_eq!(crate::form::capitalize(""), "");
         assert_eq!(flat("a\n b   c", 10), "a b c");
         assert_eq!(flat("abcdef", 3), "abc...");
     }

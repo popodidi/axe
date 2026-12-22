@@ -643,7 +643,8 @@ pub fn prompt_html(f: &Form, web: Option<&str>, link: &str, now: i64) -> String 
     )
 }
 
-fn capitalize(s: &str) -> String {
+/// Capitalized first letter: `escalated` -> `Escalated`.
+pub fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())

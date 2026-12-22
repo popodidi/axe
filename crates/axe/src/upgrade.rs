@@ -28,8 +28,8 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
+use crate::blob::sha256_hex;
 use crate::config::Channel;
 use crate::skill::{agent_session, cache_dir, now_secs};
 
@@ -677,13 +677,6 @@ fn create_work(work: &Path, exe: &Path) -> Result<()> {
         return Err(e).with_context(|| format!("create {}", work.display()));
     }
     Ok(())
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 /// Creates `work`, downloads `asset` into it, checks its sha256 and that its
