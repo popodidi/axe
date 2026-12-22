@@ -279,6 +279,12 @@ fn api_collections_and_node_calls_have_their_own_labels() {
         r(&["api", "dispatcher", "runtime-alert"]),
         "/api/dispatcher/action"
     );
+    assert_eq!(
+        r(&["api", "dispatcher", "services"]),
+        "/api/dispatcher/services"
+    );
+    assert_eq!(r(&["api", "nodes"]), "/api/nodes");
+    assert_eq!(r(&["api", "nodes", "n1", "drain"]), "/api/nodes/:name");
     assert_eq!(r(&["api", "stats", "cost"]), "/api/stats/cost");
     assert_eq!(r(&["api", "stats", "attention"]), "/api/stats/attention");
     assert_eq!(

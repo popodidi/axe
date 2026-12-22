@@ -641,7 +641,9 @@ pub const STALE_SECONDS: i64 = 60;
 const SELECT: &str = "SELECT b.name, (SELECT json_extract(e.body,'$.from') FROM bot_events e
  WHERE e.bot_id=b.id AND e.kind='rename' ORDER BY e.id LIMIT 1), s.name, s.command, s.cwd, s.env, s.restart,
  s.enabled, s.status, s.created_at, s.updated_at, s.schedule, s.tunnel,
- s.tunnel_id, s.labels, s.owner, s.id, s.api_token, s.tunnel_public, s.node FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name";
+ s.tunnel_id, s.labels, s.owner, s.id, s.api_token, s.tunnel_public, s.node,
+ (SELECT d.expires - 60 FROM dispatcher d WHERE d.id = json_extract(s.status,'$.dispatcher'))
+ FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
     let json_col = |i: usize, raw: String| -> rusqlite::Result<Value> {
@@ -658,6 +660,9 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
         None => None,
     };
     let owner: Option<String> = r.get(15)?;
+    let node: Option<String> = r.get(19)?;
+    let mut status: Status = serde_json::from_value(status).unwrap_or_default();
+    status.reported_at = seen_at(&status, node.as_deref(), r.get(20)?);
     Ok(Service {
         home: home.unwrap_or_else(|| bot.clone()),
         owner: if bot.is_empty() { owner } else { None },
@@ -674,15 +679,31 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
             tunnel_public: r.get(18)?,
         },
         enabled: r.get(7)?,
-        status: serde_json::from_value(status).unwrap_or_default(),
+        status,
         created_at: r.get(9)?,
         updated_at: r.get(10)?,
         tunnel_id: r.get(13)?,
         tunnel_url: None,
         labels: serde_json::from_str(&r.get::<_, String>(14)?).unwrap_or_default(),
-        node: r.get(19)?,
+        node,
         fence: None,
     })
+}
+
+/// When a service's status was last confirmed. A report that changes nothing
+/// is not written ([`sync`]), so while the service stays on the node that
+/// reported it, its status is as fresh as that node's last heartbeat
+/// (`heard`, epoch seconds: `remote::heartbeat`).
+fn seen_at(st: &Status, node: Option<&str>, heard: Option<i64>) -> Option<String> {
+    let written = st.reported_at.as_deref().and_then(bot::epoch_of);
+    let there =
+        st.dispatcher.as_deref().zip(node).is_some_and(|(d, n)| {
+            crate::node_bind::runs_on(n, &crate::node_bind::of_dispatcher(d))
+        });
+    match (written, heard) {
+        (Some(w), Some(h)) if there && h > w => Some(bot::ts(h)),
+        _ => st.reported_at.clone(),
+    }
 }
 
 /// Every service, or one bot's, by name.
@@ -1439,10 +1460,13 @@ fn at_rest(st: Option<&Status>) -> bool {
 ///   so a move never runs it on two nodes;
 /// - service tunnels follow [`node_of`] ([`sync_tunnel`]).
 ///
-/// Returns the node's declarations: its services, turned-off ones included
-/// so it stops them, with their fences when `leases.aware` and the bot is
-/// allowed on several nodes. Reports for services no longer declared are
-/// ignored.
+/// - every report renews the node's own lease ([`crate::remote::heartbeat`])
+///   and its service leases, but a status is written only when it changed.
+///
+/// Returns the node's declarations ([`Synced`]): its services, turned-off
+/// ones included so it stops them, with their fences when `leases.aware` and
+/// the bot is allowed on several nodes. Reports for services no longer
+/// declared are ignored.
 #[allow(clippy::too_many_arguments)]
 pub fn sync(
     conn: &mut Connection,
@@ -1453,17 +1477,12 @@ pub fn sync(
     scope: &crate::node_bind::Scope,
     tunnels: Option<&Tunnels>,
     now: i64,
-) -> Result<Vec<Service>> {
+) -> Result<Synced> {
     use crate::lease::{self, SERVICE};
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let current: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM dispatcher WHERE id=?1 AND generation=?2)",
-        params![dispatcher, generation],
-        |r| r.get(0),
-    )?;
-    if !current {
-        bail!("stale dispatcher ownership");
-    }
+    crate::remote::heartbeat(&tx, dispatcher, generation)?;
+    let mut changed = false;
+    let tunnels_before = service_tunnel_rows(&tx)?;
     let me = crate::node_bind::of_dispatcher(dispatcher);
     // The services bound to this node: their node runs on it.
     let bound_here =
@@ -1493,7 +1512,7 @@ pub fn sync(
         }
         let mut status = status.clone();
         status.dispatcher = Some(dispatcher.to_string());
-        status.reported_at = Some(at.clone());
+        status.reported_at = None;
         let old: Option<(i64, Option<i64>, String)> = tx
             .query_row(
                 "SELECT s.id, b.id, s.status FROM services s
@@ -1505,11 +1524,17 @@ pub fn sync(
         let Some((id, bot_id, old)) = old else {
             continue;
         };
+        let mut old: Status = serde_json::from_str(&old).unwrap_or_default();
+        old.reported_at = None;
+        if old == status {
+            continue;
+        }
+        changed = true;
+        status.reported_at = Some(at.clone());
         tx.execute(
             "UPDATE services SET status=?2 WHERE id=?1",
             params![id, serde_json::to_string(&status)?],
         )?;
-        let old: Status = serde_json::from_str(&old).unwrap_or_default();
         for (event, detail) in events(&old, &status) {
             let line = if detail.is_empty() {
                 name.to_string()
@@ -1591,8 +1616,40 @@ pub fn sync(
             s.tunnel_id = id.clone();
         }
     }
+    let tunnels_changed = service_tunnel_rows(&tx)? != tunnels_before;
     tx.commit()?;
-    Ok(out)
+    Ok(Synced {
+        services: out,
+        changed,
+        tunnels_changed,
+    })
+}
+
+/// What a node's services report did ([`sync`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Synced {
+    /// The declarations the node runs.
+    pub services: Vec<Service>,
+    /// A service's status changed (anything but when it was reported).
+    pub changed: bool,
+    /// A service tunnel opened, closed or moved.
+    pub tunnels_changed: bool,
+}
+
+/// Each service tunnel as lists show it (service, id, state, node, target),
+/// without its expiry, which every report may renew.
+type TunnelRow = (String, String, String, Option<String>, String);
+
+fn service_tunnel_rows(conn: &Connection) -> Result<Vec<TunnelRow>> {
+    Ok(conn
+        .prepare(
+            "SELECT s.name, t.id, t.state, t.node, t.target
+             FROM services s JOIN tunnels t ON t.id = s.tunnel_id ORDER BY s.name",
+        )?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// [`sync`] for node `dispatcher` with an unbound scope and no lease

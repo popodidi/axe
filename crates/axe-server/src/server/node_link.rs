@@ -28,6 +28,8 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::{self, protocol::Role, Message};
 use tokio_tungstenite::WebSocketStream;
 
+use axe_core::topic::{Topic, Topics};
+
 use crate::hosts::HostKind;
 use crate::remote;
 
@@ -445,6 +447,7 @@ where
     );
     // A push node gets work again once it tells its room (`scheduler.rs`).
     st.push.notify();
+    st.changes.bump(&Topics::of([Topic::Node]));
     let result = if mux {
         multiplexed(st, ws, link, receiver, stop).await
     } else {
@@ -458,6 +461,7 @@ where
         relay.remove(&link.id);
         drop(relay);
         st.push.disconnected(&link.id);
+        st.changes.bump(&Topics::of([Topic::Node]));
     }
     result
 }

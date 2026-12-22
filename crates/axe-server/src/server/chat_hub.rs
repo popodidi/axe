@@ -348,13 +348,21 @@ pub(super) struct TopicsFeed {
     st: Arc<State>,
     rx: watch::Receiver<u64>,
     seen: u64,
+    /// `?node_samples=1`: the client knows the `node_samples` topic. For one
+    /// that does not, a sample is a `node` change, as it was before.
+    node_samples: bool,
 }
 
 impl TopicsFeed {
-    fn new(st: Arc<State>) -> TopicsFeed {
+    fn new(st: Arc<State>, node_samples: bool) -> TopicsFeed {
         let mut rx = st.changes.subscribe();
         let seen = *rx.borrow_and_update();
-        TopicsFeed { st, rx, seen }
+        TopicsFeed {
+            st,
+            rx,
+            seen,
+            node_samples,
+        }
     }
 
     async fn next(&mut self) -> Option<Delta> {
@@ -364,7 +372,11 @@ impl TopicsFeed {
             if seq == self.seen {
                 continue;
             }
-            let wire = self.st.changes.topics_since(self.seen).wire_names();
+            let mut topics = self.st.changes.topics_since(self.seen);
+            if !self.node_samples {
+                topics = topics.samples_as_node();
+            }
+            let wire = topics.wire_names();
             self.seen = seq;
             let frame = serde_json::json!({
                 "type": "topics_changed",
@@ -434,10 +446,11 @@ pub(super) async fn serve(
             after_notif,
             gate,
             topics,
+            node_samples,
             ..
         } => {
             let sub = st.changes.hub.subscribe(CHATS);
-            let topics_feed = topics.then(|| TopicsFeed::new(Arc::clone(&st)));
+            let topics_feed = topics.then(|| TopicsFeed::new(Arc::clone(&st), node_samples));
             let reader = Arc::clone(&st);
             let started = tokio::task::spawn_blocking(move || {
                 crate::metrics::with_thread_cpu(|| {
@@ -524,6 +537,8 @@ enum Topic {
         /// `?topics=1`: multiplex `topics_changed` frames onto the user stream
         /// (requires `stats.read`, same as `GET /api/stream`).
         topics: bool,
+        /// `?node_samples=1`: name samples `node_samples` in those frames.
+        node_samples: bool,
     },
 }
 
@@ -718,6 +733,12 @@ fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), supe
                     access::Gate::Unauthorized => return Err(error(401, "unauthorized")),
                 }
             }
+            let node_samples = match req.query("node_samples") {
+                None | Some("") | Some("0") => false,
+                Some("1") if topics => true,
+                Some("1") => return Err(error(400, "node_samples=1 needs topics=1")),
+                Some(v) => return Err(error(400, &format!("invalid node_samples {v:?}"))),
+            };
             Topic::User {
                 who,
                 after,
@@ -725,6 +746,7 @@ fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), supe
                 gate: Box::new(as_path(req, &["api", "chats"])),
                 rc,
                 topics,
+                node_samples,
             }
         }
         false => {
@@ -734,6 +756,12 @@ fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), supe
             }
             if req.query("topics").is_some() {
                 return Err(error(400, "topics=1 is for the user stream, not a topic"));
+            }
+            if req.query("node_samples").is_some() {
+                return Err(error(
+                    400,
+                    "node_samples=1 is for the user stream, not a topic",
+                ));
             }
             if topic != CHANGES {
                 return Err(error(404, &format!("unknown chat topic {topic:?}")));
