@@ -370,6 +370,29 @@ fn reconcile(node: String, list: Vec<String>) -> Vec<String> {
     }
 }
 
+/// Every bot's allowed nodes by bot id ([`allowed`] for a list).
+pub fn allowed_all(conn: &Connection) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+    let mut out: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
+    let rows: Vec<(i64, String)> = conn
+        .prepare("SELECT bot_id, node FROM bot_nodes ORDER BY bot_id, position, node")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, n) in rows {
+        out.entry(id).or_default().push(n);
+    }
+    let bots: Vec<(i64, String)> = conn
+        .prepare("SELECT id, node FROM bots")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(bots
+        .into_iter()
+        .map(|(id, node)| {
+            let list = out.remove(&id).unwrap_or_default();
+            (id, reconcile(node, list))
+        })
+        .collect())
+}
+
 /// Sets bot `name`'s allowed nodes to `nodes` in order (each `node:<id>`,
 /// no repeats) and syncs `bots.node` to the first; empty unbinds it
 /// ([`UNBOUND`]). Returns the old list, or `None` when unchanged.
