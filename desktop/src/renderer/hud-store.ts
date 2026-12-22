@@ -68,6 +68,8 @@ export type PreviewModalItem =
   | { kind: "task"; taskId: number; target: string }
   | { kind: "blob"; sha256: string; name?: string; target: string }
   | { kind: "browser"; url?: string; tunnelId?: string; target: string }
+  /** A store widget (`widget:<id>`), mounted live in the sandbox while the modal is open. */
+  | { kind: "widget"; widgetId: string; target: string }
   | { kind: "local_image"; src: string; name: string; download?: boolean };
 /** One-shot placement intent when ⌘K is opened from a canvas split trigger (`⌘D` / `⌘⇧D` / pane header). */
 export type CmdkPlacementIntent = {

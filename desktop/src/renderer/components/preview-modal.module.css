@@ -239,7 +239,8 @@
 }
 
 /* Browser previews frame the native WebContentsView cleanly inside the rounded modal rim. */
-.body[data-kind="browser"] {
+.body[data-kind="browser"],
+.body[data-kind="widget"] {
   overflow: hidden;
   padding: 0 var(--space-10px) var(--space-10px);
 }

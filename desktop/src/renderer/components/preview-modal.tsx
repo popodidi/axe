@@ -5,7 +5,9 @@
  *
  * Reuses the bundled canvas presets (`DocPreset`, `TaskPreset`, `BlobPreset`,
  * `BrowserPreset`) via a local `CanvasBoxHost` so rendering logic is never
- * duplicated. Header and body form one continuous Quiet surface with low-key
+ * duplicated. A `widget:<id>` mounts the live store widget through the same
+ * sandbox a canvas pane uses (`GeneratedWidgetPane`); closing the modal
+ * destroys its view. Header and body form one continuous Quiet surface with low-key
  * actions to promote the preview into a canvas pane, open it in a new canvas
  * tab, or dismiss (`Esc` / backdrop click).
  */
@@ -19,7 +21,7 @@ import type {
   PaneInstance,
   ResourceOpenRef,
 } from "../../shared/canvas/contract";
-import { storeWidgetIdFromPath } from "../../shared/canvas/store-widgets";
+import { storeWidgetIdFromPath, storeWidgetRef } from "../../shared/canvas/store-widgets";
 import { useAxe } from "../api";
 import { LinkDispatchProvider } from "../canvas/link-context";
 import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "../canvas/pane-header-slot";
@@ -27,9 +29,12 @@ import { CloseIcon, SplitRightIcon } from "../canvas/pane-icons";
 import { BlobPreset } from "../canvas/presets/blob-preset";
 import { BrowserPreset } from "../canvas/presets/browser-preset";
 import { DocPreset } from "../canvas/presets/doc-preset";
+import { GeneratedWidgetPane } from "../canvas/presets/generated-widget-pane";
+import { loadStoreWidget } from "../canvas/store-widgets";
 import { TaskPreset } from "../canvas/presets/task-preset";
 import { hubClientFor } from "../hub-client";
 import { focusActiveChatComposer, useHudStore, type PreviewModalItem } from "../hud-store";
+import { useWorkspaceStore } from "../workspace-store";
 import styles from "./preview-modal.module.css";
 
 let previewSeq = 0;
@@ -62,6 +67,8 @@ function widgetIdFor(item: PreviewModalItem): string {
       return "axe.blob";
     case "browser":
       return "axe.browser";
+    case "widget":
+      return item.widgetId;
     case "local_image":
       return "axe.blob";
   }
@@ -77,6 +84,7 @@ function initialBindingsFor(item: PreviewModalItem): Record<string, unknown> {
       return { sha256: item.sha256, ...(item.name ? { name: item.name } : {}) };
     case "browser":
       return { ...(item.url ? { url: item.url } : {}), ...(item.tunnelId ? { tunnelId: item.tunnelId } : {}) };
+    case "widget":
     case "local_image":
       return {};
   }
@@ -92,6 +100,8 @@ function initialTitleFor(item: PreviewModalItem): string {
       return item.name || item.sha256.slice(0, 12);
     case "browser":
       return item.url || (item.tunnelId ? `tunnel:${item.tunnelId}` : "Browser");
+    case "widget":
+      return item.widgetId;
     case "local_image":
       return item.name || "Image";
   }
@@ -107,6 +117,8 @@ function previewKeyOf(item: PreviewModalItem): string {
       return `blob:${item.sha256}:${item.name ?? ""}`;
     case "browser":
       return `browser:${item.url ?? ""}:${item.tunnelId ?? ""}`;
+    case "widget":
+      return `widget:${item.widgetId}`;
     case "local_image":
       return `local_image:${item.src}:${item.name}`;
   }
@@ -147,6 +159,13 @@ function PreviewKindIcon({ kind }: { kind: PreviewModalItem["kind"] }) {
         <>
           <rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />
           <path d="m5.5 8.2 1.8 1.8 3.4-3.8" />
+        </>
+      ) : kind === "widget" ? (
+        <>
+          <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.25" />
+          <rect x="9" y="2.5" width="4.5" height="4.5" rx="1.25" />
+          <rect x="2.5" y="9" width="4.5" height="4.5" rx="1.25" />
+          <rect x="9" y="9" width="4.5" height="4.5" rx="2.25" />
         </>
       ) : kind === "browser" ? (
         <>
@@ -226,6 +245,7 @@ function PreviewPresetBody({
   onReplace?: (next: PreviewModalItem) => void;
 }) {
   const api = useAxe();
+  const workspace = useWorkspaceStore();
   const containerRef = useRef<HTMLDivElement>(null);
   const reducedMotion =
     typeof window !== "undefined" &&
@@ -255,6 +275,29 @@ function PreviewPresetBody({
     onTitleRef.current = onTitleChange;
     onReplaceRef.current = onReplace;
   });
+
+  // A store widget: load and register its manifest, then mount it as this pane.
+  const widgetId = item.kind === "widget" ? item.widgetId : null;
+  const [widgetLoad, setWidgetLoad] = useState<{ status: "loading" | "ready" } | { status: "error"; message: string }>({
+    status: "loading",
+  });
+  useEffect(() => {
+    if (widgetId === null) return;
+    let alive = true;
+    const registry = workspace.getState().registry;
+    void loadStoreWidget(api, registry, widgetId).then((loaded) => {
+      if (!alive) return;
+      if (!loaded) return setWidgetLoad({ status: "error", message: "Widgets run in Axe Desktop." });
+      if (!loaded.ok) return setWidgetLoad({ status: "error", message: loaded.message });
+      const inst = registry.createInstance(paneId, widgetId, {}, {}, storeWidgetRef(widgetId));
+      if (!inst.ok) return setWidgetLoad({ status: "error", message: inst.error.message });
+      setPane(inst.value);
+      setWidgetLoad({ status: "ready" });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [api, paneId, widgetId, workspace]);
 
   const configListenersRef = useRef(new Set<(next: PaneConfigSnapshot) => void>());
   const visibilityListenersRef = useRef(new Set<(v: boolean) => void>());
@@ -449,6 +492,19 @@ function PreviewPresetBody({
         </div>
       );
       break;
+    case "widget":
+      content =
+        widgetLoad.status === "ready" ? (
+          <div className={styles.browserFrame}>
+            <GeneratedWidgetPane pane={pane} host={host} />
+          </div>
+        ) : (
+          <div className={styles.fallback} role={widgetLoad.status === "error" ? "alert" : "status"} data-testid="preview-widget-status">
+            <span className={styles.fallbackTitle}>{widgetLoad.status === "error" ? "Widget unavailable" : "Loading widget…"}</span>
+            {widgetLoad.status === "error" && <span className={styles.fallbackName}>{widgetLoad.message}</span>}
+          </div>
+        );
+      break;
   }
 
   return (
@@ -561,7 +617,8 @@ export function PreviewModal({
         : item.target;
   const promoteName = item.kind === "blob" ? item.name : undefined;
   // A store widget manifest promotes to the mounted widget, not its JSON.
-  const promotesWidget = item.kind === "doc" && !item.version && storeWidgetIdFromPath(item.path) !== null;
+  const promotesWidget =
+    item.kind === "widget" || (item.kind === "doc" && !item.version && storeWidgetIdFromPath(item.path) !== null);
 
   return (
     <div

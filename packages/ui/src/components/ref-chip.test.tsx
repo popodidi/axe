@@ -43,6 +43,19 @@ describe("refView per kind", () => {
     expect(refView("service:s", { ref: "service:s", found: true, state: "running", kind: "long-running" })).toMatchObject({ note: "long-running", tone: "success" });
   });
 
+  it("words a widget by its title and version, the id when untitled", () => {
+    const w = (r: Partial<ResolvedRef>) => refView("widget:ops-pulse", { ref: "widget:ops-pulse", found: true, ...r }, NOW);
+    expect(w({ title: "Ops Pulse", version: "2.1.0", description: "Live" })).toMatchObject({
+      title: "Ops Pulse",
+      idText: "widget:ops-pulse",
+      note: "v2.1.0",
+      tone: null,
+      meta: ["widget:ops-pulse", "v2.1.0"],
+      description: "Live",
+    });
+    expect(w({})).toMatchObject({ title: "ops-pulse", idText: "", note: "" });
+  });
+
   it("keeps a loading ref's raw id and words a missing one", () => {
     expect(refView("task:42", undefined)).toMatchObject({ status: "loading", title: "task:42", tone: null });
     expect(view("task:9999")).toMatchObject({ status: "missing", note: "Not found", description: "Deleted or not found on this server" });

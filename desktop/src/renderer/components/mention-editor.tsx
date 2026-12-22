@@ -34,7 +34,9 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ResolvedRef, SearchItem, SearchKind } from "../../shared/api-types";
+import type { ResolvedRef, SearchKind } from "../../shared/api-types";
+import { matchesStoreWidget } from "../../shared/canvas/store-widgets";
+import { useStoreWidgets } from "../canvas/store-widgets";
 import {
   CLIPBOARD_MIME,
   decodeDraftWire,
@@ -42,6 +44,7 @@ import {
   isValidMentionRef,
   MENTION_CAP,
   sanitizeCanonicalDraft,
+  type MentionItem,
 } from "../../shared/draft";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
@@ -136,6 +139,11 @@ function createKindSvg(kind: string): SVGSVGElement {
   } else if (kind === "doc") {
     add("path", { d: "M4 2.5h5.5L12.5 5.5v8H4z" });
     add("path", { d: "M9.5 2.5v3h3" });
+  } else if (kind === "widget") {
+    add("rect", { x: "2.5", y: "2.5", width: "4.5", height: "4.5", rx: "1.25" });
+    add("rect", { x: "9", y: "2.5", width: "4.5", height: "4.5", rx: "1.25" });
+    add("rect", { x: "2.5", y: "9", width: "4.5", height: "4.5", rx: "1.25" });
+    add("rect", { x: "9", y: "9", width: "4.5", height: "4.5", rx: "2.25" });
   } else {
     add("path", { d: "M4 2.5h5.5L12.5 5.5v8H4z" });
     add("circle", { cx: "8", cy: "9.5", r: "1.6" });
@@ -330,18 +338,53 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       dismissedAt !== trigger.from &&
       caretRect !== null;
 
+    const kindFilter = trigger?.kindFilter;
     const searchKinds = useMemo<SearchKind[] | undefined>(
-      () => (trigger?.kindFilter ? [trigger.kindFilter] : undefined),
-      [trigger?.kindFilter],
+      () => (kindFilter && kindFilter !== "widget" ? [kindFilter] : undefined),
+      [kindFilter],
     );
     const scope = chatId !== null ? `chat:${chatId}` : undefined;
-    const search = useHubResourceSearch({
-      enabled: pickerOpen,
+    const resourceSearch = useHubResourceSearch({
+      enabled: pickerOpen && kindFilter !== "widget",
       q: trigger?.query ?? "",
       kinds: searchKinds,
       scope,
-      limit: trigger?.kindFilter ? 15 : 5,
+      limit: kindFilter ? 15 : 5,
     });
+    // Store widgets come from the `widgets/` docs (no server search kind):
+    // all of them under `@widget:`, the first few matches after a typed query.
+    const mentionQuery = (trigger?.query ?? "").trim();
+    const widgetsWanted = pickerOpen && (kindFilter === "widget" || (!kindFilter && mentionQuery !== ""));
+    const storeWidgets = useStoreWidgets(widgetsWanted);
+    const search = useMemo(() => {
+      const widgets: MentionItem[] = widgetsWanted
+        ? storeWidgets.widgets
+            .filter((w) => matchesStoreWidget(w, mentionQuery))
+            .slice(0, kindFilter ? 15 : 3)
+            .map((w) => ({
+              ref: `widget:${w.id}`,
+              kind: "widget" as const,
+              id: w.id,
+              title: w.title || w.id,
+              subtitle: `Widget · v${w.version}`,
+              path_or_id: w.id,
+              owner: "",
+              archived: false,
+              updated_at: w.updatedAt,
+            }))
+        : [];
+      if (kindFilter === "widget") {
+        return {
+          ...resourceSearch,
+          items: widgets,
+          facets: {},
+          loading: !storeWidgets.loaded && storeWidgets.error === null,
+          unsupported: false,
+          error: storeWidgets.error,
+        };
+      }
+      return { ...resourceSearch, items: [...(resourceSearch.items as MentionItem[]), ...widgets] };
+    }, [resourceSearch, storeWidgets, widgetsWanted, kindFilter, mentionQuery]);
 
     // Live permission-safe label resolution for every pill currently in the editor.
     const resolvedMap = useHubRefs(mentionRefs);
@@ -365,7 +408,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     const pickerStateRef = useRef({
       open: false,
       trigger: null as ActiveMentionTrigger | null,
-      items: [] as SearchItem[],
+      items: [] as MentionItem[],
       activeIndex: 0,
       slashOpen: false,
       slashTrigger: null as ActiveSlashTrigger | null,
@@ -453,7 +496,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     selectSlashRef.current = selectSlashItem;
 
     const insertMentionItem = useCallback(
-      (item: SearchItem) => {
+      (item: MentionItem) => {
         const view = viewRef.current;
         const cur = pickerStateRef.current.trigger;
         if (!view || !cur) return;

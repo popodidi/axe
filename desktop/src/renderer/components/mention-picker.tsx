@@ -9,7 +9,8 @@
 import { RefGlyph, refView } from "@axe-os/ui";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { SearchFacet, SearchItem, SearchKind } from "../../shared/api-types";
+import type { SearchFacet } from "../../shared/api-types";
+import type { MentionItem, MentionKind } from "../../shared/draft";
 import styles from "./mention-picker.module.css";
 
 export const PICKER_MAX_HEIGHT = 248;
@@ -99,7 +100,7 @@ function HighlightedLabel({ text, needle }: { text: string; needle: string }) {
   );
 }
 
-function glyphView(kind: SearchKind) {
+function glyphView(kind: MentionKind) {
   return refView(`${kind}:_`, { ref: `${kind}:_`, kind, id: "_", found: true });
 }
 
@@ -109,14 +110,14 @@ export type MentionPickerProps = {
   caret: CaretRect | null;
   paneRect: RectBox | null;
   query: string;
-  kindFilter?: SearchKind;
-  items: SearchItem[];
+  kindFilter?: MentionKind;
+  items: MentionItem[];
   facets: Record<string, SearchFacet>;
   activeIndex: number;
   loading: boolean;
   unsupported: boolean;
   error: string | null;
-  onSelect: (item: SearchItem) => void;
+  onSelect: (item: MentionItem) => void;
   onHover: (index: number) => void;
   onRetry?: () => void;
 };

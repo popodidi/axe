@@ -7394,7 +7394,7 @@ enum TgCmd {
         #[arg(long)]
         silent: bool,
         /// A typed reference (task:3089, doc:PATH, blob:SHA, service:NAME,
-        /// tunnel:ID, goal:N, bot:NAME, chat:ID, routine:N), sent as a link line after
+        /// tunnel:ID, goal:N, bot:NAME, chat:ID, routine:N, widget:ID), sent as a link line after
         /// the text; repeat
         #[arg(long = "ref")]
         refs: Vec<String>,

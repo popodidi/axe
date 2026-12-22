@@ -13,6 +13,11 @@ export const STORE_WIDGETS_PREFIX = "widgets";
 const WIDGET_ID = "[a-z0-9][a-z0-9._-]{0,63}";
 const MANIFEST_PATH_RE = new RegExp(`^${STORE_WIDGETS_PREFIX}/(${WIDGET_ID})/manifest\\.json$`);
 
+/** A store widget id (`widget:<id>` refs): not a bundled `axe.*` preset. */
+export function isStoreWidgetId(id: string): boolean {
+  return new RegExp(`^${WIDGET_ID}$`).test(id) && !id.startsWith("axe.");
+}
+
 /** `widgets/<id>/manifest.json` for a widget id. */
 export function storeWidgetManifestPath(id: string): string {
   return `${STORE_WIDGETS_PREFIX}/${id}/manifest.json`;

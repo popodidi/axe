@@ -20,6 +20,9 @@
  *   version) opened as a pane or tab mounts the widget itself (⌘K pick,
  *   ⌘-click, Preview Modal "Open in pane"); a normal click still previews the
  *   manifest doc.
+ * - A widget ref (`widget:<id>`, or a portal link to its manifest
+ *   `/d/widgets/<id>/manifest.json`) previews the live widget on a normal
+ *   click and mounts it in a pane or new tab on ⌘-click / ⌘⇧-click.
  */
 import type { AxeApi } from "../shared/ipc";
 import {
@@ -29,8 +32,9 @@ import {
   isControlPlaneUrl,
 } from "../shared/browser";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
-import { storeWidgetIdFromPath, storeWidgetRef } from "../shared/canvas/store-widgets";
+import { isStoreWidgetId, storeWidgetIdFromPath, storeWidgetManifestPath, storeWidgetRef } from "../shared/canvas/store-widgets";
 import { parseRef, portalPath } from "../shared/refs";
+import { loadStoreWidget } from "./canvas/store-widgets";
 import type { HudStore } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
 
@@ -41,6 +45,7 @@ export type ParsedAppLink =
   | { kind: "anchor"; hash: string }
   | { kind: "preset"; widgetId: "axe.doc" | "axe.task" | "axe.blob" | "axe.chat" | "axe.browser"; bindings: Record<string, unknown> }
   | { kind: "bot"; bot: string }
+  | { kind: "widget"; id: string }
   | { kind: "portal_ref"; ref: string }
   | { kind: "external"; url: string }
   | { kind: "denied"; reason: "unsafe_protocol" | "invalid_target" };
@@ -120,7 +125,7 @@ export type AppLinkOptions = {
 
 export type DispatchOutcome =
   | { ok: true; action: "anchor"; hash: string }
-  | { ok: true; action: "preview"; kind: "doc" | "task" | "blob" | "browser" }
+  | { ok: true; action: "preview"; kind: "doc" | "task" | "blob" | "browser" | "widget" }
   | { ok: true; action: "chat"; chatId: number; threadId?: number }
   | { ok: true; action: "pane"; paneId: string; position: "fill" | "right" | "bottom" | "reuse"; tabId?: string }
   | { ok: true; action: "external"; url: string }
@@ -178,6 +183,8 @@ export function parseAppLink(rawTarget: string, serverHost?: string, serverUrl?:
         if (!/^[a-z0-9][a-z0-9-]*$/i.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
         return { kind: "preset", widgetId: "axe.browser", bindings: { tunnelId: ref.id } };
       }
+      case "widget":
+        return isStoreWidgetId(ref.id) ? { kind: "widget", id: ref.id } : { kind: "denied", reason: "invalid_target" };
       default:
         return { kind: "portal_ref", ref: `${ref.kind}:${ref.id}` };
     }
@@ -242,6 +249,9 @@ function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
       .join("/");
     if (!decoded) return null;
     const version = params.get("version") || undefined;
+    // A link to a widget's manifest names the widget; a pinned version stays the doc.
+    const widgetId = version ? null : storeWidgetIdFromPath(decoded);
+    if (widgetId) return { kind: "widget", id: widgetId };
     return {
       kind: "preset",
       widgetId: "axe.doc",
@@ -360,21 +370,16 @@ async function openStoreWidget(
   if (opts.splitPlacement && !hasPane(ctx.workspace.getState().root, opts.splitPlacement.anchorPaneId)) {
     return { ok: false, reason: "open_failed", message: "Target split pane is no longer available" };
   }
-  const ref = storeWidgetRef(id);
-  const loaded = await ctx.api.widgetLoadManifest(ref);
-  if (!loaded.ok) return { ok: false, reason: "open_failed", message: loaded.error };
-  if (loaded.value.id !== id) {
-    return { ok: false, reason: "open_failed", message: `manifest id ${loaded.value.id} does not match widget ${id}` };
-  }
-  const registered = ctx.workspace.getState().registry.registerStore(loaded.value);
-  if (!registered.ok) return { ok: false, reason: "open_failed", message: registered.error.message };
+  const loaded = await loadStoreWidget(ctx.api, ctx.workspace.getState().registry, id);
+  if (!loaded) return null;
+  if (!loaded.ok) return { ok: false, reason: "open_failed", message: loaded.message };
   const opened = openPaneWithPlacement(ctx.workspace, {
     widgetId: id,
     bindings: {},
     originPaneId: opts.originPaneId,
     splitPlacement: opts.splitPlacement,
     newTab: opts.newTab,
-    manifestRef: ref,
+    manifestRef: storeWidgetRef(id),
   });
   if (!opened.ok) return { ok: false, reason: "open_failed", message: opened.message };
   revealCanvasFromFullChat(ctx.hud);
@@ -571,6 +576,11 @@ export async function dispatchAppLink(
       await ctx.api.openPortal(parsed.ref);
       return { ok: true, action: "portal", ref: parsed.ref };
     }
+    if (parsed.kind === "widget") {
+      const widgetRef = `widget:${parsed.id}`;
+      await ctx.api.openPortal(widgetRef);
+      return { ok: true, action: "portal", ref: widgetRef };
+    }
     if (parsed.kind === "preset") {
       if (parsed.widgetId === "axe.browser") {
         if (typeof parsed.bindings.url === "string") {
@@ -619,6 +629,26 @@ export async function dispatchAppLink(
     if (!opened.ok) {
       return { ok: false, reason: "open_failed", message: opened.message };
     }
+    revealCanvasFromFullChat(ctx.hud);
+    return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
+  }
+
+  if (parsed.kind === "widget") {
+    if (openInPreview) {
+      ctx.hud.getState().setPreview({ kind: "widget", widgetId: parsed.id, target: `widget:${parsed.id}` });
+      return { ok: true, action: "preview", kind: "widget" };
+    }
+    const mounted = await openStoreWidget(ctx, parsed.id, opts);
+    if (mounted) return mounted;
+    // No Main to load manifests (the browser lab): show the manifest doc.
+    const opened = openPaneWithPlacement(ctx.workspace, {
+      widgetId: "axe.doc",
+      bindings: { path: storeWidgetManifestPath(parsed.id) },
+      originPaneId: opts.originPaneId,
+      splitPlacement: opts.splitPlacement,
+      newTab: opts.newTab,
+    });
+    if (!opened.ok) return { ok: false, reason: "open_failed", message: opened.message };
     revealCanvasFromFullChat(ctx.hud);
     return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
   }

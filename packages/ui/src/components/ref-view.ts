@@ -224,6 +224,17 @@ export function refView(ref: string, r: ResolvedRef | undefined, now: number = D
         description: str(r.summary),
       };
     }
+    case "widget": {
+      const version = str(r.version);
+      return {
+        ...v,
+        title: str(r.title) || id,
+        idText: str(r.title) ? ref : "",
+        note: version ? `v${version}` : "",
+        meta: [ref, version ? `v${version}` : ""].filter(Boolean),
+        description: str(r.description),
+      };
+    }
     case "tunnel": {
       const state = str(r.state);
       const exp = r.expires_at;

@@ -5,7 +5,7 @@
  */
 import { Node as PMNode, Schema } from "prosemirror-model";
 import type { EditorState } from "prosemirror-state";
-import type { SearchKind } from "../../shared/api-types";
+import type { MentionKind } from "../../shared/draft";
 import {
   isValidMentionRef,
   MENTION_CAP,
@@ -139,7 +139,7 @@ export function serializeDoc(doc: PMNode): SerializedComposer {
         parts.push(token);
         offset += token.length;
       } else if (child.type.name === "mention") {
-        const kind = String(child.attrs.kind) as SearchKind;
+        const kind = String(child.attrs.kind) as MentionKind;
         const id = String(child.attrs.id);
         const token = `${kind}:${id}`;
         parts.push(token);
@@ -254,13 +254,13 @@ export type ActiveMentionTrigger = {
   /** Raw text after `@` (including any `kind:` prefix). */
   raw: string;
   /** Optional inline kind filter parsed from `@bot:`, `@task:`, `@doc:`, `@blob:`. */
-  kindFilter?: SearchKind;
+  kindFilter?: MentionKind;
   /** Effective search query after stripping any inline `kind:` prefix. */
   query: string;
 };
 
 const TRIGGER_PRECEDING_RE = /^[\s([{'"—]$/;
-const KIND_PREFIX_RE = /^(bot|task|doc|blob):\s*(.*)$/i;
+const KIND_PREFIX_RE = /^(bot|task|doc|blob|widget):\s*(.*)$/i;
 
 /**
  * Detects an active `@query` mention trigger immediately before the caret.
@@ -303,7 +303,7 @@ export function detectMentionTrigger(state: EditorState): ActiveMentionTrigger |
 
   const prefixMatch = KIND_PREFIX_RE.exec(afterAt);
   if (prefixMatch) {
-    const kindFilter = prefixMatch[1].toLowerCase() as SearchKind;
+    const kindFilter = prefixMatch[1].toLowerCase() as MentionKind;
     return {
       from,
       to,

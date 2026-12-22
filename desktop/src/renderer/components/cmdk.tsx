@@ -235,7 +235,7 @@ export function cmdkResourceItems(items: SearchItem[], query = "", exactPrefix: 
 }
 
 /** Store widgets matching `query` as ⌘K rows; picking one opens its
- * `doc:widgets/<id>/manifest.json` ref, which mounts the widget. */
+ * `widget:<id>` ref, which mounts the widget (as a chat ref ⌘-click does). */
 export function cmdkWidgetItems(widgets: StoreWidgetSummary[], query = ""): CmdkItem[] {
   const qNorm = query.trim().toLowerCase();
   return widgets
@@ -249,7 +249,7 @@ export function cmdkWidgetItems(widgets: StoreWidgetSummary[], query = ""): Cmdk
       chat: 0,
       thread: null,
       bot: null,
-      resource: { ref: c.ref, kind: "doc" as const, id: c.path },
+      resource: { ref: `widget:${c.id}`, kind: "doc" as const, id: c.path },
       rank: qNorm && (c.id === qNorm || c.title.toLowerCase() === qNorm) ? 0 : 1,
       state: "idle" as const,
       unread: 0,

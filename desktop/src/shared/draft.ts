@@ -7,17 +7,24 @@
  * `(kind, id)` identities and text offsets are stored; display labels are
  * always revalidated live via `GET /api/refs` under current permissions.
  */
-import type { Attachment, SearchKind } from "./api-types";
+import type { Attachment, SearchItem, SearchKind } from "./api-types";
+import { isStoreWidgetId } from "./canvas/store-widgets";
 
 export const MENTION_CAP = 32;
 export const ATTACHMENT_CAP = 10;
 export const DRAFT_V2_PREFIX = "\u0000AXE_DRAFT_V2:";
 export const CLIPBOARD_MIME = "application/x-axe-composer+json";
 
+/** What a composer pill may name: a searchable resource or a store widget
+ * (listed client-side from the `widgets/` docs, not by `GET /api/search`). */
+export type MentionKind = SearchKind | "widget";
+/** One `@` picker row: a search hit or a store widget. */
+export type MentionItem = Omit<SearchItem, "kind"> & { kind: MentionKind };
+
 export type DraftMention = {
   offset: number;
   length: number;
-  kind: SearchKind;
+  kind: MentionKind;
   id: string;
 };
 
@@ -29,10 +36,10 @@ export type CanonicalDraft = {
 
 export type StoredDraftEntry = string | CanonicalDraft;
 
-const VALID_KINDS = new Set<string>(["bot", "task", "doc", "blob"]);
+const VALID_KINDS = new Set<string>(["bot", "task", "doc", "blob", "widget"]);
 
 /** Checks whether a `(kind, id)` pair has valid canonical reference syntax. */
-export function isValidMentionRef(kind: unknown, id: unknown): kind is SearchKind {
+export function isValidMentionRef(kind: unknown, id: unknown): kind is MentionKind {
   if (typeof kind !== "string" || !VALID_KINDS.has(kind)) return false;
   if (typeof id !== "string" || id.length === 0 || id.length > 512) return false;
   // Reject control chars and whitespace in canonical ids.
@@ -44,6 +51,7 @@ export function isValidMentionRef(kind: unknown, id: unknown): kind is SearchKin
   if (kind === "bot") return /^[a-z0-9][a-z0-9-]{0,39}$/.test(id);
   if (kind === "blob") return /^[a-f0-9]{64}$/i.test(id);
   if (kind === "doc") return !id.startsWith("/") && !id.includes("..");
+  if (kind === "widget") return isStoreWidgetId(id);
   return false;
 }
 

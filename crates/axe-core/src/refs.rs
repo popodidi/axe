@@ -15,11 +15,13 @@
 //! | `blob:SHA` | 64 hex digits (lower case) |
 //! | `service:NAME`, `bot:NAME` | a service or bot name |
 //! | `tunnel:ID` | a tunnel id |
+//! | `widget:ID` | a store widget id (`widgets/ID/manifest.json`; not `axe.*`) |
 //!
 //! Text is read for refs ([`cited`]) only where they are typed: `kind:id`
 //! words and the portal and blob links that name one (`/tasks/N`,
 //! `/routines/N`, `/goals/NAME`, `/bots/NAME`, `/services/NAME`, `/tunnels/ID`, `/d/PATH`,
-//! `/doc?path=PATH`, `/b/SHA`). Unlike a task's board marks
+//! `/doc?path=PATH`, `/b/SHA`). A doc link to a widget's manifest
+//! (`/d/widgets/ID/manifest.json`) names the widget (`widget:ID`). Unlike a task's board marks
 //! ([`crate::task_refs::cited`]) a bare `#N`, `task N` or path-like word
 //! is not a ref: in a chat `#N` is a message.
 use std::fmt;
@@ -33,9 +35,12 @@ use crate::hosts::Links;
 use crate::task_refs::{decode, number, until, words};
 
 /// The kinds a ref may have.
-pub const KINDS: [&str; 9] = [
-    "task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat", "routine",
+pub const KINDS: [&str; 10] = [
+    "task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat", "routine", "widget",
 ];
+/// Where a store widget's manifest doc lives: `widgets/<id>/manifest.json`
+/// (`axe widget`, Desktop `store-widgets.ts`).
+pub const WIDGETS_PREFIX: &str = "widgets/";
 /// Refs one message stores at most: explicit ones past it are refused,
 /// ones read from the text dropped.
 pub const MESSAGE_CAP: usize = 32;
@@ -85,6 +90,33 @@ fn goal_id(s: &str) -> Option<String> {
     ok.then(|| positive(s).unwrap_or_else(|| s.to_string()))
 }
 
+/// A store widget id (`WIDGET_ID_RE` in Desktop's `contract.ts`): 1-64 of
+/// `a-z`, `0-9`, `.`, `_`, `-`, starting with a letter or digit, and never
+/// the bundled `axe.*` presets.
+pub fn widget_id(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let ok = (1..=64).contains(&b.len())
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(c))
+        && !s.starts_with("axe.");
+    ok.then(|| s.to_string())
+}
+
+/// A widget's manifest doc path.
+pub fn widget_manifest(id: &str) -> String {
+    format!("{WIDGETS_PREFIX}{id}/manifest.json")
+}
+
+/// The widget a doc path names: `widgets/<id>/manifest.json`.
+fn widget_of_doc(path: &str) -> Option<String> {
+    let id = path
+        .trim_start_matches('/')
+        .strip_prefix(WIDGETS_PREFIX)?
+        .strip_suffix("/manifest.json")?;
+    widget_id(id)
+}
+
 /// Parses `kind:id` (rules in the module doc).
 pub fn parse(s: &str) -> Result<Ref> {
     let s = s.trim();
@@ -118,6 +150,9 @@ pub fn parse(s: &str) -> Result<Ref> {
             crate::bot::check_name(id).map_err(|e| bad(format!("{e}")))?;
             id.to_string()
         }
+        "widget" => widget_id(id).ok_or_else(|| {
+            bad("want a widget id (1-64 of a-z, 0-9, '.', '_', '-'; not axe.*)".into())
+        })?,
         _ => {
             return Err(bad(format!(
                 "unknown kind, want one of {}",
@@ -159,6 +194,15 @@ fn from_link(w: &str) -> Option<Ref> {
         })?;
         ("doc", decode(until(rest, &['?', '#'])))
     };
+    // A pinned version (`?version=`) stays a doc: a widget ref is the live one.
+    if kind == "doc" && !w.contains("version=") {
+        if let Some(id) = widget_of_doc(&id) {
+            return Some(Ref {
+                kind: "widget".into(),
+                id,
+            });
+        }
+    }
     parse(&format!("{kind}:{id}")).ok()
 }
 
@@ -245,7 +289,8 @@ fn goal_name(conn: &Connection, id: &str) -> Option<String> {
 /// The link a ref has, built by [`Links`] (none without `[server]
 /// domain`): the portal page of a task, routine, doc, goal, bot or service, a
 /// tunnel's address, a blob link signed for [`crate::blob::MAX_LINK_SECS`]
-/// when `blobs` is given. A chat has no page yet.
+/// when `blobs` is given, a widget's manifest doc page (read only). A chat
+/// has no page yet.
 pub fn link(
     conn: &Connection,
     links: &Links,
@@ -262,6 +307,7 @@ pub fn link(
         "bot" => links.page(&format!("/bots/{}", enc(&r.id))),
         "service" => links.page(&format!("/services/{}", enc(&r.id))),
         "tunnel" => links.tunnel(&r.id),
+        "widget" => links.doc(&widget_manifest(&r.id)),
         "blob" => {
             let path = blobs?.link_path(&r.id, None, now + crate::blob::MAX_LINK_SECS);
             links.blob(&path)
@@ -330,7 +376,7 @@ fn check_ref_iam(src: &Sources, r: &Ref) -> Result<()> {
     let (perm, resource): (&str, String) = match r.kind.as_str() {
         "task" => ("task.rw", "*".into()),
         "routine" => ("routine.rw", "*".into()),
-        "doc" => ("doc.rw", "*".into()),
+        "doc" | "widget" => ("doc.rw", "*".into()),
         "blob" => ("blob.rw", "*".into()),
         "service" => ("service.manage", "*".into()),
         "tunnel" => ("tunnel.rw", "*".into()),
@@ -417,6 +463,24 @@ fn meta(src: &Sources, r: &Ref) -> Result<Value> {
                 .collect();
             json!({"state": b.state, "archived": b.archived, "live_runs": b.live_runs,
                 "contexts": contexts.len(), "active_contexts": active})
+        }
+        "widget" => {
+            let docs = src.docs.ok_or_else(|| anyhow!("no doc store"))?;
+            let path = widget_manifest(&r.id);
+            let got = docs
+                .get(&path, None)
+                .map_err(|_| anyhow!("widget {} not found", r.id))?;
+            let m: Value = got
+                .content
+                .as_deref()
+                .and_then(|t| serde_json::from_str(t).ok())
+                .ok_or_else(|| anyhow!("widget {}: {path} is not a manifest", r.id))?;
+            if m["id"] != r.id.as_str() {
+                bail!("widget {}: its manifest names {}", r.id, m["id"]);
+            }
+            let s = |k: &str| m[k].as_str().map(str::to_string);
+            json!({"title": s("title"), "description": s("description"),
+                "version": s("version"), "path": path, "doc_version": got.version})
         }
         "chat" => {
             let c = crate::messaging::get(conn, src.who, r.id.parse()?)?;
@@ -542,6 +606,8 @@ mod tests {
             ("service:feed", "service:feed"),
             ("tunnel:k3x9q2m7pa", "tunnel:k3x9q2m7pa"),
             ("bot:axe-os", "bot:axe-os"),
+            ("widget:axe-pulse", "widget:axe-pulse"),
+            ("Widget:cost.v2_b", "widget:cost.v2_b"),
         ] {
             assert_eq!(parse(s).unwrap().to_string(), want, "{s}");
         }
@@ -559,6 +625,11 @@ mod tests {
             "card:1",
             "nothing",
             "goal:a b",
+            "widget:",
+            "widget:Pulse",
+            "widget:axe.chat",
+            "widget:-x",
+            "widget:a/b",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
@@ -597,6 +668,25 @@ mod tests {
                 "doc:c/d.md",
             ]
         );
+    }
+
+    #[test]
+    fn widget_refs_from_words_and_manifest_links() {
+        let text = "pin widget:axe-pulse, http://axe.hlab/d/widgets/cost/manifest.json \
+             /doc?path=widgets%2Fruns%2Fmanifest.json \
+             http://axe.hlab/d/widgets/cost/manifest.json?version=abc1234 \
+             http://axe.hlab/d/widgets/cost/index.js widget:axe.chat";
+        assert_eq!(
+            ids(&cited(text)),
+            [
+                "widget:axe-pulse",
+                "widget:cost",
+                "widget:runs",
+                "doc:widgets/cost/manifest.json",
+                "doc:widgets/cost/index.js",
+            ]
+        );
+        assert_eq!(widget_manifest("pulse"), "widgets/pulse/manifest.json");
     }
 
     #[test]

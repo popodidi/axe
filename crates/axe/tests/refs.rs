@@ -61,7 +61,7 @@ fn messages_store_typed_refs_and_wake_lines_name_them() {
     .unwrap();
     let text = format!(
         "look at task:3089 and doc:harvis/docs/decisions/axe-chat-channel.md:452, \
-         blob:{SHA}, service:feed, tunnel:k3x9q2m7pa, goal:7, bot:a, routine:25 and chat:{}. \
+         blob:{SHA}, service:feed, tunnel:k3x9q2m7pa, goal:7, bot:a, routine:25, widget:axe-pulse and chat:{}. \
          Not refs: #12, task 5, a/b.md, card:3.",
         ch.id
     );
@@ -89,6 +89,7 @@ fn messages_store_typed_refs_and_wake_lines_name_them() {
         "goal:7".into(),
         "bot:a".into(),
         "routine:25".into(),
+        "widget:axe-pulse".into(),
         format!("chat:{}", ch.id),
     ];
     assert_eq!(refs_of(&m), all);
@@ -106,7 +107,7 @@ fn messages_store_typed_refs_and_wake_lines_name_them() {
     let line = bot::wake_line(&wakes[0]);
     assert!(
         line.ends_with(&format!(
-            " (refs: {} +2 more)",
+            " (refs: {} +3 more)",
             all[..axe::refs::WAKE_CAP].join(" ")
         )),
         "{line}"
@@ -266,6 +267,33 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         "-m",
         "t",
     ]);
+    // A store widget is its manifest doc; a second doc's manifest names
+    // another id, so its ref does not resolve.
+    let manifest = d.join("manifest.json");
+    std::fs::write(
+        &manifest,
+        json!({"schemaVersion": "canvas.widget.v1", "id": "pulse", "version": "1.2.0",
+            "title": "Pulse", "description": "Live pulse"})
+        .to_string(),
+    )
+    .unwrap();
+    let mpath = manifest.to_str().unwrap();
+    srv.ok(&[
+        "doc",
+        "set",
+        "widgets/pulse/manifest.json",
+        mpath,
+        "-m",
+        "t",
+    ]);
+    srv.ok(&[
+        "doc",
+        "set",
+        "widgets/other/manifest.json",
+        mpath,
+        "-m",
+        "t",
+    ]);
     let blob = d.join("shot.png");
     std::fs::write(&blob, b"\x89PNG not really").unwrap();
     let sha = srv
@@ -322,12 +350,13 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
     let ids = format!(
         "task:1,doc:team/refs.md,blob:{sha},service:feed,tunnel:{t},goal:grow,bot:a,chat:{ca},\
          routine:1,task:1,task:%231,task:999,doc:team/none.md,blob:{SHA},service:nope,tunnel:zz9,\
-         goal:99,bot:ghost,chat:999,routine:999,nonsense,task:abc",
+         goal:99,bot:ghost,chat:999,routine:999,nonsense,task:abc,widget:pulse,widget:nope,\
+         widget:other,widget:axe.chat",
         t = tunnel.id
     );
     let list = refs(&srv, &ids);
     // task:1 three ways resolves once; every other id once, in order.
-    assert_eq!(list.len(), 20, "{list:#?}");
+    assert_eq!(list.len(), 24, "{list:#?}");
     assert_eq!(list[0]["ref"], "task:1");
     let web = "http://axe.example";
 
@@ -402,6 +431,23 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         "{rv}"
     );
     assert_eq!(rv["url"], format!("{web}/routines/1"));
+    let wv = by_ref(&list, "widget:pulse");
+    assert_eq!(
+        (
+            &wv["found"],
+            &wv["title"],
+            &wv["version"],
+            &wv["description"]
+        ),
+        (
+            &json!(true),
+            &json!("Pulse"),
+            &json!("1.2.0"),
+            &json!("Live pulse")
+        )
+    );
+    assert_eq!(wv["path"], "widgets/pulse/manifest.json");
+    assert_eq!(wv["url"], format!("{web}/d/widgets/pulse/manifest.json"));
     let cv = by_ref(&list, &format!("chat:{ca}"));
     assert_eq!(cv["members"], json!(["owner", "bot:a"]));
     assert_eq!(cv["chat_kind"], "direct");
@@ -416,13 +462,15 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         "bot:ghost",
         "chat:999",
         "routine:999",
+        "widget:nope",
+        "widget:other",
     ] {
         let v = by_ref(&list, missing);
         assert_eq!(v["found"], false, "{v}");
         assert!(v["error"].as_str().is_some_and(|e| !e.is_empty()), "{v}");
         assert!(v.get("url").is_none(), "{v}");
     }
-    for bad in ["nonsense", "task:abc"] {
+    for bad in ["nonsense", "task:abc", "widget:axe.chat"] {
         let v = by_ref(&list, bad);
         assert_eq!(v["found"], false);
         assert!(v.get("kind").is_none(), "{v}");

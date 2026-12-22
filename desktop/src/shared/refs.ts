@@ -3,7 +3,9 @@
  * where each opens in the Portal. `chat:N` is not a Portal link: Desktop
  * switches to that chat itself.
  */
-export const REF_KINDS = ["task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat", "routine"] as const;
+import { isStoreWidgetId, storeWidgetManifestPath } from "./canvas/store-widgets";
+
+export const REF_KINDS = ["task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat", "routine", "widget"] as const;
 export type RefKind = (typeof REF_KINDS)[number];
 
 export function parseRef(ref: string): { kind: RefKind; id: string } | null {
@@ -19,7 +21,8 @@ export function parseRef(ref: string): { kind: RefKind; id: string } | null {
 export const PORTAL_PAGES: Record<string, string> = { runtimes: "/runtimes", nodes: "/nodes" };
 
 /** The Portal path of a ref (no origin), or null for `chat:`, `blob:` and
- * unknown refs. `page:<name>` names a Portal page ([`PORTAL_PAGES`]). A
+ * unknown refs. A `widget:` opens its manifest doc page (the Portal is read
+ * only and never runs a widget). `page:<name>` names a Portal page ([`PORTAL_PAGES`]). A
  * blob has no unsigned page: Main asks the server to sign a link for it
  * (`ClientBridge.blobLink`). */
 export function portalPath(ref: string): string | null {
@@ -42,6 +45,8 @@ export function portalPath(ref: string): string | null {
       return `/services/${encodeURIComponent(r.id)}`;
     case "tunnel":
       return `/tunnels/${encodeURIComponent(r.id)}`;
+    case "widget":
+      return isStoreWidgetId(r.id) ? `/d/${storeWidgetManifestPath(r.id)}` : null;
     case "blob":
     case "chat":
       return null;

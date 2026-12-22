@@ -236,7 +236,7 @@ function Reactions({ chatId, m, me, readOnly }: { chatId: number; m: ChatMessage
   );
 }
 
-const PREVIEW_REF_KINDS = new Set(["doc", "task", "blob", "tunnel"]);
+const PREVIEW_REF_KINDS = new Set(["doc", "task", "blob", "tunnel", "widget"]);
 const CHAT_REF_KINDS = new Set(["chat", "bot"]);
 
 /** The words a ref's open action shows: preview for supported primitives

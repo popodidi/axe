@@ -138,8 +138,9 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   inline primitive picker (`desktop/src/renderer/components/mention-editor.tsx`,
   `mention-picker.tsx`) backed by `GET /api/search` (shared metadata-only
   normalized substring search for bots, tasks, docs, and blobs, including
-  two-character CJK substring matching). Narrow types inline with `@bot:`,
-  `@task:`, `@doc:`, or `@blob:`. Press **Enter** or **Tab** to insert an atomic
+  two-character CJK substring matching); store widgets are listed beside
+  them by title and id from the `widgets/` docs. Narrow types inline with `@bot:`,
+  `@task:`, `@doc:`, `@blob:` or `@widget:`. Press **Enter** or **Tab** to insert an atomic
   inline pill without sending, or **Esc** to close the picker leaving raw text
   intact. Plain email addresses (`alice@example.com`) and `@` followed by a
   space never open the picker. Drafts persist only canonical `kind:id`
@@ -229,7 +230,7 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Short pastes and ordinary typing stay inline; pasting images or files never
   double-ingests plain-text alternatives.
 - In chat (main side/full chat, thread views, and chat canvas panes), clicking
-  a `doc:`, `task:`, `blob:`, `tunnel:` ref, an ordinary `http:`/`https:` link,
+  a `doc:`, `task:`, `blob:`, `tunnel:`, `widget:` ref, an ordinary `http:`/`https:` link,
   an attachment thumbnail, or a composer pill opens the shared **Preview Modal**
   centered over the window without altering canvas layout or leaving Full-area
   chat; `chat:` and `bot:` refs navigate in the chat surface on normal click.
@@ -246,6 +247,12 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   direction, and existing saved layouts stay unchanged. Opening a canvas pane
   or tab while chat is in **Full** area mode switches it to **Side** chat
   automatically while preserving your conversation, draft, and scroll position.
+  A `widget:<id>` ref (or a pasted link to its manifest,
+  `/d/widgets/<id>/manifest.json`) is a pill, never a live render in the
+  message: a click previews the live widget in the Preview Modal (mounted in
+  the same sandbox as a canvas pane, and destroyed when the modal closes),
+  **⌘-click** mounts it in a canvas pane and **⌘⇧-click** in a new tab (see
+  [Store widgets](#store-widgets)).
   Other portal refs (`routine:`, `goal:`, `service:`), `mailto:` links, and
   explicit external-open/download actions retain their Portal/external behavior.
 - The chat stays live after the Mac sleeps, the screen locks or the network
@@ -1088,12 +1095,18 @@ owner, bots and task runs can all publish, read and iterate on them, and
   `canvas.widget.v1` store manifests; they show in **⌘K** under the
   **Widgets** filter and in unfiltered search
   (`desktop/src/renderer/canvas/store-widgets.ts`).
-- **Opening:** picking one in **⌘K**, **⌘-clicking** a
+- **Opening:** picking one in **⌘K**, **⌘-clicking** a `widget:<id>` or
   `doc:widgets/<id>/manifest.json` ref, or **Open in pane** / **New tab**
-  in the Preview Modal of that ref mounts the widget itself (a plain
-  click still previews the manifest doc, and other docs in the folder open
-  as docs). The pane keeps the ref as its manifest, so **Reload** and
+  in the Preview Modal mounts the widget itself. A plain click on a
+  `widget:<id>` ref previews the live widget in the Preview Modal; on a
+  `doc:widgets/<id>/manifest.json` ref it previews the manifest doc, and
+  other docs in the folder open as docs. The pane keeps the ref as its manifest, so **Reload** and
   **Update available** follow later saves (`desktop/src/renderer/link-router.ts`).
+- **In chat:** bots and the owner post `widget:<id>` (or paste a link to
+  `/d/widgets/<id>/manifest.json`); the message stores it as a typed ref
+  ([refs](axe-chat.md#refs)), checked against the store when it resolves,
+  and Desktop shows it as a pill. Telegram and the portal get a plain link
+  to the manifest's doc page.
 - **Removal:** `axe doc rm widgets/<id>` takes the manifest out of the
   store (its history stays). An open pane then hides the widget and
   shows a calm **Removed** state with no actions; it comes back by itself
@@ -1128,7 +1141,7 @@ axe widget rm ops-pulse
   `dist`).
 - `axe widget publish DIR` packs, uploads the bundle (`POST /api/blobs`)
   and writes `widgets/<id>/manifest.json` (`-m` for the change message);
-  it prints the `doc:` ref to hand to a pane or a chat.
+  it prints the `doc:` ref to hand to a pane; in a chat, post `widget:<id>`.
 - `axe widget dev DIR` publishes, then opens the widget in a canvas
   pane through remote control (`workspace.pane.open`; `--pane ID` reloads
   that pane instead), watches the folder (polling every `--interval` ms;

@@ -7,7 +7,7 @@
  */
 import { useMemo, useSyncExternalStore } from "react";
 import type { DocDetailSnapshot } from "@axe-os/data-hub";
-import { validateManifest } from "../../shared/canvas/contract";
+import { validateManifest, type WidgetManifest, type WidgetRegistry } from "../../shared/canvas/contract";
 import {
   STORE_WIDGETS_PREFIX,
   storeWidgetIdFromPath,
@@ -105,4 +105,23 @@ export function useStoreWidgets(enabled: boolean): StoreWidgetsState {
     widgets.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
     return { loaded: listSettled && !pending, error: list.status === "error" ? list.error : null, widgets };
   }, [docs, enabled, entries, list]);
+}
+
+/**
+ * Loads store widget `id` from `widgets/<id>/manifest.json` (validated in
+ * Main) and registers it at Tier 2 in `registry`. `null` when Main cannot
+ * load manifests (the browser lab).
+ */
+export async function loadStoreWidget(
+  api: Pick<AxeApi, "widgetLoadManifest">,
+  registry: WidgetRegistry,
+  id: string,
+): Promise<{ ok: true; value: WidgetManifest } | { ok: false; message: string } | null> {
+  if (!api.widgetLoadManifest) return null;
+  const loaded = await api.widgetLoadManifest(storeWidgetRef(id));
+  if (!loaded.ok) return { ok: false, message: loaded.error };
+  if (loaded.value.id !== id) return { ok: false, message: `manifest id ${loaded.value.id} does not match widget ${id}` };
+  const registered = registry.registerStore(loaded.value);
+  if (!registered.ok) return { ok: false, message: registered.error.message };
+  return { ok: true, value: registered.value.manifest };
 }

@@ -153,7 +153,7 @@ describe("⌘K widget: filter", () => {
     fireEvent.change(box, { target: { value: "pulse" } });
     await eventually(() => expect(optionLabels()).toEqual(["Ops Pulse"]));
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(picks.at(-1)?.resource?.ref).toBe("doc:widgets/ops-pulse/manifest.json");
+    expect(picks.at(-1)?.resource?.ref).toBe("widget:ops-pulse");
 
     fireEvent.change(box, { target: { value: "nothing-like-it" } });
     await eventually(() => expect(screen.getByTestId("cmdk-empty").textContent).toContain("No widgets matching “nothing-like-it”"));
