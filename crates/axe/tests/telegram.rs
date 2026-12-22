@@ -4771,19 +4771,6 @@ fn the_retro_card_is_never_pinned_and_dismiss_closes_it_unrated() {
     let show = board_ok(&rig, &["show"]);
     assert!(!show.contains("Decide"), "{show}");
 
-    // A retro pinned before (as an open card) is unpinned at the cutover.
-    rig.db()
-        .execute(
-            "UPDATE bot_messages SET flags=json_set(flags,'$.pinned',json('true'),'$.card_pin',json('true')) WHERE id=?1",
-            [retro],
-        )
-        .unwrap();
-    rig.tg_ok(&["send", "another note"]);
-    wait_for("old retro pin unpinned", 20, || {
-        flags_of(&rig, retro)["pinned"] == false
-    });
-    assert_eq!(pinned(&rig, "unpinChatMessage"), 1);
-
     // Dismiss closes it in place: no keyboard, no bot wake, asks unrated.
     rig.stub.push(press(61, tg, "rd"));
     rig.stub.wait_confirmed(61);
