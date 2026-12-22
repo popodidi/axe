@@ -2235,11 +2235,11 @@ pub enum ListShape {
 /// neighbours (whose derived fields name them), as a JSON array.
 fn changed_since(conn: &Connection, since: i64) -> Result<String> {
     Ok(conn.query_row(
-        "WITH hit(id) AS (SELECT DISTINCT task_id FROM events WHERE id > ?1)
+        "WITH hit(id) AS MATERIALIZED (SELECT task_id FROM events WHERE id > ?1)
          SELECT json_group_array(id) FROM (
            SELECT id FROM hit
-           UNION SELECT d.prereq_id FROM hit JOIN deps d ON d.task_id = hit.id
-           UNION SELECT d.task_id FROM hit JOIN deps d ON d.prereq_id = hit.id)",
+           UNION SELECT d.prereq_id FROM hit CROSS JOIN deps d ON d.task_id = hit.id
+           UNION SELECT d.task_id FROM hit CROSS JOIN deps d ON d.prereq_id = hit.id)",
         [since],
         |r| r.get(0),
     )?)
