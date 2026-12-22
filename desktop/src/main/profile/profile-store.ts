@@ -21,9 +21,7 @@
  * `file: null` keeps everything in memory (the `AXE_SERVER` development
  * profile).
  *
- * App settings live in `settings.json` (src/main/settings.ts); an `app`
- * object left here by an earlier build is kept as it was and read once to
- * seed that file (`legacyApp`).
+ * App settings live in `settings.json` (src/main/settings.ts).
  */
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -65,8 +63,6 @@ type File = {
   active: string | null;
   profiles: Profile[];
   secrets: Record<string, string>;
-  /** App settings from before settings.json, kept untouched. */
-  app?: unknown;
 };
 
 export const FILE_MODE = 0o600;
@@ -130,7 +126,6 @@ export class ProfileStore {
         active: typeof v.active === "string" && profiles.some((p) => p.id === v.active) ? v.active : null,
         profiles: profiles.map((p) => ({ ...p, client: p.client ?? {} })),
         secrets: v.secrets && typeof v.secrets === "object" ? { ...v.secrets } : {},
-        ...(v.app !== undefined ? { app: v.app } : {}),
       };
     } catch {
       // Unreadable: kept aside for a human, never overwritten in place.
@@ -176,11 +171,6 @@ export class ProfileStore {
     const d = this.draft();
     d.active = id;
     this.save(d);
-  }
-
-  /** The app settings an earlier build kept here, if any (settings.ts seeds from it). */
-  get legacyApp(): unknown {
-    return structuredClone(this.data.app);
   }
 
   keyStore() {

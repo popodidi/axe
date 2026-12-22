@@ -96,7 +96,7 @@ function seedAbsentResources(api: MockApi) {
   api.blobs.set(SEEDED_BLOB_SHA, new TextEncoder().encode("trace_ok=true\n"));
 }
 
-function mountAppWorkspace(api: MockApi, initForm: "side" | "focus" | "full" | "pill" = "side") {
+function mountAppWorkspace(api: MockApi, initForm: "side" | "full" | "hidden" = "side") {
   cleanup();
   document.body.innerHTML = "";
   const hud = createHud({ form: initForm });
@@ -303,7 +303,7 @@ describe("⌘K global search for tasks, docs, and blobs", () => {
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining("Beta target")]);
   });
 
-  it("handles inaccessible (denied) facets and older servers (404) honestly", async () => {
+  it("handles inaccessible (denied) facets honestly", async () => {
     vi.useFakeTimers();
     const api = new MockApi(new Map(), false);
     api.chats = [];
@@ -323,22 +323,6 @@ describe("⌘K global search for tasks, docs, and blobs", () => {
     await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
     await act(async () => {});
     expect(screen.getByTestId("cmdk-empty").textContent).toBe("No accessible matches");
-
-    // Older server 404 fallback.
-    cleanup();
-    const oldApi = new MockApi(new Map(), false);
-    oldApi.chats = [];
-    oldApi.searchUnsupported = true;
-    render(
-      <AxeContext.Provider value={withMockHub(oldApi)}>
-        <Cmdk me="owner" fresh={[]} onPick={() => {}} onClose={() => {}} />
-      </AxeContext.Provider>,
-    );
-    await act(async () => {});
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "quantum" } });
-    await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
-    await act(async () => {});
-    expect(screen.getByTestId("cmdk-empty").textContent).toContain("requires a newer server");
   });
 });
 

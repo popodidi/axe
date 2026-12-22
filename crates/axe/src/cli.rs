@@ -10519,7 +10519,6 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             let deadline = std::time::Instant::now() + HOLD_CONFIRM;
             loop {
                 let a: Value = client().get("/api/admission", &[])?;
-                // An older node reports no `hold` field at all.
                 if a.get("hold") == Some(&want) {
                     print!("{}", format_admission(&a));
                     break;
@@ -10528,8 +10527,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     anyhow::bail!(
                         "the node has not reported this change within {} s (it reports {})",
                         HOLD_CONFIRM.as_secs(),
-                        a.get("hold")
-                            .map_or("no hold support".to_string(), |h| h.to_string())
+                        a["hold"]
                     );
                 }
                 std::thread::sleep(std::time::Duration::from_millis(500));

@@ -169,7 +169,7 @@ describe("RcHost", () => {
       { principal: "bot:cos", kind: "bot" as const, run: null },
     ]) {
       expect(await host.handle({ rid: 1, actor, verb: "show", body: {} })).toMatchObject({ ok: false, error: { status: 403, code: "rc_denied" } });
-      expect(await host.handle({ rid: 1, actor, verb: "set", body: { "companion.form": "pill" } })).toMatchObject({ ok: false, error: { code: "rc_denied" } });
+      expect(await host.handle({ rid: 1, actor, verb: "set", body: { "companion.form": "hidden" } })).toMatchObject({ ok: false, error: { code: "rc_denied" } });
     }
     // Explicit private read is denied BEFORE opening any consent prompt (no junk prompt, no leak).
     const botRun = { principal: "bot:cos", kind: "bot" as const, run: 7 };
@@ -192,7 +192,7 @@ describe("RcHost", () => {
     const host = new RcHost({ ui: (c) => none.call(c), info });
     expect(await host.handle(req("show", {}))).toMatchObject({ ok: false, error: { status: 409, code: "rc_unavailable" } });
     const silent = new RcUiChannel(() => true, undefined, 20);
-    expect(await new RcHost({ ui: (c) => silent.call(c), info }).handle(req("set", { "companion.form": "pill" }))).toMatchObject({
+    expect(await new RcHost({ ui: (c) => silent.call(c), info }).handle(req("set", { "companion.form": "hidden" }))).toMatchObject({
       ok: false,
       error: { code: "rc_unavailable" },
     });
@@ -248,7 +248,7 @@ describe("RcHost", () => {
     expect(formEvs).toEqual([{ type: "snapshot", rev: 0, state: { "companion.form": "full" } }]);
 
     // Rapid changes within one 50 ms window coalesce into a single patch per watcher.
-    await host.handle(req("set", { "companion.form": "pill" }));
+    await host.handle(req("set", { "companion.form": "hidden" }));
     host.notify({ "companion.form": "side", "companion.width": 440 });
     // Duplicate notify of the same value does not bump rev or emit noise.
     host.notify({ "companion.form": "side", "companion.width": 440 });
@@ -266,12 +266,12 @@ describe("RcHost", () => {
     expect(formEvs).toHaveLength(2);
 
     // Unwatching cancels pending coalesce timers and stops delivery.
-    host.notify({ "companion.form": "pill" });
+    host.notify({ "companion.form": "hidden" });
     host.unwatch(2);
     expect(host.watchCount).toBe(1);
     for (const t of pendingTimers.splice(0)) if (!t.cleared) t.fn();
     expect(formEvs).toHaveLength(2);
-    expect(allEvs[3]).toEqual({ type: "patch", rev: 4, patch: { "companion.form": "pill" } });
+    expect(allEvs[3]).toEqual({ type: "patch", rev: 4, patch: { "companion.form": "hidden" } });
 
     host.unwatchAll();
     expect(host.watchCount).toBe(0);
@@ -424,7 +424,7 @@ describe("RcHost", () => {
 
     // cos drives; ops gets rc_in_use on write but can still read.
     expect(await host.handle({ rid: 1, actor: cos, verb: "set", body: { "companion.form": "side" } })).toMatchObject({ ok: true });
-    expect(await host.handle({ rid: 2, actor: ops, verb: "set", body: { "companion.form": "pill" } })).toMatchObject({
+    expect(await host.handle({ rid: 2, actor: ops, verb: "set", body: { "companion.form": "hidden" } })).toMatchObject({
       ok: false,
       error: { status: 409, code: "rc_in_use", driver: { run: 301, bot: "cos" } },
     });
@@ -485,7 +485,7 @@ describe("RcHost", () => {
     // Lease expired at 120s: watcher received ended lease + rc_ended error and was removed.
     expect(botWatchEvs.some((e) => e.type === "error")).toBe(true);
     const countAfterExpiry = botWatchEvs.length;
-    host.notify({ "companion.form": "pill" });
+    host.notify({ "companion.form": "hidden" });
     clk.advance(100);
     expect(botWatchEvs.length).toBe(countAfterExpiry);
     expect(ownerEvs.some((e) => e.type === "lease" && e.lease?.run === 301 && e.lease?.state === "driving")).toBe(true);
@@ -594,12 +594,11 @@ describe("RcHost", () => {
     // 3. New run re-prompts after run1 ends; Always allow executes pending write AND persists across runs.
     const run2 = { principal: "bot:cos", kind: "bot" as const, run: 402 };
     host.onRunEnded(401);
-    const pendingRun2 = host.handle({ rid: 17, actor: run2, verb: "set", body: { "companion.form": "pill" }, consent_timeout_ms: 60_000 });
+    const pendingRun2 = host.handle({ rid: 17, actor: run2, verb: "set", body: { "companion.form": "hidden" }, consent_timeout_ms: 60_000 });
     const prompt2 = host.driveView().prompt;
     expect(prompt2?.run).toBe(402);
     expect(host.respondConsent(prompt2!.id, "always_allow")).toBe(true);
     expect((await pendingRun2).ok).toBe(true);
-    // Legacy "pill" input maps safely to "hidden" and never resurrects a visual HUD.
     expect(w.state["companion.form"]).toBe("hidden");
 
     // Run 3 gets immediate lease covering view + settings without prompting.
@@ -660,7 +659,7 @@ describe("RcHost", () => {
     expect(host.driveView().leases).toEqual([]);
 
     // Same run can prompt again after timeout, and rc_cancel dismisses it before approval.
-    const pCancel = host.handle({ rid: 21, actor: botA, verb: "set", body: { "companion.form": "pill" }, consent_timeout_ms: 60_000 });
+    const pCancel = host.handle({ rid: 21, actor: botA, verb: "set", body: { "companion.form": "hidden" }, consent_timeout_ms: 60_000 });
     const cancelPromptId = host.driveView().prompt!.id;
     expect(host.cancelRequest(21)).toBe(true);
     // Late click after cancel is a no-op (no execution, no Watching pill).
@@ -747,7 +746,7 @@ describe("RcHost", () => {
     const pending = host.handle({ rid: 40, actor: bot, verb: "set", body: { "companion.form": "side" }, if_rev: 0, consent_timeout_ms: 60_000 });
     const pid = host.driveView().prompt!.id;
     // Owner changes state while modal is open -> rev becomes 1.
-    await host.handle({ rid: 41, actor: owner, verb: "set", body: { "companion.form": "pill" } });
+    await host.handle({ rid: 41, actor: owner, verb: "set", body: { "companion.form": "hidden" } });
     host.respondConsent(pid, "allow_once");
     const res = await pending;
     expect(res.ok).toBe(false);
@@ -829,7 +828,7 @@ describe("ClientBridge remote control", () => {
     expect(srv.frames.find((f) => f.type === "rc_res")).toEqual({ type: "rc_res", rid: 5, ok: true, body: { state: { "companion.form": "side" }, rev: 1 } });
     expect(w.state["companion.form"]).toBe("side");
     // A malformed request is dropped, not answered or half-applied.
-    srv.send({ type: "rc_req", rid: "x", actor: owner, verb: "set", body: { "companion.form": "pill" } });
+    srv.send({ type: "rc_req", rid: "x", actor: owner, verb: "set", body: { "companion.form": "hidden" } });
     srv.send({ type: "rc_req", rid: 6, actor: owner, verb: "show", body: { paths: ["companion.form"] } });
     await until("second rc_res", () => srv.frames.filter((f) => f.type === "rc_res").length === 2);
     expect(srv.frames.filter((f) => f.type === "rc_res").map((f) => f.rid)).toEqual([5, 6]);

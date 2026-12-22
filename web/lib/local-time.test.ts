@@ -105,6 +105,8 @@ describe("local calendar days", () => {
       cache_read: 0,
       cache_write: 0,
       splits: {},
+      per_run: {},
+      per_task: { tasks: 0, cost: 0, unknown_runs: 0, unknown_tasks: 0, splits: {} },
     });
     const series: CostSeries = {
       step_days: 1,

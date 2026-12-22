@@ -163,16 +163,15 @@ describe("Hideable side chat, top-bar controls, and app-scoped shortcuts (task 4
     expect(app.focusHost).toHaveBeenCalledTimes(2);
   });
 
-  it("migrates persisted legacy pill mode to hidden, reveals chat on normal Cmd-K chat pick, and keeps canvas chat panes independent", async () => {
+  it("reveals a hidden chat on normal Cmd-K chat pick, and keeps canvas chat panes independent", async () => {
     const api = new MockApi();
     api.profiles.profiles[0].client = { companionSide: "left", sideWidth: 430 };
     api.chats.push(chatOf(2, ["owner", "bot:ops"]));
     api.messages.set(2, []);
-    const app = mountFull(api, { form: "pill", width: 430, side: "left" });
+    const app = mountFull(api, { form: "hidden", width: 430, side: "left" });
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
 
-    // Legacy pill migrates to hidden with no HUD pill; side/width preserved
-    // (they come from the profile, which loads after the HUD mounts).
+    // Side and width come from the profile, which loads after the HUD mounts.
     await eventually(() => expect(app.hud.getState()).toMatchObject({ form: "hidden", side: "left", width: 430 }));
     expect(screen.queryByTestId("hud-pill")).toBeNull();
 

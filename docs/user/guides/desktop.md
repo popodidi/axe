@@ -144,8 +144,7 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   inline pill without sending, or **Esc** to close the picker leaving raw text
   intact. Plain email addresses (`alice@example.com`) and `@` followed by a
   space never open the picker. Drafts persist only canonical `kind:id`
-  identities and revalidate labels live under current permissions; older servers
-  without `/api/search` degrade gracefully to an in-list notice. Click an inline
+  identities and revalidate labels live under current permissions. Click an inline
   mention pill in the unsent composer (or **Tab** to focus it and press **Enter**
   or **Space**) to inspect the referenced task, doc, or blob in the shared
   **Preview Modal** without sending the message, deleting the pill, leaving
@@ -509,7 +508,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 |---|---|---|
 | **Side** | the chat docked full height on the companion side; the workspace makes room (first-run default) | **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Side was last active (focuses composer); **⌘⇧B** (**Ctrl+Shift+B**) or **Side chat** from Full; opening a canvas pane or tab from Full (e.g., **⌘-clicking** a link or ref) |
 | **Full** | the padded rounded full-area chat inset below the title bar with an animated left chat sidebar | **⌘⇧B** (**Ctrl+Shift+B**) or **Full-area chat** from Side or Hidden; **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Full was last active |
-| **Hidden** | chat truly hidden with no floating HUD bar, canvas gutter, or hit region; preserves active chat, thread, unsent draft, attachments, scroll position, `lastExpanded`, and side width | **⌘B** (**Ctrl+B**) or **Hide chat** from Side or Full; legacy persisted `pill`/`focus`/`card` state migrates safely here |
+| **Hidden** | chat truly hidden with no floating HUD bar, canvas gutter, or hit region; preserves active chat, thread, unsent draft, attachments, scroll position, `lastExpanded`, and side width | **⌘B** (**Ctrl+B**) or **Hide chat** from Side or Full |
 
 - **Reload and relaunch:** a reload (**⌘R**) or quitting and reopening Axe
   brings each profile back as you left it: the chat's form (Side, Full or
@@ -954,7 +953,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 
 | Path or action | Values | What it does |
 |---|---|---|
-| `companion.form` | `hidden`, `full`, `side` | the companion's form, as the keys get there (`view`); legacy `pill` input maps safely to `hidden` without resurrecting a visual HUD; obsolete values (`focus`, `card`) are rejected with `rc_invalid` |
+| `companion.form` | `hidden`, `full`, `side` | the companion's form, as the keys get there (`view`); any other value is rejected with `rc_invalid` |
 | `companion.side` | `left`, `right` | the docking side, saved with the profile (`settings`) |
 | `companion.width` | 320 to 560 | the docked width in px, saved with the profile (`view`) |
 | `companion.messages` | read-only, owner-only | visible chat/thread ids (`private`) |

@@ -261,14 +261,6 @@ function parseActor(actor: RcActor | undefined): { kind: "owner" } | { kind: "bo
   return null;
 }
 
-/** Compatibility normalization: legacy `companion.form="pill"` maps to `"hidden"`, never resurrecting HUD. */
-function normalizeRcPatch(raw: Record<string, unknown>): Record<string, unknown> {
-  if (raw["companion.form"] === "pill") {
-    return { ...raw, "companion.form": "hidden" };
-  }
-  return raw;
-}
-
 function summarizePatch(patch: Record<string, unknown>): { summary: string; target: "companion" | "window" } {
   const keys = Object.keys(patch);
   if (keys.length === 1) {
@@ -1129,7 +1121,7 @@ export class RcHost {
         if (typeof body !== "object" || body === null || Array.isArray(body) || !Object.keys(body).length) {
           return err(400, "rc_invalid", "set takes an object of path -> value");
         }
-        const patch = normalizeRcPatch(body as Record<string, unknown>);
+        const patch = body as Record<string, unknown>;
         for (const [name, value] of Object.entries(patch)) {
           const e = this.entries.get(name);
           if (!e || e.action) return this.unknown(name, false);
@@ -1699,7 +1691,7 @@ export class RcHost {
     if (typeof body !== "object" || body === null || Array.isArray(body) || !Object.keys(body).length) {
       return err(400, "rc_invalid", "set takes an object of path -> value");
     }
-    const patch = normalizeRcPatch(body as Record<string, unknown>);
+    const patch = body as Record<string, unknown>;
     for (const [name, value] of Object.entries(patch)) {
       const e = this.entries.get(name);
       if (!e || e.action) return this.unknown(name, false);

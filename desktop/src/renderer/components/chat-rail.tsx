@@ -888,22 +888,11 @@ export function chatRailItems(
   fresh: BotSummary[] = [],
   retainedUnreadParentId: number | null = null,
 ): ChatRailItem[] {
-  // Fallback local rollup for older servers that don't yet emit `thread_summary`.
-  const fallbackByParent = new Map<number, { total: number; unread: number; working: number }>();
-  for (const c of chats) {
-    if (!isThread(c) || c.archived_at || c.last_message == null || !c.parent_chat_id) continue;
-    const cur = fallbackByParent.get(c.parent_chat_id) ?? { total: 0, unread: 0, working: 0 };
-    cur.total += 1;
-    if (!isReadOnly(c, me)) cur.unread += c.unread;
-    if (botState(c.status) === "working") cur.working += 1;
-    fallbackByParent.set(c.parent_chat_id, cur);
-  }
-
   const writable: ChatRailItem[] = [];
   const readOnly: ChatRailItem[] = [];
   for (const c of chats) {
     if (c.archived_at || isThread(c)) continue;
-    const rollup = c.thread_summary ?? fallbackByParent.get(c.id) ?? { total: 0, unread: 0, working: 0 };
+    const rollup = c.thread_summary ?? { total: 0, unread: 0, working: 0 };
     if (isReadOnly(c, me)) {
       if (botsOf(c).length < 2) continue;
       readOnly.push({

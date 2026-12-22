@@ -147,7 +147,6 @@ type ResourceSearchSlice = {
   facets: Record<string, SearchFacet>;
   nextCursor: string | null;
   loadingMore: boolean;
-  unsupported: boolean;
   status: ViewStatus;
   error: string | null;
   updatedAt: number;
@@ -814,7 +813,6 @@ export class AxeDataHub {
           facets: {},
           nextCursor: null,
           loadingMore: false,
-          unsupported: false,
           status: "idle",
           error: null,
           updatedAt: 0,
@@ -3473,7 +3471,6 @@ export class AxeDataHub {
           facets: slice?.facets ?? {},
           nextCursor: slice?.nextCursor ?? null,
           loadingMore: slice?.loadingMore ?? false,
-          unsupported: slice?.unsupported ?? false,
           error: slice?.error ?? null,
         };
         return snap;
@@ -3925,7 +3922,6 @@ export class AxeDataHub {
         facets: {},
         nextCursor: null,
         loadingMore: false,
-        unsupported: false,
         status: "idle",
         error: null,
         updatedAt: 0,
@@ -3963,11 +3959,8 @@ export class AxeDataHub {
     if (!this.connected || this.disposed) return;
     const slice = this.ensureResourceSearchSlice(spec);
     if (!this.transport.searchResources) {
-      slice.status = "ready";
-      slice.unsupported = true;
-      slice.items = [];
-      slice.facets = {};
-      slice.error = null;
+      slice.status = "error";
+      slice.error = "Transport does not support search.resources";
       slice.updatedAt = this.clock.now();
       slice.rev++;
       this.notifyResourceSearch(slice.key);
@@ -4003,18 +3996,6 @@ export class AxeDataHub {
         slice.facets = (res.value.facets as Record<string, SearchFacet>) ?? {};
         slice.nextCursor = res.value.next_cursor ?? null;
         slice.loadingMore = false;
-        slice.unsupported = false;
-        slice.status = "ready";
-        slice.error = null;
-        slice.updatedAt = this.clock.now();
-        slice.rev++;
-      } else if (res.status === 404) {
-        // Graceful older-server fallback when GET /api/search does not exist.
-        slice.items = [];
-        slice.facets = {};
-        slice.nextCursor = null;
-        slice.loadingMore = false;
-        slice.unsupported = true;
         slice.status = "ready";
         slice.error = null;
         slice.updatedAt = this.clock.now();
@@ -4042,7 +4023,7 @@ export class AxeDataHub {
     if (!this.transport.searchResources) return { ok: true, value: { loaded: 0, hasMore: false } };
     const key = resourceSearchKey(spec);
     const slice = this.resourceSearches.get(key);
-    if (!slice || slice.status !== "ready" || slice.unsupported || slice.loadingMore || slice.inFlight) {
+    if (!slice || slice.status !== "ready" || slice.loadingMore || slice.inFlight) {
       const hasMore = slice ? Object.values(slice.facets).some((f) => f.has_more && !!f.next_cursor) || !!slice.nextCursor : false;
       return { ok: true, value: { loaded: 0, hasMore } };
     }

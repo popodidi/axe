@@ -32,16 +32,16 @@ export type CostBucket = Omit<CostRow, "key"> & {
   splits: Record<string, Record<string, number>>;
   /**
    * Known runs by `model` and `agent` (runtime); a run counts once, at its whole
-   * cost, under the model that cost the most in it. Absent on older servers.
+   * cost, under the model that cost the most in it.
    */
-  per_run?: Record<string, Record<string, Ratio>>;
+  per_run: Record<string, Record<string, Ratio>>;
   /**
    * Tasks last moved to done in the period, with the known cost of all their
    * runs. `tasks` counts tasks with a known run; unknown runs are left out of
    * `cost` and counted in `unknown_runs`; a task whose runs are all unknown
-   * counts only in `unknown_tasks`. Absent on older servers.
+   * counts only in `unknown_tasks`.
    */
-  per_task?: {
+  per_task: {
     tasks: number;
     cost: number;
     unknown_runs: number;
@@ -398,11 +398,11 @@ export function ratioLines(
   const all = (b: CostBucket): Ratio =>
     of === "run"
       ? { cost: b.cost, n: b.known_runs }
-      : { cost: b.per_task?.cost ?? 0, n: b.per_task?.tasks ?? 0 };
+      : { cost: b.per_task.cost, n: b.per_task.tasks };
   const rows = (b: CostBucket) =>
-    (of === "run" ? b.per_run?.[split] : b.per_task?.splits[split]) ?? {};
+    (of === "run" ? b.per_run[split] : b.per_task.splits[split]) ?? {};
   const unknown = (b: CostBucket) =>
-    of === "run" ? b.unknown_runs : (b.per_task?.unknown_tasks ?? 0);
+    of === "run" ? b.unknown_runs : b.per_task.unknown_tasks;
   const volume = new Map<string, number>();
   for (const b of series.buckets)
     for (const [k, r] of Object.entries(rows(b)))
@@ -441,7 +441,7 @@ export function ratioLines(
 /** Why a period's cost per task is incomplete, or null when it is complete. */
 export function taskGap(b: CostBucket) {
   const t = b.per_task;
-  if (!t || t.unknown_runs === 0) return null;
+  if (t.unknown_runs === 0) return null;
   const tasks = t.unknown_tasks
     ? `, ${t.unknown_tasks} finished ${t.unknown_tasks === 1 ? "task has" : "tasks have"} no known run`
     : "";

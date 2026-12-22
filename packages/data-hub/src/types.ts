@@ -337,7 +337,6 @@ export type SearchResourcesSnapshot = {
   facets: Record<string, SearchFacet>;
   nextCursor: string | null;
   loadingMore: boolean;
-  unsupported: boolean;
   error: string | null;
 };
 

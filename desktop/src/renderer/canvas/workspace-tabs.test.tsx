@@ -30,7 +30,7 @@ const BLOB_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcde
  * that (app.tsx), so a test changes tabs once it is there. */
 const hydrated = () => screen.findByTestId("hud-card");
 
-function seedApp(opts?: { form?: "side" | "pill" | "full"; savedWorkspace?: unknown }) {
+function seedApp(opts?: { form?: "side" | "full"; savedWorkspace?: unknown }) {
   cleanup();
   document.body.innerHTML = "";
   const api = new MockApi();

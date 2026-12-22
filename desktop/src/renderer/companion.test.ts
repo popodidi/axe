@@ -1,7 +1,6 @@
 /**
  * The companion store, shared shortcuts, and shell geometry:
  * - Three forms (`hidden`, `side`, `full`), with first-run default `"side"`.
- * - Legacy persisted `"pill"`, `"focus"`, and `"card"` migrate safely to `"hidden"`.
  * - `Cmd+\` / `Ctrl+\`: `side -> hidden`, `hidden -> side`, `full -> side`.
  * - `Cmd+Shift+\` / `Ctrl+Shift+\`: `side -> full`, `full -> side`, `hidden -> full`.
  * - Shifted backslash priority prevents double firing across US/ISO keyboards.
@@ -10,45 +9,16 @@
 import { describe, expect, it } from "vitest";
 import { companionRect, flipFrom, workspaceInsets } from "./companion-geometry";
 import { chatRailItems } from "./components/chat-rail";
-import { createHud, normalizeExpandedForm, normalizeForm } from "./hud-store";
+import { createHud } from "./hud-store";
 import { matchChatShortcut, shortcutKeycap } from "../shared/shortcuts";
 import { botOf, chatOf } from "../test/mock-api";
 
 const WIN = { w: 1440, h: 900 };
 
 describe("companion store", () => {
-  it("defaults first-run to visible side chat and migrates persisted pill/obsolete modes to hidden without losing selection", () => {
+  it("defaults first-run to visible side chat", () => {
     const def = createHud();
     expect(def.getState()).toMatchObject({ form: "side", lastExpanded: "side" });
-
-    const legacyPill = createHud({ form: "pill", chatId: 5, threadId: 10, side: "left", width: 440 });
-    expect(legacyPill.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", chatId: 5, threadId: 10, side: "left", width: 440 });
-
-    const legacyFocus = createHud({ form: "focus", lastFloat: "focus", chatId: 7, threadId: 12, side: "left", width: 440 });
-    expect(legacyFocus.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", chatId: 7, threadId: 12, side: "left", width: 440 });
-
-    const legacyCard = createHud({ form: "card", lastFloat: "card", chatId: 9 });
-    expect(legacyCard.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", chatId: 9 });
-
-    expect(normalizeForm("pill")).toBe("hidden");
-    expect(normalizeForm("focus")).toBe("hidden");
-    expect(normalizeForm("card")).toBe("hidden");
-    expect(normalizeForm("unknown")).toBe("hidden");
-    expect(normalizeForm("hidden")).toBe("hidden");
-    expect(normalizeForm("side")).toBe("side");
-    expect(normalizeForm("full")).toBe("full");
-    expect(normalizeExpandedForm("full")).toBe("full");
-    expect(normalizeExpandedForm("side")).toBe("side");
-    expect(normalizeExpandedForm("pill")).toBe("side");
-    expect(normalizeExpandedForm("unknown")).toBe("side");
-
-    // Runtime setForm("pill" | "focus" | "card") migrates safely to hidden.
-    const s = createHud({ form: "side", chatId: 7, threadId: 12 });
-    s.getState().setForm("pill");
-    expect(s.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", chatId: 7, threadId: 12 });
-    s.getState().setForm("full");
-    s.getState().setForm("focus");
-    expect(s.getState()).toMatchObject({ form: "hidden", lastExpanded: "full", chatId: 7, threadId: 12 });
   });
 
   it("handles Cmd+B (toggleChatVisibility) and Cmd+Shift+B (toggleFull) from all states", () => {

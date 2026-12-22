@@ -643,7 +643,6 @@ export function Cmdk({
     resourceEnabled &&
     resources.loaded &&
     !resources.error &&
-    !resources.unsupported &&
     resourceKindsMatch &&
     resources.q.trim().toLowerCase() === resQuery.q.trim().toLowerCase();
 
@@ -900,7 +899,6 @@ export function Cmdk({
     resourceEnabled &&
     resources.loaded &&
     resourceKindsMatch &&
-    !resources.unsupported &&
     !resources.error &&
     Object.keys(resources.facets).length > 0 &&
     Object.values(resources.facets).every((f) => f.status === "denied");
@@ -915,9 +913,6 @@ export function Cmdk({
   const widgetError = isWidgetFilter ? store.error : null;
 
   const emptyMessage = useMemo(() => {
-    if (resourceEnabled && resources.unsupported) {
-      return "No matches · Tasks, docs, and blobs search requires a newer server";
-    }
     if (allResourcesDenied) {
       return "No accessible matches";
     }
@@ -926,7 +921,7 @@ export function Cmdk({
       return activeFilterDef.emptyMessage(settledQ);
     }
     return "No matches";
-  }, [activeFilterDef, isWidgetFilter, isResourceFilter, q, pages.q, resources.q, resourceEnabled, resources.unsupported, allResourcesDenied]);
+  }, [activeFilterDef, isWidgetFilter, isResourceFilter, q, pages.q, resources.q, allResourcesDenied]);
 
   const dialogLabel = splitIntent
     ? splitIntent.position === "right"

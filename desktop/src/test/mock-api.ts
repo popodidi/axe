@@ -750,12 +750,10 @@ export class MockApi implements AxeApi {
     { ref: "doc:specs/cjk-design.md", kind: "doc", id: "specs/cjk-design.md", title: "系統設計文件總覽", subtitle: "specs/cjk-design.md", path_or_id: "specs/cjk-design.md", owner: "", archived: false, updated_at: "2026-12-18T00:02:00Z" },
     { ref: "blob:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", kind: "blob", id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", title: "quarterly-設計文件.pdf", subtitle: "application/pdf · 24 KB", path_or_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", owner: "", archived: false, updated_at: "2026-12-18T00:01:00Z" },
   ];
-  searchUnsupported = false;
   deniedSearchKinds = new Set<import("../shared/api-types").SearchKind>();
 
   searchResources(q: import("../shared/api-types").SearchQuery) {
     return this.reply("searchResources", [q], (): Result<import("../shared/api-types").SearchResponse> => {
-      if (this.searchUnsupported) return { ok: false, status: 404, error: "Not Found" };
       const needle = (q.q ?? "").normalize("NFKC").toLowerCase().trim();
       const kinds = q.kinds && q.kinds.length > 0 ? q.kinds : (["bot", "task", "doc", "blob"] as const);
       const singleKind = kinds.length === 1;

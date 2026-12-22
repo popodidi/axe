@@ -115,7 +115,6 @@ export type MentionPickerProps = {
   facets: Record<string, SearchFacet>;
   activeIndex: number;
   loading: boolean;
-  unsupported: boolean;
   error: string | null;
   onSelect: (item: MentionItem) => void;
   onHover: (index: number) => void;
@@ -133,7 +132,6 @@ export function MentionPicker({
   facets,
   activeIndex,
   loading,
-  unsupported,
   error,
   onSelect,
   onHover,
@@ -199,11 +197,7 @@ export function MentionPicker({
         e.preventDefault();
       }}
     >
-      {unsupported ? (
-        <div className={styles.quiet} role="status">
-          <span>Inline search requires a newer Axe server</span>
-        </div>
-      ) : error && items.length === 0 ? (
+      {error && items.length === 0 ? (
         <div className={styles.quiet} role="status">
           <span>Search unavailable</span>
           {onRetry && (

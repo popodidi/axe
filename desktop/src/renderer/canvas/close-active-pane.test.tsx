@@ -23,7 +23,7 @@ if (typeof globalThis.ResizeObserver === "undefined") {
   };
 }
 
-function seedCanvasApp(opts?: { form?: "side" | "pill" | "full" }) {
+function seedCanvasApp(opts?: { form?: "side" | "full" }) {
   const api = new MockApi();
   api.chats = [chatOf(1, ["owner", "bot:cos"])];
   api.docs.set("notes/a.md", {

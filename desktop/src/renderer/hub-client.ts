@@ -70,7 +70,7 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
         error: null,
       };
     case "search.resources":
-      return { kind: "search.resources", q: spec.q.trim(), status: "loading", items: [], facets: {}, nextCursor: null, loadingMore: false, unsupported: false, error: null };
+      return { kind: "search.resources", q: spec.q.trim(), status: "loading", items: [], facets: {}, nextCursor: null, loadingMore: false, error: null };
     case "chat.messages":
       return { kind: "chat.messages", chatId: spec.chatId, status: "loading", messages: [], hasMore: true, loadingOlder: false, error: null };
     case "refs.batch":
@@ -686,14 +686,14 @@ export function useHubResourceSearch(opts: {
   const shownKindsKey = shownEntry?.kindsKey ?? activeKindsKey;
 
   const hasMore = useMemo(() => {
-    if (!shown || shown.status !== "ready" || shown.unsupported) return false;
+    if (!shown || shown.status !== "ready") return false;
     if (shown.nextCursor) return true;
     return Object.values(shown.facets).some((f) => f.has_more && !!f.next_cursor);
   }, [shown]);
 
   const more = useCallback(() => {
     if (!enabled || trimmed !== activeQ || kindsKey !== activeKindsKey) return;
-    if (!snap || snap.status !== "ready" || snap.unsupported || snap.loadingMore) return;
+    if (!snap || snap.status !== "ready" || snap.loadingMore) return;
     const canMore = !!snap.nextCursor || Object.values(snap.facets).some((f) => f.has_more && !!f.next_cursor);
     if (!canMore) return;
     void api.hubAction({
@@ -712,7 +712,6 @@ export function useHubResourceSearch(opts: {
     facets: (shown?.facets ?? {}) as Record<string, SearchFacet>,
     hasMore,
     loadingMore: shown?.loadingMore ?? false,
-    unsupported: shown?.unsupported ?? false,
     loaded: shown ? shown.status === "ready" || shown.status === "error" : false,
     loading: enabled && (!currentReady || trimmed !== activeQ || kindsKey !== activeKindsKey),
     error: shown?.error ?? null,

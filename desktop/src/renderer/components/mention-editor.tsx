@@ -379,7 +379,6 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           items: widgets,
           facets: {},
           loading: !storeWidgets.loaded && storeWidgets.error === null,
-          unsupported: false,
           error: storeWidgets.error,
         };
       }
@@ -1365,7 +1364,6 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           facets={search.facets}
           activeIndex={Math.min(activeIndex, Math.max(0, search.items.length - 1))}
           loading={search.loading}
-          unsupported={search.unsupported}
           error={search.error}
           onSelect={insertMentionItem}
           onHover={setActiveIndex}

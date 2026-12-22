@@ -42,9 +42,8 @@ describe("applyRc", () => {
     store.getState().setCmdk(true);
     await applyRc({ op: "apply", patch: { "companion.form": "hidden" } }, store, api, "p1");
     expect(store.getState()).toMatchObject({ form: "hidden", lastExpanded: "full", cmdk: false });
-    // Legacy pill input maps safely to hidden.
     store.getState().setForm("side");
-    await applyRc({ op: "apply", patch: { "companion.form": "pill" } }, store, api, "p1");
+    await applyRc({ op: "apply", patch: { "companion.form": "hidden" } }, store, api, "p1");
     expect(store.getState()).toMatchObject({ form: "hidden", lastExpanded: "side", cmdk: false });
     // Opening from hidden returns to the last retained expanded mode (side).
     store.getState().open();

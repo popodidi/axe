@@ -519,7 +519,7 @@ export function Cost({
               }
             />
           )}
-          {stats.series?.buckets[0]?.per_task && (
+          {!!stats.series?.buckets.length && (
             <PerUnit series={stats.series} />
           )}
           {costSections.map((section) => (

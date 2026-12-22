@@ -342,7 +342,6 @@ app.whenReady().then(async () => {
   if (env) store.setActive(store.create(env).id);
   // Axe Edge follows edge only (shown in Settings as set, like AXE_DESKTOP_CHANNEL).
   const settings = new AppSettingsStore(env ? null : join(userData, "settings.json"), {
-    legacy: () => store.legacyApp,
     env: id.kind === "edge" ? { ...process.env, AXE_DESKTOP_CHANNEL: "edge" } : process.env,
   });
   const syncNativeTheme = () => {

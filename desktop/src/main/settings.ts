@@ -1,9 +1,7 @@
 /**
  * App-level settings, independent of the active profile:
  * `<userData>/settings.json` (theme, how notifications show on this Mac,
- * voice input's speech model; written atomically). Earlier builds kept
- * them in `profiles.json` under `app`: that copy seeds a missing
- * `settings.json` once (`legacy`). An `updateChannel` earlier builds
+ * voice input's speech model; written atomically). An `updateChannel` earlier builds
  * stored no longer picks the channel (the app is the channel: Axe or Axe
  * Edge), but it is kept, unchanged on every write: `edge` means the user
  * chose edge builds, so Axe points at Axe Edge (update-service.ts) and Axe
@@ -36,10 +34,10 @@ export class AppSettingsStore {
 
   constructor(
     private readonly file: string | null,
-    opts: { legacy?: () => unknown; env?: NodeJS.ProcessEnv } = {},
+    opts: { env?: NodeJS.ProcessEnv } = {},
   ) {
     this.envChannel = channelOf(opts.env?.AXE_DESKTOP_CHANNEL?.trim());
-    this.data = this.load(opts.legacy);
+    this.data = this.load();
   }
 
   /** `AXE_DESKTOP_CHANNEL`, when it names a channel. */
@@ -52,7 +50,7 @@ export class AppSettingsStore {
 
   private chosen: UpdateChannel | null = null;
 
-  private load(legacy?: () => unknown): AppSettings {
+  private load(): AppSettings {
     const f = this.file;
     if (f && existsSync(f)) {
       try {
@@ -65,11 +63,7 @@ export class AppSettingsStore {
         return { ...DEFAULT_APP };
       }
     }
-    const old = legacy?.();
-    this.chosen = channelOf((old as Record<string, unknown> | null | undefined)?.updateChannel);
-    const v = old ? clean(old) : { ...DEFAULT_APP };
-    if (old && f) this.write(v);
-    return v;
+    return { ...DEFAULT_APP };
   }
 
   private write(v: AppSettings) {

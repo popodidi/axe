@@ -73,19 +73,6 @@ describe("inline primitive mentions", () => {
     expect(sends(api)[0].refs).toEqual(["task:412"]);
   });
 
-  it("degrades gracefully with quiet notice on older server returning 404", async () => {
-    const api = new MockApi();
-    api.searchUnsupported = true;
-    const app = mountApp(api);
-    await eventually(() => expect(composer()).toBeTruthy());
-
-    await app.user.click(composer());
-    await app.user.type(composer(), "@deploy");
-    await eventually(() => {
-      expect(screen.getByText("Inline search requires a newer Axe server")).toBeTruthy();
-    });
-  });
-
   it("validates untrusted rich clipboard tokens and drops spoofed or invalid mentions", () => {
     const valid = sanitizeCanonicalDraft({
       text: "Check task:412 and bot:cos",

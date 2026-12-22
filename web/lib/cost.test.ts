@@ -106,6 +106,8 @@ const bucket = (i: number, over: Partial<CostBucket>): CostBucket => ({
   cache_read: 0,
   cache_write: 0,
   splits: {},
+  per_run: {},
+  per_task: { tasks: 0, cost: 0, unknown_runs: 0, unknown_tasks: 0, splits: {} },
   ...over,
 });
 const series: CostSeries = {
@@ -288,6 +290,8 @@ describe("cost per run and per task", () => {
     start: 1793491200 + i * 86400,
     end: 1793491200 + (i + 1) * 86400,
     splits: {},
+    per_run: {},
+    per_task: { tasks: 0, cost: 0, unknown_runs: 0, unknown_tasks: 0, splits: {} },
     ...extra,
   });
   const r = (cost: number, n: number) => ({ cost, n });

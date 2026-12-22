@@ -4,8 +4,6 @@
  * floating HUD or canvas gutter), `side` (docked beside the workspace on
  * `side`, `width` px wide, first-run default) and `full` (padded rounded
  * full-area chat with left chat list), and the layers over it.
- * Legacy persisted `"pill"`, `"focus"` and `"card"` states migrate safely to
- * `"hidden"`.
  *
  * Keys (hud.tsx & Main `before-input-event`):
  * - `Cmd+B` / `Ctrl+B`: `side | full -> hidden` (preserving `lastExpanded`),
@@ -60,8 +58,6 @@ import { RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
 
 export type Form = "hidden" | "full" | "side";
 export type ExpandedForm = "full" | "side";
-/** Legacy persisted or caller-supplied form names accepted for safe migration. */
-export type LegacyForm = Form | "pill" | "focus" | "card";
 export type Layer = "preview" | "cmdk" | "recording" | "title_popover" | "reply" | "thread_focus" | "thread" | "full";
 export type PreviewModalItem =
   | { kind: "doc"; path: string; version?: string; target: string }
@@ -77,18 +73,6 @@ export type CmdkPlacementIntent = {
   position: "right" | "bottom";
   token: number;
 };
-
-/** Maps any form (including legacy `"pill"`, `"focus"` and `"card"`) safely to a current `Form`. */
-export function normalizeForm(v: unknown): Form {
-  if (v === "hidden" || v === "full" || v === "side") return v;
-  return "hidden";
-}
-
-/** Maps any expanded form safely to an `ExpandedForm` (`"side"` default). */
-export function normalizeExpandedForm(v: unknown): ExpandedForm {
-  if (v === "full") return "full";
-  return "side";
-}
 
 export const clampWidth = (w: number) => Math.round(Math.min(SIDE_WIDTH.max, Math.max(SIDE_WIDTH.min, w)));
 export const clampRailWidth = (w: number, max: number = RAIL_WIDTH.max) => {
@@ -108,7 +92,7 @@ export type RailPage = {
 
 export type HudState = {
   form: Form;
-  /** The expanded form the collapsed HUD pill expands back to (default `"side"`). */
+  /** The expanded form a hidden chat opens back to (default `"side"`). */
   lastExpanded: ExpandedForm;
   side: CompanionSide;
   width: number;
@@ -155,9 +139,8 @@ export type HudState = {
   /** `Cmd+Shift+B` / `Ctrl+Shift+B`: `side -> full`, `full -> side`, `hidden -> full`. */
   toggleFull(): void;
   /** Straight to `form` (remote control's `companion.form`): `lastExpanded`
-   * follows visible forms; `"hidden"` hides as `hide()` does. Legacy `"pill"`,
-   * `"focus"`, and `"card"` migrate safely to `"hidden"`. */
-  setForm(form: LegacyForm): void;
+   * follows visible forms; `"hidden"` hides as `hide()` does. */
+  setForm(form: Form): void;
   setSide(side: CompanionSide): void;
   setWidth(width: number): void;
   setResizing(on: boolean): void;
@@ -199,17 +182,13 @@ export type HudState = {
 };
 
 export type HudInit = Partial<Omit<Pick<HudState, "side" | "width" | "railWidth" | "chatId" | "threadId">, never>> & {
-  form?: LegacyForm;
-  lastExpanded?: LegacyForm;
-  /** Legacy persisted field migrated into `lastExpanded`. */
-  lastFloat?: LegacyForm;
+  form?: Form;
+  lastExpanded?: ExpandedForm;
 };
 
 export function createHud(init: HudInit = {}) {
-  const form = init.form !== undefined ? normalizeForm(init.form) : "side";
-  const rawLast = init.lastExpanded ?? init.lastFloat;
-  const lastExpanded: ExpandedForm =
-    rawLast !== undefined ? normalizeExpandedForm(rawLast) : form === "hidden" ? "side" : form;
+  const form = init.form ?? "side";
+  const lastExpanded: ExpandedForm = init.lastExpanded ?? (form === "hidden" ? "side" : form);
   let intentToken = 0;
   return createStore<HudState>()((set, get) => ({
     form,
@@ -262,8 +241,7 @@ export function createHud(init: HudInit = {}) {
         const next: ExpandedForm = s.form === "full" ? "side" : "full";
         return { form: next, lastExpanded: next, titlePopoverOpen: false, narrowRailOpen: false };
       }),
-    setForm: (raw) => {
-      const next = normalizeForm(raw);
+    setForm: (next) => {
       const s = get();
       if (s.form === next) return;
       if (next === "hidden") return s.hide();

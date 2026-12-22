@@ -57,9 +57,9 @@ const stats = {
       const start = 1793404800 + i * 86400;
       const end = start + 86400;
       if (i === 0)
-        return { start, end, ...row("", 0, 0), input: 0, output: 0, cache_read: 0, cache_write: 0, thinking: 0, splits: {}, per_task: noTasks };
+        return { start, end, ...row("", 0, 0), input: 0, output: 0, cache_read: 0, cache_write: 0, thinking: 0, splits: {}, per_run: {}, per_task: noTasks };
       if (i === 2)
-        return { start, end, ...row("", 0, 1, 1), input: 0, output: 0, cache_read: 0, cache_write: 0, thinking: 0, splits: {}, per_task: noTasks };
+        return { start, end, ...row("", 0, 1, 1), input: 0, output: 0, cache_read: 0, cache_write: 0, thinking: 0, splits: {}, per_run: {}, per_task: noTasks };
       return {
         start,
         end,

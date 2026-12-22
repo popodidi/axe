@@ -889,19 +889,6 @@ describe("AxeDataHub", () => {
     sub1.unsubscribe();
     hub.setConnected(true);
 
-    // Older server 404 -> graceful unsupported fallback (no error).
-    const seen404: ViewSnapshot[] = [];
-    const sub2 = hub.subscribe({ kind: "search.resources", q: "old" }, (s) => seen404.push(s));
-    await Promise.resolve();
-    await Promise.resolve();
-    const last404 = seen404[seen404.length - 1];
-    expect(last404?.kind).toBe("search.resources");
-    if (last404?.kind === "search.resources") {
-      expect(last404.unsupported).toBe(true);
-      expect(last404.error).toBeNull();
-    }
-    sub2.unsubscribe();
-
     // Normal search populates snapshot and invalidates on topics_changed(["tasks"]).
     const beforeSub3 = searchResources.mock.calls.length;
     const seenOk: ViewSnapshot[] = [];
@@ -912,7 +899,6 @@ describe("AxeDataHub", () => {
     const lastOk = seenOk[seenOk.length - 1];
     expect(lastOk?.kind).toBe("search.resources");
     if (lastOk?.kind === "search.resources") {
-      expect(lastOk.unsupported).toBe(false);
       expect(lastOk.items[0]?.ref).toBe("task:42");
     }
 
