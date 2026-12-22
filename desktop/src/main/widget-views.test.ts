@@ -1,5 +1,5 @@
 /**
- * Unit tests for `ComponentViewManager` (Phase 3 — Tier-2 generated component
+ * Unit tests for `WidgetViewManager` (Phase 3 — Tier-2 generated widget
  * sandbox, immutable-entry SHA-256 verification, forged-bundled rejection,
  * host-authorized `MessagePort` Shared Data Hub bridge, hidden-pane pause,
  * crash recovery, and cleanup).
@@ -7,16 +7,16 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { AxeDataHub, type AxeTransport } from "@axe-os/data-hub";
-import { CANVAS_COMPONENT_SCHEMA_VERSION, type ComponentManifest } from "../shared/canvas/contract";
+import { CANVAS_WIDGET_SCHEMA_VERSION, type WidgetManifest } from "../shared/canvas/contract";
 import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
-import { COMPONENT_SANDBOX_CSP, type ComponentEvent, type HostToSandboxMessage, type SandboxToHostMessage } from "../shared/component-sandbox";
+import { WIDGET_SANDBOX_CSP, type WidgetEvent, type HostToSandboxMessage, type SandboxToHostMessage } from "../shared/widget-sandbox";
 import {
-  ComponentViewManager,
+  WidgetViewManager,
   sandboxAsset,
-  type ComponentContentHostLike,
-  type ComponentViewLike,
+  type WidgetContentHostLike,
+  type WidgetViewLike,
   type MessagePortLike,
-} from "./component-views";
+} from "./widget-views";
 
 function sha256Hex(text: string): string {
   return createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
@@ -48,7 +48,7 @@ class FakePort implements MessagePortLike {
   }
 }
 
-class FakeView implements ComponentViewLike {
+class FakeView implements WidgetViewLike {
   bounds = { x: 0, y: 0, width: 0, height: 0 };
   visible = false;
   borderRadius: number | null = null;
@@ -129,9 +129,9 @@ function makeHub() {
   return new AxeDataHub({ transport, connected: true });
 }
 
-function makeManifest(bundleCode: string, overrides: Partial<ComponentManifest> = {}): ComponentManifest {
+function makeManifest(bundleCode: string, overrides: Partial<WidgetManifest> = {}): WidgetManifest {
   return {
-    schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+    schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
     id: "ops-pulse",
     version: "2.0.0",
     source: "store",
@@ -152,32 +152,32 @@ function makeManifest(bundleCode: string, overrides: Partial<ComponentManifest> 
   };
 }
 
-describe("ComponentViewManager", () => {
+describe("WidgetViewManager", () => {
   it("rejects forged bundled identities and tampered blob hashes", async () => {
     const hub = makeHub();
     const docs = new Map<string, string>();
     const blobs = new Map<string, Uint8Array>();
 
-    const mgr = new ComponentViewManager({
+    const mgr = new WidgetViewManager({
       hub,
       fetchDoc: async (p) => (docs.has(p) ? { ok: true, value: { content: docs.get(p)! } } : { ok: false, status: 404, error: "not found" }),
       fetchBlobBytes: async (sha) => (blobs.has(sha) ? { ok: true, value: blobs.get(sha)! } : { ok: false, status: 404, error: "missing" }),
-      preloadPath: "/fake/component-sandbox.cjs",
+      preloadPath: "/fake/widget-sandbox.cjs",
       emit: () => {},
     });
 
     // Forged bundled id in store doc -> 403
     docs.set(
-      "canvas/components/forged.json",
+      "canvas/widgets/forged.json",
       JSON.stringify(makeManifest("export default () => {}", { id: "axe.doc" })),
     );
-    const forgedId = await mgr.loadStoreManifest("doc:canvas/components/forged.json");
+    const forgedId = await mgr.loadStoreManifest("doc:canvas/widgets/forged.json");
     expect(forgedId.ok).toBe(false);
     if (!forgedId.ok) expect(forgedId.status).toBe(403);
 
     // Forged bundled source in store doc -> 403
     docs.set(
-      "canvas/components/forged-src.json",
+      "canvas/widgets/forged-src.json",
       JSON.stringify({
         ...makeManifest("export default () => {}"),
         id: "axe.doc",
@@ -185,7 +185,7 @@ describe("ComponentViewManager", () => {
         entry: { kind: "bundled", preset: "axe.doc" },
       }),
     );
-    const forgedSrc = await mgr.loadStoreManifest("doc:canvas/components/forged-src.json");
+    const forgedSrc = await mgr.loadStoreManifest("doc:canvas/widgets/forged-src.json");
     expect(forgedSrc.ok).toBe(false);
     if (!forgedSrc.ok) expect(forgedSrc.status).toBe(403);
 
@@ -202,17 +202,17 @@ describe("ComponentViewManager", () => {
     hub.dispose();
   });
 
-  it("forwards Cmd/Ctrl+1..9 from a focused generated component view", async () => {
+  it("forwards Cmd/Ctrl+1..9 from a focused generated widget view", async () => {
     const hub = makeHub();
     const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
     const sha = sha256Hex(code);
     let view!: FakeView;
     const received: number[] = [];
-    const mgr = new ComponentViewManager({
+    const mgr = new WidgetViewManager({
       hub,
       fetchDoc: async () => ({ ok: false, status: 404, error: "unused" }),
       fetchBlobBytes: async (s) => (s === sha ? { ok: true, value: Buffer.from(code, "utf8") } : { ok: false, status: 404, error: "missing" }),
-      preloadPath: "/fake/component-sandbox.cjs",
+      preloadPath: "/fake/widget-sandbox.cjs",
       emit: () => {},
       onSelectTab: (tab) => received.push(tab),
       createView: () => {
@@ -247,17 +247,17 @@ describe("ComponentViewManager", () => {
     hub.dispose();
   });
 
-  it("forwards app chords (Cmd/Ctrl+K, pane focus) from a focused generated component view and leaves Cmd/Ctrl+L to it (task 4282)", async () => {
+  it("forwards app chords (Cmd/Ctrl+K, pane focus) from a focused generated widget view and leaves Cmd/Ctrl+L to it (task 4282)", async () => {
     const hub = makeHub();
     const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
     const sha = sha256Hex(code);
     let view!: FakeView;
     const received: string[] = [];
-    const mgr = new ComponentViewManager({
+    const mgr = new WidgetViewManager({
       hub,
       fetchDoc: async () => ({ ok: false, status: 404, error: "unused" }),
       fetchBlobBytes: async (s) => (s === sha ? { ok: true, value: Buffer.from(code, "utf8") } : { ok: false, status: 404, error: "missing" }),
-      preloadPath: "/fake/component-sandbox.cjs",
+      preloadPath: "/fake/widget-sandbox.cjs",
       emit: () => {},
       onAppKey: (input) => received.push(`${input.alt ? "alt+" : ""}${input.key}`),
       createView: () => {
@@ -297,21 +297,21 @@ describe("ComponentViewManager", () => {
     const hub = makeHub();
     const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
     const sha = sha256Hex(code);
-    const events: ComponentEvent[] = [];
+    const events: WidgetEvent[] = [];
     let port!: FakePort;
     let view!: FakeView;
     const networkBlockedRef: { fn: ((url: string) => void) | null } = { fn: null };
-    const attachedViews = new Set<ComponentViewLike>();
-    const hostWin: ComponentContentHostLike = {
+    const attachedViews = new Set<WidgetViewLike>();
+    const hostWin: WidgetContentHostLike = {
       addChildView: (v) => void attachedViews.add(v),
       removeChildView: (v) => void attachedViews.delete(v),
     };
 
-    const mgr = new ComponentViewManager({
+    const mgr = new WidgetViewManager({
       hub,
       fetchDoc: async () => ({ ok: false, status: 404, error: "unused" }),
       fetchBlobBytes: async (s) => (s === sha ? { ok: true, value: Buffer.from(code, "utf8") } : { ok: false, status: 404, error: "missing" }),
-      preloadPath: "/fake/component-sandbox.cjs",
+      preloadPath: "/fake/widget-sandbox.cjs",
       emit: (e) => events.push(e),
       createView: () => {
         view = new FakeView();
@@ -343,7 +343,7 @@ describe("ComponentViewManager", () => {
     expect(attachedViews.has(view)).toBe(true);
     // Native views draw over the DOM: the view is rounded to sit inside the pane rim (task 4200).
     expect(view.borderRadius).toBe(CANVAS_NATIVE_VIEW_RADIUS);
-    expect(view.loadedUrls).toEqual(["axe-component://sandbox/index.html"]);
+    expect(view.loadedUrls).toEqual(["axe-widget://sandbox/index.html"]);
     // Private views (`form.detail`, `chat.messages`) must be stripped by host authority.
     expect(mgr.inspect().views[0].authorizedViews).toEqual(["stats.cost", "doc.detail"]);
 
@@ -411,13 +411,13 @@ describe("ComponentViewManager", () => {
   });
 });
 
-describe("axe-component://sandbox/ assets", () => {
+describe("axe-widget://sandbox/ assets", () => {
   it("serves the page, the Quiet tokens and the bootstrap, and nothing else", () => {
-    const page = sandboxAsset("axe-component://sandbox/index.html");
+    const page = sandboxAsset("axe-widget://sandbox/index.html");
     expect(page?.contentType).toMatch(/^text\/html/);
-    expect(page?.body).toContain('<link rel="stylesheet" href="axe-component://sandbox/tokens.css">');
+    expect(page?.body).toContain('<link rel="stylesheet" href="axe-widget://sandbox/tokens.css">');
 
-    const tokens = sandboxAsset("axe-component://sandbox/tokens.css");
+    const tokens = sandboxAsset("axe-widget://sandbox/tokens.css");
     expect(tokens?.contentType).toMatch(/^text\/css/);
     // Both themes' Quiet surfaces, text tones and accents, keyed on <html data-theme>.
     for (const name of ["--surface-overlay", "--surface-2", "--text-primary", "--text-secondary", "--border-color", "--accent-teal", "--radius-md", "--card-bg"]) {
@@ -426,15 +426,15 @@ describe("axe-component://sandbox/ assets", () => {
     expect(tokens?.body).toContain(':root[data-theme="light"]');
     expect(tokens?.body).toContain("font-variant-numeric: tabular-nums");
 
-    expect(sandboxAsset("axe-component://sandbox/bootstrap.js")?.contentType).toMatch(/^text\/javascript/);
-    expect(sandboxAsset("axe-component://sandbox/other.css")).toBeNull();
-    expect(sandboxAsset("axe-component://elsewhere/tokens.css")).toBeNull();
+    expect(sandboxAsset("axe-widget://sandbox/bootstrap.js")?.contentType).toMatch(/^text\/javascript/);
+    expect(sandboxAsset("axe-widget://sandbox/other.css")).toBeNull();
+    expect(sandboxAsset("axe-widget://elsewhere/tokens.css")).toBeNull();
     expect(sandboxAsset("not a url")).toBeNull();
   });
 
   it("lets the sandbox load only its own stylesheet, never remote ones", () => {
-    expect(COMPONENT_SANDBOX_CSP).toContain("style-src 'self' 'unsafe-inline'");
-    expect(COMPONENT_SANDBOX_CSP).toContain("default-src 'none'");
-    expect(COMPONENT_SANDBOX_CSP).toContain("connect-src 'none'");
+    expect(WIDGET_SANDBOX_CSP).toContain("style-src 'self' 'unsafe-inline'");
+    expect(WIDGET_SANDBOX_CSP).toContain("default-src 'none'");
+    expect(WIDGET_SANDBOX_CSP).toContain("connect-src 'none'");
   });
 });

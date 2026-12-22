@@ -86,7 +86,7 @@ describe("attachment chips", () => {
     await app.user.click(within(fileChip).getByRole("button", { name: "Open readme.txt" }));
     await eventually(() => expect(screen.getByTestId("preview-modal")).toBeTruthy());
     expect(app.hud.getState().preview).toMatchObject({ kind: "blob", name: "readme.txt" });
-    expect(document.querySelector('[data-component-id]')).toBeNull();
+    expect(document.querySelector('[data-widget-id]')).toBeNull();
     fireEvent.keyDown(document.body, { key: "Escape" });
     await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
 
@@ -94,7 +94,7 @@ describe("attachment chips", () => {
     await app.user.click(within(secondChip).getByTestId("attachment-thumb"));
     await eventually(() => expect(screen.getByTestId("preview-modal")).toBeTruthy());
     expect(app.hud.getState().preview).toMatchObject({ kind: "blob", name: "second.png" });
-    expect(document.querySelector('[data-component-id]')).toBeNull();
+    expect(document.querySelector('[data-widget-id]')).toBeNull();
     fireEvent.keyDown(document.body, { key: "Escape" });
     await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
     expect(composerValue(composer())).toBe("draft note before send");
@@ -109,14 +109,14 @@ describe("attachment chips", () => {
 
     const firstPreviewBtn = screen.getByRole("button", { name: "Preview first.png" });
     fireEvent.click(firstPreviewBtn, { metaKey: true });
-    await eventually(() => expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(1));
+    await eventually(() => expect(document.querySelectorAll('[data-widget-id="axe.blob"]').length).toBe(1));
     expect(screen.queryByTestId("preview-modal")).toBeNull();
 
     // Clicking × removes only the attachment and never opens another pane or preview modal.
     await app.user.click(screen.getByRole("button", { name: "Remove first.png" }));
     await eventually(() => expect(chips()).toHaveLength(2));
     expect(screen.queryByTestId("preview-modal")).toBeNull();
-    expect(document.querySelectorAll('[data-component-id="axe.blob"]').length).toBe(1);
+    expect(document.querySelectorAll('[data-widget-id="axe.blob"]').length).toBe(1);
     expect(revoked).toEqual(["blob:preview-0"]);
     expect(composerValue(composer())).toBe("draft note before send");
   });
@@ -138,7 +138,7 @@ describe("attachment chips", () => {
     await app.user.click(screen.getByRole("button", { name: "Preview thread-img.png" }));
     await eventually(() => expect(screen.getByTestId("preview-modal")).toBeTruthy());
     expect(app.hud.getState().preview).toMatchObject({ kind: "blob", name: "thread-img.png" });
-    expect(document.querySelector('[data-component-id]')).toBeNull();
+    expect(document.querySelector('[data-widget-id]')).toBeNull();
     // Thread pane and draft remain open.
     expect(document.querySelector('[data-pane="thread"]')).toBeTruthy();
     expect(composerValue(threadBox)).toBe("thread draft");

@@ -1,15 +1,15 @@
 /**
- * Unified `canvas.component.v1` component definition, host box SDK contract,
+ * Unified `canvas.widget.v1` widget definition, host box SDK contract,
  * JSON Schema subset validation, RFC 7396 merge patch, optimistic concurrency
  * (`configRev` / `ifConfigRev`), and host-owned trust tier registry.
  *
- * Every Canvas v1 component — both bundled Axe presets (`axe.doc`, `axe.blob`,
- * `axe.task`, `axe.chat`) and store/agent-generated components — uses this
+ * Every Canvas v1 widget — both bundled Axe presets (`axe.doc`, `axe.blob`,
+ * `axe.task`, `axe.chat`) and store/agent-generated widgets — uses this
  * exact contract. There is no parallel special-case built-in model.
  */
 import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 
-export const CANVAS_COMPONENT_SCHEMA_VERSION = "canvas.component.v1" as const;
+export const CANVAS_WIDGET_SCHEMA_VERSION = "canvas.widget.v1" as const;
 export const MAX_PANE_UI_STATE_BYTES = 16 * 1024;
 
 export type HostTrustTier = 1 | 2 | 3 | 4;
@@ -21,11 +21,11 @@ export type PaneBadge = {
   tone?: BadgeTone;
 };
 
-export type ComponentEntry =
+export type WidgetEntry =
   | { kind: "bundled"; preset: string }
   | { kind: "blob"; ref: string };
 
-export type ComponentSizing = {
+export type WidgetSizing = {
   minWidth: number;
   minHeight: number;
   preferredRatio?: number;
@@ -36,7 +36,7 @@ export type RequestedCapability = {
   access: "read";
 };
 
-/** Minimal JSON Schema draft-2020-12 subset for component config & bindings. */
+/** Minimal JSON Schema draft-2020-12 subset for widget config & bindings. */
 export type JsonSchemaProperty = {
   type: "string" | "number" | "integer" | "boolean" | "object" | "array";
   enum?: readonly (string | number | boolean)[];
@@ -55,22 +55,22 @@ export type JsonSchemaObject = {
   oneOf?: readonly { required?: readonly string[] }[];
 };
 
-export type ComponentManifest = {
-  schemaVersion: typeof CANVAS_COMPONENT_SCHEMA_VERSION;
+export type WidgetManifest = {
+  schemaVersion: typeof CANVAS_WIDGET_SCHEMA_VERSION;
   id: string;
   version: string;
   source: "bundled" | "store";
   title: string;
-  entry: ComponentEntry;
-  sizing: ComponentSizing;
+  entry: WidgetEntry;
+  sizing: WidgetSizing;
   requestedCapabilities: readonly RequestedCapability[];
   bindingsSchema: JsonSchemaObject;
   configSchema: JsonSchemaObject;
   defaults: Readonly<Record<string, unknown>>;
 };
 
-export type RegisteredComponent = {
-  manifest: ComponentManifest;
+export type RegisteredWidget = {
+  manifest: WidgetManifest;
   /** Strictly host-owned; never self-declared by a manifest. */
   trustTier: HostTrustTier;
 };
@@ -142,7 +142,7 @@ export type ContractResult<T> = { ok: true; value: T } | { ok: false; error: Con
 
 export type PaneInstance = {
   paneId: string;
-  componentId: string;
+  widgetId: string;
   version: string;
   configRev: number;
   bindings: Record<string, unknown>;
@@ -154,7 +154,7 @@ export type PaneInstance = {
 };
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const COMPONENT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const WIDGET_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const BLOB_REF_RE = /^blob:[0-9a-f]{64}$/;
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -282,29 +282,29 @@ export function applyMergePatch(
   return next;
 }
 
-/** Validates a `canvas.component.v1` manifest structure and security invariants. */
-export function validateManifest(raw: unknown): ContractResult<ComponentManifest> {
+/** Validates a `canvas.widget.v1` manifest structure and security invariants. */
+export function validateManifest(raw: unknown): ContractResult<WidgetManifest> {
   if (!isPlainObject(raw)) {
     return { ok: false, error: { status: 400, code: "rc_invalid", message: "manifest must be an object" } };
   }
-  if (raw.schemaVersion !== CANVAS_COMPONENT_SCHEMA_VERSION) {
+  if (raw.schemaVersion !== CANVAS_WIDGET_SCHEMA_VERSION) {
     return {
       ok: false,
       error: {
         status: 400,
         code: "rc_invalid",
-        message: `unsupported schemaVersion: expected ${CANVAS_COMPONENT_SCHEMA_VERSION}`,
-        fields: [{ path: "schemaVersion", message: `must be ${CANVAS_COMPONENT_SCHEMA_VERSION}` }],
+        message: `unsupported schemaVersion: expected ${CANVAS_WIDGET_SCHEMA_VERSION}`,
+        fields: [{ path: "schemaVersion", message: `must be ${CANVAS_WIDGET_SCHEMA_VERSION}` }],
       },
     };
   }
-  if (typeof raw.id !== "string" || !COMPONENT_ID_RE.test(raw.id)) {
+  if (typeof raw.id !== "string" || !WIDGET_ID_RE.test(raw.id)) {
     return {
       ok: false,
       error: {
         status: 400,
         code: "rc_invalid",
-        message: "invalid component id",
+        message: "invalid widget id",
         fields: [{ path: "id", message: "must match /^[a-z0-9][a-z0-9._-]{0,63}$/" }],
       },
     };
@@ -315,7 +315,7 @@ export function validateManifest(raw: unknown): ContractResult<ComponentManifest
       error: {
         status: 400,
         code: "rc_invalid",
-        message: "invalid component version",
+        message: "invalid widget version",
         fields: [{ path: "version", message: "must be semver" }],
       },
     };
@@ -326,7 +326,7 @@ export function validateManifest(raw: unknown): ContractResult<ComponentManifest
       error: {
         status: 400,
         code: "rc_invalid",
-        message: "invalid component source",
+        message: "invalid widget source",
         fields: [{ path: "source", message: "must be bundled or store" }],
       },
     };
@@ -346,7 +346,7 @@ export function validateManifest(raw: unknown): ContractResult<ComponentManifest
   // Security invariant: store manifests can NEVER claim axe.* IDs or entry.kind === "bundled".
   if (raw.source === "store") {
     if (raw.id.startsWith("axe.")) {
-      return { ok: false, error: { status: 403, code: "rc_denied", message: "store manifest cannot claim reserved axe.* component id" } };
+      return { ok: false, error: { status: 403, code: "rc_denied", message: "store manifest cannot claim reserved axe.* widget id" } };
     }
     if (raw.entry.kind === "bundled") {
       return { ok: false, error: { status: 403, code: "rc_denied", message: "store manifest cannot declare bundled entry" } };
@@ -357,7 +357,7 @@ export function validateManifest(raw: unknown): ContractResult<ComponentManifest
         error: {
           status: 400,
           code: "rc_invalid",
-          message: "store component entry must reference an immutable blob:<sha256>",
+          message: "store widget entry must reference an immutable blob:<sha256>",
           fields: [{ path: "entry.ref", message: "must match blob:<64-hex>" }],
         },
       };
@@ -409,7 +409,7 @@ export function validateManifest(raw: unknown): ContractResult<ComponentManifest
       error: { status: 400, code: "rc_invalid", message: "manifest defaults do not satisfy configSchema", fields: defaultErrors },
     };
   }
-  return { ok: true, value: raw as ComponentManifest };
+  return { ok: true, value: raw as WidgetManifest };
 }
 
 export type ConfigureMode = "replace" | "patch";
@@ -430,15 +430,15 @@ export type ConfigureOutcome = {
 };
 
 /**
- * Host-owned registry for all `canvas.component.v1` definitions.
+ * Host-owned registry for all `canvas.widget.v1` definitions.
  * Bundled presets are registered by Desktop with host-assigned trust tiers;
  * store manifests can be validated/registered under Tier 2 without ever
  * escalating privileges or overriding bundled `axe.*` presets.
  */
-export class ComponentRegistry {
-  private readonly items = new Map<string, RegisteredComponent>();
+export class WidgetRegistry {
+  private readonly items = new Map<string, RegisteredWidget>();
 
-  registerBundled(manifest: ComponentManifest, trustTier: HostTrustTier = 1): void {
+  registerBundled(manifest: WidgetManifest, trustTier: HostTrustTier = 1): void {
     const checked = validateManifest(manifest);
     if (!checked.ok) {
       throw new Error(`Invalid bundled manifest ${manifest.id}: ${checked.error.message}`);
@@ -450,7 +450,7 @@ export class ComponentRegistry {
   }
 
   /** Validates and registers a store manifest under Tier 2 (schema-only in Phase 1; execution lands in Phase 3). */
-  registerStore(rawManifest: unknown): ContractResult<RegisteredComponent> {
+  registerStore(rawManifest: unknown): ContractResult<RegisteredWidget> {
     const checked = validateManifest(rawManifest);
     if (!checked.ok) return checked;
     if (checked.value.source !== "store") {
@@ -459,30 +459,30 @@ export class ComponentRegistry {
     if (this.items.get(checked.value.id)?.manifest.source === "bundled") {
       return { ok: false, error: { status: 403, code: "rc_denied", message: `cannot override bundled preset ${checked.value.id}` } };
     }
-    const entry: RegisteredComponent = { manifest: checked.value, trustTier: 2 };
+    const entry: RegisteredWidget = { manifest: checked.value, trustTier: 2 };
     this.items.set(checked.value.id, entry);
     return { ok: true, value: entry };
   }
 
-  get(componentId: string): RegisteredComponent | undefined {
-    return this.items.get(componentId);
+  get(widgetId: string): RegisteredWidget | undefined {
+    return this.items.get(widgetId);
   }
 
-  list(): RegisteredComponent[] {
+  list(): RegisteredWidget[] {
     return [...this.items.values()];
   }
 
   /** Instantiates a validated pane instance with materialized defaults. */
   createInstance(
     paneId: string,
-    componentId: string,
+    widgetId: string,
     bindings: Record<string, unknown> = {},
     config: Record<string, unknown> = {},
     manifestRef?: string,
   ): ContractResult<PaneInstance> {
-    const entry = this.items.get(componentId);
+    const entry = this.items.get(widgetId);
     if (!entry) {
-      return { ok: false, error: { status: 404, code: "rc_not_found", message: `unknown component ${componentId}` } };
+      return { ok: false, error: { status: 404, code: "rc_not_found", message: `unknown widget ${widgetId}` } };
     }
     const { manifest } = entry;
     const materializedConfig = { ...manifest.defaults, ...config };
@@ -492,14 +492,14 @@ export class ComponentRegistry {
     if (fields.length > 0) {
       return {
         ok: false,
-        error: { status: 400, code: "rc_invalid", message: `invalid ${componentId} configuration`, fields },
+        error: { status: 400, code: "rc_invalid", message: `invalid ${widgetId} configuration`, fields },
       };
     }
     return {
       ok: true,
       value: {
         paneId,
-        componentId: manifest.id,
+        widgetId: manifest.id,
         version: manifest.version,
         configRev: 1,
         bindings: { ...bindings },
@@ -516,9 +516,9 @@ export class ComponentRegistry {
    * returns an error and leaves the prior instance untouched.
    */
   configureInstance(current: PaneInstance, input: ConfigureInput): ContractResult<ConfigureOutcome> {
-    const entry = this.items.get(current.componentId);
+    const entry = this.items.get(current.widgetId);
     if (!entry) {
-      return { ok: false, error: { status: 404, code: "rc_not_found", message: `unknown component ${current.componentId}` } };
+      return { ok: false, error: { status: 404, code: "rc_not_found", message: `unknown widget ${current.widgetId}` } };
     }
     if (input.ifConfigRev !== undefined && input.ifConfigRev !== current.configRev) {
       return {
@@ -551,7 +551,7 @@ export class ComponentRegistry {
     if (fields.length > 0) {
       return {
         ok: false,
-        error: { status: 400, code: "rc_invalid", message: `invalid ${current.componentId} configuration`, fields },
+        error: { status: 400, code: "rc_invalid", message: `invalid ${current.widgetId} configuration`, fields },
       };
     }
     const nextVersion = input.version ?? current.version;
@@ -592,10 +592,10 @@ export function storeManifestDocPath(manifestRef: string | undefined): string | 
 
 /**
  * True when the store doc's manifest (raw JSON text) is a valid
- * `canvas.component.v1` for the same component whose bundle or version
+ * `canvas.widget.v1` for the same widget whose bundle or version
  * differs from the one mounted: the pane header offers "Update available".
  */
-export function isStoreManifestUpdate(mounted: ComponentManifest, docContent: string | undefined): boolean {
+export function isStoreManifestUpdate(mounted: WidgetManifest, docContent: string | undefined): boolean {
   if (typeof docContent !== "string") return false;
   let parsed: unknown;
   try {

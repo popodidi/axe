@@ -1,5 +1,5 @@
 /**
- * Bundled `axe.runs` preset (`canvas.component.v1`, Tier 1, read-only in v1).
+ * Bundled `axe.runs` preset (`canvas.widget.v1`, Tier 1, read-only in v1).
  *
  * Task runs (`GET /api/runs`) and bot runs (`GET /api/bot-runs`) in one feed,
  * newest start first, from the data hub's `runs.list`: running counts, a
@@ -166,7 +166,7 @@ export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   // The `axe.task` pane this view opened, while it is still in the active tab, and the run it shows.
   const linkedPaneId = useWorkspace((s) => {
     const id = (s.panes[pane.paneId]?.uiState as RunsUiState | undefined)?.linkedPaneId;
-    return id && s.panes[id]?.componentId === "axe.task" ? id : null;
+    return id && s.panes[id]?.widgetId === "axe.task" ? id : null;
   });
   const shownRunId = useWorkspace((s) => {
     const linked = linkedPaneId ? s.panes[linkedPaneId] : undefined;

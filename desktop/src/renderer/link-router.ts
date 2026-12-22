@@ -16,8 +16,8 @@
  *   `axe.browser` preset (Phase 2) through the same right-hand canvas split
  *   policy (unless an explicit `browserResolver` override handles them).
  *   `mailto:` and explicit external/download actions still use `openExternal`.
- * - A store component manifest (`doc:components/<id>/manifest.json`, no
- *   version) opened as a pane or tab mounts the component itself (⌘K pick,
+ * - A store widget manifest (`doc:widgets/<id>/manifest.json`, no
+ *   version) opened as a pane or tab mounts the widget itself (⌘K pick,
  *   ⌘-click, Preview Modal "Open in pane"); a normal click still previews the
  *   manifest doc.
  */
@@ -29,7 +29,7 @@ import {
   isControlPlaneUrl,
 } from "../shared/browser";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
-import { storeComponentIdFromPath, storeComponentRef } from "../shared/canvas/store-components";
+import { storeWidgetIdFromPath, storeWidgetRef } from "../shared/canvas/store-widgets";
 import { parseRef, portalPath } from "../shared/refs";
 import type { HudStore } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
@@ -39,7 +39,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/i;
 
 export type ParsedAppLink =
   | { kind: "anchor"; hash: string }
-  | { kind: "preset"; componentId: "axe.doc" | "axe.task" | "axe.blob" | "axe.chat" | "axe.browser"; bindings: Record<string, unknown> }
+  | { kind: "preset"; widgetId: "axe.doc" | "axe.task" | "axe.blob" | "axe.chat" | "axe.browser"; bindings: Record<string, unknown> }
   | { kind: "bot"; bot: string }
   | { kind: "portal_ref"; ref: string }
   | { kind: "external"; url: string }
@@ -145,17 +145,17 @@ export function parseAppLink(rawTarget: string, serverHost?: string, serverUrl?:
       case "doc": {
         const cleanPath = ref.id.split(/[#?]/)[0].replace(/^\/+/, "");
         if (!cleanPath) return { kind: "denied", reason: "invalid_target" };
-        return { kind: "preset", componentId: "axe.doc", bindings: { path: cleanPath } };
+        return { kind: "preset", widgetId: "axe.doc", bindings: { path: cleanPath } };
       }
       case "task": {
         if (!/^\d+$/.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
         const taskId = Number(ref.id);
         if (!Number.isSafeInteger(taskId) || taskId <= 0) return { kind: "denied", reason: "invalid_target" };
-        return { kind: "preset", componentId: "axe.task", bindings: { taskId } };
+        return { kind: "preset", widgetId: "axe.task", bindings: { taskId } };
       }
       case "blob": {
         if (!SHA256_RE.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
-        return { kind: "preset", componentId: "axe.blob", bindings: { sha256: ref.id.toLowerCase() } };
+        return { kind: "preset", widgetId: "axe.blob", bindings: { sha256: ref.id.toLowerCase() } };
       }
       case "chat": {
         const [rawId, search = ""] = ref.id.split("?");
@@ -166,7 +166,7 @@ export function parseAppLink(rawTarget: string, serverHost?: string, serverUrl?:
         const threadId = threadRaw && /^\d+$/.test(threadRaw) ? Number(threadRaw) : undefined;
         return {
           kind: "preset",
-          componentId: "axe.chat",
+          widgetId: "axe.chat",
           bindings: { chatId, ...(threadId && Number.isSafeInteger(threadId) && threadId > 0 ? { threadId } : {}) },
         };
       }
@@ -176,7 +176,7 @@ export function parseAppLink(rawTarget: string, serverHost?: string, serverUrl?:
       }
       case "tunnel": {
         if (!/^[a-z0-9][a-z0-9-]*$/i.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
-        return { kind: "preset", componentId: "axe.browser", bindings: { tunnelId: ref.id } };
+        return { kind: "preset", widgetId: "axe.browser", bindings: { tunnelId: ref.id } };
       }
       default:
         return { kind: "portal_ref", ref: `${ref.kind}:${ref.id}` };
@@ -214,7 +214,7 @@ export function parseAppLink(rawTarget: string, serverHost?: string, serverUrl?:
   // Recognize active-server blob-host links (`b.<host>` / `b-<host>` serving `/b/<sha256>[/<name>]`).
   if (serverUrl && isActiveServerBlobOrigin(parsed.toString(), serverUrl)) {
     const mapped = parsePortalPathname(parsed.pathname + parsed.search);
-    if (mapped?.kind === "preset" && mapped.componentId === "axe.blob") {
+    if (mapped?.kind === "preset" && mapped.widgetId === "axe.blob") {
       return mapped;
     }
   }
@@ -244,7 +244,7 @@ function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
     const version = params.get("version") || undefined;
     return {
       kind: "preset",
-      componentId: "axe.doc",
+      widgetId: "axe.doc",
       bindings: { path: decoded, ...(version ? { version } : {}) },
     };
   }
@@ -254,7 +254,7 @@ function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
   if (taskMatch) {
     const taskId = Number(taskMatch[1]);
     if (Number.isSafeInteger(taskId) && taskId > 0) {
-      return { kind: "preset", componentId: "axe.task", bindings: { taskId } };
+      return { kind: "preset", widgetId: "axe.task", bindings: { taskId } };
     }
   }
 
@@ -271,7 +271,7 @@ function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
     }
     return {
       kind: "preset",
-      componentId: "axe.blob",
+      widgetId: "axe.blob",
       bindings: { sha256: blobMatch[1].toLowerCase(), ...(name ? { name } : {}) },
     };
   }
@@ -291,7 +291,7 @@ function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
       const threadId = threadRaw && /^\d+$/.test(threadRaw) ? Number(threadRaw) : undefined;
       return {
         kind: "preset",
-        componentId: "axe.chat",
+        widgetId: "axe.chat",
         bindings: { chatId, ...(threadId && Number.isSafeInteger(threadId) && threadId > 0 ? { threadId } : {}) },
       };
     }
@@ -304,7 +304,7 @@ function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
 function openPaneWithPlacement(
   workspace: WorkspaceStoreApi,
   input: {
-    componentId: string;
+    widgetId: string;
     bindings: Record<string, unknown>;
     originPaneId?: string | null;
     splitPlacement?: SplitPlacementOverride;
@@ -318,7 +318,7 @@ function openPaneWithPlacement(
     const res = ws.splitPaneManual({
       targetPaneId: input.splitPlacement.anchorPaneId,
       position: input.splitPlacement.position,
-      componentId: input.componentId,
+      widgetId: input.widgetId,
       bindings: input.bindings,
       requireAnchor: true,
       ...manifestRef,
@@ -328,7 +328,7 @@ function openPaneWithPlacement(
   }
   if (input.newTab) {
     const res = ws.openPaneInNewTab({
-      componentId: input.componentId,
+      widgetId: input.widgetId,
       bindings: input.bindings,
       ...manifestRef,
     });
@@ -336,7 +336,7 @@ function openPaneWithPlacement(
     return { ok: true, paneId: res.value.pane.paneId, position: "fill", tabId: res.value.tab.id };
   }
   const res = ws.openAutoSplitPane({
-    componentId: input.componentId,
+    widgetId: input.widgetId,
     bindings: input.bindings,
     originPaneId: input.originPaneId,
     ...manifestRef,
@@ -346,30 +346,30 @@ function openPaneWithPlacement(
 }
 
 /**
- * Mounts store component `id` from its `components/<id>/manifest.json` doc:
+ * Mounts store widget `id` from its `widgets/<id>/manifest.json` doc:
  * loads and validates the manifest in Main, registers it at Tier 2, and opens
  * it with the usual placement. `null` when Main cannot load manifests (the
  * browser lab), so the caller falls back to the doc viewer.
  */
-async function openStoreComponent(
+async function openStoreWidget(
   ctx: AppLinkContext,
   id: string,
   opts: AppLinkOptions,
 ): Promise<DispatchOutcome | null> {
-  if (!ctx.api.componentLoadManifest) return null;
+  if (!ctx.api.widgetLoadManifest) return null;
   if (opts.splitPlacement && !hasPane(ctx.workspace.getState().root, opts.splitPlacement.anchorPaneId)) {
     return { ok: false, reason: "open_failed", message: "Target split pane is no longer available" };
   }
-  const ref = storeComponentRef(id);
-  const loaded = await ctx.api.componentLoadManifest(ref);
+  const ref = storeWidgetRef(id);
+  const loaded = await ctx.api.widgetLoadManifest(ref);
   if (!loaded.ok) return { ok: false, reason: "open_failed", message: loaded.error };
   if (loaded.value.id !== id) {
-    return { ok: false, reason: "open_failed", message: `manifest id ${loaded.value.id} does not match component ${id}` };
+    return { ok: false, reason: "open_failed", message: `manifest id ${loaded.value.id} does not match widget ${id}` };
   }
   const registered = ctx.workspace.getState().registry.registerStore(loaded.value);
   if (!registered.ok) return { ok: false, reason: "open_failed", message: registered.error.message };
   const opened = openPaneWithPlacement(ctx.workspace, {
-    componentId: id,
+    widgetId: id,
     bindings: {},
     originPaneId: opts.originPaneId,
     splitPlacement: opts.splitPlacement,
@@ -406,7 +406,7 @@ export function findExistingControlPlanePane(workspace: WorkspaceStoreApi, serve
   const ids = collectPaneIds(ws.root);
   const matches = (paneId: string) => {
     const pane = ws.panes[paneId];
-    if (!pane || pane.componentId !== "axe.browser") return false;
+    if (!pane || pane.widgetId !== "axe.browser") return false;
     const b = pane.bindings as { url?: unknown; tunnelId?: unknown };
     if (typeof b.tunnelId === "string" && b.tunnelId.length > 0) return false;
     return typeof b.url === "string" && isControlPlaneUrl(b.url, serverOrigin);
@@ -418,7 +418,7 @@ export function findExistingControlPlanePane(workspace: WorkspaceStoreApi, serve
 }
 
 /** Bundled read-only overviews with no bindings: one per tab is enough. */
-export type OverviewComponentId = "axe.tasks" | "axe.cost" | "axe.runs" | "axe.attention" | "axe.services" | "axe.fleet" | "axe.goals";
+export type OverviewWidgetId = "axe.tasks" | "axe.cost" | "axe.runs" | "axe.attention" | "axe.services" | "axe.fleet" | "axe.goals";
 
 export type OpenOverviewOptions = {
   originPaneId?: string | null;
@@ -434,12 +434,12 @@ export type OpenOverviewOptions = {
  */
 export function openOverview(
   ctx: Pick<AppLinkContext, "workspace" | "hud">,
-  componentId: OverviewComponentId,
+  widgetId: OverviewWidgetId,
   opts: OpenOverviewOptions = {},
 ): DispatchOutcome {
   if (!opts.splitPlacement && !opts.newTab) {
     const ws = ctx.workspace.getState();
-    const existing = ws.root ? collectPaneIds(ws.root).find((id) => ws.panes[id]?.componentId === componentId) : undefined;
+    const existing = ws.root ? collectPaneIds(ws.root).find((id) => ws.panes[id]?.widgetId === widgetId) : undefined;
     if (existing) {
       if (ws.zoomedPaneId && ws.zoomedPaneId !== existing) ws.setZoom(null);
       ws.focusPane(existing);
@@ -448,7 +448,7 @@ export function openOverview(
     }
   }
   const opened = openPaneWithPlacement(ctx.workspace, {
-    componentId,
+    widgetId,
     bindings: {},
     originPaneId: opts.originPaneId,
     splitPlacement: opts.splitPlacement,
@@ -518,7 +518,7 @@ export async function openControlPlane(
   }
 
   const opened = openPaneWithPlacement(ctx.workspace, {
-    componentId: "axe.browser",
+    widgetId: "axe.browser",
     bindings: { url: targetUrl },
     originPaneId: opts.originPaneId,
     splitPlacement: opts.splitPlacement,
@@ -572,7 +572,7 @@ export async function dispatchAppLink(
       return { ok: true, action: "portal", ref: parsed.ref };
     }
     if (parsed.kind === "preset") {
-      if (parsed.componentId === "axe.browser") {
+      if (parsed.widgetId === "axe.browser") {
         if (typeof parsed.bindings.url === "string") {
           await ctx.api.openExternal(parsed.bindings.url);
           return { ok: true, action: "external", url: parsed.bindings.url };
@@ -582,11 +582,11 @@ export async function dispatchAppLink(
         return { ok: true, action: "portal", ref: tunnelRef };
       }
       const refStr =
-        parsed.componentId === "axe.doc"
+        parsed.widgetId === "axe.doc"
           ? `doc:${String(parsed.bindings.path)}`
-          : parsed.componentId === "axe.task"
+          : parsed.widgetId === "axe.task"
             ? `task:${String(parsed.bindings.taskId)}`
-            : parsed.componentId === "axe.blob"
+            : parsed.widgetId === "axe.blob"
               ? `blob:${String(parsed.bindings.sha256)}`
               : `chat:${String(parsed.bindings.chatId)}`;
       await ctx.api.openPortal(refStr);
@@ -610,7 +610,7 @@ export async function dispatchAppLink(
       return { ok: true, action: "chat", chatId: paired.value.id };
     }
     const opened = openPaneWithPlacement(ctx.workspace, {
-      componentId: "axe.chat",
+      widgetId: "axe.chat",
       bindings: { chatId: paired.value.id },
       originPaneId: opts.originPaneId,
       splitPlacement: opts.splitPlacement,
@@ -625,11 +625,11 @@ export async function dispatchAppLink(
 
   if (parsed.kind === "preset") {
     const bindings: Record<string, unknown> = { ...parsed.bindings };
-    if (parsed.componentId === "axe.blob" && opts.name && !bindings.name) {
+    if (parsed.widgetId === "axe.blob" && opts.name && !bindings.name) {
       bindings.name = opts.name;
     }
     if (
-      parsed.componentId === "axe.chat" &&
+      parsed.widgetId === "axe.chat" &&
       typeof opts.threadId === "number" &&
       Number.isSafeInteger(opts.threadId) &&
       opts.threadId > 0 &&
@@ -638,7 +638,7 @@ export async function dispatchAppLink(
       bindings.threadId = opts.threadId;
     }
     if (openInPreview) {
-      if (parsed.componentId === "axe.chat") {
+      if (parsed.widgetId === "axe.chat") {
         const chatId = Number(bindings.chatId);
         const threadId = typeof bindings.threadId === "number" ? bindings.threadId : undefined;
         if (opts.onChat) {
@@ -650,7 +650,7 @@ export async function dispatchAppLink(
         }
         return { ok: true, action: "chat", chatId, ...(threadId !== undefined ? { threadId } : {}) };
       }
-      if (parsed.componentId === "axe.doc") {
+      if (parsed.widgetId === "axe.doc") {
         ctx.hud.getState().setPreview({
           kind: "doc",
           path: String(bindings.path),
@@ -659,7 +659,7 @@ export async function dispatchAppLink(
         });
         return { ok: true, action: "preview", kind: "doc" };
       }
-      if (parsed.componentId === "axe.task") {
+      if (parsed.widgetId === "axe.task") {
         ctx.hud.getState().setPreview({
           kind: "task",
           taskId: Number(bindings.taskId),
@@ -667,7 +667,7 @@ export async function dispatchAppLink(
         });
         return { ok: true, action: "preview", kind: "task" };
       }
-      if (parsed.componentId === "axe.blob") {
+      if (parsed.widgetId === "axe.blob") {
         ctx.hud.getState().setPreview({
           kind: "blob",
           sha256: String(bindings.sha256),
@@ -676,7 +676,7 @@ export async function dispatchAppLink(
         });
         return { ok: true, action: "preview", kind: "blob" };
       }
-      if (parsed.componentId === "axe.browser") {
+      if (parsed.widgetId === "axe.browser") {
         ctx.hud.getState().setPreview({
           kind: "browser",
           ...(typeof bindings.url === "string" ? { url: bindings.url } : {}),
@@ -686,13 +686,13 @@ export async function dispatchAppLink(
         return { ok: true, action: "preview", kind: "browser" };
       }
     }
-    if (parsed.componentId === "axe.doc" && bindings.version === undefined) {
-      const storeId = storeComponentIdFromPath(String(bindings.path));
-      const mounted = storeId ? await openStoreComponent(ctx, storeId, opts) : null;
+    if (parsed.widgetId === "axe.doc" && bindings.version === undefined) {
+      const storeId = storeWidgetIdFromPath(String(bindings.path));
+      const mounted = storeId ? await openStoreWidget(ctx, storeId, opts) : null;
       if (mounted) return mounted;
     }
     const opened = openPaneWithPlacement(ctx.workspace, {
-      componentId: parsed.componentId,
+      widgetId: parsed.widgetId,
       bindings,
       originPaneId: opts.originPaneId,
       splitPlacement: opts.splitPlacement,
@@ -753,7 +753,7 @@ export async function dispatchAppLink(
       }
     }
     const opened = openPaneWithPlacement(ctx.workspace, {
-      componentId: "axe.browser",
+      widgetId: "axe.browser",
       bindings: { url: parsed.url },
       originPaneId: opts.originPaneId,
       splitPlacement: opts.splitPlacement,

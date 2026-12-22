@@ -75,7 +75,7 @@ async function openDocPane(workspace: ReturnType<typeof createWorkspaceStore>, p
   let paneId = "";
   act(() => {
     const res = workspace.getState().splitPaneManual({
-      componentId: "axe.doc",
+      widgetId: "axe.doc",
       bindings: { path },
       position: "replace",
       focus: true,

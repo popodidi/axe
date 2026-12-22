@@ -233,7 +233,7 @@ function Shell() {
   useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
   // Native menu actions (e.g. Check for Updates…) open Settings on that section.
   useEffect(() => api.onOpenSettings((at) => openAt(at)), [api, openAt]);
-  // App chords pressed in a focused web or component pane (⌘K and friends).
+  // App chords pressed in a focused web or widget pane (⌘K and friends).
   useEffect(() => api.onAppKey?.((ev) => replayAppKey(ev)), [api]);
   const [adding, setAdding] = useState(false);
   const activeId = state?.activation.activeId;
@@ -319,7 +319,7 @@ function Shell() {
         cur.focusedPaneId !== prev.focusedPaneId ||
         cur.lastActivePaneId !== prev.lastActivePaneId ||
         cur.zoomedPaneId !== prev.zoomedPaneId ||
-        cur.removedComponents !== prev.removedComponents
+        cur.removedWidgets !== prev.removedWidgets
       ) {
         if (isResizeDragging()) {
           dirtyWorkspace = true;
@@ -357,8 +357,8 @@ function Shell() {
   const hasNativeChildPane = useWorkspace((s) =>
     s.tabs.some((tab) =>
       Object.values(tab.panes).some((p) => {
-        if (p.componentId === "axe.browser") return true;
-        const reg = s.registry.get(p.componentId);
+        if (p.widgetId === "axe.browser") return true;
+        const reg = s.registry.get(p.widgetId);
         return reg?.manifest.source === "store";
       }),
     ),
@@ -379,7 +379,7 @@ function Shell() {
     (hasNativeChildPane && domOverlayOpen);
   useEffect(() => {
     api.browserSetOccluded?.(nativeChildOccluded);
-    api.componentSetOccluded?.(nativeChildOccluded);
+    api.widgetSetOccluded?.(nativeChildOccluded);
   }, [api, nativeChildOccluded]);
   if (!state) return <Frame>{null}</Frame>;
   const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.pair ?? pairing.code ?? ""}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;

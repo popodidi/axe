@@ -296,7 +296,7 @@ function summarizeAction(name: string, args?: Record<string, unknown>): { summar
     return { summary: `captured screenshot of ${t}`, target: "window" };
   }
   if (name === "workspace.batch") return { summary: "arranged the workspace", target: "window" };
-  if (name === "workspace.pane.open") return { summary: `opened ${typeof args?.component === "string" ? args.component : "a pane"}`, target: "window" };
+  if (name === "workspace.pane.open") return { summary: `opened ${typeof args?.widget === "string" ? args.widget : "a pane"}`, target: "window" };
   if (name === "workspace.pane.split") return { summary: "split a canvas pane", target: "window" };
   if (name === "workspace.pane.close") return { summary: "closed a canvas pane", target: "window" };
   if (name === "workspace.pane.configure") return { summary: "updated pane configuration", target: "window" };

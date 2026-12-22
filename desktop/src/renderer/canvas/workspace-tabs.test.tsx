@@ -154,7 +154,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
       panes: {
         pane_1: {
           paneId: "pane_1",
-          componentId: "axe.doc",
+          widgetId: "axe.doc",
           version: "1.0.0",
           configRev: 3,
           bindings: { path: "notes/a.md" },
@@ -163,7 +163,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
         },
         pane_2: {
           paneId: "pane_2",
-          componentId: "axe.task",
+          widgetId: "axe.task",
           version: "1.0.0",
           configRev: 1,
           bindings: { taskId: 77 },
@@ -204,7 +204,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
 
     // Open a doc in tab 1 while in full chat, then return to full chat.
     act(() => {
-      workspace.getState().openAutoSplitPane({ componentId: "axe.doc", bindings: { path: "notes/a.md" } });
+      workspace.getState().openAutoSplitPane({ widgetId: "axe.doc", bindings: { path: "notes/a.md" } });
       hud.getState().setForm("full");
     });
     const tab1Id = workspace.getState().activeTabId;
@@ -255,7 +255,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     fireEvent.keyDown(combobox, { key: "Enter" });
     await eventually(() => expect(workspace.getState().tabs).toHaveLength(2));
     expect(workspace.getState().activeTabId).not.toBe(tab1Id);
-    expect(Object.values(workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.task"]);
+    expect(Object.values(workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.task"]);
     expect(screen.getByTestId("canvas-tab-rail")).toBeTruthy();
     expect(hud.getState().form).toBe("side");
 
@@ -266,7 +266,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     const opsOpt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "ops")!;
     await user.click(opsOpt);
     await eventually(() => expect(workspace.getState().tabs).toHaveLength(3));
-    expect(Object.values(workspace.getState().panes)[0]).toMatchObject({ componentId: "axe.chat", bindings: { chatId: 2 } });
+    expect(Object.values(workspace.getState().panes)[0]).toMatchObject({ widgetId: "axe.chat", bindings: { chatId: 2 } });
     expect(hud.getState().chatId).toBe(1);
   });
 
@@ -275,9 +275,9 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     await hydrated();
 
     act(() => {
-      workspace.getState().openAutoSplitPane({ componentId: "axe.doc", bindings: { path: "notes/a.md" } });
-      workspace.getState().openPaneInNewTab({ componentId: "axe.doc", bindings: { path: "notes/b.md" } });
-      workspace.getState().openPaneInNewTab({ componentId: "axe.task", bindings: { taskId: 77 } });
+      workspace.getState().openAutoSplitPane({ widgetId: "axe.doc", bindings: { path: "notes/a.md" } });
+      workspace.getState().openPaneInNewTab({ widgetId: "axe.doc", bindings: { path: "notes/b.md" } });
+      workspace.getState().openPaneInNewTab({ widgetId: "axe.task", bindings: { taskId: 77 } });
     });
     const [tab1, tab2, tab3] = workspace.getState().tabs.map((t) => t.id);
     act(() => workspace.getState().selectTab(tab2));
@@ -318,7 +318,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     const leaf = (paneId: string) => ({ type: "leaf", paneId });
     const doc = (paneId: string, path: string) => ({
       paneId,
-      componentId: "axe.doc",
+      widgetId: "axe.doc",
       version: "1.0.0",
       configRev: 1,
       bindings: { path },
@@ -451,7 +451,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     let browserPaneId = "";
     act(() => {
       const res = workspace.getState().openAutoSplitPane({
-        componentId: "axe.browser",
+        widgetId: "axe.browser",
         bindings: { url: "https://example.com" },
       });
       if (!res.ok) throw new Error(res.error.message);
@@ -494,7 +494,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
 
     // Put a doc in tab 1 so canvas is populated.
     act(() => {
-      workspace.getState().openAutoSplitPane({ componentId: "axe.doc", bindings: { path: "notes/a.md" } });
+      workspace.getState().openAutoSplitPane({ widgetId: "axe.doc", bindings: { path: "notes/a.md" } });
     });
     const tab1Id = workspace.getState().activeTabId;
     const pane1Id = collectPaneIds(workspace.getState().root)[0];
@@ -532,7 +532,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     fireEvent.keyDown(combobox, { key: "Enter", metaKey: true });
     await eventually(() => expect(workspace.getState().tabs).toHaveLength(2));
     expect(workspace.getState().activeTabId).not.toBe(tab1Id);
-    expect(Object.values(workspace.getState().panes)[0].componentId).toBe("axe.task");
+    expect(Object.values(workspace.getState().panes)[0].widgetId).toBe("axe.task");
     expect(workspace.getState().tabs.find((t) => t.id === tab1Id)?.panes[pane1Id]).toBeDefined();
 
     // 4. Cmd-click on a chat result -> creates & activates a NEW canvas tab with axe.chat, preserving main-chat selection (chat 1)!
@@ -542,7 +542,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     fireEvent.click(opsOpt2, { metaKey: true });
     await eventually(() => expect(workspace.getState().tabs).toHaveLength(3));
     expect(Object.values(workspace.getState().panes)[0]).toMatchObject({
-      componentId: "axe.chat",
+      widgetId: "axe.chat",
       bindings: { chatId: 2 },
     });
     expect(hud.getState().chatId).toBe(1);
@@ -555,7 +555,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     const opsOpt3 = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "ops")!;
     await user.click(opsOpt3);
     await eventually(() => expect(collectPaneIds(workspace.getState().root)).toHaveLength(2));
-    expect(Object.values(workspace.getState().panes).some((p) => p.componentId === "axe.chat" && p.bindings.chatId === 2)).toBe(true);
+    expect(Object.values(workspace.getState().panes).some((p) => p.widgetId === "axe.chat" && p.bindings.chatId === 2)).toBe(true);
     // Still 3 tabs (did not create a 4th tab).
     expect(workspace.getState().tabs).toHaveLength(3);
   });

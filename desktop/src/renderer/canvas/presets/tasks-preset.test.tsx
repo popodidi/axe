@@ -55,7 +55,7 @@ function setup({ error }: { error?: string } = {}) {
   const api = new MockApi();
   const hud = createHud({ form: "side", chatId: 1 });
   const store = createWorkspaceStore();
-  const opened = store.getState().openAutoSplitPane({ componentId: "axe.tasks", bindings: {} });
+  const opened = store.getState().openAutoSplitPane({ widgetId: "axe.tasks", bindings: {} });
   if (!opened.ok) throw new Error(opened.error.message);
   const paneId = opened.value.pane.paneId;
   const specs: ViewSpec[] = [];
@@ -160,7 +160,7 @@ describe("axe.tasks preset", () => {
     const { store, paneId } = setup();
     fireEvent.click(screen.getByTestId("tasks-row-4262"));
     await act(async () => {});
-    const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.componentId === "axe.task");
+    const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.widgetId === "axe.task");
     expect(taskPanes()).toHaveLength(1);
     expect(taskPanes()[0]!.bindings).toEqual({ taskId: 4262 });
     expect(store.getState().panes[paneId]!.uiState).toMatchObject({ linkedPaneId: taskPanes()[0]!.paneId });
@@ -180,7 +180,7 @@ describe("axe.tasks preset", () => {
     await act(async () => {});
     expect(store.getState().tabs).toHaveLength(before + 1);
     const active = store.getState();
-    expect(Object.values(active.panes).map((p) => [p.componentId, p.bindings])).toEqual([["axe.task", { taskId: 4261 }]]);
+    expect(Object.values(active.panes).map((p) => [p.widgetId, p.bindings])).toEqual([["axe.task", { taskId: 4261 }]]);
   });
 
   it("shows an error with a retry", () => {

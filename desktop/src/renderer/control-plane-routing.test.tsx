@@ -56,7 +56,7 @@ describe("Control Plane launcher and embedded canvas browser routing", () => {
       expect(Object.values(workspace.getState().panes)).toHaveLength(1);
     });
     const firstPanes = Object.values(workspace.getState().panes);
-    expect(firstPanes[0].componentId).toBe("axe.browser");
+    expect(firstPanes[0].widgetId).toBe("axe.browser");
     expect(firstPanes[0].bindings).toEqual({ url: "http://127.0.0.1:8790/" });
     const cpPaneId = firstPanes[0].paneId;
     expect(workspace.getState().focusedPaneId).toBe(cpPaneId);
@@ -87,7 +87,7 @@ describe("Control Plane launcher and embedded canvas browser routing", () => {
     await eventually(() => expect(workspace.getState().tabs).toHaveLength(2));
     const tab2Panes = Object.values(workspace.getState().panes);
     expect(tab2Panes).toHaveLength(1);
-    expect(tab2Panes[0].componentId).toBe("axe.browser");
+    expect(tab2Panes[0].widgetId).toBe("axe.browser");
     expect(tab2Panes[0].bindings).toEqual({ url: "http://127.0.0.1:8790/" });
 
     // Cmd+Click on Control Plane in Cmd-K also opens a NEW canvas workspace tab!

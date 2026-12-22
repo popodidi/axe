@@ -66,7 +66,7 @@ for (const theme of ["light", "dark"] as const)
     if (theme === "dark") await status.screenshot({ path: info.outputPath("desktop-status-narrow.png") });
     await status.evaluate((el) => ((el as HTMLElement).style.maxWidth = ""));
     await page.getByRole("link", { name: "Task 4101" }).click({ modifiers: ["Meta"] });
-    const pane = page.locator('[data-component-id="axe.task"]').first();
+    const pane = page.locator('[data-widget-id="axe.task"]').first();
     const node = pane.locator('[data-testid^="task-node-"]');
     await expect(node).toHaveAttribute("data-placement", "pinned");
     await expect(node).toHaveText("Nodemac pinnedwaiting for mac");

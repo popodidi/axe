@@ -33,9 +33,9 @@ type LabHandle = {
       root: unknown;
       focusedPaneId: string | null;
       zoomedPaneId: string | null;
-      panes: Record<string, { paneId: string; componentId: string; configRev: number; config: Record<string, unknown> }>;
+      panes: Record<string, { paneId: string; widgetId: string; configRev: number; config: Record<string, unknown> }>;
       configurePane: (id: string, input: Record<string, unknown>) => { ok: boolean; error?: { code: string } };
-      openAutoSplitPane: (input: { componentId: string; bindings: Record<string, unknown> }) => { ok: boolean };
+      openAutoSplitPane: (input: { widgetId: string; bindings: Record<string, unknown> }) => { ok: boolean };
     };
   };
 };
@@ -150,7 +150,7 @@ test("full-area chat transitions to side preserving draft, opens >=5 links with 
   // Invalid config & conflict rollback leave prior valid state intact.
   const rollbackCheck = await page.evaluate(() => {
     const ws = (window as unknown as { lab: LabHandle }).lab.workspace.getState();
-    const docPane = Object.values(ws.panes).find((p) => p.componentId === "axe.doc")!;
+    const docPane = Object.values(ws.panes).find((p) => p.widgetId === "axe.doc")!;
     const revBefore = docPane.configRev;
     const bad = ws.configurePane(docPane.paneId, { mode: "patch", ifConfigRev: revBefore, config: { railTab: "invalid-tab" } });
     const conflict = ws.configurePane(docPane.paneId, { mode: "patch", ifConfigRev: revBefore + 99, config: { railTab: "comments" } });
@@ -200,9 +200,9 @@ test("axe.browser preset unifies header chrome, quiet URL, keyboard zoom, extern
 
   // 1. Cmd+click ordinary external URL -> opens axe.browser pane (fill) with unified single-row header.
   await page.getByTestId("hud").getByRole("link", { name: "External Docs" }).click({ modifiers: ["Meta"] });
-  await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1);
+  await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(1);
 
-  const browserPane = page.locator('[data-component-id="axe.browser"]').first();
+  const browserPane = page.locator('[data-widget-id="axe.browser"]').first();
   const browserHeader = browserPane.locator("header");
   // Browser controls live inside the shared pane header (no separate second toolbar, no BROWSER label, no zoom +/- UI).
   await expect(browserHeader.locator('[role="toolbar"][aria-label="Browser navigation"]')).toHaveCount(1);
@@ -238,14 +238,14 @@ test("axe.browser preset unifies header chrome, quiet URL, keyboard zoom, extern
 
   // 2. Cmd+click live POC tunnel link -> splits right, renders read-only hub metadata, zero Extend/write controls.
   await page.getByTestId("hud").getByRole("link", { name: "Live POC" }).click({ modifiers: ["Meta"] });
-  await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(2);
+  await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(2);
   await expect(page.locator('[data-testid^="browser-tunnel-meta-"]').first()).toContainText("t-demo-poc");
   await expect(page.locator('[data-testid^="browser-tunnel-meta-"]').first()).toContainText("open");
   await expect(page.getByRole("button", { name: /extend/i })).toHaveCount(0);
 
   // 3. Click expired POC tunnel link -> splits right and displays read-only Tunnel expired card.
   await page.getByTestId("hud").getByRole("link", { name: "Expired POC" }).click({ modifiers: ["Meta"] });
-  await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(3);
+  await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(3);
   await expect(page.locator('[data-testid^="browser-expired-"]').first()).toContainText("Tunnel expired");
 
   // 4. Opening ⌘K triggers global occlusion guard for native WebContentsViews; Escape restores it.
@@ -396,7 +396,7 @@ test("single-boundary split/close motion preserves pane identity, keeps unrelate
   expect(midDown).toBeTruthy();
   expect(midDown!.panes[thirdId]!.y - (midDown!.panes[secondId]!.y + midDown!.panes[secondId]!.h)).toBeCloseTo(7, 0);
 
-  // 3. Verify pane_1 DOM sentinel & component state survived both splits without remount!
+  // 3. Verify pane_1 DOM sentinel & widget state survived both splits without remount!
   const preserved = await page.evaluate((id) => {
     const pane = document.querySelector(`[data-testid="canvas-pane-${id}"]`) as HTMLElement & { __sentinel?: string };
     return { sentinel: pane.__sentinel };
@@ -571,7 +571,7 @@ test("task specification Markdown lists keep markers inside content bounds with 
       await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
     }
 
-    const taskPane = page.locator('[data-component-id="axe.task"]').first();
+    const taskPane = page.locator('[data-widget-id="axe.task"]').first();
     await expect(taskPane.getByRole("heading", { name: "Plan" })).toBeVisible();
     await expect(page.locator("[data-animating]")).toHaveCount(0);
 
@@ -772,13 +772,13 @@ test("axe.browser native view slot sits inset in the rounded pane rim in split, 
   await openCanvasLab(page);
   await page.getByTestId("hud").getByRole("link", { name: "External Docs" }).click({ modifiers: ["Meta"] });
   await page.getByTestId("hud").getByRole("link", { name: "Live POC" }).click({ modifiers: ["Meta"] });
-  await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(2);
+  await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(2);
 
   const measure = () =>
     page.evaluate(() => {
       const calls = (window as unknown as { lab: { api: { calls: { method: string; args: unknown[] }[] } } }).lab.api.calls;
       const px = (v: string) => Number.parseFloat(v);
-      return Array.from(document.querySelectorAll<HTMLElement>('[data-component-id="axe.browser"]')).map((pane) => {
+      return Array.from(document.querySelectorAll<HTMLElement>('[data-widget-id="axe.browser"]')).map((pane) => {
         const paneId = pane.dataset.paneId!;
         const last = [...calls].reverse().find((c) => (c.method === "browserSetBounds" || c.method === "browserMount") && c.args[0] === paneId);
         const bounds = (last?.method === "browserSetBounds" ? last.args[1] : (last?.args[1] as { bounds?: unknown } | undefined)?.bounds) as
@@ -852,13 +852,13 @@ test("axe.browser native view bounds equal the pane body minus the inset in a bo
   await hud.getByRole("link", { name: "Release Checklist" }).click({ modifiers: ["Meta"] });
   await hud.getByRole("link", { name: "External Docs" }).click({ modifiers: ["Meta"] });
   await hud.getByRole("link", { name: "Live POC" }).click({ modifiers: ["Meta"] });
-  await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(2);
+  await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(2);
 
   const measure = () =>
     page.evaluate(() => {
       const calls = (window as unknown as { lab: { api: { calls: { method: string; args: unknown[] }[] } } }).lab.api.calls;
       const inset = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--canvas-native-inset"));
-      return Array.from(document.querySelectorAll<HTMLElement>('[data-component-id="axe.browser"]')).map((pane) => {
+      return Array.from(document.querySelectorAll<HTMLElement>('[data-widget-id="axe.browser"]')).map((pane) => {
         const paneId = pane.dataset.paneId!;
         const last = [...calls].reverse().find((c) => (c.method === "browserSetBounds" || c.method === "browserMount") && c.args[0] === paneId);
         const b = (last?.method === "browserSetBounds" ? last.args[1] : (last?.args[1] as { bounds?: unknown } | undefined)?.bounds) as
@@ -980,8 +980,8 @@ test("the Tasks and Cost & Usage overviews draw no colored left edges and keep r
   await openCanvasLab(page);
   await page.evaluate(() => {
     const { workspace } = (window as unknown as { lab: LabHandle }).lab;
-    workspace.getState().openAutoSplitPane({ componentId: "axe.tasks", bindings: {} });
-    workspace.getState().openAutoSplitPane({ componentId: "axe.cost", bindings: {} });
+    workspace.getState().openAutoSplitPane({ widgetId: "axe.tasks", bindings: {} });
+    workspace.getState().openAutoSplitPane({ widgetId: "axe.cost", bindings: {} });
   });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
   await expect(page.getByTestId("tasks-row-4102")).toBeVisible();
@@ -1026,8 +1026,8 @@ test("the Runs and Attention overviews draw no colored left edges and keep round
   await openCanvasLab(page);
   await page.evaluate(() => {
     const { workspace } = (window as unknown as { lab: LabHandle }).lab;
-    workspace.getState().openAutoSplitPane({ componentId: "axe.runs", bindings: {} });
-    workspace.getState().openAutoSplitPane({ componentId: "axe.attention", bindings: {} });
+    workspace.getState().openAutoSplitPane({ widgetId: "axe.runs", bindings: {} });
+    workspace.getState().openAutoSplitPane({ widgetId: "axe.attention", bindings: {} });
   });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
   await expect(page.getByTestId("runs-row-task-7701")).toBeVisible();
@@ -1075,9 +1075,9 @@ test("the Services, Fleet and Goals overviews draw no colored left edges and kee
   await openCanvasLab(page);
   await page.evaluate(() => {
     const { workspace } = (window as unknown as { lab: LabHandle }).lab;
-    workspace.getState().openAutoSplitPane({ componentId: "axe.services", bindings: {} });
-    workspace.getState().openAutoSplitPane({ componentId: "axe.fleet", bindings: {} });
-    workspace.getState().openAutoSplitPane({ componentId: "axe.goals", bindings: {} });
+    workspace.getState().openAutoSplitPane({ widgetId: "axe.services", bindings: {} });
+    workspace.getState().openAutoSplitPane({ widgetId: "axe.fleet", bindings: {} });
+    workspace.getState().openAutoSplitPane({ widgetId: "axe.goals", bindings: {} });
   });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "3");
   await expect(page.getByTestId("services-row-ingest-worker")).toContainText("Crash looping");

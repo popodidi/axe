@@ -15,8 +15,8 @@ import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, 
 import type { UpdateState } from "./updates";
 import type { DesktopRange } from "./desktop-compat";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
-import type { ComponentManifest } from "./canvas/contract";
-import type { ComponentBounds, ComponentEvent, ComponentMountOptions, ComponentPaneDiagnostics, ComponentPaneState } from "./component-sandbox";
+import type { WidgetManifest } from "./canvas/contract";
+import type { WidgetBounds, WidgetEvent, WidgetMountOptions, WidgetPaneDiagnostics, WidgetPaneState } from "./widget-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import type { ChatShortcutCommand, TabNumber } from "./shortcuts";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
@@ -98,17 +98,17 @@ export type AxeApi = {
   browserDestroy?(paneId: string): void;
   browserSetOccluded?(occluded: boolean): void;
   onBrowserEvent?(cb: (event: BrowserEvent) => void): () => void;
-  // Main-managed isolated WebContentsView Tier-2 generated components (Phase 3).
-  componentLoadManifest?(manifestRef: string): Promise<Result<ComponentManifest>>;
-  componentMount?(paneId: string, opts: ComponentMountOptions): Promise<Result<ComponentPaneState>>;
+  // Main-managed isolated WebContentsView Tier-2 generated widgets (Phase 3).
+  widgetLoadManifest?(manifestRef: string): Promise<Result<WidgetManifest>>;
+  widgetMount?(paneId: string, opts: WidgetMountOptions): Promise<Result<WidgetPaneState>>;
   /** Live sandbox diagnostics for a pane; `null` when Main has no view mounted for it. */
-  componentInspect?(paneId: string): Promise<Result<ComponentPaneDiagnostics | null>>;
-  componentUpdateConfig?(paneId: string, next: { configRev: number; config: Record<string, unknown>; bindings: Record<string, unknown> }): void;
-  componentUpdateEnv?(paneId: string, patch: { theme?: "dark" | "light"; reducedMotion?: boolean; focused?: boolean; visible?: boolean }): void;
-  componentSetBounds?(paneId: string, bounds: ComponentBounds, visible: boolean): void;
-  componentDestroy?(paneId: string): void;
-  componentSetOccluded?(occluded: boolean): void;
-  onComponentEvent?(cb: (event: ComponentEvent) => void): () => void;
+  widgetInspect?(paneId: string): Promise<Result<WidgetPaneDiagnostics | null>>;
+  widgetUpdateConfig?(paneId: string, next: { configRev: number; config: Record<string, unknown>; bindings: Record<string, unknown> }): void;
+  widgetUpdateEnv?(paneId: string, patch: { theme?: "dark" | "light"; reducedMotion?: boolean; focused?: boolean; visible?: boolean }): void;
+  widgetSetBounds?(paneId: string, bounds: WidgetBounds, visible: boolean): void;
+  widgetDestroy?(paneId: string): void;
+  widgetSetOccluded?(occluded: boolean): void;
+  onWidgetEvent?(cb: (event: WidgetEvent) => void): () => void;
   retry(): Promise<Result<null>>;
   listChats(): Promise<Result<Chat[]>>;
   /** A page of chats by last activity whose title or bot matches `q`. */
@@ -286,7 +286,7 @@ export type CloseActivePaneCommand = {
   source: "menu" | "shortcut" | "child-view";
   /** Active profile at dispatch time (prevents cross-profile closure during switch). */
   profileId: string | null;
-  /** Pane ID when dispatched from a focused child WebContentsView (browser or generated component). */
+  /** Pane ID when dispatched from a focused child WebContentsView (browser or generated widget). */
   targetPaneId?: string;
 };
 
@@ -308,7 +308,7 @@ export type SelectTabCommand = {
 
 /** Canonical app-scoped chat visibility/layout shortcut dispatched from Main to the renderer. */
 /** An app chord pressed in a focused child view (web page, Control Plane,
- * generated component) that Main claimed for the app (`isChildViewAppKey`);
+ * generated widget) that Main claimed for the app (`isChildViewAppKey`);
  * the renderer replays it as a window `keydown` (task 4282). */
 export type AppKeyEvent = {
   key: string;
@@ -353,15 +353,15 @@ export const CH = {
   browserDestroy: "axe:browser-destroy",
   browserSetOccluded: "axe:browser-set-occluded",
   browserEvent: "axe:browser-event",
-  componentLoadManifest: "axe:component-load-manifest",
-  componentMount: "axe:component-mount",
-  componentInspect: "axe:component-inspect",
-  componentUpdateConfig: "axe:component-update-config",
-  componentUpdateEnv: "axe:component-update-env",
-  componentSetBounds: "axe:component-set-bounds",
-  componentDestroy: "axe:component-destroy",
-  componentSetOccluded: "axe:component-set-occluded",
-  componentEvent: "axe:component-event",
+  widgetLoadManifest: "axe:widget-load-manifest",
+  widgetMount: "axe:widget-mount",
+  widgetInspect: "axe:widget-inspect",
+  widgetUpdateConfig: "axe:widget-update-config",
+  widgetUpdateEnv: "axe:widget-update-env",
+  widgetSetBounds: "axe:widget-set-bounds",
+  widgetDestroy: "axe:widget-destroy",
+  widgetSetOccluded: "axe:widget-set-occluded",
+  widgetEvent: "axe:widget-event",
   retry: "axe:retry",
   listChats: "axe:list-chats",
   pageChats: "axe:page-chats",
@@ -1276,13 +1276,13 @@ export const validate = {
     }
     return [hubActionValidators[r.type as HubAction["type"]](r)] as const;
   },
-  componentLoadManifest(manifestRef: unknown): readonly [string] {
+  widgetLoadManifest(manifestRef: unknown): readonly [string] {
     if (typeof manifestRef !== "string" || !manifestRef.trim() || manifestRef.length > 512) {
       throw new InvalidPayload("manifestRef: non-empty string up to 512 chars");
     }
     return [manifestRef.trim()] as const;
   },
-  componentMount(paneId: unknown, opts: unknown): readonly [string, ComponentMountOptions] {
+  widgetMount(paneId: unknown, opts: unknown): readonly [string, WidgetMountOptions] {
     if (typeof paneId !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(paneId)) {
       throw new InvalidPayload("paneId: valid pane id");
     }
@@ -1310,7 +1310,7 @@ export const validate = {
     return [
       paneId,
       {
-        manifest: r.manifest as ComponentManifest,
+        manifest: r.manifest as WidgetManifest,
         configRev: r.configRev,
         config: r.config as Record<string, unknown>,
         bindings: r.bindings as Record<string, unknown>,
@@ -1328,7 +1328,7 @@ export const validate = {
       },
     ] as const;
   },
-  componentUpdateConfig(
+  widgetUpdateConfig(
     paneId: unknown,
     next: unknown,
   ): readonly [string, { configRev: number; config: Record<string, unknown>; bindings: Record<string, unknown> }] {
@@ -1350,7 +1350,7 @@ export const validate = {
     }
     return [paneId, { configRev: r.configRev, config: r.config as Record<string, unknown>, bindings: r.bindings as Record<string, unknown> }] as const;
   },
-  componentUpdateEnv(
+  widgetUpdateEnv(
     paneId: unknown,
     patch: unknown,
   ): readonly [string, { theme?: "dark" | "light"; reducedMotion?: boolean; focused?: boolean; visible?: boolean }] {

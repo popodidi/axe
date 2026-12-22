@@ -1,5 +1,5 @@
 /**
- * Bundled `axe.goals` preset (`canvas.component.v1`, Tier 1, read-only in v1).
+ * Bundled `axe.goals` preset (`canvas.widget.v1`, Tier 1, read-only in v1).
  *
  * Two tabs. **Goals** (`goals.list`, `GET /api/goals`): counts of active,
  * proposed, idle and over-budget goals, open or all goals, each with its
@@ -140,7 +140,7 @@ export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
   const links = useLinkDispatch();
   const linkedPaneId = useWorkspace((s) => {
     const id = (s.panes[pane.paneId]?.uiState as GoalsUiState | undefined)?.linkedPaneId;
-    return id && s.panes[id]?.componentId === "axe.task" ? id : null;
+    return id && s.panes[id]?.widgetId === "axe.task" ? id : null;
   });
   const shownTaskId = useWorkspace((s) => {
     const n = linkedPaneId ? Number(s.panes[linkedPaneId]?.bindings.taskId) : NaN;

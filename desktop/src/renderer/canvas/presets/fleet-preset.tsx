@@ -1,5 +1,5 @@
 /**
- * Bundled `axe.fleet` preset (`canvas.component.v1`, Tier 1, read-only in v1).
+ * Bundled `axe.fleet` preset (`canvas.widget.v1`, Tier 1, read-only in v1).
  *
  * The nodes (`nodes.list`) each as a card: online, draining or offline as a
  * dot and text tone, CPU, memory and disk now as quiet bars, and the runs on

@@ -153,7 +153,7 @@ test("Cmd/Ctrl+1..9 switch canvas tabs from the composer and from a focused brow
     const webLink = page.locator("article a").filter({ hasText: `${fixtureUrl}/fixture` }).first();
     await expect(webLink).toBeVisible({ timeout: 15_000 });
     await webLink.click({ modifiers: [PRIMARY_MOD] });
-    await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1, { timeout: 15_000 });
+    await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(1, { timeout: 15_000 });
     await expect.poll(async () => (await browserPage(app)) !== null, { timeout: 10_000 }).toBe(true);
     await chord(app, "T", "host");
     await expect(page.locator('[data-testid="cmdk-panel"][data-new-tab-intent]')).toBeVisible();
@@ -161,7 +161,7 @@ test("Cmd/Ctrl+1..9 switch canvas tabs from the composer and from a focused brow
     await expect(page.getByRole("option", { name: /alpha/i }).first()).toBeVisible({ timeout: 15_000 });
     await page.getByRole("combobox").press("Enter");
     await expect(tabs(page)).toHaveCount(2);
-    await expect(page.locator('[data-tab-id][data-active] [data-component-id="axe.doc"]')).toHaveCount(1, { timeout: 15_000 });
+    await expect(page.locator('[data-tab-id][data-active] [data-widget-id="axe.doc"]')).toHaveCount(1, { timeout: 15_000 });
     await chord(app, "T", "host");
     await expect(page.locator('[data-testid="cmdk-panel"][data-new-tab-intent]')).toBeVisible();
     await page.locator('[role="option"]', { hasText: "cos" }).first().click();

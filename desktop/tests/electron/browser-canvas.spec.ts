@@ -261,7 +261,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     await page.getByRole("link", { name: "Frame Denied" }).click({ modifiers: [mod] });
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
     await expect(composer).toHaveText("keep my draft intact");
-    await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1);
+    await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(1);
     const notNow = page.getByTestId("notify-offer").getByRole("button", { name: "Not now" });
     if (await notNow.isVisible().catch(() => false)) {
       await notNow.click();
@@ -417,11 +417,11 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
         });
       })
       .toContain("#section-2");
-    await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1);
+    await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(1);
 
     // 2. Cmd/Ctrl-click second link (Session Check) -> opens right split AND reuses the same profile session cookie!
     await page.getByRole("link", { name: "Session Check" }).click({ modifiers: [mod] });
-    await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(2);
+    await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(2);
     await expect
       .poll(async () => {
         return app.evaluate(async ({ BrowserWindow }) => {
@@ -438,14 +438,14 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     // Verify unified single-row header density, zero horizontal overflow, no zoom +/- chrome,
     // and WebContentsView bounds aligned directly below the unified header.
     const layoutMetrics = await page.evaluate(() => {
-      const panes = [...document.querySelectorAll('[data-component-id="axe.browser"]')];
+      const panes = [...document.querySelectorAll('[data-widget-id="axe.browser"]')];
       const headers = panes.map((p) => p.querySelector("header")!);
       const toolbars = [...document.querySelectorAll('header [role="toolbar"][aria-label="Browser navigation"]')];
       return {
         toolbarCount: toolbars.length,
         maxHeaderHeight: Math.max(...headers.map((h) => Math.round(h.getBoundingClientRect().height))),
         anyHorizontalOverflow: panes.some((p) => p.scrollWidth > p.clientWidth + 1),
-        zoomButtons: document.querySelectorAll('[data-component-id="axe.browser"] button[aria-label="Zoom in"], [data-component-id="axe.browser"] button[aria-label="Zoom out"]').length,
+        zoomButtons: document.querySelectorAll('[data-widget-id="axe.browser"] button[aria-label="Zoom in"], [data-widget-id="axe.browser"] button[aria-label="Zoom out"]').length,
         firstHeaderBottom: Math.round(headers[0].getBoundingClientRect().bottom),
       };
     });
@@ -463,7 +463,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     expect(Math.abs(firstBounds!.y - layoutMetrics.firstHeaderBottom)).toBeLessThanOrEqual(4);
 
     // Verify back/forward/reload + quiet URL editing (Escape restores, Enter navigates).
-    const firstBrowserPane = page.locator('[data-component-id="axe.browser"]').first();
+    const firstBrowserPane = page.locator('[data-widget-id="axe.browser"]').first();
     const firstAddrInput = firstBrowserPane.locator('header input[aria-label="Address"]');
     await expect(firstBrowserPane.locator('[data-testid^="browser-address-display-"]')).toBeVisible();
     await expect(firstBrowserPane.locator('[data-scheme="http"]')).toHaveCount(1);
@@ -649,17 +649,17 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     await expect.poll(readZooms).toEqual({ mainZoom: 100, childZooms: [100, 100] });
 
     // Canvas-only pane zoom keeps Side Chat visible.
-    await page.locator('[data-component-id="axe.browser"] button[title="Zoom pane in canvas (⌘⇧Z)"]').first().click();
+    await page.locator('[data-widget-id="axe.browser"] button[title="Zoom pane in canvas (⌘⇧Z)"]').first().click();
     await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-layout-mode", "zoomed");
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
     const zoomComp = await captureComposite(app, page, "03-zoomed-browser-dark");
     expect(zoomComp).toEqual({ childCount: 1, nonBlankChildren: 1 });
-    await page.locator('[data-component-id="axe.browser"] button[title="Restore split layout (⌘⇧Z)"]').first().click();
+    await page.locator('[data-widget-id="axe.browser"] button[title="Restore split layout (⌘⇧Z)"]').first().click();
     await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-layout-mode", "split");
 
     // 3. Redirected URL -> opens bottom split and lands on /redirected.
     await page.getByRole("link", { name: "Redirected" }).click({ modifiers: [mod] });
-    await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(3);
+    await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(3);
     await expect
       .poll(async () => {
         return app.evaluate((_e, expected) => {
@@ -678,12 +678,12 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       // Also attempt an unsafe popup (must be blocked, not opened).
       await child!.webContents!.executeJavaScript(`window.open('javascript:void(0)', '_blank'); window.open(${JSON.stringify(target)}, '_blank');`);
     }, `${fixtureUrl}/popup-target`);
-    await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(4);
+    await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(4);
     const windowCount = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
     expect(windowCount).toBe(1);
 
     // 5. Blocked scheme in address bar shows blocked notice and does not navigate.
-    const firstAddr = page.locator('[data-component-id="axe.browser"] input[aria-label="Address"]').first();
+    const firstAddr = page.locator('[data-widget-id="axe.browser"] input[aria-label="Address"]').first();
     await firstAddr.click();
     await firstAddr.fill("file:///etc/passwd");
     await firstAddr.press("Enter");
@@ -756,7 +756,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       })
       .toEqual({ occluded: true, attachedCount: 0 });
     const consentOverflow = await page.evaluate(() =>
-      [...document.querySelectorAll('[data-component-id="axe.browser"]')].some((p) => p.scrollWidth > p.clientWidth + 1),
+      [...document.querySelectorAll('[data-widget-id="axe.browser"]')].some((p) => p.scrollWidth > p.clientWidth + 1),
     );
     expect(consentOverflow).toBe(false);
     await captureComposite(app, page, "04c-consent-occlusion");

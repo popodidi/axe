@@ -1,5 +1,5 @@
 /**
- * Bundled `axe.attention` preset (`canvas.component.v1`, Tier 1, read-only in v1).
+ * Bundled `axe.attention` preset (`canvas.widget.v1`, Tier 1, read-only in v1).
  *
  * What waits on the owner, in one calm queue: every escalated task
  * (`tasks.list`, state `escalated`) with what it asked and its category from
@@ -148,7 +148,7 @@ export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: Canv
 
   const linkedPaneId = useWorkspace((s) => {
     const id = (s.panes[pane.paneId]?.uiState as AttentionUiState | undefined)?.linkedPaneId;
-    return id && s.panes[id]?.componentId === "axe.task" ? id : null;
+    return id && s.panes[id]?.widgetId === "axe.task" ? id : null;
   });
   const shownTaskId = useWorkspace((s) => {
     const n = linkedPaneId ? Number(s.panes[linkedPaneId]?.bindings.taskId) : NaN;
