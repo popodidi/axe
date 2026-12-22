@@ -1,6 +1,6 @@
 //! Push dispatch and fencing (store doc
 //! harvis/docs/decisions/axe-multi-node-affinity-dispatch.md, Phase 1): a
-//! node that registers with `push_dispatch` is offered work over its link,
+//! registered node is offered work over its link,
 //! each offer under a new fence (`axe_core::lease`), and every run operation
 //! naming an old fence is refused. Stand-in nodes on a raw WebSocket drive
 //! the frames; one test runs the real node end to end.
