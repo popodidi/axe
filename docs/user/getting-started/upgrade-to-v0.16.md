@@ -21,7 +21,7 @@ if customized.
 | Schema v59, v60, v61, v64: work leases and fence tokens, allowed nodes and task pins, session nodes, run and event indexes ([`db.rs`](../../../crates/axe-core/src/db.rs)) | Additive | Automatic on first server start |
 | Schema v62: every service gets a node (its owner bot's first allowed node), then `services.node` is required ([`service.rs`](../../../crates/axe-core/src/service.rs)) | One-way | Back up before upgrading |
 | Schema v63: `--on` node rules, `node=` / `node-label=` match keys and each bot's `agent` / `backup` become ordered (node, runtime) lists in rules that choose what they chose, then those columns are dropped ([`rule_migrate.rs`](../../../crates/axe-core/src/rule_migrate.rs)) | One-way | Back up before upgrading; check `axe rule list` afterwards |
-| `axe bot set NAME --agent/--backup` now edit the bot's `bot=NAME` rule; a harness entry in a `bot=` rule fails over to that harness's other healthy runtimes (name a runtime, e.g. `--use claude-1:opus`, to pin one) | Behavior | Review `bot=` rules that should not fail over |
+| `--agent` and `--backup` on `axe bot set NAME` now edit the bot's `bot=NAME` rule; a harness entry in a `bot=` rule fails over to that harness's other healthy runtimes (name a runtime, e.g. `--use claude-1:opus`, to pin one) | Behavior | Review `bot=` rules that should not fail over |
 | Protocol 2 → 3: exact runtime entries; v0.15.0 nodes skip them and keep polling | Protocol | Upgrade the server first, then nodes |
 | Push dispatch (`[node] push_dispatch`, on by default for v0.16.0 nodes) | Additive | None; set it to `false` to keep a node polling |
 | `axe routine list` prints a table | CLI | Scripts that parse its output add `--json` |
@@ -40,7 +40,7 @@ axe --version
 mkdir -p ~/backups
 axe backup ~/backups/axe-pre-v0.16.db
 [ ! -e ~/.local/share/axe/channel.key ] || cp -p ~/.local/share/axe/channel.key ~/backups/axe-pre-v0.16.channel.key
-axe rule list > ~/backups/axe-pre-v0.16.rules.txt
+axe rule list | tee ~/backups/axe-pre-v0.16.rules.txt
 ```
 
 Check: `ls -lh ~/backups/axe-pre-v0.16.db` is non-empty.
