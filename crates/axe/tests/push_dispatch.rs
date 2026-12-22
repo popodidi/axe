@@ -1050,6 +1050,23 @@ fn wake_in(srv: &Server, key: &str) {
     tx.commit().unwrap();
 }
 
+/// The offer of context `key` to `n` within `secs`; a stray offer of another
+/// context (made before its node told `full`) is answered `busy`.
+fn offered(n: &mut Node, key: &str, secs: u64) -> Option<Value> {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let offer = n.gets("dispatch_bot", left.as_secs().max(1))?;
+        if offer["work"]["context"] == key {
+            return Some(offer);
+        }
+        n.answer(&offer, "busy");
+        if left.is_zero() {
+            return None;
+        }
+    }
+}
+
 /// `channel=` rules place each context of one bot on its own: `axe_chat`
 /// runs try n2 and fall back to n1, `telegram` runs only ever go to n1, and
 /// `background` follows a rule for every bot. `axe rule explain` and the
@@ -1134,8 +1151,7 @@ fn channel_rules_place_each_context_of_a_bot() {
     // Live offers, with room on both nodes throughout.
     wake_in(&srv, "axe_chat:7");
     n2.telemetry(0, 1);
-    let offer = n2.gets("dispatch_bot", 10).expect("axe_chat goes to n2");
-    assert_eq!(offer["work"]["context"], "axe_chat:7", "{offer}");
+    let offer = offered(&mut n2, "axe_chat:7", 10).expect("axe_chat goes to n2");
     // A node that names no context (an older one) is told of the offered
     // one's rule, without the match key it cannot parse.
     let old = n2.op(&srv, "runtime_layers", json!({"bot":"b1"})).unwrap();
@@ -1158,31 +1174,28 @@ fn channel_rules_place_each_context_of_a_bot() {
         .unwrap();
     assert_eq!(tg["rule"]["use"], json!([]), "none on n2: {tg}");
     // n2 full: axe_chat falls back to n1.
-    n2.answer(&offer, "busy");
     n2.telemetry(0, 0);
+    n2.answer(&offer, "busy");
     n1.telemetry(0, 1);
-    let offer = n1.gets("dispatch_bot", 10).expect("axe_chat falls back");
-    assert_eq!(offer["work"]["context"], "axe_chat:7", "{offer}");
+    let offer = offered(&mut n1, "axe_chat:7", 10).expect("axe_chat falls back");
     run_offered(&srv, &mut n1, &offer, "s1");
 
     // n1 full: a telegram wake waits; n2 never gets it.
     n1.telemetry(0, 0);
     wake_in(&srv, "telegram:42");
     n2.telemetry(0, 1);
-    let got = n2.gets("dispatch_bot", 3);
+    let got = offered(&mut n2, "telegram:42", 3);
     assert!(got.is_none(), "telegram never goes to n2: {got:?}");
     n1.telemetry(0, 1);
-    let offer = n1.gets("dispatch_bot", 10).expect("telegram goes to n1");
-    assert_eq!(offer["work"]["context"], "telegram:42", "{offer}");
+    let offer = offered(&mut n1, "telegram:42", 10).expect("telegram goes to n1");
     run_offered(&srv, &mut n1, &offer, "s2");
 
     // The rule for every bot's background runs.
     n1.telemetry(0, 0);
     wake_in(&srv, "background");
     n2.telemetry(0, 1);
-    let got = n2.gets("dispatch_bot", 3);
+    let got = offered(&mut n2, "background", 3);
     assert!(got.is_none(), "background stays on n1: {got:?}");
     n1.telemetry(0, 1);
-    let offer = n1.gets("dispatch_bot", 10).expect("background goes to n1");
-    assert_eq!(offer["work"]["context"], "background", "{offer}");
+    offered(&mut n1, "background", 10).expect("background goes to n1");
 }

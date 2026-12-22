@@ -209,7 +209,7 @@
     {
       "id": "rule.explain",
       "kind": "read",
-      "summary": "The runtime config a task or bot resolves to (`?task=` or `?bot=`) and what its node has of it",
+      "summary": "The runtime config a task or bot resolves to (`?task=`, or `?bot=` with an optional `&channel=` or `&context=`) and what its node has of it",
       "http": {
         "method": "GET",
         "path": "/api/runtime-config"
@@ -226,7 +226,9 @@
       },
       "query_params": [
         "task",
-        "bot"
+        "bot",
+        "channel",
+        "context"
       ],
       "mcp_name": "rule_explain",
       "annotations": {
@@ -241,6 +243,14 @@
         "properties": {
           "bot": {
             "description": "Query parameter `bot`",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Query parameter `channel`",
+            "type": "string"
+          },
+          "context": {
+            "description": "Query parameter `context`",
             "type": "string"
           },
           "task": {
