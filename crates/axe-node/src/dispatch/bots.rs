@@ -1,4 +1,4 @@
-//! Bot runs in the node: claim ready bots, render their system prompt and
+//! Bot runs in the node: render their system prompt and
 //! hook settings, spawn, relay activity, kill stopped or paused runs, and finish.
 //! Bots have their own pool (`[pool] bots`), separate from task slots, and
 //! the resource gate holds them only at its hard floor (`admission.rs`).
@@ -236,120 +236,10 @@ fn write_replace(path: &Path, body: &str) -> Result<()> {
     std::fs::rename(&tmp, path).with_context(|| format!("replace {}", path.display()))
 }
 
-/// One `bot_ready` entry: a ready context, or from an older server the bot.
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum ReadyBot {
-    Context { bot: String, context: String },
-    Name(String),
-}
-
 impl Dispatcher {
     /// True while the bot pool has a free slot. Task runs never count here.
     pub(super) fn bot_slot_free(&self) -> bool {
         self.cfg.pool_bots().is_none_or(|n| self.live_bots() < n)
-    }
-
-    /// Claims and spawns ready bots while the bot pool has room and the
-    /// resource gate is above its hard floor. Task slots play no part.
-    pub(super) fn schedule_bots(&mut self) -> Result<()> {
-        if !self.bot_slot_free() {
-            return Ok(());
-        }
-        let ready = match self
-            .store
-            .request::<Vec<ReadyBot>>("bot_ready", json!({"contexts": true}))
-        {
-            Ok(r) => {
-                self.bots_unsupported = false;
-                r
-            }
-            // Below the server's `min_protocol`: the node loop pauses.
-            Err(e) if crate::version::UpgradeRequired::of(&e).is_some() => return Err(e),
-            Err(e) => {
-                // An older server has no bot operations; tasks still run.
-                if !self.bots_unsupported {
-                    axe_core::warn!("axe node: bot scheduling unavailable: {e:#}");
-                    self.bots_unsupported = true;
-                }
-                return Ok(());
-            }
-        };
-        for r in ready {
-            // A server before contexts here names the bot: its contexts
-            // share one pick.
-            let (name, context) = match r {
-                ReadyBot::Context { bot, context } => (bot, Some(context)),
-                ReadyBot::Name(bot) => (bot, None),
-            };
-            let held = match &context {
-                Some(c) => format!("{name} {c}"),
-                None => name.clone(),
-            };
-            let shown = context
-                .as_ref()
-                .map_or_else(String::new, |c| format!(" (context {c})"));
-            if !self.bot_slot_free() {
-                break;
-            }
-            if let Some(g) = &mut self.gate {
-                if !g.check_bots() {
-                    return Ok(());
-                }
-            }
-            let claim = format!("bot:{}", uuid::Uuid::new_v4());
-            let (config, pick) = self.bot_pick(&name, context.as_deref())?;
-            let pick = match pick {
-                Ok(p) => {
-                    if self.bots_held.remove(&held).is_some() {
-                        axe_core::info!(
-                            "axe node: bot {name}: runtime {} healthy; running{shown}",
-                            p.agent
-                        );
-                    }
-                    p
-                }
-                // Its wakes wait; nothing is claimed. A bot whose runtime
-                // does not exist yet (a fresh install before its first
-                // /runtimes login) waits too: a run could only fail, and
-                // failures pause it. It runs once the runtime is added.
-                Err(NoPick::Unhealthy { note, .. } | NoPick::Missing(note)) => {
-                    if self.bots_held.get(&held) != Some(&note) {
-                        axe_core::info!("axe node: bot {name} held: {note}{shown}");
-                        self.bots_held.insert(held, note);
-                    }
-                    continue;
-                }
-            };
-            let agent = pick.agent.clone();
-            // One claim per ready context of the bot (each its own run, up
-            // to the bot's `max_concurrent_runs`, which the server keeps),
-            // while the pool has room: this one, or all of them when the
-            // server names only the bot.
-            let mut claim = claim;
-            loop {
-                let Some(c) = self.store.request::<Option<Claimed>>(
-                    "bot_claim",
-                    json!({"bot":name,"context":context,"claim":claim,"agent":agent}),
-                )?
-                else {
-                    break;
-                };
-                let contexts = c.context.is_some();
-                self.start_claimed_bot(c, pick.clone(), config.clone())?;
-                // A server before contexts claims a bot once: no second run.
-                if context.is_some() || !contexts || !self.bot_slot_free() {
-                    break;
-                }
-                if let Some(g) = &mut self.gate {
-                    if !g.check_bots() {
-                        return Ok(());
-                    }
-                }
-                claim = format!("bot:{}", uuid::Uuid::new_v4());
-            }
-        }
-        Ok(())
     }
 
     /// Spawns claimed bot run `c` (after transcribing its voice inputs), or
@@ -372,8 +262,7 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// The runtime of bot `name`'s next run in `context` (`None`: the server
-    /// says which): the first entry of its list (the rule for it there,
+    /// The runtime of bot `name`'s next run in `context`: the first entry of its list (the rule for it there,
     /// projected onto this node) a healthy runtime runs, its session's runtime first; else none (its wakes wait). A run
     /// on another runtime than its session's starts a fresh session
     /// (`spawn_bot`); notes carry over.
@@ -382,7 +271,7 @@ impl Dispatcher {
     pub(super) fn bot_pick(
         &self,
         name: &str,
-        context: Option<&str>,
+        context: &str,
     ) -> Result<(RuntimeConfig, std::result::Result<Pick, NoPick>)> {
         // Bots run no task, so the config's task limits do not apply.
         let config = self.runtime_config(
@@ -479,23 +368,12 @@ impl Dispatcher {
             }
             return Ok(());
         }
-        let voices: Vec<bot::QueuedVoice> = if self.store.push.full() {
-            // One whose run ended goes to its context's next run.
-            let mut v = std::mem::take(&mut self.voices);
-            v.retain(|v| {
-                self.bots.iter().any(|b| b.run_id == v.run)
-                    || self.preparing.iter().any(|p| p.claimed.run == v.run)
-            });
-            v
-        } else if self.bots.is_empty() {
-            Vec::new()
-        } else {
-            // A server that pushes none (one still older has no such
-            // operation: nothing to do).
-            self.store
-                .request("bot_queued_voices", json!({}))
-                .unwrap_or_default()
-        };
+        // One whose run ended goes to its context's next run.
+        let mut voices = std::mem::take(&mut self.voices);
+        voices.retain(|v| {
+            self.bots.iter().any(|b| b.run_id == v.run)
+                || self.preparing.iter().any(|p| p.claimed.run == v.run)
+        });
         if voices.is_empty() {
             return Ok(());
         }
@@ -909,20 +787,12 @@ impl Dispatcher {
     pub(super) fn reap_bots(&mut self) -> Result<()> {
         self.poll_preparing()?;
         self.poll_queued_voices()?;
-        // Taken even with no run to stop: one for a run already over would
-        // keep the loop awake (`nap`).
-        let mut kills: Vec<(i64, String)> = self.take_cancels();
+        // Stops and pauses; those missed while the link was down come again
+        // on the next one. Taken even with no run to stop: one for a run
+        // already over would keep the loop awake (`nap`).
+        let kills: Vec<(i64, String)> = self.take_cancels();
         if self.live_bots() == 0 {
             return Ok(());
-        }
-        // Under push dispatch stops and pauses arrive as `cancel_run`; those
-        // missed while the link was down come again on the next one.
-        if !self.store.push.on() {
-            kills.extend(
-                self.store
-                    .request::<Vec<(i64, String)>>("bot_control", json!({}))
-                    .unwrap_or_default(),
-            );
         }
         // A run stopped or paused while its voice messages are transcribed
         // never spawns; its worker's result is dropped.

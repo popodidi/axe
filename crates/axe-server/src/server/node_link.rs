@@ -35,7 +35,7 @@ use crate::remote;
 
 use super::ingress::{buffered, stopped, Held};
 use super::{
-    access, error, error_response, parse_target, write_response, Request, State, IO_TIMEOUT,
+    access, error, error_response, node_gate, parse_target, write_response, Request, State, IO_TIMEOUT,
 };
 
 /// Connected nodes by node id.
@@ -190,12 +190,15 @@ pub(super) fn submit_on(
         .map_err(|_| Refused::Busy)
 }
 
-/// Drops node `id`'s link (`axe node rm`): its relay ends at once.
+/// Drops node `id`'s link (`axe node rm`, `node_gate.rs`): its relay ends at
+/// once.
 pub(super) fn kick(st: &State, id: &str) {
-    st.relay
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(id);
+    let mut relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(slot) = relay.remove(id) {
+        drop(relay);
+        st.push.disconnected(id, &slot.connection);
+        st.changes.bump(&Topics::of([Topic::Node]));
+    }
 }
 
 /// Jobs queued for a lockstep node beyond the one in flight.
@@ -212,7 +215,7 @@ const IDLE: Duration = Duration::from_secs(10);
 const REFRESH: Duration = Duration::from_millis(500);
 
 /// Whether node `id` asked for multiplexed relay ids at its last register.
-fn relay_ids(st: &State, id: &str) -> bool {
+pub(super) fn relay_ids(st: &State, id: &str) -> bool {
     st.node
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -568,8 +571,8 @@ fn patient(query: &serde_json::Value) -> bool {
 }
 
 /// A frame the node sends unasked (no `rid`, store doc §3.4):
-/// `node_telemetry` (its room, at once on a change), `service_status` (what
-/// its services do, the same) and `reattach_runs` (its open runs after a
+/// `node_telemetry` (its room, at once on a change), `node_pass` (its room
+/// for one pass), `service_status` (what its services do, on a change) and `reattach_runs` (its open runs after a
 /// reconnect). Anything else is an error.
 fn unasked(st: &Arc<State>, link: &Link, frame: &serde_json::Value) -> Result<()> {
     match frame["kind"].as_str() {
@@ -581,6 +584,12 @@ fn unasked(st: &Arc<State>, link: &Link, frame: &serde_json::Value) -> Result<()
         Some("service_status") => {
             let r = serde_json::from_value(frame.clone()).context("a service_status frame")?;
             st.push.service_status(&link.id, &link.connection, r);
+            Ok(())
+        }
+        // `axe node --once`: its room, for what is ready now.
+        Some("node_pass") => {
+            st.push
+                .pass_asked(&link.id, &link.connection, &frame["telemetry"]);
             Ok(())
         }
         Some("reattach_runs") => db(|| super::scheduler::reattach(st, &link.id, frame)),
@@ -648,7 +657,7 @@ where
                         db(|| remote::heartbeat(&st.conn(), &link.id, &link.generation))?;
                         // It reports its state only when that changes: its
                         // last report holds while it answers.
-                        if st.push.reports(&link.id) {
+                        if node_gate::takes_work(st, &link.id) {
                             let mut a = st.admission.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some((_, at)) = a.get_mut(&link.id) {
                                 *at = Instant::now();

@@ -1271,8 +1271,8 @@ pub fn mint_token(
 
 /// Refuses node `dispatcher` acting for service `name` unless it holds the
 /// service's lease at `fence` ([`crate::lease::check`]); a node naming no
-/// fence (one from before service leases) only while no other node holds
-/// it.
+/// fence (the bot is allowed on this node only) only while no other node
+/// holds it.
 fn check_lease(conn: &Connection, name: &str, dispatcher: &str, fence: Option<i64>) -> Result<()> {
     use crate::lease::{self, SERVICE};
     match fence {
@@ -1429,11 +1429,8 @@ CREATE TABLE IF NOT EXISTS services (
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Leases {
     /// The fence each service runs under on the node, by name (from the
-    /// declarations it got); empty from a node before service leases.
+    /// declarations it got).
     pub fences: BTreeMap<String, i64>,
-    /// The node runs services under leases: it fences itself when it
-    /// cannot reach the server, so its declarations carry their fences.
-    pub aware: bool,
     /// The node may still start a service these statuses do not show: it
     /// has not said it applied the last declarations pushed to it
     /// ([`Pushed`]). Its leases then go on whatever the statuses say.
@@ -1469,8 +1466,8 @@ fn at_rest(st: Option<&Status>) -> bool {
 ///   and its service leases, but a status is written only when it changed.
 ///
 /// Returns the node's declarations ([`Synced`]): its services, turned-off
-/// ones included so it stops them, with their fences when `leases.aware` and
-/// the bot is allowed on several nodes. Reports for services no longer
+/// ones included so it stops them, with their fences when the bot is allowed
+/// on several nodes (the node fences itself when it cannot reach the server). Reports for services no longer
 /// declared are ignored.
 #[allow(clippy::too_many_arguments)]
 pub fn sync(
@@ -1588,7 +1585,7 @@ pub fn sync(
                 continue;
             };
             let several = crate::node_bind::owner_nodes(&tx, s.owner().as_deref())?.len() > 1;
-            s.fence = (leases.aware && several).then_some(fence);
+            s.fence = several.then_some(fence);
         }
         // Not sent: a node from before v60 refuses unknown fields.
         s.node = None;
@@ -1669,7 +1666,7 @@ impl Pushed {
         self.report = Some(r);
     }
 
-    /// Whether the node said anything: a node that polls never does.
+    /// Whether the node said anything on this link yet.
     pub fn speaks(&self) -> bool {
         self.report.is_some()
     }
@@ -1680,7 +1677,6 @@ impl Pushed {
         let r = self.report.as_ref()?;
         let leases = Leases {
             fences: r.fences.clone(),
-            aware: true,
             unsettled: self.sent.is_none() || r.seq != self.seq,
         };
         Some((r.statuses.clone(), leases))
@@ -1758,8 +1754,7 @@ fn service_tunnel_rows(conn: &Connection) -> Result<Vec<TunnelRow>> {
 }
 
 /// [`sync`] for node `dispatcher` with an unbound scope and no lease
-/// fences (a node from before service leases, tests); returns every
-/// declaration.
+/// fences (tests); returns every declaration.
 pub fn report(
     conn: &mut Connection,
     dispatcher: &str,

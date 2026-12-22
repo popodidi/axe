@@ -19,9 +19,6 @@
 //!   is renewed while the node's link is up ([`renew`]); past its expiry
 //!   the run is fenced ([`sweep`]): it ends `fenced`, its token is revoked
 //!   and its wakes go back to the queue for the next dispatch.
-//!
-//! Nodes that pull (no `push_dispatch`, store doc OD-6) take no lease; they
-//! only never take work another node holds a lease on.
 use anyhow::{bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -33,8 +30,8 @@ pub const TASK: &str = "task";
 pub const BOT: &str = "bot_context";
 /// A service (`work_id` = its name; store doc
 /// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md, ST-2 B): the
-/// node that runs it holds it while its link (or, for a node that polls,
-/// its reports) renews it ([`renew`], [`hold_service`]).
+/// node that runs it holds it while its link and its reports renew it
+/// ([`renew`], [`hold_service`]).
 pub const SERVICE: &str = "service";
 
 /// Seconds an offered lease waits for the node to take it.

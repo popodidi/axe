@@ -1,31 +1,105 @@
-//! The node loop under server-pushed dispatch (`crate::push`, store doc
-//! harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §3, Phase 1):
-//! it no longer polls for ready tasks and bot wakes. Each pushed
-//! `dispatch_task` or `dispatch_bot` is claimed with its fence and spawned
-//! as a pulled claim would be, then answered `accepted`; one the node has
+//! How the node loop takes work (`crate::push`, store doc
+//! harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §3): the server
+//! pushes it. Each `dispatch_task` or `dispatch_bot` is claimed with its
+//! fence and spawned, then answered `accepted`; one the node has
 //! no room for, or whose fence moved on, is answered with the reason (a
 //! `nack`), with the node's room, and the server offers it again later.
-//! The node tells its room at once when it changes (`node_telemetry`).
-use anyhow::Result;
+//! The node tells its room at once when it changes (`node_telemetry`); a
+//! single pass (`axe node --once`) asks for what is ready now instead
+//! ([`Dispatcher::take_pass`]).
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
 use super::{now_unix, Dispatcher, NoPick};
 use crate::bot::Claimed;
 use crate::db;
 
+/// How long [`Dispatcher::take_pass`] waits for the server's next word.
+const PASS_SILENT: Duration = Duration::from_secs(60);
+
 impl Dispatcher {
-    /// Whether the server pushes this node its work (and this is not a
-    /// single `--once` pass, which pulls).
-    pub(super) fn pushed(&self, once: bool) -> bool {
-        !once && self.store.push.on()
+    /// One pass: takes what the server has ready for this node until no more
+    /// fits or nothing more is ready. Work is offered with only the free
+    /// slots known: the resource gate takes a fresh reading for each offer.
+    pub(super) fn take_pass(&mut self) -> Result<()> {
+        let server = self.store.server.lock().unwrap().clone();
+        if let Some(why) = crate::node_link::too_old(&server) {
+            bail!("{why}");
+        }
+        let mut asked = None;
+        let mut heard = Instant::now();
+        while !self.store.stop.load(Ordering::SeqCst) {
+            // A new link knows of no pass: ask again on it.
+            if asked != Some(self.store.push.link()) {
+                // Deferred fallbacks the gate still holds go before new tasks.
+                let mut room = self.room(true, true);
+                if !self.deferred.is_empty() {
+                    room["tasks"] = json!(false);
+                }
+                asked = self.store.push.ask_pass(room);
+            }
+            // Before the last look at the inbox: its offers all came first.
+            let over = asked.is_some_and(|l| self.store.push.pass_ended(l));
+            if !self.store.push.inbox.lock().unwrap().is_empty() {
+                self.take_dispatches()?;
+                heard = Instant::now();
+            } else if over {
+                return Ok(());
+            } else if heard.elapsed() >= PASS_SILENT {
+                bail!(
+                    "the server neither offered work nor ended the pass for {}s",
+                    PASS_SILENT.as_secs()
+                );
+            } else {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        Ok(())
+    }
+
+    /// Logs once when no runtime is healthy, so no task comes, and when one
+    /// is again.
+    fn log_runtime_hold(&mut self) {
+        let now = now_unix();
+        let held = (!self.runtimes.any_healthy(now)).then(|| {
+            let all: Vec<&str> = self
+                .runtimes
+                .runtimes
+                .iter()
+                .map(|r| r.harness.as_str())
+                .collect();
+            self.unhealthy_states(&all, now)
+        });
+        if held == self.runtime_hold_logged {
+            return;
+        }
+        match &held {
+            Some(_) if self.runtimes.runtimes.is_empty() => axe_core::info!(
+                "axe node: claims held: no runtime; add one with `axe runtimes add <harness>` \
+                 or the portal's Runtimes view"
+            ),
+            Some(why) => axe_core::info!("axe node: claims held: no healthy runtime ({why})"),
+            None => axe_core::info!("axe node: a runtime is healthy again; claiming"),
+        }
+        self.runtime_hold_logged = held;
     }
 
     /// The node's room for the server's scheduler.
     pub(super) fn telemetry(&mut self) -> Value {
-        let paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
-        let held = self.hold().reason().is_some();
         let gate = self.gate.as_ref().is_none_or(|g| g.admitting());
         let gate_bots = self.gate.as_ref().is_none_or(|g| g.bots_admitting());
+        self.room(gate, gate_bots)
+    }
+
+    /// [`Dispatcher::telemetry`] with the resource gate admitting tasks
+    /// (`gate`) and bot runs (`gate_bots`).
+    fn room(&mut self, gate: bool, gate_bots: bool) -> Value {
+        self.log_runtime_hold();
+        let paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
+        let held = self.hold().reason().is_some();
         let healthy = self.runtimes.any_healthy(now_unix());
         let tasks_free =
             self.cfg.pool_total() as i64 - (self.live_tasks() + self.deferred.len()) as i64;
@@ -98,7 +172,7 @@ impl Dispatcher {
         let Ok(next) = serde_json::from_value::<db::Ready>(d.work.clone()) else {
             return Ok("unsupported");
         };
-        Ok(match self.admit_one(&next, Some(d.fence))? {
+        Ok(match self.admit_one(&next, d.fence)? {
             true => "accepted",
             false => "stale_fence",
         })
@@ -123,7 +197,7 @@ impl Dispatcher {
             return Ok("unsupported");
         };
         let held = format!("{name} {context}");
-        let (config, pick) = self.bot_pick(name, Some(context))?;
+        let (config, pick) = self.bot_pick(name, context)?;
         let pick = match pick {
             Ok(p) => {
                 if self.bots_held.remove(&held).is_some() {
@@ -169,7 +243,7 @@ impl Dispatcher {
         }
     }
 
-    /// Bot runs the server cancelled (`cancel_run`), as `bot_control` rows.
+    /// Bot runs the server cancelled (`cancel_run`): (run, reason).
     pub(super) fn take_cancels(&self) -> Vec<(i64, String)> {
         std::mem::take(&mut *self.store.push.cancels.lock().unwrap())
     }

@@ -297,8 +297,8 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
     operation_as(conn, v, &scope)
 }
 
-/// [`operation`] by a caller on node `scope.node`: `ready`, `bot_ready`,
-/// `claim` and `bot_claim` give it only work bound to its node (store doc
+/// [`operation`] by a caller on node `scope.node`: `claim` and `bot_claim`
+/// give it only work bound to its node (store doc
 /// harvis/docs/decisions/axe-principal-isolation.md §3.3), and the run
 /// tokens it gets record that node.
 pub fn operation_as(
@@ -394,9 +394,8 @@ pub fn operation_to(
         }
         Ok(run)
     };
-    // A pushed run names its lease's fence on each operation (`lease.rs`,
-    // I3): any other fence is refused (409 `stale_fence`). A pulled run
-    // names none and is checked as before.
+    // A run names its lease's fence on each operation (`lease.rs`, I3): any
+    // other fence is refused (409 `stale_fence`).
     let fence = b["fence"].as_i64();
     if let Some(f) = fence {
         use crate::lease::{self, BOT, TASK};
@@ -422,31 +421,7 @@ pub fn operation_to(
     let result = match op {
         // A draining (or removed) node takes no new task (`axe node drain`);
         // a removed one no bot wake either (a draining node's bots answer).
-        "ready" if !scope.claims(&tx)? => json!([]),
-        "bot_ready" if !scope.claims_bots(&tx)? => json!([]),
         "bot_claim" if !scope.claims_bots(&tx)? => Value::Null,
-        "bot_ready" => {
-            // With `contexts`, one `{bot, context}` per ready context: each
-            // is picked on its own (`channel=` rules). An older node gets
-            // the bots' names.
-            let contexts = b["contexts"] == true;
-            let mut ready = Vec::new();
-            for name in crate::bot::ready_ms(&tx, epoch_ms())? {
-                if !scope.lists(&node_bind::allowed(&tx, &name)?) {
-                    continue;
-                }
-                if !contexts {
-                    ready.push(json!(name));
-                    continue;
-                }
-                for key in crate::bot::ready_contexts_ms(&tx, &name, epoch_ms())? {
-                    ready.push(json!({"bot": name, "context": key}));
-                }
-            }
-            json!(ready)
-        }
-        "bot_control" => json!(crate::bot::control(&tx, id, generation)?),
-        "bot_queued_voices" => json!(crate::bot::queued_voices(&tx, id, generation)?),
         "bot_claim"
             if !scope.allows(
                 &tx,
@@ -457,8 +432,8 @@ pub fn operation_to(
         {
             Value::Null
         }
-        // A pushed bot dispatch: the context the server leased, at its fence.
-        "bot_claim" if fence.is_some() => {
+        // A dispatched bot wake: the context the server leased, at its fence.
+        "bot_claim" => {
             use crate::lease::{self, BOT};
             let bot = field(b, "bot")?;
             let key = field(b, "context")?;
@@ -469,7 +444,7 @@ pub fn operation_to(
                     BOT,
                     c,
                     id,
-                    fence.unwrap_or_default(),
+                    number(b, "fence")?,
                     epoch(),
                     lease::run_ttl(),
                 )
@@ -495,22 +470,6 @@ pub fn operation_to(
                     lease::release(&tx, BOT, c, id)?;
                 }
                 _ => {}
-            }
-            json!(claimed)
-        }
-        "bot_claim" => {
-            let claimed = crate::bot::claim_context_ms(
-                &tx,
-                field(b, "bot")?,
-                b["context"].as_str(),
-                b["agent"].as_str(),
-                claim()?,
-                id,
-                generation,
-                epoch_ms(),
-            )?;
-            if let Some(c) = &claimed {
-                events.extend(messaging::run_context_event(&tx, c.run)?);
             }
             json!(claimed)
         }
@@ -577,25 +536,11 @@ pub fn operation_to(
             }
             finished
         }
-        // Nodes before owner admission listed projects, then claimed by one;
-        // projects are gone (v35), so such a node must upgrade: protocol 1
-        // is the first level without them.
-        "pending" => return Err(project_node()),
-        "ready" => {
-            let mut ready = Vec::new();
-            // A task leased to a node (`lease.rs`) is not a head.
-            for r in db::ready_heads(&tx)? {
-                if scope.lists(&node_bind::task_nodes(&tx, r.id)?) {
-                    ready.push(r);
-                }
-            }
-            json!(ready)
-        }
         "events" => json!(db::events(&tx, task()?)?),
         "task" => json!(db::get_task(&tx, task()?)?),
         "session" => json!(db::session(&tx, task()?)?),
-        // A pushed task dispatch: claimed at the fence the server leased it at.
-        "claim" if fence.is_some() => {
+        // A dispatched task: claimed at the fence the server leased it at.
+        "claim" => {
             use crate::lease::{self, TASK};
             let t = task()?;
             let work = t.to_string();
@@ -604,7 +549,7 @@ pub fn operation_to(
                 TASK,
                 &work,
                 id,
-                fence.unwrap_or_default(),
+                number(b, "fence")?,
                 epoch(),
                 lease::run_ttl(),
             )
@@ -633,48 +578,6 @@ pub fn operation_to(
             }
             json!(result)
         }
-        // Another node holds a lease on it: not for this pull.
-        "claim"
-            if b["task"].as_i64().is_some_and(|t| {
-                crate::lease::held_elsewhere(&tx, crate::lease::TASK, &t.to_string(), id)
-                    .unwrap_or(true)
-            }) =>
-        {
-            json!(db::Claim::None)
-        }
-        "claim" => {
-            let pick = match b["task"].as_i64() {
-                Some(t) => db::Pick::Task(t),
-                None if b.get("project").is_some_and(|p| !p.is_null()) => {
-                    return Err(project_node())
-                }
-                None => db::Pick::Oldest,
-            };
-            let result = match node_bind::pick(&tx, scope, pick)? {
-                Some(pick) => db::claim_in(&tx, &actor, pick, claim()?, b["max_runs"].as_i64())?,
-                None => db::Claim::None,
-            };
-            if let db::Claim::Claimed(t) = &result {
-                // An oldest pick in audit mode: recorded, not refused.
-                scope.allows(
-                    &tx,
-                    &node_bind::task_nodes(&tx, t.id)?,
-                    &format!("task:{}", t.id),
-                    "claim",
-                )?;
-            }
-            if let db::Claim::Claimed(t) = &result {
-                // Run 1 pins it to the node that claimed it (OD-2).
-                node_bind::pin_task(&tx, t.id, &scope.node)?;
-            }
-            if matches!(result, db::Claim::Claimed(_)) {
-                tx.execute(
-                    "INSERT INTO dispatch_claims VALUES(?1,?2,?3)",
-                    params![claim()?, id, generation],
-                )?;
-            }
-            json!(result)
-        }
         "rule_import" => {
             let rules: Vec<crate::rule::NewRule> = serde_json::from_value(b["rules"].clone())?;
             crate::rule::import(&tx, &actor, &rules, field(b, "source")?)?
@@ -684,22 +587,13 @@ pub fn operation_to(
         // Stage 2 on the asking node (`node=` / `node-label=` rules).
         "runtime_layers" => match b["bot"].as_str() {
             Some(bot) => {
-                let named = b["context"].as_str().map(String::from);
-                let key = match &named {
-                    Some(k) => Some(k.clone()),
-                    None => crate::bot_context::asked_by(&tx, bot, &scope.node, epoch_ms())?,
-                };
-                let channel = key.as_deref().and_then(crate::bot_context::channel_of);
-                let mut layers =
-                    crate::runtime_config::Layers::of_bot_on(&tx, bot, channel, Some(&scope.node))?;
-                // A node that names no context predates the `channel` match
-                // key and refuses a rule holding it; its list is enough.
-                if named.is_none() {
-                    if let Some(r) = layers.rule.as_mut() {
-                        r.matcher.channel = None;
-                    }
-                }
-                json!(layers)
+                let channel = crate::bot_context::channel_of(field(b, "context")?);
+                json!(crate::runtime_config::Layers::of_bot_on(
+                    &tx,
+                    bot,
+                    channel,
+                    Some(&scope.node)
+                )?)
             }
             None => json!(crate::runtime_config::Layers::of_task_on(
                 &tx,
@@ -924,7 +818,7 @@ pub fn topics(conn: &Connection, v: &Value) -> Topics {
 }
 
 /// Operations that change nothing; they are neither journaled nor retained.
-/// Operations a node below the server's `min_protocol` may still send, so it
+/// Operations an outdated node (`version::MIN_NODE_PROTOCOL`) may still send, so it
 /// finishes what it runs (HTTP 426 answers every other one): a run's
 /// progress, finish and drain bookkeeping, a claim given back, and the same
 /// for bot runs.
@@ -944,15 +838,6 @@ pub fn liveness(op: &str) -> bool {
     )
 }
 
-/// The answer to a project-scheduling node (before protocol 1): upgrade.
-fn project_node() -> anyhow::Error {
-    crate::version::UpgradeRequired {
-        client: 0,
-        min_protocol: 1,
-    }
-    .into()
-}
-
 /// Operations kept for replay (`dispatch_ops`) and in the node's journal:
 /// all but reads and the activity overwrites, which are harmless to apply twice.
 pub fn journaled(op: &str) -> bool {
@@ -962,15 +847,7 @@ pub fn journaled(op: &str) -> bool {
 pub fn read_only(op: &str) -> bool {
     matches!(
         op,
-        "ready"
-            | "events"
-            | "task"
-            | "session"
-            | "bot_ready"
-            | "bot_control"
-            | "bot_queued_voices"
-            | "runtime_layers"
-            | "routine_profile"
+        "events" | "task" | "session" | "runtime_layers" | "routine_profile"
     )
 }
 

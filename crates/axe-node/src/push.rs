@@ -65,12 +65,6 @@ pub struct Declared {
 
 /// What the control socket and the node loop share for pushed dispatch.
 pub struct Push {
-    /// The server pushes work to this node (its register reply said so):
-    /// the node loop stops pulling.
-    pub on: AtomicBool,
-    /// It pushes services and voice messages too (a server from v0.17):
-    /// the node loop polls for nothing.
-    pub full: AtomicBool,
     pub inbox: Mutex<VecDeque<Dispatch>>,
     /// Frames for the socket to send: answers (with `rid`) and unasked frames.
     pub outbox: Mutex<Vec<Value>>,
@@ -86,9 +80,9 @@ pub struct Push {
     pub services: Mutex<Option<Declared>>,
     /// Voice messages pushed for live bot runs, until the node loop takes them.
     pub voices: Mutex<Vec<QueuedVoice>>,
-    /// When the server last renewed the leases of the node's services: it
-    /// was heard on the link (or, polling, answered a services sync).
-    pub services_synced: Mutex<Instant>,
+    /// The socket connection on which the server ended the last
+    /// [`Push::ask_pass`]; 0: not yet.
+    pass_done: std::sync::atomic::AtomicU64,
     /// Live services under a lease fence: name -> process group. The node
     /// loop refreshes it each tick.
     pub service_pids: Mutex<HashMap<String, u32>>,
@@ -111,8 +105,6 @@ pub struct Push {
 impl Default for Push {
     fn default() -> Push {
         Push {
-            on: AtomicBool::new(false),
-            full: AtomicBool::new(false),
             inbox: Mutex::default(),
             outbox: Mutex::default(),
             cancels: Mutex::default(),
@@ -121,7 +113,7 @@ impl Default for Push {
             fenced: Mutex::default(),
             services: Mutex::default(),
             voices: Mutex::default(),
-            services_synced: Mutex::new(Instant::now()),
+            pass_done: std::sync::atomic::AtomicU64::new(0),
             service_pids: Mutex::default(),
             services_fenced: Mutex::default(),
             sent: Mutex::default(),
@@ -134,15 +126,6 @@ impl Default for Push {
 }
 
 impl Push {
-    pub fn on(&self) -> bool {
-        self.on.load(Ordering::SeqCst)
-    }
-
-    /// Whether the server pushes everything the node does.
-    pub fn full(&self) -> bool {
-        self.on() && self.full.load(Ordering::SeqCst)
-    }
-
     /// The socket connection now.
     pub fn link(&self) -> u64 {
         self.link.load(Ordering::SeqCst)
@@ -151,11 +134,33 @@ impl Push {
     /// The server answered or asked something: it is there, and renewed
     /// the node's leases before it did.
     pub fn heard(&self) {
-        let now = Instant::now();
-        *self.heard.lock().unwrap() = now;
-        if self.full() {
-            *self.services_synced.lock().unwrap() = now;
-        }
+        *self.heard.lock().unwrap() = Instant::now();
+    }
+
+    /// How long the server has been silent.
+    pub fn silent(&self) -> Duration {
+        self.heard.lock().unwrap().elapsed()
+    }
+
+    /// Asks the server for one pass (`axe node --once`): with room
+    /// `telemetry` it offers what is ready, then ends the pass
+    /// ([`Push::pass_ended`]). The connection it asked on; `None`: there is
+    /// none now.
+    pub fn ask_pass(&self, telemetry: Value) -> Option<u64> {
+        let link = self.link();
+        self.pass_done.store(0, Ordering::SeqCst);
+        let frame = json!({"kind": "node_pass", "telemetry": telemetry});
+        (self.linked.load(Ordering::SeqCst) && self.send_on(link, frame)).then_some(link)
+    }
+
+    /// The server ended the pass asked for on the connection now.
+    pub fn end_pass(&self) {
+        self.pass_done.store(self.link(), Ordering::SeqCst);
+    }
+
+    /// Whether the pass asked for on connection `link` is over.
+    pub fn pass_ended(&self, link: u64) -> bool {
+        self.pass_done.load(Ordering::SeqCst) == link
     }
 
     /// Queues `frame` for the socket.
@@ -241,9 +246,8 @@ impl Push {
     }
 }
 
-/// The `reattach_runs` frame for the open runs of a journal: each pushed
-/// run (one with a fence) and its fence, and every open task run, pushed or
-/// pulled (`open_tasks`): the server ends this node's others (`remote::end_unreported_runs`).
+/// The `reattach_runs` frame for the open runs of a journal: each run and
+/// its fence, and every open task run (`open_tasks`): the server ends this node's others (`remote::end_unreported_runs`).
 pub fn reattach_frame(
     fences: &BTreeMap<String, i64>,
     open_tasks: &[i64],
@@ -309,23 +313,18 @@ pub fn stale_fence(e: &anyhow::Error) -> bool {
         .is_some_and(|c| c.code == Some(409) && c.message.contains("stale_fence"))
 }
 
-/// The self-fence: while the server pushes to this node, kills every live
-/// bot run once the socket has heard nothing for [`self_fence`], and every
-/// service under a lease fence (store doc ST-2 B); a node that polls goes by
-/// its last answered services sync for those. Runs on its own thread, so
-/// a node loop blocked on an unreachable server still fences.
+/// The self-fence: kills every live bot run once the socket has heard
+/// nothing for [`self_fence`], and every service under a lease fence (store
+/// doc ST-2 B). Runs on its own thread, so a node loop blocked on an unreachable server still fences.
 pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
     let limit = self_fence();
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(500));
-        fence_services(&push, limit);
-        if !push.on() {
-            continue;
-        }
-        let silent = push.heard.lock().unwrap().elapsed();
+        let silent = push.silent();
         if silent < limit {
             continue;
         }
+        fence_services(&push, silent);
         let pids: Vec<(i64, u32)> = push
             .pids
             .lock()
@@ -350,13 +349,8 @@ pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
     }
 }
 
-/// Kills the fenced services once the server has been silent for `limit`
-/// ([`Push::services_synced`]).
-fn fence_services(push: &Push, limit: Duration) {
-    let silent = push.services_synced.lock().unwrap().elapsed();
-    if silent < limit {
-        return;
-    }
+/// Kills the services under a lease fence, the server silent for `silent`.
+fn fence_services(push: &Push, silent: Duration) {
     let pids: Vec<(String, u32)> = push
         .service_pids
         .lock()
@@ -393,7 +387,7 @@ mod tests {
         let bot = json!({"run": 9});
         assert_eq!(fence_key("run_token", &bot).as_deref(), Some("bot_run:9"));
         assert_eq!(fence_key("bot_finish", &bot).as_deref(), Some("bot_run:9"));
-        assert_eq!(fence_key("ready", &bot), None);
+        assert_eq!(fence_key("task", &bot), None);
     }
 
     /// Sends what is queued; how many frames.
@@ -436,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn reattach_lists_only_pushed_runs() {
+    fn reattach_lists_only_fenced_runs() {
         let fences = BTreeMap::from([("run:3".to_string(), 7), ("bot_run:5".to_string(), 8)]);
         let f = reattach_frame(&fences, &[3, 4], &[5, 6]);
         assert_eq!(
@@ -446,7 +440,7 @@ mod tests {
         assert_eq!(
             f["open_tasks"],
             json!([3, 4]),
-            "every open task run, pulled too"
+            "every open task run, one without a fence too"
         );
     }
 

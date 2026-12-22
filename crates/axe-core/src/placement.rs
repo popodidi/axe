@@ -450,10 +450,17 @@ pub struct Stranded {
 }
 
 /// The pending tasks pinned to a node that is not `live` and has not been
-/// seen for `after` seconds at `now`, whose owner allows another node, so
+/// seen (or, for one of `outdated`, has needed an upgrade) for `after`
+/// seconds at `now`, whose owner allows another node, so
 /// unpinning could move them (a bot on one node keeps waiting for it as
 /// before: single-node parity).
-pub fn stranded(conn: &Connection, live: &[String], now: i64, after: i64) -> Result<Vec<Stranded>> {
+pub fn stranded(
+    conn: &Connection,
+    live: &[String],
+    outdated: &[(String, i64)],
+    now: i64,
+    after: i64,
+) -> Result<Vec<Stranded>> {
     let rows: Vec<(i64, String, Option<String>)> = conn
         .prepare(
             "SELECT id, pinned_node, owner FROM tasks
@@ -497,6 +504,10 @@ pub fn stranded(conn: &Connection, live: &[String], now: i64, after: i64) -> Res
             .map(|e| e - 60)
             .max(row.as_deref().and_then(crate::bot::epoch_of))
             .unwrap_or(0);
+        let seen = outdated
+            .iter()
+            .find(|(o, _)| o == id)
+            .map_or(seen, |(_, since)| *since);
         if now - seen < after {
             continue;
         }

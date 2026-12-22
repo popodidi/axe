@@ -655,7 +655,7 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "backup"] => "backup",
         // Internal node / dispatcher protocol adapters.
         ["api", "dispatcher"] if read => "stats.read",
-        ["api", "dispatcher", "admission" | "services" | "log-catalog" | "upgrade" | "runtime-alert"
+        ["api", "dispatcher", "admission" | "log-catalog" | "upgrade" | "runtime-alert"
         | "service-notice" | "adopt-logs"] => "dispatcher.report",
         ["api", "dispatcher", ..] => "dispatcher.claim",
         ["api", "claim"] => "task.rw",
@@ -846,11 +846,7 @@ fn named_node(req: &Request) -> Option<String> {
         ("POST", ["api", "dispatcher", "operation"]) => {
             body()["dispatcher"].as_str().map(String::from)
         }
-        (
-            "POST",
-            ["api", "dispatcher", "register" | "recovery" | "reconcile" | "log-catalog" | "admission" | "adopt-logs"
-            | "services" | "service-token" | "service-notice"],
-        ) => body()["id"].as_str().map(String::from),
+        ("POST", ["api", "dispatcher", _]) => body()["id"].as_str().map(String::from),
         _ => None,
     }?;
     Some(node_bind::of_dispatcher(&id))

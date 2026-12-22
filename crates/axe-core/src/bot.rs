@@ -2859,7 +2859,7 @@ pub struct Claimed {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rc_clients: Vec<RcClientSummary>,
     /// The fence token of a pushed run's lease (`lease.rs`): the node names
-    /// it on each of the run's operations. `None` for a pulled run.
+    /// it on each of the run's operations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fence: Option<i64>,
     /// The node (`node:<id>`) the run was claimed for (`$AXE_NODE`); none
@@ -3198,7 +3198,7 @@ fn run_nodes(conn: &Connection, run: i64) -> Result<(Option<String>, Option<Stri
 }
 
 /// The fence of the lease bot run `run` works under: its context's, held
-/// by the run's node (`lease.rs`); `None` for a pulled run.
+/// by the run's node (`lease.rs`); `None` once that is gone.
 fn run_fence(conn: &Connection, run: i64) -> Result<Option<i64>> {
     Ok(conn
         .query_row(

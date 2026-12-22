@@ -316,8 +316,8 @@ pub fn view(h: &Handle) -> Value {
 }
 
 /// How long the server trusts a node report without a newer one: the
-/// node lease. A node that polls reports at least every 10 s; the last report
-/// of one the server pushes to holds while its link answers.
+/// node lease. A node reports when what it shows changes; its last report
+/// holds while its link answers.
 pub const REPORT_STALE: Duration = Duration::from_secs(60);
 
 /// Set on the report of a node that sends one when what it shows changes, not

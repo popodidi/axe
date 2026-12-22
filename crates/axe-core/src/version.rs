@@ -15,10 +15,11 @@ pub const VERSION: &str = env!("AXE_VERSION");
 /// and server say to each other (expand: the server keeps serving every
 /// level down to [`MIN_PROTOCOL`]). 0 is every build from before the level
 /// existed; 2 is the one user-scoped chat WebSocket and chat threads.
-/// 3 adds exact runtime targets and a reported pick to rule explain.
+/// 3 adds exact runtime targets and a reported pick to rule explain. 4 is a
+/// node that only takes work the server pushes and asks for none.
 /// Optional features are named in [`CAPABILITIES`] instead, so a client
 /// degrades on what a server lacks rather than refusing it.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// What this server offers beyond its protocol level, for a client to
 /// check before using it (`GET /api/version` `capabilities`, plus
@@ -44,10 +45,22 @@ pub const CAPABILITIES: [&str; 9] = [
     "node_samples_topic",
 ];
 
-/// The oldest node or CLI protocol level the server still serves; below it,
-/// work requests get HTTP 426 `upgrade_required`. Raised only by a contract
-/// PR, once the installs that matter run a build at that level.
+/// The oldest protocol level the server still serves a client (the CLI, Axe
+/// Desktop's chat) at; below it, requests get HTTP 426 `upgrade_required`.
+/// Raised only by a contract PR, once the installs that matter run a build
+/// at that level. Nodes have their own, [`MIN_NODE_PROTOCOL`].
 pub const MIN_PROTOCOL: u32 = 0;
+
+/// The oldest level of a node the server gives work to. One below it that
+/// asks for work gets HTTP 426 `upgrade_required`: it finishes what it runs
+/// (`remote::liveness`), takes nothing new, and resumes once it runs a
+/// newer build. A node of level [`FIRST_PUSHED`] that only takes pushed work
+/// is served all the same (the server's `node_gate.rs`).
+pub const MIN_NODE_PROTOCOL: u32 = 4;
+
+/// The level at which builds of both kinds exist: nodes that still ask for
+/// work, and nodes that only take what is pushed.
+pub const FIRST_PUSHED: u32 = 3;
 
 /// The request header carrying the client's protocol level; a request
 /// without it is level 0.
@@ -87,6 +100,11 @@ pub struct Version {
     /// The oldest level it serves ([`MIN_PROTOCOL`]).
     #[serde(default)]
     pub min_protocol: u32,
+    /// The oldest level of a node it gives work to ([`MIN_NODE_PROTOCOL`]);
+    /// 0 from a server that has no separate one.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<u32>"))]
+    pub min_node_protocol: u32,
     /// Optional features ([`CAPABILITIES`]) and `max_blob_bytes:<n>`;
     /// empty from a server before protocol 2.
     #[serde(default)]
@@ -198,6 +216,7 @@ pub fn version_at(min_protocol: u32) -> Version {
         build: Some(build),
         protocol: PROTOCOL,
         min_protocol,
+        min_node_protocol: min_protocol.max(MIN_NODE_PROTOCOL),
         capabilities: CAPABILITIES.iter().map(|c| c.to_string()).collect(),
         max_blob_bytes: None,
         desktop_compat,

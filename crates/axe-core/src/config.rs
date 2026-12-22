@@ -343,7 +343,7 @@ impl AutoUpgrade {
 
 /// `[node]`: the node's self-upgrade and how it gets work. Every field has
 /// a default.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Node {
     pub auto_upgrade: AutoUpgrade,
@@ -351,21 +351,6 @@ pub struct Node {
     /// `drain_abort_seconds` (they resume on the new build), as a rollout
     /// drain does; `false` waits for every run.
     pub upgrade_abort_unprotected: bool,
-    /// Ask the server to push work over the control socket (`true`, the
-    /// default) instead of polling for it; a server without push dispatch
-    /// is polled as before (store doc
-    /// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md, OD-6).
-    pub push_dispatch: bool,
-}
-
-impl Default for Node {
-    fn default() -> Node {
-        Node {
-            auto_upgrade: AutoUpgrade::default(),
-            upgrade_abort_unprotected: false,
-            push_dispatch: true,
-        }
-    }
 }
 
 /// `[upgrade] channel`: what `axe upgrade` installs and the daily release
@@ -2067,7 +2052,7 @@ pub mod deprecated {
 
     /// `(section, key, why)`; key `*` is the whole section. `[node]` is
     /// the `[dispatcher]` alias.
-    const REMOVED: [(&str, &str, &str); 7] = [
+    const REMOVED: [(&str, &str, &str); 9] = [
         (
             "defaults",
             "transcribe_voice",
@@ -2088,6 +2073,16 @@ pub mod deprecated {
             "cli",
             "*",
             "the skill refresh is always on; AXE_UPDATE_CHECK=0 turns the release check off",
+        ),
+        (
+            "dispatcher",
+            "push_dispatch",
+            "the server always pushes work to its nodes",
+        ),
+        (
+            "node",
+            "push_dispatch",
+            "the server always pushes work to its nodes",
         ),
         ("experimental", "axe_chat", "axe_chat is always on"),
         (

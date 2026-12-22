@@ -45,6 +45,7 @@ mod channel_api;
 mod chat_api;
 mod chat_hub;
 mod ingress;
+mod node_gate;
 mod node_link;
 mod nodes_api;
 mod rc_hub;
@@ -1083,8 +1084,8 @@ fn runtime_config_view(
             if t.session {
                 v["session"] = json!(true);
             }
-            if seen.is_some_and(|s| s.pull) {
-                v["mode"] = json!("pull");
+            if seen.is_some_and(|s| s.outdated) {
+                v["upgrade_required"] = json!(true);
             }
             if seen.is_some_and(|s| s.draining) {
                 v["draining"] = json!(true);
@@ -2480,8 +2481,8 @@ fn upgrade_required(u: &UpgradeRequired) -> Response {
     }
 }
 
-/// `$AXE_MIN_PROTOCOL`, else `version::MIN_PROTOCOL`: the oldest node or CLI
-/// level served. The override is for rehearsals and tests of a contract
+/// `$AXE_MIN_PROTOCOL`, else `version::MIN_PROTOCOL`: the oldest level
+/// served. The override is for rehearsals and tests of a contract
 /// release; a release raises the constant.
 fn min_protocol() -> Result<u32> {
     match std::env::var("AXE_MIN_PROTOCOL") {
@@ -2520,8 +2521,9 @@ fn protocol_gated(req: &Request) -> bool {
     }
 }
 
-/// The 426 for a node or CLI request below `min_protocol`, or 400 for a
-/// protocol header that is not a level.
+/// The 426 for a client's request below `min_protocol`, or 400 for a
+/// protocol header that is not a level. Nodes have a minimum of their own
+/// (`node_gate.rs`).
 fn protocol_gate(min_protocol: u32, req: &Request) -> Option<Response> {
     if !protocol_gated(req) {
         return None;
@@ -2540,6 +2542,13 @@ fn protocol_gate(min_protocol: u32, req: &Request) -> Option<Response> {
             min_protocol,
         })
     })
+}
+
+/// The 426 for a request of an outdated node ([`node_gate::refuse`]).
+fn node_gate(st: &State, req: &Request) -> Option<Response> {
+    protocol_gated(req)
+        .then(|| node_gate::refuse(st, req))
+        .flatten()
 }
 
 fn error_response(e: &anyhow::Error) -> Response {
@@ -3080,15 +3089,11 @@ pub fn no_auth_warning(listen: &str) -> String {
     )
 }
 
-/// A node read (`remote::read_only`, e.g. `pending`, `bot_ready`) sent as
-/// `POST /api/dispatcher/operation`. It changes nothing, so it must not bump
-/// the change counter: the node polls these every tick, and each bump makes
-/// every open dashboard reload (task 2301).
 /// What a successful write request changed, for the change signal
 /// (`topic.rs`): a node operation by its op (`remote::topics`); a task,
 /// goal or bot route its task, goal or bot. Everything else touches every
-/// topic. `None`: the periodic node reports (admission, services), whose
-/// routes announce only what they changed.
+/// topic. `None`: the node's admission report, whose route announces only
+/// what it changed.
 fn write_topics(st: &State, req: &Request) -> Option<Topics> {
     let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
     Some(match path.as_slice() {
@@ -3096,7 +3101,7 @@ fn write_topics(st: &State, req: &Request) -> Option<Topics> {
             Ok(v) => remote::topics(&st.conn(), &v),
             Err(_) => Topics::all(),
         },
-        ["api", "dispatcher", "services" | "admission"] => return None,
+        ["api", "dispatcher", "admission"] => return None,
         ["api", "dispatcher", "runtime-alert"] => Topics::of([Topic::Runtimes, Topic::Node]),
         ["api", "dispatcher", "log-catalog" | "adopt-logs" | "register" | "recovery" | "upgrade" | "reconcile"
         | "service-token" | "service-notice"] => Topics::of([Topic::Node]),
@@ -3131,6 +3136,9 @@ fn write_topics(st: &State, req: &Request) -> Option<Topics> {
     })
 }
 
+/// A node read (`remote::read_only`, e.g. `task`, `events`) sent as
+/// `POST /api/dispatcher/operation`. It changes nothing, so it must not bump
+/// the change counter: each bump makes every open dashboard reload.
 fn read_only_operation(req: &Request) -> bool {
     req.path == ["api", "dispatcher", "operation"]
         && req
@@ -3664,7 +3672,7 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         return Ok(write_response(w, &r, None)?);
     }
     let _bound = access::bind(req.auth(st).expect());
-    if let Some(r) = protocol_gate(st.min_protocol, req) {
+    if let Some(r) = protocol_gate(st.min_protocol, req).or_else(|| node_gate(st, req)) {
         observe(r.status);
         return Ok(write_response(w, &r, None)?);
     }
@@ -4528,6 +4536,13 @@ fn route(st: &State, req: &Request) -> Result<Response> {
 
 fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
     let path = path.to_vec();
+    if req.method == "GET" && path == ["api", "version"] {
+        if let Some(min) = node_gate::version_min(st, req) {
+            let mut v = version::server_version(st.min_protocol, st.blobs.max_bytes);
+            v.min_protocol = min;
+            return ok(200, &v);
+        }
+    }
     // Every ordinary JSON operation lives in the service layer (`axe_service::OPS`).
     if let Some((op, params)) = axe_service::route(&req.method, &path) {
         return service_call(st, req, op, params);
@@ -4741,6 +4756,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     .into()
             });
             let id = remote::field(&b, "id")?.to_string();
+            let outdated = node_gate::at_register(st, &id, &b, protocol);
             // What it says of itself outlives a server restart (`nodes`).
             {
                 let said = node_bind::Said {
@@ -4761,8 +4777,8 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     "auto_upgrade": b["auto_upgrade"],
                     // It echoes relay request ids: its link is multiplexed.
                     "relay_ids": b["relay_ids"] == true,
-                    // The server pushes it work (`scheduler.rs`, OD-6).
-                    "push_dispatch": scheduler::accepts(&b),
+                    // Since when it gets no work (`node_gate.rs`).
+                    "outdated": outdated,
                     // Its host name (an older node sends none).
                     "host": b["host"].as_str().filter(|h| !h.is_empty()),
                     "registered_at": db::now(),
@@ -4772,11 +4788,12 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             );
             // The speech model the server set for it (`nodes.stt_model`).
             v["stt_model"] = json!(node_bind::stt_model(&st.conn(), &id)?);
-            // Whether this server pushes it work: it then stops pulling.
-            v["push_dispatch"] = json!(scheduler::accepts(&b));
-            // It pushes services and voice messages too: the node polls for
-            // nothing and says what its services do on the link.
-            v["push_services"] = json!(scheduler::accepts(&b));
+            // A node of level `version::FIRST_PUSHED` takes pushed work only
+            // when it is told that all of it is pushed.
+            if protocol == u64::from(version::FIRST_PUSHED) {
+                v["push_dispatch"] = json!(true);
+                v["push_services"] = json!(true);
+            }
             st.push.notify();
             // On the build it was upgrading to: that upgrade is over.
             let mut up = st.upgrade.lock().unwrap_or_else(|e| e.into_inner());
@@ -4793,7 +4810,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 "tunnels": st.tunnels_on,
                 "build": version::build(),
                 "protocol": PROTOCOL,
-                "min_protocol": st.min_protocol,
+                "min_protocol": node_gate::min_for(st, &id),
                 "relay_ids": true,
                 // Takes `settled` run ends (`bot::ServerInfo::run_settle`).
                 "run_settle": true,
@@ -4807,6 +4824,11 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         ("POST", ["api", "dispatcher", "operation"]) => {
             let start = Instant::now();
             let v = req.json::<serde_json::Value>()?;
+            if node_gate::unknown_operation(&v) {
+                if let Some(r) = node_gate::unknown(st, req) {
+                    return Ok(r);
+                }
+            }
             let scope = access::node_scope(st, req, remote::field(&v, "dispatcher")?)?;
             let (result, used) = crate::metrics::with_thread_cpu(|| {
                 remote::operation_to(&st.conn(), &v, &scope, &st.chat_sink())
@@ -4866,11 +4888,13 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             };
             ok(200, &json!({ "task": task }))
         }
-        _ => Err(HttpError(
-            404,
-            format!("no route for {} /{}", req.method, path.join("/")),
-        )
-        .into()),
+        _ => {
+            if let Some(r) = node_gate::unknown(st, req) {
+                return Ok(r);
+            }
+            let msg = format!("no route for {} /{}", req.method, path.join("/"));
+            Err(HttpError(404, msg).into())
+        }
     }
 }
 
@@ -5161,38 +5185,11 @@ fn service_view(st: &State, mut s: crate::service::Service) -> crate::service::S
     s
 }
 
-/// Node-side service sync, token minting and notices (`service.rs`).
+/// Node-side service token minting and notices (`service.rs`).
 /// User-facing `/api/services` routes live in `axe-service`.
 fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
     use crate::service;
-    #[derive(Deserialize)]
-    struct Report {
-        id: String,
-        generation: String,
-        #[serde(default)]
-        statuses: std::collections::BTreeMap<String, service::Status>,
-        /// The fence each service runs under (store doc ST-2 B).
-        #[serde(default)]
-        fences: std::collections::BTreeMap<String, i64>,
-        /// The node runs services under leases and fences itself.
-        #[serde(default)]
-        leases: bool,
-    }
     let r = match (req.method.as_str(), path) {
-        // A node that polls; one the server pushes to sends `service_status`
-        // on its link instead (`scheduler.rs`).
-        ("POST", ["api", "dispatcher", "services"]) => {
-            let b: Report = req.json()?;
-            let scope = access::node_scope(st, req, &b.id)?;
-            let leases = service::Leases {
-                fences: b.fences,
-                aware: b.leases,
-                unsettled: false,
-            };
-            let services =
-                scheduler::sync_services(st, &b.id, &b.generation, &b.statuses, &leases, &scope)?;
-            ok(200, &services)
-        }
         // An opted-in service's API token, minted as the node starts it
         // (`service::mint_token`). Not journaled: a resend mints a fresh
         // one and revokes the one a lost reply carried.
@@ -5623,7 +5620,7 @@ fn node_seen(st: &State, id: &str, now: u64) -> crate::node_watch::Seen {
         node: id.to_string(),
         last_report,
         protocol: node["protocol"].as_u64().map(|p| p as u32),
-        min_protocol: st.min_protocol,
+        min_protocol: node_gate::min_for(st, id),
         self_upgrades: matches!(node["auto_upgrade"].as_str(), Some("breaking" | "match")),
         upgrade: st
             .upgrade
@@ -6306,11 +6303,10 @@ mod tests {
             req("POST", "/api/tasks"),
             req("GET", "/api/bots/cos"),
             req("POST", "/api/blobs"),
-            op("ready"),
+            op("task"),
             op("claim"),
             op("prepare"),
             op("bot_claim"),
-            op("pending"),
         ] {
             assert_eq!(status(1, &r), Some(426), "{:?}", r.path);
             assert_eq!(status(0, &r), None, "min 0 serves level 0: {:?}", r.path);

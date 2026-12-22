@@ -329,7 +329,6 @@ impl Rig {
             SERVICES.iter().map(|s| (*s, self.lease(s))).collect();
         let leases = Leases {
             fences,
-            aware: true,
             unsettled: false,
         };
         let decls = service::sync(

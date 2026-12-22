@@ -208,17 +208,12 @@ pub fn spawn_named(name: &str, f: impl FnOnce() + Send + 'static) {
 /// `remote::operation`): the op name when it is one of these, else `other`.
 pub fn op_label(op: &str) -> &'static str {
     // Every op `remote::operation` answers.
-    const OPS: [&str; 26] = [
-        "bot_ready",
-        "bot_control",
-        "bot_queued_voices",
+    const OPS: [&str; 21] = [
         "bot_claim",
         "bot_started",
         "bot_transcript",
         "bot_activity",
         "bot_finish",
-        "pending",
-        "ready",
         "events",
         "task",
         "session",
@@ -334,7 +329,6 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "dispatcher", "operation"] => "/api/dispatcher/operation",
         ["api", "dispatcher", "connect" | "recovery" | "log-catalog" | "admission" | "adopt-logs" | "reconcile"
         | "register" | "runtime-alert" | "service-notice" | "upgrade"] => "/api/dispatcher/action",
-        ["api", "dispatcher", "services"] => "/api/dispatcher/services",
         ["api", "config"] => "/api/config",
         ["api", "version"] => "/api/version",
         ["api", "admission"] => "/api/admission",

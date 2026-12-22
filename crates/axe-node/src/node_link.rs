@@ -473,7 +473,6 @@ impl Store {
         let stt = self.stt.clone();
         let auto_upgrade = cfg.node.auto_upgrade.as_str();
         let push = Arc::clone(&self.push);
-        let push_wanted = cfg.node.push_dispatch;
         {
             let (push, stop) = (Arc::clone(&self.push), Arc::clone(&self.stop));
             std::thread::spawn(move || crate::push::watch(push, stop));
@@ -543,29 +542,19 @@ impl Store {
                             "instance": instance,
                             // Its speech-to-text models (`stt.rs`).
                             "stt": stt.report(),
-                            // It takes pushed work (`push.rs`, OD-6).
-                            "push_dispatch": push_wanted,
                         }),
                     )?;
-                    // A server without push dispatch says nothing: poll.
-                    let pushed = push_wanted && registered["push_dispatch"] == true;
-                    if push.on() != pushed {
-                        axe_core::info!(
-                            "axe node: dispatch mode {}",
-                            if pushed { "push" } else { "pull" }
-                        );
-                    }
-                    push.on.store(pushed, Ordering::SeqCst);
-                    // A server before v0.17 pushes no services: poll them.
-                    push.full
-                        .store(registered["push_services"] == true, Ordering::SeqCst);
                     set_drain(&server_drain, ServerDrain::of(&registered));
                     // A server before per-node models says nothing.
                     if let Some(m) = registered.get("stt_model") {
                         stt.set_configured(m.as_str().map(String::from));
                     }
                     let generation = field(&registered, "generation")?.to_owned();
-                    *server.lock().unwrap() = crate::bot::ServerInfo::from_register(&registered);
+                    let info = crate::bot::ServerInfo::from_register(&registered);
+                    if let Some(why) = too_old(&info) {
+                        axe_core::warn!("axe node: {why}");
+                    }
+                    *server.lock().unwrap() = info;
                     {
                         let mut j = journal.lock().unwrap();
                         j.generation = generation.clone();
@@ -651,10 +640,8 @@ impl Store {
                         };
                         crate::push::reattach_frame(&j.fences, &open(&j.logs), &open(&j.bot_logs))
                     };
-                    if push.on() {
-                        // Its open pushed runs, for the server to confirm or fence.
-                        push.send(frame());
-                    }
+                    // Its open runs, for the server to confirm or fence.
+                    push.send(frame());
                     let mut last = std::time::Instant::now();
                     let mut reported = std::time::Instant::now();
                     // At a stop it stays until the node loop said its last word.
@@ -663,7 +650,7 @@ impl Store {
                         // again: a run whose end the server never took (a
                         // refused or lost `finish`) ends `reconciled` there
                         // without waiting for a reconnect (task 4288).
-                        if push.on() && reported.elapsed() >= crate::push::open_runs_every() {
+                        if reported.elapsed() >= crate::push::open_runs_every() {
                             reported = std::time::Instant::now();
                             push.send(crate::push::open_runs_frame(frame()));
                         }
@@ -715,7 +702,7 @@ impl Store {
                         let kind = q["kind"].as_str().unwrap_or_default();
                         // Pushed work: the node loop claims it and answers.
                         let work = matches!(kind, "dispatch_task" | "dispatch_bot");
-                        if work && push.on() && !stop.load(Ordering::SeqCst) {
+                        if work && !stop.load(Ordering::SeqCst) {
                             push.inbox.lock().unwrap().push_back(crate::push::Dispatch {
                                 rid: q["rid"].clone(),
                                 kind: kind.to_string(),
@@ -726,8 +713,10 @@ impl Store {
                             continue;
                         }
                         let response = if work {
-                            let stopping = stop.load(Ordering::SeqCst);
-                            json!({"status": if stopping { "draining" } else { "busy" }})
+                            json!({"status": "draining"})
+                        } else if kind == "pass_done" {
+                            push.end_pass();
+                            json!({"ok": true})
                         } else if kind == "services" {
                             // Whole: only the last one counts.
                             *push.services.lock().unwrap() = Some(crate::push::Declared {
@@ -897,6 +886,18 @@ impl Store {
             .recv_timeout(Duration::from_secs(30))?
             .map_err(anyhow::Error::msg)
     }
+}
+
+/// Why this node gets no work from server `s`: it is from before servers
+/// pushed all of it. `None`: it does.
+pub fn too_old(s: &crate::bot::ServerInfo) -> Option<String> {
+    let need = crate::version::MIN_NODE_PROTOCOL;
+    (s.protocol < need).then(|| {
+        format!(
+            "the server speaks protocol {} and this node needs {need}: it gets no work until the server is upgraded",
+            s.protocol
+        )
+    })
 }
 
 /// The node id (without `node:`) the client's key speaks for (`GET

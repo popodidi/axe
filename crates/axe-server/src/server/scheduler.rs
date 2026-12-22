@@ -2,22 +2,20 @@
 //! harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §3, Phase 1):
 //! the node registry and the scheduler.
 //!
-//! A node that registers with `push_dispatch: true` on a multiplexed link
-//! (`relay_ids`) stops pulling: the scheduler offers it ready work over its
-//! control socket. Each offer takes a `dispatching` work lease with a new
+//! The scheduler offers ready work to the nodes over their control sockets;
+//! no node asks for any (`node_gate.rs` says which ones get it). Each offer takes a `dispatching` work lease with a new
 //! fence (`axe_core::lease`) and goes out as a `dispatch_task` or
 //! `dispatch_bot` frame; the node claims the work with that fence and
 //! replies `accepted`, or refuses it (`busy`, `draining`,
 //! `runtime_unhealthy`, `admission_blocked`, `stale_fence`) with its fresh
 //! telemetry, and the lease goes. Stops, pauses, aborts and fenced runs go
-//! out as `cancel_run`. Nodes without the capability pull as before
-//! (OD-6 dual mode).
+//! out as `cancel_run`.
 //!
 //! Routing is flat (store doc, "Flat tuple rules"): the work's rule list
 //! resolves to ordered (node, runtime) tuples (`axe_core::placement`: the
 //! owner bot's allowed nodes, a task's pinned or requested node, each
 //! node's last runtime report) and the scheduler offers it to the node of
-//! the first usable tuple: a connected push node with a free slot by its
+//! the first usable tuple: a connected node with a free slot by its
 //! last telemetry (less the offers in flight), taking work, whose runtime
 //! is healthy by that report ([`resolve`]). So a bot or fresh task falls
 //! over across nodes, also when every runtime on one node is out; a
@@ -26,20 +24,22 @@
 //! `placement::pinned_offline` while its owner allows another (OD-3). With
 //! no usable tuple the work goes to the first live node with room among
 //! its tuples, which holds or releases it on its own runtimes (single-node
-//! parity). A connected pull node reached in the walk pulls the work
-//! itself: the walk stops there (OD-6 dual mode).
+//! parity). A connected node that needs an upgrade counts as offline.
 //!
 //! It also pushes what a node runs besides ([`push_work`]): the services
 //! declared to it (`services`, whole and numbered) and the voice messages
-//! queued for its live bot runs (`voices`). A node that says what its
-//! services do on its link (`service_status`: on each (re)connect, on a
-//! change and after applying a push) polls neither; the first word on a
-//! new link starts a full sync, so nothing pushed while it was down is
-//! lost.
+//! queued for its live bot runs (`voices`). A node says what its services
+//! do on its link (`service_status`: on each (re)connect, on a change and
+//! after applying a push); the first word on a new link starts a full
+//! sync, so nothing pushed while it was down is lost.
+//!
+//! `axe node --once` asks for one pass (`node_pass`, [`Pass`]): it is
+//! offered what is ready until nothing more fits, then told so
+//! (`pass_done`).
 //!
 //! The scheduler is one thread: a pass on each signal ([`Push::notify`]:
 //! a node registers, connects, sends telemetry or answers an offer; the
-//! database changes), else every [`TICK`] while a push node is connected
+//! database changes), else every [`TICK`] while a node is connected
 //! (bot wakes come due by the clock), else every [`SWEEP`] to expire leases.
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
@@ -51,24 +51,17 @@ use axe_core::node_bind::{self, Scope};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{node_link, reading, State};
+use super::{node_gate, node_link, reading, State};
 use crate::remote;
 use crate::service;
 
-/// A pass at least this often while a push node is connected: bot wakes
-/// fall due by the clock (a quiet window, a scheduled wake), as the node's
-/// bot poll did.
+/// A pass at least this often while a node is connected: bot wakes fall due
+/// by the clock (a quiet window, a scheduled wake).
 const TICK: Duration = Duration::from_millis(250);
 /// A pass at least this often otherwise: expiring leases.
 const SWEEP: Duration = Duration::from_secs(5);
 
-/// Whether a node's register body asks for pushed work the server gives:
-/// it names the capability and echoes relay ids (a multiplexed link).
-pub(super) fn accepts(register: &Value) -> bool {
-    register["push_dispatch"] == true && register["relay_ids"] == true
-}
-
-/// What a push node last said of its room (`node_telemetry`, and with
+/// What a node last said of its room (`node_telemetry`, and with
 /// each `ack`/`nack`).
 #[derive(Debug, Clone, Default, Deserialize)]
 pub(super) struct Telemetry {
@@ -104,11 +97,20 @@ struct Entry {
     services_due: Option<Instant>,
     /// Voice messages sent and still without a transcript: (run, wake).
     voices: HashSet<(i64, i64)>,
+    /// The one pass the node asked for, while it lasts.
+    pass: Option<Pass>,
+}
+
+/// One pass for a node that takes what is ready now and then no more
+/// (`node_pass`): over once a scheduler pass has nothing to offer it.
+#[derive(Default)]
+struct Pass {
+    /// Offers it refused, (kind, work): not offered again in this pass.
+    refused: HashSet<(String, String)>,
 }
 
 impl Entry {
-    /// The node speaks for its services on this link: it takes them, and
-    /// its voice messages, pushed.
+    /// The node speaks for its services on this link: it takes them pushed.
     fn reports(&self) -> bool {
         self.services.speaks()
     }
@@ -210,6 +212,34 @@ impl Push {
         }
     }
 
+    /// Node `node` has room `t` for one pass ([`Pass`]).
+    pub(super) fn pass_asked(&self, node: &str, connection: &str, t: &Value) {
+        let t = serde_json::from_value::<Telemetry>(t.clone()).unwrap_or_default();
+        self.on_link(node, connection, |e| {
+            e.telemetry = Some(t);
+            e.pass = Some(Pass::default());
+        });
+        self.notify();
+    }
+
+    /// The nodes whose pass has no offer out.
+    fn passes(&self) -> Vec<String> {
+        self.entries()
+            .iter()
+            .filter(|(_, e)| e.pass.is_some() && e.offers.is_empty())
+            .map(|(n, _)| n.clone())
+            .collect()
+    }
+
+    /// Whether node `node` refused `kind` work `work` in its pass.
+    fn refused(&self, node: &str, kind: &str, work: &str) -> bool {
+        let key = (kind.to_string(), work.to_string());
+        self.entries()
+            .get(node)
+            .and_then(|e| e.pass.as_ref())
+            .is_some_and(|p| p.refused.contains(&key))
+    }
+
     /// Node `node` said what its services do.
     pub(super) fn service_status(&self, node: &str, connection: &str, r: service::Report) {
         self.on_link(node, connection, |e| {
@@ -255,19 +285,22 @@ impl Push {
     }
 
     fn answered(&self, a: Answer, telemetry: Option<&Value>) {
-        {
-            let mut nodes = self.entries();
-            if let Some(e) = nodes.get_mut(&a.node) {
-                e.offers.remove(&(a.kind.clone(), a.work.clone()));
-                if let Some(t) = telemetry.and_then(|t| serde_json::from_value(t.clone()).ok()) {
-                    e.telemetry = Some(t);
-                }
-            }
-        }
+        let (node, key) = (a.node.clone(), (a.kind.clone(), a.work.clone()));
+        let accepted = a.status == "accepted";
+        // First: a pass that sees no offer out has its answer to apply.
         self.answers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(a);
+        if let Some(e) = self.entries().get_mut(&node) {
+            e.offers.remove(&key);
+            if let Some(t) = telemetry.and_then(|t| serde_json::from_value(t.clone()).ok()) {
+                e.telemetry = Some(t);
+            }
+            if let Some(p) = e.pass.as_mut().filter(|_| !accepted) {
+                p.refused.insert(key);
+            }
+        }
         self.notify();
     }
 }
@@ -285,12 +318,11 @@ pub(super) fn run(st: &Arc<State>) {
     }
 }
 
-/// The connected nodes the server pushes to.
+/// The connected nodes the server gives work to.
 pub(super) fn push_nodes(st: &State) -> Vec<String> {
-    let said = st.node.lock().unwrap_or_else(|e| e.into_inner());
     node_link::connected(st)
         .into_iter()
-        .filter(|id| said.get(id).is_some_and(|n| n["push_dispatch"] == true))
+        .filter(|id| node_gate::takes_work(st, id))
         .collect()
 }
 
@@ -319,10 +351,12 @@ fn cancel(st: &Arc<State>, node: &str, kind: &str, run: i64, reason: &str) {
 
 /// One pass: apply offer answers, expire leases (fencing bot runs past
 /// theirs once the reattach grace is over), push services and voice
-/// messages, offer ready work to push nodes with room, and push stops,
-/// pauses and aborts.
+/// messages, offer ready work to nodes with room, push stops, pauses and
+/// aborts, and end the node passes ([`Pass`]) that had nothing to take.
 pub(super) fn pass(st: &Arc<State>) -> Result<()> {
     let now = remote::epoch();
+    // Before the answers: theirs are all applied below.
+    let idle = st.push.passes();
     let answers = std::mem::take(&mut *st.push.answers.lock().unwrap_or_else(|e| e.into_inner()));
     if !answers.is_empty() {
         let conn = st.conn();
@@ -350,13 +384,42 @@ pub(super) fn pass(st: &Arc<State>) -> Result<()> {
     }
     escalate_stranded(st, now)?;
     push_work(st)?;
+    // An outdated node finishes its runs: it hears of their stops too.
+    let mut linked = node_link::connected(st);
+    linked.retain(|id| node_link::relay_ids(st, id));
+    push_cancels(st, &linked)?;
     let nodes = push_nodes(st);
     if nodes.is_empty() {
         return Ok(());
     }
     offer_ready(st, &nodes, now)?;
-    push_cancels(st, &nodes)?;
+    end_passes(st, &idle);
     Ok(())
+}
+
+/// Tells each of `idle` (no offer out when this scheduler pass began) that
+/// was offered nothing in it that its pass is over; it gets nothing more
+/// until it says it has room.
+fn end_passes(st: &Arc<State>, idle: &[String]) {
+    let done = st.push.passes();
+    for node in done.iter().filter(|n| idle.contains(n)) {
+        let connection = {
+            let mut nodes = st.push.entries();
+            let Some(e) = nodes.get_mut(node) else {
+                continue;
+            };
+            e.pass = None;
+            e.telemetry = None;
+            e.connection.clone()
+        };
+        let sent = node_link::submit_on(st, node, &connection, json!({"kind": "pass_done"}));
+        if sent.is_err() {
+            // A full queue (the link is there, or the node asks again).
+            st.push.on_link(node, &connection, |e| {
+                e.pass = Some(Pass::default());
+            });
+        }
+    }
 }
 
 /// [`push_work`] looks at the database at least this often, for what
@@ -382,7 +445,8 @@ fn push_work(st: &Arc<State>) -> Result<()> {
             }
         }
     }
-    if !st.push.entries().values().any(Entry::reports) {
+    let nodes = push_nodes(st);
+    if nodes.is_empty() {
         return Ok(());
     }
     let seq = st.changes.current();
@@ -406,13 +470,6 @@ fn push_work(st: &Arc<State>) -> Result<()> {
         }
     }
     // A node's trouble (a stale generation, a full queue) is its own.
-    let nodes: Vec<String> = st
-        .push
-        .entries()
-        .iter()
-        .filter(|(_, e)| e.reports())
-        .map(|(n, _)| n.clone())
-        .collect();
     for node in nodes {
         if let Err(e) = push_services(st, &node) {
             axe_core::warn!("axe server: node {node}: services: {e:#}");
@@ -562,23 +619,36 @@ fn escalate_stranded(st: &Arc<State>, now: i64) -> Result<()> {
     if st.push.in_grace() {
         return Ok(());
     }
-    let live = node_link::connected(st);
+    // One that needs an upgrade is gone since that showed, link or not.
+    let (mut live, mut outdated) = (Vec::new(), Vec::new());
+    for id in node_link::connected(st) {
+        match node_gate::outdated(st, &id) {
+            Some(since) => outdated.push((id, since)),
+            None => live.push(id),
+        }
+    }
     let after = axe_core::placement::pinned_offline();
-    let stranded = reading(|| axe_core::placement::stranded(&st.conn(), &live, now, after))?;
+    let stranded =
+        reading(|| axe_core::placement::stranded(&st.conn(), &live, &outdated, now, after))?;
     for s in stranded {
         let id = node_bind::dispatcher_of(&s.node)
             .unwrap_or(&s.node)
             .to_string();
+        let upgrade = outdated.iter().any(|(n, _)| *n == id);
+        let (is, back, resumes) = match upgrade {
+            true => ("needing an upgrade", "upgrade axe on", "is upgraded"),
+            false => ("offline", "bring back", "reconnects"),
+        };
         let blocked = format!(
-            "pinned node {id} offline for over {}: task {} keeps its session and worktree there and never moves by itself",
+            "pinned node {id} {is} for over {}: task {} keeps its session and worktree there and never moves by itself",
             axe_core::board::age(after),
             s.task
         );
         let resolver = format!(
-            "owner: bring node {id} back, or move the task with `axe task set {} --unpin-node --reset-session` (abandons its session and worktree on {id})",
+            "owner: {back} node {id}, or move the task with `axe task set {} --unpin-node --reset-session` (abandons its session and worktree on {id})",
             s.task
         );
-        let resume = format!("node {id} reconnects, or the task is unpinned");
+        let resume = format!("node {id} {resumes}, or the task is unpinned");
         let actor = axe_core::db::Actor::new("server");
         match axe_core::db::escalate(
             &mut st.conn(),
@@ -632,32 +702,28 @@ pub(super) struct Seen {
     /// The node id work goes to (`node:default` resolved).
     pub id: Option<String>,
     pub view: axe_core::placement::NodeView,
-    /// Connected, but pulls its work itself.
-    pub pull: bool,
+    /// Connected, but it needs an upgrade (`node_gate.rs`): no work goes to it.
+    pub outdated: bool,
     /// Connected but draining (bot wakes still go: a soft drain).
     pub draining: bool,
 }
 
 /// Node `cand` (`node:<id>`) for work of `kind` (`lease::TASK`/`BOT`) as
-/// the walk sees it, `push`: the connected push nodes.
+/// the walk sees it, `push`: the nodes given work ([`push_nodes`]).
 pub(super) fn seen(st: &State, push: &[String], cand: &str, kind: &str) -> Result<Seen> {
     let task = kind == lease::TASK;
     let Some(node) = node_link::for_work(st, cand) else {
         return Ok(Seen::default());
     };
-    let live = node_link::connected(st).contains(&node);
     let runtimes = report(st, cand);
     if !push.contains(&node) {
-        // A connected pull node is live and decides its own room: it
-        // claims the work itself, never by offer ([`place`]).
         return Ok(Seen {
+            outdated: node_gate::outdated(st, &node).is_some(),
             id: Some(node),
             view: axe_core::placement::NodeView {
-                live,
-                room: live,
                 runtimes,
+                ..Default::default()
             },
-            pull: live,
             draining: false,
         });
     }
@@ -681,7 +747,7 @@ pub(super) fn seen(st: &State, push: &[String], cand: &str, kind: &str) -> Resul
             runtimes,
         },
         id: Some(node),
-        pull: false,
+        outdated: false,
         draining,
     })
 }
@@ -697,8 +763,8 @@ pub(super) struct Resolved {
     pub seen: HashMap<String, Seen>,
 }
 
-/// [`Resolved`] for `plan` of work `kind` at `now`, `push`: the connected
-/// push nodes.
+/// [`Resolved`] for `plan` of work `kind` at `now`, `push`: the nodes given
+/// work ([`push_nodes`]).
 pub(super) fn resolve(
     st: &State,
     push: &[String],
@@ -727,22 +793,12 @@ pub(super) fn resolve(
 }
 
 /// The walk for work `r`: the node of its first usable tuple (a
-/// connected push node with room, taking work, its runtime healthy by its
-/// last report); else the first live node with room among its tuples (or
+/// connected node with room, taking work, its runtime healthy by its last
+/// report); else the first live node with room among its tuples (or
 /// its nodes, with none), which holds or releases it on its own runtimes.
-/// `None`: it waits (nothing fits, or a connected pull node reached in the
-/// walk pulls it).
+/// `None`: it waits (nothing fits).
 fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Result<Option<String>> {
     let res = resolve(st, nodes, &r.plan, r.kind, now)?;
-    let upto = res.chosen.map_or(res.tuples.len(), |c| c + 1);
-    // A pull node met up to the choice claims the work itself.
-    if res.tuples[..upto]
-        .iter()
-        .filter(|t| t.filtered.is_none())
-        .any(|t| res.seen.get(&t.node).is_some_and(|s| s.pull))
-    {
-        return Ok(None);
-    }
     if let Some(i) = res.chosen {
         return Ok(res.seen.get(&res.tuples[i].node).and_then(|s| s.id.clone()));
     }
@@ -751,7 +807,7 @@ fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Resul
             Some(s) => s.clone(),
             None => seen(st, nodes, n, r.kind)?,
         };
-        Ok((s.view.live && s.view.room && !s.pull).then_some(s))
+        Ok((s.view.live && s.view.room).then_some(s))
     };
     let mut order: Vec<&str> = res
         .tuples
@@ -773,7 +829,7 @@ fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Resul
 /// Offers each ready unit of work to the first of its candidate nodes that
 /// fits ([`place`]).
 fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
-    // A kind no push node has room for would not be offered ([`place`]),
+    // A kind no node has room for would not be offered ([`place`]),
     // so it is not looked up: a full node otherwise costs every tick the
     // ready tasks' lookup (task 4276).
     let tasks = nodes.iter().any(|n| has_room(st, n, true, lease::TASK));
@@ -786,6 +842,9 @@ fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
         let Some(node) = place(st, nodes, &r, now)? else {
             continue;
         };
+        if st.push.refused(&node, r.kind, &r.work) {
+            continue;
+        }
         let task = r.kind == lease::TASK;
         let conn = st.conn();
         let Some(generation) = remote::generation(&conn, &node)? else {
