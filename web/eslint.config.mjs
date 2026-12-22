@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import next from "eslint-config-next/core-web-vitals";
 import ts from "eslint-config-next/typescript";
+import { apiTimers } from "@axe-os/ui/lint/no-api-timer";
 const literal =
   "/#[0-9a-f]{3,8}\\b|\\b(rgba?|hsla?)\\(|\\d(e[+-]?\\d+)?px\\b/i";
 const message =
@@ -8,6 +9,7 @@ const message =
 export default defineConfig([
   ...next,
   ...ts,
+  apiTimers,
   {
     rules: {
       "@typescript-eslint/no-unused-vars": [

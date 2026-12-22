@@ -2,7 +2,6 @@
 // (`crates/axe-core/src/setup.rs`): each step's readiness, derived by the
 // server from state; the start panel's goals; the prompts at the point of
 // use (a task or routine waiting for a runtime, a bot with no channel).
-import { useEffect, useState } from "react";
 import { getJson } from "./store";
 import { useLive } from "./live-load";
 import { portalWrite } from "./portal-write";
@@ -139,17 +138,8 @@ export const HINT_SEEN = "axe.settingsHint.seen";
 export const settingsHintShown = (s: Setup, seenHere: boolean) =>
   !seenHere && checklistIncomplete(s) && !s.dismissed.includes("start_panel");
 
-/** How often the checklist is read again: runtime logins finish on the node,
- * which the change stream does not carry. */
-const REFRESH_MS = 10_000;
-
-/** `/api/setup`, again after each server change and every few seconds. */
-export function useSetup(base: string, revision: number) {
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), REFRESH_MS);
-    return () => clearInterval(t);
-  }, []);
+/** `/api/setup`: what its steps look at (nodes, runtimes, bots) is its topics. */
+export function useSetup(base: string) {
   return useLive<Setup>(
     async (signal) => {
       const v = await getJson<Partial<Setup>>(`${base}/api/setup`, { signal });
@@ -158,7 +148,7 @@ export function useSetup(base: string, revision: number) {
       return { steps: v.steps, dismissed: v.dismissed ?? [] };
     },
     base,
-    revision + tick,
+    ["node", "runtimes", "bots"],
   );
 }
 

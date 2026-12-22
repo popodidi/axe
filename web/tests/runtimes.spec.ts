@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
+import { scriptedFeed } from "./feed";
 import { mockDesk, notice } from "./fixtures";
 import { openView } from "./nav";
 import { expectBusy, expectSettled, holdWrites } from "./pending";
@@ -220,6 +221,16 @@ async function addRuntime(page: Page, tool: string) {
   await expect(dialog).toHaveAccessibleName("Add runtime");
   await dialog.getByRole("radio", { name: new RegExp(`^${tool}`) }).check();
   await dialog.getByRole("button", { name: `Add ${tool}` }).click();
+}
+
+/** The node reports its runtimes: the change it makes, and the read that follows. */
+async function nodeReports(page: Page) {
+  const feed = await scriptedFeed(page);
+  return async () => {
+    const read = page.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/runtimes");
+    feed.change("runtimes");
+    await read;
+  };
 }
 
 for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
@@ -746,6 +757,7 @@ for (const theme of ["dark", "light"]) {
     await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
     await mockDesk(page);
     const calls = await mockRuntimes(page, { installReads: 3, loginDelayMs: 1500 });
+    const reported = await nodeReports(page);
     await page.goto("/settings?server=http://axe.test");
     const { dialog } = settings(page);
     await addRuntime(page, "Codex");
@@ -753,7 +765,9 @@ for (const theme of ["dark", "light"]) {
     await expect(dialog).toContainText("Installing the Codex CLI on the node.");
     await expect(dialog.getByRole("status", { name: /^Installing the Codex CLI/ })).toBeVisible();
     await dialog.screenshot({ path: info.outputPath(`runtimes-installing-${theme}.png`), animations: "disabled" });
-    // Installed: the choices open in the same dialog, nothing pressed.
+    // Installed: the choices open in the same dialog, nothing pressed. The
+    // node's report of each step reads the list again.
+    for (let i = 0; i < 3; i++) await reported();
     await expect(dialog.getByRole("button", { name: "Device code" })).toBeVisible({ timeout: 10_000 });
     await expect(dialog).not.toContainText("Installing the Codex CLI");
     await dialog.getByRole("button", { name: "Device code" }).click();
@@ -767,9 +781,11 @@ for (const theme of ["dark", "light"]) {
 test("runtimes add whose CLI install fails says why", async ({ page }) => {
   await mockDesk(page);
   await mockRuntimes(page, { installReads: 1, installError: "npm install @openai/codex failed: EACCES" });
+  const reported = await nodeReports(page);
   await page.goto("/settings?server=http://axe.test");
   const { row, dialog } = settings(page);
   await addRuntime(page, "Codex");
+  await reported();
   await expect(dialog.getByRole("alert")).toContainText(
     "The Codex CLI could not be installed on the node: npm install @openai/codex failed: EACCES",
   );

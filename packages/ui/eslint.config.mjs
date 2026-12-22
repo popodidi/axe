@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import next from "eslint-config-next/core-web-vitals";
 import ts from "eslint-config-next/typescript";
+import { apiTimers } from "./lint/no-api-timer.mjs";
 // Same literal rule as the portal (web/eslint.config.mjs): components style
 // with CSS Modules and tokens only.
 const literal = "/#[0-9a-f]{3,8}\\b|\\b(rgba?|hsla?)\\(|\\d(e[+-]?\\d+)?px\\b/i";
@@ -8,6 +9,7 @@ const message = "Style with CSS modules and design tokens (src/styles), not lite
 export default defineConfig([
   ...next,
   ...ts,
+  apiTimers,
   {
     settings: { next: { rootDir: "." } },
     rules: {

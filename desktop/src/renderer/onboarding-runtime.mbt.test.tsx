@@ -11,7 +11,7 @@
  *
  * - no node online: a calm waiting card (local: starting, or failed with
  *   its reason, Retry and View Logs; remote: waiting), no step strip; it
- *   moves on by itself on the next 3 s poll once a node connects;
+ *   moves on by itself once a node connects;
  * - Step 1a: the harness picker; a missing CLI installs first (`POST
  *   /api/runtimes/<harness>/install`) with calm progress, then the runtime
  *   is added once (an unfinished one is reused, never duplicated);
@@ -33,7 +33,6 @@ import { fingerprint } from "@axe/sealed-form";
 import { act, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
-import { ONBOARDING_POLL_MS } from "./hub-client";
 import { CLI_TEXT } from "../test/cli-text";
 import { HARNESSES, MockApi, runtimeOf } from "../test/mock-api";
 import { COMMAND, SEED, eventually, mountApp, settle } from "../test/render";
@@ -84,7 +83,7 @@ const cov = new Coverage("onboarding-runtime", {
   states: ["wait", "local_failed", "pick", "install", "install_failed", "method", "signin_code", "signin_device", "signin_key", "bad_form", "failed", "bot"],
   transitions: ["node_online", "node_fails", "retry_node", "view_logs", "pick", "install_done", "install_retry", "method", "arm_form", "type", "submit", "device_done", "arm_probe", "start_again", "back", "open_sign_in", "toggle_show", "purge"],
   guards: ["submit:valid_value"],
-  invariants: ["stage", "strip", "no_duplicate_add", "sealed_to_node", "fingerprint_shown", "no_cli_text", "no_external_form", "polls_3s"],
+  invariants: ["stage", "strip", "no_duplicate_add", "sealed_to_node", "fingerprint_shown", "no_cli_text", "no_external_form", "follows_feed"],
   faults: ["form_forged", "form_expired", "probe_failed", "install_failed", "local_node_failed", "runtime_purged"],
 });
 
@@ -166,10 +165,11 @@ const readyRuntime = (m: Model) => m.runtimes.some((r) => r.ready);
 const card = () => screen.getByTestId("onboarding");
 const title = () => card().querySelector("h2")?.textContent ?? "";
 
-/** The poll timers, advanced by one 3 s period. */
-async function poll() {
+let frame = 0;
+/** The server announces a change. */
+async function announce(api: MockApi) {
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(ONBOARDING_POLL_MS);
+    api.emit({ type: "topics_changed", seq: ++frame, topics: ["bots", "node", "runtimes"] });
   });
   await settle();
 }
@@ -300,10 +300,10 @@ class NodeOnline extends Cmd {
     r.api.nodes = [{ name: "mac", state: "active", connected: true }];
     if (m.stage === "local_failed") r.api.setProfiles({ activation: { ...r.api.profiles.activation, node: "unmanaged", error: undefined } });
     const before = r.api.calls.filter((c) => c.method === "listNodes").length;
-    await poll();
-    // The gate rereads the nodes on its 3 s poll and moves on by itself.
+    await announce(r.api);
+    // The gate rereads the nodes on the feed's word and moves on by itself.
     expect(r.api.calls.filter((c) => c.method === "listNodes").length).toBeGreaterThan(before);
-    cov.invariant("polls_3s");
+    cov.invariant("follows_feed");
     m.online = true;
     m.stage = readyRuntime(m) ? "bot" : "pick";
   }
@@ -335,7 +335,7 @@ class ViewLogs extends Cmd {
   async apply(_m: Model, r: Real) {
     const before = r.api.calls.length;
     await r.app.user.click(within(card()).getByRole("button", { name: "View Logs" }));
-    // Not calls.at(-1): a background poll (bots, nodes) may land after the click's call.
+    // Not calls.at(-1): a background read (bots, nodes) may land after the click's call.
     expect(r.api.calls.slice(before)).toContainEqual({ method: "revealDir", args: ["this-mac", "node"] });
   }
 }
@@ -369,7 +369,7 @@ class InstallDone extends Cmd {
   check = (m: Readonly<Model>) => m.stage === "install";
   async apply(m: Model, r: Real) {
     r.api.finishInstall(m.harness!, this.ok ? undefined : "network unreachable");
-    await poll();
+    await announce(r.api);
     if (!this.ok) {
       m.stage = "install_failed";
       cov.fault("install_failed", true);
@@ -473,7 +473,7 @@ class Submit extends Cmd {
     for (const s of r.api.sealedSent.slice(before)) expect(s).not.toContain(typed);
     cov.invariant("sealed_to_node");
     m.submits++;
-    await poll();
+    await announce(r.api);
     settled(m, !m.probeFails);
     m.probeFails = false;
   }
@@ -498,7 +498,7 @@ class DeviceDone extends Cmd {
   check = (m: Readonly<Model>) => m.stage === "signin_device";
   async apply(m: Model, r: Real) {
     r.api.settleLogin(m.runtime!, this.ok);
-    await poll();
+    await announce(r.api);
     settled(m, this.ok);
   }
   toString = () => `device_done(${this.ok})`;
@@ -651,14 +651,10 @@ function arrange(setup: Setup): { api: MockApi; model: Model } {
 
 describe("Onboarding: waiting for a node and Step 1, runtime sign-in (MBT)", () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
   });
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.useRealTimers();
   });
-
-  it("polls every 3 s", () => expect(ONBOARDING_POLL_MS).toBe(3000));
 
   it(
     "matches the model over generated sequences",

@@ -40,7 +40,7 @@ import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import type { AppLinkOptions } from "../link-router";
-import { useHubBots, useHubChats, useHubRuntimes, useHubTouch } from "../hub-client";
+import { useHubBots, useHubChats, useHubFallback, useHubRuntimes, useHubTouch } from "../hub-client";
 import { runtimeReady } from "../../shared/api-types";
 import { RAIL_WIDTH, SIDE_WIDTH } from "../../shared/profiles";
 import type { RcDriveView } from "../../shared/rc";
@@ -63,9 +63,6 @@ function pickDefault(chats: Chat[], me: string): number | null {
   const own = chats.filter((c) => !isThread(c) && !isReadOnly(c, me) && !c.archived_at);
   return (own[0] ?? chats.find((c) => !isThread(c)))?.id ?? null;
 }
-
-/** How often the runtime banner rereads the runtimes. */
-export const RUNTIME_BANNER_POLL_MS = 30_000;
 
 /** A local profile's chat with no runtime to run it. */
 function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
@@ -202,9 +199,10 @@ export function Hud({
     }
     prevRailVisible.current = railVisible;
   }, [railVisible]);
+  useHubFallback();
   /** State (d): chats loaded, none to show. */
   const noChat = !!chats.data && pickDefault(list, me) === null;
-  const bots = useHubBots(conn.status === "connected", noChat);
+  const bots = useHubBots(conn.status === "connected");
   const active = useMemo(() => (bots.data ?? []).filter((b) => !b.archived), [bots.data]);
   const fresh = useMemo(() => unchatted(bots.data ?? [], list, me), [bots.data, list, me]);
   const [pairing, setPairing] = useState<string | null>(null);
@@ -214,7 +212,7 @@ export function Hud({
    * the auto-pair takes over while it does. */
   const [creating, setCreating] = useState(false);
   // A local profile in a chat: is there a runtime to run its bots?
-  const runtimes = useHubRuntimes(local && conn.status === "connected" && !!chat, RUNTIME_BANNER_POLL_MS);
+  const runtimes = useHubRuntimes(local && conn.status === "connected" && !!chat);
   const noRuntime = local && !!chat && !!runtimes.data && !runtimes.data.runtimes.some(runtimeReady);
 
   const focusComposer = useCallback(() => {

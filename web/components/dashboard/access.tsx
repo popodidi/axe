@@ -16,7 +16,7 @@ import styles from "./bot-settings.module.css";
  * and browser sessions (moved from Settings). `section` (`?section=iam` or
  * `keys`) scrolls to one section and focuses its heading.
  */
-export function Access({ base, revision, section }: { base: string; revision: number; section: string | null }) {
+export function Access({ base, section }: { base: string; section: string | null }) {
   useEffect(() => {
     if (!section) return;
     const h = document.getElementById(`access-${section}`);
@@ -29,7 +29,7 @@ export function Access({ base, revision, section }: { base: string; revision: nu
       return sortBindings(Array.isArray(v.bindings) ? v.bindings : []);
     },
     base,
-    revision,
+    ["*"],
   );
   const rows = live.value ?? [];
   const principals = new Set(rows.map((b) => b.principal)).size;
@@ -87,7 +87,7 @@ export function Access({ base, revision, section }: { base: string; revision: nu
           </Table>
         )}
       </Panel>
-      <ApiKeys base={base} revision={revision} />
+      <ApiKeys base={base} />
     </div>
   );
 }

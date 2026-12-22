@@ -13,7 +13,8 @@
     "./styles/*": "./src/styles/*",
     "./testing": "./src/testing/index.ts",
     "./lint": "./lint/index.mjs",
-    "./lint/no-off-token-px": "./lint/no-off-token-px.mjs"
+    "./lint/no-off-token-px": "./lint/no-off-token-px.mjs",
+    "./lint/no-api-timer": "./lint/no-api-timer.mjs"
   },
   "scripts": {
     "lint": "eslint . && stylelint \"**/*.css\"",

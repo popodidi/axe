@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { bots as fixtureBots, mockBots } from "./bots-fixture";
+import { scriptedFeed } from "./feed";
 import { choose, notice } from "./fixtures";
 import { openView } from "./nav";
 import { expectBusy, expectSettled, holdWrites } from "./pending";
@@ -152,10 +153,12 @@ async function mockSettings(page: Page, opts: { runtimesReady?: boolean; nodes?:
     }
     return route.fallback();
   });
-  /** The owner taps Start on the pairing link: the channel turns active. */
+  const feed = await scriptedFeed(page);
+  /** The owner taps Start on the pairing link: the channel turns active, and the server says so. */
   const pair = () => {
     owner = { kind: "telegram", external_user_id: "111", display: "Owner Name", verified_at: now() };
     st.channel = { state: "active", chats: [111] };
+    feed.change("*");
   };
   return { calls, st, pair };
 }

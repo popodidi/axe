@@ -29,10 +29,9 @@
  * - the call counts are the model's; no CLI command text shows.
  */
 import { act, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
 import { botNameProblem } from "../shared/api-types";
-import { ONBOARDING_POLL_MS } from "./hub-client";
 import { CLI_TEXT } from "../test/cli-text";
 import { botOf, HARNESSES, MockApi, runtimeOf } from "../test/mock-api";
 import { COMMAND, SEED, eventually, mountApp, settle } from "../test/render";
@@ -122,10 +121,11 @@ const title = () => card().querySelector("h2")?.textContent ?? "";
 const composer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]');
 const createButton = () => within(card()).getByRole("button", { name: /^(Create & Start Chatting|Retry)$/ }) as HTMLButtonElement;
 
-/** The poll timers, advanced by one 3 s period. */
-async function poll() {
+let frame = 0;
+/** The server announces a change. */
+async function announce(api: MockApi) {
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(ONBOARDING_POLL_MS);
+    api.emit({ type: "topics_changed", seq: ++frame, topics: ["bots", "node", "runtimes"] });
   });
   await settle();
 }
@@ -230,7 +230,7 @@ class NodeOnline extends Cmd {
   check = (m: Readonly<Model>) => !m.online && !m.chat;
   async apply(m: Model, r: Real) {
     r.api.nodes = [{ name: "mac", state: "active", connected: true }];
-    await poll();
+    await announce(r.api);
     m.online = true;
   }
 }
@@ -240,7 +240,7 @@ class NodeOffline extends Cmd {
   check = (m: Readonly<Model>) => m.online && !m.chat && active(m).length === 0;
   async apply(m: Model, r: Real) {
     r.api.nodes = [{ name: "mac", state: "active", connected: false }];
-    await poll();
+    await announce(r.api);
     m.online = false;
   }
 }
@@ -257,7 +257,7 @@ class RuntimeReady extends Cmd {
       m.runtimes.push({ name: `${harness}-1`, harness, ready: true });
     }
     r.api.runtimes = m.runtimes.map((x) => runtimeOf(x.harness, x.name, x.ready));
-    await poll();
+    await announce(r.api);
   }
 }
 
@@ -477,10 +477,8 @@ const setupArb = fc.record({
 
 describe("Onboarding: the full state machine, States (a) to (d), restarts included (MBT)", () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
   });
   afterEach(() => {
-    vi.useRealTimers();
   });
 
   it(

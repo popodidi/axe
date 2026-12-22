@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
+import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
 import { errorText, portalWrite } from "../../lib/portal-write";
 import { botNameProblem } from "../../lib/channels";
@@ -35,9 +36,8 @@ export function NewBot({
 }) {
   const [name, setName] = useState("");
   const [label, setLabel] = useState(labels[0] ?? "");
-  const [agent, setAgent] = useState("");
+  const [wanted, setWanted] = useState("");
   const [identity, setIdentity] = useState("");
-  const [choices, setChoices] = useState<Choice[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nodes = useNodes(base).filter((n) => n.state === "active");
@@ -45,32 +45,21 @@ export function NewBot({
   const [picked, setPicked] = useState("");
   // With one node the server places the bot there; with several, the owner names it.
   const node = several ? picked : null;
-  useEffect(() => {
-    if (node === "") return;
-    const c = new AbortController();
-    const load = () =>
-      getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal: c.signal })
-        .then((v) => {
-          const list = (v.runtimes ?? [])
-            .filter((r) => !r.pending)
-            .map((r) => ({ name: r.name, ready: r.healthy ?? r.state === "ok" }));
-          setChoices(list);
-          // The first ready runtime, until the owner picks one.
-          setAgent((a) => {
-            const picked = list.find((r) => r.name === a);
-            if (picked?.ready) return a;
-            return (list.find((r) => r.ready) ?? picked ?? list[0])?.name || "";
-          });
-        })
-        .catch(() => setChoices((x) => x ?? []));
-    void load();
-    // The inline runtime step finishes on the node: read again until ready.
-    const timer = setInterval(load, 5000);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [base, node]);
+  // The inline runtime step finishes on the node, whose report says so.
+  const { value, error: unread } = useLive<RuntimesView>(
+    (signal) => getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal }),
+    `${base} ${node}`,
+    ["runtimes"],
+    node !== "",
+  );
+  const choices: Choice[] | null = value
+    ? (value.runtimes ?? []).filter((r) => !r.pending).map((r) => ({ name: r.name, ready: r.healthy ?? r.state === "ok" }))
+    : unread
+      ? []
+      : null;
+  // The first ready runtime, until the owner picks one.
+  const chosen = choices?.find((r) => r.name === wanted);
+  const agent = (chosen?.ready ? chosen : (choices?.find((r) => r.ready) ?? chosen ?? choices?.[0]))?.name ?? "";
   const problem = name ? botNameProblem(name) : null;
   // No node picked yet (several nodes): no runtimes to offer.
   const offered = node === "" ? [] : choices;
@@ -162,7 +151,7 @@ export function NewBot({
                 ]}
                 onChange={(n) => {
                   setPicked(n);
-                  setAgent("");
+                  setWanted("");
                 }}
               />
             </div>
@@ -176,7 +165,7 @@ export function NewBot({
                 value: r.name,
                 label: `${display(r.name)}${r.ready ? "" : " (not ready)"}`,
               }))}
-              onChange={setAgent}
+              onChange={setWanted}
             />
           </div>
         </div>

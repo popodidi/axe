@@ -18,6 +18,7 @@ import {
   Popover,
   PopoverRow,
 } from "../ui";
+import { useLive } from "../../lib/live-load";
 import { nextRuns, runLabel } from "../../lib/cron";
 import type { Task } from "../../lib/model";
 import { Chips, Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Tone } from "./side-pane";
@@ -88,38 +89,16 @@ async function get<T>(url: string, signal: AbortSignal): Promise<T> {
   if (!r.ok) throw Error(`HTTP ${r.status}`);
   return r.json();
 }
-// Polls the routine list every five seconds with one request in flight and
-// keeps stale data on errors. Shared by the list and the routine pane.
+// The routine list, shared by the list and the routine pane; keeps the last
+// rows on errors. A firing creates a task.
 export function useRoutines(base: string, enabled: boolean): RoutinesState {
-  const [rows, setRows] = useState<Routine[] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!enabled) return;
-    const c = new AbortController();
-    let busy = false;
-    const load = async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const rows = await get<Routine[]>(base + "/api/routines", c.signal);
-        if (!c.signal.aborted) {
-          setRows(rows);
-          setError("");
-        }
-      } catch (e) {
-        if (!c.signal.aborted) setError(String(e));
-      } finally {
-        busy = false;
-      }
-    };
-    void load();
-    const timer = setInterval(load, 5000);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [base, enabled]);
-  return { rows, error };
+  const { value, error } = useLive<Routine[]>(
+    (signal) => get<Routine[]>(base + "/api/routines", signal),
+    base,
+    ["tasks"],
+    enabled,
+  );
+  return { rows: value, error };
 }
 // Paused and archived are labels, not faded rows.
 const tones: Record<string, Tone> = { Enabled: "ok", Paused: "warn", Archived: "neutral" };
@@ -268,37 +247,13 @@ export function RoutinePane({
   onOpenTask: (id: number) => void;
 }) {
   const r = rows?.find((x) => String(x.id) === id);
-  const [history, setHistory] = useState<Occurrence[] | null>(null);
-  const [error, setError] = useState("");
   const [before, setBefore] = useState<number | null>(null);
-  useEffect(() => {
-    const c = new AbortController();
-    let busy = false;
-    const load = async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const rows = await get<Occurrence[]>(
-          `${base}/api/routines/${id}/history${before ? `?before=${before}` : ""}`,
-          c.signal,
-        );
-        if (!c.signal.aborted) {
-          setHistory(rows);
-          setError("");
-        }
-      } catch (e) {
-        if (!c.signal.aborted) setError(String(e));
-      } finally {
-        busy = false;
-      }
-    };
-    void load();
-    const timer = setInterval(load, 5000);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [base, id, before]);
+  const { value: history, error } = useLive<Occurrence[]>(
+    (signal) =>
+      get<Occurrence[]>(`${base}/api/routines/${id}/history${before ? `?before=${before}` : ""}`, signal),
+    `${base} ${id} ${before}`,
+    ["tasks"],
+  );
   return (
     <ItemPane
       id="routine-detail"

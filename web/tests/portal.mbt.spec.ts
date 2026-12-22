@@ -31,7 +31,7 @@ import {
 // the system under test; the axe server's API and change stream are the
 // mocked boundary (portal-mbt-fixture.ts, on the shared HttpMock and
 // EventStreamMock of @axe-os/ui/testing), and the page's clock is paused:
-// its timers (the 5 s poll while the stream is down, the 3 s reopen, pane
+// its timers (the 15 s poll while the stream is down, the 3 s reopen, pane
 // motion, toast timeouts) run only when a step moves the Scheduler, so no
 // step sleeps and a sequence replays the same. Generated sequences move across
 // Tasks, Bots, Access and Settings at desktop and phone widths, open and
@@ -758,11 +758,13 @@ class ServerChange extends Step {
     m.rev++;
     const told = srv.deliver(this.fault);
     if (!m.streamUp) {
-      // No stream: the portal polls every 5 s of its clock meanwhile.
-      await srv.sched!.advance(5000);
+      // No stream: the portal polls every 15 s of its clock meanwhile.
+      await srv.sched!.advance(15_000);
       catchUp(m);
       cov.fault(`sse_${this.fault}`, true);
     } else if (told) {
+      // A read follows a change at most once a second.
+      await srv.sched!.advance(1000);
       catchUp(m);
       cov.fault(`sse_${this.fault}`, true);
     } else {
@@ -780,7 +782,7 @@ class StreamDown extends Step {
   check = (m: Readonly<Model>) => m.streamUp;
   async act(m: Model, { page, srv }: Real) {
     srv.sse.down();
-    await expect(page.locator("#app-nav span[data-live]")).toHaveAttribute("title", "Reconnecting · polling 5s");
+    await expect(page.locator("#app-nav span[data-live]")).toHaveAttribute("title", "Reconnecting · polling 15s");
     cov.invariant("stream_status_honest");
     m.streamUp = false;
   }

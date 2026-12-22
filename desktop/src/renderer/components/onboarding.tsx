@@ -1,7 +1,7 @@
 /**
  * First-run onboarding inside the HUD card (the In-HUD Adaptive Checklist):
  * shown when the server has no chat and no bot. Every step is derived from
- * live server state, reread every 3 s (`ONBOARDING_POLL_MS`), so quitting
+ * live server state, reread as the change feed names it, so quitting
  * midway or finishing a step in the Portal never desyncs it:
  *
  * - no node online: a calm waiting card. On this Mac (a local profile) the

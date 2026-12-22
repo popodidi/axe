@@ -98,9 +98,10 @@ describe("sortAsks", () => {
   });
 });
 
-function fakeClock(): HubClock {
+function fakeClock(): HubClock & { advance(ms: number): void } {
   let seq = 1;
-  return { now: () => 1_000_000, setTimeout: () => seq++, clearTimeout: () => {} };
+  let now = 1_000_000;
+  return { now: () => now, setTimeout: () => seq++, clearTimeout: () => {}, advance: (ms) => void (now += ms) };
 }
 
 function makeTransport(overrides: Partial<AxeTransport> = {}): AxeTransport {
@@ -127,7 +128,8 @@ describe("AxeDataHub runs.list", () => {
   it("fetches task and bot runs side by side, merges them, and refetches on run topics", async () => {
     const listRuns = vi.fn(async (_q?: RunsQuery) => ({ ok: true as const, value: TASK_RUNS }));
     const listBotRuns = vi.fn(async (_q?: RunsQuery) => ({ ok: true as const, value: BOT_RUNS }));
-    const hub = new AxeDataHub({ transport: makeTransport({ listRuns, listBotRuns }), clock: fakeClock(), coalesceMs: 0 });
+    const clock = fakeClock();
+    const hub = new AxeDataHub({ transport: makeTransport({ listRuns, listBotRuns }), clock, coalesceMs: 0 });
     let snap: RunsListSnapshot | null = null;
     hub.subscribe({ kind: "runs.list", limit: 50 }, (s) => (snap = s));
     await flush();
@@ -139,6 +141,7 @@ describe("AxeDataHub runs.list", () => {
     // Run activity, a task change and a bot's own topic each refetch.
     for (const [seq, topic] of [[1, "activity"], [2, "tasks"], [3, "bot:7"]] as const) {
       hub.applyEvent({ type: "topics_changed", seq, topics: [topic] });
+      clock.advance(1000);
       await flush();
     }
     expect(listRuns).toHaveBeenCalledTimes(4);
@@ -180,7 +183,8 @@ describe("AxeDataHub asks.list", () => {
       ok: true as const,
       value: [ask("old", { at: "2026-12-18T00:00:00Z" }), ask("new", { at: "2026-12-21T00:00:00Z" }), ask("rated", { rating: "needed" })],
     }));
-    const hub = new AxeDataHub({ transport: makeTransport({ listAsks }), clock: fakeClock(), coalesceMs: 0 });
+    const clock = fakeClock();
+    const hub = new AxeDataHub({ transport: makeTransport({ listAsks }), clock, coalesceMs: 0 });
     let snap: AsksListSnapshot | null = null;
     hub.subscribe({ kind: "asks.list", since: "7d", unrated: true, bot: "cos" }, (s) => (snap = s));
     await flush();
@@ -189,8 +193,10 @@ describe("AxeDataHub asks.list", () => {
     expect(snap!.asks.map((a) => a.id)).toEqual(["new", "old"]);
 
     hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["tasks"] });
+    clock.advance(1000);
     await flush();
     hub.applyEvent({ type: "topics_changed", seq: 2, topics: ["bot:3"] });
+    clock.advance(1000);
     await flush();
     hub.applyEvent({ type: "topics_changed", seq: 3, topics: ["activity"] });
     await flush();

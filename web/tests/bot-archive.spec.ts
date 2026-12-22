@@ -1,5 +1,6 @@
 import { test, expect, type Route } from "@playwright/test";
 import { bot as fixtureBot, bots as fixtureBots, mockBots } from "./bots-fixture";
+import { scriptedFeed } from "./feed";
 import { notice } from "./fixtures";
 
 // Archive and unarchive a bot in the portal (task 3032, owner msg #8432):
@@ -47,6 +48,7 @@ test("archive a bot, the Archived toggle, unarchive", async ({ page }, info) => 
     return route.fallback();
   });
 
+  const feed = await scriptedFeed(page);
   await page.goto("/bots?server=http://axe.test");
   const panel = page.getByRole("region", { name: "Bots", exact: true });
   await expect(panel.locator("#bot-ops-bot")).toBeVisible();
@@ -90,7 +92,8 @@ test("archive a bot, the Archived toggle, unarchive", async ({ page }, info) => 
   await expect(notice(page, "Archived: live run #31 stopped; 2 queued wakes cancelled; schedules paused: digest; Telegram disabled.")).toBeVisible();
   await expect(card.getByRole("button", { name: "Unarchive" })).toBeVisible();
   await card.screenshot({ path: info.outputPath("archive-done.png") });
-  // The list catches up on its next read: ops-bot leaves it, the count is 2.
+  // The server says the bots changed, and the list reads again: ops-bot leaves it, the count is 2.
+  feed.change("bot:1", "bots", "node");
   await expect(panel.getByRole("button", { name: "Archived (2)" })).toBeVisible({ timeout: 15000 });
   await expect(panel.locator("#bot-ops-bot")).toHaveCount(0);
 
@@ -98,6 +101,7 @@ test("archive a bot, the Archived toggle, unarchive", async ({ page }, info) => 
   await card.getByRole("button", { name: "Unarchive" }).click();
   await expect(notice(page, "Unarchived: active again; schedules resumed: digest; Telegram back on.")).toBeVisible();
   await expect(card.getByRole("button", { name: "Archive…" })).toBeVisible();
+  feed.change("bot:1", "bots", "node");
   await expect(panel.locator("#bot-ops-bot")).toBeVisible({ timeout: 15000 });
   expect(writes).toEqual(["archive ops-bot", "unarchive ops-bot"]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

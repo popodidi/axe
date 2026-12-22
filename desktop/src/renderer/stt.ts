@@ -1,7 +1,7 @@
 /**
  * Speech models in the renderer: this Mac's (voice input; Main re-reads
  * them when a download moves on, `onLocalStt`) and a node's (hosted in
- * Main's `AxeDataHub` via `useHubNodeStt`, polled while it downloads),
+ * Main's `AxeDataHub` via `useHubNodeStt`),
  * and the request to open Settings → Voice from the composer's voice menu
  * ("Manage models…").
  */
@@ -10,9 +10,6 @@ import type { AxeApi } from "../shared/ipc";
 import type { LocalStt } from "../shared/stt";
 import { unwrap, useAxe } from "./api";
 import { useHubNodeStt } from "./hub-client";
-
-/** How often a node's download progress is read. */
-export const NODE_POLL_MS = 1000;
 
 type LocalSttSnapshot = {
   data: LocalStt | undefined;
@@ -97,7 +94,7 @@ export function useLocalStt() {
 }
 
 export function useNodeStt(node: string | null) {
-  return useHubNodeStt(node, NODE_POLL_MS);
+  return useHubNodeStt(node);
 }
 
 // "Manage models…": the shell opens Settings on Voice.

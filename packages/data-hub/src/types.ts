@@ -975,6 +975,8 @@ export type HubOptions = {
   }>;
   /** Coalescing window in ms for burst `touch()` calls (default: 250). */
   coalesceMs?: number;
+  /** The least time in ms between two reads of a view that topics cause (default: `TOPIC_PACE_MS`). */
+  topicPaceMs?: number;
   /** How long unobserved slices linger before LRU eviction (default: 30_000). */
   lingerMs?: number;
   /** Max unobserved chat message lists to retain during linger (default: 20). */

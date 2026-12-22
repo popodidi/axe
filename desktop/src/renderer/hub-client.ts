@@ -15,6 +15,7 @@ import {
   DEFAULT_FRESH_MS,
   DEFAULT_HISTORY_LIMIT,
   DEFAULT_SEARCH_LIMIT,
+  TOPIC_PACE_MS,
   viewKey,
   type BotsListSnapshot,
   type ChatMessagesSnapshot,
@@ -24,6 +25,7 @@ import {
   type FormDetailSnapshot,
   type HubAction,
   type HubActionResult,
+  type HubTopic,
   type NodesListSnapshot,
   type NodeSttSnapshot,
   type RefsBatchSnapshot,
@@ -36,9 +38,10 @@ import {
   type ViewSnapshotFor,
   type ViewSpec,
 } from "@axe-os/data-hub";
+import { poll } from "@axe-os/ui";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BotSummary, Chat, ChatEditBody, ChatMessage, ChatSearchKind, FormState, NodeSummary, ResolvedRef, RuntimesView, SearchFacet, SearchItem, SearchKind, SttView } from "../shared/api-types";
-import type { AxeApi } from "../shared/ipc";
+import type { AxeApi, ConnState } from "../shared/ipc";
 import { CAP } from "../shared/protocol";
 import { unwrap, useAxe } from "./api";
 
@@ -46,8 +49,6 @@ import { unwrap, useAxe } from "./api";
 export const BOTS_FRESH_MS = DEFAULT_FRESH_MS.bots;
 /** Coalescing window for burst refresh triggers (⌘K, focus, reconnect). */
 export const BOTS_REFRESH_DEBOUNCE_MS = DEFAULT_COALESCE_MS;
-/** How often onboarding rereads nodes and runtimes. */
-export const ONBOARDING_POLL_MS = 3000;
 /** Whether message `m` has a thread with messages in it. */
 export const hasReplies = (m: Pick<ChatMessage, "thread">) => (m.thread?.reply_count ?? 0) > 0;
 
@@ -730,36 +731,69 @@ export function useHubTouch() {
   );
 }
 
-/** Whether the connected server advertises live multiplexed topic frames (`CAP.topics`). */
-function useTopicsLive(): boolean {
+/** Whether the server's change feed is up: connected, to a server that pushes topic frames (`CAP.topics`). */
+function useFeedUp(): boolean {
   const api = useAxe();
-  const [live, setLive] = useState(false);
+  const [up, setUp] = useState(false);
   useEffect(() => {
     let active = true;
-    void api.getState().then((s) => {
-      if (active) setLive(s.capabilities.includes(CAP.topics));
-    });
-    const off = api.onState((s) => setLive(s.capabilities.includes(CAP.topics)));
+    const set = (s: ConnState) => active && setUp(s.status === "connected" && s.capabilities.includes(CAP.topics));
+    void api.getState().then(set);
+    const off = api.onState(set);
     return () => {
       active = false;
       off();
     };
   }, [api]);
-  return live;
+  return up;
 }
 
-/** Subscribes to `bots.list` in the Main-hosted hub. When `poll` is true (empty server waiting for first bot) and the server lacks live topic frames, refreshes every 5 s. */
-export function useHubBots(enabled = true, poll = false) {
+/** Reads the hub's open views again once stale while the change feed is down. The window's root calls it once. */
+export function useHubFallback(): void {
   const api = useAxe();
-  const active = useHubActive();
-  const topicsLive = useTopicsLive();
+  const up = useFeedUp();
+  useEffect(() => (up ? undefined : poll({ up: () => false, read: () => api.hubTouch("subscribed") })), [api, up]);
+}
+
+/**
+ * For a read the hub does not keep: calls `read` now and whenever a change
+ * touched one of `topics`, at most once a second; while the feed is down,
+ * through `poll()`. `read` must be stable (`useCallback`).
+ */
+export function useTopicRead(read: () => void, topics: readonly [HubTopic, ...HubTopic[]], enabled = true): void {
+  const api = useAxe();
+  const up = useFeedUp();
+  const key = topics.join(" ");
+  useEffect(() => {
+    if (!enabled) return;
+    const own = new Set(key.split(" "));
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let last = Date.now();
+    read();
+    const off = api.onChatEvent((e) => {
+      if (e.type !== "resync" && !(e.type === "topics_changed" && e.topics.some((t) => t === "*" || own.has(t.startsWith("bot:") ? "bot" : t)))) return;
+      timer ??= setTimeout(
+        () => {
+          timer = null;
+          last = Date.now();
+          read();
+        },
+        Math.max(DEFAULT_COALESCE_MS, last + TOPIC_PACE_MS - Date.now()),
+      );
+    });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
+  }, [api, read, key, enabled]);
+  useEffect(() => (up || !enabled ? undefined : poll({ up: () => false, read })), [read, up, enabled]);
+}
+
+/** Subscribes to `bots.list` in the Main-hosted hub. */
+export function useHubBots(enabled = true) {
+  const api = useAxe();
   const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "bots.list" } : null), [enabled]);
   const snap = useHubView(spec) as BotsListSnapshot | null;
-  useEffect(() => {
-    if (!active || !enabled || !poll || topicsLive) return;
-    const t = setInterval(() => api.hubTouch("bots", { force: true }), 5000);
-    return () => clearInterval(t);
-  }, [api, active, enabled, poll, topicsLive]);
   const refetch = useCallback(() => {
     api.hubTouch("bots", { force: true });
   }, [api]);
@@ -773,18 +807,11 @@ export function useHubBots(enabled = true, poll = false) {
   };
 }
 
-/** Subscribes to `nodes.list` in the Main-hosted hub; skips periodic polling when the server pushes live topic frames. */
-export function useHubNodes(enabled = true, pollMs: number | false = ONBOARDING_POLL_MS) {
+/** Subscribes to `nodes.list` in the Main-hosted hub. */
+export function useHubNodes(enabled = true) {
   const api = useAxe();
-  const active = useHubActive();
-  const topicsLive = useTopicsLive();
   const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "nodes.list" } : null), [enabled]);
   const snap = useHubView(spec) as NodesListSnapshot | null;
-  useEffect(() => {
-    if (!active || !enabled || !pollMs || topicsLive) return;
-    const t = setInterval(() => api.hubTouch("nodes", { force: true }), pollMs);
-    return () => clearInterval(t);
-  }, [api, active, enabled, pollMs, topicsLive]);
   const refetch = useCallback(() => {
     api.hubTouch("nodes", { force: true });
   }, [api]);
@@ -798,18 +825,11 @@ export function useHubNodes(enabled = true, pollMs: number | false = ONBOARDING_
   };
 }
 
-/** Subscribes to `runtimes.list` in the Main-hosted hub; skips periodic polling when the server pushes live topic frames. */
-export function useHubRuntimes(enabled = true, pollMs: number | false = ONBOARDING_POLL_MS) {
+/** Subscribes to `runtimes.list` in the Main-hosted hub. */
+export function useHubRuntimes(enabled = true) {
   const api = useAxe();
-  const active = useHubActive();
-  const topicsLive = useTopicsLive();
   const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "runtimes.list" } : null), [enabled]);
   const snap = useHubView(spec) as RuntimesListSnapshot | null;
-  useEffect(() => {
-    if (!active || !enabled || !pollMs || topicsLive) return;
-    const t = setInterval(() => api.hubTouch("runtimes", { force: true }), pollMs);
-    return () => clearInterval(t);
-  }, [api, active, enabled, pollMs, topicsLive]);
   const refetch = useCallback(() => {
     api.hubTouch("runtimes", { force: true });
   }, [api]);
@@ -841,18 +861,11 @@ export function useHubForm(formId: string | null) {
   };
 }
 
-/** Subscribes to `node.stt` in the Main-hosted hub, polling while a model is downloading. */
-export function useHubNodeStt(node: string | null, pollMs = 1000) {
+/** Subscribes to `node.stt` in the Main-hosted hub (a download reports on the `node` topic). */
+export function useHubNodeStt(node: string | null) {
   const api = useAxe();
-  const active = useHubActive();
   const spec = useMemo<ViewSpec | null>(() => (node ? { kind: "node.stt", node } : null), [node]);
   const snap = useHubView(spec) as NodeSttSnapshot | null;
-  const downloading = !!snap?.stt?.models.some((m) => m.status === "downloading");
-  useEffect(() => {
-    if (!active || !node || !downloading || !pollMs) return;
-    const t = setInterval(() => api.hubTouch({ kind: "node.stt", node }, { force: true }), pollMs);
-    return () => clearInterval(t);
-  }, [api, active, node, downloading, pollMs]);
   const refetch = useCallback(() => {
     if (node) api.hubTouch({ kind: "node.stt", node }, { force: true });
   }, [api, node]);

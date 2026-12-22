@@ -223,6 +223,7 @@ describe("node topics", () => {
 
     // One change announced in several frames is one list read.
     calls.listNodes.mockClear();
+    clock.advance(1000);
     for (let i = 0; i < 4; i++) hub.applyEvent({ type: "topics_changed", seq: 1000 + i, topics: ["node"] });
     clock.advance(250);
     await flush();

@@ -4,7 +4,6 @@
 // node, and its rule's (node, runtime) tuples in order with the one chosen
 // now, from `GET /api/runtime-config?task=|?bot=` (`plan`, `tuples`;
 // crates/axe-core/src/placement.rs).
-import { useEffect } from "react";
 import { chosenNode, nodeIdOf, placementFrom, taskNodeOf, waitingFor, type PlacementView } from "@axe-os/ui";
 import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
@@ -15,24 +14,14 @@ import { NodeChain, type ChainNode } from "../ui";
 import { StateBadge } from "./side-pane";
 import styles from "./placement.module.css";
 
-/** Tuple states move with the fleet, not only with server changes. */
-const REFRESH_MS = 15000;
-
 /** The placement of a task (`task=<id>`) or bot (`bot=<name>`); null value from servers without tuples. */
-export function usePlacement(base: string, query: string, revision: number, enabled = true) {
-  const live = useLive(
+export function usePlacement(base: string, query: string, enabled = true) {
+  return useLive(
     (signal) => getJson<unknown>(`${base}/api/runtime-config?${query}`, { signal }).then(placementFrom),
     `${base} ${query}`,
-    revision,
+    ["runtimes", "node", "bots", "bot", "tasks"],
     enabled,
   );
-  const { refresh } = live;
-  useEffect(() => {
-    if (!enabled) return;
-    const t = setInterval(refresh, REFRESH_MS);
-    return () => clearInterval(t);
-  }, [enabled, refresh]);
-  return live;
 }
 
 /** The tuples in walk order as the chain shows them (`node/runtime`, by node title). */
@@ -81,17 +70,15 @@ function NextNode({ s, nodes }: { s: PlacementView; nodes: NodeView[] | null | u
 export function TaskPlacement({
   base,
   task,
-  revision,
   nodes,
 }: {
   base: string;
   task: { id: number; state: string; pinned_node?: string; requested_node?: string };
-  revision: number;
   nodes: NodeView[] | null | undefined;
 }) {
   const own = taskNodeOf(task);
   const open = task.state !== "done";
-  const live = usePlacement(base, `task=${task.id}`, revision, open);
+  const live = usePlacement(base, `task=${task.id}`, open);
   const s = open ? live.value : null;
   const wait = waitingFor(s);
   return (
@@ -122,23 +109,21 @@ export function BotPlacement({
   base,
   bot,
   allowed,
-  revision,
   nodes,
 }: {
   base: string;
   bot: string;
   allowed: string[];
-  revision: number;
   nodes: NodeView[] | null | undefined;
 }) {
-  const { value: s, error } = usePlacement(base, `bot=${encodeURIComponent(bot)}`, revision);
+  const { value: s, error } = usePlacement(base, `bot=${encodeURIComponent(bot)}`);
   const contexts = useLive(
     (signal) =>
       getJson<unknown>(`${base}/api/bots/${encodeURIComponent(bot)}/contexts`, { signal }).then((v) =>
         Array.isArray(v) ? (v as BotContext[]) : [],
       ),
     `${base} ${bot}`,
-    revision,
+    ["bot", "bots", "activity"],
   ).value;
   const last = (contexts ?? []).flatMap((c) => {
     const id = nodeIdOf(c.last_node);

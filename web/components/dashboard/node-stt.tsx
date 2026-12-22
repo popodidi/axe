@@ -5,28 +5,19 @@
 // scoped write for it — pick a model (it downloads on pick), cancel a
 // download, remove an unused one (`/api/nodes/<name>/stt*` in
 // crates/axe-server/src/server/nodes_api.rs, allowed by `portal_write`).
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { errorText, portalWrite } from "../../lib/portal-write";
-import { downloading, inUse, needsInstall, percent, pickBody, removable, sizeText, sttOf, type SttModel } from "../../lib/stt";
+import { inUse, needsInstall, percent, pickBody, removable, sizeText, sttOf, type SttModel } from "../../lib/stt";
 import type { NodeView } from "../../lib/nodes";
 import { Button, Tag, useToast } from "../ui";
 import { PaneSection } from "./side-pane";
 import styles from "./node-stt.module.css";
-
-/** How often the node is read again while a model downloads. */
-export const PROGRESS_MS = 1000;
 
 export function NodeStt({ base, node, title, onChanged }: { base: string; node: NodeView; title: string; onChanged: () => void }) {
   const stt = sttOf(node);
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const live = downloading(stt);
-  useEffect(() => {
-    if (!live) return;
-    const t = setInterval(onChanged, PROGRESS_MS);
-    return () => clearInterval(t);
-  }, [live, onChanged]);
   if (!stt) return null;
   const path = `/api/nodes/${encodeURIComponent(node.name)}/stt`;
   const removed = node.state === "removed";

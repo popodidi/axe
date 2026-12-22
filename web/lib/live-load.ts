@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { useFeed } from "./feed";
 import { readError } from "./portal-write";
+import type { Topics } from "./topics";
 
 // A read that follows server changes (task 2044). A change while a read is in
 // flight queues one more read after it instead of aborting it: the server
@@ -49,25 +51,29 @@ export class LiveLoad<T> {
 export type Live<T> = { value: T | null; error: string; refresh: () => void };
 
 /**
- * `load` for subject `key`, again after each `revision` (coalesced, see
- * [`LiveLoad`]). A new key aborts the old read; the last value stays shown
- * until the new one arrives. Nothing loads while `enabled` is false.
+ * `load` for subject `key`, again when the server says one of `topics`
+ * changed (lib/feed.tsx; at most once a second, and never beside a read in
+ * flight, see [`LiveLoad`]). `refresh` reads at once: after the user's own
+ * write. A new key aborts the old read; the last value stays shown until the
+ * new one arrives. Nothing loads while `enabled` is false.
  */
 export function useLive<T>(
   load: (signal: AbortSignal) => Promise<T>,
   key: string,
-  revision: number,
+  topics: Topics,
   enabled = true,
 ): Live<T> {
+  const feed = useFeed();
   const [state, setState] = useState<{ value: T | null; error: string }>({
     value: null,
     error: "",
   });
   const loadRef = useRef(load);
+  const topicsRef = useRef(topics);
   const live = useRef<LiveLoad<T> | null>(null);
-  const seen = useRef(revision);
   useEffect(() => {
     loadRef.current = load;
+    topicsRef.current = topics;
   });
   useEffect(() => {
     if (!enabled) return;
@@ -77,20 +83,14 @@ export function useLive<T>(
       (e) => setState((s) => ({ ...s, error: readError(e) })),
     );
     live.current = l;
-    seen.current = revision;
+    const leave = feed.subscribe(() => topicsRef.current, () => l.refresh());
     l.refresh();
     return () => {
+      leave();
       l.stop();
       live.current = null;
     };
-    // The revision effect below refreshes; a new revision is not a new subject.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, enabled]);
-  useEffect(() => {
-    if (revision === seen.current) return;
-    seen.current = revision;
-    live.current?.refresh();
-  }, [revision]);
+  }, [key, enabled, feed]);
   const [refresh] = useState(() => () => live.current?.refresh());
   return { ...state, refresh };
 }

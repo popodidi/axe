@@ -43,6 +43,7 @@ import { viewKey } from "./diff";
 import { routineSummaries, serviceLogFrom, serviceSummaries, sortGoals } from "./ops-lists";
 import { DEFAULT_RUNS_LIMIT, mergeRuns, sortAsks } from "./runs-list";
 import { selectTasks, tasksListFetchKey } from "./tasks-list";
+import { TOPIC_PACE_MS, viewsOf } from "./topics";
 import type {
   AxeTransport,
   BlobMetaSnapshot,
@@ -417,6 +418,7 @@ export class AxeDataHub {
     stats: number;
   };
   private readonly coalesceMs: number;
+  private readonly topicPaceMs: number;
   private readonly lingerMs: number;
   private readonly maxUnobservedChats: number;
   private readonly maxUnobservedSearches: number;
@@ -492,6 +494,9 @@ export class AxeDataHub {
 
   // Timers
   private touchTimers = new Map<string, { handle: unknown; force: boolean; scope: TouchScope }>();
+  /** Topic reads waiting for their pace, and when each kind last ran. */
+  private follows = new Map<ViewSpec["kind"], unknown>();
+  private followedAt = new Map<ViewSpec["kind"], number>();
   private pendingRefs = new Set<string>();
   private refBatchTimer: unknown = null;
   private refInFlight = new Set<string>();
@@ -506,6 +511,7 @@ export class AxeDataHub {
     this.principal = opts.principal ?? "owner";
     this.freshMs = { ...DEFAULT_FRESH_MS, ...opts.freshMs };
     this.coalesceMs = opts.coalesceMs ?? DEFAULT_COALESCE_MS;
+    this.topicPaceMs = opts.topicPaceMs ?? TOPIC_PACE_MS;
     this.lingerMs = opts.lingerMs ?? DEFAULT_LINGER_MS;
     this.maxUnobservedChats = opts.maxUnobservedChats ?? 20;
     this.maxUnobservedSearches = opts.maxUnobservedSearches ?? 10;
@@ -1041,10 +1047,7 @@ export class AxeDataHub {
       return;
     }
     if (scope === "services") {
-      this.refreshCanvasViews((s) => s.kind === "services.list", force);
-      // Nodes report service status every few seconds: a log tail refetches
-      // once stale instead of on every report.
-      this.refreshCanvasViews((s) => s.kind === "service.logs", false);
+      this.refreshCanvasViews((s) => s.kind === "services.list" || s.kind === "service.logs", force);
       return;
     }
     if (scope === "goals") {
@@ -1202,6 +1205,61 @@ export class AxeDataHub {
 
   // ---- Live Events (from WS) ---------------------------------------------
 
+  /**
+   * Reads the views of `kind` again for a topic: a burst once, and at most
+   * once every `topicPaceMs`. Those out of sight are stale at once.
+   */
+  private follow(kind: ViewSpec["kind"]): void {
+    this.reread(kind, false);
+    if (this.follows.has(kind)) return;
+    const since = this.clock.now() - (this.followedAt.get(kind) ?? -Infinity);
+    const delay = Math.max(this.coalesceMs, this.topicPaceMs - since);
+    const run = () => {
+      this.follows.delete(kind);
+      if (this.disposed || !this.connected) return;
+      this.followedAt.set(kind, this.clock.now());
+      this.reread(kind, true);
+    };
+    if (delay <= 0) run();
+    else this.follows.set(kind, this.clock.setTimeout(run, delay));
+  }
+
+  /**
+   * Marks the unwatched views of `kind` stale and, with `load`, fetches the
+   * watched ones; one whose answer is on its way is read again after it, so a
+   * slow read under steady changes still lands.
+   */
+  private reread(kind: ViewSpec["kind"], load: boolean): void {
+    const each = (slice: { refCount: number; updatedAt: number; inFlight: InFlight | null }, fetch: () => Promise<unknown>) => {
+      if (slice.refCount <= 0 || (load && slice.inFlight)) this.markStale(slice);
+      else if (load) void fetch();
+    };
+    switch (kind) {
+      case "bots.list":
+        return each(this.botsList, () => this.fetchBotsList(true));
+      case "nodes.list":
+        return each(this.nodesList, () => this.fetchNodesList(true));
+      case "runtimes.list":
+        return each(this.runtimesSlice, () => this.fetchRuntimes(true));
+      case "form.detail":
+        for (const rec of this.forms.values()) each(rec, () => this.fetchForm(rec.formId, true));
+        return;
+      case "node.stt":
+        for (const slice of this.nodeSttMap.values()) each(slice, () => this.fetchNodeStt(slice.node, true));
+        return;
+      case "search.resources":
+        for (const slice of this.resourceSearches.values()) each(slice, () => this.fetchResourceSearch(slice, true));
+        return;
+      default:
+        for (const slice of this.canvasViews.values()) {
+          if (slice.spec.kind !== kind) continue;
+          // Every node samples: a chart reads again once stale (`freshMs.nodes`).
+          if (kind !== "node.metrics") each(slice, () => this.fetchCanvasView(slice.spec, true));
+          else if (load && slice.refCount > 0) void this.fetchCanvasView(slice.spec, false);
+        }
+    }
+  }
+
   /** Applies a live WebSocket event (or `resync`) atomically to the store. */
   applyEvent(e: HubEvent): void {
     if (this.disposed) return;
@@ -1220,69 +1278,7 @@ export class AxeDataHub {
         if (!this.connected) return;
         if (e.seq <= this.lastTopicSeq) return;
         this.lastTopicSeq = e.seq;
-        const wildcard = e.topics.includes("*");
-        if (wildcard || e.topics.includes("bots")) {
-          if (this.botsList.refCount > 0) this.touch("bots", { force: true });
-          else this.markStale(this.botsList);
-        }
-        if (wildcard || e.topics.includes("node")) {
-          if (this.nodesList.refCount > 0) this.touch("nodes", { force: true });
-          else this.markStale(this.nodesList);
-          for (const slice of this.nodeSttMap.values()) {
-            if (slice.refCount > 0) this.touch({ kind: "node.stt", node: slice.node }, { force: true });
-            else this.markStale(slice);
-          }
-        }
-        // Samples arrive every few seconds, on `node_samples` (`CAP.nodeSamples`) or, from
-        // a server without it, on `node`: metrics refetch once stale (`freshMs.nodes`).
-        if (wildcard || e.topics.includes("node") || e.topics.includes("node_samples")) {
-          this.refreshCanvasViews((s) => s.kind === "node.metrics", false);
-        }
-        if (wildcard || e.topics.includes("runtimes")) {
-          if (this.runtimesSlice.refCount > 0) this.touch("runtimes", { force: true });
-          else this.markStale(this.runtimesSlice);
-        }
-        if (wildcard || e.topics.includes("forms")) {
-          for (const rec of this.forms.values()) {
-            if (rec.refCount > 0) this.touch({ kind: "form.detail", formId: rec.formId }, { force: true });
-            else this.markStale(rec);
-          }
-        }
-        if (wildcard || e.topics.some((t) => t === "bots" || t === "tasks" || t === "docs" || t === "blobs")) {
-          this.invalidateResourceSearches();
-        }
-        if (wildcard || e.topics.includes("docs")) {
-          this.touch("docs", { force: true });
-        }
-        if (wildcard || e.topics.includes("blobs")) {
-          this.touch("blobs", { force: true });
-        }
-        if (wildcard || e.topics.includes("tasks") || e.topics.includes("activity")) {
-          this.touch("tasks", { force: true });
-          this.touch("stats", { force: true });
-        }
-        if (wildcard || e.topics.includes("tunnels")) {
-          this.touch("tunnels", { force: true });
-        }
-        // Runs start, report activity and end through task and bot topics.
-        const botTopic = e.topics.some((t) => t === "bots" || t.startsWith("bot:"));
-        if (wildcard || botTopic || e.topics.includes("tasks") || e.topics.includes("activity")) {
-          this.touch("runs", { force: true });
-        }
-        // Asks are escalations (tasks) and bot cards (a bot's messages).
-        if (wildcard || botTopic || e.topics.includes("tasks")) {
-          this.touch("asks", { force: true });
-        }
-        if (wildcard || e.topics.includes("services")) {
-          this.touch("services", { force: true });
-        }
-        if (wildcard || e.topics.includes("goals")) {
-          this.touch("goals", { force: true });
-        }
-        // A routine edit names no topic (every topic); a firing creates a task.
-        if (wildcard || e.topics.includes("tasks")) {
-          this.touch("routines", { force: true });
-        }
+        for (const kind of viewsOf(e.topics)) this.follow(kind);
         return;
       }
       case "message": {
@@ -4576,6 +4572,9 @@ export class AxeDataHub {
   private clearTimers(): void {
     for (const t of this.touchTimers.values()) this.clock.clearTimeout(t.handle);
     this.touchTimers.clear();
+    for (const h of this.follows.values()) this.clock.clearTimeout(h);
+    this.follows.clear();
+    this.followedAt.clear();
     if (this.refBatchTimer !== null) {
       this.clock.clearTimeout(this.refBatchTimer);
       this.refBatchTimer = null;

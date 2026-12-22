@@ -30,8 +30,8 @@ import { taskListAnswer, tasks as fixtureTasks } from "./fixtures";
 // with the shared transport mocks (@axe-os/ui/testing: HttpMock,
 // EventStreamMock), and the page's clock is Playwright's, paused: time moves
 // only when a step advances the Scheduler, which fires the page's timers
-// (the 250 ms pending delay, the 15 s write timeout, the 3 s pairing poll,
-// the 5 s poll while the stream is down, its 3 s reopen, the 1 s clock) and
+// (the 250 ms pending delay, the 15 s write timeout, the feed's 1 s pace,
+// the 15 s poll while the stream is down, its 3 s reopen, the 1 s clock) and
 // the held replies in one order. An independent model predicts the card
 // after every step: its state chip, the toggles' values, busy and spinner,
 // the note, the pairing link's time left and the stream status; once the
@@ -67,8 +67,6 @@ type Model = {
   note: { text: string | RegExp; error: boolean } | null;
   /** The pairing link's expiry (virtual ms), when the card holds one. */
   link: number | null;
-  /** When the card started polling a pairing channel. */
-  pairingSince: number | null;
   /** The change stream is down (the endpoint answers 503). */
   down: boolean;
 };
@@ -81,8 +79,9 @@ const config = mbtConfig({ cases: 40, seed: 5 });
 const T0 = Date.parse("2026-12-15T09:00:00Z");
 const PENDING_MS = 250;
 const TIMEOUT_MS = 15000;
-const PAIRING_POLL_MS = 3000;
-const DOWN_POLL_MS = 5000;
+/** poll() while the stream is down (`POLL_FLOOR_MS`), and the feed's pace (`PACE_MS`). */
+const DOWN_POLL_MS = 15_000;
+const PACE_MS = 1000;
 const REOPEN_MS = 3000;
 const LINK_MS = 600000;
 const BOT = "ops-bot";
@@ -141,13 +140,8 @@ const errorNote = (f: HttpFault): RegExp =>
 
 /** The card read the server: it shows it. */
 function read(m: Model) {
-  const was = m.seen?.state;
   m.seen = m.server && { ...m.server };
-  if (m.seen?.state === "pairing" && was !== "pairing") m.pairingSince = m.now;
-  if (m.seen?.state !== "pairing") {
-    m.pairingSince = null;
-    m.link = null;
-  }
+  if (m.seen?.state !== "pairing") m.link = null;
 }
 /** A read that catches the card up recovers the last unread change. */
 function catchUp(m: Model, cov: Coverage) {
@@ -183,14 +177,10 @@ function elapse(m: Model, ms: number, cov: Coverage) {
     }
   }
   if (m.stale) {
-    const pairingPoll = m.seen?.state === "pairing" && m.pairingSince !== null && ticks(m.now, end, PAIRING_POLL_MS, m.pairingSince);
-    const downPoll = m.down && ticks(m.now, end, DOWN_POLL_MS);
-    if (pairingPoll || downPoll) {
+    if (m.down && ticks(m.now, end, DOWN_POLL_MS)) {
       m.now = end;
       catchUp(m, cov);
     }
-  } else if (m.seen?.state === "pairing" && m.pairingSince !== null && ticks(m.now, end, PAIRING_POLL_MS, m.pairingSince)) {
-    read(m);
   }
   m.now = end;
 }
@@ -259,7 +249,7 @@ async function check(m: Model, r: Real) {
     cov.invariant("link_time_left");
   }
 
-  await expect(liveDot(page)).toHaveAttribute("title", m.down ? "Reconnecting · polling 5s" : "Live · SSE");
+  await expect(liveDot(page)).toHaveAttribute("title", m.down ? "Reconnecting · polling 15s" : "Live · SSE");
   cov.invariant("stream_status_honest");
 
   // The model's server is the mock's (writes commit exactly when predicted).
@@ -383,9 +373,15 @@ class OtherClient extends Step {
 }
 
 /** A server change, then its change event with a stream fault. */
-async function push(m: Model, { page, sse, srv, cov }: Real, fault: StreamFault, change: (c: Ch) => Ch) {
+async function push(m: Model, { page, sse, srv, sched, cov }: Real, fault: StreamFault, change: (c: Ch) => Ch) {
   m.server = change(m.server!);
   srv.ch = change(srv.ch!);
+  // The read follows the change within its pace.
+  const paced = async () => {
+    await sched.advance(PACE_MS);
+    elapse(m, PACE_MS, cov);
+    catchUp(m, cov);
+  };
   const opened = sse.opened;
   const told = sse.deliver(fault, [
     { event: "change", data: `{"seq":${sse.opened * 1000 + 1}}` },
@@ -395,7 +391,7 @@ async function push(m: Model, { page, sse, srv, cov }: Real, fault: StreamFault,
     // EventSource reconnects by itself; the stream reopening reloads.
     await expect.poll(() => sse.opened).toBeGreaterThan(opened);
     await expect(liveDot(page)).toHaveAttribute("title", "Live · SSE");
-    catchUp(m, cov);
+    await paced();
     cov.fault("sse_disconnect", true);
     return;
   }
@@ -405,7 +401,7 @@ async function push(m: Model, { page, sse, srv, cov }: Real, fault: StreamFault,
     return;
   }
   if (told) {
-    catchUp(m, cov);
+    await paced();
     cov.fault(`sse_${fault}`, true);
   } else {
     m.stale = m.stale ?? fault;
@@ -413,7 +409,7 @@ async function push(m: Model, { page, sse, srv, cov }: Real, fault: StreamFault,
 }
 
 async function goneDown(m: Model, page: Page) {
-  await expect(liveDot(page)).toHaveAttribute("title", "Reconnecting · polling 5s");
+  await expect(liveDot(page)).toHaveAttribute("title", "Reconnecting · polling 15s");
   m.down = true;
 }
 
@@ -688,7 +684,6 @@ test(`telegram card matches its model over ${config.cases} seeded sequences (see
             write: null,
             note: null,
             link: null,
-            pairingSince: server?.state === "pairing" ? 0 : null,
             down: false,
           };
           const context = await browser.newContext({

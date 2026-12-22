@@ -83,5 +83,7 @@ only the parameters it owns (`viewParams`): switching views keeps only
 `?server=`, and another view's or an unknown parameter is dropped. The
 static export has one page, so `axe server` (`crates/axe-server/src/web.rs`)
 and `server.mjs` serve it for every view path. Live data comes
-from the server's change stream, with polling while disconnected; refreshes
+from the server's change stream: each read (`useLive`) names the topics it
+follows (`lib/topics.ts`), and one 15 s poll stands in while disconnected
+([traffic rules](../docs/user/guides/development.md#traffic-rules)); refreshes
 keep content, selection and scroll.

@@ -17,6 +17,7 @@ import {
   Th,
   Tooltip,
 } from "../ui";
+import { useLive } from "../../lib/live-load";
 import { readError } from "../../lib/portal-write";
 import { CopyMenu, itemLink } from "./copy-actions";
 import { getJson, useStoreSession } from "../../lib/store";
@@ -44,40 +45,22 @@ import { StoreUnlock } from "./store-viewer";
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Fact } from "./side-pane";
 import styles from "./services.module.css";
 
-export type ServicesState = { rows: Service[] | null; error: string };
+/** `at`: when the rows were read (epoch seconds). */
+export type ServicesState = { rows: Service[] | null; at: number; error: string };
 
-// Polls every service every five seconds with one request in flight and
-// keeps stale data on errors.
+// Every service, read again when one changes or a node comes or goes; keeps
+// the last rows on errors.
 export function useServices(base: string, enabled: boolean): ServicesState {
-  const [rows, setRows] = useState<Service[] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!enabled) return;
-    const c = new AbortController();
-    let busy = false;
-    const load = async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const rows = await getJson<Service[]>(base + "/api/services", { signal: c.signal });
-        if (!c.signal.aborted) {
-          setRows(rows);
-          setError("");
-        }
-      } catch (e) {
-        if (!c.signal.aborted) setError(readError(e));
-      } finally {
-        busy = false;
-      }
-    };
-    void load();
-    const timer = setInterval(load, 5000);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [base, enabled]);
-  return { rows, error };
+  const { value, error } = useLive<Pick<ServicesState, "at"> & { rows: Service[] }>(
+    async (signal) => ({
+      rows: await getJson<Service[]>(base + "/api/services", { signal }),
+      at: Math.floor(Date.now() / 1000),
+    }),
+    base,
+    ["services", "node"],
+    enabled,
+  );
+  return { rows: value?.rows ?? null, at: value?.at ?? 0, error };
 }
 
 function StateLabel({ s }: { s: Service }) {
@@ -92,7 +75,7 @@ function StateLabel({ s }: { s: Service }) {
 }
 
 export function ServiceList({
-  state: { rows, error },
+  state: { rows, at, error },
   params,
   now,
   onOpen,
@@ -156,7 +139,7 @@ export function ServiceList({
             />
           )}
           {byNode(filtered || []).map(({ node, services }) => {
-            const stale = Math.max(...services.map((s) => staleFor(s, secs) ?? 0));
+            const stale = Math.max(...services.map((s) => staleFor(s, secs, at) ?? 0));
             return (
               <section
                 key={node ?? ""}
@@ -249,7 +232,7 @@ type Logs = { text?: string; unavailable?: string };
 export function ServicePane({
   base,
   id,
-  state: { rows },
+  state: { rows, at },
   now,
   onClose,
 }: {
@@ -289,7 +272,7 @@ export function ServicePane({
       ) : (
         <>
           <Trouble s={s} />
-          <Facts items={serviceFacts(s, secs)} />
+          <Facts items={serviceFacts(s, secs, at)} />
           <ServiceLogs base={base} s={s} />
         </>
       )}
@@ -311,8 +294,8 @@ function Trouble({ s }: { s: Service }) {
   );
 }
 
-function serviceFacts(s: Service, now: number): Fact[] {
-  const stale = staleFor(s, now);
+function serviceFacts(s: Service, now: number, at: number): Fact[] {
+  const stale = staleFor(s, now, at);
   const time = (at?: string) => (at ? new Date(at).toLocaleString() : "—");
   const facts: Fact[] = [
     { label: "Owner", value: serviceOwner(s) },

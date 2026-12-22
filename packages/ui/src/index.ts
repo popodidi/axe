@@ -128,6 +128,7 @@ export {
   type RunMeta,
   type Runtime,
 } from "./lib/run-meta";
+export { poll, POLL_FLOOR_MS } from "./lib/poll";
 export {
   antigravity as parseAntigravityTranscript,
   buildTranscript,

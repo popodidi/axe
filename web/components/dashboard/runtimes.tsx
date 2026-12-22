@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { useLive } from "../../lib/live-load";
 import {
   addChoices,
   display,
@@ -45,34 +46,17 @@ import { nodeStatus, nodeTitle, type NodeView } from "../../lib/nodes";
 import stats from "./stats.module.css";
 import styles from "./runtimes.module.css";
 
-/** How often the view refetches: logins and installs finish on the node. */
-const REFRESH_MS = 5000;
-/** How often while a runtime just added is not ready to sign in yet (the
- * node's report lists it, or its CLI finishes installing, within seconds). */
-const WAITING_MS = 1000;
-
 const write = portalWrite;
 
-function useRuntimes(base: string, node: string | null, enabled = true, waiting = false) {
-  const [state, setState] = useState<{ data?: RuntimesView; error?: string } | null>(null);
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (!enabled) return;
-    const c = new AbortController();
-    const load = () =>
-      getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal: c.signal })
-        .then((data) => setState({ data }))
-        .catch((e) => {
-          if (!c.signal.aborted) setState((s) => ({ data: s?.data, error: String(e) }));
-        });
-    void load();
-    const timer = setInterval(load, waiting ? WAITING_MS : REFRESH_MS);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [base, node, tick, enabled, waiting]);
-  return { state, reload: useCallback(() => setTick((n) => n + 1), []) };
+/** Logins and installs finish on the node, whose report says so at once. */
+function useRuntimes(base: string, node: string | null, enabled = true) {
+  const { value, error, refresh } = useLive<RuntimesView>(
+    (signal) => getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal }),
+    `${base} ${node}`,
+    ["runtimes", "node"],
+    enabled,
+  );
+  return { state: value || error ? { data: value ?? undefined, error: error || undefined } : null, reload: refresh };
 }
 
 /** The enrolled nodes (`GET /api/nodes`, not removed); none while `skip`. */
@@ -504,7 +488,7 @@ export function Runtimes({
   const offline = !!group && !group.node.connected;
   // A runtime just added, until it can sign in (its login opens then).
   const [added, setAdded] = useState<string | null>(null);
-  const { state, reload } = useRuntimes(base, at, !offline, !!added);
+  const { state, reload } = useRuntimes(base, at, !offline);
   // Outcomes go to the app-wide toast stack (errors assertively).
   const toast = useToast();
   const copy = useCopy();

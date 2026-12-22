@@ -59,11 +59,11 @@ function Meter({ text, children }: { text: string; children: ReactNode }) {
 }
 export type GoalListData = { goals: Goal[] | null; error: string };
 /** Every goal with its 7-day spend; reloads on every server change. */
-export function useGoals(base: string, enabled: boolean, revision: number): GoalListData {
+export function useGoals(base: string, enabled: boolean): GoalListData {
   const live = useLive<Goal[]>(
     (signal) => get<Goal[]>(base + "/api/goals", signal),
     base,
-    revision,
+    ["goals", "tasks"],
     enabled,
   );
   return { goals: live.value, error: live.error };
@@ -186,14 +186,12 @@ type Detail = { goal: GoalDetail; trajectory: GoalEvent[] };
 export function GoalPane({
   base,
   name,
-  revision,
   selectedTask,
   onClose,
   onOpenTask,
 }: {
   base: string;
   name: string;
-  revision: number;
   /** The task open in the right-hand detail pane, if any. */
   selectedTask: string | null;
   onClose: () => void;
@@ -210,7 +208,7 @@ export function GoalPane({
       return { goal, trajectory: trajectory.reverse() };
     },
     `${base} ${name}`,
-    revision,
+    ["goals", "tasks"],
   );
   const detail = live.value;
   const error = live.error;

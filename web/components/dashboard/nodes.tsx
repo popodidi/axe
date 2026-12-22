@@ -73,11 +73,6 @@ import { onNode, type RuntimesView } from "../../lib/runtimes";
 import stats from "./stats.module.css";
 import styles from "./nodes.module.css";
 
-/** How often the fleet is read again besides server changes: last seen moves on its own. */
-const REFRESH_MS = 15000;
-/** How often each node's runtimes are read again (logins finish on the node). */
-const RUNTIMES_MS = 10000;
-
 export type Fleet = {
   nodes: NodeView[] | null;
   server: ServerLevels | null;
@@ -86,19 +81,14 @@ export type Fleet = {
 };
 
 /** The enrolled nodes (`GET /api/nodes`) and the server's levels, read again on each change. */
-export function useFleet(base: string, enabled: boolean, revision: number): Fleet {
+export function useFleet(base: string, enabled: boolean): Fleet {
   const live = useLive(
     (signal) => getJson<unknown>(`${base}/api/nodes`, { signal }).then(nodeList),
     base,
-    revision,
+    ["node", "bots"],
     enabled,
   );
   const { refresh } = live;
-  useEffect(() => {
-    if (!enabled) return;
-    const t = setInterval(refresh, REFRESH_MS);
-    return () => clearInterval(t);
-  }, [enabled, refresh]);
   const [server, setServer] = useState<ServerLevels | null>(null);
   useEffect(() => {
     if (!enabled) return;
@@ -112,46 +102,40 @@ export function useFleet(base: string, enabled: boolean, revision: number): Flee
 }
 
 /** Each bot's allowed node ids in order, by bot name (`GET /api/bots`): Tasks and Rules read them; null while loading. */
-export function useBotNodes(base: string, enabled: boolean, revision: number): Map<string, string[]> | null {
+export function useBotNodes(base: string, enabled: boolean): Map<string, string[]> | null {
   const live = useLive(
     (signal) =>
       getJson<unknown>(`${base}/api/bots`, { signal }).then((v) =>
         botNodes(Array.isArray(v) ? (v as Parameters<typeof botNodes>[0] & object) : []),
       ),
     base,
-    revision,
+    ["bots", "node"],
     enabled,
   );
   return live.value;
 }
 
-/** Each node's runtimes (`GET /api/runtimes?node=`), by node name, read again every few seconds. */
+/** Each node's runtimes (`GET /api/runtimes?node=`), by node name. */
 export function useNodeRuntimes(base: string, names: string[], enabled = true): Record<string, RuntimesView | undefined> {
-  const [views, setViews] = useState<Record<string, RuntimesView | undefined>>({});
-  const key = names.join(",");
-  useEffect(() => {
-    if (!enabled || !key) return;
-    const c = new AbortController();
-    const load = () =>
-      Promise.all(
-        key.split(",").map((n) =>
-          getJson<RuntimesView>(`${base}${onNode("/api/runtimes", n)}`, { signal: c.signal }).then(
-            (v) => [n, v && typeof v === "object" ? v : undefined] as const,
-            () => [n, undefined] as const,
+  const { value } = useLive<Record<string, RuntimesView | undefined>>(
+    async (signal) =>
+      Object.fromEntries(
+        await Promise.all(
+          names.map((n) =>
+            getJson<RuntimesView>(`${base}${onNode("/api/runtimes", n)}`, { signal }).then(
+              (v) => [n, v && typeof v === "object" ? v : undefined] as const,
+              () => [n, undefined] as const,
+            ),
           ),
         ),
-      ).then((pairs) => {
-        if (!c.signal.aborted) setViews(Object.fromEntries(pairs));
-      });
-    void load();
-    const t = setInterval(load, RUNTIMES_MS);
-    return () => {
-      c.abort();
-      clearInterval(t);
-    };
-  }, [base, key, enabled]);
-  return views;
+      ),
+    `${base} ${names.join(",")}`,
+    ["runtimes", "node"],
+    enabled && names.length > 0,
+  );
+  return value ?? NO_VIEWS;
 }
+const NO_VIEWS: Record<string, RuntimesView | undefined> = {};
 
 /** A node's state as the shared badge: text always, colour second. */
 export function NodeState({ node }: { node: NodeView }) {
@@ -548,25 +532,14 @@ const tabOf = (p: NodeParams) => {
   return i < 0 ? 0 : i;
 };
 
-/** Node `name`'s last hour of samples (`GET /api/node/metrics?range=1h&node=`), read again every few seconds. */
+/** Node `name`'s last hour of samples (`GET /api/node/metrics?range=1h&node=`), read again as samples arrive. */
 function useNodeHour(base: string, name: string) {
-  const [state, setState] = useState<{ data?: NodeSeries; error?: string } | null>(null);
-  useEffect(() => {
-    const c = new AbortController();
-    const load = () =>
-      getJson<NodeSeries>(`${base}/api/node/metrics?range=1h&node=${encodeURIComponent(name)}`, { signal: c.signal })
-        .then((data) => setState({ data }))
-        .catch((e) => {
-          if (!c.signal.aborted) setState((s) => ({ data: s?.data, error: readError(e) }));
-        });
-    void load();
-    const t = setInterval(load, REFRESH_MS);
-    return () => {
-      c.abort();
-      clearInterval(t);
-    };
-  }, [base, name]);
-  return state;
+  const { value, error } = useLive<NodeSeries>(
+    (signal) => getJson<NodeSeries>(`${base}/api/node/metrics?range=1h&node=${encodeURIComponent(name)}`, { signal }),
+    `${base} ${name}`,
+    ["node_samples"],
+  );
+  return value || error ? { data: value ?? undefined, error: error || undefined } : null;
 }
 
 /** One glance cell: label and value, the last hour as a filled sparkline against capacity, then of what. */

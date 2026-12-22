@@ -18,7 +18,7 @@ function browser() {
   function tab(id: string, visible = true) {
     const listeners: (() => void)[] = [];
     let mine: Channel | null = null;
-    const tab = { visible, changes: 0, status: [] as StreamStatus[], stop: () => {} };
+    const tab = { visible, changes: 0, topics: [] as string[][], status: [] as StreamStatus[], stop: () => {} };
     const env: Env = {
       id,
       channel: () => {
@@ -34,16 +34,21 @@ function browser() {
         return c;
       },
       source: () => {
-        const change: (() => void)[] = [];
+        const change: ((e: { data?: unknown }) => void)[] = [];
         const s = {
           readyState: 0,
           onopen: null as (() => void) | null,
           onerror: null as (() => void) | null,
           closed: false,
-          addEventListener: (_: "change", f: () => void) => change.push(f),
+          addEventListener: (_: "change", f: (e: { data?: unknown }) => void) => void change.push(f),
           close: () => (s.closed = true),
-          fire: (t: string) =>
-            t === "open" ? s.onopen?.() : t === "error" ? s.onerror?.() : change.forEach((f) => f()),
+          /** `topics`: what a change names; without them, as a server that names none. */
+          fire: (t: string, topics?: string[]) =>
+            t === "open"
+              ? s.onopen?.()
+              : t === "error"
+                ? s.onerror?.()
+                : change.forEach((f) => f({ data: JSON.stringify({ seq: 1, topics }) })),
         };
         sources.push(s);
         return s;
@@ -56,7 +61,10 @@ function browser() {
     };
     tab.stop = shareStream(
       "/api/stream",
-      () => tab.changes++,
+      (topics) => {
+        tab.changes++;
+        tab.topics.push(topics);
+      },
       (s) => tab.status.push(s),
       env,
     );

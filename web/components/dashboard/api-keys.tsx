@@ -49,8 +49,7 @@ const when = (t: string | null) => (t ? localDateTime(Date.parse(t)) : "–");
  * row's button never changes, so no column moves). Outcomes are toasts. The
  * same as `axe token list|create|revoke` (`GET/POST/DELETE /api/tokens`).
  */
-export function ApiKeys({ base, revision }: { base: string; revision: number }) {
-  const [tick, setTick] = useState(0);
+export function ApiKeys({ base }: { base: string }) {
   const live = useLive<Listing>(
     async (signal) => {
       const v = await getJson<Partial<Listing>>(`${base}/api/tokens`, {
@@ -63,7 +62,7 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
       };
     },
     base,
-    revision + tick,
+    ["*"],
   );
   const [minting, setMinting] = useState(false);
   const [label, setLabel] = useState("");
@@ -104,7 +103,7 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
       setMintError(errorText(e));
     } finally {
       setBusy(false);
-      setTick((n) => n + 1);
+      live.refresh();
     }
   };
   const closeMint = () => setMinting(false);
@@ -118,7 +117,7 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
           : `Revoked ${kindName(t.kind).toLowerCase()} ${t.label ?? t.id}.`,
       );
     } finally {
-      setTick((n) => n + 1);
+      live.refresh();
     }
   };
   const target = revoking;
