@@ -114,9 +114,6 @@ impl Topics {
         self.add(t);
         self
     }
-    pub fn is_all(&self) -> bool {
-        self.all
-    }
     pub fn iter(&self) -> impl Iterator<Item = &Topic> {
         self.set.iter()
     }

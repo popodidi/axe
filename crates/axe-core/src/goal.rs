@@ -43,20 +43,6 @@ CREATE INDEX IF NOT EXISTS goal_events_goal ON goal_events(goal_id, id);
 pub const STATES: [&str; 5] = ["proposed", "active", "paused", "done", "dropped"];
 /// Trajectory event kinds, written with `axe goal record`.
 pub const TRAJECTORY_KINDS: [&str; 5] = ["hypothesis", "test", "verdict", "observation", "note"];
-/// Audit event kinds, written by the server on each change.
-pub const AUDIT_KINDS: [&str; 11] = [
-    "proposed",
-    "activated",
-    "intent",
-    "budget",
-    "deadline",
-    "join",
-    "leave",
-    "state",
-    "project",
-    "rename",
-    "labels",
-];
 pub const INTENT_CAP: usize = 16 * 1024;
 pub const RECORD_CAP: usize = 16 * 1024;
 /// Trajectory events `axe goal show` lists.

@@ -564,12 +564,6 @@ pub fn resume_prompt(id: i64) -> String {
     Prompts::render(&Prompts::default().resume, id, "")
 }
 
-/// Built-in text appended to the prompt of the run that follows a drain
-/// abort (`[prompts] interrupted`).
-pub fn interrupted_notice() -> String {
-    Prompts::default().interrupted
-}
-
 impl Dispatcher {
     pub fn new(cfg: Config, store: Store) -> Self {
         let url = store.client.base().to_string();

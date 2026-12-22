@@ -37,8 +37,6 @@ pub const FAILED: &str = "[voice message, transcription failed";
 pub const MAX_AUDIO_SECS: f64 = 300.0;
 /// Largest voice file read (Telegram bots download at most 20 MB).
 pub const MAX_AUDIO_BYTES: usize = 20 << 20;
-/// How long one engine run may take before it is killed.
-pub const ENGINE_TIMEOUT: Duration = Duration::from_secs(120);
 /// The rate the engine reads.
 pub const RATE: u32 = 16_000;
 
