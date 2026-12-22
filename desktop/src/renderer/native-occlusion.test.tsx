@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Native canvas panes (browser, store component) stay attached unless
+ * Native canvas panes (browser, store widget) stay attached unless
  * something really covers the canvas, and come back after Main drops their
  * views on a client reconnect (task 4205: an `axe.browser` pane stuck on
  * "Browser view paused" with only the side chat and a node banner showing).
@@ -9,13 +9,13 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasBoxHost, PaneInstance } from "../shared/canvas/contract";
 import { OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
-import type { ComponentEvent, ComponentPaneState } from "../shared/component-sandbox";
+import type { WidgetEvent, WidgetPaneState } from "../shared/widget-sandbox";
 import { FakeMic, MockApi } from "../test/mock-api";
 import { eventually, settle } from "../test/render";
 import type { AxeApi } from "../shared/ipc";
 import { AxeContext } from "./api";
 import { App } from "./app";
-import { GeneratedComponentPane } from "./canvas/presets/generated-component-pane";
+import { GeneratedWidgetPane } from "./canvas/presets/generated-widget-pane";
 import { createHud } from "./hud-store";
 import { dispatchAppLink } from "./link-router";
 import { overlayCoversCanvas } from "./native-occlusion";
@@ -183,13 +183,13 @@ describe("native pane occlusion", () => {
     expect(api.browserViews.get(paneId)?.attached).toBe(true);
   });
 
-  it("remounts a store component pane whose view Main evicted", async () => {
+  it("remounts a store widget pane whose view Main evicted", async () => {
     const workspace = createWorkspaceStore();
     expect(workspace.getState().registry.registerStore(OPS_PULSE_CONTRACT_FIXTURE).ok).toBe(true);
-    const listeners = new Set<(ev: ComponentEvent) => void>();
-    const state = (paneId: string): ComponentPaneState => ({
+    const listeners = new Set<(ev: WidgetEvent) => void>();
+    const state = (paneId: string): WidgetPaneState => ({
       paneId,
-      componentId: OPS_PULSE_CONTRACT_FIXTURE.id,
+      widgetId: OPS_PULSE_CONTRACT_FIXTURE.id,
       version: OPS_PULSE_CONTRACT_FIXTURE.version,
       status: "ready",
       error: null,
@@ -202,15 +202,15 @@ describe("native pane occlusion", () => {
       pausedSubscriptions: 0,
       blockedEvents: [],
     });
-    const componentMount = vi.fn(async (paneId: string) => ({ ok: true as const, value: state(paneId) }));
-    const componentDestroy = vi.fn();
+    const widgetMount = vi.fn(async (paneId: string) => ({ ok: true as const, value: state(paneId) }));
+    const widgetDestroy = vi.fn();
     const api = {
-      componentMount,
-      componentDestroy,
-      componentSetBounds: vi.fn(),
-      componentUpdateEnv: vi.fn(),
-      componentUpdateConfig: vi.fn(),
-      onComponentEvent: (cb: (ev: ComponentEvent) => void) => {
+      widgetMount,
+      widgetDestroy,
+      widgetSetBounds: vi.fn(),
+      widgetUpdateEnv: vi.fn(),
+      widgetUpdateConfig: vi.fn(),
+      onWidgetEvent: (cb: (ev: WidgetEvent) => void) => {
         listeners.add(cb);
         return () => void listeners.delete(cb);
       },
@@ -233,20 +233,20 @@ describe("native pane occlusion", () => {
       getState: () => undefined,
       setState: () => {},
     } as unknown as CanvasBoxHost;
-    const pane = { paneId: "pane_c", componentId: OPS_PULSE_CONTRACT_FIXTURE.id, version: OPS_PULSE_CONTRACT_FIXTURE.version } as PaneInstance;
+    const pane = { paneId: "pane_c", widgetId: OPS_PULSE_CONTRACT_FIXTURE.id, version: OPS_PULSE_CONTRACT_FIXTURE.version } as PaneInstance;
     render(
       <AxeContext.Provider value={api}>
         <WorkspaceContext.Provider value={workspace}>
-          <GeneratedComponentPane pane={pane} host={host} />
+          <GeneratedWidgetPane pane={pane} host={host} />
         </WorkspaceContext.Provider>
       </AxeContext.Provider>,
     );
-    await eventually(() => expect(componentMount).toHaveBeenCalledTimes(1));
-    const emit = (ev: ComponentEvent) => act(() => listeners.forEach((cb) => cb(ev)));
+    await eventually(() => expect(widgetMount).toHaveBeenCalledTimes(1));
+    const emit = (ev: WidgetEvent) => act(() => listeners.forEach((cb) => cb(ev)));
     emit({ type: "destroyed", paneId: "pane_c" });
     await settle();
-    expect(componentMount).toHaveBeenCalledTimes(1);
+    expect(widgetMount).toHaveBeenCalledTimes(1);
     emit({ type: "destroyed", paneId: "pane_c", evicted: true });
-    await eventually(() => expect(componentMount).toHaveBeenCalledTimes(2));
+    await eventually(() => expect(widgetMount).toHaveBeenCalledTimes(2));
   });
 });

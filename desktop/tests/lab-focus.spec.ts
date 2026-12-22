@@ -55,7 +55,7 @@ for (const by of ["enter", "click"] as const) {
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", initialForm!);
     await expect(page.locator('[data-testid="hud"] [data-placeholder="/ for commands · @ to reference"][data-composer-context="ops"]')).toBeVisible();
-    await expect(page.locator('[data-component-id="axe.chat"]')).toHaveCount(0);
+    await expect(page.locator('[data-widget-id="axe.chat"]')).toHaveCount(0);
 
     // Cmd/Ctrl + pick of cos opens cos in a NEW canvas tab with axe.chat, revealing canvas via side mode
     // while keeping the main chat on ops!
@@ -65,7 +65,7 @@ for (const by of ["enter", "click"] as const) {
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
     await expect(page.locator('[data-testid="hud"] [data-placeholder="/ for commands · @ to reference"][data-composer-context="ops"]')).toBeVisible();
-    await expect(page.locator('[data-component-id="axe.chat"]').last().locator('[data-placeholder="/ for commands · @ to reference"][data-composer-context="cos"]')).toBeVisible();
+    await expect(page.locator('[data-widget-id="axe.chat"]').last().locator('[data-placeholder="/ for commands · @ to reference"][data-composer-context="cos"]')).toBeVisible();
     await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { holding: Set<string>; release(): void } } }).lab.api;
       api.holding.delete("listMessages");
@@ -78,7 +78,7 @@ for (const by of ["enter", "click"] as const) {
     await pick(page, /Read-only/, by, "cos", true);
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
     await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(2);
-    await expect(page.locator('[data-component-id="axe.chat"]')).toHaveCount(2);
+    await expect(page.locator('[data-widget-id="axe.chat"]')).toHaveCount(2);
   });
 
   test(`⌘K by ${by}: a chat the HUD does not list yet renders in its new canvas tab once it arrives`, async ({ page }) => {
@@ -95,12 +95,12 @@ for (const by of ["enter", "click"] as const) {
     await openCmdk(page, "nothing");
     await pick(page, /^tn Bot/, by, "tn", true);
     await expect(page.getByTestId("cmdk")).toHaveCount(0);
-    await expect(page.locator('[data-component-id="axe.chat"]')).toBeVisible();
+    await expect(page.locator('[data-widget-id="axe.chat"]')).toBeVisible();
     await page.evaluate(() => {
       const api = (window as unknown as { lab: { api: { chats: { id: number }[]; emit(e: unknown): void } } }).lab.api;
       api.emit({ type: "chat_changed", chat_id: 9, chat: structuredClone(api.chats.find((c) => c.id === 9)) });
     });
-    await expect(page.locator('[data-component-id="axe.chat"] [data-placeholder="/ for commands · @ to reference"][data-composer-context="tn"]')).toBeVisible();
+    await expect(page.locator('[data-widget-id="axe.chat"] [data-placeholder="/ for commands · @ to reference"][data-composer-context="tn"]')).toBeVisible();
   });
 
   test(`⌘K by ${by}: plain thread pick opens thread in main chat; ${mod}+${by} opens thread in a new canvas tab`, async ({ page }) => {
@@ -109,10 +109,10 @@ for (const by of ["enter", "click"] as const) {
     await openCmdk(page, "message");
     await pick(page, /^Hello, I am cos/, by, "Hello");
     await expect(page.locator('[data-testid="hud"] [data-pane="thread"]')).toBeVisible();
-    await expect(page.locator('[data-component-id="axe.chat"]')).toHaveCount(0);
+    await expect(page.locator('[data-widget-id="axe.chat"]')).toHaveCount(0);
 
     await openCmdk(page, "message");
     await pick(page, /^Hello, I am cos/, by, "Hello", true);
-    await expect(page.locator('[data-component-id="axe.chat"] [data-pane="thread"]')).toBeVisible();
+    await expect(page.locator('[data-widget-id="axe.chat"] [data-pane="thread"]')).toBeVisible();
   });
 }

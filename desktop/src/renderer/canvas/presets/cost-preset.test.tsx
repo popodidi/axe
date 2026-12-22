@@ -32,7 +32,7 @@ const DATA = {
 
 function setup(data: Record<string, unknown> | null = DATA, status: StatsCostSnapshot["status"] = "ready") {
   const store = createWorkspaceStore();
-  const opened = store.getState().openAutoSplitPane({ componentId: "axe.cost", bindings: {} });
+  const opened = store.getState().openAutoSplitPane({ widgetId: "axe.cost", bindings: {} });
   if (!opened.ok) throw new Error(opened.error.message);
   const paneId = opened.value.pane.paneId;
   const specs: ViewSpec[] = [];

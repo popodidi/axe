@@ -142,7 +142,7 @@ export function useCanvasBoxHost({
 
   return useMemo<CanvasBoxHost>(() => {
     const client = hubClientFor(api);
-    const entry = workspace.getState().registry.get(pane.componentId);
+    const entry = workspace.getState().registry.get(pane.widgetId);
     const trustTier = entry?.trustTier ?? 2;
 
     return {
@@ -242,5 +242,5 @@ export function useCanvasBoxHost({
         return () => void focusListenersRef.current.delete(cb);
       },
     };
-  }, [api, workspace, links, paneId, pane.componentId]);
+  }, [api, workspace, links, paneId, pane.widgetId]);
 }

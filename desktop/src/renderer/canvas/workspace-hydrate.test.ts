@@ -7,9 +7,9 @@ import { describe, expect, it } from "vitest";
 import { collectPaneIds } from "../../shared/canvas/split-tree";
 import { createWorkspaceStore } from "../workspace-store";
 
-const pane = (paneId: string, componentId: string, bindings: Record<string, unknown>) => ({
+const pane = (paneId: string, widgetId: string, bindings: Record<string, unknown>) => ({
   paneId,
-  componentId,
+  widgetId,
   version: "1.0.0",
   configRev: 1,
   bindings,
@@ -82,6 +82,22 @@ describe("canvas hydrate with a missing pane target", () => {
     expect(t1.focusedPaneId).toBe("pane_1");
     expect(t1.zoomedPaneId).toBeNull();
     expect(s.tabs[1].panes.pane_3.bindings).toEqual({ taskId: 8 });
+  });
+
+  it("restores panes saved before the widget rename under `componentId`", () => {
+    const legacy = structuredClone(saved) as unknown as { tabs: { panes: Record<string, Record<string, unknown>> }[] };
+    for (const tab of legacy.tabs) {
+      for (const p of Object.values(tab.panes)) {
+        p.componentId = p.widgetId;
+        delete p.widgetId;
+      }
+    }
+    const ws = createWorkspaceStore();
+    ws.getState().hydrate(legacy);
+    const s = ws.getState();
+    expect(Object.keys(s.tabs[0].panes).sort()).toEqual(["pane_1", "pane_2"]);
+    expect(s.tabs[1].panes.pane_3.widgetId).toBe("axe.task");
+    expect(JSON.stringify(ws.getState().serialize())).not.toContain("componentId");
   });
 
   it("round-trips a 2-pane split and 2 tabs through serialize", () => {

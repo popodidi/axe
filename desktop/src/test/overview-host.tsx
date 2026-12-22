@@ -23,7 +23,7 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 }
 
 export function mountOverview(
-  componentId: string,
+  widgetId: string,
   Preset: ComponentType<{ pane: PaneInstance; host: CanvasBoxHost }>,
   respond: (spec: ViewSpec) => unknown,
   config: Record<string, unknown> = {},
@@ -31,7 +31,7 @@ export function mountOverview(
   const api = new MockApi();
   const hud = createHud({ form: "side", chatId: 1 });
   const store = createWorkspaceStore();
-  const opened = store.getState().openAutoSplitPane({ componentId, bindings: {}, config });
+  const opened = store.getState().openAutoSplitPane({ widgetId, bindings: {}, config });
   if (!opened.ok) throw new Error(opened.error.message);
   const paneId = opened.value.pane.paneId;
   const specs: ViewSpec[] = [];

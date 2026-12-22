@@ -1,7 +1,7 @@
 /**
- * `axe-component://sandbox/tokens.css`: the Quiet tokens Desktop itself uses
+ * `axe-widget://sandbox/tokens.css`: the Quiet tokens Desktop itself uses
  * (`@axe-os/ui` brand + accent tokens, inlined at build time) plus a thin
- * sandbox base, so a Tier-2 component inherits Desktop's surfaces, text
+ * sandbox base, so a Tier-2 widget inherits Desktop's surfaces, text
  * tones, radii and spacing in both themes without bundling its own CSS.
  * The bootstrap sets `data-theme` on `<html>`, which the tokens key on.
  */

@@ -14,7 +14,7 @@ import {
   type DispatchOutcome,
   type OpenControlPlaneOptions,
   type OpenOverviewOptions,
-  type OverviewComponentId,
+  type OverviewWidgetId,
 } from "../link-router";
 import { useConnection } from "../use-connection";
 import { useWorkspaceStore } from "../workspace-store";
@@ -23,7 +23,7 @@ export type LinkDispatcher = {
   openLink(target: string, opts?: AppLinkOptions): Promise<DispatchOutcome>;
   openControlPlane(opts?: OpenControlPlaneOptions): Promise<DispatchOutcome>;
   /** Focuses or opens a bundled overview pane (`axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals`). */
-  openOverview(componentId: OverviewComponentId, opts?: OpenOverviewOptions): DispatchOutcome;
+  openOverview(widgetId: OverviewWidgetId, opts?: OpenOverviewOptions): DispatchOutcome;
   originPaneId: string | null;
 };
 
@@ -71,8 +71,8 @@ export function LinkDispatchProvider({
   );
 
   const openOverview = useCallback(
-    (componentId: OverviewComponentId, opts: OpenOverviewOptions = {}) =>
-      dispatchOverview({ workspace, hud }, componentId, { originPaneId: opts.originPaneId ?? originPaneId, ...opts }),
+    (widgetId: OverviewWidgetId, opts: OpenOverviewOptions = {}) =>
+      dispatchOverview({ workspace, hud }, widgetId, { originPaneId: opts.originPaneId ?? originPaneId, ...opts }),
     [workspace, hud, originPaneId],
   );
 

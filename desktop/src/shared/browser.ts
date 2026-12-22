@@ -12,7 +12,7 @@ export type BrowserBounds = {
 
 /**
  * Corner radius (DIP) of a canvas pane's native `WebContentsView` (web pages
- * and generated components). Native views draw over the DOM, so the pane's CSS
+ * and generated widgets). Native views draw over the DOM, so the pane's CSS
  * rim cannot clip them: Main rounds the view itself and the renderer insets its
  * slot inside the rim. Must equal `--canvas-native-radius` in desktop-tokens.css.
  */

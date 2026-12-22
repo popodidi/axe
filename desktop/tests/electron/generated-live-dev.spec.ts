@@ -1,5 +1,5 @@
 /**
- * Electron check of the Tier-2 live dev loop (canvas components plan PR 4):
+ * Electron check of the Tier-2 live dev loop (canvas widgets plan PR 4):
  * - the sandbox page loads Desktop's Quiet `tokens.css` and follows the theme;
  * - republishing a bundle at the same semver shows "Update available" in the
  *   pane header, and the pill (or ↻ Reload) remounts onto the new bundle;
@@ -20,7 +20,7 @@ import { axeBinary, LocalAxe } from "./axe-server";
 import { sandboxEval } from "./sandbox";
 
 const axe = new LocalAxe();
-const MANIFEST_PATH = "components/live-pulse/manifest.json";
+const MANIFEST_PATH = "widgets/live-pulse/manifest.json";
 const MANIFEST_REF = `doc:${MANIFEST_PATH}`;
 
 function rc(...args: string[]) {
@@ -50,7 +50,7 @@ function publish(entryRef: string) {
   writeFileSync(
     f,
     JSON.stringify({
-      schemaVersion: "canvas.component.v1",
+      schemaVersion: "canvas.widget.v1",
       id: "live-pulse",
       version: "1.0.0",
       source: "store",
@@ -120,7 +120,7 @@ function inspect(paneId: string): Record<string, unknown> {
   return JSON.parse(r.out) as Record<string, unknown>;
 }
 
-test("hot-remounts a store component on a new bundle and reports sandbox diagnostics", async () => {
+test("hot-remounts a store widget on a new bundle and reports sandbox diagnostics", async () => {
   test.setTimeout(180_000);
   const first = await uploadBundle(bundle(1));
   publish(first);
@@ -154,7 +154,7 @@ test("hot-remounts a store component on a new bundle and reports sandbox diagnos
     const notNow = page.getByRole("button", { name: "Not now" });
     if (await notNow.isVisible().catch(() => false)) await notNow.click();
 
-    const opened = rc("do", "workspace.pane.open", "component=live-pulse", `manifest=${MANIFEST_REF}`, "waitReady=true", "--json");
+    const opened = rc("do", "workspace.pane.open", "widget=live-pulse", `manifest=${MANIFEST_REF}`, "waitReady=true", "--json");
     expect(opened.ok, opened.err).toBe(true);
     const paneId = (JSON.parse(opened.out) as { paneId: string }).paneId;
     await expect.poll(() => sandboxEval<string>(app, `document.getElementById("build")?.textContent ?? ""`), { timeout: 15_000 }).toBe("Build 1");
@@ -164,7 +164,7 @@ test("hot-remounts a store component on a new bundle and reports sandbox diagnos
     expect(await sandboxEval<string>(app, `getComputedStyle(document.documentElement).getPropertyValue("--text-primary").trim()`)).toBe("#f5f6f8");
     expect(inspect(paneId)).toMatchObject({ status: "ready", error: null, entryRef: first, blockedEvents: [] });
     const header = page.getByTestId(`pane-header-${paneId}`);
-    await expect(header.getByRole("button", { name: "Reload component" })).toBeVisible();
+    await expect(header.getByRole("button", { name: "Reload widget" })).toBeVisible();
     await page.waitForTimeout(400);
     shot("01-dark-pane");
 
@@ -195,7 +195,7 @@ test("hot-remounts a store component on a new bundle and reports sandbox diagnos
 
     // Fix in the store, then ↻ Reload picks it up.
     publish(second);
-    await header.getByRole("button", { name: "Reload component" }).click();
+    await header.getByRole("button", { name: "Reload widget" }).click();
     await expect.poll(() => sandboxEval<string>(app, `document.getElementById("build")?.textContent ?? ""`), { timeout: 15_000 }).toBe("Build 2");
     expect(inspect(paneId)).toMatchObject({ status: "ready", error: null, entryRef: second });
 

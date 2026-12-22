@@ -19,7 +19,7 @@ import type {
   PaneInstance,
   ResourceOpenRef,
 } from "../../shared/canvas/contract";
-import { storeComponentIdFromPath } from "../../shared/canvas/store-components";
+import { storeWidgetIdFromPath } from "../../shared/canvas/store-widgets";
 import { useAxe } from "../api";
 import { LinkDispatchProvider } from "../canvas/link-context";
 import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "../canvas/pane-header-slot";
@@ -52,7 +52,7 @@ function badgeToTone(tone?: PaneBadge["tone"]): Tone {
   }
 }
 
-function componentIdFor(item: PreviewModalItem): string {
+function widgetIdFor(item: PreviewModalItem): string {
   switch (item.kind) {
     case "doc":
       return "axe.doc";
@@ -234,7 +234,7 @@ function PreviewPresetBody({
 
   const [pane, setPane] = useState<PaneInstance>(() => ({
     paneId,
-    componentId: componentIdFor(item),
+    widgetId: widgetIdFor(item),
     version: "1.0.0",
     configRev: 1,
     bindings: initialBindingsFor(item),
@@ -560,8 +560,8 @@ export function PreviewModal({
         ? (liveBrowserUrl?.paneId === paneId ? liveBrowserUrl.url : item.target)
         : item.target;
   const promoteName = item.kind === "blob" ? item.name : undefined;
-  // A store component manifest promotes to the mounted component, not its JSON.
-  const promotesComponent = item.kind === "doc" && !item.version && storeComponentIdFromPath(item.path) !== null;
+  // A store widget manifest promotes to the mounted widget, not its JSON.
+  const promotesWidget = item.kind === "doc" && !item.version && storeWidgetIdFromPath(item.path) !== null;
 
   return (
     <div
@@ -635,8 +635,8 @@ export function PreviewModal({
                     className={styles.actionBtn}
                     data-testid="preview-open-pane"
                     aria-label="Open in pane"
-                    title={promotesComponent ? "Open this component in a canvas pane" : "Open in canvas pane"}
-                    data-component={promotesComponent || undefined}
+                    title={promotesWidget ? "Open this widget in a canvas pane" : "Open in canvas pane"}
+                    data-widget={promotesWidget || undefined}
                     onClick={() => onPromotePane(promoteTarget, promoteName ? { name: promoteName } : undefined)}
                   >
                     <SplitRightIcon className={styles.actionIcon} />
@@ -647,7 +647,7 @@ export function PreviewModal({
                     className={styles.actionBtn}
                     data-testid="preview-open-tab"
                     aria-label="Open in new tab"
-                    title={promotesComponent ? "Open this component in a new canvas tab" : "Open in new canvas tab"}
+                    title={promotesWidget ? "Open this widget in a new canvas tab" : "Open in new canvas tab"}
                     onClick={() => onPromoteNewTab(promoteTarget, promoteName ? { name: promoteName } : undefined)}
                   >
                     <OpenInTabIcon className={styles.actionIcon} />

@@ -79,13 +79,13 @@ async function seedAndOpenDocs(page: Page, width = 1440, height = 900) {
 
       const ws = lab.workspace.getState();
       const pyRes = ws.splitPaneManual({
-        componentId: "axe.doc",
+        widgetId: "axe.doc",
         bindings: { path: "tools/scheduler_panel.py" },
         position: "replace",
         focus: true,
       });
       const mdRes = ws.splitPaneManual({
-        componentId: "axe.doc",
+        widgetId: "axe.doc",
         bindings: { path: "guides/release-checklist.md" },
         position: "right",
         focus: false,

@@ -1,5 +1,5 @@
 /**
- * Bundled `axe.cost` preset (`canvas.component.v1`, Tier 1, read-only in v1).
+ * Bundled `axe.cost` preset (`canvas.widget.v1`, Tier 1, read-only in v1).
  *
  * Spend over a time range (24h, 7d, 30d) from the data hub's `stats.cost`
  * (`GET /api/stats/cost`): the estimated total with runs and finished tasks,

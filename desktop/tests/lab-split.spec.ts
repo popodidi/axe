@@ -33,7 +33,7 @@ type LabHandle = {
       root: unknown;
       focusedPaneId: string | null;
       zoomedPaneId: string | null;
-      panes: Record<string, { paneId: string; componentId: string; bindings: Record<string, unknown> }>;
+      panes: Record<string, { paneId: string; widgetId: string; bindings: Record<string, unknown> }>;
       toggleZoom: (paneId?: string | null) => void;
     };
   };
@@ -156,7 +156,7 @@ test("empty canvas ⌘K hint opens search (Click, Enter, Space), fills first pan
   await expect(taskOpt).toBeVisible();
   await expect(taskOpt).toHaveAttribute("data-kind", "task");
   await taskOpt.click();
-  await expect(page.locator('[data-component-id="axe.task"]')).toHaveCount(1);
+  await expect(page.locator('[data-widget-id="axe.task"]')).toHaveCount(1);
   await expect(page.getByTestId("canvas-empty-hint")).toHaveCount(0);
 
   // Close last pane -> hint reappears.
