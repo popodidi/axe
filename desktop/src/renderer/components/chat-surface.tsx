@@ -474,8 +474,13 @@ const MessageList = memo(function MessageList({
     // They rise into place while the lane glides to them; a burst (more
     // arriving mid-glide) is one glide, anchored on its first message.
     setEntering((e) => new Set([...(active ? e : []), ...fresh.map((m) => m.id)]));
-    // One's own send anchors on itself (what came before it is passed).
-    if (mine) burst.current = null;
+    // One's own send anchors on itself (what came before it is passed). A
+    // scroll from before it whose event is still to come is passed too: it is
+    // not the reader taking over from this glide.
+    if (mine) {
+      burst.current = null;
+      lastTop.current = el.scrollTop;
+    }
     burst.current ??= (!mine && firstUnseen.current) || fresh[0].id;
     firstUnseen.current = null;
     setUnseen(0);
