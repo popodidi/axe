@@ -135,14 +135,13 @@ repos: Array<string> | null,
 labels?: Array<string>, 
 /**
  * The bot's retro card settings (`bots.retro`): the stored ones, else
- * the defaults. `None` from servers that predate per-bot retros.
+ * the defaults.
  */
-retro?: RetroConfig, 
+retro: RetroConfig, 
 /**
- * The bot's session rotation settings ([`Rotation`]). `None` from
- * servers that predate per-bot rotation.
+ * The bot's session rotation settings ([`Rotation`]).
  */
-rotation?: Rotation, 
+rotation: Rotation, 
 /**
  * Derived: the next different target in the rule naming it after
  * [`Bot::agent`] ([`crate::rule::first_targets`]). `None`: none.
