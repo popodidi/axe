@@ -1073,7 +1073,6 @@ agents = ["linger"]
 harness = "codex"
 cmd = ["sh", "-c", "\"$AXE_BIN\" task wait \"$AXE_TASK\" --for 1h --note later; echo '{{\"type\":\"turn.completed\"}}'; sleep 300 & wait"]
 [agents.open]
-harness = "codex"
 cmd = ["sh", "-c", "echo '{{\"type\":\"turn.completed\"}}'; sleep 300 & wait"]
 "#,
             ws = ws.display(),
@@ -1087,11 +1086,36 @@ cmd = ["sh", "-c", "echo '{{\"type\":\"turn.completed\"}}'; sleep 300 & wait"]
     let open = add_pinned(&mut conn, "o", Some("open"));
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     let mut worker = srv.dispatcher(&[], &[("AXE_SETTLE_GRACE_SECONDS", "1")]);
-    let run = poll("the handed-back run to end", || {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let run = loop {
         let runs: Vec<Value> = srv.get("/api/runs?limit=10").as_array().unwrap().clone();
-        runs.into_iter()
+        if let Some(r) = runs
+            .into_iter()
             .find(|r| r["task_id"] == handed && !r["ended_at"].is_null())
-    });
+        {
+            break r;
+        }
+        if Instant::now() > deadline {
+            let logs: Vec<String> = std::fs::read_dir(dir.path().join("logs"))
+                .unwrap()
+                .map(|e| {
+                    let p = e.unwrap().path();
+                    format!(
+                        "{}: {}",
+                        p.display(),
+                        std::fs::read_to_string(&p).unwrap_or_default()
+                    )
+                })
+                .collect();
+            let log = axe_log(&srv, handed, &[]);
+            let out = worker.stop();
+            panic!(
+                "run not ended\n{log}\n{logs:#?}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
     assert_eq!(
         (&run["end_reason"], &run["exit_code"]),
         (&Value::from("settled"), &Value::Null),
