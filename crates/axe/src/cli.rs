@@ -840,11 +840,6 @@ pub(crate) enum TaskCmd {
         #[arg(long, default_value_t = 60)]
         timeout: u64,
     },
-    /// Claim the oldest ready task; exits 1 if none
-    Claim {
-        #[arg(long)]
-        by: String,
-    },
 }
 
 #[derive(Subcommand)]
@@ -11103,13 +11098,6 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
                 body(approve)?,
             )?;
         }
-        TaskCmd::Claim { by } => {
-            let v: Value = client().send("POST", "/api/claim", json!({ "by": by }))?;
-            match v["task"]["id"].as_i64() {
-                Some(id) => println!("{id}"),
-                None => std::process::exit(1),
-            }
-        }
     }
     Ok(())
 }
@@ -11790,7 +11778,6 @@ mod tests {
         &["protect", "7", "--note", "merge"],
         &["protect", "7", "--clear"],
         &["abort", "7", "--run", "3", "--timeout", "5"],
-        &["claim", "--by", "me"],
     ];
 
     fn parse(args: &[&str]) -> Result<Cmd, clap::Error> {

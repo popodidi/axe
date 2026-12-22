@@ -677,10 +677,9 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     assert_eq!(blocked.lines().count(), 3, "{blocked}");
 
     // Independent tasks are claimed; dependents are not.
-    assert_eq!(id(srv.ok(&["task", "claim", "--by", "w1"])), a);
-    assert_eq!(id(srv.ok(&["task", "claim", "--by", "w2"])), b);
-    let none = srv.run(&["task", "claim", "--by", "w3"]);
-    assert_eq!(none.status.code(), Some(1));
+    assert_eq!(srv.claim("w1"), Some(a));
+    assert_eq!(srv.claim("w2"), Some(b));
+    assert_eq!(srv.claim("w3"), None);
 
     // API errors: invalid ids, self edges, cycles, and unsafe active edits are 400s.
     let post = |path: &str, body: &str| -> (u16, String) {
@@ -775,9 +774,8 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     assert_eq!(t["owner"], common::OWNER);
     assert_eq!(t["waiting_on"], serde_json::json!([]));
     // Only D is ready: the hold on C is never claimed.
-    assert_eq!(id(srv.ok(&["task", "claim", "--by", "w4"])), d);
-    let none = srv.run(&["task", "claim", "--by", "w5"]);
-    assert_eq!(none.status.code(), Some(1));
+    assert_eq!(srv.claim("w4"), Some(d));
+    assert_eq!(srv.claim("w5"), None);
 
     // Explicitly resolve the hold; C is claimed exactly once.
     srv.ok(&[
@@ -793,20 +791,15 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     ]);
     let claimers: Vec<_> = (0..8)
         .map(|i| {
-            srv.cli(&["task", "claim", "--by", &format!("v{i}")])
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap()
+            let url = srv.url.clone();
+            std::thread::spawn(move || common::claim(&url, &format!("v{i}")))
         })
         .collect();
-    let won: Vec<String> = claimers
+    let won: Vec<i64> = claimers
         .into_iter()
-        .map(|ch| ch.wait_with_output().unwrap())
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8(o.stdout).unwrap())
+        .filter_map(|t| t.join().unwrap())
         .collect();
-    assert_eq!(won, [format!("{c}\n")]);
+    assert_eq!(won, [c]);
     let t = srv.get(&format!("/api/tasks/{c}"));
     assert_eq!(
         (t["state"].as_str(), t["runs"].as_i64()),

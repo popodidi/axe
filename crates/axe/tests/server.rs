@@ -218,7 +218,7 @@ fn cli_commands_match_pre_server_behavior() {
     )
     .unwrap();
 
-    assert_eq!(srv.ok(&["task", "claim", "--by", "me"]), "1\n");
+    assert_eq!(srv.claim("me"), Some(1));
     assert!(matches!(
         db::claim(&mut reference, &human, "me", None).unwrap(),
         Claim::Claimed(_)
@@ -235,9 +235,7 @@ fn cli_commands_match_pre_server_behavior() {
         },
     )
     .unwrap();
-    let none = srv.run(&["task", "claim", "--by", "me2"]);
-    assert_eq!(none.status.code(), Some(1), "{none:?}");
-    assert!(none.stdout.is_empty());
+    assert_eq!(srv.claim("me2"), None);
     assert!(matches!(
         db::claim(&mut reference, &human, "me2", None).unwrap(),
         Claim::None
@@ -553,25 +551,14 @@ fn concurrent_cli_claims_have_one_winner() {
         "--title",
         "t",
     ]);
-    let children: Vec<_> = (0..12)
+    let claims: Vec<_> = (0..12)
         .map(|i| {
-            srv.cli(&["task", "claim", "--by", &format!("c{i}")])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap()
+            let url = srv.url.clone();
+            std::thread::spawn(move || common::claim(&url, &format!("c{i}")))
         })
         .collect();
-    let outputs: Vec<_> = children
-        .into_iter()
-        .map(|c| c.wait_with_output().unwrap())
-        .collect();
-    let winners = outputs.iter().filter(|o| o.status.success()).count();
-    assert_eq!(winners, 1, "{outputs:?}");
-    assert!(outputs
-        .iter()
-        .filter(|o| !o.status.success())
-        .all(|o| o.status.code() == Some(1)));
+    let winners = claims.into_iter().filter_map(|c| c.join().unwrap()).count();
+    assert_eq!(winners, 1);
     let t = srv.get("/api/tasks/1");
     assert_eq!(t["runs"], 1);
     assert_eq!(t["state"], "in_progress");
