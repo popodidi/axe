@@ -98,6 +98,7 @@ if (state === "history") {
   t.title = "Hello, I am cos";
   api.say(t.id, "owner", "What is task:42 waiting on?");
   api.say(t.id, "bot:cos", "Review of the chat refs build.");
+  api.chats.find((c) => c.id === 1)!.thread_summary = { total: 1, unread: 0, working: 0 };
   for (let i = 0; i < 240; i++) api.say(1, i % 3 ? "bot:cos" : "owner", `Status note ${i}: the nightly build and its checks.`);
 }
 // `?state=buttons`: bot buttons (task 3755) in cos's chat: the owner's
