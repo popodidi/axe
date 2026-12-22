@@ -45,7 +45,7 @@ import {
   type ViewSnapshotFor,
   type ViewSpec,
 } from "@axe-os/data-hub";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BotSummary, Chat, ChatEditBody, ChatMessage, ChatSearchKind, FormState, NodeSummary, ResolvedRef, RuntimesView, SearchFacet, SearchItem, SearchKind, SttView } from "../shared/api-types";
 import type { AxeApi } from "../shared/ipc";
 import { CAP } from "../shared/protocol";
@@ -210,8 +210,8 @@ export class HubClient {
     }
   }
 
-  /** Subscribes to a deduplicated view by `ViewSpec`. */
-  subscribe(spec: ViewSpec, listener: () => void): () => void {
+  /** Subscribes to a deduplicated view by `ViewSpec`; `paused` when the listener starts out of sight. */
+  subscribe(spec: ViewSpec, listener: () => void, paused = false): () => void {
     const key = viewKey(spec);
     let entry = this.views.get(key);
     if (!entry) {
@@ -233,6 +233,8 @@ export class HubClient {
     }
     entry.refCount++;
     entry.listeners.add(listener);
+    if (paused) entry.pausedListeners.add(listener);
+    this.syncPaused(entry);
 
     return () => {
       const cur = this.views.get(key);
@@ -405,18 +407,32 @@ export function hubClientFor(api: AxeApi): HubClient {
   return c;
 }
 
+/** Whether the tree below is on screen. False inside a canvas pane out of sight
+ * (it stays mounted): its hub views pause and catch up once when shown. */
+export const HubActiveContext = createContext(true);
+export const useHubActive = () => useContext(HubActiveContext);
+
 /** Subscribes a React component to a bounded hub view via `useSyncExternalStore`. */
 export function useHubView<S extends ViewSpec>(spec: S | null): ViewSnapshotFor<S> | null {
   const api = useAxe();
   const client = hubClientFor(api);
+  const active = useHubActive();
+  const activeRef = useRef(active);
+  const listenerRef = useRef<(() => void) | null>(null);
 
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       if (!spec) return () => {};
-      return client.subscribe(spec, onStoreChange);
+      listenerRef.current = onStoreChange;
+      return client.subscribe(spec, onStoreChange, !activeRef.current);
     },
     [client, spec],
   );
+
+  useLayoutEffect(() => {
+    activeRef.current = active;
+    if (spec && listenerRef.current) client.setListenerPaused(spec, listenerRef.current, !active);
+  }, [active, client, spec]);
 
   const getSnapshot = useCallback((): ViewSnapshotFor<S> | null => {
     if (!spec) return null;
@@ -749,14 +765,15 @@ function useTopicsLive(): boolean {
 /** Subscribes to `bots.list` in the Main-hosted hub. When `poll` is true (empty server waiting for first bot) and the server lacks live topic frames, refreshes every 5 s. */
 export function useHubBots(enabled = true, poll = false) {
   const api = useAxe();
+  const active = useHubActive();
   const topicsLive = useTopicsLive();
   const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "bots.list" } : null), [enabled]);
   const snap = useHubView(spec) as BotsListSnapshot | null;
   useEffect(() => {
-    if (!enabled || !poll || topicsLive) return;
+    if (!active || !enabled || !poll || topicsLive) return;
     const t = setInterval(() => api.hubTouch("bots", { force: true }), 5000);
     return () => clearInterval(t);
-  }, [api, enabled, poll, topicsLive]);
+  }, [api, active, enabled, poll, topicsLive]);
   const refetch = useCallback(() => {
     api.hubTouch("bots", { force: true });
   }, [api]);
@@ -773,14 +790,15 @@ export function useHubBots(enabled = true, poll = false) {
 /** Subscribes to `nodes.list` in the Main-hosted hub; skips periodic polling when the server pushes live topic frames. */
 export function useHubNodes(enabled = true, pollMs: number | false = ONBOARDING_POLL_MS) {
   const api = useAxe();
+  const active = useHubActive();
   const topicsLive = useTopicsLive();
   const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "nodes.list" } : null), [enabled]);
   const snap = useHubView(spec) as NodesListSnapshot | null;
   useEffect(() => {
-    if (!enabled || !pollMs || topicsLive) return;
+    if (!active || !enabled || !pollMs || topicsLive) return;
     const t = setInterval(() => api.hubTouch("nodes", { force: true }), pollMs);
     return () => clearInterval(t);
-  }, [api, enabled, pollMs, topicsLive]);
+  }, [api, active, enabled, pollMs, topicsLive]);
   const refetch = useCallback(() => {
     api.hubTouch("nodes", { force: true });
   }, [api]);
@@ -797,14 +815,15 @@ export function useHubNodes(enabled = true, pollMs: number | false = ONBOARDING_
 /** Subscribes to `runtimes.list` in the Main-hosted hub; skips periodic polling when the server pushes live topic frames. */
 export function useHubRuntimes(enabled = true, pollMs: number | false = ONBOARDING_POLL_MS) {
   const api = useAxe();
+  const active = useHubActive();
   const topicsLive = useTopicsLive();
   const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "runtimes.list" } : null), [enabled]);
   const snap = useHubView(spec) as RuntimesListSnapshot | null;
   useEffect(() => {
-    if (!enabled || !pollMs || topicsLive) return;
+    if (!active || !enabled || !pollMs || topicsLive) return;
     const t = setInterval(() => api.hubTouch("runtimes", { force: true }), pollMs);
     return () => clearInterval(t);
-  }, [api, enabled, pollMs, topicsLive]);
+  }, [api, active, enabled, pollMs, topicsLive]);
   const refetch = useCallback(() => {
     api.hubTouch("runtimes", { force: true });
   }, [api]);
@@ -839,14 +858,15 @@ export function useHubForm(formId: string | null) {
 /** Subscribes to `node.stt` in the Main-hosted hub, polling while a model is downloading. */
 export function useHubNodeStt(node: string | null, pollMs = 1000) {
   const api = useAxe();
+  const active = useHubActive();
   const spec = useMemo<ViewSpec | null>(() => (node ? { kind: "node.stt", node } : null), [node]);
   const snap = useHubView(spec) as NodeSttSnapshot | null;
   const downloading = !!snap?.stt?.models.some((m) => m.status === "downloading");
   useEffect(() => {
-    if (!node || !downloading || !pollMs) return;
+    if (!active || !node || !downloading || !pollMs) return;
     const t = setInterval(() => api.hubTouch({ kind: "node.stt", node }, { force: true }), pollMs);
     return () => clearInterval(t);
-  }, [api, node, downloading, pollMs]);
+  }, [api, active, node, downloading, pollMs]);
   const refetch = useCallback(() => {
     if (node) api.hubTouch({ kind: "node.stt", node }, { force: true });
   }, [api, node]);

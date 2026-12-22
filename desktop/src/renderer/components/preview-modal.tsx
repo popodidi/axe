@@ -392,12 +392,9 @@ function PreviewPresetBody({
           const listener = () => {
             onSnapshot(client.getSnapshot(spec), client.getRev(spec));
           };
-          const unsub = client.subscribe(spec, listener);
+          const unsub = client.subscribe(spec, listener, !stateRef.current.visible);
           const rec = { spec, listener, unsub };
           hubSubsRef.current.add(rec);
-          if (!stateRef.current.visible) {
-            client.setListenerPaused(spec, listener, true);
-          }
           onSnapshot(client.getSnapshot(spec), client.getRev(spec));
           return () => {
             if (!hubSubsRef.current.delete(rec)) return;

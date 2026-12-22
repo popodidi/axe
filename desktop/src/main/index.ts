@@ -308,7 +308,13 @@ app.whenReady().then(async () => {
   workspaces = new ProfileStateStore(join(userData, "workspaces.json"));
   uiStates = new ProfileStateStore(join(userData, "ui-state.json"), MAX_UI_STATE_BYTES);
   hub = new AxeDataHub({ transport: bridgeTransport(bridge), connected: false });
-  hubBridge = new HubIpcBridge({ hub, trace });
+  hubBridge = new HubIpcBridge({
+    hub,
+    trace,
+    onSuspended: (ownerId, hidden) => {
+      if (win && !win.isDestroyed() && win.webContents.id === ownerId) widgetViews?.setWindowHidden(hidden);
+    },
+  });
   // AXE_SERVER (development, the Electron end-to-end test): one profile
   // from the environment, kept in memory only.
   // Linux with no keyring (development, CI): an explicit opt-in to

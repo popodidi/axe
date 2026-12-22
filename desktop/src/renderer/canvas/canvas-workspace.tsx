@@ -29,6 +29,7 @@ import {
   DEFAULT_SPLIT_RATIO,
 } from "../../shared/canvas/split-tree";
 import { useAxe } from "../api";
+import { HubActiveContext } from "../hub-client";
 import { DotCanvas, reducedMotion as systemReducedMotion } from "../components/dot-canvas";
 import { HudContext, executeChatCommand, type Form, type HudStore } from "../hud-store";
 import { SHORTCUTS, matchTabNumberShortcut, shortcutKeycap } from "../../shared/shortcuts";
@@ -517,7 +518,9 @@ function PaneBox({
           </header>
           <div className={styles.body} data-pane-body="">
             <div className={styles.bodyInner}>
-              <PaneContent key={`${pane.paneId}:${pane.version}`} pane={pane} host={host} />
+              <HubActiveContext.Provider value={visible}>
+                <PaneContent key={`${pane.paneId}:${pane.version}`} pane={pane} host={host} />
+              </HubActiveContext.Provider>
             </div>
           </div>
         </section>

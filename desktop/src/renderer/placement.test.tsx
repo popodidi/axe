@@ -75,6 +75,27 @@ describe("bot placement in the status line", () => {
     expect(within(card).getAllByRole("listitem").map((li) => li.textContent)).toEqual(FULL.map((t) => t.replace(/now$/, "")));
   });
 
+  it("follows a node change with one read of the node list, and a sample with none", async () => {
+    const api = twoNodes();
+    mountApp(api);
+    await eventually(() => expect(screen.queryByTestId("bot-placement-now")?.textContent).toBe("onvm/claude-1livenow"));
+    const reads = () => api.calls.filter((c) => c.method === "listNodes").length;
+    const before = reads();
+    act(() => api.emit({ type: "topics_changed", seq: 1, topics: ["node_samples"] }));
+    api.nodes = api.nodes.map((n) => ({ ...n, connected: n.name === "mac" }));
+    const placement = api.placements.get("bot:cos")!;
+    api.placements.set("bot:cos", {
+      ...placement,
+      tuples: placement.tuples.map((x) => (x.node === "node:mac" ? { ...x, status: "live", chosen: x.tuple === "mac/claude-1" } : { ...x, status: "offline", chosen: false })),
+      chosen: "mac/claude-1",
+    });
+    act(() => {
+      for (const seq of [2, 3, 4]) api.emit({ type: "topics_changed", seq, topics: ["node"] });
+    });
+    await eventually(() => expect(screen.getByTestId("bot-placement-now").textContent).toBe("onmac/claude-1livenow"));
+    expect(reads()).toBe(before + 1);
+  });
+
   it("shows nothing for a bot on one node and asks nothing", async () => {
     const api = new MockApi();
     mountApp(api);

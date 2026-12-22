@@ -367,6 +367,7 @@ describe("WidgetViewManager", () => {
 
   it("enforces host-owned capabilities, hidden-pane pause, network/navigation blocking, live config, and crash/destroy cleanup", async () => {
     const hub = makeHub();
+    const getStats = vi.spyOn(hub["transport"] as Required<AxeTransport>, "getStats");
     const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
     const sha = sha256Hex(code);
     const events: WidgetEvent[] = [];
@@ -444,6 +445,19 @@ describe("WidgetViewManager", () => {
     mgr.setBounds("pane_1", { x: 10, y: 50, width: 400, height: 300 }, true);
     expect(mgr.inspect().views[0].pausedSubscriptions).toBe(0);
     expect(attachedViews.has(view)).toBe(true);
+
+    // So does hiding the window, and the widget is told nothing until it shows again.
+    const before = port.sent.length;
+    mgr.setWindowHidden(true);
+    expect(mgr.inspect().views[0].pausedSubscriptions).toBe(1);
+    getStats.mockClear();
+    hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["tasks"] });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(getStats).not.toHaveBeenCalled();
+    expect(port.sent).toHaveLength(before);
+    mgr.setWindowHidden(false);
+    expect(mgr.inspect().views[0].pausedSubscriptions).toBe(0);
+    expect(getStats).toHaveBeenCalledTimes(1);
 
     // Live config update delivered without remounting
     expect(mgr.updateConfig("pane_1", { configRev: 2, config: { since: "30d" }, bindings: {} })).toBe(true);

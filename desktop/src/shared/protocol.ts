@@ -20,6 +20,9 @@ export const CAP = {
   chatWs: "chat_ws_user",
   /** Opt-in multiplexed `topics_changed` frames on `/api/chat/ws?topics=1`. */
   topics: "chat_ws_topics",
+  /** `&node_samples=1` beside `topics=1`: CPU and memory samples come on their
+   * own topic `node_samples`, and `node` only on a change to the node list. */
+  nodeSamples: "node_samples_topic",
   threads: "chat_threads",
   press: "chat_press",
   voiceWebm: "chat_voice_webm",

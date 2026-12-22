@@ -6,6 +6,8 @@
  * - Monotonic `epoch` (bumped on profile/node reset and WS resync) + `liveSeq`
  *   guard so stale REST responses never overwrite newer WS deltas and late
  *   old-profile responses are dropped.
+ * - Paused views (`setPaused`): a view nobody can see keeps its data but
+ *   triggers no request, and catches up at most once when resumed.
  * - Stale-while-revalidate freshness + debounced `touch()` coalescing (`250 ms`).
  * - Observer-aware LRU eviction (`30 s` linger) for unbounded slices.
  * - Bounded view projections (`chats.summary`, `chats.search`, `chat.messages`,
@@ -156,6 +158,8 @@ type ResourceSearchSlice = {
 };
 
 type InFlight = {
+  /** A change arrived for an unobserved slice after this request left: its answer may predate it. */
+  missed?: boolean;
   epoch: number;
   startSeq: number;
   controller: AbortController;
@@ -373,8 +377,12 @@ function runLogBytes(lines: RunLogLine[]): number {
   return n;
 }
 
+/** `updatedAt` of loaded data that missed a change (0 means never loaded). */
+const STALE = -Infinity;
+
 type SubscriptionRecord = {
   id: number;
+  paused: boolean;
   spec: ViewSpec;
   rev: number;
   snapshot: ViewSnapshot;
@@ -849,7 +857,7 @@ export class AxeDataHub {
 
     // Re-seed refCounts for subscribed refs.batch views
     for (const sub of this.subs.values()) {
-      if (sub.spec.kind === "refs.batch") {
+      if (sub.spec.kind === "refs.batch" && !sub.paused) {
         for (const r of new Set(sub.spec.refs)) {
           const rec = this.ensureRef(r);
           rec.refCount++;
@@ -881,17 +889,21 @@ export class AxeDataHub {
   /**
    * Subscribes to a bounded view. Increments refCounts on underlying slice(s),
    * triggers lazy loading if cold or stale, and returns the initial snapshot,
-   * revision, and unsubscribe function.
+   * revision, unsubscribe function, and `setPaused` for a view that is out of
+   * sight: while paused it triggers no request (no topic, poll or refocus
+   * refresh), its data is kept, and changes known without a request still
+   * reach the listener. Resuming loads it once if it is stale or missed a change.
    */
   subscribe<S extends ViewSpec>(
     spec: S,
     listener: (snapshot: ViewSnapshotFor<S>, rev: number) => void,
-  ): { snapshot: ViewSnapshotFor<S>; rev: number; unsubscribe: () => void } {
+  ): { snapshot: ViewSnapshotFor<S>; rev: number; unsubscribe: () => void; setPaused: (paused: boolean) => void } {
     const id = this.nextSubId++;
     this.retainSpec(spec);
     const initial = this.project(spec);
     const rec: SubscriptionRecord = {
       id,
+      paused: false,
       spec,
       rev: 1,
       snapshot: initial,
@@ -912,7 +924,18 @@ export class AxeDataHub {
       rev: rec.rev,
       unsubscribe: () => {
         if (!this.subs.delete(id)) return;
-        this.releaseSpec(spec);
+        if (rec.paused) this.schedulePrune();
+        else this.releaseSpec(spec);
+      },
+      setPaused: (paused) => {
+        if (rec.paused === paused || !this.subs.has(id)) return;
+        rec.paused = paused;
+        if (paused) {
+          this.releaseSpec(spec, true);
+        } else {
+          this.retainSpec(spec);
+          if (this.connected) this.loadForSpec(spec, false);
+        }
       },
     };
   }
@@ -988,7 +1011,8 @@ export class AxeDataHub {
     }
     if (scope === "nodes") {
       void this.fetchNodesList(force);
-      this.refreshCanvasViews((s) => s.kind === "node.metrics", force);
+      // Charts keep their own freshness: a list reload never forces them.
+      this.refreshCanvasViews((s) => s.kind === "node.metrics", false);
       return;
     }
     if (scope === "runtimes") {
@@ -1171,6 +1195,11 @@ export class AxeDataHub {
         void this.fetchRunLog(slice.runId, "next");
       }
     }
+    // A paused view that never loaded (paused before the first connect, or
+    // cleared by a profile switch) loads once, so it has data when shown.
+    for (const sub of this.subs.values()) {
+      if (sub.paused && this.project(sub.spec).status === "idle") this.loadForSpec(sub.spec, false);
+    }
   }
 
   // ---- Live Events (from WS) ---------------------------------------------
@@ -1186,6 +1215,7 @@ export class AxeDataHub {
         if (this.connected) {
           this.refreshSubscribed(true);
         }
+        this.markUnobservedStale();
         return;
       }
       case "topics_changed": {
@@ -1195,21 +1225,29 @@ export class AxeDataHub {
         const wildcard = e.topics.includes("*");
         if (wildcard || e.topics.includes("bots")) {
           if (this.botsList.refCount > 0) this.touch("bots", { force: true });
+          else this.markStale(this.botsList);
         }
         if (wildcard || e.topics.includes("node")) {
           if (this.nodesList.refCount > 0) this.touch("nodes", { force: true });
-          // Samples arrive on this topic every few seconds: metrics refetch once stale (`freshMs.nodes`).
-          this.refreshCanvasViews((s) => s.kind === "node.metrics", false);
+          else this.markStale(this.nodesList);
           for (const slice of this.nodeSttMap.values()) {
             if (slice.refCount > 0) this.touch({ kind: "node.stt", node: slice.node }, { force: true });
+            else this.markStale(slice);
           }
+        }
+        // Samples arrive every few seconds, on `node_samples` (`CAP.nodeSamples`) or, from
+        // a server without it, on `node`: metrics refetch once stale (`freshMs.nodes`).
+        if (wildcard || e.topics.includes("node") || e.topics.includes("node_samples")) {
+          this.refreshCanvasViews((s) => s.kind === "node.metrics", false);
         }
         if (wildcard || e.topics.includes("runtimes")) {
           if (this.runtimesSlice.refCount > 0) this.touch("runtimes", { force: true });
+          else this.markStale(this.runtimesSlice);
         }
         if (wildcard || e.topics.includes("forms")) {
           for (const rec of this.forms.values()) {
             if (rec.refCount > 0) this.touch({ kind: "form.detail", formId: rec.formId }, { force: true });
+            else this.markStale(rec);
           }
         }
         if (wildcard || e.topics.some((t) => t === "bots" || t === "tasks" || t === "docs" || t === "blobs")) {
@@ -1316,7 +1354,7 @@ export class AxeDataHub {
           for (const mid of msgSlice.ids) this.messages.delete(mid);
           msgSlice.ids = [];
           msgSlice.rev++;
-          if (msgSlice.refCount === 0) this.messagesByChat.delete(e.chat_id);
+          if (msgSlice.refCount === 0 && !this.pausedSlices().has(msgSlice)) this.messagesByChat.delete(e.chat_id);
         }
         this.notifyChatsAndSearches();
         this.notifyMessages(e.chat_id);
@@ -2158,7 +2196,7 @@ export class AxeDataHub {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
-      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+      const loadedAt = this.settle(slice, controller);
 
       if (!res.ok) {
         // Keep cached list on background refresh failure; next trigger retries.
@@ -2200,7 +2238,7 @@ export class AxeDataHub {
       slice.names = nextNames;
       slice.status = "ready";
       slice.error = null;
-      slice.updatedAt = this.clock.now();
+      slice.updatedAt = loadedAt;
       slice.rev++;
       this.notifyBots();
     })();
@@ -2236,7 +2274,7 @@ export class AxeDataHub {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
-      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+      const loadedAt = this.settle(slice, controller);
 
       if (!res.ok) {
         if (slice.updatedAt === 0) {
@@ -2264,7 +2302,7 @@ export class AxeDataHub {
       slice.names = nextNames;
       slice.status = "ready";
       slice.error = null;
-      slice.updatedAt = this.clock.now();
+      slice.updatedAt = loadedAt;
       slice.rev++;
       this.notifyNodes();
     })();
@@ -2300,7 +2338,7 @@ export class AxeDataHub {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
-      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+      const loadedAt = this.settle(slice, controller);
 
       if (!res.ok) {
         if (slice.updatedAt === 0) {
@@ -2315,7 +2353,7 @@ export class AxeDataHub {
       slice.data = res.value;
       slice.status = "ready";
       slice.error = null;
-      slice.updatedAt = this.clock.now();
+      slice.updatedAt = loadedAt;
       slice.rev++;
       this.notifyRuntimes();
     })();
@@ -2351,7 +2389,7 @@ export class AxeDataHub {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
-      if (rec.inFlight?.controller === controller) rec.inFlight = null;
+      const loadedAt = this.settle(rec, controller);
 
       if (!res.ok) {
         if (rec.updatedAt === 0) {
@@ -2369,7 +2407,7 @@ export class AxeDataHub {
       }
       rec.status = "ready";
       rec.error = null;
-      rec.updatedAt = this.clock.now();
+      rec.updatedAt = loadedAt;
       rec.rev++;
       this.notifyForm(formId);
     })();
@@ -2405,7 +2443,7 @@ export class AxeDataHub {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
-      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+      const loadedAt = this.settle(slice, controller);
 
       if (!res.ok) {
         slice.status = "error";
@@ -2418,7 +2456,7 @@ export class AxeDataHub {
       slice.data = res.value;
       slice.status = "ready";
       slice.error = null;
-      slice.updatedAt = this.clock.now();
+      slice.updatedAt = loadedAt;
       slice.rev++;
       this.notifyNodeStt(node);
     })();
@@ -2944,7 +2982,8 @@ export class AxeDataHub {
     }
   }
 
-  private releaseSpec(spec: ViewSpec): void {
+  /** Drops one observer of `spec`; `keepLoading` lets a run log request already sent finish. */
+  private releaseSpec(spec: ViewSpec, keepLoading = false): void {
     const now = this.clock.now();
     switch (spec.kind) {
       case "chats.summary":
@@ -3044,7 +3083,7 @@ export class AxeDataHub {
           slice.refCount = Math.max(0, slice.refCount - 1);
           if (slice.refCount === 0) {
             this.clearRunLogTimer(slice);
-            if (slice.inFlight) {
+            if (slice.inFlight && !keepLoading) {
               slice.inFlight.controller.abort();
               slice.inFlight = null;
             }
@@ -3134,16 +3173,17 @@ export class AxeDataHub {
 
   /**
    * Observer-aware LRU eviction: evicts unobserved slices past `lingerMs` or
-   * exceeding per-slice unobserved caps. Never evicts observed slices.
+   * exceeding per-slice unobserved caps. Never evicts observed or paused slices.
    */
   prune(): void {
     const now = this.clock.now();
     let hasUnobservedRemaining = false;
+    const held = this.pausedSlices();
 
     // 1. Message slices
     const unobservedChats: MessagesSlice[] = [];
     for (const s of this.messagesByChat.values()) {
-      if (s.refCount > 0) continue;
+      if (s.refCount > 0 || held.has(s)) continue;
       if (s.lastUnobservedAt !== null && now - s.lastUnobservedAt >= this.lingerMs) {
         s.inFlight?.controller.abort();
         this.messagesByChat.delete(s.chatId);
@@ -3179,7 +3219,7 @@ export class AxeDataHub {
     // 2. Search slices
     const unobservedSearches: SearchSlice[] = [];
     for (const s of this.chatSearches.values()) {
-      if (s.refCount > 0) continue;
+      if (s.refCount > 0 || held.has(s)) continue;
       if (s.lastUnobservedAt !== null && now - s.lastUnobservedAt >= this.lingerMs) {
         s.inFlight?.controller.abort();
         this.chatSearches.delete(s.key);
@@ -3202,7 +3242,7 @@ export class AxeDataHub {
     // 2a. Scoped thread slices
     const unobservedThreads: ThreadSlice[] = [];
     for (const s of this.chatThreads.values()) {
-      if (s.refCount > 0) continue;
+      if (s.refCount > 0 || held.has(s)) continue;
       if (s.lastUnobservedAt !== null && now - s.lastUnobservedAt >= this.lingerMs) {
         s.inFlight?.controller.abort();
         this.chatThreads.delete(s.key);
@@ -3225,7 +3265,7 @@ export class AxeDataHub {
     // 2b. Resource search slices
     const unobservedResSearches: ResourceSearchSlice[] = [];
     for (const s of this.resourceSearches.values()) {
-      if (s.refCount > 0) continue;
+      if (s.refCount > 0 || held.has(s)) continue;
       if (s.lastUnobservedAt !== null && now - s.lastUnobservedAt >= this.lingerMs) {
         s.inFlight?.controller.abort();
         this.resourceSearches.delete(s.key);
@@ -3249,7 +3289,7 @@ export class AxeDataHub {
     const unobservedRefs: [string, RefRecord][] = [];
     for (const entry of this.refs.entries()) {
       const [key, rec] = entry;
-      if (rec.refCount > 0) continue;
+      if (rec.refCount > 0 || held.has(rec)) continue;
       if (rec.lastUnobservedAt !== null && now - rec.lastUnobservedAt >= this.lingerMs) {
         this.refs.delete(key);
       } else {
@@ -3268,7 +3308,7 @@ export class AxeDataHub {
     // 4. Forms
     const unobservedForms: FormRecord[] = [];
     for (const rec of this.forms.values()) {
-      if (rec.refCount > 0) continue;
+      if (rec.refCount > 0 || held.has(rec)) continue;
       if (rec.lastUnobservedAt !== null && now - rec.lastUnobservedAt >= this.lingerMs) {
         rec.inFlight?.controller.abort();
         this.forms.delete(rec.formId);
@@ -3291,7 +3331,7 @@ export class AxeDataHub {
     // 5. Node STT
     const unobservedNodeStt: NodeSttSlice[] = [];
     for (const slice of this.nodeSttMap.values()) {
-      if (slice.refCount > 0) continue;
+      if (slice.refCount > 0 || held.has(slice)) continue;
       if (slice.lastUnobservedAt !== null && now - slice.lastUnobservedAt >= this.lingerMs) {
         slice.inFlight?.controller.abort();
         this.nodeSttMap.delete(slice.node);
@@ -3314,7 +3354,7 @@ export class AxeDataHub {
     // 6. Canvas resource views
     const unobservedCanvas: CanvasViewSlice[] = [];
     for (const slice of this.canvasViews.values()) {
-      if (slice.refCount > 0) continue;
+      if (slice.refCount > 0 || held.has(slice)) continue;
       if (slice.lastUnobservedAt !== null && now - slice.lastUnobservedAt >= this.lingerMs) {
         slice.inFlight?.controller.abort();
         this.canvasViews.delete(slice.key);
@@ -3337,7 +3377,7 @@ export class AxeDataHub {
     // 7. Run log slices
     const unobservedRunLogs: RunLogSlice[] = [];
     for (const slice of this.runLogs.values()) {
-      if (slice.refCount > 0) continue;
+      if (slice.refCount > 0 || held.has(slice)) continue;
       if (slice.lastUnobservedAt !== null && now - slice.lastUnobservedAt >= this.lingerMs) {
         this.clearRunLogTimer(slice);
         slice.inFlight?.controller.abort();
@@ -4207,12 +4247,81 @@ export class AxeDataHub {
       if (!pred(slice.spec)) continue;
       if (slice.refCount > 0) {
         void this.fetchCanvasView(slice.spec, force);
-      } else {
-        // A lingering, unobserved view missed this change: the next
-        // subscriber fetches it again instead of reading it as fresh.
-        slice.updatedAt = 0;
+      } else if (force) {
+        this.markStale(slice);
       }
     }
+  }
+
+  /** An unobserved slice missed a change: whoever subscribes or resumes next
+   * fetches it again instead of reading it as fresh. */
+  private markStale(slice: { updatedAt: number; inFlight: InFlight | null }): void {
+    if (slice.updatedAt > 0) slice.updatedAt = STALE;
+    if (slice.inFlight) slice.inFlight.missed = true;
+  }
+
+  /** Clears `slice`'s request if it is `controller`'s, and returns the `updatedAt` its answer gets. */
+  private settle(slice: { inFlight: InFlight | null }, controller: AbortController): number {
+    const flight = slice.inFlight;
+    if (flight?.controller !== controller) return this.clock.now();
+    slice.inFlight = null;
+    return flight.missed ? STALE : this.clock.now();
+  }
+
+  /** Events were lost (`resync`): nothing unobserved counts as fresh. */
+  private markUnobservedStale(): void {
+    const slices = [
+      this.chatsList,
+      this.botsList,
+      this.nodesList,
+      this.runtimesSlice,
+      ...this.forms.values(),
+      ...this.nodeSttMap.values(),
+      ...this.messagesByChat.values(),
+      ...this.chatSearches.values(),
+      ...this.chatThreads.values(),
+      ...this.resourceSearches.values(),
+      ...this.canvasViews.values(),
+    ];
+    for (const slice of slices) if (slice.refCount === 0) this.markStale(slice);
+    for (const rec of this.refs.values()) if (rec.refCount === 0 && rec.updatedAt > 0) rec.updatedAt = STALE;
+  }
+
+  /** The slices paused views hold: never evicted, so their data is there on resume. */
+  private pausedSlices(): Set<object | undefined> {
+    const held = new Set<object | undefined>();
+    for (const { paused, spec } of this.subs.values()) {
+      if (!paused) continue;
+      switch (spec.kind) {
+        case "chats.search":
+          held.add(this.chatSearches.get(searchKey(spec.q, spec.limit, spec.chatKind ?? null)));
+          break;
+        case "chat.threads":
+          held.add(this.chatThreads.get(threadsKey(spec.parentChatId, spec.q ?? "", spec.archived ?? false, spec.limit)));
+          break;
+        case "search.resources":
+          held.add(this.resourceSearches.get(resourceSearchKey(spec)));
+          break;
+        case "chat.messages":
+          held.add(this.messagesByChat.get(spec.chatId));
+          break;
+        case "refs.batch":
+          for (const r of spec.refs) held.add(this.refs.get(r));
+          break;
+        case "form.detail":
+          held.add(this.forms.get(spec.formId));
+          break;
+        case "node.stt":
+          held.add(this.nodeSttMap.get(spec.node));
+          break;
+        case "run.log":
+          held.add(this.runLogs.get(spec.runId));
+          break;
+        default:
+          if (isCanvasResourceSpec(spec)) held.add(this.canvasViews.get(canvasKey(spec)));
+      }
+    }
+    return held;
   }
 
   private async fetchCanvasView(spec: CanvasResourceSpec, force: boolean): Promise<void> {
@@ -4353,12 +4462,12 @@ export class AxeDataHub {
     const promise = (async () => {
       const res = await call;
       if (this.disposed || epoch !== this.epoch || slice.inFlight?.controller !== controller) return;
-      slice.inFlight = null;
+      const loadedAt = this.settle(slice, controller);
       if (res.ok) {
         slice.data = res.value;
         slice.status = "ready";
         slice.error = null;
-        slice.updatedAt = this.clock.now();
+        slice.updatedAt = loadedAt;
         slice.rev++;
       } else {
         slice.status = "error";
@@ -4711,6 +4820,8 @@ export class AxeDataHub {
           const metaSlice = this.canvasViews.get(metaKey);
           if (metaSlice && metaSlice.refCount > 0) {
             void this.fetchCanvasView({ kind: "run.meta", runId }, true);
+          } else if (metaSlice) {
+            this.markStale(metaSlice);
           }
         }
 

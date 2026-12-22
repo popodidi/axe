@@ -5,13 +5,13 @@
  * when none is chosen) with its status, and on hover or keyboard focus a
  * card with every tuple it tries in order (task 4334). From
  * `GET /api/runtime-config?bot=` (`getPlacement`), read again when the
- * fleet's states change. A bot on one node shows nothing (single-node parity).
+ * fleet's states change and when its pane is shown again. A bot on one node shows nothing (single-node parity).
  */
 import { useEffect, useState } from "react";
 import { NodeChain, nodeIdOf, placementFrom, Tooltip, type ChainNode, type PlacementView } from "@axe-os/ui";
 import type { NodeSummary } from "../../shared/api-types";
 import { useAxe } from "../api";
-import { useHubBots, useHubNodes } from "../hub-client";
+import { useHubActive, useHubBots, useHubNodes } from "../hub-client";
 import { nodeTitleOf } from "../node-title";
 import styles from "./bot-placement.module.css";
 
@@ -34,6 +34,7 @@ export function chainOf(s: PlacementView, nodes: NodeSummary[] | undefined): Cha
 
 export function BotPlacement({ bot }: { bot: string }) {
   const api = useAxe();
+  const shown = useHubActive();
   const bots = useHubBots().data;
   const allowed = bots?.find((b) => b.name === bot)?.allowed_nodes ?? [];
   const multi = allowed.length > 1;
@@ -42,7 +43,7 @@ export function BotPlacement({ bot }: { bot: string }) {
   const fleetKey = (nodes ?? []).map((n) => `${n.name}:${n.state}:${n.connected}`).join(",");
   const [placement, setPlacement] = useState<{ bot: string; s: PlacementView | null } | null>(null);
   useEffect(() => {
-    if (!multi) return;
+    if (!multi || !shown) return;
     let live = true;
     const load = () =>
       void api.getPlacement({ bot }).then((r) => {
@@ -54,7 +55,7 @@ export function BotPlacement({ bot }: { bot: string }) {
       live = false;
       clearInterval(t);
     };
-  }, [api, bot, multi, fleetKey]);
+  }, [api, bot, multi, shown, fleetKey]);
   const s = placement?.bot === bot ? placement.s : null;
   if (!multi || !s || !s.tuples.length) return null;
   const chain = chainOf(s, nodes);
