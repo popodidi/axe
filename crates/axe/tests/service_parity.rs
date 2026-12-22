@@ -22,6 +22,7 @@ struct Db {
     blobs: axe_core::blob::Store,
     forms: axe_core::form::Forms,
     tunnels_domain: Option<String>,
+    cost: axe_core::usage::CostCache,
 }
 
 impl Db {
@@ -43,11 +44,15 @@ impl Db {
                 axe_core::remote::epoch(),
             ),
             tunnels_domain: tunnels_domain.map(String::from),
+            cost: Default::default(),
         }
     }
 }
 
 impl Host for Db {
+    fn cost_cache(&self) -> &axe_core::usage::CostCache {
+        &self.cost
+    }
     fn conn(&self, _read: bool) -> MutexGuard<'_, axe_core::Connection> {
         self.conn.lock().unwrap()
     }

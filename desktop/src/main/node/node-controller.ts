@@ -104,8 +104,10 @@ const { constants } = require("node:os");
 const [bin, ...args] = process.argv.slice(2);
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
-const child = spawn(bin, args, { stdio: "inherit", env });
+// Before the spawn: until then SIGUSR1 opens the inspector and SIGTERM
+// leaves the child behind. A signal during it waits for the event loop.
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP", "SIGUSR1"]) process.on(sig, () => child.kill(sig));
+const child = spawn(bin, args, { stdio: "inherit", env });
 child.on("error", (e) => {
   console.error("Error: cannot start " + bin + ": " + e.message);
   process.exit(1);

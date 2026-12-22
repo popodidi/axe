@@ -93,13 +93,16 @@ pub static STATS_COST: Op = Op {
             options: call.req.flag("options"),
             tz,
         };
-        Reply::ok(usage::cost_stats(
-            &call.host.conn(true),
-            since,
-            until,
-            step_days,
-            &query,
-        )?)
+        // The range as asked: `7d` stays one key while its seconds move.
+        let key = format!(
+            "{:?} {:?} {step_days:?} {query:?}",
+            call.req.query("since"),
+            call.req.query("until"),
+        );
+        let conn = call.host.conn(true);
+        Reply::ok(call.host.cost_cache().report(&conn, key, until, || {
+            usage::cost_stats(&conn, since, until, step_days, &query)
+        })?)
     },
 };
 

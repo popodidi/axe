@@ -173,6 +173,8 @@ struct State {
     relay: node_link::Relay,
     /// The remote-control clients connected over the chat WebSocket.
     rc: Arc<rc_hub::RcHub>,
+    /// The Cost reports kept for reuse (`axe_core::usage::CostCache`).
+    cost: axe_core::usage::CostCache,
     /// Each node's last admission report and when it arrived, by node id.
     admission: Mutex<HashMap<String, (serde_json::Value, Instant)>>,
     /// Each node's current pause episode of task admission, by node id.
@@ -1161,6 +1163,10 @@ fn lease_kind(task: bool) -> &'static str {
 
 /// The service layer's view of this server ([`axe_service::Host`]).
 impl axe_service::Host for State {
+    fn cost_cache(&self) -> &axe_core::usage::CostCache {
+        &self.cost
+    }
+
     fn conn(&self, read: bool) -> MutexGuard<'_, Connection> {
         let (kind, (conn, waited)) = if read {
             ("read", self.db.read())
@@ -2344,6 +2350,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         max_connections: cfg.server.max_connections,
         relay: Mutex::default(),
         rc: Arc::default(),
+        cost: Default::default(),
         admission: Mutex::default(),
         pause: Mutex::default(),
         telegram: Some(Arc::new(Gateway::new(
@@ -3093,21 +3100,21 @@ pub fn no_auth_warning(listen: &str) -> String {
 /// the change counter: the node polls these every tick, and each bump makes
 /// every open dashboard reload (task 2301).
 /// What a successful write request changed, for the change signal
-/// (`topic.rs`): a node operation by its op (`remote::topics`); node
-/// heartbeats, admission and service reports `node` (an admission report
-/// that changes the runtimes also bumps `runtimes` itself); a task, goal or
-/// bot route its task, goal or bot. Everything else touches every topic.
-fn write_topics(st: &State, req: &Request) -> Topics {
+/// (`topic.rs`): a node operation by its op (`remote::topics`); a task,
+/// goal or bot route its task, goal or bot. Everything else touches every
+/// topic. `None`: the periodic node reports (admission, services), whose
+/// routes announce only what they changed.
+fn write_topics(st: &State, req: &Request) -> Option<Topics> {
     let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
-    match path.as_slice() {
+    Some(match path.as_slice() {
         ["api", "dispatcher", "operation"] => match req.json::<serde_json::Value>() {
             Ok(v) => remote::topics(&st.conn(), &v),
             Err(_) => Topics::all(),
         },
-        ["api", "dispatcher", "services"] => Topics::of([Topic::Node, Topic::Services]),
+        ["api", "dispatcher", "services" | "admission"] => return None,
         ["api", "dispatcher", "runtime-alert"] => Topics::of([Topic::Runtimes, Topic::Node]),
-        ["api", "dispatcher", "admission" | "log-catalog" | "adopt-logs" | "register" | "recovery" | "upgrade"
-        | "reconcile" | "service-token" | "service-notice"] => Topics::of([Topic::Node]),
+        ["api", "dispatcher", "log-catalog" | "adopt-logs" | "register" | "recovery" | "upgrade" | "reconcile"
+        | "service-token" | "service-notice"] => Topics::of([Topic::Node]),
         ["api", "nodes", _, "migrate"] => Topics::of([Topic::Node, Topic::Bots]),
         ["api", "nodes", ..] => Topics::of([Topic::Node]),
         ["api", "runtimes", ..] => Topics::of([Topic::Runtimes]),
@@ -3118,14 +3125,17 @@ fn write_topics(st: &State, req: &Request) -> Topics {
         ["api", "docs", ..] => Topics::of([Topic::Docs]),
         ["api", "blobs", ..] => Topics::of([Topic::Blobs]),
         ["api", "forms", ..] => Topics::of([Topic::Forms]),
-        ["api", "services", ..] => Topics::of([Topic::Services]),
-        ["api", "tunnels", ..] | ["api", "node", "tunnels", ..] => Topics::of([Topic::Tunnels]),
+        // The node list names its services, tunnels and bots.
+        ["api", "services", ..] => Topics::of([Topic::Services, Topic::Node]),
+        ["api", "tunnels", ..] | ["api", "node", "tunnels", ..] => {
+            Topics::of([Topic::Tunnels, Topic::Node])
+        }
         ["api", "chats", ..] => Topics::of([Topic::Chats]),
-        ["api", "bots"] => Topics::of([Topic::Bots]),
+        ["api", "bots"] => Topics::of([Topic::Bots, Topic::Node]),
         ["api", "bots", name]
         | ["api", "bots", name, "rename" | "archive" | "unarchive" | "pause" | "resume" | "stop" | "reset" | "channels"
         | "telegram", ..] => match bot::id_of(&st.conn(), name) {
-            Ok(Some(id)) => Topics::of([Topic::Bot(id), Topic::Bots]),
+            Ok(Some(id)) => Topics::of([Topic::Bot(id), Topic::Bots, Topic::Node]),
             _ => Topics::all(),
         },
         ["api", "bots", name, ..] => match bot::id_of(&st.conn(), name) {
@@ -3133,7 +3143,7 @@ fn write_topics(st: &State, req: &Request) -> Topics {
             _ => Topics::all(),
         },
         _ => Topics::all(),
-    }
+    })
 }
 
 fn read_only_operation(req: &Request) -> bool {
@@ -3777,7 +3787,9 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     };
     observe(resp.status);
     if !read && resp.status < 300 && !read_only_operation(req) {
-        st.changes.bump(&write_topics(st, req));
+        if let Some(topics) = write_topics(st, req) {
+            st.changes.bump(&topics);
+        }
     }
     Ok(write_response(w, &resp, if read { cors } else { None })?)
 }
@@ -4638,19 +4650,24 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 remote::field(&b, "id")?,
                 remote::field(&b, "generation")?,
             )?;
-            let runtimes_changed = {
+            // Only what the report changed is announced (`write_topics` names
+            // nothing for it): `node` for a visible change, `runtimes` when
+            // the listed ones changed (runtime cards close on it).
+            let mut topics: Vec<Topic> = Vec::new();
+            {
                 let id = remote::field(&b, "id")?.to_string();
+                let new = &b["admission"];
                 let mut a = st.admission.lock().unwrap_or_else(|e| e.into_inner());
-                let changed = a
-                    .get(&id)
-                    .is_none_or(|(old, _)| old["runtimes"] != b["admission"]["runtimes"]);
-                a.insert(id, (b["admission"].clone(), Instant::now()));
-                changed
-            };
-            // The report itself is `node` (`write_topics`); runtime cards
-            // close on a change of the listed runtimes.
-            if runtimes_changed {
-                st.changes.bump(&Topics::of([Topic::Runtimes]));
+                let old = a.get(&id);
+                if old.is_none_or(|(old, _)| old["runtimes"] != new["runtimes"]) {
+                    topics.push(Topic::Runtimes);
+                }
+                if old.is_none_or(|(old, at)| {
+                    at.elapsed() > admission::REPORT_STALE || !admission::same_view(old, new)
+                }) {
+                    topics.push(Topic::Node);
+                }
+                a.insert(id, (new.clone(), Instant::now()));
             }
             if let Err(e) = watch_pause(st, remote::field(&b, "id")?) {
                 axe_core::warn!("axe server: pause watch: {e:#}");
@@ -4668,9 +4685,13 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                             &st.cfg.node_metrics,
                         )
                     });
-                if let Err(e) = stored {
-                    axe_core::warn!("axe server: node sample: {e:#}");
+                match stored {
+                    Ok(_) => topics.push(Topic::NodeSamples),
+                    Err(e) => axe_core::warn!("axe server: node sample: {e:#}"),
                 }
+            }
+            if !topics.is_empty() {
+                st.changes.bump(&Topics::of(topics));
             }
             // The node's drain rides on the reply (`node_bind::drain_of`),
             // and its speech model (`nodes.stt_model`; null: the default).
@@ -5207,7 +5228,7 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
                 aware: b.leases,
             };
             // Only the services bound to the node and leased to it.
-            let mine = service::sync(
+            let synced = service::sync(
                 &mut st.conn(),
                 &b.id,
                 &b.generation,
@@ -5217,7 +5238,19 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
                 tunnels.as_ref(),
                 crate::remote::epoch(),
             )?;
-            ok(200, &views(mine))
+            // An unchanged report is silent (`write_topics` names nothing).
+            let mut topics = Topics::default();
+            if synced.changed || synced.tunnels_changed {
+                topics.add(Topic::Services);
+                topics.add(Topic::Node);
+            }
+            if synced.tunnels_changed {
+                topics.add(Topic::Tunnels);
+            }
+            if synced.changed || synced.tunnels_changed {
+                st.changes.bump(&topics);
+            }
+            ok(200, &views(synced.services))
         }
         // An opted-in service's API token, minted as the node starts it
         // (`service::mint_token`). Not journaled: a resend mints a fresh
@@ -5664,10 +5697,20 @@ fn node_seen(st: &State, id: &str, now: u64) -> crate::node_watch::Seen {
 /// `axe_node_state{node=...}` gauge, and each owner message due sent by
 /// the gateway (unless `[server] node_alerts = false`). A draining or
 /// removed node is not watched: it may go away on purpose.
-fn node_watch_tick(st: &State) {
+///
+/// `leased` is each node's liveness at the last pass: a node that went
+/// silent sends nothing, so its lease running out is announced here.
+fn node_watch_tick(st: &State, leased: &mut HashMap<String, bool>) {
     let now = remote::epoch() as u64;
-    let active: Vec<String> = reading(|| node_bind::list(&st.conn(), false))
-        .unwrap_or_default()
+    let Ok(nodes) = reading(|| node_bind::list(&st.conn(), false)) else {
+        return;
+    };
+    let live: HashMap<String, bool> = nodes.iter().map(|n| (n.name.clone(), n.leased)).collect();
+    if live != *leased {
+        *leased = live;
+        st.changes.bump(&Topics::of([Topic::Node]));
+    }
+    let active: Vec<String> = nodes
         .into_iter()
         .filter(|n| n.state == "active")
         .map(|n| n.name)
@@ -5704,8 +5747,9 @@ fn node_watch_tick(st: &State) {
 /// `node_silent_seconds`, so a short test threshold is kept to the second).
 fn node_watch_loop(st: &State) {
     let every = Duration::from_secs((st.cfg.server.node_silent_seconds / 4).clamp(1, 5));
+    let mut leased = HashMap::new();
     while !st.stop.load(Ordering::SeqCst) {
-        node_watch_tick(st);
+        node_watch_tick(st, &mut leased);
         st.changes.nudge_notifications();
         std::thread::sleep(every);
     }
@@ -5775,7 +5819,7 @@ fn housekeeping_loop(st: &State) {
         }
         if st.tunnels_on {
             match tunnel::expire_due(&mut st.conn(), remote::epoch()) {
-                Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Tunnels])),
+                Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Tunnels, Topic::Node])),
                 Err(e) => axe_core::warn!("tunnel expiry: {e:#}"),
                 _ => {}
             }

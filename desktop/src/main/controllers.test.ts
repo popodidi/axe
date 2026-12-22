@@ -7,9 +7,9 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { FakeSupervisor, autoClock } from "../test/fake-supervisor";
 import { LAUNCHER, NodeController, journalRuns, lastError, waiting, withHint } from "./node/node-controller";
 import type { Profile } from "./profile/profile-store";
@@ -195,17 +195,35 @@ describe("NodeController", () => {
     expect(missing.stderr).toContain(`Error: cannot start ${join(dir, "no-such-axe")}`);
   }, 30_000);
 
-  it("the launcher passes SIGUSR1 (a drain) to the node, which exits 0 once drained", async () => {
+  /** The launcher running `cmd`, whose stdin is a pipe from this test:
+   * `cmd` must exit when it closes, so neither process outlives the test,
+   * even one that times out or whose vitest worker is killed. */
+  function launch(cmd: string[], nodeArgs: string[] = []) {
     const dir = mkdtempSync(join(tmpdir(), "axe-launcher-"));
     const launcher = join(dir, "launch-node.cjs");
     writeFileSync(launcher, LAUNCHER);
-    const child = spawn(process.execPath, [launcher, "/bin/sh", "-c", 'trap "echo drained; exit 0" USR1; echo ready; while :; do sleep 0.1; done'], { stdio: ["ignore", "pipe", "inherit"] });
+    const child = spawn(process.execPath, [...nodeArgs, launcher, ...cmd], { stdio: ["pipe", "pipe", "inherit"] });
+    onTestFinished(() => void child.stdin.destroy());
+    return { child, exited: new Promise<number | null>((res) => child.on("exit", (code) => res(code))) };
+  }
+
+  it("the launcher passes SIGUSR1 (a drain) to the node, which exits 0 once drained", async () => {
+    const node = 'process.on("SIGUSR1", () => { console.log("drained"); process.exit(0); }); process.stdin.on("end", () => process.exit(9)).resume(); console.log("ready");';
+    const { child, exited } = launch([process.execPath, "-e", node]);
     let out = "";
-    const exited = new Promise<number | null>((res) => child.on("exit", (code) => res(code)));
-    await new Promise<void>((res) => child.stdout!.on("data", (b: Buffer) => ((out += String(b)), out.includes("ready") && res())));
+    await new Promise<void>((res) => child.stdout.on("data", (b: Buffer) => ((out += String(b)), out.includes("ready") && res())));
     child.kill("SIGUSR1");
     expect(await exited).toBe(0);
     expect(out).toBe("ready\ndrained\n");
+  }, 30_000);
+
+  it("the launcher passes on a signal that arrives while it starts the node (task 4404)", async () => {
+    // Signals the launcher the moment its spawn returns.
+    const preload = join(mkdtempSync(join(tmpdir(), "axe-launcher-")), "signal-at-spawn.cjs");
+    writeFileSync(preload, 'const cp = require("node:child_process"); const { spawn } = cp; cp.spawn = (...a) => { const c = spawn(...a); process.kill(process.pid, "SIGUSR1"); return c; };');
+    // cat has no handler, so the signal ends it.
+    const { exited } = launch(["/bin/cat"], ["--require", preload]);
+    expect(await exited).toBe(128 + constants.signals.SIGUSR1);
   }, 30_000);
 
   it("a running node still trying to reach its server says why, with what to do on macOS", async () => {

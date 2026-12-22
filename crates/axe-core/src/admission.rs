@@ -319,6 +319,29 @@ pub fn view(h: &Handle) -> Value {
 /// node lease. Dispatchers report at least every 10 s.
 pub const REPORT_STALE: Duration = Duration::from_secs(60);
 
+/// Whether two node reports read the same but for their measurements: the
+/// signal values, when they were taken, and the figures inside a pause
+/// reason. Those reach readers with the node's samples
+/// ([`crate::topic::Topic::NodeSamples`]); anything else is a visible change.
+pub fn same_view(old: &Value, new: &Value) -> bool {
+    const MEASURED: [&str; 3] = ["signals", "checked_at", "age_seconds"];
+    let words = |v: &Value| -> Option<String> {
+        v.as_str()
+            .map(|s| s.chars().filter(|c| !c.is_ascii_digit()).collect())
+    };
+    let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
+        return old == new;
+    };
+    old.keys().chain(new.keys()).all(|k| {
+        let (a, b) = (old.get(k), new.get(k));
+        match k.as_str() {
+            k if MEASURED.contains(&k) => true,
+            "reason" | "bots_reason" => a.and_then(words) == b.and_then(words),
+            _ => a == b,
+        }
+    })
+}
+
 /// The server's view of the last dispatcher report, `(view, received)`. A missing
 /// or expired report is unknown (`admitting` null), never healthy; an enabled
 /// gate's reading ages by the time since the report and goes stale under the

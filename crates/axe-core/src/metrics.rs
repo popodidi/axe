@@ -334,9 +334,8 @@ pub fn route(path: &[String]) -> &'static str {
         // Node reads and writes; `axe_dispatcher_operation_*` splits them by op.
         ["api", "dispatcher", "operation"] => "/api/dispatcher/operation",
         ["api", "dispatcher", "connect" | "recovery" | "log-catalog" | "admission" | "adopt-logs" | "reconcile"
-        | "register" | "runtime-alert" | "services" | "service-notice" | "upgrade"] => {
-            "/api/dispatcher/action"
-        }
+        | "register" | "runtime-alert" | "service-notice" | "upgrade"] => "/api/dispatcher/action",
+        ["api", "dispatcher", "services"] => "/api/dispatcher/services",
         ["api", "config"] => "/api/config",
         ["api", "version"] => "/api/version",
         ["api", "admission"] => "/api/admission",
@@ -364,6 +363,8 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "channels", ..] => "/api/channels",
         ["api", "forms", ..] => "/api/forms",
         ["api", "labels", ..] => "/api/labels",
+        ["api", "nodes"] => "/api/nodes",
+        ["api", "nodes", ..] => "/api/nodes/:name",
         ["api", "owner", ..] => "/api/owner",
         ["api", "repos", ..] => "/api/repos",
         ["api", "routing", ..] => "/api/routing",

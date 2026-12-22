@@ -31,8 +31,11 @@ pub enum Topic {
     Activity,
     /// The node's runtimes as its admission reports list them.
     Runtimes,
-    /// Node liveness: heartbeats, admission reports, samples, drain and STT.
+    /// What the node list shows: connection, admission, versions, live runs,
+    /// drain and STT. A report that changes none of it is silent.
     Node,
+    /// CPU, memory and other host samples (the node charts).
+    NodeSamples,
     /// Store documents and comments.
     Docs,
     /// Stored blobs.
@@ -57,6 +60,7 @@ impl std::fmt::Display for Topic {
             Topic::Activity => f.write_str("activity"),
             Topic::Runtimes => f.write_str("runtimes"),
             Topic::Node => f.write_str("node"),
+            Topic::NodeSamples => f.write_str("node_samples"),
             Topic::Docs => f.write_str("docs"),
             Topic::Blobs => f.write_str("blobs"),
             Topic::Forms => f.write_str("forms"),
@@ -127,6 +131,21 @@ impl Topics {
         names.sort();
         names.dedup();
         names
+    }
+    /// These topics for a client that does not know [`Topic::NodeSamples`]:
+    /// it reads as [`Topic::Node`].
+    pub fn samples_as_node(self) -> Topics {
+        let mut t = Topics {
+            all: self.all,
+            set: Vec::new(),
+        };
+        for topic in self.set {
+            t.add(match topic {
+                Topic::NodeSamples => Topic::Node,
+                other => other,
+            });
+        }
+        t
     }
     /// Whether a change on `self` concerns a waiter on `other`.
     pub fn touches(&self, other: &Topics) -> bool {

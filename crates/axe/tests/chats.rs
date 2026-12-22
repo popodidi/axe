@@ -3035,6 +3035,9 @@ fn topic_change_frames_on_streams_and_opt_in_chat_ws() {
         400
     );
     assert_eq!(chat_socket(&srv, "topics=yes").unwrap_err().0, 400);
+    for bad in ["node_samples=1", "topics=1&node_samples=yes"] {
+        assert_eq!(chat_socket(&srv, bad).unwrap_err().0, 400, "{bad}");
+    }
 
     // Open SSE /api/stream, WS ?topic=changes, WS user stream WITHOUT topics=1
     // (old client), and WS user stream WITH topics=1 (new client).
@@ -4852,4 +4855,45 @@ fn untitled_threads_ask_the_bot_for_a_title_once() {
     )
     .unwrap();
     assert!(!chat::untitled_for(&c, auto.id, "bot:a").unwrap());
+}
+
+/// Node samples have their own topic for a client that asks for it
+/// (`node_samples=1`); one that does not still hears `node`, so its charts
+/// keep refreshing.
+#[test]
+fn node_samples_reach_an_older_client_as_node() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    let post = |path: &str, body: Value| -> Value {
+        ureq::post(&format!("{}{path}", srv.url))
+            .set("Authorization", &format!("Bearer {}", srv.token().unwrap()))
+            .send_json(body)
+            .unwrap()
+            .into_json()
+            .unwrap()
+    };
+    let caps = srv.get("/api/version")["capabilities"].clone();
+    let caps = caps.as_array().unwrap();
+    assert!(caps.iter().any(|c| c == "node_samples_topic"), "{caps:?}");
+    let reg = post(
+        "/api/dispatcher/register",
+        json!({"id": "n1", "generation": "", "protocol": axe::version::PROTOCOL}),
+    );
+    let report = || {
+        post(
+            "/api/dispatcher/admission",
+            json!({"id": "n1", "generation": reg["generation"],
+                "admission": {"admitting": true}, "sample": {"cpu": 5.0}}),
+        )
+    };
+    report();
+    let mut old = chat_socket(&srv, "topics=1").unwrap();
+    let mut new = chat_socket(&srv, "topics=1&node_samples=1").unwrap();
+    catch_up(&mut old);
+    catch_up(&mut new);
+    report();
+    let v = wait_topic_frame(&mut new, "node_samples");
+    assert_eq!(v["topics"], json!(["node_samples"]));
+    let v = wait_topic_frame(&mut old, "node");
+    assert_eq!(v["topics"], json!(["node"]));
 }

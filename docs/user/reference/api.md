@@ -517,6 +517,16 @@ of every chat the caller sees, protocol 2
 `GET /api/stream`) multiplexes `{"type":"topics_changed","seq":N,"topics":[...]}`
 frames onto that socket without changing frames for clients that do not opt in.
 
+Node reports arrive every few seconds but change a topic only when they
+change something a reader sees: `node` for a node's connection, admission,
+versions, live runs, drain or speech models, `services` for a service's
+status, `runtimes` for the listed runtimes. A CPU and memory sample changes
+`node_samples` alone, so charts refresh without the node list. On the user
+stream a client asks for that topic with `?topics=1&node_samples=1`
+(capability `node_samples_topic`); without it a sample arrives as `node`. A
+service's `reported_at` is the last heartbeat of the node running it
+(`service::sync`, `admission::same_view`).
+
 ## Service operations
 
 The nouns below are served by the service layer (`crates/axe-service`): one
@@ -986,7 +996,7 @@ release a node fetches that build as: `v<tag>` for a release, else
 `sha-<commit>`), its `protocol` level and `min_protocol`, the oldest node or
 CLI level it still serves, its `capabilities` (optional features a client checks before using them:
 `CAPABILITIES` in `crates/axe-core/src/version.rs` — including `chat_ws_user`,
-`chat_ws_topics`, `rc` ([Remote control](#remote-control)), and
+`chat_ws_topics`, `node_samples_topic`, `rc` ([Remote control](#remote-control)), and
 `chat_kind_filter` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. A release build (`artifact` `v<M>.<N>.<z>`) also reports

@@ -1342,20 +1342,33 @@ struct TaskSpend {
 /// Dimensions the cost-per-run and cost-per-task series split by.
 const RATIO_SPLITS: [&str; 2] = ["model", "agent"];
 
-/// When each task now `done` last moved to `done`.
-fn finished_at(conn: &Connection) -> Result<HashMap<i64, i64>> {
+/// The tasks now `done` whose last move to `done` is in `[since, until)`,
+/// and when.
+fn finished_at(conn: &Connection, since: i64, until: i64) -> Result<HashMap<i64, i64>> {
     let mut stmt = conn.prepare(
         "SELECT e.task_id, e.at FROM events e JOIN tasks t ON t.id=e.task_id
-         WHERE t.state='done' AND e.kind='state' AND e.to_value='done'",
+         WHERE t.state='done' AND e.kind='state' AND e.to_value='done'
+           AND (?1 IS NULL OR e.at >= ?1)",
     )?;
-    let mut rows = stmt.query([])?;
+    let mut rows = stmt.query([day_text(since, -1)])?;
     let mut out: HashMap<i64, i64> = HashMap::new();
     while let Some(r) = rows.next()? {
         let at = epoch(&r.get::<_, String>(1)?)?;
         let t = out.entry(r.get(0)?).or_insert(at);
         *t = (*t).max(at);
     }
+    out.retain(|_, at| *at >= since && *at < until);
     Ok(out)
+}
+
+/// The day of `t` moved by `days`, as text: a coarse bound for RFC 3339
+/// columns (they sort as time), to be followed by the exact comparison.
+/// `None`: `t` is beyond any date, so there is no bound.
+fn day_text(t: i64, days: i64) -> Option<String> {
+    OffsetDateTime::from_unix_timestamp(t.checked_add(days * 86_400)?)
+        .ok()
+        .filter(|d| (0..=9999).contains(&d.year()))
+        .map(|d| d.date().to_string())
 }
 
 /// Longest allowed series, so a bad `step_days` cannot build a huge reply.
@@ -1450,52 +1463,111 @@ fn json_list(s: Option<String>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+const TASK_RUNS: &str = "SELECT r.id, r.agent, r.mode, r.ended_at, r.task_id, t.owner, t.labels
+ FROM runs r LEFT JOIN tasks t ON t.id=r.task_id WHERE r.ended_at IS NOT NULL";
+
+fn task_run(r: &rusqlite::Row) -> Result<RunFacts> {
+    Ok(RunFacts {
+        kind: "task",
+        id: r.get(0)?,
+        labels: run_labels(false, json_list(r.get(6)?)),
+        agent: r.get(1)?,
+        mode: r.get(2)?,
+        ended: epoch(&r.get::<_, String>(3)?)?,
+        task: Some(r.get(4)?),
+        bot: None,
+        owner: owner_bot(None, r.get::<_, Option<String>>(5)?.as_deref()),
+    })
+}
+
+/// The runs that ended in `[since, until)`, task runs first, each by id.
 fn load_runs(conn: &Connection, since: i64, until: i64) -> Result<Vec<RunFacts>> {
+    const IN_DAYS: &str =
+        "AND (?1 IS NULL OR r.ended_at >= ?1) AND (?2 IS NULL OR r.ended_at < ?2) ORDER BY r.id";
+    let days = params![day_text(since, -1), day_text(until, 2)];
+    let within = |run: &RunFacts| run.ended >= since && run.ended < until;
     let mut out = Vec::new();
-    let mut tasks = conn.prepare(
-        "SELECT r.id, r.agent, r.mode, r.ended_at, r.task_id, t.owner, t.labels
-         FROM runs r LEFT JOIN tasks t ON t.id=r.task_id WHERE r.ended_at IS NOT NULL",
-    )?;
-    let mut rows = tasks.query([])?;
+    let mut tasks = conn.prepare(&format!("{TASK_RUNS} {IN_DAYS}"))?;
+    let mut rows = tasks.query(days)?;
     while let Some(r) = rows.next()? {
-        let ended = epoch(&r.get::<_, String>(3)?)?;
-        if ended >= since && ended < until {
-            out.push(RunFacts {
-                kind: "task",
-                id: r.get(0)?,
-                labels: run_labels(false, json_list(r.get(6)?)),
-                agent: r.get(1)?,
-                mode: r.get(2)?,
-                ended,
-                task: Some(r.get(4)?),
-                bot: None,
-                owner: owner_bot(None, r.get::<_, Option<String>>(5)?.as_deref()),
-            });
-        }
+        out.push(task_run(r)?);
     }
-    let mut bots = conn.prepare(
+    let mut bots = conn.prepare(&format!(
         "SELECT r.id, b.labels, r.agent, r.mode, r.ended_at, b.name
-         FROM bot_runs r JOIN bots b ON b.id=r.bot_id WHERE r.ended_at IS NOT NULL",
-    )?;
-    let mut rows = bots.query([])?;
+         FROM bot_runs r JOIN bots b ON b.id=r.bot_id WHERE r.ended_at IS NOT NULL {IN_DAYS}"
+    ))?;
+    let mut rows = bots.query(days)?;
     while let Some(r) = rows.next()? {
-        let ended = epoch(&r.get::<_, String>(4)?)?;
-        if ended >= since && ended < until {
-            let bot: String = r.get(5)?;
-            out.push(RunFacts {
-                kind: "bot",
-                id: r.get(0)?,
-                labels: run_labels(true, json_list(r.get(1)?)),
-                agent: r.get(2)?,
-                mode: r.get(3)?,
-                ended,
-                task: None,
-                owner: owner_bot(Some(&bot), None),
-                bot: Some(bot),
-            });
+        let bot: String = r.get(5)?;
+        out.push(RunFacts {
+            kind: "bot",
+            id: r.get(0)?,
+            labels: run_labels(true, json_list(r.get(1)?)),
+            agent: r.get(2)?,
+            mode: r.get(3)?,
+            ended: epoch(&r.get::<_, String>(4)?)?,
+            task: None,
+            owner: owner_bot(Some(&bot), None),
+            bot: Some(bot),
+        });
+    }
+    out.retain(within);
+    Ok(out)
+}
+
+/// Adds every ended run of `tasks` that `runs` lacks (it ended outside the
+/// window), keeping [`load_runs`]' order.
+fn add_task_runs(
+    conn: &Connection,
+    runs: &mut Vec<RunFacts>,
+    tasks: impl Iterator<Item = i64>,
+) -> Result<()> {
+    let have: HashSet<i64> = runs
+        .iter()
+        .filter(|r| r.kind == "task")
+        .map(|r| r.id)
+        .collect();
+    let mut stmt = conn.prepare(&format!("{TASK_RUNS} AND r.task_id=?1"))?;
+    for task in tasks {
+        let mut rows = stmt.query([task])?;
+        while let Some(r) = rows.next()? {
+            if !have.contains(&r.get(0)?) {
+                runs.push(task_run(r)?);
+            }
         }
     }
-    Ok(out)
+    runs.sort_by_key(|r| (r.kind == "bot", r.id));
+    Ok(())
+}
+
+/// When the first run with known usage ended.
+fn first_known(conn: &Connection) -> Result<Option<i64>> {
+    let mut first: Option<i64> = None;
+    for (kind, table, join) in [
+        ("task", "runs", ""),
+        ("bot", "bot_runs", "JOIN bots b ON b.id=r.bot_id"),
+    ] {
+        let at: Option<String> = conn.query_row(
+            &format!(
+                "SELECT MIN(r.ended_at) FROM {table} r {join}
+                 JOIN run_usage u ON u.kind=?1 AND u.run_id=r.id AND u.status='known'"
+            ),
+            [kind],
+            |r| r.get(0),
+        )?;
+        if let Some(at) = at {
+            let at = epoch(&at)?;
+            first = Some(first.map_or(at, |t| t.min(at)));
+        }
+    }
+    Ok(first)
+}
+
+/// The lowest and highest bot run id in `runs`: a bound for reading their
+/// wakes. An empty range when there is none.
+fn bot_run_ids(runs: &[RunFacts]) -> (i64, i64) {
+    let ids = || runs.iter().filter(|r| r.kind == "bot").map(|r| r.id);
+    (ids().min().unwrap_or(1), ids().max().unwrap_or(0))
 }
 
 fn context_bucket(tokens: Option<i64>) -> &'static str {
@@ -1521,7 +1593,7 @@ fn day_key(t: i64, tz: Tz) -> Result<(String, String)> {
 }
 
 /// The strongest reason a bot run was woken: what the owner did outranks automation.
-fn wake_reasons(conn: &Connection) -> Result<HashMap<i64, String>> {
+fn wake_reasons(conn: &Connection, runs: &[RunFacts]) -> Result<HashMap<i64, String>> {
     let rank = |r: &str| match r {
         "owner message" => 3,
         "button" => 2,
@@ -1529,9 +1601,9 @@ fn wake_reasons(conn: &Connection) -> Result<HashMap<i64, String>> {
         _ => 0,
     };
     let mut out: HashMap<i64, String> = HashMap::new();
-    let mut stmt =
-        conn.prepare("SELECT run_id, kind, key, actor FROM bot_wakes WHERE run_id IS NOT NULL")?;
-    let mut rows = stmt.query([])?;
+    let mut stmt = conn
+        .prepare("SELECT run_id, kind, key, actor FROM bot_wakes WHERE run_id BETWEEN ?1 AND ?2")?;
+    let mut rows = stmt.query(bot_run_ids(runs))?;
     while let Some(r) = rows.next()? {
         let run: i64 = r.get(0)?;
         let kind: String = r.get(1)?;
@@ -1559,42 +1631,70 @@ fn wake_reasons(conn: &Connection) -> Result<HashMap<i64, String>> {
     Ok(out)
 }
 
-type UsageRows = HashMap<(String, i64), (String, Option<String>, Option<i64>, Option<String>)>;
+/// A run's `run_usage` row: status, reason, context tokens, cache start.
+type UsageRow = (String, Option<String>, Option<i64>, Option<String>);
+type UsageRows = HashMap<(&'static str, i64), UsageRow>;
 
-fn load_usage(conn: &Connection) -> Result<UsageRows> {
-    let mut stmt = conn.prepare(
-        "SELECT kind, run_id, status, reason, context_tokens, cache_start FROM run_usage",
-    )?;
-    let rows = stmt.query_map([], |r| {
-        Ok((
-            (r.get::<_, String>(0)?, r.get::<_, i64>(1)?),
-            (r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?),
-        ))
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+/// The ids of `runs` as spans to read at once: ids follow time, so a
+/// window's runs lie close together. Gaps up to this many ids are read too.
+const SPAN_GAP: i64 = 64;
+
+fn id_spans(runs: &[RunFacts]) -> Vec<(&'static str, i64, i64)> {
+    let mut ids: Vec<(&'static str, i64)> = runs.iter().map(|r| (r.kind, r.id)).collect();
+    ids.sort_unstable();
+    let mut out: Vec<(&'static str, i64, i64)> = Vec::new();
+    for (kind, id) in ids {
+        match out.last_mut() {
+            Some((k, _, hi)) if *k == kind && id - *hi <= SPAN_GAP => *hi = id,
+            _ => out.push((kind, id, id)),
+        }
+    }
+    out
 }
 
-type ModelRows = HashMap<(String, i64), Vec<(String, Totals)>>;
-
-fn load_models(conn: &Connection) -> Result<ModelRows> {
-    let mut out: ModelRows = HashMap::new();
+fn load_usage(conn: &Connection, runs: &[RunFacts]) -> Result<UsageRows> {
     let mut stmt = conn.prepare(
-        "SELECT kind, run_id, model, input, output, thinking, cache_read, cache_write, cost
-         FROM run_usage_models WHERE cost IS NOT NULL",
+        "SELECT run_id, status, reason, context_tokens, cache_start FROM run_usage
+         WHERE kind=?1 AND run_id BETWEEN ?2 AND ?3",
     )?;
-    let mut rows = stmt.query([])?;
-    while let Some(r) = rows.next()? {
-        out.entry((r.get(0)?, r.get(1)?)).or_default().push((
-            r.get(2)?,
-            Totals {
-                input: r.get(3)?,
-                output: r.get(4)?,
-                thinking: r.get(5)?,
-                cache_read: r.get(6)?,
-                cache_write: r.get(7)?,
-                cost: r.get(8)?,
-            },
-        ));
+    let mut out = HashMap::with_capacity(runs.len());
+    for (kind, lo, hi) in id_spans(runs) {
+        let mut rows = stmt.query(params![kind, lo, hi])?;
+        while let Some(r) = rows.next()? {
+            out.insert(
+                (kind, r.get(0)?),
+                (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?),
+            );
+        }
+    }
+    Ok(out)
+}
+
+type ModelRows = HashMap<(&'static str, i64), Vec<(String, Totals)>>;
+
+/// Each run's spend per model, in the order it was recorded.
+fn load_models(conn: &Connection, runs: &[RunFacts]) -> Result<ModelRows> {
+    let mut stmt = conn.prepare(
+        "SELECT run_id, model, input, output, thinking, cache_read, cache_write, cost
+         FROM run_usage_models WHERE kind=?1 AND run_id BETWEEN ?2 AND ?3 AND cost IS NOT NULL
+         ORDER BY run_id, rowid",
+    )?;
+    let mut out: ModelRows = HashMap::with_capacity(runs.len());
+    for (kind, lo, hi) in id_spans(runs) {
+        let mut rows = stmt.query(params![kind, lo, hi])?;
+        while let Some(r) = rows.next()? {
+            out.entry((kind, r.get(0)?)).or_default().push((
+                r.get(1)?,
+                Totals {
+                    input: r.get(2)?,
+                    output: r.get(3)?,
+                    thinking: r.get(4)?,
+                    cache_read: r.get(5)?,
+                    cache_write: r.get(6)?,
+                    cost: r.get(7)?,
+                },
+            ));
+        }
     }
     Ok(out)
 }
@@ -1606,20 +1706,26 @@ fn id_labels(conn: &Connection, sql: &str) -> Result<HashMap<i64, String>> {
 }
 
 fn routine_names(conn: &Connection) -> Result<HashMap<i64, String>> {
-    let tasks = id_labels(
-        conn,
-        "SELECT o.task_id, r.config FROM routine_occurrences o JOIN routines r ON r.id=o.routine_id",
-    )?;
-    Ok(tasks
+    let names: HashMap<i64, String> = id_labels(conn, "SELECT id, config FROM routines")?
         .into_iter()
-        .map(|(task, config)| {
+        .map(|(id, config)| {
             let name = serde_json::from_str::<Value>(&config)
                 .ok()
                 .and_then(|c| c["name"].as_str().map(str::to_owned))
                 .unwrap_or_else(|| "unnamed routine".into());
-            (task, name)
+            (id, name)
         })
-        .collect())
+        .collect();
+    let mut stmt = conn
+        .prepare("SELECT task_id, routine_id FROM routine_occurrences WHERE task_id IS NOT NULL")?;
+    let mut rows = stmt.query([])?;
+    let mut out = HashMap::new();
+    while let Some(r) = rows.next()? {
+        if let Some(name) = names.get(&r.get(1)?) {
+            out.insert(r.get(0)?, name.clone());
+        }
+    }
+    Ok(out)
 }
 
 /// The goal a run's spend belongs to.
@@ -1640,7 +1746,7 @@ struct GoalLinks {
 }
 
 impl GoalLinks {
-    fn load(conn: &Connection) -> Result<GoalLinks> {
+    fn load(conn: &Connection, runs: &[RunFacts]) -> Result<GoalLinks> {
         let mut tasks: HashMap<i64, Vec<(i64, Option<String>)>> = HashMap::new();
         let mut stmt =
             conn.prepare("SELECT task_id, at, to_value FROM events WHERE kind='goal' ORDER BY id")?;
@@ -1653,9 +1759,9 @@ impl GoalLinks {
         }
         let mut wakes: HashMap<i64, Vec<Option<String>>> = HashMap::new();
         let mut stmt = conn.prepare(
-            "SELECT run_id, key, body FROM bot_wakes WHERE run_id IS NOT NULL ORDER BY id",
+            "SELECT run_id, key, body FROM bot_wakes WHERE run_id BETWEEN ?1 AND ?2 ORDER BY id",
         )?;
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query(bot_run_ids(runs))?;
         while let Some(r) = rows.next()? {
             let key: String = r.get(1)?;
             // A ride-along digest never caused a run, so it does not split one.
@@ -1759,11 +1865,12 @@ pub fn runtime_spend(conn: &Connection, since: i64) -> Result<HashMap<String, f6
 /// the goal its task was linked to when the run ended; a bot run belongs to a
 /// goal only when every wake it delivered is tagged with that goal.
 pub fn goal_costs(conn: &Connection, since: i64, until: i64) -> Result<HashMap<String, GoalCost>> {
-    let usage = load_usage(conn)?;
-    let models = load_models(conn)?;
-    let links = GoalLinks::load(conn)?;
+    let runs = load_runs(conn, since, until)?;
+    let usage = load_usage(conn, &runs)?;
+    let models = load_models(conn, &runs)?;
+    let links = GoalLinks::load(conn, &runs)?;
     let mut out: HashMap<String, GoalCost> = HashMap::new();
-    for run in load_runs(conn, since, until)? {
+    for run in runs {
         match links.of(&run) {
             RunGoal::None => {}
             RunGoal::Mixed(goals) => {
@@ -1772,7 +1879,7 @@ pub fn goal_costs(conn: &Connection, since: i64, until: i64) -> Result<HashMap<S
                 }
             }
             RunGoal::One(g) => {
-                let key = (run.kind.to_owned(), run.id);
+                let key = (run.kind, run.id);
                 let known = usage.get(&key).is_some_and(|r| r.0 == "known");
                 let cost: f64 = if known {
                     models
@@ -1829,7 +1936,7 @@ fn any_of(want: &str, value: &str) -> bool {
 /// Narrows and shapes a Cost report. The default is the unfiltered report.
 /// Each filter is one value or several, comma-separated: a run passes a
 /// filter when it matches any of them.
-#[derive(Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct CostQuery<'a> {
     /// Keeps only runs counted under this label ([`run_labels`]).
     pub label: Option<&'a str>,
@@ -1869,6 +1976,148 @@ impl<'a> CostQuery<'a> {
     }
 }
 
+/// What the stored data behind every Cost report looks like: while it is
+/// equal, a report over the same range has the same numbers. It moves when a
+/// run ends, a run's usage is recorded, a task finishes or is relabelled,
+/// and when a bot or routine is renamed.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct CostMark {
+    /// Ended task runs and bot runs: how many, and the last end.
+    runs: [(i64, Option<String>); 2],
+    /// `run_usage` rows: all, `known` and `reset`.
+    usage: (i64, i64, i64),
+    /// Names and labels the breakdowns read from bots and routines.
+    names: String,
+    /// The last task event that moves a report ([`CostCache::mark`]).
+    event: Option<(i64, String)>,
+}
+
+impl CostMark {
+    /// Whether everything it saw happened before second `t`: a report up to
+    /// `t` then leaves none of it out.
+    fn before(&self, t: i64) -> bool {
+        self.runs
+            .iter()
+            .filter_map(|(_, at)| at.as_deref())
+            .chain(self.event.as_ref().map(|(_, at)| at.as_str()))
+            .all(|at| epoch(at).is_ok_and(|at| at < t))
+    }
+}
+
+/// The last Cost reports, each reused until a run ends or a task finishes
+/// ([`CostMark`]): open apps ask for the same few ranges again and again.
+#[derive(Debug, Default)]
+pub struct CostCache(std::sync::Mutex<Cached>);
+
+#[derive(Debug, Default)]
+struct Cached {
+    mark: CostMark,
+    /// The highest event id already looked at for [`CostMark::event`].
+    scanned: i64,
+    reports: HashMap<String, (std::time::Instant, Value)>,
+}
+
+/// How long a report is reused at most: a range that ends now (`since=7d`)
+/// moves with the clock, and old runs leave it.
+const COST_REUSE: std::time::Duration = std::time::Duration::from_secs(300);
+/// Reports kept at once.
+const COST_REPORTS: usize = 64;
+
+impl CostCache {
+    /// The report `key` names, or `build`'s. `key` is the request as asked
+    /// (`since=7d`, not the second it stands for); `until` is the second its
+    /// range ends.
+    pub fn report(
+        &self,
+        conn: &Connection,
+        key: String,
+        until: i64,
+        build: impl FnOnce() -> Result<Value>,
+    ) -> Result<Value> {
+        let mark = {
+            let mut c = self.lock();
+            // Read before the report is built: a change during the build
+            // makes the next request build again.
+            let mark = c.mark(conn)?;
+            if mark != c.mark {
+                c.reports.clear();
+                c.mark = mark.clone();
+            }
+            if let Some((at, v)) = c.reports.get(&key) {
+                if at.elapsed() < COST_REUSE {
+                    return Ok(v.clone());
+                }
+            }
+            mark
+        };
+        let v = build()?;
+        // A range ending in the second of the last change may lack it; one
+        // that ended in the past always has the same runs.
+        let settled = mark.before(until) || until < crate::remote::epoch() - 1;
+        let mut c = self.lock();
+        if settled && c.mark == mark {
+            if c.reports.len() >= COST_REPORTS {
+                c.reports.clear();
+            }
+            c.reports
+                .insert(key, (std::time::Instant::now(), v.clone()));
+        }
+        Ok(v)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Cached> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Cached {
+    fn mark(&mut self, conn: &Connection) -> Result<CostMark> {
+        let ended = |table: &str| -> Result<(i64, Option<String>)> {
+            Ok(conn.query_row(
+                &format!("SELECT COUNT(ended_at), MAX(ended_at) FROM {table}"),
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        };
+        let usage = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(status='known'), 0), COALESCE(SUM(status='reset'), 0)
+             FROM run_usage",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let names = conn.query_row(
+            "SELECT json_array(
+               (SELECT json_group_array(json_array(id, name, labels)) FROM bots),
+               (SELECT json_group_array(json_array(id, json_extract(config, '$.name')))
+                FROM routines))",
+            [],
+            |r| r.get(0),
+        )?;
+        // Only the events since the last look: they are append-only.
+        let last: i64 =
+            conn.query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |r| r.get(0))?;
+        let event = conn
+            .query_row(
+                "SELECT id, at FROM events WHERE id > ?1 AND id <= ?2
+                   AND (kind IN ('goal', 'workload', 'labels', 'owner')
+                     OR (kind='state' AND (to_value IN ('done', 'escalated')
+                       OR from_value IN ('done', 'escalated'))))
+                 ORDER BY id DESC LIMIT 1",
+                [self.scanned, last],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .or_else(|| self.mark.event.clone());
+        self.scanned = last;
+        Ok(CostMark {
+            runs: [ended("runs")?, ended("bot_runs")?],
+            usage,
+            names,
+            event,
+        })
+    }
+}
+
 /// One JSON document with every Cost view breakdown over ended runs in
 /// `[since, until)` that `query` keeps. Every group covers every kept run, so all
 /// totals agree. `step_days` adds a time series of that bucket width in calendar
@@ -1881,11 +2130,19 @@ pub fn cost_stats(
     step_days: Option<i64>,
     query: &CostQuery,
 ) -> Result<Value> {
-    let usage = load_usage(conn)?;
-    let models = load_models(conn)?;
-    let wakes = wake_reasons(conn)?;
+    // Only the runs the report is about: those that ended in the window and,
+    // for a series, every run of a task finished inside it.
+    let mut runs = load_runs(conn, since, until)?;
+    let (finished_at, first_known) = match step_days {
+        Some(_) => (finished_at(conn, since, until)?, first_known(conn)?),
+        None => (HashMap::new(), None),
+    };
+    add_task_runs(conn, &mut runs, finished_at.keys().copied())?;
+    let usage = load_usage(conn, &runs)?;
+    let models = load_models(conn, &runs)?;
+    let wakes = wake_reasons(conn, &runs)?;
     let routines = routine_names(conn)?;
-    let links = GoalLinks::load(conn)?;
+    let links = GoalLinks::load(conn, &runs)?;
     let states = id_labels(conn, "SELECT id, state FROM tasks")?;
     let workloads = id_labels(
         conn,
@@ -1901,30 +2158,13 @@ pub fn cost_stats(
     let tz = query.tz.unwrap_or(Tz::UTC);
     let mut series = step_days.map_or_else(Vec::new, |d| series_buckets(since, until, d, tz));
     let mut options: BTreeMap<&'static str, BTreeSet<String>> = BTreeMap::new();
-    // A series also needs runs outside the window: the earliest known run, and
-    // every run of a task finished inside it.
-    let (finished_at, runs) = match step_days {
-        Some(_) => (finished_at(conn)?, load_runs(conn, i64::MIN, i64::MAX)?),
-        None => (HashMap::new(), load_runs(conn, since, until)?),
-    };
-    let mut first_known: Option<i64> = None;
-    let mut task_spend: HashMap<i64, TaskSpend> = HashMap::new();
+    let mut task_spend: BTreeMap<i64, TaskSpend> = BTreeMap::new();
     for run in runs {
-        let key = (run.kind.to_owned(), run.id);
+        let key = (run.kind, run.id);
         let row = usage.get(&key);
         let known = row.is_some_and(|r| r.0 == "known");
-        // Filters do not move it: a project's quiet early days are not missing data.
-        if known {
-            first_known = Some(first_known.map_or(run.ended, |t| t.min(run.ended)));
-        }
         let in_window = run.ended >= since && run.ended < until;
-        let done_in_window = run
-            .task
-            .and_then(|t| finished_at.get(&t))
-            .is_some_and(|&at| at >= since && at < until);
-        if !in_window && !done_in_window {
-            continue;
-        }
+        let done_in_window = run.task.is_some_and(|t| finished_at.contains_key(&t));
         let all_spend: &[(String, Totals)] = if known {
             models.get(&key).map_or(&[], Vec::as_slice)
         } else {
@@ -2238,6 +2478,8 @@ pub fn cost_stats(
     if let Some(days) = step_days {
         out["series"] = json!({
             "step_days": days,
+            // Filters do not move it: a project's quiet early days are not
+            // missing data.
             "first_known": first_known,
             "buckets": series,
         });
