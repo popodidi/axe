@@ -191,7 +191,7 @@ describe("RcHost explicit screenshot grant & workspace Undo", () => {
       actor: botActor,
       verb: "do",
       path: "workspace.batch",
-      body: { ops: [{ op: "pane.open", component: "axe.doc", bindings: { path: "a.md" } }] },
+      body: { ops: [{ op: "pane.open", widget: "axe.doc", bindings: { path: "a.md" } }] },
       consent_timeout_ms: 5000,
     });
     const prompt = host.driveView().prompt!;

@@ -50,7 +50,7 @@ import { DraftStore } from "./drafts";
 import { MAX_UI_STATE_BYTES, ProfileStateStore } from "./profile-state-store";
 import { BrowserViewManager } from "./browser-views";
 import { registerPaneSeal } from "./pane-seal";
-import { ComponentViewManager } from "./component-views";
+import { WidgetViewManager } from "./widget-views";
 import { applyNativeTheme, attachWindowChrome, computeWindowState, windowChromeOptions, type WindowChromeHandle } from "./window-chrome";
 import { profilesState, registerIpc } from "./ipc";
 import { RcHost } from "./rc/rc-host";
@@ -89,7 +89,7 @@ import { portalPath } from "../shared/refs";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: BLOB_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
-  { scheme: "axe-component", privileges: { standard: true, secure: true } },
+  { scheme: "axe-widget", privileges: { standard: true, secure: true } },
 ]);
 
 // Axe or Axe Edge (app-identity.ts): side by side, nothing shared.
@@ -136,7 +136,7 @@ let drafts: DraftStore;
 let workspaces: ProfileStateStore;
 let uiStates: ProfileStateStore;
 let browserViews: BrowserViewManager;
-let componentViews: ComponentViewManager;
+let widgetViews: WidgetViewManager;
 let activator: ProfileActivator;
 let hub: AxeDataHub;
 let hubBridge: HubIpcBridge;
@@ -179,7 +179,7 @@ async function confirmDrain(q: DrainQuestion): Promise<StopHow | "cancel"> {
 }
 
 /** The macOS end-to-end check's handle on Main (`AXE_DESKTOP_TEST_HOOKS=1`). */
-type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; appMenu?: AppMenu | null; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter; browserViews?: BrowserViewManager; componentViews?: ComponentViewManager };
+type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; appMenu?: AppMenu | null; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter; browserViews?: BrowserViewManager; widgetViews?: WidgetViewManager };
 const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? { asked: [] } : null;
 if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
 
@@ -287,8 +287,8 @@ function createWindow() {
   win.on("closed", () => {
     browserViews?.attachWindow(null);
     browserViews?.destroyAll();
-    componentViews?.attachWindow(null);
-    componentViews?.destroyAll();
+    widgetViews?.attachWindow(null);
+    widgetViews?.destroyAll();
     windowChrome = null;
     win = null;
   });
@@ -296,7 +296,7 @@ function createWindow() {
   win.on("focus", () => bridge.wake());
   hubBridge.attachWindow(contents.id, win);
   browserViews?.attachWindow(win);
-  componentViews?.attachWindow(win);
+  widgetViews?.attachWindow(win);
 }
 
 app.whenReady().then(async () => {
@@ -412,7 +412,7 @@ app.whenReady().then(async () => {
         center.reset();
         // Evicted: panes still on the canvas mount fresh views on the new connection.
         browserViews?.destroyAll(true);
-        componentViews?.destroyAll(true);
+        widgetViews?.destroyAll(true);
         hub.setConnected(false);
         hub.reset();
         bridge.stop();
@@ -513,7 +513,7 @@ app.whenReady().then(async () => {
     const resolvedTarget =
       targetPaneId ??
       browserViews?.getFocusedPaneId() ??
-      componentViews?.getFocusedPaneId() ??
+      widgetViews?.getFocusedPaneId() ??
       undefined;
     send(CH.closeActivePane, {
       source,
@@ -714,7 +714,7 @@ app.whenReady().then(async () => {
           if (!win || win.isDestroyed()) return null;
           return win.webContents.capturePage(rect);
         },
-        getChildViews: () => [...(browserViews?.getVisibleViews() ?? []), ...(componentViews?.getVisibleViews() ?? [])],
+        getChildViews: () => [...(browserViews?.getVisibleViews() ?? []), ...(widgetViews?.getVisibleViews() ?? [])],
         uploadBlob: (f) => bridge.uploadBlob(f),
       }),
     onDriveChange: (view) => send(CH.rcDrive, view),
@@ -780,7 +780,7 @@ app.whenReady().then(async () => {
     preloadPath: join(import.meta.dirname, "../preload/browser-pane.cjs"),
   });
   registerPaneSeal(ipcMain, { isPane: (sender) => browserViews.isPaneContents(sender), getServerUrl: () => bridge.serverUrl });
-  componentViews = new ComponentViewManager({
+  widgetViews = new WidgetViewManager({
     hub,
     fetchDoc: async (path, version) => {
       const r = await bridge.getDoc(path, version);
@@ -793,11 +793,11 @@ app.whenReady().then(async () => {
         const buf = new Uint8Array(await res.arrayBuffer());
         return { ok: true, value: buf };
       } catch {
-        return { ok: false, status: 0, error: "failed to fetch component bundle blob" };
+        return { ok: false, status: 0, error: "failed to fetch widget bundle blob" };
       }
     },
-    preloadPath: join(import.meta.dirname, "../preload/component-sandbox.cjs"),
-    emit: (event) => send(CH.componentEvent, event),
+    preloadPath: join(import.meta.dirname, "../preload/widget-sandbox.cjs"),
+    emit: (event) => send(CH.widgetEvent, event),
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
     onNewTab: () => dispatchNewTab("child-view"),
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
@@ -807,14 +807,14 @@ app.whenReady().then(async () => {
   });
   if (hooks) {
     hooks.browserViews = browserViews;
-    hooks.componentViews = componentViews;
+    hooks.widgetViews = widgetViews;
   }
   registerIpc(ipcMain, {
     bridge,
     windowState: () => windowChrome?.getState() ?? computeWindowState(process.platform, false),
     hub: hubBridge,
     browserViews,
-    componentViews,
+    widgetViews,
     focusHost: focusMainIfActive,
     rc: {
       reply: (id, r) => rcUi.reply(id, r),
@@ -986,7 +986,7 @@ app.on("before-quit", () => {
   workspaces?.flush();
   uiStates?.flush();
   browserViews?.destroyAll();
-  componentViews?.destroyAll();
+  widgetViews?.destroyAll();
   trayHubUnsub?.();
   trayHubUnsub = null;
   hubBridge?.dispose();

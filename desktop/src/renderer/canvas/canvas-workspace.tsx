@@ -97,7 +97,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 function defaultTitle(pane: PaneInstance): string {
-  switch (pane.componentId) {
+  switch (pane.widgetId) {
     case "axe.doc":
       return String(pane.bindings.path ?? "Document");
     case "axe.blob":
@@ -128,7 +128,7 @@ function defaultTitle(pane: PaneInstance): string {
     case "axe.goals":
       return "Goals";
     default:
-      return pane.componentId;
+      return pane.widgetId;
   }
 }
 
@@ -291,8 +291,8 @@ function PaneBox({
 
   const label = titleInfo?.title ?? defaultTitle(pane);
   const badge = titleInfo?.badge;
-  const kindText = KIND_LABEL[pane.componentId] ?? pane.componentId;
-  const isDocPane = pane.componentId === "axe.doc";
+  const kindText = KIND_LABEL[pane.widgetId] ?? pane.widgetId;
+  const isDocPane = pane.widgetId === "axe.doc";
   const readingMode = isDocPane && pane.config.readingMode === true;
 
   const onDragOver = (e: DragEvent<HTMLDivElement>) => {
@@ -327,7 +327,7 @@ function PaneBox({
           className={styles.pane}
           data-testid={`canvas-pane-${pane.paneId}`}
           data-pane-id={pane.paneId}
-          data-component-id={pane.componentId}
+          data-widget-id={pane.widgetId}
           data-focused={focused ? "" : undefined}
           data-zoomed={zoomed ? "" : undefined}
           data-reading-mode={readingMode ? "" : undefined}
@@ -1113,7 +1113,7 @@ function CanvasTabSurface({
                   data-testid={`canvas-switcher-pill-${id}`}
                   onClick={() => store.getState().focusPane(id)}
                 >
-                  <span>{KIND_LABEL[p.componentId] ?? p.componentId}</span>
+                  <span>{KIND_LABEL[p.widgetId] ?? p.widgetId}</span>
                   <span>{title}</span>
                 </button>
               );

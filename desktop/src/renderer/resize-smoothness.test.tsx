@@ -177,8 +177,8 @@ describe("resize smoothness and divider behavior", () => {
     mountWith(api, { hud, workspace });
     await eventually(() => expect(screen.getByTestId("canvas-empty")).toBeTruthy());
     act(() => {
-      workspace.getState().openAutoSplitPane({ componentId: "axe.task", bindings: { taskId: 1 } });
-      workspace.getState().openAutoSplitPane({ componentId: "axe.chat", bindings: { chatId: 1 } });
+      workspace.getState().openAutoSplitPane({ widgetId: "axe.task", bindings: { taskId: 1 } });
+      workspace.getState().openAutoSplitPane({ widgetId: "axe.chat", bindings: { chatId: 1 } });
     });
 
     await eventually(() => expect(document.querySelector('[data-testid^="canvas-split-"]')).toBeTruthy());

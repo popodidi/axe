@@ -153,7 +153,7 @@ test("Cmd/Ctrl+K and Cmd/Ctrl+L work while a canvas web page has focus", async (
     const webLink = page.locator("article a").filter({ hasText: `${fixtureUrl}/fixture` }).first();
     await expect(webLink).toBeVisible({ timeout: 15_000 });
     await webLink.click({ modifiers: [PRIMARY_MOD] });
-    await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1, { timeout: 15_000 });
+    await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(1, { timeout: 15_000 });
     await expect.poll(async () => (await webPage(app))?.url ?? "", { timeout: 10_000 }).toContain("/fixture");
     await pageChord(app, "X", []);
     await expect.poll(async () => (await webPage(app))?.keys ?? [], { timeout: 5_000 }).toEqual(["x"]);

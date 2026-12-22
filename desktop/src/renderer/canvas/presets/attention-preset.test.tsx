@@ -85,7 +85,7 @@ function setup({ error, asks = ASKS }: { error?: string; asks?: Ask[] } = {}) {
   const api = new MockApi();
   const hud = createHud({ form: "side", chatId: 1 });
   const store = createWorkspaceStore();
-  const opened = store.getState().openAutoSplitPane({ componentId: "axe.attention", bindings: {} });
+  const opened = store.getState().openAutoSplitPane({ widgetId: "axe.attention", bindings: {} });
   if (!opened.ok) throw new Error(opened.error.message);
   const paneId = opened.value.pane.paneId;
   const specs: ViewSpec[] = [];
@@ -193,7 +193,7 @@ describe("axe.attention preset", () => {
 
   it("opens an escalated task beside the view and reuses that pane; a card opens its task or its bot's chat", async () => {
     const { api, store } = setup();
-    const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.componentId === "axe.task");
+    const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.widgetId === "axe.task");
     fireEvent.click(screen.getByTestId("attention-task-4300"));
     await act(async () => {});
     expect(taskPanes().map((p) => p.bindings)).toEqual([{ taskId: 4300 }]);

@@ -17,10 +17,6 @@
 //! server (`nodes.stt_model`). Engines and weights are pinned by URL, size
 //! and sha256 ([`ENGINES`], [`ModelSpec::weights`]) and downloaded only when
 //! picked ([`install_model`]) into `~/.cache/axe/stt`.
-//!
-//! One switch turns it off: `transcribe_voice = false` under `[defaults]` in
-//! the node config, resolved with the rest of a run's config
-//! (`runtime_config::RuntimeConfig::transcribe_voice`).
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

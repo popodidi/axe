@@ -378,7 +378,7 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
     const taskOpt = await screen.findByRole("option", { name: /Quantum telemetry rollout/ });
     await app.user.click(taskOpt);
 
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.task"]')).toBeTruthy());
+    await eventually(() => expect(document.querySelector('[data-widget-id="axe.task"]')).toBeTruthy());
     expect(screen.queryByTestId("canvas-empty-hint")).toBeNull();
     expect(screen.queryByTestId("canvas-empty-hint-toggle-chat")).toBeNull();
 
@@ -436,7 +436,7 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
     await app.user.click(await screen.findByRole("option", { name: /quantum-trace\.log/ }));
     await eventually(() => expect(Object.keys(app.workspace.getState().panes)).toHaveLength(3));
     const pane3 = app.workspace.getState().focusedPaneId!;
-    expect(app.workspace.getState().panes[pane3]?.componentId).toBe("axe.blob");
+    expect(app.workspace.getState().panes[pane3]?.widgetId).toBe("axe.blob");
     expect(app.hud.getState().cmdkIntent).toBeNull();
     // Exact target check: pane1 was split horizontally with pane3 on its right; pane2 stayed on the outer right!
     expect(app.workspace.getState().root).toMatchObject({

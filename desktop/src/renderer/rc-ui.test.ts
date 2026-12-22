@@ -57,7 +57,7 @@ describe("applyRc", () => {
     const ws = createWorkspaceStore();
     const api = { updateProfile: vi.fn(async () => ({ ok: true as const, value: {} as never })) };
     const tasks = await applyRc(
-      { op: "act", name: "workspace.pane.open", args: { component: "axe.tasks", config: { filter: "escalated", sort: "id" } } },
+      { op: "act", name: "workspace.pane.open", args: { widget: "axe.tasks", config: { filter: "escalated", sort: "id" } } },
       store,
       api,
       "p1",
@@ -66,7 +66,7 @@ describe("applyRc", () => {
     );
     expect(tasks.ok).toBe(true);
     const cost = await applyRc(
-      { op: "act", name: "workspace.pane.open", args: { component: "axe.cost", config: { range: "30d", breakdown: "runtime" } } },
+      { op: "act", name: "workspace.pane.open", args: { widget: "axe.cost", config: { range: "30d", breakdown: "runtime" } } },
       store,
       api,
       "p1",
@@ -75,13 +75,13 @@ describe("applyRc", () => {
     );
     expect(cost.ok).toBe(true);
     const panes = Object.values(ws.getState().panes);
-    expect(panes.map((p) => [p.componentId, p.config])).toEqual([
+    expect(panes.map((p) => [p.widgetId, p.config])).toEqual([
       ["axe.tasks", { filter: "escalated", sort: "id" }],
       ["axe.cost", { range: "30d", breakdown: "runtime" }],
     ]);
     // Config outside the manifest schema is refused.
     const bad = await applyRc(
-      { op: "act", name: "workspace.pane.open", args: { component: "axe.cost", config: { range: "1y" } } },
+      { op: "act", name: "workspace.pane.open", args: { widget: "axe.cost", config: { range: "1y" } } },
       store,
       api,
       "p1",
@@ -95,11 +95,11 @@ describe("applyRc", () => {
     const store = createHud({ form: "side" });
     const ws = createWorkspaceStore();
     const api = { updateProfile: vi.fn(async () => ({ ok: true as const, value: {} as never })) };
-    const open = (component: string, config: Record<string, unknown>) =>
-      applyRc({ op: "act", name: "workspace.pane.open", args: { component, config } }, store, api, "p1", undefined, ws);
+    const open = (widget: string, config: Record<string, unknown>) =>
+      applyRc({ op: "act", name: "workspace.pane.open", args: { widget, config } }, store, api, "p1", undefined, ws);
     expect((await open("axe.runs", { filter: "failed", source: "task" })).ok).toBe(true);
     expect((await open("axe.attention", { since: "30d" })).ok).toBe(true);
-    expect(Object.values(ws.getState().panes).map((p) => [p.componentId, p.config])).toEqual([
+    expect(Object.values(ws.getState().panes).map((p) => [p.widgetId, p.config])).toEqual([
       ["axe.runs", { filter: "failed", source: "task" }],
       ["axe.attention", { since: "30d" }],
     ]);
@@ -111,12 +111,12 @@ describe("applyRc", () => {
     const store = createHud({ form: "side" });
     const ws = createWorkspaceStore();
     const api = { updateProfile: vi.fn(async () => ({ ok: true as const, value: {} as never })) };
-    const open = (component: string, config: Record<string, unknown>) =>
-      applyRc({ op: "act", name: "workspace.pane.open", args: { component, config } }, store, api, "p1", undefined, ws);
+    const open = (widget: string, config: Record<string, unknown>) =>
+      applyRc({ op: "act", name: "workspace.pane.open", args: { widget, config } }, store, api, "p1", undefined, ws);
     expect((await open("axe.services", { filter: "failing", node: "node-a" })).ok).toBe(true);
     expect((await open("axe.fleet", {})).ok).toBe(true);
     expect((await open("axe.goals", { tab: "routines", filter: "all" })).ok).toBe(true);
-    expect(Object.values(ws.getState().panes).map((p) => [p.componentId, p.config])).toEqual([
+    expect(Object.values(ws.getState().panes).map((p) => [p.widgetId, p.config])).toEqual([
       ["axe.services", { filter: "failing", node: "node-a" }],
       ["axe.fleet", {}],
       ["axe.goals", { tab: "routines", filter: "all" }],
@@ -146,13 +146,13 @@ describe("applyRc", () => {
     const ws = createWorkspaceStore();
     const apiWithManifest = {
       ...api,
-      componentLoadManifest: async (ref: string) =>
-        ref === "doc:canvas/components/ops-pulse.json"
+      widgetLoadManifest: async (ref: string) =>
+        ref === "doc:canvas/widgets/ops-pulse.json"
           ? { ok: true as const, value: OPS_PULSE_CONTRACT_FIXTURE }
           : { ok: false as const, status: 404, error: "not found" },
     };
 
-    // Open a bundled doc preset and a store-hosted ops-pulse component in one atomic batch with $0 back-ref
+    // Open a bundled doc preset and a store-hosted ops-pulse widget in one atomic batch with $0 back-ref
     const batch = await applyRc(
       {
         op: "act",
@@ -160,11 +160,11 @@ describe("applyRc", () => {
         args: {
           atomic: true,
           ops: [
-            { op: "pane.open", component: "axe.doc", bindings: { path: "guides/a.md" } },
+            { op: "pane.open", widget: "axe.doc", bindings: { path: "guides/a.md" } },
             {
               op: "pane.open",
-              component: "ops-pulse",
-              manifest: "doc:canvas/components/ops-pulse.json",
+              widget: "ops-pulse",
+              manifest: "doc:canvas/widgets/ops-pulse.json",
               targetPaneId: "$0",
               position: "right",
               ratio: 0.58,
@@ -172,7 +172,7 @@ describe("applyRc", () => {
             },
             {
               op: "pane.open",
-              component: "axe.browser",
+              widget: "axe.browser",
               targetPaneId: "$1",
               position: "down",
               bindings: { url: "https://example.com/secret?token=abc#frag" },
@@ -202,7 +202,7 @@ describe("applyRc", () => {
     expect(inspected.ok).toBe(true);
     expect((inspected as { ok: true; value: Record<string, unknown> }).value).toMatchObject({
       paneId: opsPaneId,
-      componentId: "ops-pulse",
+      widgetId: "ops-pulse",
       source: "store",
       trustTier: 2,
       configRev: 1,
@@ -268,7 +268,7 @@ describe("applyRc", () => {
 
     // Forged bundled override rejected with 403 rc_denied
     const forged = await applyRc(
-      { op: "act", name: "workspace.pane.open", args: { component: "axe.doc", manifest: "doc:canvas/components/ops-pulse.json" } },
+      { op: "act", name: "workspace.pane.open", args: { widget: "axe.doc", manifest: "doc:canvas/widgets/ops-pulse.json" } },
       store,
       apiWithManifest,
       "p1",
@@ -285,7 +285,7 @@ describe("applyRc", () => {
 
     // Open a doc in tab 1 (active tab default).
     const open1 = await applyRc(
-      { op: "act", name: "workspace.pane.open", args: { component: "axe.doc", bindings: { path: "docs/a.md" } } },
+      { op: "act", name: "workspace.pane.open", args: { widget: "axe.doc", bindings: { path: "docs/a.md" } } },
       store,
       api,
       "p1",
@@ -310,7 +310,7 @@ describe("applyRc", () => {
     expect(tab2Id).not.toBe(tab1Id);
 
     const open2 = await applyRc(
-      { op: "act", name: "workspace.pane.open", args: { component: "axe.task", bindings: { taskId: 42 } } },
+      { op: "act", name: "workspace.pane.open", args: { widget: "axe.task", bindings: { taskId: 42 } } },
       store,
       api,
       "p1",
@@ -380,7 +380,7 @@ describe("applyRc", () => {
           atomic: true,
           ops: [
             { op: "tab.create", title: "Batch Tab", activate: true },
-            { op: "pane.open", component: "axe.doc", bindings: { path: "docs/b.md" } },
+            { op: "pane.open", widget: "axe.doc", bindings: { path: "docs/b.md" } },
             { op: "tabRail.set", placement: "right", collapsed: false },
           ],
         },
@@ -450,9 +450,9 @@ describe("applyRc", () => {
         args: {
           atomic: true,
           ops: [
-            { op: "pane.open", component: "axe.doc", bindings: { path: "docs/a.md" } },
-            { op: "pane.open", component: "axe.task", bindings: { taskId: 10 }, targetPaneId: "$0" },
-            { op: "pane.open", component: "axe.browser", bindings: { url: "https://example.com/a" }, targetPaneId: "$1" },
+            { op: "pane.open", widget: "axe.doc", bindings: { path: "docs/a.md" } },
+            { op: "pane.open", widget: "axe.task", bindings: { taskId: 10 }, targetPaneId: "$0" },
+            { op: "pane.open", widget: "axe.browser", bindings: { url: "https://example.com/a" }, targetPaneId: "$1" },
           ],
         },
       },
@@ -480,7 +480,7 @@ describe("applyRc", () => {
 
     // 2. Explicit left/top/right positions via RC pane.open retain their exact direction.
     const explicitRight = await applyRc(
-      { op: "act", name: "workspace.pane.open", args: { component: "axe.task", bindings: { taskId: 11 }, targetPaneId: p1, position: "right" } },
+      { op: "act", name: "workspace.pane.open", args: { widget: "axe.task", bindings: { taskId: 11 }, targetPaneId: p1, position: "right" } },
       store,
       api,
       "p1",
@@ -510,7 +510,7 @@ describe("applyRc", () => {
   it("live dev: a same-semver bundle publish remounts, and inspect returns the sandbox diagnostics", async () => {
     const { store, api } = setup();
     const ws = createWorkspaceStore();
-    const ref = "doc:components/ops-pulse/manifest.json";
+    const ref = "doc:widgets/ops-pulse/manifest.json";
     const firstRef = OPS_PULSE_CONTRACT_FIXTURE.entry.kind === "blob" ? OPS_PULSE_CONTRACT_FIXTURE.entry.ref : "";
     const nextRef = `blob:${"b".repeat(64)}`;
     let published = OPS_PULSE_CONTRACT_FIXTURE;
@@ -518,9 +518,9 @@ describe("applyRc", () => {
     let mounted = true;
     const liveApi = {
       ...api,
-      componentLoadManifest: async (r: string) =>
+      widgetLoadManifest: async (r: string) =>
         r === ref ? { ok: true as const, value: published } : { ok: false as const, status: 404, error: "not found" },
-      componentInspect: async (paneId: string) => ({
+      widgetInspect: async (paneId: string) => ({
         ok: true as const,
         value: mounted
           ? { status: "error" as const, error: `${paneId}: mount is not a function`, entryRef: nextRef, blockedEvents: blocked, activeSubscriptions: 0 }
@@ -529,7 +529,7 @@ describe("applyRc", () => {
     };
 
     const opened = await applyRc(
-      { op: "act", name: "workspace.pane.open", args: { component: "ops-pulse", manifest: ref } },
+      { op: "act", name: "workspace.pane.open", args: { widget: "ops-pulse", manifest: ref } },
       store,
       liveApi,
       "p1",
@@ -576,7 +576,7 @@ describe("applyRc", () => {
     expect(idle).toMatchObject({ ok: true, value: { status: "unmounted", error: null, entryRef: nextRef, blockedEvents: [] } });
 
     // Bundled presets report no sandbox fields.
-    const doc = await applyRc({ op: "act", name: "workspace.pane.open", args: { component: "axe.doc", bindings: { path: "a.md" } } }, store, liveApi, "p1", undefined, ws);
+    const doc = await applyRc({ op: "act", name: "workspace.pane.open", args: { widget: "axe.doc", bindings: { path: "a.md" } } }, store, liveApi, "p1", undefined, ws);
     const docPaneId = (doc as { ok: true; value: { paneId: string } }).value.paneId;
     const docInspect = await applyRc({ op: "act", name: "workspace.pane.inspect", args: { paneId: docPaneId } }, store, liveApi, "p1", undefined, ws);
     expect((docInspect as { ok: true; value: Record<string, unknown> }).value).not.toHaveProperty("status");

@@ -259,7 +259,7 @@ class OpenPaneCmd extends TabCmd {
   };
   apply(m: Model, r: Real) {
     const res = r.store.getState().openAutoSplitPane({
-      componentId: "axe.doc",
+      widgetId: "axe.doc",
       bindings: { path: `notes/doc-${this.docNum}.md` },
     });
     expect(res.ok).toBe(true);
@@ -275,7 +275,7 @@ class OpenPaneNewTabCmd extends TabCmd {
   check = (m: Readonly<Model>) => m.tabs.length < 8;
   apply(m: Model, r: Real) {
     const res = r.store.getState().openPaneInNewTab({
-      componentId: "axe.task",
+      widgetId: "axe.task",
       bindings: { taskId: this.taskId },
     });
     expect(res.ok).toBe(true);
@@ -379,7 +379,7 @@ class MigrateV1Cmd extends TabCmd {
       panes: {
         [`legacy_${this.docNum}`]: {
           paneId: `legacy_${this.docNum}`,
-          componentId: "axe.doc",
+          widgetId: "axe.doc",
           version: "1.0.0",
           configRev: 2,
           bindings: { path: `legacy/doc-${this.docNum}.md` },

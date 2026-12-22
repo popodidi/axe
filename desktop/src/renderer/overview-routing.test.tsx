@@ -61,11 +61,11 @@ describe("⌘K overview entries (axe.tasks, axe.cost, axe.runs, axe.attention)",
     render(<App api={api} workspace={workspace} hud={hud} recorder={new FakeMic()} />);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     await pickFromCmdk("services", /^Services/);
-    await eventually(() => expect(Object.values(workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.services"]));
+    await eventually(() => expect(Object.values(workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.services"]));
     await pickFromCmdk("fleet", /^Fleet/);
     await pickFromCmdk("routines", /^Goals/);
     await eventually(() =>
-      expect(Object.values(workspace.getState().panes).map((p) => p.componentId).sort()).toEqual(["axe.fleet", "axe.goals", "axe.services"]),
+      expect(Object.values(workspace.getState().panes).map((p) => p.widgetId).sort()).toEqual(["axe.fleet", "axe.goals", "axe.services"]),
     );
   });
 
@@ -76,10 +76,10 @@ describe("⌘K overview entries (axe.tasks, axe.cost, axe.runs, axe.attention)",
     render(<App api={api} workspace={workspace} hud={hud} recorder={new FakeMic()} />);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     await pickFromCmdk("runs", /^Runs/);
-    await eventually(() => expect(Object.values(workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.runs"]));
+    await eventually(() => expect(Object.values(workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.runs"]));
     await pickFromCmdk("escalations", /^Attention/);
     await eventually(() =>
-      expect(Object.values(workspace.getState().panes).map((p) => p.componentId).sort()).toEqual(["axe.attention", "axe.runs"]),
+      expect(Object.values(workspace.getState().panes).map((p) => p.widgetId).sort()).toEqual(["axe.attention", "axe.runs"]),
     );
   });
 
@@ -98,12 +98,12 @@ describe("⌘K overview entries (axe.tasks, axe.cost, axe.runs, axe.attention)",
     // Enter opens the overview in the canvas, and the footer says so.
     expect(screen.getByTestId("cmdk").textContent).toContain("Open in canvas");
     fireEvent.keyDown(within(screen.getByTestId("cmdk")).getAllByRole("combobox")[0]!, { key: "Enter" });
-    await eventually(() => expect(Object.values(workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.tasks"]));
+    await eventually(() => expect(Object.values(workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.tasks"]));
     const tasksPane = Object.keys(workspace.getState().panes)[0]!;
 
     await pickFromCmdk("cost", /Cost & Usage/);
     await eventually(() =>
-      expect(Object.values(workspace.getState().panes).map((p) => p.componentId).sort()).toEqual(["axe.cost", "axe.tasks"]),
+      expect(Object.values(workspace.getState().panes).map((p) => p.widgetId).sort()).toEqual(["axe.cost", "axe.tasks"]),
     );
 
     // Picking Tasks again focuses the open board instead of adding a pane.
@@ -113,7 +113,7 @@ describe("⌘K overview entries (axe.tasks, axe.cost, axe.runs, axe.attention)",
 
     await pickFromCmdk("usage", /Cost & Usage/, { metaKey: true });
     await eventually(() => expect(workspace.getState().tabs).toHaveLength(2));
-    expect(Object.values(workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.cost"]);
+    expect(Object.values(workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.cost"]);
   });
 
   it("openOverview honors a split placement even when one is open", () => {
@@ -125,6 +125,6 @@ describe("⌘K overview entries (axe.tasks, axe.cost, axe.runs, axe.attention)",
     const anchor = Object.keys(workspace.getState().panes)[0]!;
     const second = openOverview({ workspace, hud }, "axe.tasks", { splitPlacement: { anchorPaneId: anchor, position: "bottom" } });
     expect(second.ok && second.action === "pane" && second.position).toBe("bottom");
-    expect(Object.values(workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.tasks", "axe.tasks"]);
+    expect(Object.values(workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.tasks", "axe.tasks"]);
   });
 });

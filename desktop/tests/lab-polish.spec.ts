@@ -123,9 +123,9 @@ test("a long ref chip stays on one line inside its bubble, cut with an ellipsis,
     .poll(() =>
       page.evaluate(() =>
         Object.values(
-          (window as unknown as { lab: { workspace: { getState: () => { panes: Record<string, { componentId: string; bindings: Record<string, unknown> }> } } } })
+          (window as unknown as { lab: { workspace: { getState: () => { panes: Record<string, { widgetId: string; bindings: Record<string, unknown> }> } } } })
             .lab.workspace.getState().panes,
-        ).map((p) => `${p.componentId}:${String(p.bindings.path ?? "")}`),
+        ).map((p) => `${p.widgetId}:${String(p.bindings.path ?? "")}`),
       ),
     )
     .toContain(`axe.doc:${FOUND.slice(4)}`);

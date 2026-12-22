@@ -1,5 +1,5 @@
 /**
- * Bundled `axe.doc` preset (`canvas.component.v1`, Tier 1, read-only per D5).
+ * Bundled `axe.doc` preset (`canvas.widget.v1`, Tier 1, read-only per D5).
  *
  * Directly reuses the shared web `/d` DocPage presentation primitives from
  * `@axe-os/ui` (`DocPageLayout` with `TocRail` + `TocFold`, `DocRailHeader`,

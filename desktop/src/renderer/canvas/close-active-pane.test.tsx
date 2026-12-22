@@ -68,7 +68,7 @@ async function openDocs(
   act(() => {
     for (let i = 0; i < paths.length; i++) {
       const res = workspace.getState().splitPaneManual({
-        componentId: "axe.doc",
+        widgetId: "axe.doc",
         bindings: { path: paths[i] },
         position: i === 0 ? "replace" : "right",
         focus: true,

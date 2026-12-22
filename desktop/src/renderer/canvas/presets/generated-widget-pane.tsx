@@ -1,5 +1,5 @@
 /**
- * Renderer host for Tier-2 agent-generated canvas components (Phase 3 —
+ * Renderer host for Tier-2 agent-generated canvas widgets (Phase 3 —
  * `axe-desktop-canvas-v1.md` §4, §8 D3).
  *
  * Mounts the verified immutable bundle in a Main-managed isolated
@@ -27,27 +27,27 @@ import {
   type CanvasBoxHost,
   type PaneInstance,
 } from "../../../shared/canvas/contract";
-import type { ComponentBounds, ComponentPaneState } from "../../../shared/component-sandbox";
+import type { WidgetBounds, WidgetPaneState } from "../../../shared/widget-sandbox";
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { noteChildViewFocus } from "../../key-scope";
 import { PaneHeaderSlot } from "../pane-header-slot";
 import { ReloadIcon } from "../pane-icons";
-import styles from "./generated-component-pane.module.css";
+import styles from "./generated-widget-pane.module.css";
 
-function boundsEqual(a: ComponentBounds | null, b: ComponentBounds): boolean {
+function boundsEqual(a: WidgetBounds | null, b: WidgetBounds): boolean {
   return !!a && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
-export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+export function GeneratedWidgetPane({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const api = useAxe();
   const workspace = useWorkspaceStore();
-  const registered = workspace.getState().registry.get(pane.componentId);
+  const registered = workspace.getState().registry.get(pane.widgetId);
   const manifest = registered?.manifest;
   const entryRef = manifest?.entry.kind === "blob" ? manifest.entry.ref : undefined;
   const manifestDocPath = storeManifestDocPath(pane.manifestRef);
 
-  const [compState, setCompState] = useState<ComponentPaneState | null>(null);
+  const [compState, setCompState] = useState<WidgetPaneState | null>(null);
   const [mountError, setMountError] = useState<string | null>(null);
   const [mountSeq, setMountSeq] = useState(0);
   const [visible, setVisible] = useState<boolean>(host.visible);
@@ -56,17 +56,17 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
   const [removed, setRemoved] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement>(null);
-  const lastBoundsRef = useRef<ComponentBounds | null>(null);
+  const lastBoundsRef = useRef<WidgetBounds | null>(null);
   const mountedRef = useRef(false);
   const wasVisibleRef = useRef(host.visible);
 
-  const measureBounds = useCallback((): ComponentBounds => {
+  const measureBounds = useCallback((): WidgetBounds => {
     const el = viewportRef.current;
     if (!el) return { x: 0, y: 0, width: 0, height: 0 };
     return nativeSlotBounds(el.getBoundingClientRect());
   }, []);
 
-  const missingManifestError = !manifest ? `Manifest for component ${pane.componentId} is not registered.` : null;
+  const missingManifestError = !manifest ? `Manifest for widget ${pane.widgetId} is not registered.` : null;
   const effectiveError = missingManifestError ?? mountError ?? compState?.error ?? null;
   const hasError = !!effectiveError || compState?.status === "error" || compState?.status === "crashed";
   const shouldShowNative = visible && !hasError && !removed;
@@ -88,15 +88,15 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
     });
   }, [host, manifestDocPath]);
   useEffect(() => {
-    workspace.getState().setStoreComponentRemoved(pane.componentId, removed);
+    workspace.getState().setStoreWidgetRemoved(pane.widgetId, removed);
     if (removed) {
       host.setReadiness("stale", "Removed from the store");
-      host.setTitle(manifest?.title ?? pane.componentId, { text: "Removed", tone: "neutral" });
+      host.setTitle(manifest?.title ?? pane.widgetId, { text: "Removed", tone: "neutral" });
     } else if (manifest && mountedRef.current) {
       host.setReadiness("ready");
       host.setTitle(manifest.title, { text: `v${manifest.version}`, tone: "info" });
     }
-  }, [host, manifest, pane.componentId, removed, workspace]);
+  }, [host, manifest, pane.widgetId, removed, workspace]);
 
   // Re-fetch the store manifest (when the pane has one) and remount.
   const reload = useCallback(async () => {
@@ -104,16 +104,16 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
     setMountError(null);
     setCompState(null);
     try {
-      if (pane.manifestRef && api.componentLoadManifest) {
-        const loaded = await api.componentLoadManifest(pane.manifestRef);
+      if (pane.manifestRef && api.widgetLoadManifest) {
+        const loaded = await api.widgetLoadManifest(pane.manifestRef);
         const ws = workspace.getState();
         const failure = !loaded.ok
           ? loaded.error
-          : loaded.value.id !== pane.componentId
-            ? `manifest id ${loaded.value.id} does not match component ${pane.componentId}`
+          : loaded.value.id !== pane.widgetId
+            ? `manifest id ${loaded.value.id} does not match widget ${pane.widgetId}`
             : null;
         if (failure || !loaded.ok) {
-          setMountError(failure ?? "Unable to load the component manifest.");
+          setMountError(failure ?? "Unable to load the widget manifest.");
           return;
         }
         const registeredNext = ws.registry.registerStore(loaded.value);
@@ -131,12 +131,12 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
     } finally {
       setReloading(false);
     }
-  }, [api, pane.componentId, pane.manifestRef, pane.paneId, workspace]);
+  }, [api, pane.widgetId, pane.manifestRef, pane.paneId, workspace]);
 
   // Forward live config/bindings updates without remounting.
   useEffect(() => {
     return host.onConfigChange(({ configRev, config, bindings }) => {
-      api.componentUpdateConfig?.(pane.paneId, { configRev, config, bindings });
+      api.widgetUpdateConfig?.(pane.paneId, { configRev, config, bindings });
     });
   }, [api, host, pane.paneId]);
 
@@ -144,25 +144,25 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
   useEffect(() => {
     return host.onVisibilityChange((v) => {
       setVisible(v);
-      api.componentUpdateEnv?.(pane.paneId, { visible: v });
+      api.widgetUpdateEnv?.(pane.paneId, { visible: v });
     });
   }, [api, host, pane.paneId]);
 
   useEffect(() => {
     if (!host.onFocusChange) return;
     return host.onFocusChange((f) => {
-      api.componentUpdateEnv?.(pane.paneId, { focused: f });
+      api.widgetUpdateEnv?.(pane.paneId, { focused: f });
     });
   }, [api, host, pane.paneId]);
 
   useEffect(() => {
-    api.componentUpdateEnv?.(pane.paneId, { theme: host.theme, reducedMotion: host.reducedMotion });
+    api.widgetUpdateEnv?.(pane.paneId, { theme: host.theme, reducedMotion: host.reducedMotion });
   }, [api, host.theme, host.reducedMotion, pane.paneId]);
 
-  // Subscribe to Main `ComponentEvent` updates for this pane.
+  // Subscribe to Main `WidgetEvent` updates for this pane.
   useEffect(() => {
-    if (!api.onComponentEvent) return;
-    return api.onComponentEvent((ev) => {
+    if (!api.onWidgetEvent) return;
+    return api.onWidgetEvent((ev) => {
       if (ev.type === "state" && ev.state.paneId === pane.paneId) {
         setCompState(ev.state);
         host.setReadiness(ev.state.readiness, ev.state.readinessDetail ?? ev.state.error ?? undefined);
@@ -190,7 +190,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
       host.setReadiness("error", "Manifest not registered");
       return;
     }
-    if (!api.componentMount) {
+    if (!api.widgetMount) {
       // Browser-lab fallback where Electron Main is absent: show honest contract status.
       host.setTitle(manifest.title, { text: `Generated · v${manifest.version}`, tone: "info" });
       host.setReadiness("ready");
@@ -206,7 +206,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
     const cfg = host.getConfig();
 
     void api
-      .componentMount(pane.paneId, {
+      .widgetMount(pane.paneId, {
         manifest,
         configRev: cfg.configRev,
         config: cfg.config,
@@ -230,13 +230,13 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
         setCompState(res.value);
         const latestBounds = measureBounds();
         lastBoundsRef.current = latestBounds;
-        api.componentSetBounds?.(pane.paneId, latestBounds, host.visible);
+        api.widgetSetBounds?.(pane.paneId, latestBounds, host.visible);
       });
 
     return () => {
       alive = false;
       mountedRef.current = false;
-      api.componentDestroy?.(pane.paneId);
+      api.widgetDestroy?.(pane.paneId);
     };
     // Intentionally remount ONLY when paneId, manifest bundle/version, or explicit reload changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -245,14 +245,14 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
   // Keep native `WebContentsView` bounds synced on resize/scroll/layout changes.
   // Hide synchronously before paint; defer hidden -> visible re-attach until after paint.
   useLayoutEffect(() => {
-    if (!api.componentSetBounds) return;
+    if (!api.widgetSetBounds) return;
     const prevVisible = wasVisibleRef.current;
     wasVisibleRef.current = shouldShowNative;
 
     if (!shouldShowNative) {
-      const zero: ComponentBounds = { x: 0, y: 0, width: 0, height: 0 };
+      const zero: WidgetBounds = { x: 0, y: 0, width: 0, height: 0 };
       lastBoundsRef.current = zero;
-      api.componentSetBounds(pane.paneId, zero, false);
+      api.widgetSetBounds(pane.paneId, zero, false);
       return;
     }
 
@@ -261,7 +261,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
       if (!boundsEqual(lastBoundsRef.current, b)) {
         lastBoundsRef.current = b;
       }
-      api.componentSetBounds?.(pane.paneId, b, true);
+      api.widgetSetBounds?.(pane.paneId, b, true);
     };
 
     let raf1 = 0;
@@ -288,12 +288,12 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
     };
   }, [api, measureBounds, pane.paneId, shouldShowNative]);
 
-  if (!api.componentMount) {
+  if (!api.widgetMount) {
     return (
-      <div className={styles.fallback} data-testid={`generated-component-fallback-${pane.paneId}`} role="status">
-        <div className={styles.fallbackTitle}>{manifest?.title ?? pane.componentId}</div>
+      <div className={styles.fallback} data-testid={`generated-widget-fallback-${pane.paneId}`} role="status">
+        <div className={styles.fallbackTitle}>{manifest?.title ?? pane.widgetId}</div>
         <div className={styles.fallbackDetail}>
-          Tier-2 generated component <code>{pane.componentId}@{pane.version}</code> (rev {pane.configRev}) — sandboxed WebContentsView runs in Electron.
+          Tier-2 generated widget <code>{pane.widgetId}@{pane.version}</code> (rev {pane.configRev}) — sandboxed WebContentsView runs in Electron.
         </div>
       </div>
     );
@@ -318,8 +318,8 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
         type="button"
         className={styles.headerBtn}
         data-testid={`generated-header-reload-${pane.paneId}`}
-        aria-label="Reload component"
-        title={pane.manifestRef ? "Reload from the store" : "Reload component"}
+        aria-label="Reload widget"
+        title={pane.manifestRef ? "Reload from the store" : "Reload widget"}
         disabled={reloading}
         onClick={() => void reload()}
       >
@@ -329,7 +329,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
   );
 
   return (
-    <div className={styles.root} data-testid={`generated-component-${pane.paneId}`} data-status={compState?.status ?? "loading"}>
+    <div className={styles.root} data-testid={`generated-widget-${pane.paneId}`} data-status={compState?.status ?? "loading"}>
       <PaneHeaderSlot extraActions={headerActions} />
       <div ref={viewportRef} className={styles.viewport} data-testid={`generated-viewport-${pane.paneId}`}>
         {removed && (
@@ -340,7 +340,7 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
                 Removed from the store
               </div>
               <div className={styles.fallbackDetail}>
-                {manifest?.title ?? pane.componentId} is no longer saved. This pane closes the next time Desktop starts; the
+                {manifest?.title ?? pane.widgetId} is no longer saved. This pane closes the next time Desktop starts; the
                 rest of the canvas stays as it is.
               </div>
             </div>
@@ -349,16 +349,16 @@ export function GeneratedComponentPane({ pane, host }: { pane: PaneInstance; hos
         {!removed && hasError && (
           <div className={styles.fallback} data-testid={`generated-error-${pane.paneId}`} role="alert">
             <div className={styles.fallbackTitle}>
-              {compState?.status === "crashed" ? "Component process stopped" : "Component error"}
+              {compState?.status === "crashed" ? "Widget process stopped" : "Widget error"}
             </div>
-            <div className={styles.fallbackDetail}>{effectiveError ?? "Unable to render component."}</div>
+            <div className={styles.fallbackDetail}>{effectiveError ?? "Unable to render widget."}</div>
             <Button
               size="sm"
               data-testid={`generated-reload-${pane.paneId}`}
               disabled={reloading}
               onClick={() => void reload()}
             >
-              Reload component
+              Reload widget
             </Button>
           </div>
         )}

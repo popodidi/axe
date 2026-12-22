@@ -1,17 +1,17 @@
 /**
  * Main-managed isolated `WebContentsView` manager & host-authorized `MessagePort`
- * Shared Data Hub bridge for Tier-2 agent-generated canvas components (Phase 3 —
+ * Shared Data Hub bridge for Tier-2 agent-generated canvas widgets (Phase 3 —
  * `axe-desktop-canvas-v1.md` §4, §8 D3).
  *
  * Security & isolation boundaries:
- * - Each component instance runs in an out-of-process `WebContentsView` on an
- *   ephemeral (non-persistent) session partition (`axe-component-<paneId>`).
- * - Strict all-channel CSP (`COMPONENT_SANDBOX_CSP`) enforced on every response,
+ * - Each widget instance runs in an out-of-process `WebContentsView` on an
+ *   ephemeral (non-persistent) session partition (`axe-widget-<paneId>`).
+ * - Strict all-channel CSP (`WIDGET_SANDBOX_CSP`) enforced on every response,
  *   plus `webRequest.onBeforeRequest` blocking ALL outbound network protocols
  *   (`http:`, `https:`, `ws:`, `wss:`, `file:`, `ftp:`, `axe-blob:`).
  * - Navigation (`will-navigate`, `will-redirect`, `will-attach-webview`), popups
  *   (`setWindowOpenHandler`), and all browser permissions are unconditionally denied.
- * - Minimal preload (`component-sandbox.cjs`) exposes ZERO `window.axe`, ZERO
+ * - Minimal preload (`widget-sandbox.cjs`) exposes ZERO `window.axe`, ZERO
  *   `ipcRenderer`, ZERO Node, and ZERO credentials — only transfers the
  *   host-owned `MessagePort`.
  * - Every `hub_subscribe` / `hub_touch` arriving on the `MessagePort` is
@@ -24,26 +24,26 @@
 import { createHash } from "node:crypto";
 import { MessageChannelMain, WebContentsView, session, type BrowserWindow, type NativeImage } from "electron";
 import { viewKey, type AxeDataHub, type ViewSnapshot, type ViewSpec } from "@axe-os/data-hub";
-import { boundPaneUiState, validateManifest, type ComponentManifest, type PaneBadge, type ReadinessState } from "../shared/canvas/contract";
+import { boundPaneUiState, validateManifest, type WidgetManifest, type PaneBadge, type ReadinessState } from "../shared/canvas/contract";
 import {
   authorizeTier2Capabilities,
-  COMPONENT_SANDBOX_CSP,
+  WIDGET_SANDBOX_CSP,
   isTouchScopeAuthorized,
-  MAX_COMPONENT_BUNDLE_BYTES,
+  MAX_WIDGET_BUNDLE_BYTES,
   MAX_INSPECT_BLOCKED_EVENTS,
   validateOpenResourceRef,
   validateTier2ViewSpec,
-  type ComponentBlockedEvent,
-  type ComponentBounds,
-  type ComponentEvent,
-  type ComponentMountOptions,
-  type ComponentPaneDiagnostics,
-  type ComponentPaneState,
+  type WidgetBlockedEvent,
+  type WidgetBounds,
+  type WidgetEvent,
+  type WidgetMountOptions,
+  type WidgetPaneDiagnostics,
+  type WidgetPaneState,
   type HostToSandboxMessage,
   type SandboxToHostMessage,
-} from "../shared/component-sandbox";
+} from "../shared/widget-sandbox";
 import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
-import { SANDBOX_TOKENS_CSS } from "./component-sandbox-tokens";
+import { SANDBOX_TOKENS_CSS } from "./widget-sandbox-tokens";
 import type { Result } from "../shared/ipc";
 import { isChildViewAppKey, isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
@@ -57,7 +57,7 @@ export interface MessagePortLike {
   removeAllListeners?(event?: string): unknown;
 }
 
-export interface ComponentWebContentsLike {
+export interface WidgetWebContentsLike {
   loadURL(url: string): Promise<void>;
   postMessage(channel: string, message: unknown, transfer?: unknown[]): void;
   getOSProcessId?(): number;
@@ -72,36 +72,36 @@ export interface ComponentWebContentsLike {
   removeAllListeners(event?: string): unknown;
 }
 
-export interface ComponentViewLike {
-  webContents: ComponentWebContentsLike;
-  setBounds(bounds: ComponentBounds): void;
+export interface WidgetViewLike {
+  webContents: WidgetWebContentsLike;
+  setBounds(bounds: WidgetBounds): void;
   setVisible?(visible: boolean): void;
   setBorderRadius?(radius: number): void;
 }
 
-export interface ComponentContentHostLike {
-  addChildView(view: ComponentViewLike): void;
-  removeChildView(view: ComponentViewLike): void;
+export interface WidgetContentHostLike {
+  addChildView(view: WidgetViewLike): void;
+  removeChildView(view: WidgetViewLike): void;
 }
 
-export interface ComponentViewManagerDeps {
+export interface WidgetViewManagerDeps {
   hub: AxeDataHub;
   fetchDoc: (path: string, version?: string) => Promise<Result<{ content: string }>>;
   fetchBlobBytes: (sha256: string) => Promise<Result<Uint8Array>>;
   preloadPath: string;
-  emit: (event: ComponentEvent) => void;
-  /** Dispatched when the user presses Cmd/Ctrl-W while a generated component view is focused. */
+  emit: (event: WidgetEvent) => void;
+  /** Dispatched when the user presses Cmd/Ctrl-W while a generated widget view is focused. */
   onCloseActivePane?: (paneId: string) => void;
-  /** Dispatched when the user presses Cmd/Ctrl-T while a generated component view is focused. */
+  /** Dispatched when the user presses Cmd/Ctrl-T while a generated widget view is focused. */
   onNewTab?: () => void;
   onChatShortcut?: (command: ChatShortcutCommand) => void;
-  /** An app chord (`isChildViewAppKey`: Cmd/Ctrl+K, Cmd/Ctrl+., pane focus/resize) pressed in a focused component. */
+  /** An app chord (`isChildViewAppKey`: Cmd/Ctrl+K, Cmd/Ctrl+., pane focus/resize) pressed in a focused widget. */
   onAppKey?: (input: BeforeInputLike) => void;
-  /** Dispatched when the user presses Cmd/Ctrl+1..9 while a generated component view is focused. */
+  /** Dispatched when the user presses Cmd/Ctrl+1..9 while a generated widget view is focused. */
   onSelectTab?: (tab: TabNumber) => void;
   /** Called after destroying a focused child view so Main can restore host window focus. */
   onFocusedViewDestroyed?: () => void;
-  createView?: (partition: string, preloadPath: string) => ComponentViewLike;
+  createView?: (partition: string, preloadPath: string) => WidgetViewLike;
   configurePartition?: (partition: string, onNetworkBlocked: (url: string) => void) => void;
   createChannel?: () => { port1: MessagePortLike; port2: unknown };
   now?: () => number;
@@ -118,15 +118,15 @@ type HubSubRecord = {
   latestRev: number;
 };
 
-type ManagedComponentView = {
+type ManagedWidgetView = {
   paneId: string;
   partition: string;
-  manifest: ComponentManifest;
+  manifest: WidgetManifest;
   authorizedViews: Set<string>;
-  view: ComponentViewLike;
+  view: WidgetViewLike;
   port: MessagePortLike | null;
   bundleCode: string;
-  bounds: ComponentBounds;
+  bounds: WidgetBounds;
   visible: boolean;
   attached: boolean;
   configRev: number;
@@ -137,32 +137,32 @@ type ManagedComponentView = {
   reducedMotion: boolean;
   focused: boolean;
   subs: Map<string, HubSubRecord>;
-  state: ComponentPaneState;
+  state: WidgetPaneState;
   portReady: boolean;
   initSent: boolean;
 };
 
-export type ComponentViewDiagnostics = {
+export type WidgetViewDiagnostics = {
   occluded: boolean;
   views: {
     paneId: string;
-    componentId: string;
+    widgetId: string;
     version: string;
     partition: string;
-    status: ComponentPaneState["status"];
+    status: WidgetPaneState["status"];
     readiness: ReadinessState;
     attached: boolean;
     visible: boolean;
-    bounds: ComponentBounds;
+    bounds: WidgetBounds;
     osProcessId: number | null;
     authorizedViews: string[];
     activeSubscriptions: number;
     pausedSubscriptions: number;
-    blockedEvents: ComponentBlockedEvent[];
+    blockedEvents: WidgetBlockedEvent[];
   }[];
 };
 
-const EMPTY_BOUNDS: ComponentBounds = { x: 0, y: 0, width: 0, height: 0 };
+const EMPTY_BOUNDS: WidgetBounds = { x: 0, y: 0, width: 0, height: 0 };
 const MAX_BLOCKED_EVENTS = 32;
 const BLOB_REF_RE = /^blob:([0-9a-f]{64})$/;
 const DOC_REF_RE = /^doc:(.+)$/;
@@ -171,19 +171,19 @@ const SANDBOX_HTML = `<!doctype html>
 <html data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${COMPONENT_SANDBOX_CSP}">
-<link rel="stylesheet" href="axe-component://sandbox/tokens.css">
+<meta http-equiv="Content-Security-Policy" content="${WIDGET_SANDBOX_CSP}">
+<link rel="stylesheet" href="axe-widget://sandbox/tokens.css">
 </head>
 <body data-theme="dark">
 <div id="root"></div>
-<script src="axe-component://sandbox/bootstrap.js"></script>
+<script src="axe-widget://sandbox/bootstrap.js"></script>
 </body>
 </html>`;
 
 /**
- * Bootstrap script served from `axe-component://sandbox/bootstrap.js` ('self').
+ * Bootstrap script served from `axe-widget://sandbox/bootstrap.js` ('self').
  * Wires the transferred `MessagePort` into a read-only `CanvasBoxHost` SDK
- * and dynamically imports the verified immutable component bundle via a `blob:` URL.
+ * and dynamically imports the verified immutable widget bundle via a `blob:` URL.
  */
 const SANDBOX_BOOTSTRAP_JS = `(() => {
   "use strict";
@@ -305,7 +305,7 @@ const SANDBOX_BOOTSTRAP_JS = `(() => {
     try {
       const mod = await import(url);
       const fn = mod && (typeof mod.default === "function" ? mod.default : typeof mod.mount === "function" ? mod.mount : null);
-      if (!fn) throw new Error("Component bundle must export a default mount(root, host) function");
+      if (!fn) throw new Error("Widget bundle must export a default mount(root, host) function");
       const ret = await fn(root, makeHost());
       if (typeof ret === "function") cleanupFn = ret;
     } catch (err) {
@@ -327,7 +327,7 @@ const SANDBOX_BOOTSTRAP_JS = `(() => {
   window.addEventListener("message", (event) => {
     if (event.source !== window) return;
     const data = event.data;
-    if (!data || data.type !== "__axe_component_port__" || !event.ports || !event.ports[0]) return;
+    if (!data || data.type !== "__axe_widget_port__" || !event.ports || !event.ports[0]) return;
     port = event.ports[0];
     port.onmessage = (ev) => {
       const msg = ev.data;
@@ -398,7 +398,7 @@ const SANDBOX_BOOTSTRAP_JS = `(() => {
   window.postMessage({ type: "__axe_sandbox_ready__" }, "*");
 })();`;
 
-/** The static files `axe-component://sandbox/` serves; anything else is a 404. */
+/** The static files `axe-widget://sandbox/` serves; anything else is a 404. */
 export function sandboxAsset(url: string): { body: string; contentType: string } | null {
   let u: URL;
   try {
@@ -427,14 +427,14 @@ function defaultConfigurePartition(partition: string, onNetworkBlocked: (url: st
   if (typeof ses.setPermissionCheckHandler === "function") {
     ses.setPermissionCheckHandler(() => false);
   }
-  // Serve only the static sandbox bootstrap over `axe-component://sandbox/`.
+  // Serve only the static sandbox bootstrap over `axe-widget://sandbox/`.
   try {
-    ses.protocol.handle("axe-component", (req) => {
+    ses.protocol.handle("axe-widget", (req) => {
       const asset = sandboxAsset(req.url);
       if (asset) {
         return new Response(asset.body, {
           status: 200,
-          headers: { "content-type": asset.contentType, "content-security-policy": COMPONENT_SANDBOX_CSP },
+          headers: { "content-type": asset.contentType, "content-security-policy": WIDGET_SANDBOX_CSP },
         });
       }
       return new Response("Not Found", { status: 404 });
@@ -447,8 +447,8 @@ function defaultConfigurePartition(partition: string, onNetworkBlocked: (url: st
   ses.webRequest.onBeforeRequest((details, callback) => {
     const url = details.url;
     if (
-      url.startsWith("axe-component://sandbox/") ||
-      url.startsWith("blob:axe-component://sandbox/") ||
+      url.startsWith("axe-widget://sandbox/") ||
+      url.startsWith("blob:axe-widget://sandbox/") ||
       url.startsWith("data:image/")
     ) {
       callback({ cancel: false });
@@ -461,19 +461,19 @@ function defaultConfigurePartition(partition: string, onNetworkBlocked: (url: st
   // Enforce strict all-channel CSP header on every response.
   ses.webRequest.onHeadersReceived((details, callback) => {
     const headers = { ...(details.responseHeaders ?? {}) };
-    headers["Content-Security-Policy"] = [COMPONENT_SANDBOX_CSP];
+    headers["Content-Security-Policy"] = [WIDGET_SANDBOX_CSP];
     callback({ responseHeaders: headers });
   });
 }
 
-function defaultCreateView(partition: string, preloadPath: string): ComponentViewLike {
+function defaultCreateView(partition: string, preloadPath: string): WidgetViewLike {
   return new WebContentsView({
     webPreferences: {
       ...WEB_PREFERENCES,
       partition,
       preload: preloadPath,
     },
-  }) as unknown as ComponentViewLike;
+  }) as unknown as WidgetViewLike;
 }
 
 function defaultCreateChannel(): { port1: MessagePortLike; port2: unknown } {
@@ -481,15 +481,15 @@ function defaultCreateChannel(): { port1: MessagePortLike; port2: unknown } {
   return { port1: ch.port1 as unknown as MessagePortLike, port2: ch.port2 };
 }
 
-export class ComponentViewManager {
-  private readonly deps: ComponentViewManagerDeps;
-  private readonly views = new Map<string, ManagedComponentView>();
+export class WidgetViewManager {
+  private readonly deps: WidgetViewManagerDeps;
+  private readonly views = new Map<string, ManagedWidgetView>();
   private readonly configuredPartitions = new Set<string>();
   private readonly networkBlockedHandlers = new Map<string, (url: string) => void>();
-  private host: ComponentContentHostLike | null = null;
+  private host: WidgetContentHostLike | null = null;
   private occluded = false;
 
-  constructor(deps: ComponentViewManagerDeps) {
+  constructor(deps: WidgetViewManagerDeps) {
     this.deps = deps;
   }
 
@@ -497,11 +497,11 @@ export class ComponentViewManager {
     return this.deps.now ? this.deps.now() : Date.now();
   }
 
-  attachWindow(win: BrowserWindow | ComponentContentHostLike | null): void {
-    const nextHost: ComponentContentHostLike | null =
+  attachWindow(win: BrowserWindow | WidgetContentHostLike | null): void {
+    const nextHost: WidgetContentHostLike | null =
       win && "contentView" in win
-        ? ((win as BrowserWindow).contentView as unknown as ComponentContentHostLike)
-        : (win as ComponentContentHostLike | null);
+        ? ((win as BrowserWindow).contentView as unknown as WidgetContentHostLike)
+        : (win as WidgetContentHostLike | null);
     if (this.host === nextHost) return;
     if (this.host) {
       for (const m of this.views.values()) {
@@ -526,8 +526,8 @@ export class ComponentViewManager {
     this.syncAllVisibility();
   }
 
-  /** Loads and validates a store `canvas.component.v1` manifest from `doc:<path>`. */
-  async loadStoreManifest(manifestRef: string): Promise<Result<ComponentManifest>> {
+  /** Loads and validates a store `canvas.widget.v1` manifest from `doc:<path>`. */
+  async loadStoreManifest(manifestRef: string): Promise<Result<WidgetManifest>> {
     const m = DOC_REF_RE.exec(manifestRef.trim());
     if (!m) {
       return { ok: false, status: 400, error: "manifest must be a doc:<path> reference" };
@@ -565,8 +565,8 @@ export class ComponentViewManager {
     const expectedSha = m[1].toLowerCase();
     const res = await this.deps.fetchBlobBytes(expectedSha);
     if (!res.ok) return res;
-    if (res.value.byteLength > MAX_COMPONENT_BUNDLE_BYTES) {
-      return { ok: false, status: 413, error: `component bundle exceeds ${MAX_COMPONENT_BUNDLE_BYTES} byte limit` };
+    if (res.value.byteLength > MAX_WIDGET_BUNDLE_BYTES) {
+      return { ok: false, status: 413, error: `widget bundle exceeds ${MAX_WIDGET_BUNDLE_BYTES} byte limit` };
     }
     const actualSha = createHash("sha256").update(res.value).digest("hex");
     if (actualSha !== expectedSha) {
@@ -576,15 +576,15 @@ export class ComponentViewManager {
     return { ok: true, value: code };
   }
 
-  /** Mounts (or remounts) a verified Tier-2 generated component in an isolated `WebContentsView`. */
-  async mount(paneId: string, opts: ComponentMountOptions): Promise<Result<ComponentPaneState>> {
+  /** Mounts (or remounts) a verified Tier-2 generated widget in an isolated `WebContentsView`. */
+  async mount(paneId: string, opts: WidgetMountOptions): Promise<Result<WidgetPaneState>> {
     const checked = validateManifest(opts.manifest);
     if (!checked.ok) {
       return { ok: false, status: checked.error.status, error: checked.error.message };
     }
     const manifest = checked.value;
     if (manifest.source !== "store" || manifest.entry.kind !== "blob") {
-      return { ok: false, status: 403, error: "only store components with immutable blob entries can mount in Tier-2 sandbox" };
+      return { ok: false, status: 403, error: "only store widgets with immutable blob entries can mount in Tier-2 sandbox" };
     }
 
     const bundleRes = await this.loadImmutableBundle(manifest.entry.ref);
@@ -598,7 +598,7 @@ export class ComponentViewManager {
     }
 
     // Ephemeral non-persistent partition per paneId.
-    const partition = `axe-component-${paneId}`;
+    const partition = `axe-widget-${paneId}`;
     const authorized = authorizeTier2Capabilities(manifest);
     const authorizedViews = new Set(authorized.map((c) => c.view));
 
@@ -617,7 +617,7 @@ export class ComponentViewManager {
     // Native views draw over the DOM, so round the view itself to sit inside the pane rim.
     view.setBorderRadius?.(CANVAS_NATIVE_VIEW_RADIUS);
 
-    const managed: ManagedComponentView = {
+    const managed: ManagedWidgetView = {
       paneId,
       partition,
       manifest,
@@ -640,7 +640,7 @@ export class ComponentViewManager {
       initSent: false,
       state: {
         paneId,
-        componentId: manifest.id,
+        widgetId: manifest.id,
         version: manifest.version,
         status: "loading",
         error: null,
@@ -660,7 +660,7 @@ export class ComponentViewManager {
     this.syncViewVisibility(managed);
 
     try {
-      await view.webContents.loadURL("axe-component://sandbox/index.html");
+      await view.webContents.loadURL("axe-widget://sandbox/index.html");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (this.views.get(paneId) === managed) {
@@ -725,7 +725,7 @@ export class ComponentViewManager {
     }
   }
 
-  setBounds(paneId: string, bounds: ComponentBounds, visible: boolean): void {
+  setBounds(paneId: string, bounds: WidgetBounds, visible: boolean): void {
     const managed = this.views.get(paneId);
     if (!managed) return;
     managed.bounds = bounds;
@@ -765,7 +765,7 @@ export class ComponentViewManager {
     this.deps.emit(evicted ? { type: "destroyed", paneId, evicted } : { type: "destroyed", paneId });
   }
 
-  /** Returns the pane ID of the currently focused visible component child view, if any. */
+  /** Returns the pane ID of the currently focused visible widget child view, if any. */
   getFocusedPaneId(): string | null {
     for (const m of this.views.values()) {
       if (m.attached && m.state.visible && !m.view.webContents.isDestroyed() && m.view.webContents.isFocused?.()) {
@@ -801,8 +801,8 @@ export class ComponentViewManager {
   }
 
   /** Returns visible & attached child views for composite RC screenshot capture. */
-  getVisibleViews(): { paneId: string; bounds: ComponentBounds; capturePage: () => Promise<NativeImage> }[] {
-    const out: { paneId: string; bounds: ComponentBounds; capturePage: () => Promise<NativeImage> }[] = [];
+  getVisibleViews(): { paneId: string; bounds: WidgetBounds; capturePage: () => Promise<NativeImage> }[] {
+    const out: { paneId: string; bounds: WidgetBounds; capturePage: () => Promise<NativeImage> }[] = [];
     for (const m of this.views.values()) {
       if (!m.attached || !m.state.visible) continue;
       if (m.bounds.width <= 0 || m.bounds.height <= 0) continue;
@@ -817,7 +817,7 @@ export class ComponentViewManager {
   }
 
   /** Sandbox diagnostics for one pane, or null when Main has no view for it. */
-  paneDiagnostics(paneId: string): ComponentPaneDiagnostics | null {
+  paneDiagnostics(paneId: string): WidgetPaneDiagnostics | null {
     const m = this.views.get(paneId);
     if (!m) return null;
     return {
@@ -829,12 +829,12 @@ export class ComponentViewManager {
     };
   }
 
-  inspect(): ComponentViewDiagnostics {
+  inspect(): WidgetViewDiagnostics {
     return {
       occluded: this.occluded,
       views: [...this.views.values()].map((m) => ({
         paneId: m.paneId,
-        componentId: m.manifest.id,
+        widgetId: m.manifest.id,
         version: m.manifest.version,
         partition: m.partition,
         status: m.state.status,
@@ -851,7 +851,7 @@ export class ComponentViewManager {
     };
   }
 
-  private wireWebContents(managed: ManagedComponentView): void {
+  private wireWebContents(managed: ManagedWidgetView): void {
     const wc = managed.view.webContents;
     const paneId = managed.paneId;
 
@@ -880,7 +880,7 @@ export class ComponentViewManager {
         ...managed.state,
         status: "crashed",
         readiness: "error",
-        error: `Component process exited (${reason})`,
+        error: `Widget process exited (${reason})`,
         activeSubscriptions: 0,
         pausedSubscriptions: 0,
       };
@@ -932,7 +932,7 @@ export class ComponentViewManager {
     });
   }
 
-  private attachMessagePort(managed: ManagedComponentView): void {
+  private attachMessagePort(managed: ManagedWidgetView): void {
     const makeChannel = this.deps.createChannel ?? defaultCreateChannel;
     const { port1, port2 } = makeChannel();
     managed.port = port1;
@@ -940,10 +940,10 @@ export class ComponentViewManager {
       this.onSandboxMessage(managed, event.data);
     });
     port1.start();
-    managed.view.webContents.postMessage("axe:component-port", null, [port2]);
+    managed.view.webContents.postMessage("axe:widget-port", null, [port2]);
   }
 
-  private onSandboxMessage(managed: ManagedComponentView, raw: unknown): void {
+  private onSandboxMessage(managed: ManagedWidgetView, raw: unknown): void {
     if (this.views.get(managed.paneId) !== managed) return;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
     const msg = raw as SandboxToHostMessage;
@@ -1039,7 +1039,7 @@ export class ComponentViewManager {
           status: msg.state === "error" ? "error" : msg.state === "loading" ? "loading" : "ready",
           readiness: msg.state,
           readinessDetail: typeof msg.detail === "string" ? msg.detail.slice(0, 300) : undefined,
-          error: msg.state === "error" ? (typeof msg.detail === "string" ? msg.detail.slice(0, 300) : "Component error") : null,
+          error: msg.state === "error" ? (typeof msg.detail === "string" ? msg.detail.slice(0, 300) : "Widget error") : null,
         };
         this.emitState(managed);
         return;
@@ -1078,7 +1078,7 @@ export class ComponentViewManager {
         return;
       }
       case "runtime_error": {
-        const errText = typeof msg.message === "string" ? msg.message.slice(0, 400) : "Component runtime error";
+        const errText = typeof msg.message === "string" ? msg.message.slice(0, 400) : "Widget runtime error";
         managed.state = {
           ...managed.state,
           status: "error",
@@ -1091,7 +1091,7 @@ export class ComponentViewManager {
     }
   }
 
-  private postToSandbox(managed: ManagedComponentView, msg: HostToSandboxMessage): void {
+  private postToSandbox(managed: ManagedWidgetView, msg: HostToSandboxMessage): void {
     try {
       managed.port?.postMessage(msg);
     } catch {
@@ -1099,7 +1099,7 @@ export class ComponentViewManager {
     }
   }
 
-  private teardownPortAndSubs(managed: ManagedComponentView): void {
+  private teardownPortAndSubs(managed: ManagedWidgetView): void {
     for (const rec of managed.subs.values()) {
       try {
         rec.unsub();
@@ -1127,7 +1127,7 @@ export class ComponentViewManager {
     }
   }
 
-  private syncViewVisibility(managed: ManagedComponentView): void {
+  private syncViewVisibility(managed: ManagedWidgetView): void {
     const shouldShow =
       !this.occluded &&
       managed.visible &&
@@ -1189,7 +1189,7 @@ export class ComponentViewManager {
     }
   }
 
-  private syncSubCounts(managed: ManagedComponentView): void {
+  private syncSubCounts(managed: ManagedWidgetView): void {
     managed.state = {
       ...managed.state,
       activeSubscriptions: managed.subs.size,
@@ -1198,14 +1198,14 @@ export class ComponentViewManager {
     this.emitState(managed);
   }
 
-  private recordBlocked(managed: ManagedComponentView, kind: ComponentBlockedEvent["kind"], detail: string): void {
-    const entry: ComponentBlockedEvent = { kind, detail: detail.slice(0, 240), at: this.now() };
+  private recordBlocked(managed: ManagedWidgetView, kind: WidgetBlockedEvent["kind"], detail: string): void {
+    const entry: WidgetBlockedEvent = { kind, detail: detail.slice(0, 240), at: this.now() };
     const next = [...managed.state.blockedEvents, entry].slice(-MAX_BLOCKED_EVENTS);
     managed.state = { ...managed.state, blockedEvents: next };
     this.emitState(managed);
   }
 
-  private emitState(managed: ManagedComponentView): void {
+  private emitState(managed: ManagedWidgetView): void {
     this.deps.emit({ type: "state", state: managed.state });
   }
 }

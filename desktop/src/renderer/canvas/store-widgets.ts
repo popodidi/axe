@@ -1,31 +1,31 @@
 /**
- * Discovers store components for ⌘K (canvas components plan, PR 5): lists the
- * `components/` doc prefix through the data hub (`docs.list`, refreshed on
- * `Topic::Docs`), reads each `components/<id>/manifest.json` (`doc.detail`)
- * and keeps the valid `canvas.component.v1` store manifests whose id matches
- * their folder. Client-side only: the server has no component registry.
+ * Discovers store widgets for ⌘K (canvas widgets plan, PR 5): lists the
+ * `widgets/` doc prefix through the data hub (`docs.list`, refreshed on
+ * `Topic::Docs`), reads each `widgets/<id>/manifest.json` (`doc.detail`)
+ * and keeps the valid `canvas.widget.v1` store manifests whose id matches
+ * their folder. Client-side only: the server has no widget registry.
  */
 import { useMemo, useSyncExternalStore } from "react";
 import type { DocDetailSnapshot } from "@axe-os/data-hub";
 import { validateManifest } from "../../shared/canvas/contract";
 import {
-  STORE_COMPONENTS_PREFIX,
-  storeComponentIdFromPath,
-  storeComponentRef,
-  type StoreComponentSummary,
-} from "../../shared/canvas/store-components";
+  STORE_WIDGETS_PREFIX,
+  storeWidgetIdFromPath,
+  storeWidgetRef,
+  type StoreWidgetSummary,
+} from "../../shared/canvas/store-widgets";
 import type { AxeApi } from "../../shared/ipc";
 import { useAxe } from "../api";
 import { hubClientFor, useHubDocsList } from "../hub-client";
 
-/** The store component a manifest doc describes, or null when it is not a valid one. */
-export function storeComponentFromDoc(
+/** The store widget a manifest doc describes, or null when it is not a valid one. */
+export function storeWidgetFromDoc(
   path: string,
   content: string | undefined,
   docVersion: string,
   updatedAt: string,
-): StoreComponentSummary | null {
-  const id = storeComponentIdFromPath(path);
+): StoreWidgetSummary | null {
+  const id = storeWidgetIdFromPath(path);
   if (!id || typeof content !== "string") return null;
   let parsed: unknown;
   try {
@@ -40,7 +40,7 @@ export function storeComponentFromDoc(
     title: checked.value.title,
     version: checked.value.version,
     path,
-    ref: storeComponentRef(id),
+    ref: storeWidgetRef(id),
     docVersion,
     updatedAt,
   };
@@ -69,19 +69,19 @@ function docDetailsStore(api: AxeApi, paths: string[]) {
   };
 }
 
-export type StoreComponentsState = {
+export type StoreWidgetsState = {
   /** True once the listing and every manifest read have settled. */
   loaded: boolean;
   error: string | null;
-  components: StoreComponentSummary[];
+  widgets: StoreWidgetSummary[];
 };
 
-/** Store components (sorted by title), while `enabled`. */
-export function useStoreComponents(enabled: boolean): StoreComponentsState {
+/** Store widgets (sorted by title), while `enabled`. */
+export function useStoreWidgets(enabled: boolean): StoreWidgetsState {
   const api = useAxe();
-  const list = useHubDocsList(enabled ? STORE_COMPONENTS_PREFIX : null);
+  const list = useHubDocsList(enabled ? STORE_WIDGETS_PREFIX : null);
   const entries = useMemo(
-    () => (list?.docs ?? []).filter((d) => storeComponentIdFromPath(d.path) !== null),
+    () => (list?.docs ?? []).filter((d) => storeWidgetIdFromPath(d.path) !== null),
     [list?.docs],
   );
   const pathsKey = entries.map((e) => e.path).join("\n");
@@ -89,9 +89,9 @@ export function useStoreComponents(enabled: boolean): StoreComponentsState {
   const docs = useSyncExternalStore(manifests.subscribe, manifests.getSnapshot, manifests.getSnapshot);
 
   return useMemo(() => {
-    if (!enabled || !list) return { loaded: false, error: null, components: [] };
+    if (!enabled || !list) return { loaded: false, error: null, widgets: [] };
     const listSettled = list.status === "ready" || list.status === "error";
-    const components: StoreComponentSummary[] = [];
+    const widgets: StoreWidgetSummary[] = [];
     let pending = false;
     for (const e of entries) {
       const snap = docs[e.path];
@@ -99,10 +99,10 @@ export function useStoreComponents(enabled: boolean): StoreComponentsState {
         pending = true;
         continue;
       }
-      const c = storeComponentFromDoc(e.path, snap.doc?.content, e.version, e.updated_at);
-      if (c) components.push(c);
+      const c = storeWidgetFromDoc(e.path, snap.doc?.content, e.version, e.updated_at);
+      if (c) widgets.push(c);
     }
-    components.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
-    return { loaded: listSettled && !pending, error: list.status === "error" ? list.error : null, components };
+    widgets.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+    return { loaded: listSettled && !pending, error: list.status === "error" ? list.error : null, widgets };
   }, [docs, enabled, entries, list]);
 }
