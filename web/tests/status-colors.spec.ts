@@ -52,7 +52,7 @@ for (const theme of ["dark", "light"])
         theme,
       );
       await mockDesk(page, list);
-      await page.goto(`${base}&view=tasks&state=all`);
+      await page.goto(`${base}&state=all`);
       const pill = (title: string) =>
         page
           .locator('section[aria-label="Task workspace"] tbody tr', {

@@ -15,7 +15,7 @@ async function noPageOverflow(page: Page) {
     ),
   ).toBeLessThanOrEqual(0);
 }
-async function openDetail(page: Page, url = base + "&view=tasks&task=3") {
+async function openDetail(page: Page, url = base + "&task=3") {
   await page.goto(url);
   await expect(page.locator(`${detail} h2`).first()).toBeVisible();
 }
@@ -46,7 +46,7 @@ test("the brand reads Control plane and the tab title names the view", async ({
   await expect(page).toHaveTitle("Axe OS · Tasks");
   await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Routines" }).click();
   await expect(page).toHaveTitle("Axe OS · Routines");
-  await page.goto(base + "&view=cost");
+  await page.goto("/stats/cost?server=http://axe.test");
   await expect(page).toHaveTitle("Axe OS · Cost");
   // An open task names the tab by its title.
   await openDetail(page);
@@ -260,7 +260,7 @@ for (const [w, h] of [
         );
       await page.setViewportSize({ width: w, height: h });
       await mockDesk(page);
-      await page.goto(base + "&view=tasks");
+      await page.goto(base);
       await expect(page.locator("#task-3")).toBeVisible();
       await noPageOverflow(page);
       await page.screenshot({
@@ -294,7 +294,7 @@ test("the item pane widens past 720px up to the list's minimum and persists", as
   await page.route("http://axe.test/api/routines**", (route) =>
     route.fulfill({ json: route.request().url().includes("history") ? [] : [routine] }),
   );
-  await page.goto(base + "&view=routines&routine=9");
+  await page.goto("/routines?server=http://axe.test&routine=9");
   const pane = '[aria-label="Routine detail"]';
   await expect(page.locator(`${pane} h2`).first()).toBeVisible();
   const handle = page.getByRole("separator", { name: "Resize routine pane" });
@@ -327,7 +327,7 @@ test("the item pane widens past 720px up to the list's minimum and persists", as
   expect(await width(page, list)).toBeGreaterThanOrEqual(224);
 
   // A task stacked over the wide pane keeps its minimum; so does the list.
-  await page.goto(base + "&view=routines&routine=9&task=3");
+  await page.goto("/routines?server=http://axe.test&routine=9&task=3");
   await expect(page.locator(`${detail} h2`).first()).toBeVisible();
   await expect.poll(() => width(page, detail)).toBeGreaterThanOrEqual(360);
   expect(await width(page, list)).toBeGreaterThanOrEqual(224);

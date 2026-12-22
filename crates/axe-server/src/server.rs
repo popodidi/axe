@@ -3210,27 +3210,6 @@ fn is_page(path: &[String]) -> bool {
     )
 }
 
-/// Where an old doc link (`/doc?path=P&...`) goes: the doc's page `/d/P`,
-/// with the other query parameters kept as sent.
-fn doc_redirect(target: &str) -> String {
-    let query = target.split_once('?').map_or("", |(_, q)| q);
-    let (path, rest): (Vec<&str>, Vec<&str>) = query
-        .split('&')
-        .filter(|kv| !kv.is_empty())
-        .partition(|kv| kv.split_once('=').map_or(*kv, |(k, _)| k) == "path");
-    let path = path
-        .first()
-        .and_then(|kv| kv.split_once('='))
-        .map(|(_, v)| pct_decode(v, true))
-        .unwrap_or_default();
-    let mut to = doc::page_path(&path);
-    if !rest.is_empty() {
-        to.push('?');
-        to.push_str(&rest.join("&"));
-    }
-    to
-}
-
 /// `/login`: the sign-in page. `GET ?code=` redeems a one-time login code
 /// (`POST /api/login-links`) and `POST` a form with the token; both set the
 /// read-session cookie and go to `next` (a page of this server, else `/`),
@@ -3614,20 +3593,6 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         if let Some(a) = crate::form_page::answer(target) {
             return form_page(w, req, a, &observe);
         }
-    }
-    if req.path == ["doc"] && matches!(req.method.as_str(), "GET" | "HEAD") {
-        // The old doc link, `/doc?path=P&...`, is `/d/P?...` forever.
-        observe(308);
-        let to = doc_redirect(&req.target);
-        write_head(
-            w,
-            308,
-            "text/plain",
-            Some(0),
-            None,
-            &format!("Location: {to}\r\n"),
-        )?;
-        return Ok(w.flush()?);
     }
     let read = req.method == "GET";
     let gated = gate(st, req);
@@ -6305,8 +6270,8 @@ fn form_prompt(st: &State, f: &form::Form, name: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        byte_range, device_view, doc_redirect, origin_matches, portal_write, protocol_gate, reason,
-        ByteRange::*, Request,
+        byte_range, device_view, origin_matches, portal_write, protocol_gate, reason, ByteRange::*,
+        Request,
     };
 
     fn req(method: &str, path: &str) -> Request {
@@ -6568,22 +6533,6 @@ mod tests {
             Some("https")
         ));
         assert!(origin_matches("http://axe.lan", "axe.lan", Some("http")));
-    }
-
-    #[test]
-    fn old_doc_links_go_to_the_short_link() {
-        for (from, to) in [
-            ("/doc?path=a%2Fb.md&version=X", "/d/a/b.md?version=X"),
-            (
-                "/doc?server=http%3A%2F%2Fs&path=a/b.md&diff=1&from=1&to=2",
-                "/d/a/b.md?server=http%3A%2F%2Fs&diff=1&from=1&to=2",
-            ),
-            ("/doc?path=x.md", "/d/x.md"),
-            ("/doc", "/d"),
-        ] {
-            assert_eq!(doc_redirect(from), to, "{from}");
-        }
-        assert_eq!(reason(308), "Permanent Redirect");
     }
 
     #[test]

@@ -3,7 +3,7 @@ import { choose, mockDesk, mockStatsHistory, tasks } from "./fixtures";
 // Owner #8818: with ten owners the six cycled colors repeated ("No owner" and
 // bot:tn-cos both teal). Every legend entry must now have its own color, "No
 // owner" a muted grey and the fold beyond eight hues a separate "Other" grey.
-const base = "/?server=http://axe.test&view=stats";
+const base = "/stats?server=http://axe.test";
 const now = Date.parse("2026-10-29T12:00:00Z");
 const owners = [
   "",

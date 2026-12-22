@@ -106,7 +106,7 @@ test("routine loading empty and error states", async ({ page }) => {
     await new Promise(r => setTimeout(r, 300));
     await route.fulfill(mode === "error" ? { status: 503, body: "unavailable" } : { json: [] });
   });
-  await page.goto("/?server=http://axe.test&view=routines");
+  await page.goto("/routines?server=http://axe.test");
   await expect(page.getByLabel("Loading routines…")).toBeVisible();
   await expect(page.getByText(/^No routines yet/)).toBeVisible();
   mode = "error";
@@ -121,7 +121,7 @@ test("routine history loading empty and error", async ({ page }) => {
     await new Promise(r => setTimeout(r, 400));
     await route.fulfill(broken ? { status: 503, body: "unavailable" } : { json: [] });
   });
-  await page.goto("/?server=http://axe.test&view=routines&routine=9");
+  await page.goto("/routines?server=http://axe.test&routine=9");
   await expect(page.getByLabel("Loading routine history…")).toBeVisible();
   await expect(page.getByText("No occurrences yet")).toBeVisible();
   broken = true;
@@ -140,7 +140,7 @@ test.describe("routine status filter", () => {
   const open = async (page: Page, query = "") => {
     await mockDesk(page);
     await page.route("http://axe.test/api/routines", route => route.fulfill({ json: rows }));
-    await page.goto(`/?server=http://axe.test&view=routines${query}`);
+    await page.goto(`/routines?server=http://axe.test${query}`);
     await expect(shown(page).first()).toBeVisible();
     return page.getByLabel("status", { exact: true });
   };
@@ -174,9 +174,9 @@ test.describe("routine status filter", () => {
     await page.reload();
     await expect(page.getByLabel("status", { exact: true })).toHaveAttribute("data-value", "archived");
     await expect(shown(page)).toHaveText(["Weekly archived"]);
-    await page.goto("/?server=http://axe.test&view=routines&status=archived&q=nightly");
+    await page.goto("/routines?server=http://axe.test&status=archived&q=nightly");
     await expect(shown(page)).toHaveText(["Nightly archived"]);
-    await page.goto("/?server=http://axe.test&view=routines&status=paused&label=orbit");
+    await page.goto("/routines?server=http://axe.test&status=paused&label=orbit");
     await expect(page.getByText(/^No matching routines/)).toBeVisible();
     // Clear filters keeps the view and drops its search and filters.
     await page.getByRole("button", { name: "Clear filters" }).click();

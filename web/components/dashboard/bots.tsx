@@ -537,7 +537,7 @@ export function BotPane({
               bot={d.bot}
               revision={revision}
               now={now}
-              onOpenRuntimes={() => onChange({ view: "runtimes", bot: null, task: null })}
+              onOpenRuntimes={() => onChange({ view: "settings", section: "runtimes", bot: null, task: null })}
             />
           ) : (
             <>

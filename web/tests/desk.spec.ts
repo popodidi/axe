@@ -1,35 +1,30 @@
 import { test, expect } from "@playwright/test";
 import { choose, depTasks, timedTasks, manyTasks, mockDesk } from "./fixtures";
 const base = "/?server=http://axe.test";
-for (const legacy of ["", "overview", "ops", "live"])
-  test(`default/legacy ${legacy} opens Active Tasks and preserves task links`, async ({
-    page,
-  }) => {
-    await mockDesk(page);
-    await page.goto(
-      base + (legacy ? `&view=${legacy}` : "") + "&task=8&tab=events",
-    );
-    await expect(
-      page.getByRole("button", { name: "Tasks", exact: true }),
-    ).toHaveAttribute("aria-current", "page");
-    await expect(
-      page.getByRole("button", { name: "Overview", exact: true }),
-    ).toHaveCount(0);
-    await expect(page.getByLabel("state", { exact: true })).toHaveAttribute("data-value", 
-      "active",
-    );
-    await expect(page.locator("tbody tr")).toHaveCount(6);
-    await expect(page.getByLabel("Task detail")).toBeVisible();
-    await expect(
-      page.getByRole("tab", { name: "events", exact: true }),
-    ).toHaveAttribute("aria-selected", "true");
-    expect(new URL(page.url()).pathname).toBe("/tasks/8");
-  });
-test("explicit filters survive legacy redirect; keyboard, pagination and search work", async ({
+test("the default page opens Active Tasks and a task over it", async ({ page }) => {
+  await mockDesk(page);
+  await page.goto(base + "&task=8&tab=events");
+  await expect(
+    page.getByRole("button", { name: "Tasks", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(
+    page.getByRole("button", { name: "Overview", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByLabel("state", { exact: true })).toHaveAttribute("data-value", 
+    "active",
+  );
+  await expect(page.locator("tbody tr")).toHaveCount(6);
+  await expect(page.getByLabel("Task detail")).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "events", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  expect(new URL(page.url()).pathname).toBe("/tasks/8");
+});
+test("explicit filters survive the default page's redirect; keyboard, pagination and search work", async ({
   page,
 }) => {
   await mockDesk(page, manyTasks);
-  await page.goto(base + "&view=overview&state=all");
+  await page.goto(base + "&state=all");
   await expect(
     page.getByText("38 results · Page 1 / 2", { exact: true }),
   ).toBeVisible();
@@ -170,13 +165,13 @@ test("timed waits have local labels, UTC titles and a distinct filter", async ({
   await mockDesk(page, timedTasks);
   await page.goto(base);
   await expect(page.locator("tbody tr")).toHaveCount(2);
-  await page.goto(base + "&view=tasks&state=waiting");
+  await page.goto(base + "&state=waiting");
   const pill = page.locator('[data-state="waiting"]').first();
   await expect(pill).toHaveText(/^waiting until /);
   await expect(pill).toHaveAttribute("title", "2099-11-09T09:00:00.000Z");
   await page.getByRole("button", { name: timedTasks[0].title, exact: true }).click();
   await expect(page.getByText(/Waiting until .*becomes ready automatically/)).toBeVisible();
-  await page.goto(base + "&view=tasks&state=blocked");
+  await page.goto(base + "&state=blocked");
   await expect(page.getByText("blocked (deps #4)", { exact: true })).toBeVisible();
   await expect(page.locator('[data-state="waiting"]')).toHaveCount(0);
 });

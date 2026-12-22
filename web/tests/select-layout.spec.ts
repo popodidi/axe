@@ -38,7 +38,7 @@ test("stats selects keep the layout", async ({ page }) => {
 test("node selects keep the layout", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 700 });
   await mockNode(page);
-  await page.goto("/node?server=http://axe.test");
+  await page.goto("/stats/node?server=http://axe.test");
   await expect(page.getByRole("heading", { name: "Node", level: 1 })).toBeVisible();
   await opensInPlace(page);
 });

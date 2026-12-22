@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { mockFixtureHistory, statsFixture } from "./stats-fixture";
 import { choose, mockDesk, mockStatsHistory, tasks } from "./fixtures";
-const base = "/?server=http://axe.test&view=stats";
+const base = "/stats?server=http://axe.test";
 test("loading, errors, partial samples and unknown completion remain explicit", async ({
   page,
 }) => {
@@ -207,6 +207,6 @@ test("delivery reads the task list once, and again only on Refresh", async ({ pa
   await page.getByRole("button", { name: "Refresh history" }).click();
   await expect.poll(() => lists.length).toBe(2);
   // The task list itself stays live.
-  await page.goto("/?server=http://axe.test&view=tasks");
+  await page.goto("/?server=http://axe.test");
   await expect.poll(() => lists.length).toBeGreaterThan(4);
 });

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { statsTypesFixture } from "./stats-types-fixture";
 import { choose } from "./fixtures";
-const base = "/?server=http://axe.test&view=stats";
+const base = "/stats?server=http://axe.test";
 const reads = (page: Page) => {
   const urls: string[] = [];
   page.on("request", (r) => {

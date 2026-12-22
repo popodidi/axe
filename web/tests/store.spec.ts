@@ -388,7 +388,7 @@ test("a doc link artifact previews the store doc, not a blob", async ({ page }) 
 test("the store page lists, searches and opens blobs and docs", async ({ page }) => {
   await mockDesk(page);
   await mockStore(page, false);
-  await page.goto("/?server=http://axe.test&view=store");
+  await page.goto("/store?server=http://axe.test");
   const unlock = page.getByRole("form", { name: "Unlock the store" });
   await unlock.getByLabel("axe token").fill("secret-token");
   await unlock.getByRole("button", { name: "Unlock" }).click();
@@ -503,15 +503,15 @@ test("the store view skips the full task list until a task opens", async ({ page
   page.on("request", (r) => {
     if (r.url().startsWith("http://axe.test/api/tasks?all=1")) lists.push(r.url());
   });
-  await page.goto("/?server=http://axe.test&view=store");
+  await page.goto("/store?server=http://axe.test");
   await expect(page.getByRole("table", { name: "Blobs" }).locator("tbody tr")).toHaveCount(3);
   await expect(page.getByRole("region", { name: "Store stats" })).toContainText("360 MiB");
   expect(lists).toEqual([]);
   // A task opened over the store reads it (its dependencies), as does Tasks.
-  await page.goto("/?server=http://axe.test&view=store&task=3");
+  await page.goto("/store?server=http://axe.test&task=3");
   await expect.poll(() => lists.length).toBeGreaterThan(0);
   lists.length = 0;
-  await page.goto("/?server=http://axe.test&view=tasks");
+  await page.goto("/?server=http://axe.test");
   await expect.poll(() => lists.length).toBeGreaterThan(0);
 });
 
@@ -520,7 +520,7 @@ test("a store item fills the pane height", async ({ page }) => {
   await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 1000 });
   for (const item of [`blob=${sha("3")}`, "kind=docs&doc=harvis/docs/reference/brand-guide.md"]) {
-    await page.goto(`/?server=http://axe.test&view=store&${item}`);
+    await page.goto(`/store?server=http://axe.test&${item}`);
     const pane = page.getByRole("region", { name: "Store item" });
     const viewer = pane.locator("[data-store-viewer]");
     await expect(viewer).toBeVisible();
@@ -535,7 +535,7 @@ test("store rows stay on one line and docs browse as folders", async ({ page }) 
   await mockDesk(page);
   await mockStore(page, true);
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(`/?server=http://axe.test&view=store&blob=${sha("5")}`);
+  await page.goto(`/store?server=http://axe.test&blob=${sha("5")}`);
   const blobsTable = page.getByRole("table", { name: "Blobs" });
   await expect(page.getByRole("region", { name: "Store item" })).toBeVisible();
   // With the pane open, every cell keeps one line: the short date, the full
@@ -558,7 +558,7 @@ test("store rows stay on one line and docs browse as folders", async ({ page }) 
   await expect(row.locator("td").nth(1)).toHaveAttribute("title", "text/tab-separated-values");
 
   // Docs: top-level folders open, deeper ones collapsed until toggled.
-  await page.goto("/?server=http://axe.test&view=store&kind=docs");
+  await page.goto("/store?server=http://axe.test&kind=docs");
   const tree = page.getByRole("list", { name: "Docs" });
   const docs = tree.getByRole("button", { name: "docs/" });
   await expect(docs).toHaveAttribute("aria-expanded", "false");
@@ -570,7 +570,7 @@ test("store rows stay on one line and docs browse as folders", async ({ page }) 
   await tree.getByRole("button", { name: "reference/" }).click();
   await expect(tree.getByRole("button", { name: "brand-guide.md" })).toHaveCount(0);
   // A deep link opens the folders above the selected doc.
-  await page.goto("/?server=http://axe.test&view=store&kind=docs&doc=harvis/docs/reference/brand-guide.md");
+  await page.goto("/store?server=http://axe.test&kind=docs&doc=harvis/docs/reference/brand-guide.md");
   await expect(tree.getByRole("button", { name: "brand-guide.md" })).toBeVisible();
 });
 
@@ -691,10 +691,10 @@ test("an open store item narrows the store column instead of covering it", async
   await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
   // A saved detail width wider than the room beside the store's list.
-  await page.goto("/?server=http://axe.test&view=store");
+  await page.goto("/store?server=http://axe.test");
   await page.evaluate(() => localStorage.setItem("axe-layout", JSON.stringify({ detail: 1000 })));
   for (const item of [`blob=${sha("5")}`, `kind=docs&doc=${longDocPath}`]) {
-    await page.goto(`/?server=http://axe.test&view=store&${item}`);
+    await page.goto(`/store?server=http://axe.test&${item}`);
     await expect(page.getByRole("region", { name: "Store item" }).locator("[data-store-viewer]")).toBeVisible();
     const list = page.getByRole("region", { name: "Task workspace" });
     const box = (await list.boundingBox())!;
@@ -1090,11 +1090,10 @@ test("the doc page shows its metadata and contents beside the body", async ({ pa
   await expect(toc.getByRole("link", { name: "Section 4" })).toHaveAttribute("aria-current", "location");
 });
 
-test("an old /doc link opens the doc's /d link, with the wordmark back home", async ({ page }) => {
+test("the doc page has the wordmark back home", async ({ page }) => {
   await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/doc?path=harvis%2Fdocs%2Freference%2Fbrand-guide.md&server=http%3A%2F%2Faxe.test");
-  await expect(page).toHaveURL(/\/d\/harvis\/docs\/reference\/brand-guide\.md\?server=http%3A%2F%2Faxe\.test$/);
+  await page.goto("/d/harvis/docs/reference/brand-guide.md?server=http%3A%2F%2Faxe.test");
   await expect(page.locator("article").getByRole("heading", { name: "Quiet" })).toBeVisible();
   const home = page.getByRole("link", { name: "Axe OS home" });
   await expect(home).toHaveText("Axe OS");
@@ -1334,7 +1333,7 @@ test("the doc page's theme toggle is the portal's, on the same saved choice", as
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   expect(await page.evaluate(() => localStorage.getItem("axe-theme"))).toBe("light");
   // The portal follows, and its toggle switches the doc page back.
-  await page.goto("/?server=http://axe.test&view=store");
+  await page.goto("/store?server=http://axe.test");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByRole("button", { name: "Light theme" }).click();
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
@@ -1363,7 +1362,7 @@ test("Export downloads a doc's stored file from the doc page and the store", asy
   expect(got.name).toBe("brand-guide.md");
   expect(got.bytes.equals(Buffer.from(exportedDoc))).toBe(true);
 
-  await page.goto("/?server=http://axe.test&view=store&kind=docs&doc=harvis%2Fdocs%2Freference%2Fbrand-guide.md");
+  await page.goto("/store?server=http://axe.test&kind=docs&doc=harvis%2Fdocs%2Freference%2Fbrand-guide.md");
   const pane = page.getByRole("region", { name: "Store item" });
   got = await saved(() => pane.getByRole("link", { name: "Export" }).click());
   expect(got.name).toBe("brand-guide.md");
@@ -1562,7 +1561,7 @@ test("the doc page draws callouts and KaTeX math in the theme, safely", async ({
 test("store search keeps every typed key and writes the URL once", async ({ page }) => {
   await mockDesk(page);
   await mockStore(page, true);
-  await page.goto("/?server=http://axe.test&view=store&kind=docs");
+  await page.goto("/store?server=http://axe.test&kind=docs");
   const tree = page.getByRole("list", { name: "Docs" });
   await expect(tree).toBeVisible();
   const entries = await page.evaluate(() => history.length);
@@ -1598,7 +1597,7 @@ test("a store item pane slides like the task pane", async ({ page }) => {
   await page.clock.install();
   await mockDesk(page);
   await mockStore(page, true);
-  await page.goto("/?server=http://axe.test&view=store");
+  await page.goto("/store?server=http://axe.test");
   await expectSlide(
     page,
     page.locator("#store-detail"),

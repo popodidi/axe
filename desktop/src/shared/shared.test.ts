@@ -130,7 +130,7 @@ describe("multi-node contract (decision D, axe-multi-node-ux.md)", () => {
   it("shows a node key short, and names Portal pages", () => {
     const key = Buffer.from("7c4e" + "00".repeat(28) + "a91b", "hex").toString("base64url");
     expect(shortKey(key)).toBe("ed25519:7c4e…a91b");
-    expect(portalPath("page:runtimes")).toBe("/runtimes");
+    expect(portalPath("page:runtimes")).toBe("/settings?section=runtimes");
     expect(portalPath("page:nodes")).toBe("/nodes");
     expect(portalPath("page:../admin")).toBeNull();
     expect(portalPath("page:constructor")).toBeNull();

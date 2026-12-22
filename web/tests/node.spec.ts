@@ -139,13 +139,13 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
 
 test("node view before any sample", async ({ page }) => {
   await mockNode(page, true);
-  await page.goto("/?server=http://axe.test&view=node");
+  await page.goto("/stats/node?server=http://axe.test");
   await expect(page.getByText("No node samples yet.")).toBeVisible();
 });
 
 test("node view hides tunnels when the server has them off", async ({ page }) => {
   await mockNode(page, false, true);
-  await page.goto("/?server=http://axe.test&view=node");
+  await page.goto("/stats/node?server=http://axe.test");
   await expect(page.getByRole("figure", { name: "CPU" })).toBeVisible();
   await expect(page.getByRole("figure", { name: "Network", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Runtimes" })).toBeVisible();

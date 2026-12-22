@@ -80,10 +80,7 @@ own path and its selected item is a path segment (`/tasks`, `/tasks/12`,
 `/bots/cos`, `/routines/9`, `/stats/cost` for a Stats tab); filters, tabs, a task stacked over an
 item and pane scroll are query parameters (`lib/route.ts`). Each view keeps
 only the parameters it owns (`viewParams`): switching views keeps only
-`?server=`, and another view's or an unknown parameter is dropped. An older
-`/?view=...`, `/?task=12` or `/?bot=cos` link is rewritten to its path, and
-a former view's (`/runtimes`, `/cost`, `/attention`, `/node`) to where it
-moved (`movedViews`). The
+`?server=`, and another view's or an unknown parameter is dropped. The
 static export has one page, so `axe server` (`crates/axe-server/src/web.rs`)
 and `server.mjs` serve it for every view path. Live data comes
 from the server's change stream, with polling while disconnected; refreshes

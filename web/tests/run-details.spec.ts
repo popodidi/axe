@@ -259,7 +259,7 @@ test("bot run: details name the bot, its wakes and a current system prompt", asy
   page,
 }) => {
   await fixture(page, "bot");
-  await page.goto("/?server=http://axe.test&view=bots&botrun=2505");
+  await page.goto("/bots?server=http://axe.test&botrun=2505");
   const details = page.getByRole("complementary", { name: "Run details" });
   for (const text of ["atlas-cos", "2 messages", "9bdededb-fixture"])
     await expect(details).toContainText(text);

@@ -5,7 +5,7 @@ import { getJson } from "../../lib/store";
 import { errorText, portalWrite } from "../../lib/portal-write";
 import type { Identity } from "../../lib/channels";
 import { localDateTime } from "../../lib/local-time";
-import type { Setup } from "../../lib/setup";
+import { stepView, type Setup } from "../../lib/setup";
 import { Alert, AlertDialog, Button, EmptyState, Panel, PanelHead, Skeleton, useToast } from "../ui";
 import { PageHeader } from "./page-header";
 import { Runtimes, type RuntimesControls } from "./runtimes";
@@ -40,7 +40,7 @@ export function Settings({
   revision: number;
   setup: { value?: Setup | null; error?: string | null };
   section: string | null;
-  onOpen: (view: string) => void;
+  onOpen: (to: { view: string; section?: string }) => void;
 }) {
   const [tick, setTick] = useState(0);
   const live = useLive<Identity[]>(
@@ -97,7 +97,7 @@ export function Settings({
               : undefined
           }
           onOpen={onOpen}
-          onAddRuntime={() => runtimes.current?.add() || onOpen("runtimes")}
+          onAddRuntime={() => runtimes.current?.add() || onOpen(stepView.runtime)}
         />
       ) : (
         <Panel aria-label="Get started">

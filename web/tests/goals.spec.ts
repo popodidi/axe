@@ -75,7 +75,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
 test("goal detail: intent, trajectory, linked tasks and next wake", async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const reads = await mockGoals(page);
-  await page.goto(base + "&view=goals");
+  await page.goto("/goals?server=http://axe.test");
   await page.getByRole("button", { name: "faster-ci", exact: true }).click();
   await expect(page).toHaveURL(/\/goals\/faster-ci\?/);
   const detail = page.getByRole("region", { name: "Goal detail" });
@@ -187,7 +187,7 @@ test("goal trajectory over the fetch limit keeps the newest events", async ({ pa
     body: `Observation ${i}`,
   }));
   const reads = await mockGoals(page, goals, many);
-  await page.goto(base + "&goal=faster-ci");
+  await page.goto("/goals/faster-ci?server=http://axe.test");
   const traj = page.getByRole("region", { name: "Goal detail" }).getByRole("region", { name: "Trajectory" });
   await expect(traj.locator("li")).toHaveCount(TRAJECTORY_LIMIT);
   const last = 100 + TRAJECTORY_LIMIT + 2;
@@ -199,7 +199,7 @@ test("goal trajectory over the fetch limit keeps the newest events", async ({ pa
 });
 test("goal without trajectory or wake, and a bare goal link", async ({ page }) => {
   await mockGoals(page);
-  await page.goto(base + "&goal=lark-replies");
+  await page.goto("/goals/lark-replies?server=http://axe.test");
   await expect(page).toHaveURL(/\/goals\/lark-replies\?/);
   const detail = page.getByRole("region", { name: "Goal detail" });
   await expect(detail).toContainText("Paused");
@@ -210,7 +210,7 @@ test("goal without trajectory or wake, and a bare goal link", async ({ page }) =
 test("goal tasks Open/All switch at phone width", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await mockGoals(page);
-  await page.goto(base + "&goal=faster-ci");
+  await page.goto("/goals/faster-ci?server=http://axe.test");
   const open = page.getByRole("region", { name: "Linked tasks" });
   const filter = open.getByRole("group", { name: "Show tasks" });
   await expect(open.locator("tbody tr")).toHaveCount(2);
@@ -227,7 +227,7 @@ test("goal tasks Open/All switch at phone width", async ({ page }, info) => {
 });
 test("goals empty state", async ({ page }) => {
   await mockGoals(page, []);
-  await page.goto(base + "&view=goals");
+  await page.goto("/goals?server=http://axe.test");
   await expect(page.getByRole("region", { name: "Goals", exact: true })).toContainText("No goals yet");
 });
 test("g o opens goals", async ({ page }) => {
@@ -242,7 +242,7 @@ test("g o opens goals", async ({ page }) => {
 test("an idle goal shows Idle in the list", async ({ page }) => {
   const idle = { ...goals[0], idle_since: new Date(Date.now() - 2 * 86400000).toISOString() };
   await mockGoals(page, [idle, ...goals.slice(1)]);
-  await page.goto(base + "&view=goals");
+  await page.goto("/goals?server=http://axe.test");
   const list = page.getByRole("region", { name: "Goals", exact: true });
   await expect(list.locator("#goal-faster-ci")).toContainText("Idle");
   await expect(list.locator("#goal-weekly-digest")).not.toContainText("Idle");
@@ -257,7 +257,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
     const idle = { ...goals[0], idle_since: new Date(Date.now() - 2 * 86400000).toISOString() };
     await mockGoals(page, [idle, ...goals.slice(1)]);
-    await page.goto(base + "&view=goals");
+    await page.goto("/goals?server=http://axe.test");
     const list = page.getByRole("region", { name: "Goals", exact: true });
     const ci = list.locator("#goal-faster-ci");
     await ci.getByRole("meter", { name: "faster-ci cost this week" }).hover();
@@ -280,7 +280,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(page.getByRole("region", { name: "Notifications" }).getByText("Copied")).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/goals\/faster-ci\?server=http%3A%2F%2Faxe\.test$/);
     // A goal the server does not have: the server's words and the code, no "HTTP 404" alone.
-    await page.goto(base + "&view=goals&goal=gone");
+    await page.goto("/goals?server=http://axe.test&goal=gone");
     await expect(page.getByRole("region", { name: "Goal detail" }).getByRole("alert")).toHaveText(
       "Unable to load the goal. Goal gone not found (HTTP 404); retrying on the next change.",
     );

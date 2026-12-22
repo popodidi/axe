@@ -114,7 +114,7 @@ export function Checklist({
   setup: Setup;
   /** Enrolled and active nodes (task 3644): the node step says how many. */
   fleet?: { enrolled: number; active: number };
-  onOpen: (view: string) => void;
+  onOpen: (to: { view: string; section?: string }) => void;
   onAddRuntime: () => void;
 }) {
   const [shown, setShown] = useState(false);

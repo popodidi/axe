@@ -38,7 +38,7 @@ for (const width of [1440, 390])
   test(`task rows stay one line at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await mockDesk(page, list);
-    await page.goto("/?server=http://axe.test&view=tasks&state=all");
+    await page.goto("/?server=http://axe.test&state=all");
     await expect(page.locator(rows)).toHaveCount(8);
     await oneLine(page, rows);
     const first = page.locator(rows).filter({ hasText: tasks[0].title });
@@ -82,7 +82,7 @@ test("routine rows put owner and labels in their own columns", async ({ page }) 
 test("owner and label filters take several values", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockDesk(page, list);
-  await page.goto("/?server=http://axe.test&view=tasks&state=all");
+  await page.goto("/?server=http://axe.test&state=all");
   await expect(page.locator(rows)).toHaveCount(8);
   await choose(page.getByLabel("label", { exact: true }), "orbit");
   await expect(page.locator(rows)).toHaveCount(1);

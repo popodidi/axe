@@ -4,7 +4,7 @@ import { mockDesk } from "./fixtures";
 // Interaction contract: pane focus
 // return, inert exit, newest-action-wins, restored geometry without motion,
 // copy feedback, and reduced motion.
-const base = "/?server=http://axe.test&view=tasks&state=all";
+const base = "/?server=http://axe.test&state=all";
 const detail = "#task-detail";
 const rowButton = (page: Page, id: number) =>
   page.locator(`#task-${id} button`);

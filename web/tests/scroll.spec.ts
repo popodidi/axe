@@ -53,7 +53,7 @@ test.beforeEach(async ({ page }) => {
 test("closing and history navigation restore task/tab detail scroll", async ({
   page,
 }) => {
-  await page.goto("/?server=http://axe.test&view=tasks&task=29");
+  await page.goto("/?server=http://axe.test&task=29");
   await expect(page.locator(`${detail} h2`).first()).toContainText(
     "Dashboard task 29",
   );
@@ -120,7 +120,7 @@ test("shared focus is visible after delayed data, reload and history navigation"
   // Short enough that the focused row starts below the fold of the dense list.
   await page.setViewportSize({ width: 1440, height: 700 });
   const url =
-    "/?server=http://axe.test&view=tasks&focus=6&task=30&tab=events&label=other&q=Dashboard";
+    "/?server=http://axe.test&focus=6&task=30&tab=events&label=other&q=Dashboard";
   await page.goto(url);
   const row = page.locator("#task-6");
   await expect(row).toBeAttached();
@@ -165,7 +165,7 @@ test("shared focus is visible after delayed data, reload and history navigation"
 });
 test("phone detail restores after close, Back and reload", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/?server=http://axe.test&view=tasks&task=29");
+  await page.goto("/?server=http://axe.test&task=29");
   await expect(page.locator(`${detail} h2`).first()).toContainText(
     "Dashboard task 29",
   );

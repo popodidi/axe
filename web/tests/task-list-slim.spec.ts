@@ -25,7 +25,7 @@ test("the task list reads slim rows, then deltas, and searches details on the se
     const url = new URL(r.url());
     if (url.origin === "http://axe.test" && url.pathname === "/api/tasks") reads.push(url);
   });
-  await page.goto("/?server=http://axe.test&view=tasks&state=all");
+  await page.goto("/?server=http://axe.test&state=all");
   await expect(page.locator("#list-pane tbody tr")).toHaveCount(list.length);
   // First read: whole slim list; after a server change: since the cursor.
   await expect.poll(() => reads.filter((u) => u.searchParams.has("since")).length).toBeGreaterThan(0);
@@ -34,7 +34,7 @@ test("the task list reads slim rows, then deltas, and searches details on the se
   expect(lists[0].searchParams.has("since")).toBe(false);
   expect(lists.at(-1)!.searchParams.get("since")).toBe("1");
   // "zebra-needle" is only in task 4's detail, which no list row carries.
-  await page.goto("/?server=http://axe.test&view=tasks&state=all&q=zebra-needle");
+  await page.goto("/?server=http://axe.test&state=all&q=zebra-needle");
   await expect(page.locator("#list-pane tbody tr")).toHaveCount(1);
   await expect(page.locator("#list-pane tbody tr")).toContainText("Verify Lark reply ledger fix");
   expect(

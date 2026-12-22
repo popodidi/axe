@@ -18,7 +18,7 @@ export function parseRef(ref: string): { kind: RefKind; id: string } | null {
 }
 
 /** Portal pages Desktop links to by name (`page:runtimes`). */
-export const PORTAL_PAGES: Record<string, string> = { runtimes: "/runtimes", nodes: "/nodes" };
+export const PORTAL_PAGES: Record<string, string> = { runtimes: "/settings?section=runtimes", nodes: "/nodes" };
 
 /** The Portal path of a ref (no origin), or null for `chat:`, `blob:` and
  * unknown refs. A `widget:` opens its manifest doc page (the Portal is read

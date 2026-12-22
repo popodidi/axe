@@ -69,7 +69,7 @@ async function mockAttention(page: Page, body: object = stats) {
 
 test("shows owner attention from one request, with no actions or commands", async ({ page }) => {
   const requests = await mockAttention(page);
-  await page.goto("/?server=http://axe.test&view=attention");
+  await page.goto("/stats/attention?server=http://axe.test");
   await expect(page).toHaveURL(/\/stats\/attention\?/);
   await expect(page.getByRole("heading", { name: "Attention", exact: true })).toBeVisible();
   const figures = page.getByRole("region", { name: "Key figures" });
@@ -107,7 +107,7 @@ test("the nav and g a open Attention; bot filter and period are one request each
   page,
 }) => {
   const requests = await mockAttention(page);
-  await page.goto("/?server=http://axe.test&view=tasks");
+  await page.goto("/?server=http://axe.test");
   await openView(page, "Attention");
   await expect(page.getByRole("heading", { name: "Attention", exact: true })).toBeVisible();
   await expect.poll(() => requests.length).toBe(1);
@@ -135,7 +135,7 @@ test("says so when the period has no attention", async ({ page }) => {
     bot_options: [],
   };
   await mockAttention(page, empty);
-  await page.goto("/?server=http://axe.test&view=attention");
+  await page.goto("/stats/attention?server=http://axe.test");
   await expect(page.getByText("No interactions or asks in this period.")).toBeVisible();
   // The heatmaps cover the last 14 days, whatever the period.
   await expect(
@@ -146,7 +146,7 @@ test("says so when the period has no attention", async ({ page }) => {
 test("heatmaps show day by hour with a min-max scale and a tooltip per cell", async ({ page }) => {
   await mockAttention(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/?server=http://axe.test&view=attention");
+  await page.goto("/stats/attention?server=http://axe.test");
   const section = page.getByRole("region", { name: "By hour of day" });
   const owner = section.getByRole("figure", { name: "Owner activity by hour of day", exact: true });
   const runs = section.getByRole("figure", { name: "Runs by start hour", exact: true });
@@ -200,7 +200,7 @@ test("heatmaps show day by hour with a min-max scale and a tooltip per cell", as
 test("heatmaps stack on a phone", async ({ page }) => {
   await mockAttention(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/?server=http://axe.test&view=attention");
+  await page.goto("/stats/attention?server=http://axe.test");
   const section = page.getByRole("region", { name: "By hour of day" });
   const owner = section.getByRole("figure", { name: "Owner activity by hour of day", exact: true });
   const runs = section.getByRole("figure", { name: "Runs by start hour", exact: true });

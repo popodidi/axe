@@ -1,8 +1,7 @@
 "use client";
 // A doc on its own page, the doc's share link: `/d/<doc path>`, with
 // `?server=` for a standalone build pointed at another axe server. The
-// server serves this page for every `/d/...` path (crates/axe-server/src/web.rs)
-// and answers an old `/doc?path=<path>&...` link with a 308 to it. The doc
+// server serves this page for every `/d/...` path (crates/axe-server/src/web.rs). The doc
 // shows whole, with metadata and contents rails, and scrolls with the window
 // (components/dashboard/doc-page.tsx). The Axe OS wordmark at the top left
 // goes to the portal; the theme toggle is the portal's

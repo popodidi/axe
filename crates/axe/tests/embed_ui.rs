@@ -77,7 +77,8 @@ fn server_serves_the_dashboard_at_root() {
         "/tasks/12",
         "/bots/tn-cos",
         "/services/a%2Fb",
-        "/cost",
+        "/stats/cost",
+        "/runtimes",
     ] {
         let (status, mime, page) = get(&srv, path);
         assert_eq!(status, 200, "{path}");
@@ -91,24 +92,11 @@ fn server_serves_the_dashboard_at_root() {
     for path in ["/d", "/d/x.md", "/d/a%2Fb.md"] {
         assert_eq!(get(&srv, path).2, doc, "{path}");
     }
-    // An old doc link answers 308 to its `/d/` link, other parameters kept,
-    // with or without a sign-in.
-    let agent = ureq::AgentBuilder::new().redirects(0).build();
-    let old = format!("{}/doc?path=a%2Fb.md&version=X", srv.url);
-    for signed_in in [true, false] {
-        let mut r = agent.get(&old);
-        if signed_in {
-            r = r.set("Authorization", &format!("Bearer {}", common::TOKEN));
-        }
-        let resp = match r.call() {
-            Ok(r) | Err(ureq::Error::Status(_, r)) => r,
-            Err(e) => panic!("{e}"),
-        };
-        assert_eq!(resp.status(), 308, "signed in: {signed_in}");
-        assert_eq!(resp.header("location"), Some("/d/a/b.md?version=X"));
+    // Neither a deeper path nor a retired one (`/doc`, `/cost`) is a page.
+    for path in ["/tasks/12/more", "/doc?path=a%2Fb.md", "/cost", "/node"] {
+        let (status, mime, _) = get(&srv, path);
+        assert_eq!((status, mime.as_str()), (404, "application/json"), "{path}");
     }
-    let (status, mime, _) = get(&srv, "/tasks/12/more");
-    assert_eq!((status, mime.as_str()), (404, "application/json"));
 
     // The API, health and unknown paths are unchanged.
     let (status, mime, body) = get(&srv, "/api/tasks");

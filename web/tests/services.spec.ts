@@ -118,7 +118,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
 
 test("service logs need the read session; Routines and Services link", async ({ page }) => {
   await mockServices(page, false);
-  await page.goto("/?server=http://axe.test&view=services&service=trader%2Ffeed");
+  await page.goto("/services?server=http://axe.test&service=trader%2Ffeed");
   const detail = page.getByRole("region", { name: "Service detail" });
   await expect(detail.getByText(/private read/)).toBeVisible();
   await detail.getByLabel("axe token").fill("secret-token");
@@ -140,7 +140,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
     await mockServices(page, true);
-    await page.goto("/?server=http://axe.test&view=services&service=trader%2Fhedger");
+    await page.goto("/services?server=http://axe.test&service=trader%2Fhedger");
     const detail = page.getByRole("region", { name: "Service detail" });
     const alert = detail.getByRole("alert").first();
     await expect(alert).toContainText(/^In a crash loop since .*: the node keeps restarting it with backoff/);
@@ -167,7 +167,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
       await page.mouse.move(0, 0);
     }
     // The server goes away: the list stays, and the alert reads plainly.
-    await page.goto("/?server=http://axe.test&view=services");
+    await page.goto("/services?server=http://axe.test");
     await expect(page.getByRole("button", { name: "feed", exact: true })).toBeVisible();
     await page.route("http://axe.test/api/services", (route) => route.abort("connectionrefused"));
     await expect(page.getByRole("alert").filter({ hasText: "Unable to load services" })).toHaveText(

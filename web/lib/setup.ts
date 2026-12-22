@@ -37,14 +37,13 @@ export const stepLabel: Record<StepId, string> = {
 export const stepOrder: StepId[] = ["node", "bot", "runtime", "channel", "owners"];
 
 /** Where each step is acted on. */
-export const stepView: Record<StepId, string> = {
+export const stepView: Record<StepId, { view: string; section?: string }> = {
   // The Nodes view (task 3644): its fleet, Add node and each node's health.
-  node: "nodes",
-  // Settings' Runtimes section (lib/route.ts `movedViews`).
-  runtime: "runtimes",
-  bot: "bots",
-  channel: "bots",
-  owners: "tasks",
+  node: { view: "nodes" },
+  runtime: { view: "settings", section: "runtimes" },
+  bot: { view: "bots" },
+  channel: { view: "bots" },
+  owners: { view: "tasks" },
 };
 
 /** The step's action as its button says it. */

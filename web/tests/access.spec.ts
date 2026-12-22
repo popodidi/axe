@@ -135,9 +135,7 @@ test("Access lists bindings and keys with their roles, creates a key shown once 
     t.revoked_at = "2026-12-11T10:03:00Z";
     return reply(route, t);
   });
-  // An old Settings link to the keys lands on Access.
-  await page.goto("/settings?server=http://axe.test&section=keys");
-  await expect(page).toHaveURL(/\/access\?server=[^&]+&section=keys$/);
+  await page.goto("/access?server=http://axe.test&section=keys");
   const card = page.getByRole("region", { name: "API Keys & Sessions" });
   await expect(page.getByRole("heading", { name: "API Keys & Sessions", level: 2 })).toBeFocused();
   await expect(card.locator("[data-token='7']")).toContainText("Browser session");

@@ -132,7 +132,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
     const reads = await mockBots(page);
     await mockTunnels(page, tunnels());
-    await page.goto(base + "&view=bots&bot=ops-bot&tab=profile");
+    await page.goto("/bots?server=http://axe.test&bot=ops-bot&tab=profile");
     const detail = page.getByRole("region", { name: "Bot detail" });
     const section = detail.getByRole("region", { name: "Tunnels" });
     await expect(section).toContainText("2 open");
@@ -277,7 +277,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
 test("Tunnels are hidden with tunnels off and say so when none are open", async ({ page }) => {
   await mockBots(page);
   // Off (the fixture's 404): no section, no error.
-  await page.goto(base + "&view=bots&bot=ops-bot&tab=profile");
+  await page.goto("/bots?server=http://axe.test&bot=ops-bot&tab=profile");
   const detail = page.getByRole("region", { name: "Bot detail" });
   await expect(detail.getByRole("region", { name: "Schedules" })).toBeVisible();
   await expect(detail.getByRole("region", { name: "Tunnels" })).toHaveCount(0);

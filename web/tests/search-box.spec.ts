@@ -20,7 +20,7 @@ test("fast typing searches once, after the pause, without history entries", asyn
     if (url.pathname === "/api/tasks" && url.searchParams.get("fields") === "id")
       searches.push(url.searchParams.get("q") || "");
   });
-  await page.goto("/?server=http://axe.test&view=tasks&state=all");
+  await page.goto("/?server=http://axe.test&state=all");
   await expect(rows(page)).toHaveCount(list.length);
   const box = page.getByLabel("Search tasks");
   const entries = await page.evaluate(() => history.length);
@@ -64,7 +64,7 @@ test("an older search's late reply does not replace the newer one's", async ({ p
       .fulfill({ json: taskListAnswer(url, list), headers: { "Access-Control-Allow-Origin": "*" } })
       .catch(() => {});
   });
-  await page.goto("/?server=http://axe.test&view=tasks&state=all");
+  await page.goto("/?server=http://axe.test&state=all");
   await expect(rows(page)).toHaveCount(list.length);
   const box = page.getByLabel("Search tasks");
   await box.click();

@@ -107,7 +107,7 @@ test("shows every breakdown from one request and labels the estimate", async ({
   page,
 }) => {
   const requests = await mockCost(page);
-  await page.goto("/?server=http://axe.test&view=cost");
+  await page.goto("/stats/cost?server=http://axe.test");
   await expect(page.getByRole("heading", { name: "Cost", exact: true })).toBeVisible();
   await expect(page.getByText("API-price estimate, not a bill")).toBeVisible();
   const figures = page.getByRole("region", { name: "Key figures" });
@@ -149,7 +149,7 @@ test("shows every breakdown from one request and labels the estimate", async ({
 
 test("draws time series from the same single request", async ({ page }) => {
   const requests = await mockCost(page);
-  await page.goto("/?server=http://axe.test&view=cost");
+  await page.goto("/stats/cost?server=http://axe.test");
   const over = page.getByRole("region", { name: "Over time" });
   for (const name of [
     "Estimated cost",
@@ -169,7 +169,7 @@ test("plots cost per run and per task by model and runtime, with the definition"
   page,
 }) => {
   const requests = await mockCost(page);
-  await page.goto("/?server=http://axe.test&view=cost");
+  await page.goto("/stats/cost?server=http://axe.test");
   const per = page.getByRole("region", { name: "Per run and per task" });
   for (const name of [
     "Cost per run by model",
@@ -203,7 +203,7 @@ test("plots cost per run and per task by model and runtime, with the definition"
 
 test("shades incomplete periods and plots no zero for them", async ({ page }) => {
   await mockCost(page);
-  await page.goto("/?server=http://axe.test&view=cost");
+  await page.goto("/stats/cost?server=http://axe.test");
   const cost = page.getByRole("figure", { name: "Estimated cost", exact: true });
   await expect(cost).toContainText("before usage data begins");
   await expect(cost).toContainText("all 1 runs unknown");
@@ -217,7 +217,7 @@ test("shades incomplete periods and plots no zero for them", async ({ page }) =>
 
 test("uses weekly buckets past 31 days", async ({ page }) => {
   const requests = await mockCost(page);
-  await page.goto("/?server=http://axe.test&view=cost&days=90");
+  await page.goto("/stats/cost?server=http://axe.test&days=90");
   await expect(page.getByText("4 / 5")).toBeVisible();
   expect(requests.at(-1)).toContain("step_days=7");
 });
@@ -227,14 +227,14 @@ test("still shows the tables when the server has no series", async ({ page }) =>
   await page.route("http://axe.test/api/stats/cost*", (route) =>
     route.fulfill({ json: { ...stats, series: undefined } }),
   );
-  await page.goto("/?server=http://axe.test&view=cost");
+  await page.goto("/stats/cost?server=http://axe.test");
   await expect(page.getByText("4 / 5")).toBeVisible();
   await expect(page.getByRole("region", { name: "Over time" })).toHaveCount(0);
 });
 
 test("changing the period makes one more request", async ({ page }) => {
   const requests = await mockCost(page);
-  await page.goto("/?server=http://axe.test&view=cost");
+  await page.goto("/stats/cost?server=http://axe.test");
   await expect(page.getByText("4 / 5")).toBeVisible();
   await choose(page.getByLabel("Date range"), "30");
   await expect.poll(() => requests.length).toBe(2);
@@ -243,7 +243,7 @@ test("changing the period makes one more request", async ({ page }) => {
 
 test("offers 14 days and custom dates kept in the URL", async ({ page }) => {
   const requests = await mockCost(page);
-  await page.goto("/?server=http://axe.test&view=cost");
+  await page.goto("/stats/cost?server=http://axe.test");
   await expect(page.getByText("4 / 5")).toBeVisible();
   await choose(page.getByLabel("Date range"), "14");
   await expect.poll(() => requests.length).toBe(2);
@@ -271,7 +271,7 @@ test("offers 14 days and custom dates kept in the URL", async ({ page }) => {
   ]);
   // A shared link restores the range; an inverted one explains, no request.
   const sent = requests.length;
-  await page.goto("/?server=http://axe.test&view=cost&days=custom&start=2026-01-10&end=2026-01-01");
+  await page.goto("/stats/cost?server=http://axe.test&days=custom&start=2026-01-10&end=2026-01-01");
   await expect(page.getByText(/start on or before end/)).toBeVisible();
   await page.waitForTimeout(300);
   expect(requests.length).toBe(sent);
@@ -279,7 +279,7 @@ test("offers 14 days and custom dates kept in the URL", async ({ page }) => {
 
 test("each filter and breakdown is one request kept in the URL", async ({ page }) => {
   const requests = await mockCost(page);
-  await page.goto("/?server=http://axe.test&view=cost");
+  await page.goto("/stats/cost?server=http://axe.test");
   await expect(page.getByText("4 / 5")).toBeVisible();
   expect(requests).toHaveLength(1);
   // One Bot filter (owner #8801): the API's owner, a bot plus its tasks.
@@ -331,7 +331,7 @@ test("says a label breakdown does not add up, and never stacks the chart by it",
   await mockCost(page);
   // Stack by offers only groupings that add up to the total (owner #8789):
   // an old label link falls back to Owner.
-  await page.goto("/?server=http://axe.test&view=cost&breakdown=label");
+  await page.goto("/stats/cost?server=http://axe.test&breakdown=label");
   const note = /Not additive: a task counts under each of its labels/;
   await expect(page.getByRole("region", { name: "Label", exact: true })).toContainText(note);
   await expect(page.getByRole("figure", { name: "Cost by label", exact: true })).toHaveCount(0);
@@ -354,7 +354,7 @@ test("says when filters match nothing", async ({ page }) => {
       json: { ...stats, coverage: { ...stats.coverage, runs: 0 } },
     }),
   );
-  await page.goto("/?server=http://axe.test&view=cost&label=gone");
+  await page.goto("/stats/cost?server=http://axe.test&label=gone");
   await expect(page.getByText("No finished runs match these filters.")).toBeVisible();
   await expect(page.getByLabel("Filter by label")).toHaveAttribute("data-value", "gone");
 });
@@ -364,7 +364,7 @@ test("reports a failed load", async ({ page }) => {
   await page.route("http://axe.test/api/stats/cost*", (route) =>
     route.fulfill({ status: 500, body: "no" }),
   );
-  await page.goto("/?server=http://axe.test&view=cost");
+  await page.goto("/stats/cost?server=http://axe.test");
   await expect(page.getByText("Could not load cost data")).toBeVisible();
 });
 
@@ -372,7 +372,7 @@ test("fits a phone without horizontal page overflow", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await mockCost(page);
   await page.goto(
-    "/?server=http://axe.test&view=cost&label=a-very-long-label-name-for-phones&model=claude-opus-5-5&breakdown=context",
+    "/stats/cost?server=http://axe.test&label=a-very-long-label-name-for-phones&model=claude-opus-5-5&breakdown=context",
   );
   await expect(page.getByText("4 / 5")).toBeVisible();
   await expect(page.getByLabel("Stack cost chart by")).toBeVisible();
@@ -400,7 +400,7 @@ test.describe("in the viewer's time zone", () => {
       requests.push(route.request().url());
       await route.fulfill({ json: local });
     });
-    await page.goto("/?server=http://axe.test&view=cost");
+    await page.goto("/stats/cost?server=http://axe.test");
     await expect(page.getByText("4 / 5")).toBeVisible();
     const q = new URL(requests[0]).searchParams;
     expect(q.get("tz")).toBe("Asia/Taipei");
@@ -420,7 +420,7 @@ test.describe("in the viewer's time zone", () => {
 test("cost selects open without moving the page", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 837 });
   await mockCost(page);
-  await page.goto("/cost?server=http://axe.test");
+  await page.goto("/stats/cost?server=http://axe.test");
   await expect(page.getByLabel("Stack cost chart by")).toBeVisible();
   await opensInPlace(page);
 });

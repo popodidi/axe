@@ -5,7 +5,6 @@ import type { Wake } from "../lib/bots";
 // The bot page's Runs and Wakes tabs filter by context (All + each one, in
 // the URL), every row shows its context, and every wake row has a summary
 // that wraps, clamped to three lines with Show more (task 3510).
-const base = "/?server=http://axe.test";
 const long = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of a long subscribed task-events wake.`).join("\n");
 // The redacted shapes the live server sends for each kind of wake.
 const more: Wake[] = [
@@ -50,7 +49,7 @@ for (const width of [1440, 390]) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 900 });
     const reads = await mock(page);
-    await page.goto(base + "&view=bots&bot=ops-bot&tab=wakes");
+    await page.goto("/bots?server=http://axe.test&bot=ops-bot&tab=wakes");
     const detail = page.getByRole("region", { name: "Bot detail" });
     await expect(rows(page)).toHaveCount(more.length);
     // No empty rows: every one has a kind, a context chip and a summary.
@@ -116,7 +115,7 @@ for (const width of [1440, 390]) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 900 });
     const reads = await mock(page);
-    await page.goto(base + "&view=bots&bot=ops-bot&tab=runs");
+    await page.goto("/bots?server=http://axe.test&bot=ops-bot&tab=runs");
     const detail = page.getByRole("region", { name: "Bot detail" });
     const runs = detail.getByRole("article", { name: /^Run #/ });
     await expect(runs).toHaveCount(5);

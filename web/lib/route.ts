@@ -4,10 +4,8 @@ import { costFilters } from "./cost";
 // `/stats/cost`);
 // every other piece of state (filters, tabs, the task stacked over an item,
 // pane scroll) stays a query parameter. The app reads one merged parameter
-// set (`view`, the item parameter, then the query), so a legacy link such as
-// `/?view=bots&bot=cos` or `/?task=12` reads the same and is rewritten to its
-// path (`canonical`). The server serves the page for every view path
-// (crates/axe-server/src/web.rs).
+// set (`view`, the item parameter, then the query). The server serves the page
+// for every view path (crates/axe-server/src/web.rs).
 //
 // Each view owns its query parameters (`viewParams`); a URL keeps only its
 // view's own and the `shared` ones, so another view's state or an unknown
@@ -23,27 +21,6 @@ const tabOf = (section: string | null | undefined) =>
   section && statsTabs.includes(section) ? section : "delivery";
 /** The Stats tab `p` names, `delivery` for none or an unknown one. */
 export const statsTab = (p: URLSearchParams) => tabOf(p.get("section"));
-// Former views that are now a section of another (task 3031: Runtimes moved
-// into Settings; task 3033: Cost, Attention and Node into Stats): their
-// path, `?view=` and `navigate({ view })` land there.
-export const movedViews: Record<string, { view: string; section: string }> = {
-  runtimes: { view: "settings", section: "runtimes" },
-  cost: { view: "stats", section: "cost" },
-  attention: { view: "stats", section: "attention" },
-  node: { view: "stats", section: "node" },
-};
-// Former sections now in another view (task 3354: API keys and sessions
-// moved from Settings to Access): `/settings?section=keys` lands there.
-const movedSections: Record<string, Record<string, string>> = { settings: { keys: "access" } };
-/** `p` with a moved view (`view=runtimes`) as the view and section it moved to. */
-function unmove(p: URLSearchParams): URLSearchParams {
-  const moved = movedViews[p.get("view") || ""];
-  if (moved) {
-    p.set("view", moved.view);
-    p.set("section", moved.section);
-  }
-  return p;
-}
 // The parameter a view's path segment names: its list item, or a task.
 export const pathParams: Record<string, string> = {
   tasks: "task",
@@ -99,32 +76,23 @@ const decode = (s: string) => {
     return s;
   }
 };
-// The view a parameter set names: `view`, else a bare `?bot=`/`?goal=` link's.
 const viewOf = (p: URLSearchParams) =>
-  views.includes(p.get("view") || "")
-    ? p.get("view")!
-    : p.has("bot")
-      ? "bots"
-      : p.has("goal")
-        ? "goals"
-        : "tasks";
+  views.includes(p.get("view") || "") ? p.get("view")! : "tasks";
 /** The dashboard state at `loc` (the current location by default): `view`
  * and its item from the path, the rest from the query. */
 export function routeParams(loc: Loc = here()): URLSearchParams {
   const p = new URLSearchParams(loc.search);
   const [first, item] = loc.pathname.split("/").filter(Boolean).map(decode);
-  if (first && movedViews[first]) {
-    p.set("view", first);
-    return unmove(p);
+  // Desktop 0.16 opens Settings' Runtimes section as `/runtimes`.
+  if (first === "runtimes") {
+    p.set("view", "settings");
+    p.set("section", "runtimes");
+    return p;
   }
-  unmove(p);
-  if (first && views.includes(first)) {
-    p.set("view", first);
-    const param = pathParams[first];
-    if (param && item) p.set(param, item);
-  } else p.set("view", viewOf(p));
-  const to = movedSections[p.get("view")!]?.[p.get("section") || ""];
-  if (to) p.set("view", to);
+  const view = first && views.includes(first) ? first : "tasks";
+  p.set("view", view);
+  const param = pathParams[view];
+  if (param && item) p.set(param, item);
   return p;
 }
 /** The URL (path and query) for state `p`, as `routeParams` reads it, with
@@ -151,8 +119,6 @@ export function navigate(
   p: URLSearchParams,
   patch: Record<string, string | null>,
 ): URLSearchParams {
-  const moved = patch.view ? movedViews[patch.view] : undefined;
-  if (moved) patch = { ...patch, ...moved };
   const view = patch.view || viewOf(p);
   const switching =
     view !== viewOf(p) ||
@@ -167,12 +133,12 @@ export function navigate(
   return q;
 }
 /** The canonical URL for `loc`, or null when it already is: its view path,
- * without parameters the view does not own. A link without a view path
- * (`/`, `/?view=...`, `/?task=12`) also opens on the active tasks. */
+ * without parameters the view does not own. `/` opens on the active
+ * tasks. */
 export function canonical(loc: Loc = here()): string | null {
   const p = routeParams(loc);
   const first = loc.pathname.split("/").filter(Boolean)[0];
-  if (!views.includes(first || "") && !movedViews[first || ""] && p.get("view") === "tasks" && !p.has("state"))
+  if (!first && !p.has("state"))
     p.set("state", "active");
   const url = routeUrl(p);
   return url === loc.pathname + loc.search ? null : url;

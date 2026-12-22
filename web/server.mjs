@@ -2,10 +2,9 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 const root = resolve(process.env.STATIC_DIR || "out");
-// The dashboard's view paths (lib/route.ts), and former views old links
-// still open: `runtimes` (now a Settings section), `cost`, `attention` and
-// `node` (now Stats tabs).
-const views = ["tasks", "nodes", "routines", "services", "tunnels", "bots", "goals", "store", "stats", "access", "settings", "runtimes", "cost", "attention", "node"];
+// The dashboard's view paths (lib/route.ts), and `runtimes`, which Desktop
+// 0.16 opens.
+const views = ["tasks", "nodes", "routines", "services", "tunnels", "bots", "goals", "store", "stats", "access", "settings", "runtimes"];
 const mime = {
   ".html": "text/html",
   ".js": "application/javascript",
@@ -32,16 +31,6 @@ createServer(async (req, res) => {
           : { commit: process.env.GIT_COMMIT || "development" },
       ),
     );
-    return;
-  }
-  // An old doc link, `/doc?path=P&...`, is `/d/P?...` (as `axe server`).
-  if (path === "/doc") {
-    const p = url.searchParams.get("path") || "";
-    url.searchParams.delete("path");
-    const segs = p.split("/").filter(Boolean).map(encodeURIComponent);
-    const q = url.searchParams.toString();
-    res.writeHead(308, { Location: `/d${segs.map((s) => "/" + s).join("")}${q ? "?" + q : ""}` });
-    res.end();
     return;
   }
   let decoded;

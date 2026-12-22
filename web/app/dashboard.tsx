@@ -290,7 +290,7 @@ export default function Dashboard() {
     },
     [],
   );
-  // A legacy link (`/?view=bots&bot=cos`, `/?task=12`) moves to its path.
+  // `/`, `/runtimes` or a parameter the view does not own: its canonical URL.
   useEffect(() => {
     const url = canonical();
     if (url) window.history.replaceState(null, "", url);
@@ -595,7 +595,7 @@ export default function Dashboard() {
   }, [visitedSettings]);
   const waiting = runtimeMissing(setup.value);
   const openRuntimes = () =>
-    update({ view: waiting?.state === "blocked" ? "nodes" : "runtimes", task: null, routine: null, bot: null });
+    update({ ...(waiting?.state === "blocked" ? { view: "nodes" } : { view: "settings", section: "runtimes" }), task: null, routine: null, bot: null });
   const goals = useGoals(base, view === "goals", revision);
   // Closing returns focus to the item's row when focus was in the pane (or
   // nowhere), before the pane unmounts.
@@ -649,26 +649,27 @@ export default function Dashboard() {
         return;
       }
       if (Date.now() - prefix.current < 1000) {
-        const v: Record<string, string> = {
-          t: "tasks",
-          v: "tasks",
-          s: "stats",
-          c: "cost",
-          a: "attention",
-          d: "node",
-          u: "runtimes",
-          i: "access",
-          p: "settings",
-          r: "routines",
-          n: "services",
-          l: "tunnels",
-          b: "bots",
-          m: "nodes",
-          o: "goals",
-          e: "store",
+        const v: Record<string, { view: string; section?: string }> = {
+          t: { view: "tasks" },
+          v: { view: "tasks" },
+          s: { view: "stats" },
+          c: { view: "stats", section: "cost" },
+          a: { view: "stats", section: "attention" },
+          d: { view: "stats", section: "node" },
+          u: { view: "settings", section: "runtimes" },
+          i: { view: "access" },
+          p: { view: "settings" },
+          r: { view: "routines" },
+          n: { view: "services" },
+          l: { view: "tunnels" },
+          b: { view: "bots" },
+          m: { view: "nodes" },
+          o: { view: "goals" },
+          e: { view: "store" },
         };
-        if (v[e.key] && !(v[e.key] === "tunnels" && tunnelsOff.current)) {
-          update({ view: v[e.key], task: null, focus: null, page: null, routine: null, service: null, bot: null, goal: null, cluster: null, clabel: null });
+        const to = v[e.key];
+        if (to && !(to.view === "tunnels" && tunnelsOff.current)) {
+          update({ ...to, task: null, focus: null, page: null, routine: null, service: null, bot: null, goal: null, cluster: null, clabel: null });
           prefix.current = 0;
           return;
         }
@@ -1098,7 +1099,7 @@ export default function Dashboard() {
                   update({ bot: name, task: null, tab: "settings", days: null });
                   reload.current();
                 }}
-                onOpenRuntimes={() => update({ view: "runtimes", bot: null, task: null })}
+                onOpenRuntimes={() => update({ view: "settings", section: "runtimes", bot: null, task: null })}
                 onNodeFilter={(node) => update({ node })}
               />
             ) : view === "nodes" ? (
@@ -1170,7 +1171,7 @@ export default function Dashboard() {
                 revision={revision}
                 setup={setup}
                 section={p.get("section")}
-                onOpen={(v) => update({ view: v, task: null, routine: null, service: null, bot: null, goal: null })}
+                onOpen={(to) => update({ ...to, task: null, routine: null, service: null, bot: null, goal: null })}
               />
             ) : !data ? (
               <Skeleton label="Loading tasks…" lines={6} />

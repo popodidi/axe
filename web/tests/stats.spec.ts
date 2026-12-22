@@ -3,7 +3,7 @@ import { statsFixture } from "./stats-fixture";
 import { choose } from "./fixtures";
 import { openView } from "./nav";
 import { expectSlide } from "./slide-pane";
-const base = "/?server=http://axe.test&view=stats";
+const base = "/stats?server=http://axe.test";
 test("completion ranges, custom dates and filters survive Back and reload", async ({
   page,
 }) => {

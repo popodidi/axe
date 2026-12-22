@@ -70,23 +70,8 @@ test("Stats has Delivery, Cost, Attention and Node tabs, each with its own URL",
   await expect(heading(page, "Delivery report")).toBeVisible();
 });
 
-test("old Cost, Attention and Node links and shortcuts open their Stats tab", async ({ page }) => {
+test("g c, g a and g d open Cost, Attention and Node, and g s Stats", async ({ page }) => {
   await mock(page);
-  for (const [from, to] of [
-    [`/cost?${server}&days=30`, /\/stats\/cost\?server=[^&]+&days=30$/],
-    [`/attention?${server}`, /\/stats\/attention\?server=[^&]+$/],
-    [`/node?${server}&range=7d`, /\/stats\/node\?server=[^&]+&range=7d$/],
-    [`/?${server}&view=node`, /\/stats\/node\?server=[^&]+$/],
-    [`/?${server}&view=cost&days=7`, /\/stats\/cost\?server=[^&]+&days=7$/],
-  ] as const) {
-    await page.goto(from);
-    await expect(page).toHaveURL(to);
-    const tab = path(page).split("/")[2];
-    const label = tab[0].toUpperCase() + tab.slice(1);
-    await expect(statsTab(page, label)).toHaveAttribute("aria-selected", "true");
-    await expect(heading(page, label)).toBeVisible();
-  }
-  // g c, g a and g d keep opening Cost, Attention and Node; g s opens Stats.
   await page.goto(`/tasks?${server}`);
   await expect(page.locator("#task-2")).toBeVisible();
   for (const [key, url] of [

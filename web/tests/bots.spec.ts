@@ -45,7 +45,7 @@ test("bot detail tabs, stats and the bot run log overlay", async ({ page }, info
   // Final-state screenshots: disclosures and tabs do not animate.
   await page.emulateMedia({ reducedMotion: "reduce" });
   const reads = await mockBots(page);
-  await page.goto(base + "&view=bots");
+  await page.goto("/bots?server=http://axe.test");
   await page.getByRole("button", { name: "ops-bot", exact: true }).click();
   await expect(page).toHaveURL(/\/bots\/ops-bot\?/);
   const detail = page.getByRole("region", { name: "Bot detail" });
@@ -155,7 +155,7 @@ test("bot detail tabs, stats and the bot run log overlay", async ({ page }, info
 });
 test("a bare bot link opens the Bots view and g b navigates there", async ({ page }) => {
   await mockBots(page);
-  await page.goto(base + "&bot=watch-bot");
+  await page.goto("/bots/watch-bot?server=http://axe.test");
   await expect(page).toHaveURL(/\/bots\/watch-bot\?/);
   const detail = page.getByRole("region", { name: "Bot detail" });
   await expect(detail).toContainText("Needs attention");
@@ -176,7 +176,7 @@ test("bot list columns stay put while a live run updates and fit narrow widths",
       .locator("thead th")
       .evaluateAll((ths) => ths.map((th) => Math.round(th.getBoundingClientRect().left)));
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(base + "&view=bots");
+  await page.goto("/bots?server=http://axe.test");
   await expect(page.locator("#bot-ops-bot")).toContainText("gh pr checks 12");
   const before = await columns();
   // A much longer activity line: same columns, one line with a tooltip.
@@ -228,7 +228,7 @@ test("bot pane loads while changes stream faster than its reads", async ({ page 
     await new Promise((r) => setTimeout(r, 700));
     return route.fallback();
   });
-  await page.goto(base + "&view=bots&bot=ops-bot&tab=board");
+  await page.goto("/bots?server=http://axe.test&bot=ops-bot&tab=board");
   const detail = page.getByRole("region", { name: "Bot detail" });
   // The browser tab names the open bot.
   await expect(page).toHaveTitle("Axe OS · ops-bot");
@@ -246,7 +246,7 @@ for (const width of [1440, 390])
     await page.setViewportSize({ width, height: 1000 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     const reads = await mockBots(page);
-    await page.goto(base + "&view=bots&bot=ops-bot&tab=board");
+    await page.goto("/bots?server=http://axe.test&bot=ops-bot&tab=board");
     const detail = page.getByRole("region", { name: "Bot detail" });
     const decide = detail.getByRole("region", { name: "Decide" });
     await expect(decide.getByRole("link", { name: "task #12" })).toBeVisible();

@@ -21,9 +21,9 @@ test("view paths load directly and on reload", async ({ page }) => {
   await page.reload();
   await expect(statsTab(page, "Cost")).toHaveAttribute("aria-selected", "true");
 });
-test("legacy query links move to their paths", async ({ page }) => {
+test("the root and an item in the query move to their paths", async ({ page }) => {
   await mockBots(page);
-  await page.goto(`/?${server}&view=bots&bot=ops-bot`);
+  await page.goto(`/bots?${server}&bot=ops-bot`);
   await expect(page).toHaveURL(/\/bots\/ops-bot\?server=/);
   await expect(page.getByRole("region", { name: "Bot detail" })).toBeVisible();
   await page.reload();

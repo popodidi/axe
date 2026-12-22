@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { choose } from "./fixtures";
 import { statsTrendsFixture, trendIds, completedAt } from "./stats-trends-fixture";
-const base = "/?server=http://axe.test&view=stats";
+const base = "/stats?server=http://axe.test";
 const titles = [
   "Runs per task over time",
   "Escalations per task over time",

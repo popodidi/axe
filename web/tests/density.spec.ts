@@ -85,14 +85,14 @@ for (const name of ["dark", "light"])
       await mockDesk(page);
       // Desktop widths keep the detail pane open beside the list.
       const detail = width > 760 ? "&task=3" : "";
-      await page.goto(`${base}&view=tasks&label=atlas&state=all${detail}`);
+      await page.goto(`${base}&label=atlas&state=all${detail}`);
       await expect(page.locator(listRows)).toHaveCount(4);
       if (detail)
         await expect(
           page.getByRole("heading", { name: "Outcome" }),
         ).toBeVisible();
       await expectReadableFilters(page, 4);
-      await page.goto(`${base}&label=atlas&view=stats`);
+      await page.goto(`/stats?server=http://axe.test&label=atlas`);
       // The report has its own filters (owner, label, period, task type,
       // group by), no search.
       await expect(page.getByLabel("Search tasks")).toHaveCount(0);
@@ -104,7 +104,7 @@ test("filters work from the keyboard at phone width and reset to All", async ({
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockDesk(page);
-  await page.goto(`${base}&view=tasks&state=all`);
+  await page.goto(`${base}&state=all`);
   await expect(page.locator(listRows)).toHaveCount(8);
   await page.getByLabel("Search tasks").focus();
   await page.keyboard.press("Tab");
@@ -145,7 +145,7 @@ test("panes, panels, and inset surfaces keep compact gutters", async ({
   await mockDesk(page);
   for (const [width, height] of widths.slice(0, 2)) {
     await page.setViewportSize({ width, height });
-    await page.goto(`${base}&view=tasks&task=3`);
+    await page.goto(`${base}&task=3`);
     await expect(page.getByRole("heading", { name: "Outcome" })).toBeVisible();
     const m = await page.evaluate(() => {
       const pad = (el: Element) => {
@@ -205,7 +205,7 @@ for (const name of ["dark", "light"])
       await page.setViewportSize({ width, height });
       await theme(page, name);
       await mockDesk(page);
-      await page.goto(`${base}&view=tasks&label=atlas&state=all&task=3`);
+      await page.goto(`${base}&label=atlas&state=all&task=3`);
       await expect(page.getByRole("heading", { name: "Outcome" })).toBeVisible();
       const pad = () =>
         page
