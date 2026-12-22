@@ -233,7 +233,8 @@ inline_notes: boolean, };
 
 export type Message = { id: number, kind: string, text: string, reply_to: number | null, 
 /**
- * Text of the stored message `reply_to` points at, when there is one.
+ * Text of the stored message `reply_to` points at, else the text
+ * Telegram quoted for the reply (`flags.reply_quote`), when there is one.
  */
 reply_text: string | null, edit_of: number | null, attachments: JsonValue, flags: JsonValue, at: string, 
 /**
