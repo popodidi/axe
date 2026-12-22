@@ -514,11 +514,8 @@ impl Dispatcher {
         // and global, `context::bot_scopes`):
         // bundles with a prompt part (the bot protocol, a channel) are inlined,
         // everything else is listed.
-        let attached = crate::context::resolve_or_empty(
-            &self.store.client,
-            &crate::context::bot_scopes(b),
-            &[],
-        );
+        let docs = crate::doc_cache::Cached::on_disk(&self.store.client, &self.cfg);
+        let attached = crate::context::resolve_or_empty(&docs, &crate::context::bot_scopes(b), &[]);
         // A bot runs in its run folder, like a task, with a worktree of each
         // of its repos (none when it has none) and its attached skills written
         // in full. Its worktrees are not fetched: the bot syncs a repo when
@@ -539,7 +536,7 @@ impl Dispatcher {
                 b.home(),
                 b.repos.as_deref().unwrap_or_default(),
                 &attached,
-                &self.store.client,
+                &docs,
             )?
         };
         let dir = self.cfg.log_dir().join("bots").join(b.home());

@@ -129,6 +129,13 @@ those skills in its run folder. `axe context explain --bot <name>` shows what
 it gets and why. Nothing
 attached means nothing changes.
 
+A node downloads an attached doc or skill once and again only when its
+content changes (`doc_cache.rs`): each row of `GET /api/docs/attachments`
+names its content's id (`object`), and the node keeps bodies by that id under
+`<log_dir>/.docs`, at most 64 MiB. Every run asks the server what is attached
+now, so a doc that was detached or removed is not in the next run even while
+the node still holds its body.
+
 **The axe skill.** [`skills/axe`](../../../skills/axe/SKILL.md) loads into the store
 like any skill, so runs get it from there instead of a machine install:
 `axe doc set skills/axe skills/axe`, then `axe doc attach skills/axe global`.

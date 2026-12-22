@@ -57,6 +57,8 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 - **An idle Portal or Axe asks almost nothing.** The Portal and Axe Desktop no longer reread on timers: each view reads again when the server says something it shows changed, at most once a second, and an untouched view over two idle nodes makes 0 to 5 requests a minute (14 to 142 before; an open service log still tails every 5 s). While the change stream is down one 15 s poll stands in. CI fails when a timer that reads the API or a busier idle view comes back. See [Traffic rules](https://github.com/popodidi/axe/blob/main/docs/user/guides/development.md#traffic-rules).
 
+- **A run no longer downloads its attached docs again.** A node keeps the attached docs, skills and bundles it read (at most 64 MiB, under `<log_dir>/.docs`) and downloads one again only when its content changed; every run still asks the server what is attached now. A scheduled bot with 63 attached docs and skills cost the server about 5 MB per run, and now about 10 KB. `GET /api/docs/attachments` and `GET /api/docs/file` name the content's id as `object`; the server and the node both need v0.17. See [Run context](https://github.com/popodidi/axe/blob/main/docs/user/concepts/docs-store.md).
+
 ## v0.15.0
 
 Upgrading from v0.14.0: the server moves the database from schema v57 to v58 in place on first open (v58 adds the shared metadata-only substring search index); back up first (`axe backup`). (#611)

@@ -101,12 +101,12 @@ impl Source for doc::Store {
     }
 }
 
-fn versioned(v: Value) -> Result<(Fetched, String)> {
+pub(crate) fn versioned(v: Value) -> Result<(Fetched, String)> {
     let version = v["version"].as_str().unwrap_or_default().to_string();
     Ok((fetched(v)?, version))
 }
 
-fn fetched(v: Value) -> Result<Fetched> {
+pub(crate) fn fetched(v: Value) -> Result<Fetched> {
     if let Some(c) = v["content"].as_str() {
         return Ok(Fetched::Doc(c.to_string()));
     }
@@ -1185,11 +1185,13 @@ mod tests {
                     scope: "global".into(),
                     path: "gone.md".into(),
                     exists: false,
+                    object: None,
                 },
                 Attachment {
                     scope: "label:proj".into(),
                     path: "bad.md".into(),
                     exists: true,
+                    object: None,
                 },
             ])
         }

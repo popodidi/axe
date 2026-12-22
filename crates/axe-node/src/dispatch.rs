@@ -2041,7 +2041,10 @@ impl Dispatcher {
         crate::run_workspace::build(
             &self.cfg,
             task,
-            Some(&self.store.client),
+            Some(&crate::doc_cache::Cached::on_disk(
+                &self.store.client,
+                &self.cfg,
+            )),
             skills,
             Some(&server),
         )

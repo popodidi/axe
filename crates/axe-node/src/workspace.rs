@@ -55,6 +55,7 @@ use serde_json::{json, Value};
 use crate::client::{Client, ClientError};
 use crate::config::Config;
 use crate::context::{self, Fetched, Source as _};
+use crate::doc_cache::Cached;
 use crate::run_workspace::{self, Mode};
 use crate::trace::step;
 
@@ -369,39 +370,6 @@ fn check_task(t: &crate::db::Task) -> Result<()> {
         );
     }
     Ok(())
-}
-
-/// The server as one build's store: each doc or folder is read once, when
-/// resolving what is attached, and that copy is the one written.
-struct Cached<'a> {
-    client: &'a Client,
-    read: std::cell::RefCell<BTreeMap<String, (Fetched, String)>>,
-}
-
-impl<'a> Cached<'a> {
-    fn new(client: &'a Client) -> Cached<'a> {
-        Cached {
-            client,
-            read: Default::default(),
-        }
-    }
-}
-
-impl context::Source for Cached<'_> {
-    fn attachments(&self) -> Result<Vec<crate::doc::Attachment>> {
-        self.client.attachments()
-    }
-    fn get_versioned(&self, path: &str) -> Result<(Fetched, String)> {
-        if let Some(got) = self.read.borrow().get(path) {
-            return Ok(got.clone());
-        }
-        let got = self.client.get_versioned(path)?;
-        self.read.borrow_mut().insert(path.to_string(), got.clone());
-        Ok(got)
-    }
-    fn repo_url(&self, name: &str) -> Result<Option<String>> {
-        self.client.repo_url(name)
-    }
 }
 
 /// A target as read from the server, before anything is written.

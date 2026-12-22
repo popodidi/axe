@@ -170,6 +170,8 @@ pub struct Written {
 pub struct Got {
     pub path: String,
     pub version: String,
+    /// What it holds, as [`Attachment::object`].
+    pub object: String,
     /// `doc` or `folder`.
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -201,6 +203,11 @@ pub struct Attachment {
     pub path: String,
     /// False when the attached doc or folder no longer exists.
     pub exists: bool,
+    /// The git object id of what the doc or folder holds: the same id is the
+    /// same content, so a node keeps a body by it instead of downloading it
+    /// again. Only listings of what is attached carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -473,15 +480,19 @@ impl Store {
 
     /// What `docs/<path>` is at `commit`: a blob, a tree, or nothing.
     fn kind_at(&self, commit: &str, tree_path: &str) -> Result<Option<&'static str>> {
+        Ok(self.object_at(commit, tree_path)?.map(|(kind, _)| kind))
+    }
+
+    /// [`Store::kind_at`] with the git object id of its content.
+    fn object_at(&self, commit: &str, tree_path: &str) -> Result<Option<(&'static str, String)>> {
         let out = self.git(&["ls-tree", commit, "--", tree_path], None)?;
-        Ok(out
-            .lines()
-            .next()
-            .and_then(|l| match l.split_whitespace().nth(1) {
-                Some("blob") => Some("doc"),
-                Some("tree") => Some("folder"),
-                _ => None,
-            }))
+        let mut words = out.split_whitespace().skip(1);
+        let kind = match words.next() {
+            Some("blob") => "doc",
+            Some("tree") => "folder",
+            _ => return Ok(None),
+        };
+        Ok(words.next().map(|id| (kind, id.to_string())))
     }
 
     /// The last commit at or before `at` that changed `tree_path`.
@@ -695,13 +706,14 @@ impl Store {
             Some(v) => self.resolve(v)?,
             None => self.head()?.ok_or_else(not_found)?,
         };
-        let kind = self.kind_at(&at, &tp)?.ok_or_else(not_found)?;
+        let (kind, object) = self.object_at(&at, &tp)?.ok_or_else(not_found)?;
         let ver = self.last_change(&at, &tp)?.ok_or_else(not_found)?;
         if kind == "doc" {
             let content = self.git(&["show", &format!("{at}:{tp}")], None)?;
             return Ok(Got {
                 path,
                 version: ver,
+                object,
                 kind,
                 content: Some(content),
                 files: None,
@@ -720,6 +732,7 @@ impl Store {
         Ok(Got {
             path,
             version: ver,
+            object,
             kind,
             content: None,
             files: Some(files),
@@ -1119,24 +1132,16 @@ impl Store {
             &["ls-tree", "-r", "-z", "--name-only", &head, "--", &where_],
             None,
         )?;
-        // Every doc and folder path, once, rather than one `ls-tree` per
-        // attachment.
-        let tree = self.git(
-            &[
-                "ls-tree",
-                "-r",
-                "-t",
-                "-z",
-                "--name-only",
-                &head,
-                "--",
-                "docs",
-            ],
-            None,
-        )?;
-        let present: std::collections::HashSet<&str> = tree
+        // Every doc and folder with its object id, once, rather than one
+        // `ls-tree` per attachment.
+        let tree = self.git(&["ls-tree", "-r", "-t", "-z", &head, "--", "docs"], None)?;
+        let present: std::collections::HashMap<&str, &str> = tree
             .split('\0')
-            .filter_map(|f| f.strip_prefix("docs/"))
+            .filter_map(|f| {
+                // `<mode> <type> <object>\t<path>`
+                let (meta, path) = f.split_once('\t')?;
+                Some((path.strip_prefix("docs/")?, meta.rsplit(' ').next()?))
+            })
             .collect();
         let mut out = Vec::new();
         for f in names.split('\0').filter(|f| !f.is_empty()) {
@@ -1147,11 +1152,12 @@ impl Store {
                 continue;
             }
             for p in self.attach_list(&head, f)? {
-                let exists = present.contains(p.as_str());
+                let object = present.get(p.as_str()).map(|o| o.to_string());
                 out.push(Attachment {
                     scope: s.to_string(),
                     path: p,
-                    exists,
+                    exists: object.is_some(),
+                    object,
                 });
             }
         }
@@ -1285,6 +1291,7 @@ impl Store {
                         scope: scope.to_string(),
                         exists: self.kind_at(&head, &format!("docs/{p}"))?.is_some(),
                         path: p.clone(),
+                        object: None,
                     };
                     if covered {
                         attached.push(a);
@@ -1471,6 +1478,7 @@ impl Store {
                             scope: scope.to_string(),
                             exists: true,
                             path: p,
+                            object: None,
                         });
                         changed = true;
                         out.push(n);
@@ -1782,6 +1790,7 @@ mod tests {
                 scope: "label:l".into(),
                 path: "b/two/prompt.md".into(),
                 exists: true,
+                object: Some(s.get("b/two/prompt.md", None).unwrap().object),
             }]
         );
         // The bot scope's list went with its last attachment.
@@ -1912,6 +1921,11 @@ mod tests {
                 s.kind_at(&head, &format!("docs/{p}")).unwrap().is_some(),
                 "{p}"
             );
+        }
+        // Each names the object a read of it returns.
+        for a in s.attachments(None).unwrap() {
+            let read = s.get(&a.path, None).ok().map(|g| g.object);
+            assert_eq!(a.object, read, "{}", a.path);
         }
         assert!(got.contains(&("global".into(), "k".into(), true)));
         assert!(got.contains(&("owner:bot:x".into(), "k".into(), true)));

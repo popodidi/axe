@@ -35,6 +35,8 @@ struct Wire {
     open: Vec<TcpStream>,
     /// Every byte the node sent.
     sent: Vec<u8>,
+    /// How many bytes the server sent it.
+    got: usize,
 }
 
 /// A TCP proxy between a node and the server.
@@ -61,8 +63,15 @@ impl Proxy {
                 }
                 let pair = (server.try_clone().unwrap(), node.try_clone().unwrap());
                 let log = Arc::clone(&shared);
-                std::thread::spawn(move || copy(node, server, Some(log)));
-                std::thread::spawn(move || copy(pair.0, pair.1, None));
+                let down = Arc::clone(&shared);
+                std::thread::spawn(move || {
+                    copy(node, server, |b| {
+                        log.lock().unwrap().sent.extend_from_slice(b)
+                    })
+                });
+                std::thread::spawn(move || {
+                    copy(pair.0, pair.1, |b| down.lock().unwrap().got += b.len())
+                });
             }
         });
         let p = Proxy { url, wire };
@@ -98,6 +107,23 @@ impl Proxy {
         self.wire.lock().unwrap().sent.len()
     }
 
+    /// The bytes the server sent the node so far.
+    fn got(&self) -> usize {
+        self.wire.lock().unwrap().got
+    }
+
+    /// The docs whose bodies the node read from byte `from` on.
+    fn bodies(&self, from: usize) -> Vec<String> {
+        let mut read: Vec<String> = self
+            .requests(from)
+            .iter()
+            .filter_map(|l| l.strip_prefix("GET /api/docs/file?path="))
+            .map(|p| p.replace("%2F", "/"))
+            .collect();
+        read.sort();
+        read
+    }
+
     /// The node never asked for what the server pushes.
     fn never_polled(&self) {
         let r = self.requests(0);
@@ -118,15 +144,13 @@ impl Proxy {
     }
 }
 
-fn copy(mut from: TcpStream, mut to: TcpStream, log: Option<Arc<Mutex<Wire>>>) {
+fn copy(mut from: TcpStream, mut to: TcpStream, log: impl Fn(&[u8])) {
     let mut buf = [0; 16384];
     while let Ok(n) = from.read(&mut buf) {
         if n == 0 || to.write_all(&buf[..n]).is_err() {
             break;
         }
-        if let Some(l) = &log {
-            l.lock().unwrap().sent.extend_from_slice(&buf[..n]);
-        }
+        log(&buf[..n]);
     }
     let _ = from.shutdown(Shutdown::Both);
     let _ = to.shutdown(Shutdown::Both);
@@ -272,7 +296,7 @@ fn config(base: &Path, name: &str) -> PathBuf {
     std::fs::create_dir_all(dir.join("ws")).unwrap();
     let bot = base.join("bot.sh");
     let script = format!(
-        "#!/bin/sh\necho $$ >> {}/runs\nexec sleep 300\n",
+        "#!/bin/sh\necho $$ >> {}/runs\nexec sleep \"${{NAP:-300}}\"\n",
         base.display()
     );
     std::fs::write(&bot, script).unwrap();
@@ -313,6 +337,10 @@ fn post(srv: &Server, path: &str, body: Value) -> Value {
         .unwrap()
 }
 
+/// The most the server may send an idle node in the 22 s watched, with a
+/// sample every 5 s (15 s by default).
+const IDLE_BYTES: usize = 4_096;
+
 /// Each change reaches the node at once, its state comes back, and the
 /// node asks for nothing: once idle it sends only its samples.
 #[test]
@@ -340,15 +368,19 @@ fn service_changes_arrive_without_a_poll_and_an_idle_node_is_silent() {
     wait("removed, it stops", 20, || r.live("gone").is_empty());
     // Idle, past every old poll's period.
     std::thread::sleep(Duration::from_secs(3));
-    let from = wire.mark();
+    let (from, got) = (wire.mark(), wire.got());
     std::thread::sleep(Duration::from_secs(22));
     let idle = wire.requests(from);
+    let got = wire.got() - got;
     let samples = idle
         .iter()
         .filter(|l| *l == "POST /api/dispatcher/admission")
         .count();
     assert_eq!(samples, idle.len(), "{idle:#?}");
     assert!((3..=6).contains(&samples), "one per sample: {idle:#?}");
+    // What an idle node costs the server to send: the replies to its samples
+    // and the link's own frames (docs/user/guides/development.md, rule R7).
+    assert!(got <= IDLE_BYTES, "{got} bytes in 22 s: {idle:#?}");
     assert!(r.runs_on("web", "a", "two"));
     // A stopping node's last word is that its services stopped.
     let out = node.stop();
@@ -391,6 +423,75 @@ fn a_voice_message_for_a_live_run_is_transcribed_without_a_poll() {
     wait("its transcript is stored", 30, || transcript().is_some());
     assert_eq!(r.open_runs(), 2, "the run it was queued for goes on");
     wire.never_polled();
+}
+
+/// A run downloads only the attached docs and skills that changed since the
+/// node's last run, each once, and one that is no longer attached is not in
+/// the run, although the node still holds its body.
+#[test]
+fn a_second_run_downloads_no_unchanged_doc() {
+    let r = Rig::new(&[]);
+    let key = r.enroll("a");
+    let put = |path: &str, body: Value| {
+        let mut b = json!({"path": path, "actor": "human"});
+        b.as_object_mut()
+            .unwrap()
+            .extend(body.as_object().unwrap().clone());
+        post(&r.srv, "/api/docs", b);
+    };
+    let doc = |path: &str, says: &str| {
+        put(
+            path,
+            json!({"content": format!("---\ndescription: {says}\n---\nbody\n")}),
+        );
+    };
+    doc("n/a.md", "about a");
+    doc("n/b.md", "about b");
+    let skill = "---\nname: s\ndescription: about s\n---\nsteps\n";
+    put(
+        "n/s",
+        json!({"files": [{"path": "SKILL.md", "content": skill}, {"path": "x.md", "content": "x"}]}),
+    );
+    for p in ["n/a.md", "n/b.md", "n/s"] {
+        r.srv.ok(&["doc", "attach", p, "global"]);
+    }
+    r.bot("y", "a");
+    let wire = Proxy::new(&r.srv);
+    let _node = r.node("a", &key, &wire, &[("NAP", "0")]);
+    let runs = || {
+        let c = rusqlite::Connection::open(&r.srv.db).unwrap();
+        c.busy_timeout(Duration::from_secs(10)).unwrap();
+        let sql = "SELECT COUNT(ended_at), COUNT(*) FROM bot_runs";
+        c.query_row(sql, [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+            .unwrap()
+    };
+    let node = r.base.join("a");
+    let prompt = || std::fs::read_to_string(node.join("logs/bots/y/system.md")).unwrap();
+    // Wakes the bot and waits for its run; the bodies it downloaded.
+    let run = |n: i64| {
+        let from = wire.mark();
+        if n > 1 {
+            r.srv.ok(&["bot", "wake", "y", "--now", "--note", "x"]);
+        }
+        wait("the run ends", 60, || runs() == (n, n));
+        wire.bodies(from)
+    };
+    // Its first wake is its creation's.
+    assert_eq!(run(1), ["n/a.md", "n/b.md", "n/s"], "each once");
+    let first = prompt();
+    assert!(first.contains("about a") && first.contains("about s"));
+    assert_eq!(run(2), [""; 0], "nothing changed");
+    assert_eq!(prompt(), first);
+    let written = |f: &str| std::fs::read_to_string(node.join("ws/.runs/bot-y/skills/s").join(f));
+    assert_eq!(written("SKILL.md").unwrap(), skill);
+    assert_eq!(written("x.md").unwrap(), "x");
+    // One changed, one detached.
+    doc("n/a.md", "new words");
+    r.srv.ok(&["doc", "detach", "n/b.md", "global"]);
+    assert_eq!(run(3), ["n/a.md"], "only what changed");
+    let third = prompt();
+    assert!(third.contains("new words") && !third.contains("about a"));
+    assert!(!third.contains("n/b.md"), "{third}");
 }
 
 /// Changes made while the link is down arrive on reconnect (a service
