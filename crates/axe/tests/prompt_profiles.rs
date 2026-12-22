@@ -333,6 +333,7 @@ fn register_reports_the_portal_and_tunnels() {
             "protocol": axe::version::PROTOCOL,
             "min_protocol": axe::version::MIN_PROTOCOL,
             "relay_ids": true,
+            "run_settle": true,
         }),
         "{reply}"
     );
