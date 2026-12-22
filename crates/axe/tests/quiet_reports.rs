@@ -95,6 +95,15 @@ impl Changes {
         }
     }
 
+    fn quiet(&mut self, srv: &Server) {
+        let seen = self.seen(srv);
+        assert!(
+            seen.is_empty(),
+            "a node repeated what the server knows, and it announced {seen:?}: every open client \
+             reads those again. Announce a write only when it changed something."
+        );
+    }
+
     fn wait_for(&mut self, topic: &str) {
         while !self.next().iter().any(|t| t == topic) {}
     }
@@ -201,7 +210,7 @@ fn an_unchanged_node_report_is_silent_and_a_change_announces_at_once() {
         assert_eq!(services(7)[0]["name"], "web");
         report(10.0, 0, false);
     }
-    assert_eq!(changes.seen(&srv), Vec::<String>::new());
+    changes.quiet(&srv);
     assert_eq!(row(&c), before);
     let expires = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
     let now = remote::epoch();
@@ -225,7 +234,7 @@ fn an_unchanged_node_report_is_silent_and_a_change_announces_at_once() {
 
     // Measurements alone reach only the charts' topic, with their sample.
     report(55.0, 0, false);
-    assert_eq!(changes.seen(&srv), Vec::<String>::new());
+    changes.quiet(&srv);
     report(60.0, 0, true);
     assert_eq!(changes.seen(&srv), ["node_samples"]);
     // A visible change announces at once: a run started, a new process.
@@ -338,7 +347,7 @@ fn a_repeated_run_report_is_silent() {
         send(&[run]);
         report("reading");
     }
-    assert_eq!(changes.seen(&srv), Vec::<String>::new());
+    changes.quiet(&srv);
 
     // News announces at once: another line, a run the node lost.
     report("testing");
