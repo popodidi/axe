@@ -60,7 +60,7 @@ export const VIEW_TOPICS = {
   "service.logs": ["services"],
   "node.metrics": ["node", "node_samples"],
   "goals.list": ["goals"],
-  // A routine edit names no topic; a firing creates a task.
+  // A routine edit and a firing (it creates a task) both name `tasks`.
   "routines.list": ["tasks"],
   "tunnels.list": ["tunnels"],
   "tunnels.detail": ["tunnels"],
