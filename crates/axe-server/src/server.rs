@@ -179,6 +179,8 @@ struct State {
     cost: axe_core::usage::CostCache,
     /// Each node's last admission report and when it arrived, by node id.
     admission: Mutex<HashMap<String, (serde_json::Value, Instant)>>,
+    /// When each node in `admission` was last heard (`node_seen`).
+    heard: Mutex<HashMap<String, crate::node_watch::Heard>>,
     /// Each node's current pause episode of task admission, by node id.
     pause: Mutex<HashMap<String, PauseEpisode>>,
     /// The Telegram gateway; its channels come from the database.
@@ -2223,6 +2225,14 @@ impl State {
         }
     }
 
+    /// Node `id` reported just now, or answered its link.
+    fn heard(&self, id: &str) {
+        self.heard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string(), crate::node_watch::Heard::now());
+    }
+
     /// The node whose admission report and registration views show
     /// ([`State::admission`]).
     fn report_node(&self) -> Option<String> {
@@ -2339,6 +2349,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         rc: Arc::default(),
         cost: Default::default(),
         admission: Mutex::default(),
+        heard: Mutex::default(),
         pause: Mutex::default(),
         telegram: Some(Arc::new(Gateway::new(
             &channel_api::api_base(),
@@ -4645,7 +4656,8 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 }) {
                     topics.push(Topic::Node);
                 }
-                a.insert(id, (new.clone(), Instant::now()));
+                a.insert(id.clone(), (new.clone(), Instant::now()));
+                st.heard(&id);
             }
             if let Err(e) = watch_pause(st, remote::field(&b, "id")?) {
                 axe_core::warn!("axe server: pause watch: {e:#}");
@@ -4738,7 +4750,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             let seen = node_seen(st, &id, now);
             let after = st.cfg.server.node_silent_seconds;
             st.metrics
-                .set_node_state(&id, crate::node_watch::state(&seen, now, after));
+                .set_node_state(&id, crate::node_watch::state(&seen, after));
             ok(200, &json!({"ok": true}))
         }
         ("POST", ["api", "dispatcher", "reconcile"]) => ok(
@@ -5607,18 +5619,19 @@ const GOAL_IDLE_EVERY: Duration = Duration::from_secs(60);
 /// silent since before a server restart).
 fn node_seen(st: &State, id: &str, now: u64) -> crate::node_watch::Seen {
     let in_memory = st
-        .admission
+        .heard
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(id)
-        .map(|(_, at)| now.saturating_sub(at.elapsed().as_secs()));
-    let last_report = in_memory.or_else(|| {
+        .map(|h| h.seen(Instant::now()));
+    let report = in_memory.or_else(|| {
         let leases = remote::leases(&st.conn()).unwrap_or_default();
         // The lease runs 60 s from the node's last heartbeat (`remote::heartbeat`).
         leases
             .into_iter()
             .find(|(l, _)| l == id)
             .map(|(_, expires)| (expires.max(60) - 60) as u64)
+            .map(|last| (last, now.saturating_sub(last)))
     });
     let node = st
         .node
@@ -5629,7 +5642,8 @@ fn node_seen(st: &State, id: &str, now: u64) -> crate::node_watch::Seen {
         .unwrap_or_default();
     crate::node_watch::Seen {
         node: id.to_string(),
-        last_report,
+        last_report: report.map(|(last, _)| last),
+        silent_for: report.map_or(0, |(_, age)| age),
         protocol: node["protocol"].as_u64().map(|p| p as u32),
         min_protocol: node_gate::min_for(st, id),
         self_upgrades: matches!(node["auto_upgrade"].as_str(), Some("breaking" | "match")),
@@ -5644,7 +5658,8 @@ fn node_seen(st: &State, id: &str, now: u64) -> crate::node_watch::Seen {
 
 /// One pass of the node watch over every active node: its
 /// `axe_node_state{node=...}` gauge, and each owner message due sent by
-/// the gateway (unless `[server] node_alerts = false`). A draining or
+/// the gateway (unless `[server] node_alerts = false`); silence nothing
+/// depends on (`node_watch::needed`) is only logged. A draining or
 /// removed node is not watched: it may go away on purpose.
 ///
 /// `leased` is each node's liveness at the last pass: a node that went
@@ -5659,29 +5674,58 @@ fn node_watch_tick(st: &State, leased: &mut HashMap<String, bool>) {
         *leased = live;
         st.changes.bump(&Topics::of([Topic::Node]));
     }
-    let active: Vec<String> = nodes
+    let watched: Vec<_> = nodes
         .into_iter()
         .filter(|n| n.state == "active")
-        .map(|n| n.name)
+        .map(|n| {
+            let seen = node_seen(st, &n.name, now);
+            (n, seen)
+        })
         .collect();
+    let active: Vec<String> = watched.iter().map(|(n, _)| n.name.clone()).collect();
     st.metrics.retain_node_states(&active);
     st.watch
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .retain(|n, _| active.contains(n));
     let after = st.cfg.server.node_silent_seconds;
-    for id in &active {
-        let seen = node_seen(st, id, now);
+    for (n, seen) in &watched {
+        let id = &n.name;
         st.metrics
-            .set_node_state(id, crate::node_watch::state(&seen, now, after));
+            .set_node_state(id, crate::node_watch::state(seen, after));
+        let needed = || {
+            let others_up = watched.iter().any(|(o, s)| {
+                o.name != *id && s.last_report.is_some() && s.silent_for < after.max(1)
+            });
+            let last = seen.last_report.unwrap_or(0);
+            let ms = remote::epoch_ms();
+            match reading(|| crate::node_watch::needed(&st.conn(), n, last, others_up, ms)) {
+                Ok(why) => {
+                    if let Some(why) = why {
+                        axe_core::info!("axe server: silent node {id} is needed: {why}");
+                    }
+                    why.is_some()
+                }
+                // Asked again on the next pass.
+                Err(e) => {
+                    axe_core::warn!("axe server: node watch: {id}: {e:#}");
+                    false
+                }
+            }
+        };
         let due = st
             .watch
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entry(id.clone())
             .or_default()
-            .step(&seen, now, after);
-        for text in due {
+            .step(seen, now, after, needed);
+        for a in due {
+            let text = a.text;
+            if !a.tell {
+                axe_core::info!("axe server: node alert (nothing needs it, not sent): {text}");
+                continue;
+            }
             if !st.cfg.server.node_alerts {
                 axe_core::info!("axe server: node alert (off by [server] node_alerts): {text}");
                 continue;

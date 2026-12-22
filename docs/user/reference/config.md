@@ -132,19 +132,36 @@ labels = ["axe"]
 The server tells the owner about its node itself, through its own Telegram
 gateway (the ops bot, else any connected bot; no bot run, so it works while
 the node and every bot are down), one message per event: no node report for
-`[server] node_silent_seconds` (default 600), again at 1 h of silence and
-then every 6 h; the node registered below `min_node_protocol` and does not
-upgrade itself (`auto_upgrade` off, or a node from before protocol levels);
-a self-upgrade failed. One "node back" message follows once the node is
-`ok` again. Nothing is sent before a node has connected. The server keeps
-what it has told in memory, so a server restart while the node is silent
-sends one more alert. `[server] node_alerts = false` turns the messages off
-(the server logs them instead); the gauge stays.
+`[server] node_silent_seconds` (default 600), again at 1 h and then every
+6 h; the node registered below `min_node_protocol` and does not upgrade
+itself (`auto_upgrade` off, or a node from before protocol levels); a
+self-upgrade failed. One "node back" message follows once the node is `ok`
+again. Nothing is sent before a node has connected.
+
+Silence is one episode until the node has reported for
+`node_silent_seconds` without another silent gap. A laptop that wakes for a
+moment and sleeps again sends neither "back" nor a new first alert, and the
+1 h and 6 h repeats count from the start of the episode.
+
+The server tells the owner about a silent node only when something depends
+on it, and looks again while it stays silent:
+
+- a task or bot run was live on it when it went silent, or an enabled
+  service or an open tunnel is on it;
+- a task or bot wake is ready and may run on no other node (the task is
+  pinned to it, or its bot is allowed only there);
+- no other active node is reporting, so a server with one node always
+  alerts.
+
+Otherwise, as for an idle laptop asleep, it writes the silence to its log
+only. The server keeps what it has told in memory, so a server restart while
+a node is silent sends one more alert. `[server] node_alerts = false` turns
+the messages off (the server logs them instead); the gauge stays.
 
 ```toml
 [server]
 node_alerts = true          # false: no owner messages about the node
-node_silent_seconds = 600   # first silence alert after this long
+node_silent_seconds = 600   # first silence alert, and "back", after this long
 ```
 
 `[server] owned_work` is how the server treats a bot or task run that

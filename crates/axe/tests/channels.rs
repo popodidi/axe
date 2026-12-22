@@ -1381,8 +1381,8 @@ fn connect_ops(rig: &Rig) {
 
 /// The server's node watch (store doc axe-node-server-skew.md 1.7): a node
 /// that stops reporting gets one owner message after
-/// `[server] node_silent_seconds`, and one "node back" when it reports
-/// again, sent by the server's gateway with no bot run; `axe_node_state`
+/// `[server] node_silent_seconds`, and one "node back" once it has reported
+/// for as long again, sent by the server's gateway with no bot run; `axe_node_state`
 /// follows.
 #[test]
 fn silent_node_alerts_the_owner_once_and_once_back() {
@@ -1406,9 +1406,14 @@ fn silent_node_alerts_the_owner_once_and_once_back() {
         alerts[0].starts_with("axe node node-a silent: no report for"),
         "{alerts:?}"
     );
-    // Back: one message.
+    // Back: one message, once it has reported for the threshold.
     node.report();
-    wait_for("back", 10, || node_alerts(&rig).len() == 2);
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(node_alerts(&rig).len(), 1, "{:?}", node_alerts(&rig));
+    wait_for("back", 10, || {
+        node.report();
+        node_alerts(&rig).len() == 2
+    });
     assert!(node_alerts(&rig)[1].starts_with("axe node node-a back: reporting again after"));
     assert_eq!(node_state(rig.srv()), "ok");
     for _ in 0..4 {
@@ -1493,6 +1498,8 @@ fn a_second_node_alerts_by_name_while_the_first_stays_ok() {
     connect_ops(&rig);
     let a = FakeNode::register_as(rig.srv(), "node-a", PROTOCOL, "sha-a");
     let b = FakeNode::register_as(rig.srv(), "node-b", PROTOCOL, "sha-a");
+    // Something needs node-b: a tunnel is open on it.
+    tunnel_on(&rig, "node-b");
     for _ in 0..6 {
         a.report();
         b.report();
@@ -1511,9 +1518,9 @@ fn a_second_node_alerts_by_name_while_the_first_stays_ok() {
     assert_eq!(node_state_of(rig.srv(), "node-b"), "silent");
     assert_eq!(node_state_of(rig.srv(), "node-a"), "ok");
     // b's self-upgrade fails: told by name.
-    b.report();
     wait_for("node-b back", 15, || {
         a.report();
+        b.report();
         node_alerts(&rig)
             .iter()
             .any(|t| t.starts_with("axe node node-b back"))
@@ -1544,6 +1551,67 @@ fn a_second_node_alerts_by_name_while_the_first_stays_ok() {
         node_state_of(rig.srv(), "node-b") == "none"
     });
     assert_eq!(node_state_of(rig.srv(), "node-a"), "ok");
+}
+
+/// An open tunnel on node `node`.
+fn tunnel_on(rig: &Rig, node: &str) {
+    rig.db()
+        .execute(
+            "INSERT INTO tunnels(id,owner,node,target,host_header,expires_at,created_by,created_at,state)
+             VALUES ('t1','bot:cos',?1,'127.0.0.1:1','target','2099-01-01T00:00:00Z','x','x','open')",
+            [node],
+        )
+        .unwrap();
+}
+
+/// A second node nothing depends on goes silent (a laptop asleep): no
+/// message, however often it wakes; the server logs it. Something that
+/// needs it later sends the alert, also from a server restarted meanwhile.
+#[test]
+fn an_idle_second_node_is_silent_without_a_message_until_something_needs_it() {
+    let mut rig = Rig::with("[server]\nnode_silent_seconds = 2\n", &[]);
+    connect_ops(&rig);
+    let a = FakeNode::register_as(rig.srv(), "node-a", PROTOCOL, "sha-a");
+    let b = FakeNode::register_as(rig.srv(), "node-b", PROTOCOL, "sha-a");
+    let (a, b) = (a.generation, b.generation);
+    fn node(srv: &Server, id: &str, generation: &str) {
+        let (id, generation) = (id.into(), generation.into());
+        FakeNode {
+            srv,
+            id,
+            generation,
+        }
+        .report()
+    }
+    for _ in 0..3 {
+        node(rig.srv(), "node-b", &b);
+        for _ in 0..12 {
+            node(rig.srv(), "node-a", &a);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        assert_eq!(node_state_of(rig.srv(), "node-b"), "silent");
+    }
+    assert!(node_alerts(&rig).is_empty(), "{:?}", node_alerts(&rig));
+    let log = rig.stop();
+    let logged = log.matches("not sent): axe node node-b silent").count();
+    assert_eq!(logged, 1, "{log}");
+    rig.start();
+    for _ in 0..10 {
+        node(rig.srv(), "node-a", &a);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    assert!(node_alerts(&rig).is_empty(), "{:?}", node_alerts(&rig));
+    tunnel_on(&rig, "node-b");
+    wait_for("node-b silence alert", 15, || {
+        node(rig.srv(), "node-a", &a);
+        !node_alerts(&rig).is_empty()
+    });
+    let alerts = node_alerts(&rig);
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(
+        alerts[0].starts_with("axe node node-b silent: no report for"),
+        "{alerts:?}"
+    );
 }
 
 /// A second node below `min_protocol` that does not upgrade itself alerts

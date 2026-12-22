@@ -662,6 +662,7 @@ where
                             let mut a = st.admission.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some((_, at)) = a.get_mut(&link.id) {
                                 *at = Instant::now();
+                                st.heard(&link.id);
                             }
                         }
                         beat = Some(Instant::now());

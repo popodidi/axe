@@ -305,6 +305,10 @@ pub(super) fn node_removed(st: &State, name: &str, now: i64) -> Vec<String> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(name);
+    st.heard
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(name);
     st.upgrade
         .lock()
         .unwrap_or_else(|e| e.into_inner())
