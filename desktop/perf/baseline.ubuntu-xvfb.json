@@ -60,15 +60,15 @@
       "noise_floor": 90.0,
       "min_sample_n": 1
     },
-    "renderer_revisit_script_ms": {
+    "renderer_revisit_cost_pct": {
       "status": "informational",
-      "unit": "ms",
-      "baseline_median": 54.0,
-      "abs_delta_threshold": 10.0,
+      "unit": "pct_of_first_render",
+      "baseline_median": 46.0,
+      "abs_delta_threshold": 20.0,
       "rel_delta_pct": 25.0,
       "noise_floor": 0.0,
       "min_sample_n": 1,
-      "calibration_note": "Provisional (local xvfb runs 53.5, 54.7, 53.5 ms) until hosted calibration: renderer script time per chat switch back to a chat already shown, median of the four windows' medians over 8 switches each. Recorded, not blocking, until >=3 hosted calibration probe runs set its baseline."
+      "calibration_note": "Provisional until hosted calibration: renderer script time of a switch back to a chat already shown, as a percentage of its first render (two twin chats of the large chat, three revisits each), median of the four windows. Local xvfb runs: 45.3 and 41.7% with the #694 markdown cache, 79.7 and 78.2% with it disabled. Recorded, not blocking, until >=3 hosted calibration probe runs set its baseline."
     },
     "idle_cpu_pct": {
       "status": "blocking",

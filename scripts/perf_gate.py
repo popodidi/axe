@@ -251,7 +251,7 @@ def _match_finding_attribution(
     metric_categories: dict[str, set[str]] = {
         "loaf_blocking": {"rendering_input_delay"},
         "renderer_loaf_ms": {"rendering_input_delay"},
-        "renderer_revisit_script_ms": {"rendering_input_delay"},
+        "renderer_revisit_cost_pct": {"rendering_input_delay"},
         "input_delay": {"rendering_input_delay"},
         "input_delay_ms": {"rendering_input_delay"},
         "idle_cpu_pct": {"idle_cpu"},

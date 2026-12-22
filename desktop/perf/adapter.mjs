@@ -99,8 +99,10 @@ function computeStats(values) {
 // between identical runs.
 const LATENCY_EXTRA_WINDOWS = 3;
 
-// Chat switches per window after both chats were shown (renderer_revisit_script_ms).
-const REVISIT_SWITCHES = 8;
+// Twin chats first shown in each window and switches back to each one
+// (renderer_revisit_cost_pct).
+const REVISIT_TWINS = ["audit", "triage"];
+const REVISITS_PER_TWIN = 3;
 
 function linearSlope(xs, ys) {
   const n = xs.length;
@@ -203,20 +205,29 @@ async function startScratchAxe({ seedMessages = 100 } = {}) {
     chats[name] = await api("POST", "/api/chats/pair", { with: name });
   }
 
+  // cos holds the large history. audit and triage hold twins of it (same
+  // shapes and lengths, different text, so no render cache entry is shared):
+  // their first renders are the reference a revisit is measured against.
   const cosChatId = chats.cos.id;
-  let botPosts = 0;
-  for (let i = 1; i <= seedMessages; i++) {
-    const isBot = i % 5 === 0 && botPosts < 20;
-    if (isBot) botPosts += 1;
-    const text =
-      i % 5 === 0
-        ? `Synthetic report **#${i}**:\n\n\`\`\`ts\nexport const metric${i} = { latencyMs: ${(12 + (i % 17)).toFixed(1)}, ok: true };\n\`\`\`\n\n| Check | Status |\n|---|---|\n| build | green |\n| seed | ${i} |`
-        : `Synthetic message #${i} in primary chat: verifying real-clock rendering, scrolling, and markdown formatting under load.`;
-    await api("POST", `/api/chats/${cosChatId}/messages`, {
-      text,
-      client: "perf-seed",
-      ...(isBot ? { actor: "bot:cos" } : {}),
-    });
+  for (const [name, label] of [
+    ["cos", "primary"],
+    ["audit", "audit twin"],
+    ["triage", "triage twin"],
+  ]) {
+    let botPosts = 0;
+    for (let i = 1; i <= seedMessages; i++) {
+      const isBot = i % 5 === 0 && botPosts < 20;
+      if (isBot) botPosts += 1;
+      const text =
+        i % 5 === 0
+          ? `Synthetic report **#${i}**:\n\n\`\`\`ts\nexport const ${label === "primary" ? "metric" : name.slice(0, 6)}${i} = { latencyMs: ${(12 + (i % 17)).toFixed(1)}, ok: true };\n\`\`\`\n\n| Check | Status |\n|---|---|\n| build | green |\n| seed | ${i} |`
+          : `Synthetic message #${i} in ${label} chat: verifying real-clock rendering, scrolling, and markdown formatting under load.`;
+      await api("POST", `/api/chats/${chats[name].id}/messages`, {
+        text,
+        client: "perf-seed",
+        ...(isBot ? { actor: `bot:${name}` } : {}),
+      });
+    }
   }
 
   // Seed messages in secondary chats
@@ -625,19 +636,21 @@ async function readAppMetrics(app) {
   );
 }
 
-// Resolves once the primary pane's message count has held for two frames (a
-// chat's history fills in a chunk per frame), or after about two seconds.
-async function settleChat(page) {
+// Resolves once the switcher names `botName` and the primary pane holds a
+// nonzero message count for two frames (a chat's history fills in a chunk
+// per frame), or after about two seconds.
+async function settleChat(page, botName) {
   await page.evaluate(
-    () =>
+    (label) =>
       new Promise((done) => {
+        const shown = () => document.querySelector(`[aria-label="${label}"]`) !== null;
         const count = () => document.querySelectorAll('[data-pane="primary"] article').length;
         let last = -1;
         let held = 0;
         let frames = 0;
         const tick = () => {
-          const n = count();
-          held = n === last ? held + 1 : 0;
+          const n = shown() ? count() : 0;
+          held = n > 0 && n === last ? held + 1 : 0;
           last = n;
           frames += 1;
           if (held >= 2 || frames >= 120) done(n);
@@ -645,6 +658,7 @@ async function settleChat(page) {
         };
         requestAnimationFrame(tick);
       }),
+    `Switch chat (current: ${botName})`,
   );
 }
 
@@ -673,7 +687,7 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
   const mainDriftWindowMax = [];
   const ipcBatchSamples = [];
   const loafDurations = [];
-  const revisitScriptMs = [];
+  let revisitCostPct = null;
   const inputDelays = [];
 
   // 1. Typing under concurrent live WebSocket bot stream into the visible chat
@@ -830,26 +844,38 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
       });
     }
   }
-  // 2b. Revisit switches: both chats were shown above, so each switch here
-  // re-renders a chat already rendered. Each one's renderer script time runs
-  // from before the switch until the chat's messages stop changing. They come
-  // after the drain (their frames are dropped), so renderer_loaf_ms and
-  // input_delay_ms keep the same samples.
+  // 2b. Revisit cost: renderer script time of a switch back to a chat already
+  // shown, as a percentage of its first render. The twin chats have cos's
+  // message shapes and are first shown here; each switch runs from
+  // before the switch until its messages stop changing. A ratio within the
+  // window cancels runner speed, which moves the absolute times by about 40%
+  // between hosted runs. The steps come after the drain (their frames are
+  // dropped), so renderer_loaf_ms and input_delay_ms keep the same samples.
   if (mode !== "control") {
     progress(`${mode}: revisit switches`);
-    for (let i = 0; i < REVISIT_SWITCHES; i++) {
-      const targetBot = i % 2 === 0 ? "ops" : "cos";
+    const switchScriptMs = async (botName) => {
       const before = await readPerfMetrics(ctx.cdp);
-      await executeAction(ctx, { actionId: `chat:revisit:${targetBot}`, type: "switch_chat", botName: targetBot });
-      await settleChat(ctx.page);
+      await executeAction(ctx, { actionId: `chat:revisit:${botName}`, type: "switch_chat", botName });
+      await settleChat(ctx.page, botName);
       const after = await readPerfMetrics(ctx.cdp);
-      revisitScriptMs.push(Number(((after.ScriptDuration - before.ScriptDuration) * 1000).toFixed(3)));
+      return (after.ScriptDuration - before.ScriptDuration) * 1000;
+    };
+    const firstMs = [];
+    for (const twin of REVISIT_TWINS) firstMs.push(await switchScriptMs(twin));
+    const revisitMs = [];
+    for (let r = 0; r < REVISITS_PER_TWIN; r++) {
+      for (const twin of REVISIT_TWINS) {
+        await switchScriptMs("ops");
+        revisitMs.push(await switchScriptMs(twin));
+      }
     }
+    const firstMedian = computeStats(firstMs).median;
+    if (firstMedian > 0) revisitCostPct = Number(((computeStats(revisitMs).median / firstMedian) * 100).toFixed(3));
     await drainPageObservers(ctx.page);
   }
 
   // An extra renderer-latency window needs only the typing and chat steps above.
-  if (windowOnly) return { actions, observations, rendererLatency: { loafDurations, revisitScriptMs, inputDelays } };
+  if (windowOnly) return { actions, observations, rendererLatency: { loafDurations, revisitCostPct, inputDelays } };
 
   // 3. Repeated mount/unmount cycles (Cmd/Ctrl+K + thread pane) with boundary GC ONLY
   progress(`${mode}: mount cycles`);
@@ -987,7 +1013,7 @@ async function runSequence(ctx, { scratch, mode, runStartMs, seededDefect = fals
     cycleSnapshots,
     idleReport,
     mainLoopAndIpc,
-    rendererLatency: { loafDurations, revisitScriptMs, inputDelays },
+    rendererLatency: { loafDurations, revisitCostPct, inputDelays },
   };
 }
 
@@ -1456,13 +1482,12 @@ async function runFullProfile(opts) {
     // jumps between the short and long frame groups with their mix.
     const windowMedians = latencyWindows.map((w) => (w.loafDurations.length ? computeStats(w.loafDurations).median : 0));
     const loafStats = { ...computeStats(windowMedians), window_medians: windowMedians };
-    // renderer_revisit_script_ms is the same estimator over the revisit
-    // switches: each window's median renderer script time per switch, then the
-    // median of the windows. A render that stops reusing work for a chat it
-    // already showed (such as a markdown re-parse, #694) shows here, even when a
+    // renderer_revisit_cost_pct is the median of the windows' revisit costs.
+    // A render that stops reusing work for a chat it already showed (such as
+    // the markdown re-parse #694 removed) raises it towards 100%, even when a
     // chunked render keeps every frame under the 50 ms long-frame line.
-    const revisitMedians = latencyWindows.map((w) => (w.revisitScriptMs.length ? computeStats(w.revisitScriptMs).median : 0));
-    const revisitStats = { ...computeStats(revisitMedians), window_medians: revisitMedians };
+    const revisitCosts = latencyWindows.map((w) => w.revisitCostPct).filter((v) => v !== null);
+    const revisitStats = revisitCosts.length ? { ...computeStats(revisitCosts), window_values: revisitCosts } : null;
     const inputDelays = latencyWindows.flatMap((w) => w.inputDelays);
     const inputDelayStats = inputDelays.length ? computeStats(inputDelays) : { median: 0, iqr: [0, 0], min: 0, max: 0, sample_n: 1 };
 
@@ -1539,12 +1564,9 @@ async function runFullProfile(opts) {
           median: loafStats.median,
           stats: loafStats,
         },
-        renderer_revisit_script_ms: {
-          status: "available",
-          unit: "ms",
-          median: revisitStats.median,
-          stats: revisitStats,
-        },
+        renderer_revisit_cost_pct: revisitStats
+          ? { status: "available", unit: "pct_of_first_render", median: revisitStats.median, stats: revisitStats }
+          : { status: "unavailable", unit: "pct_of_first_render", reason: "no window measured a first render" },
         input_delay_ms: {
           status: "available",
           unit: "ms",

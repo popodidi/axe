@@ -118,11 +118,13 @@ gate, weekly minors and daily patches alike:
   latency is measured in four fresh-app windows: input delay pools them.
   Both long-frame metrics are the median of the windows' own medians, the
   quantity their baselines were calibrated on. Desktop also reports
-  `renderer_revisit_script_ms`, the renderer script time per switch back to
-  a chat already shown (eight per window, after the long-frame samples are
-  taken), the same way: a chat render that stops reusing work shows there
-  even when no frame reaches 50 ms. The typing workload streams into the
-  chat on screen. A measurement that is invalid
+  `renderer_revisit_cost_pct`: the renderer script time of a switch back to
+  a chat already shown, as a percentage of that chat's first render (a twin
+  of the large chat, first shown after the long-frame samples are taken),
+  median of the windows. A ratio within one window cancels runner speed, and
+  a chat render that stops reusing work raises it even when no frame reaches
+  50 ms. The typing workload streams into the chat on screen. A measurement
+  that is invalid
   only because the profiler's overhead exceeded the baseline maximum is
   retaken once in the same run (`perf_gate.py retake-eligible`), with both
   verdicts kept; any other invalid measurement or a regressed metric still
