@@ -99,7 +99,7 @@ function renderTaskPreset({
 
   const pane: PaneInstance = {
     paneId,
-    componentId: "axe.task",
+    widgetId: "axe.task",
     version: "1.0.0",
     bindings: { taskId: taskSnap.task?.id ?? 4201 },
     config: { tab: initialTab },
@@ -300,7 +300,7 @@ describe("TaskPreset run picked by another view (axe.runs)", () => {
     } as unknown as CanvasBoxHost;
     const pane = (uiState: Record<string, unknown>): PaneInstance => ({
       paneId: "pane-task-1",
-      componentId: "axe.task",
+      widgetId: "axe.task",
       version: "1.0.0",
       bindings: { taskId: 4201 },
       config: { tab: "runs" },

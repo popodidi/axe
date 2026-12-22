@@ -1,5 +1,5 @@
 /**
- * Minimal preload script for sandboxed Tier-2 generated component `WebContentsView`s.
+ * Minimal preload script for sandboxed Tier-2 generated widget `WebContentsView`s.
  *
  * Exposes ZERO `window.axe` APIs, ZERO `ipcRenderer`, ZERO Node globals, and
  * ZERO credentials. Its sole job is to transfer the host-authorized `MessagePort`
@@ -14,10 +14,10 @@ function deliverPort() {
   if (!pendingPort || !pageReady) return;
   const port = pendingPort;
   pendingPort = null;
-  window.postMessage({ type: "__axe_component_port__" }, "*", [port]);
+  window.postMessage({ type: "__axe_widget_port__" }, "*", [port]);
 }
 
-ipcRenderer.on("axe:component-port", (event) => {
+ipcRenderer.on("axe:widget-port", (event) => {
   const port = event.ports?.[0];
   if (!port) return;
   pendingPort = port;

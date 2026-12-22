@@ -232,7 +232,7 @@ describe("clickable composer mention pills", () => {
     await eventually(() => expect(screen.getByTestId("preview-modal")).toBeTruthy());
     expect(app.hud.getState().preview).toMatchObject({ kind: "task", taskId: 412 });
     expect(app.hud.getState().form).toBe("full");
-    expect(document.querySelector('[data-component-id]')).toBeNull();
+    expect(document.querySelector('[data-widget-id]')).toBeNull();
     expect(sends(api)).toHaveLength(0);
     expect(composer().querySelectorAll("[data-mention-ref]").length).toBe(4);
     expect(composerValue(composer())).toContain("Review");
@@ -255,9 +255,9 @@ describe("clickable composer mention pills", () => {
     await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
     await app.user.click(botPill);
     await eventually(() => expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "cos")).toBe(true));
-    expect(document.querySelector('[data-component-id]')).toBeNull();
+    expect(document.querySelector('[data-widget-id]')).toBeNull();
     fireEvent.click(botPill, { metaKey: true });
-    await eventually(() => expect(document.querySelector('[data-component-id="axe.chat"]')).toBeTruthy());
+    await eventually(() => expect(document.querySelector('[data-widget-id="axe.chat"]')).toBeTruthy());
     expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(0);
 
     // Draft and all 4 pills remain intact; nothing was submitted or duplicated.
@@ -289,14 +289,14 @@ describe("clickable composer mention pills", () => {
     // Caret arrow keys in editor never accidentally open the pill.
     fireEvent.keyDown(composer(), { key: "ArrowLeft" });
     fireEvent.keyDown(composer(), { key: "ArrowRight" });
-    expect(document.querySelector('[data-component-id="axe.task"]')).toBeNull();
+    expect(document.querySelector('[data-widget-id="axe.task"]')).toBeNull();
 
     // Focusing the pill and pressing Backspace/Delete never navigates or submits.
     pill.focus();
     expect(document.activeElement).toBe(pill);
     fireEvent.keyDown(pill, { key: "Backspace" });
     fireEvent.keyDown(pill, { key: "Delete" });
-    expect(document.querySelector('[data-component-id="axe.task"]')).toBeNull();
+    expect(document.querySelector('[data-widget-id="axe.task"]')).toBeNull();
     expect(sends(api)).toHaveLength(0);
     expect(composer().querySelector('[data-mention-ref="task:412"]')).toBeTruthy();
 
@@ -347,7 +347,7 @@ describe("clickable composer mention pills", () => {
     fireEvent.keyDown(pill, { key: "Enter" });
     fireEvent.keyDown(pill, { key: " " });
 
-    expect(document.querySelector('[data-component-id="axe.task"]')).toBeNull();
+    expect(document.querySelector('[data-widget-id="axe.task"]')).toBeNull();
     expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(0);
     expect(sends(api)).toHaveLength(0);
     expect(composer().querySelector('[data-mention-ref="task:9999"]')).toBeTruthy();

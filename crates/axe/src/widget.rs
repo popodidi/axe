@@ -1,9 +1,9 @@
-//! `axe component`: author, publish and live-preview store canvas components.
+//! `axe widget`: author, publish and live-preview store canvas widgets.
 //!
-//! A store component is two store objects and nothing else: its bundle, an
-//! immutable blob, and its manifest doc at `components/<id>/manifest.json`
+//! A store widget is two store objects and nothing else: its bundle, an
+//! immutable blob, and its manifest doc at `widgets/<id>/manifest.json`
 //! whose `entry.ref` is `blob:<sha256>` (`docs/user/guides/desktop.md`, Store
-//! components). There is no server registry: every verb here is a thin
+//! widgets). There is no server registry: every verb here is a thin
 //! wrapper over `POST /api/blobs`, the doc ops and `axe rc do`.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,36 +16,36 @@ use serde_json::{json, Value};
 use crate::client::Client;
 
 /// The manifest contract Desktop validates (`desktop/src/shared/canvas/contract.ts`).
-pub const SCHEMA_VERSION: &str = "canvas.component.v1";
-/// Largest bundle Desktop mounts (`MAX_COMPONENT_BUNDLE_BYTES`,
-/// `desktop/src/shared/component-sandbox.ts`).
+pub const SCHEMA_VERSION: &str = "canvas.widget.v1";
+/// Largest bundle Desktop mounts (`MAX_WIDGET_BUNDLE_BYTES`,
+/// `desktop/src/shared/widget-sandbox.ts`).
 pub const MAX_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
-/// Where a component's manifest doc lives in the store.
-pub const PREFIX: &str = "components/";
+/// Where a widget's manifest doc lives in the store.
+pub const PREFIX: &str = "widgets/";
 const DEFAULT_ENTRY: &str = "index.js";
 const DEFAULT_OUT: &str = "dist";
 
 #[derive(Subcommand, Clone)]
-pub enum ComponentCmd {
-    /// Write a starter component: manifest.json and index.js
+pub enum WidgetCmd {
+    /// Write a starter widget: manifest.json and index.js
     ///
     /// The starter is read-only and styled only with the sandbox's Quiet
     /// tokens, so it matches the canvas in light and dark. Never overwrites
     Init {
         /// Folder to create (it may exist, but not hold manifest.json or index.js)
         dir: PathBuf,
-        /// Component id: lowercase letters, digits, `.`, `_`, `-` (default: the folder name)
+        /// Widget id: lowercase letters, digits, `.`, `_`, `-` (default: the folder name)
         #[arg(long)]
         id: Option<String>,
         /// Pane title (default: from the id)
         #[arg(long)]
         title: Option<String>,
     },
-    /// Check and pack a component folder into one bundle and its manifest
+    /// Check and pack a widget folder into one bundle and its manifest
     ///
     /// Runs --build first when given, then checks the entry file is one
     /// self-contained ES module (no imports: the sandbox has no network) of at
-    /// most 2 MiB and the manifest is a valid store `canvas.component.v1`,
+    /// most 2 MiB and the manifest is a valid store `canvas.widget.v1`,
     /// and writes `bundle.js` and `manifest.json` (its `entry.ref` stamped
     /// with the bundle's `blob:<sha256>`) to --out. Needs no server
     Pack {
@@ -54,11 +54,11 @@ pub enum ComponentCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Pack, upload the bundle as a blob and write components/<id>/manifest.json
+    /// Pack, upload the bundle as a blob and write widgets/<id>/manifest.json
     ///
     /// The manifest doc is shared with everyone on the instance (the same
     /// permission as any doc); each publish that changes it is a new version
-    /// (`axe doc log components/<id>/manifest.json`)
+    /// (`axe doc log widgets/<id>/manifest.json`)
     Publish {
         #[command(flatten)]
         src: Source,
@@ -68,7 +68,7 @@ pub enum ComponentCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Publish, open the component in Axe Desktop, and republish and remount it on every save
+    /// Publish, open the widget in Axe Desktop, and republish and remount it on every save
     ///
     /// Publishes, then opens a canvas pane (`workspace.pane.open`), or
     /// reloads --pane, through remote control. It then watches the folder
@@ -89,12 +89,12 @@ pub enum ComponentCmd {
         #[arg(long, default_value_t = 500, value_parser = clap::value_parser!(u64).range(100..=10_000))]
         interval: u64,
     },
-    /// The store's components: id, version, title and bundle
+    /// The store's widgets: id, version, title and bundle
     List {
         #[arg(long)]
         json: bool,
     },
-    /// Remove a component's folder (components/<id>) from the store
+    /// Remove a widget's folder (widgets/<id>) from the store
     ///
     /// A new doc version that deletes it, so `axe doc log` keeps its
     /// history; open panes show it as removed. Bundle blobs are immutable
@@ -108,7 +108,7 @@ pub enum ComponentCmd {
 
 #[derive(clap::Args, Clone)]
 pub struct Source {
-    /// Component folder holding manifest.json (default: the current folder)
+    /// Widget folder holding manifest.json (default: the current folder)
     #[arg(default_value = ".")]
     dir: PathBuf,
     /// The ES module to pack, relative to the folder (default: index.js)
@@ -123,9 +123,9 @@ pub struct Source {
     out: PathBuf,
 }
 
-pub fn run(client: &dyn Fn() -> Client, cmd: &ComponentCmd) -> Result<()> {
+pub fn run(client: &dyn Fn() -> Client, cmd: &WidgetCmd) -> Result<()> {
     match cmd {
-        ComponentCmd::Init { dir, id, title } => {
+        WidgetCmd::Init { dir, id, title } => {
             let id = match id {
                 Some(id) => id.clone(),
                 None => dir_id(dir)?,
@@ -135,11 +135,11 @@ pub fn run(client: &dyn Fn() -> Client, cmd: &ComponentCmd) -> Result<()> {
             init(dir, &id, &title)?;
             println!("{}  {id}", dir.display());
             println!(
-                "next: axe component dev {}   (or: axe component publish)",
+                "next: axe widget dev {}   (or: axe widget publish)",
                 dir.display()
             );
         }
-        ComponentCmd::Pack { src, json } => {
+        WidgetCmd::Pack { src, json } => {
             let p = pack(src)?;
             if *json {
                 return print_json(&p.summary());
@@ -152,7 +152,7 @@ pub fn run(client: &dyn Fn() -> Client, cmd: &ComponentCmd) -> Result<()> {
             );
             println!("{}  {}", p.version(), p.manifest_path.display());
         }
-        ComponentCmd::Publish { src, message, json } => {
+        WidgetCmd::Publish { src, message, json } => {
             let c = client();
             let p = pack(src)?;
             let v = publish(&c, &p, message.as_deref())?;
@@ -161,7 +161,7 @@ pub fn run(client: &dyn Fn() -> Client, cmd: &ComponentCmd) -> Result<()> {
             }
             print_published(&v);
         }
-        ComponentCmd::Dev {
+        WidgetCmd::Dev {
             src,
             pane,
             client: target,
@@ -173,14 +173,14 @@ pub fn run(client: &dyn Fn() -> Client, cmd: &ComponentCmd) -> Result<()> {
             target.as_deref(),
             Duration::from_millis(*interval),
         )?,
-        ComponentCmd::List { json } => {
+        WidgetCmd::List { json } => {
             let rows = list(&client())?;
             if *json {
                 return print_json(&rows);
             }
             if rows.is_empty() {
                 println!(
-                    "no components: axe component init <dir>, then axe component publish <dir>"
+                    "no widgets: axe widget init <dir>, then axe widget publish <dir>"
                 );
             }
             for r in &rows {
@@ -196,7 +196,7 @@ pub fn run(client: &dyn Fn() -> Client, cmd: &ComponentCmd) -> Result<()> {
                 }
             }
         }
-        ComponentCmd::Rm { id, json } => {
+        WidgetCmd::Rm { id, json } => {
             check_id(id)?;
             let c = client();
             let path = format!("{PREFIX}{id}");
@@ -228,7 +228,7 @@ fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
 
 // ---------- ids and the manifest ----------
 
-/// `COMPONENT_ID_RE` in `contract.ts`: `^[a-z0-9][a-z0-9._-]{0,63}$`, and
+/// `WIDGET_ID_RE` in `contract.ts`: `^[a-z0-9][a-z0-9._-]{0,63}$`, and
 /// never the bundled `axe.*` namespace.
 pub fn check_id(id: &str) -> Result<()> {
     let ok = !id.is_empty()
@@ -242,11 +242,11 @@ pub fn check_id(id: &str) -> Result<()> {
             .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
     if !ok {
         bail!(
-            "component id {id:?}: 1-64 of a-z, 0-9, '.', '_', '-', starting with a letter or digit"
+            "widget id {id:?}: 1-64 of a-z, 0-9, '.', '_', '-', starting with a letter or digit"
         );
     }
     if id.starts_with("axe.") {
-        bail!("component id {id:?}: axe.* ids are Desktop's bundled presets");
+        bail!("widget id {id:?}: axe.* ids are Desktop's bundled presets");
     }
     Ok(())
 }
@@ -271,7 +271,7 @@ fn dir_id(dir: &Path) -> Result<String> {
         .trim_matches(|c: char| !c.is_ascii_alphanumeric())
         .to_string();
     if id.is_empty() {
-        bail!("cannot name a component after {}: give --id", dir.display());
+        bail!("cannot name a widget after {}: give --id", dir.display());
     }
     Ok(id)
 }
@@ -378,7 +378,7 @@ pub fn check_bundle(code: &str) -> Result<()> {
             .any(|p| t.contains(p));
         if static_import || re_export || dynamic {
             bail!(
-                "line {}: {:?}: a component is one self-contained ES module (the sandbox has no network); bundle its imports in (--build)",
+                "line {}: {:?}: a widget is one self-contained ES module (the sandbox has no network); bundle its imports in (--build)",
                 i + 1,
                 t.chars().take(80).collect::<String>()
             );
@@ -424,8 +424,8 @@ fn init(dir: &Path, id: &str, title: &str) -> Result<()> {
 /// The starter module: read-only, styled only with the sandbox's Quiet
 /// tokens (no colors of its own, no colored borders; state as a subtle
 /// dot and text tone).
-const STARTER: &str = r##"// A store canvas component: one self-contained ES module, mounted in a
-// sandboxed pane. `axe component dev .` republishes it on every save.
+const STARTER: &str = r##"// A store canvas widget: one self-contained ES module, mounted in a
+// sandboxed pane. `axe widget dev .` republishes it on every save.
 // Read-only: it reads data-hub views listed in manifest.json's
 // requestedCapabilities and has no network.
 export default function mount(root, host) {
@@ -523,7 +523,7 @@ pub fn pack(src: &Source) -> Result<Packed> {
     }
     let mpath = dir.join("manifest.json");
     let raw = std::fs::read_to_string(&mpath)
-        .with_context(|| format!("read {} (axe component init makes one)", mpath.display()))?;
+        .with_context(|| format!("read {} (axe widget init makes one)", mpath.display()))?;
     let mut manifest: Value =
         serde_json::from_str(&raw).with_context(|| format!("{}: not JSON", mpath.display()))?;
     check_manifest(&manifest)?;
@@ -623,7 +623,7 @@ fn print_published(v: &Value) {
 
 pub fn list(c: &Client) -> Result<Vec<Value>> {
     use axe_service::ops::doc as op;
-    let docs: Vec<Value> = c.get_private(&op::LIST.url(&[]), &[("prefix", "components")])?;
+    let docs: Vec<Value> = c.get_private(&op::LIST.url(&[]), &[("prefix", "widgets")])?;
     let mut out = Vec::new();
     for d in &docs {
         let Some(path) = d["path"].as_str() else {
@@ -682,7 +682,7 @@ fn rc_do(c: &Client, target: &str, action: &str, args: Value) -> Result<Value> {
     c.send_timeout(
         rc_op::DO.method(),
         &url,
-        json!({"args": args, "reason": "axe component dev: live preview"}),
+        json!({"args": args, "reason": "axe widget dev: live preview"}),
         Some(exec + consent + Duration::from_secs(5)),
     )
     .with_context(|| format!("axe rc do {action}"))
@@ -750,7 +750,7 @@ fn dev(
                 &rc,
                 target,
                 "workspace.pane.open",
-                json!({"component": p.id(), "manifest": manifest_ref, "focus": true, "waitReady": true, "timeoutMs": 5000}),
+                json!({"widget": p.id(), "manifest": manifest_ref, "focus": true, "waitReady": true, "timeoutMs": 5000}),
             )?;
             r["paneId"]
                 .as_str()
@@ -911,7 +911,7 @@ mod tests {
             json!({"kind": "blob", "ref": p.entry_ref()})
         );
         assert_eq!(written["title"], "Ops `Pulse`");
-        assert_eq!(p.doc_path(), "components/ops-pulse/manifest.json");
+        assert_eq!(p.doc_path(), "widgets/ops-pulse/manifest.json");
 
         // The output folder is not watched; sources are.
         let snap = snapshot(&comp, Path::new(DEFAULT_OUT));
@@ -938,7 +938,7 @@ mod tests {
         });
         check_manifest(&good).unwrap();
         for (k, v) in [
-            ("schemaVersion", json!("canvas.component.v2")),
+            ("schemaVersion", json!("canvas.widget.v2")),
             ("id", json!("axe.tasks")),
             ("version", json!("1")),
             ("source", json!("bundled")),

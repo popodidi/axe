@@ -27,7 +27,7 @@ type BlobLabHandle = {
   };
   workspace: {
     getState: () => {
-      panes: Record<string, { paneId: string; componentId: string; bindings: Record<string, unknown> }>;
+      panes: Record<string, { paneId: string; widgetId: string; bindings: Record<string, unknown> }>;
       splitPaneManual: (input: Record<string, unknown>) => { ok: boolean; value?: { pane: { paneId: string } } };
       configurePane: (paneId: string, patch: Record<string, unknown>) => void;
     };
@@ -167,7 +167,7 @@ test("renders canonical blob:<sha256>, /api/blobs, and /b images with naturalWid
       ]);
 
       const res = lab.workspace.getState().splitPaneManual({
-        componentId: "axe.doc",
+        widgetId: "axe.doc",
         bindings: { path: "guides/blob-gallery.md" },
         position: "replace",
         focus: true,
@@ -258,7 +258,7 @@ test("renders canonical blob:<sha256>, /api/blobs, and /b images with naturalWid
     .poll(async () =>
       page.evaluate((sha) => {
         const panes = Object.values((window as unknown as { lab: BlobLabHandle }).lab.workspace.getState().panes);
-        return panes.some((p) => p.componentId === "axe.blob" && p.bindings.sha256 === sha);
+        return panes.some((p) => p.widgetId === "axe.blob" && p.bindings.sha256 === sha);
       }, SHA_HISTORICAL),
     )
     .toBe(true);

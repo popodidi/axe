@@ -1,8 +1,8 @@
-//! `axe component` against a real server: init writes a starter, publish
-//! stores the bundle blob and `components/<id>/manifest.json` (stamped with
+//! `axe widget` against a real server: init writes a starter, publish
+//! stores the bundle blob and `widgets/<id>/manifest.json` (stamped with
 //! its `blob:<sha256>`), list reads the store's manifests, a bot publishes
 //! with the same doc permission, and rm removes the folder keeping history.
-//! `dev` needs Axe Desktop: `desktop/tests/electron/component-cli.spec.ts`.
+//! `dev` needs Axe Desktop: `desktop/tests/electron/widget-cli.spec.ts`.
 mod common;
 
 use common::Server;
@@ -19,24 +19,24 @@ fn init_publish_list_rm() {
     let comp = dir.path().join("ops-pulse");
     let c = comp.to_str().unwrap();
 
-    srv.ok(&["component", "init", c]);
-    let out = srv.run(&["component", "init", c]);
+    srv.ok(&["widget", "init", c]);
+    let out = srv.run(&["widget", "init", c]);
     assert!(!out.status.success(), "init never overwrites");
 
     // pack needs no server and writes the stamped manifest beside the bundle.
-    let packed = json(&srv.ok(&["component", "pack", c, "--json"]));
+    let packed = json(&srv.ok(&["widget", "pack", c, "--json"]));
     let code = std::fs::read(comp.join("index.js")).unwrap();
     let sha = axe::blob::sha256_hex(&code);
     assert_eq!(packed["entry"], format!("blob:{sha}"));
     assert_eq!(std::fs::read(comp.join("dist/bundle.js")).unwrap(), code);
 
-    let v = json(&srv.ok(&["component", "publish", c, "--json"]));
+    let v = json(&srv.ok(&["widget", "publish", c, "--json"]));
     assert_eq!(v["id"], "ops-pulse");
-    assert_eq!(v["ref"], "doc:components/ops-pulse/manifest.json");
+    assert_eq!(v["ref"], "doc:widgets/ops-pulse/manifest.json");
     assert_eq!(v["changed"], true);
-    let doc = srv.ok(&["doc", "show", "components/ops-pulse/manifest.json"]);
+    let doc = srv.ok(&["doc", "show", "widgets/ops-pulse/manifest.json"]);
     let m = json(&doc);
-    assert_eq!(m["schemaVersion"], "canvas.component.v1");
+    assert_eq!(m["schemaVersion"], "canvas.widget.v1");
     assert_eq!(m["source"], "store");
     assert_eq!(m["title"], "Ops Pulse");
     assert_eq!(m["entry"]["kind"], "blob");
@@ -45,7 +45,7 @@ fn init_publish_list_rm() {
     assert_eq!(got.stdout, code, "the bundle is the stored blob");
 
     // The same bytes again: nothing new.
-    let again = json(&srv.ok(&["component", "publish", c, "--json"]));
+    let again = json(&srv.ok(&["widget", "publish", c, "--json"]));
     assert_eq!(again["changed"], false);
 
     // A bot publishes a new bundle under the shared doc permission.
@@ -57,11 +57,11 @@ fn init_publish_list_rm() {
     .unwrap();
     let v2 = json(&srv.ok_as(
         "bot:cos",
-        &["component", "publish", c, "-m", "v2", "--json"],
+        &["widget", "publish", c, "-m", "v2", "--json"],
     ));
     assert_eq!(v2["changed"], true);
     assert_ne!(v2["entry"], v["entry"]);
-    let log = srv.ok(&["doc", "log", "components/ops-pulse/manifest.json"]);
+    let log = srv.ok(&["doc", "log", "widgets/ops-pulse/manifest.json"]);
     assert!(log.contains("v2"), "{log}");
 
     // A bundle that imports another module is refused before upload.
@@ -70,7 +70,7 @@ fn init_publish_list_rm() {
         "import x from './x.js';\nexport default x;\n",
     )
     .unwrap();
-    let out = srv.run(&["component", "publish", c]);
+    let out = srv.run(&["widget", "publish", c]);
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("self-contained"), "{err}");
@@ -81,16 +81,16 @@ fn init_publish_list_rm() {
     srv.ok(&[
         "doc",
         "set",
-        "components/broken/manifest.json",
+        "widgets/broken/manifest.json",
         bad.to_str().unwrap(),
     ]);
     srv.ok(&[
         "doc",
         "set",
-        "components/ops-pulse/README.md",
+        "widgets/ops-pulse/README.md",
         bad.to_str().unwrap(),
     ]);
-    let rows = json(&srv.ok(&["component", "list", "--json"]));
+    let rows = json(&srv.ok(&["widget", "list", "--json"]));
     let rows = rows.as_array().unwrap();
     assert_eq!(rows.len(), 2, "{rows:?}");
     let pulse = rows.iter().find(|r| r["id"] == "ops-pulse").unwrap();
@@ -98,18 +98,18 @@ fn init_publish_list_rm() {
     assert_eq!(pulse["entry"], v2["entry"]);
     let broken = rows.iter().find(|r| r["id"] == "broken").unwrap();
     assert!(broken["error"].is_string(), "{broken}");
-    let text = srv.ok(&["component", "list"]);
+    let text = srv.ok(&["widget", "list"]);
     assert!(text.contains("ops-pulse  0.1.0  blob:"), "{text}");
 
     // rm takes the folder out; its history stays.
-    srv.ok(&["component", "rm", "ops-pulse"]);
-    let rows = json(&srv.ok(&["component", "list", "--json"]));
+    srv.ok(&["widget", "rm", "ops-pulse"]);
+    let rows = json(&srv.ok(&["widget", "list", "--json"]));
     assert!(rows
         .as_array()
         .unwrap()
         .iter()
         .all(|r| r["id"] != "ops-pulse"));
-    let log = srv.ok(&["doc", "log", "components/ops-pulse/manifest.json"]);
+    let log = srv.ok(&["doc", "log", "widgets/ops-pulse/manifest.json"]);
     assert!(log.contains("v2"), "{log}");
-    assert!(!srv.run(&["component", "rm", "axe.tasks"]).status.success());
+    assert!(!srv.run(&["widget", "rm", "axe.tasks"]).status.success());
 }

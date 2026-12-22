@@ -267,14 +267,14 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     });
     await expect(page.getByRole("button", { name: /Architecture Overview|notes\/alpha\.md/ }).first()).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: /Architecture Overview|notes\/alpha\.md/ }).first().click({ modifiers: [PRIMARY_MOD] });
-    await expect(page.locator('[data-component-id="axe.doc"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-widget-id="axe.doc"]')).toBeVisible({ timeout: 15_000 });
     const notifyOffer = page.getByTestId("notify-offer");
     if (await notifyOffer.isVisible().catch(() => false)) {
       await notifyOffer.getByRole("button", { name: /Not now|Dismiss/i }).click();
     }
 
     await page.getByRole("link", { name: fixtureUrl }).first().click({ modifiers: [PRIMARY_MOD] });
-    await expect(page.locator('[data-component-id="axe.browser"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-widget-id="axe.browser"]')).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => attachedChildViewCount(app), { timeout: 10_000 }).toBe(1);
     await expect.poll(() => fixtureLoadCount, { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
     // The fixture server counts the request; the view takes input only once
@@ -319,7 +319,7 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await page.getByRole("combobox").press("Enter");
 
     await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(2);
-    await expect(page.locator('[data-testid="canvas-workspace"] [data-component-id="axe.doc"]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-testid="canvas-workspace"] [data-widget-id="axe.doc"]')).toBeVisible({ timeout: 10_000 });
     await expect.poll(() => attachedChildViewCount(app), { timeout: 5_000 }).toBe(0);
     await expect.poll(() => totalChildViewCount(app), { timeout: 5_000 }).toBe(0);
     await expect(page.locator('[data-testid="canvas-workspace"]')).toContainText("Release Checklist");
@@ -375,7 +375,7 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     // Switch back to Tab 1 -> browser WebContentsView re-attaches WITHOUT reloading!
     await tab1Btn.click();
     await expect(tab1Btn).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator('[data-testid="canvas-workspace"] [data-component-id="axe.browser"]')).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('[data-testid="canvas-workspace"] [data-widget-id="axe.browser"]')).toBeVisible({ timeout: 5_000 });
     await expect.poll(() => attachedChildViewCount(app), { timeout: 5_000 }).toBe(1);
     expect(fixtureLoadCount).toBe(loadsAfterTab1);
 
@@ -448,7 +448,7 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await expect.poll(() => page.locator('[role="tab"][data-tab-id]').count(), { timeout: 5_000 }).toBe(tabCountBefore + 1);
     await expect(page.getByRole("button", { name: "Switch chat (current: ops)" })).toBeVisible();
     // Wait for the new chat tab's messages to finish loading (not stuck at "Loading...") and verify main chat stays on `ops`.
-    const newChatPane = page.locator('[data-testid="canvas-workspace"] [data-component-id="axe.chat"]');
+    const newChatPane = page.locator('[data-testid="canvas-workspace"] [data-widget-id="axe.chat"]');
     await expect(newChatPane).toBeVisible({ timeout: 10_000 });
     await expect(newChatPane).toContainText("Architecture Overview", { timeout: 15_000 });
     await expect(page.getByRole("button", { name: "Switch chat (current: ops)" })).toBeVisible();

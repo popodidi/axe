@@ -236,7 +236,7 @@ describe("TaskPreset Runs & Detailed Traces", () => {
 
     const pane: PaneInstance = {
       paneId: "pane-task-1",
-      componentId: "axe.task",
+      widgetId: "axe.task",
       version: "1.0.0",
       configRev: 1,
       bindings: { taskId },
@@ -393,7 +393,7 @@ describe("TaskPreset Runs & Detailed Traces", () => {
 
     const paneA: PaneInstance = {
       paneId: "pane-a",
-      componentId: "axe.task",
+      widgetId: "axe.task",
       version: "1.0.0",
       configRev: 1,
       bindings: { taskId: 10 },
@@ -401,7 +401,7 @@ describe("TaskPreset Runs & Detailed Traces", () => {
     };
     const paneB: PaneInstance = {
       paneId: "pane-b",
-      componentId: "axe.task",
+      widgetId: "axe.task",
       version: "1.0.0",
       configRev: 1,
       bindings: { taskId: 20 },

@@ -1,5 +1,5 @@
 /**
- * Bundled `axe.chat` preset (`canvas.component.v1`, Tier 1).
+ * Bundled `axe.chat` preset (`canvas.widget.v1`, Tier 1).
  *
  * Wraps the existing `<ChatSurface />` inside a canvas pane, preserving
  * existing owner chat/send capabilities unchanged. Subscribes to `chats.summary`

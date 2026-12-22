@@ -67,7 +67,7 @@ async function snapshot(page: Page) {
       active: p.dataset.active === "",
       panes: [...p.querySelectorAll<HTMLElement>("[data-pane-id]")].map((el) => {
         const r = el.getBoundingClientRect();
-        return { id: el.dataset.paneId, component: el.dataset.componentId, w: Math.round(r.width), h: Math.round(r.height) };
+        return { id: el.dataset.paneId, widget: el.dataset.widgetId, w: Math.round(r.width), h: Math.round(r.height) };
       }),
     }));
     const chat = document.querySelector('[aria-label^="Switch chat (current:"]')?.getAttribute("aria-label");
@@ -115,9 +115,9 @@ test("Full chat and a 2-tab canvas with a 2-pane split survive reload and relaun
 
     // Tab 1: two doc panes side by side.
     await alpha.click({ modifiers: [PRIMARY_MOD] });
-    await expect(page.locator('[data-testid="canvas-workspace"] [data-component-id="axe.doc"]')).toHaveCount(1, { timeout: 15_000 });
+    await expect(page.locator('[data-testid="canvas-workspace"] [data-widget-id="axe.doc"]')).toHaveCount(1, { timeout: 15_000 });
     await beta.click({ modifiers: [PRIMARY_MOD] });
-    await expect(page.locator('[data-testid="canvas-workspace"] [data-component-id="axe.doc"]')).toHaveCount(2, { timeout: 15_000 });
+    await expect(page.locator('[data-testid="canvas-workspace"] [data-widget-id="axe.doc"]')).toHaveCount(2, { timeout: 15_000 });
     const offer = page.getByTestId("notify-offer");
     if (await offer.isVisible().catch(() => false)) await offer.getByRole("button", { name: /Not now|Dismiss/i }).click();
 
@@ -128,7 +128,7 @@ test("Full chat and a 2-tab canvas with a 2-pane split survive reload and relaun
     await expect(page.getByRole("option", { name: /Runbook|gamma/ }).first()).toBeVisible({ timeout: 15_000 });
     await page.getByRole("combobox").press("Enter");
     await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(2);
-    await expect(page.locator('[data-testid^="canvas-tab-panel-"][data-active] [data-component-id="axe.doc"]')).toHaveCount(1, { timeout: 15_000 });
+    await expect(page.locator('[data-testid^="canvas-tab-panel-"][data-active] [data-widget-id="axe.doc"]')).toHaveCount(1, { timeout: 15_000 });
     await page.locator('[role="tab"][data-tab-id]').first().click();
     await expect(page.locator('[role="tab"][data-tab-id]').first()).toHaveAttribute("aria-selected", "true");
 
@@ -140,8 +140,8 @@ test("Full chat and a 2-tab canvas with a 2-pane split survive reload and relaun
     expect(before.form).toBe("full");
     expect(before.tabs).toHaveLength(2);
     expect(before.tabs[0].selected).toBe(true);
-    expect(before.panels.find((p) => p.tab === before.tabs[0].id)?.panes.map((p) => p.component)).toEqual(["axe.doc", "axe.doc"]);
-    expect(before.panels.find((p) => p.tab === before.tabs[1].id)?.panes.map((p) => p.component)).toEqual(["axe.doc"]);
+    expect(before.panels.find((p) => p.tab === before.tabs[0].id)?.panes.map((p) => p.widget)).toEqual(["axe.doc", "axe.doc"]);
+    expect(before.panels.find((p) => p.tab === before.tabs[1].id)?.panes.map((p) => p.widget)).toEqual(["axe.doc"]);
     await shot(page, "01-before-reload-full");
     await page.getByTestId("chrome-chat-layout").click();
     await quiet(page);

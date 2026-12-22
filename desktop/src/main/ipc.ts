@@ -17,7 +17,7 @@ import type { DraftStore } from "./drafts";
 import { draftKey } from "./drafts";
 import type { ProfileStateStore } from "./profile-state-store";
 import type { BrowserViewManager } from "./browser-views";
-import type { ComponentViewManager } from "./component-views";
+import type { WidgetViewManager } from "./widget-views";
 import type { HubIpcBridge, WebContentsLike } from "./hub/hub-ipc-bridge";
 import type { ProfileActivator } from "./profile/profile-activator";
 import { ProfileStoreError, serverUrlOf, type Profile, type ProfileStore } from "./profile/profile-store";
@@ -78,8 +78,8 @@ export type IpcDeps = {
   uiStates?: ProfileStateStore;
   /** Main-managed isolated WebContentsView manager for `axe.browser` panes. */
   browserViews?: BrowserViewManager;
-  /** Main-managed isolated WebContentsView manager for Tier-2 generated components. */
-  componentViews?: ComponentViewManager;
+  /** Main-managed isolated WebContentsView manager for Tier-2 generated widgets. */
+  widgetViews?: WidgetViewManager;
   profiles: ProfileDeps;
   /** The `axe` command in PATH; absent: the CLI calls answer 404. */
   cli?: CliDeps;
@@ -212,7 +212,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     try {
       const [clean] = validate.workspaceState(state);
       d.workspaces.set(P.activator.state.activeId ?? "none", clean);
-      if (d.browserViews || d.componentViews) {
+      if (d.browserViews || d.widgetViews) {
         const active = new Set<string>();
         let activeTabPanes: Set<string> | null = null;
         if (clean && typeof clean === "object" && !Array.isArray(clean)) {
@@ -237,10 +237,10 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
           }
         }
         d.browserViews?.reconcilePanes(active);
-        d.componentViews?.reconcilePanes(active);
+        d.widgetViews?.reconcilePanes(active);
         if (activeTabPanes) {
           d.browserViews?.hideInactivePanes(activeTabPanes);
-          d.componentViews?.hideInactivePanes(activeTabPanes);
+          d.widgetViews?.hideInactivePanes(activeTabPanes);
         }
       }
     } catch {
@@ -290,61 +290,61 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid occlusion flag dropped.
     }
   });
-  const noComponent = () => refused(404, "Generated components are not available in this build");
+  const noWidget = () => refused(404, "Generated widgets are not available in this build");
   handle(
-    CH.componentLoadManifest,
-    guard((manifestRef: unknown) => (d.componentViews ? d.componentViews.loadStoreManifest(...validate.componentLoadManifest(manifestRef)) : noComponent())),
+    CH.widgetLoadManifest,
+    guard((manifestRef: unknown) => (d.widgetViews ? d.widgetViews.loadStoreManifest(...validate.widgetLoadManifest(manifestRef)) : noWidget())),
   );
   handle(
-    CH.componentMount,
-    guard((paneId: unknown, opts: unknown) => (d.componentViews ? d.componentViews.mount(...validate.componentMount(paneId, opts)) : noComponent())),
+    CH.widgetMount,
+    guard((paneId: unknown, opts: unknown) => (d.widgetViews ? d.widgetViews.mount(...validate.widgetMount(paneId, opts)) : noWidget())),
   );
   handle(
-    CH.componentInspect,
+    CH.widgetInspect,
     guard((paneId: unknown) => {
-      if (!d.componentViews) return noComponent();
+      if (!d.widgetViews) return noWidget();
       const [pid] = validate.browserPaneId(paneId);
-      return { ok: true, value: d.componentViews.paneDiagnostics(pid) };
+      return { ok: true, value: d.widgetViews.paneDiagnostics(pid) };
     }),
   );
-  ipc.on(CH.componentUpdateConfig, (e, paneId, next) => {
-    if (!validSender(e.senderFrame, d.app) || !d.componentViews) return;
+  ipc.on(CH.widgetUpdateConfig, (e, paneId, next) => {
+    if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
     try {
-      d.componentViews.updateConfig(...validate.componentUpdateConfig(paneId, next));
+      d.widgetViews.updateConfig(...validate.widgetUpdateConfig(paneId, next));
     } catch {
       // Invalid config update dropped.
     }
   });
-  ipc.on(CH.componentUpdateEnv, (e, paneId, patch) => {
-    if (!validSender(e.senderFrame, d.app) || !d.componentViews) return;
+  ipc.on(CH.widgetUpdateEnv, (e, paneId, patch) => {
+    if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
     try {
-      d.componentViews.updateEnv(...validate.componentUpdateEnv(paneId, patch));
+      d.widgetViews.updateEnv(...validate.widgetUpdateEnv(paneId, patch));
     } catch {
       // Invalid env patch dropped.
     }
   });
-  ipc.on(CH.componentSetBounds, (e, paneId, bounds, visible) => {
-    if (!validSender(e.senderFrame, d.app) || !d.componentViews) return;
+  ipc.on(CH.widgetSetBounds, (e, paneId, bounds, visible) => {
+    if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
     try {
-      d.componentViews.setBounds(...validate.browserSetBounds(paneId, bounds, visible));
+      d.widgetViews.setBounds(...validate.browserSetBounds(paneId, bounds, visible));
     } catch {
       // Invalid bounds dropped.
     }
   });
-  ipc.on(CH.componentDestroy, (e, paneId) => {
-    if (!validSender(e.senderFrame, d.app) || !d.componentViews) return;
+  ipc.on(CH.widgetDestroy, (e, paneId) => {
+    if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
     try {
       const [pid] = validate.browserPaneId(paneId);
-      d.componentViews.destroy(pid);
+      d.widgetViews.destroy(pid);
     } catch {
       // Invalid paneId dropped.
     }
   });
-  ipc.on(CH.componentSetOccluded, (e, occluded) => {
-    if (!validSender(e.senderFrame, d.app) || !d.componentViews) return;
+  ipc.on(CH.widgetSetOccluded, (e, occluded) => {
+    if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
     try {
       const [occ] = validate.browserOccluded(occluded);
-      d.componentViews.setOccluded(occ);
+      d.widgetViews.setOccluded(occ);
     } catch {
       // Invalid occlusion flag dropped.
     }

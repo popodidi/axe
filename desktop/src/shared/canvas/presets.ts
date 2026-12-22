@@ -1,14 +1,14 @@
 /**
- * Bundled Axe component presets (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`,
+ * Bundled Axe widget presets (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`,
  * `axe.browser`, and the read-only overviews `axe.tasks`, `axe.cost`, `axe.runs`,
- * `axe.attention`, `axe.services`, `axe.fleet` and `axe.goals`) registered under the unified `canvas.component.v1` contract,
- * plus the `ops-pulse` generated-component contract fixture proving shared
+ * `axe.attention`, `axe.services`, `axe.fleet` and `axe.goals`) registered under the unified `canvas.widget.v1` contract,
+ * plus the `ops-pulse` generated-widget contract fixture proving shared
  * schema validation without shipping generated execution before Phase 3.
  */
-import { CANVAS_COMPONENT_SCHEMA_VERSION, ComponentRegistry, type ComponentManifest } from "./contract";
+import { CANVAS_WIDGET_SCHEMA_VERSION, WidgetRegistry, type WidgetManifest } from "./contract";
 
-export const AXE_DOC_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_DOC_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.doc",
   version: "1.0.0",
   source: "bundled",
@@ -42,8 +42,8 @@ export const AXE_DOC_MANIFEST: ComponentManifest = {
   defaults: { railTab: "info", tocOpen: true, readingMode: false, codeWrap: false },
 };
 
-export const AXE_BLOB_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_BLOB_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.blob",
   version: "1.0.0",
   source: "bundled",
@@ -70,8 +70,8 @@ export const AXE_BLOB_MANIFEST: ComponentManifest = {
   defaults: { fitMode: "fit" },
 };
 
-export const AXE_TASK_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_TASK_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.task",
   version: "1.0.0",
   source: "bundled",
@@ -103,8 +103,8 @@ export const AXE_TASK_MANIFEST: ComponentManifest = {
   defaults: { tab: "spec" },
 };
 
-export const AXE_CHAT_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_CHAT_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.chat",
   version: "1.0.0",
   source: "bundled",
@@ -135,8 +135,8 @@ export const AXE_CHAT_MANIFEST: ComponentManifest = {
   defaults: { showHeader: true },
 };
 
-export const AXE_BROWSER_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_BROWSER_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.browser",
   version: "1.0.0",
   source: "bundled",
@@ -164,8 +164,8 @@ export const AXE_BROWSER_MANIFEST: ComponentManifest = {
 };
 
 /** Task board (read-only): the task list with state counts, filters, search and sort. */
-export const AXE_TASKS_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_TASKS_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.tasks",
   version: "1.0.0",
   source: "bundled",
@@ -188,8 +188,8 @@ export const AXE_TASKS_MANIFEST: ComponentManifest = {
 };
 
 /** Cost & usage (read-only): spend, a daily series and a breakdown over a time range. */
-export const AXE_COST_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_COST_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.cost",
   version: "1.0.0",
   source: "bundled",
@@ -210,8 +210,8 @@ export const AXE_COST_MANIFEST: ComponentManifest = {
 };
 
 /** Runs (read-only): task and bot runs in one feed, live ones first in time. */
-export const AXE_RUNS_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_RUNS_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.runs",
   version: "1.0.0",
   source: "bundled",
@@ -232,8 +232,8 @@ export const AXE_RUNS_MANIFEST: ComponentManifest = {
 };
 
 /** Attention (read-only): escalated tasks and unrated asks, what waits on the owner. */
-export const AXE_ATTENTION_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_ATTENTION_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.attention",
   version: "1.0.0",
   source: "bundled",
@@ -256,8 +256,8 @@ export const AXE_ATTENTION_MANIFEST: ComponentManifest = {
 };
 
 /** Services (read-only): long-running and scheduled services, their state, and a log tail per service. */
-export const AXE_SERVICES_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_SERVICES_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.services",
   version: "1.0.0",
   source: "bundled",
@@ -282,8 +282,8 @@ export const AXE_SERVICES_MANIFEST: ComponentManifest = {
 };
 
 /** Fleet (read-only): each node's state, load and runs, and the runtimes' login and health. */
-export const AXE_FLEET_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_FLEET_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.fleet",
   version: "1.0.0",
   source: "bundled",
@@ -301,8 +301,8 @@ export const AXE_FLEET_MANIFEST: ComponentManifest = {
 };
 
 /** Goals (read-only): goals with their state, bots and budget, and the routines that create tasks. */
-export const AXE_GOALS_MANIFEST: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const AXE_GOALS_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.goals",
   version: "1.0.0",
   source: "bundled",
@@ -325,7 +325,7 @@ export const AXE_GOALS_MANIFEST: ComponentManifest = {
   defaults: { tab: "goals", filter: "open" },
 };
 
-export const BUNDLED_PRESETS: readonly ComponentManifest[] = [
+export const BUNDLED_PRESETS: readonly WidgetManifest[] = [
   AXE_DOC_MANIFEST,
   AXE_BLOB_MANIFEST,
   AXE_TASK_MANIFEST,
@@ -341,11 +341,11 @@ export const BUNDLED_PRESETS: readonly ComponentManifest[] = [
 ];
 
 /**
- * Generated-component contract fixture (schema validation proof only —
+ * Generated-widget contract fixture (schema validation proof only —
  * generated execution is intentionally not shipped in Phase 1).
  */
-export const OPS_PULSE_CONTRACT_FIXTURE: ComponentManifest = {
-  schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+export const OPS_PULSE_CONTRACT_FIXTURE: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "ops-pulse",
   version: "2.0.0",
   source: "store",
@@ -379,8 +379,8 @@ export const OPS_PULSE_CONTRACT_FIXTURE: ComponentManifest = {
   defaults: { since: "7d", breakdown: "model", showEscalated: true },
 };
 
-export function createDefaultRegistry(): ComponentRegistry {
-  const registry = new ComponentRegistry();
+export function createDefaultRegistry(): WidgetRegistry {
+  const registry = new WidgetRegistry();
   for (const manifest of BUNDLED_PRESETS) {
     registry.registerBundled(manifest, manifest.id === "axe.browser" ? 3 : 1);
   }

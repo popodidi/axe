@@ -1,6 +1,6 @@
 /**
  * Main-process close-pane shortcut detection (`isClosePaneShortcut`) and child
- * `WebContentsView` interception (`BrowserViewManager`, `ComponentViewManager`):
+ * `WebContentsView` interception (`BrowserViewManager`, `WidgetViewManager`):
  * `before-input-event` suppresses page/menu handling, dispatches once per press
  * (ignoring auto-repeat), tracks focused child pane IDs, and restores host
  * focus when a focused child view is destroyed.
@@ -9,9 +9,9 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { AxeDataHub } from "@axe-os/data-hub";
-import { CANVAS_COMPONENT_SCHEMA_VERSION } from "../shared/canvas/contract";
+import { CANVAS_WIDGET_SCHEMA_VERSION } from "../shared/canvas/contract";
 import { BrowserViewManager, type BrowserViewLike, type BrowserWebContentsLike } from "./browser-views";
-import { ComponentViewManager, type ComponentViewLike, type ComponentWebContentsLike, type MessagePortLike } from "./component-views";
+import { WidgetViewManager, type WidgetViewLike, type WidgetWebContentsLike, type MessagePortLike } from "./widget-views";
 import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 
 function makeBrowserView(focused = false) {
@@ -53,11 +53,11 @@ function makeBrowserView(focused = false) {
   };
 }
 
-function makeComponentView(focused = false) {
+function makeWidgetView(focused = false) {
   const emitter = new EventEmitter();
   let destroyed = false;
   let isFocused = focused;
-  const wc: ComponentWebContentsLike = {
+  const wc: WidgetWebContentsLike = {
     loadURL: vi.fn(async () => {}),
     postMessage: vi.fn(),
     getOSProcessId: () => 4242,
@@ -73,7 +73,7 @@ function makeComponentView(focused = false) {
     on: (ev, fn) => emitter.on(ev, fn),
     removeAllListeners: (ev) => emitter.removeAllListeners(ev),
   };
-  const view: ComponentViewLike = {
+  const view: WidgetViewLike = {
     webContents: wc,
     setBounds: vi.fn(),
     setVisible: vi.fn(),
@@ -170,8 +170,8 @@ describe("child WebContentsView close-pane interception", () => {
     expect(mgr.getFocusedPaneId()).toBeNull();
   });
 
-  it("intercepts Cmd/Ctrl-W in ComponentViewManager, tracks focused pane, and restores host focus on destroy", async () => {
-    const fake = makeComponentView(true);
+  it("intercepts Cmd/Ctrl-W in WidgetViewManager, tracks focused pane, and restores host focus on destroy", async () => {
+    const fake = makeWidgetView(true);
     const onCloseActivePane = vi.fn();
     const onFocusedViewDestroyed = vi.fn();
     const bundle = new TextEncoder().encode("export default function mount() {}");
@@ -191,7 +191,7 @@ describe("child WebContentsView close-pane interception", () => {
         pairChat: async () => ({ ok: false, status: 404, error: "none" }),
       },
     });
-    const mgr = new ComponentViewManager({
+    const mgr = new WidgetViewManager({
       hub,
       fetchDoc: async () => ({ ok: false, status: 404, error: "none" }),
       fetchBlobBytes: async () => ({ ok: true, value: bundle }),
@@ -206,7 +206,7 @@ describe("child WebContentsView close-pane interception", () => {
     mgr.attachWindow({ addChildView: vi.fn(), removeChildView: vi.fn() });
     const res = await mgr.mount("pane-gen", {
       manifest: {
-        schemaVersion: CANVAS_COMPONENT_SCHEMA_VERSION,
+        schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
         id: "gen.widget",
         version: "1.0.0",
         title: "Widget",

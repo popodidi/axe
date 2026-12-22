@@ -78,7 +78,7 @@ async function openPanes(workspace: ReturnType<typeof createWorkspaceStore>) {
   let doc = "";
   act(() => {
     const w = workspace.getState().splitPaneManual({
-      componentId: "axe.browser",
+      widgetId: "axe.browser",
       bindings: { url: "https://example.com/" },
       position: "replace",
       focus: true,
@@ -86,7 +86,7 @@ async function openPanes(workspace: ReturnType<typeof createWorkspaceStore>) {
     if (!w.ok) throw new Error(w.error.message);
     web = w.value.pane.paneId;
     const d = workspace.getState().splitPaneManual({
-      componentId: "axe.doc",
+      widgetId: "axe.doc",
       bindings: { path: "notes/a.md" },
       position: "right",
       focus: true,

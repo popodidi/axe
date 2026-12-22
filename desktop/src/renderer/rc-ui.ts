@@ -7,7 +7,7 @@
  */
 import { useToast } from "@axe-os/ui";
 import { useEffect } from "react";
-import { authorizeTier2Capabilities, type ComponentBlockedEvent } from "../shared/component-sandbox";
+import { authorizeTier2Capabilities, type WidgetBlockedEvent } from "../shared/widget-sandbox";
 import type { PaneInstance, ReadinessState } from "../shared/canvas/contract";
 import type { AxeApi } from "../shared/ipc";
 import type { CompanionSide } from "../shared/profiles";
@@ -30,14 +30,14 @@ function summarizeWorkspaceLayout(ws: WorkspaceStoreApi): Record<string, unknown
   const s = ws.getState();
   const panes: Record<string, unknown> = {};
   for (const [paneId, p] of Object.entries(s.panes)) {
-    const reg = s.registry.get(p.componentId);
+    const reg = s.registry.get(p.widgetId);
     const bindings =
-      p.componentId === "axe.browser" && typeof p.bindings.url === "string"
+      p.widgetId === "axe.browser" && typeof p.bindings.url === "string"
         ? { ...p.bindings, url: redactBrowserUrl(p.bindings.url) }
         : p.bindings;
     panes[paneId] = {
       paneId: p.paneId,
-      componentId: p.componentId,
+      widgetId: p.widgetId,
       version: p.version,
       source: reg?.manifest.source ?? "store",
       configRev: p.configRev,
@@ -127,31 +127,31 @@ async function waitForPaneReady(ws: WorkspaceStoreApi, paneId: string, timeoutMs
   });
 }
 
-async function ensureComponentRegistered(
+async function ensureWidgetRegistered(
   ws: WorkspaceStoreApi,
-  api: Pick<AxeApi, "componentLoadManifest">,
-  componentId: string,
+  api: Pick<AxeApi, "widgetLoadManifest">,
+  widgetId: string,
   manifestRef?: string,
 ): Promise<{ ok: true } | { ok: false; error: ReturnType<typeof rcError> }> {
   const reg = ws.getState().registry;
   if (manifestRef) {
-    if (componentId.startsWith("axe.")) {
-      return { ok: false, error: rcError(403, "rc_denied", `cannot override bundled preset ${componentId} with a store manifest`) };
+    if (widgetId.startsWith("axe.")) {
+      return { ok: false, error: rcError(403, "rc_denied", `cannot override bundled preset ${widgetId} with a store manifest`) };
     }
-    if (!api.componentLoadManifest) {
-      return { ok: false, error: rcError(501, "rc_unavailable", "component manifest loading is unavailable") };
+    if (!api.widgetLoadManifest) {
+      return { ok: false, error: rcError(501, "rc_unavailable", "widget manifest loading is unavailable") };
     }
-    const loaded = await api.componentLoadManifest(manifestRef);
+    const loaded = await api.widgetLoadManifest(manifestRef);
     if (!loaded.ok) {
       return {
         ok: false,
         error: rcError(loaded.status || 400, loaded.status === 403 ? "rc_denied" : "rc_invalid", loaded.error),
       };
     }
-    if (loaded.value.id !== componentId) {
+    if (loaded.value.id !== widgetId) {
       return {
         ok: false,
-        error: rcError(400, "rc_invalid", `manifest id ${loaded.value.id} does not match component ${componentId}`),
+        error: rcError(400, "rc_invalid", `manifest id ${loaded.value.id} does not match widget ${widgetId}`),
       };
     }
     const registered = reg.registerStore(loaded.value);
@@ -160,8 +160,8 @@ async function ensureComponentRegistered(
     }
     return { ok: true };
   }
-  if (!reg.get(componentId)) {
-    return { ok: false, error: rcError(400, "rc_invalid", `unknown component ${componentId}`, "pass manifest=doc:<path> for store components") };
+  if (!reg.get(widgetId)) {
+    return { ok: false, error: rcError(400, "rc_invalid", `unknown widget ${widgetId}`, "pass manifest=doc:<path> for store widgets") };
   }
   return { ok: true };
 }
@@ -180,7 +180,7 @@ async function runWorkspaceOp(
   op: string,
   args: Record<string, unknown>,
   ws: WorkspaceStoreApi,
-  api: Pick<AxeApi, "componentLoadManifest" | "browserAction" | "browserNavigate">,
+  api: Pick<AxeApi, "widgetLoadManifest" | "browserAction" | "browserNavigate">,
   createdIds: string[] = [],
 ): Promise<{ ok: true; value: Record<string, unknown>; touchedPaneIds: string[]; createdPaneId?: string } | { ok: false; error: ReturnType<typeof rcError> }> {
   const s = ws.getState();
@@ -188,9 +188,9 @@ async function runWorkspaceOp(
   switch (op) {
     case "pane.open":
     case "pane.split": {
-      const componentId = String(args.component ?? "");
+      const widgetId = String(args.widget ?? "");
       const manifestRef = typeof args.manifest === "string" ? args.manifest : undefined;
-      const ensured = await ensureComponentRegistered(ws, api, componentId, manifestRef);
+      const ensured = await ensureWidgetRegistered(ws, api, widgetId, manifestRef);
       if (!ensured.ok) return ensured;
 
       const rawTarget = args.targetPaneId !== undefined ? resolveBackRef(args.targetPaneId, createdIds) : undefined;
@@ -212,7 +212,7 @@ async function runWorkspaceOp(
 
       if (pos === "auto") {
         const res = ws.getState().openAutoSplitPane({
-          componentId,
+          widgetId,
           bindings,
           config,
           originPaneId: rawTarget,
@@ -231,7 +231,7 @@ async function runWorkspaceOp(
         const res = ws.getState().splitPaneManual({
           targetPaneId: rawTarget,
           position: pos,
-          componentId,
+          widgetId,
           bindings,
           config,
           ratio,
@@ -253,7 +253,7 @@ async function runWorkspaceOp(
 
       return {
         ok: true,
-        value: { paneId, componentId, version, configRev, readiness },
+        value: { paneId, widgetId, version, configRev, readiness },
         touchedPaneIds: [paneId],
         createdPaneId: paneId,
       };
@@ -301,7 +301,7 @@ async function runWorkspaceOp(
       }
       const inst = ws.getState().panes[paneId];
       if (typeof args.action === "string") {
-        if (inst.componentId !== "axe.browser") {
+        if (inst.widgetId !== "axe.browser") {
           return { ok: false, error: rcError(400, "rc_invalid", `navigation action ${args.action} only applies to axe.browser panes`) };
         }
         if (api.browserAction) {
@@ -317,7 +317,7 @@ async function runWorkspaceOp(
       if (Object.keys(nextBindings).length === 0) {
         return { ok: false, error: rcError(400, "rc_invalid", "navigate requires a binding field or action") };
       }
-      const mode = inst.componentId === "axe.browser" && (nextBindings.url !== undefined || nextBindings.tunnelId !== undefined) ? "replace" : "patch";
+      const mode = inst.widgetId === "axe.browser" && (nextBindings.url !== undefined || nextBindings.tunnelId !== undefined) ? "replace" : "patch";
       const res = ws.getState().configurePane(paneId, { mode, bindings: nextBindings });
       if (!res.ok) {
         return { ok: false, error: rcError(res.error.status, res.error.code, res.error.message) };
@@ -342,9 +342,9 @@ async function runWorkspaceOp(
       let nextVersion = typeof args.version === "string" ? args.version : undefined;
       let nextEntryRef: string | undefined;
       if (typeof args.manifest === "string") {
-        const ensured = await ensureComponentRegistered(ws, api, inst.componentId, args.manifest);
+        const ensured = await ensureWidgetRegistered(ws, api, inst.widgetId, args.manifest);
         if (!ensured.ok) return ensured;
-        const loaded = ws.getState().registry.get(inst.componentId)?.manifest;
+        const loaded = ws.getState().registry.get(inst.widgetId)?.manifest;
         nextVersion = loaded?.version ?? nextVersion;
         if (loaded?.entry.kind === "blob") nextEntryRef = loaded.entry.ref;
       }
@@ -365,7 +365,7 @@ async function runWorkspaceOp(
         ok: true,
         value: {
           paneId,
-          componentId: res.value.instance.componentId,
+          widgetId: res.value.instance.widgetId,
           version: res.value.instance.version,
           ...(res.value.instance.entryRef ? { entryRef: res.value.instance.entryRef } : {}),
           configRev: res.value.instance.configRev,
@@ -588,13 +588,13 @@ async function measureScreenshotTarget(
 /**
  * Tier-2 sandbox diagnostics for `workspace.pane.inspect`: Main's live view
  * state, or `unmounted` when no sandbox runs for the pane (an inactive tab,
- * a mount that never started, or a build without generated components).
+ * a mount that never started, or a build without generated widgets).
  */
 async function inspectSandbox(
-  api: Pick<AxeApi, "componentInspect">,
+  api: Pick<AxeApi, "widgetInspect">,
   inst: PaneInstance,
-): Promise<{ status: string; error: string | null; entryRef: string | null; blockedEvents: ComponentBlockedEvent[] }> {
-  const live = api.componentInspect ? await api.componentInspect(inst.paneId) : null;
+): Promise<{ status: string; error: string | null; entryRef: string | null; blockedEvents: WidgetBlockedEvent[] }> {
+  const live = api.widgetInspect ? await api.widgetInspect(inst.paneId) : null;
   if (live?.ok && live.value) {
     return {
       status: live.value.status,
@@ -614,7 +614,7 @@ async function inspectSandbox(
 export async function applyRc(
   call: RcUiCall,
   store: HudStore,
-  api: Pick<AxeApi, "updateProfile" | "componentLoadManifest" | "componentInspect" | "browserAction" | "browserNavigate">,
+  api: Pick<AxeApi, "updateProfile" | "widgetLoadManifest" | "widgetInspect" | "browserAction" | "browserNavigate">,
   profile: string | undefined,
   toast?: (text: string) => void,
   workspace?: WorkspaceStoreApi,
@@ -695,20 +695,20 @@ export async function applyRc(
         if (!inst) {
           return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${paneId}`) };
         }
-        const reg = wsState.registry.get(inst.componentId);
+        const reg = wsState.registry.get(inst.widgetId);
         const requestedCapabilities = reg?.manifest.requestedCapabilities ?? [];
         const authorizedCapabilities =
           reg?.manifest.source === "store" ? authorizeTier2Capabilities(reg.manifest) : requestedCapabilities;
         const sandbox = !reg || reg.manifest.source === "store" ? await inspectSandbox(api, inst) : null;
         const bindings =
-          inst.componentId === "axe.browser" && typeof inst.bindings.url === "string"
+          inst.widgetId === "axe.browser" && typeof inst.bindings.url === "string"
             ? { ...inst.bindings, url: redactBrowserUrl(inst.bindings.url) }
             : inst.bindings;
         return {
           ok: true,
           value: {
             paneId: inst.paneId,
-            componentId: inst.componentId,
+            widgetId: inst.widgetId,
             version: inst.version,
             source: reg?.manifest.source ?? "store",
             trustTier: reg?.trustTier ?? 2,

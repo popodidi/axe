@@ -1,9 +1,9 @@
 /**
- * Electron check of store components (canvas components plan PR 5):
- * - components saved as `components/<id>/manifest.json` + a bundle blob show
- *   in ⌘K under the `component:` filter and mount from a pick;
- * - a `doc:components/<id>/manifest.json` ref in chat previews the manifest,
- *   and the Preview Modal's Open in pane mounts the component;
+ * Electron check of store widgets (canvas widgets plan PR 5):
+ * - widgets saved as `widgets/<id>/manifest.json` + a bundle blob show
+ *   in ⌘K under the `widget:` filter and mount from a pick;
+ * - a `doc:widgets/<id>/manifest.json` ref in chat previews the manifest,
+ *   and the Preview Modal's Open in pane mounts the widget;
  * - `axe doc rm` turns an open pane into a calm removed state, and the next
  *   start prunes that pane and collapses its split.
  *
@@ -58,7 +58,7 @@ async function publish(id: string, title: string, version: string, rows: [string
   writeFileSync(
     f,
     JSON.stringify({
-      schemaVersion: "canvas.component.v1",
+      schemaVersion: "canvas.widget.v1",
       id,
       version,
       source: "store",
@@ -71,7 +71,7 @@ async function publish(id: string, title: string, version: string, rows: [string
       defaults: {},
     }),
   );
-  axe.cli("doc", "set", `components/${id}/manifest.json`, f, "-m", `publish ${id}`);
+  axe.cli("doc", "set", `widgets/${id}/manifest.json`, f, "-m", `publish ${id}`);
 }
 
 // Styled only with the sandbox's Quiet tokens: no colors of its own.
@@ -106,7 +106,7 @@ async function sandboxTitles(app: ElectronApplication): Promise<string[]> {
   return app.evaluate(async ({ webContents }) => {
     const out: string[] = [];
     for (const wc of webContents.getAllWebContents()) {
-      if (!wc.getURL().startsWith("axe-component://sandbox/")) continue;
+      if (!wc.getURL().startsWith("axe-widget://sandbox/")) continue;
       out.push(String(await wc.executeJavaScript(`document.querySelector("[data-title]")?.getAttribute("data-title") ?? ""`)));
     }
     return out.sort();
@@ -140,16 +140,16 @@ async function launch(userData: string): Promise<{ app: ElectronApplication; pag
   return { app, page };
 }
 
-async function openComponentSearch(page: Page) {
+async function openWidgetSearch(page: Page) {
   await page.keyboard.press(process.platform === "darwin" ? "Meta+K" : "Control+K");
   const box = page.getByRole("combobox");
   await expect(box).toBeVisible();
-  await box.fill("component:");
-  await expect(page.getByTestId("cmdk-active-filter")).toHaveAttribute("data-filter", "component");
+  await box.fill("widget:");
+  await expect(page.getByTestId("cmdk-active-filter")).toHaveAttribute("data-filter", "widget");
   return box;
 }
 
-test("discovers, mounts, previews and removes store components", async () => {
+test("discovers, mounts, previews and removes store widgets", async () => {
   test.setTimeout(240_000);
   await publish("ops-pulse", "Ops Pulse", "2.1.0", [
     ["Runs today", "18"],
@@ -164,21 +164,21 @@ test("discovers, mounts, previews and removes store components", async () => {
   // Not listed: a README beside a manifest, and a manifest whose id differs from its folder.
   const readme = join(axe.dir, "README.md");
   writeFileSync(readme, "# Ops Pulse\n");
-  axe.cli("doc", "set", "components/ops-pulse/README.md", readme);
+  axe.cli("doc", "set", "widgets/ops-pulse/README.md", readme);
 
-  const userData = mkdtempSync(join(tmpdir(), "axe-store-components-userdata-"));
+  const userData = mkdtempSync(join(tmpdir(), "axe-store-widgets-userdata-"));
   let { app, page } = await launch(userData);
   try {
     await expect.poll(() => rc("list").ok, { timeout: 30_000 }).toBe(true);
     expect(rc("set", "settings.theme=dark", "companion.form=side").ok).toBe(true);
     await hideRcToasts(page);
 
-    // ⌘K component: lists the store's components by title.
-    const box = await openComponentSearch(page);
+    // ⌘K widget: lists the store's widgets by title.
+    const box = await openWidgetSearch(page);
     const labels = page.locator('#cmdk-list [role="option"] [data-label]');
     await expect(labels).toHaveText(["Deploy Board", "Ops Pulse", "Release Train"], { timeout: 15_000 });
     await page.waitForTimeout(400);
-    shot("01-dark-cmdk-components");
+    shot("01-dark-cmdk-widgets");
 
     // Picking one mounts it.
     await box.fill("pulse");
@@ -186,30 +186,30 @@ test("discovers, mounts, previews and removes store components", async () => {
     await box.press("Enter");
     await expect.poll(() => sandboxTitles(app), { timeout: 20_000 }).toEqual(["Ops Pulse"]);
     await page.waitForTimeout(500);
-    shot("02-dark-component-pane");
+    shot("02-dark-widget-pane");
 
-    // A ref in chat previews the manifest; Open in pane mounts the component.
+    // A ref in chat previews the manifest; Open in pane mounts the widget.
     const chat = await axe.api<{ id: number }>("POST", "/api/chats/pair", { with: "cos" });
     await axe.api("POST", `/api/chats/${chat.id}/messages`, {
-      text: "Saved Deploy Board for everyone: doc:components/deploy-board/manifest.json",
+      text: "Saved Deploy Board for everyone: doc:widgets/deploy-board/manifest.json",
       client: "test",
       actor: "bot:cos",
     });
-    const ref = page.getByRole("log", { name: "Messages" }).getByRole("button", { name: /^doc:components\/deploy-board\/manifest\.json/ });
+    const ref = page.getByRole("log", { name: "Messages" }).getByRole("button", { name: /^doc:widgets\/deploy-board\/manifest\.json/ });
     await expect(ref).toBeVisible({ timeout: 15_000 });
     await ref.click();
     const openPane = page.getByTestId("preview-open-pane");
     await expect(openPane).toBeVisible();
-    await expect(openPane).toHaveAttribute("title", "Open this component in a canvas pane");
+    await expect(openPane).toHaveAttribute("title", "Open this widget in a canvas pane");
     await page.waitForTimeout(600);
     shot("03-dark-preview-manifest");
     await openPane.click();
     await expect.poll(() => sandboxTitles(app), { timeout: 20_000 }).toEqual(["Deploy Board", "Ops Pulse"]);
     await page.waitForTimeout(500);
-    shot("04-dark-two-components");
+    shot("04-dark-two-widgets");
 
     // Removed from the store: a calm removed state, no actions.
-    axe.cli("doc", "rm", "components/ops-pulse");
+    axe.cli("doc", "rm", "widgets/ops-pulse");
     const removed = page.locator('[data-testid^="generated-removed-"]');
     await expect(removed).toBeVisible({ timeout: 20_000 });
     await expect(removed).toContainText("Removed from the store");
@@ -222,10 +222,10 @@ test("discovers, mounts, previews and removes store components", async () => {
     await page.getByRole("button", { name: "Switch to light theme" }).click();
     await page.waitForTimeout(600);
     shot("06-light-removed");
-    await openComponentSearch(page);
+    await openWidgetSearch(page);
     await expect(labels).toHaveText(["Deploy Board", "Release Train"], { timeout: 15_000 });
     await page.waitForTimeout(400);
-    shot("07-light-cmdk-components");
+    shot("07-light-cmdk-widgets");
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("cmdk")).toBeHidden();
     await ref.click();

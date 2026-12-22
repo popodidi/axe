@@ -126,7 +126,7 @@ test("a browser pane remounts after the client reconnects and stays attached und
     });
     const mod = process.platform === "darwin" ? "Meta" : "Control";
     await page.getByRole("link", { name: "Fixture page" }).click({ modifiers: [mod] });
-    await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1);
+    await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(1);
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
     await expect.poll(async () => (await childViews(app, page)).painted, { timeout: 15_000 }).toBe(1);
     await childViews(app, page, "1-before-reconnect");
@@ -150,7 +150,7 @@ test("a browser pane remounts after the client reconnects and stays attached und
     await page.waitForTimeout(500);
     const after = await childViews(app, page, "2-after-reconnect-node-banner");
     expect(after).toEqual({ attached: 1, painted: 1 });
-    await expect(page.locator('[data-component-id="axe.browser"]').getByText("Browser view paused while overlay is active")).toHaveCount(0);
+    await expect(page.locator('[data-widget-id="axe.browser"]').getByText("Browser view paused while overlay is active")).toHaveCount(0);
 
     // A covering dialog (⌘K) still detaches the page; closing it reattaches.
     await page.getByTestId("chrome-search").click();
@@ -169,7 +169,7 @@ test("a browser pane remounts after the client reconnects and stays attached und
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("cmdk-panel")).toBeHidden();
     await expect.poll(async () => (await childViews(app, page)).painted, { timeout: 15_000 }).toBe(1);
-    await expect(page.locator('[data-component-id="axe.browser"]').getByText("Browser view paused while overlay is active")).toHaveCount(0);
+    await expect(page.locator('[data-widget-id="axe.browser"]').getByText("Browser view paused while overlay is active")).toHaveCount(0);
     await childViews(app, page, "5-reconnect-under-overlay-reattached");
   } finally {
     await app.close();

@@ -104,15 +104,15 @@ describe("ClientBridge.blobLink", () => {
 
 describe("ClientBridge.listDocs", () => {
   it("reads GET /api/docs?prefix= and keeps only well-formed entries", async () => {
-    const entry = { path: "components/ops-pulse/manifest.json", size: 812, version: "abc123", updated_at: "2026-12-21T00:00:00Z" };
+    const entry = { path: "widgets/ops-pulse/manifest.json", size: 812, version: "abc123", updated_at: "2026-12-21T00:00:00Z" };
     const { b, seen } = bridge(() => Response.json([entry, { path: 4 }, null]));
-    expect(await b.listDocs("components")).toEqual({ ok: true, value: [entry] });
-    expect(seen[0]).toMatchObject({ url: "https://axe.example.com/api/docs?prefix=components", method: "GET" });
+    expect(await b.listDocs("widgets")).toEqual({ ok: true, value: [entry] });
+    expect(seen[0]).toMatchObject({ url: "https://axe.example.com/api/docs?prefix=widgets", method: "GET" });
   });
 
   it("reads a non-array reply as no docs and keeps a refusal", async () => {
-    expect(await bridge(() => Response.json({})).b.listDocs("components")).toEqual({ ok: true, value: [] });
-    expect(await bridge(() => Response.json({ error: "forbidden" }, { status: 403 })).b.listDocs("components")).toEqual({
+    expect(await bridge(() => Response.json({})).b.listDocs("widgets")).toEqual({ ok: true, value: [] });
+    expect(await bridge(() => Response.json({ error: "forbidden" }, { status: 403 })).b.listDocs("widgets")).toEqual({
       ok: false,
       status: 403,
       error: "forbidden",

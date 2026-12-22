@@ -1,10 +1,10 @@
 /**
- * Dispatches a mounted `canvas.component.v1` `PaneInstance` to its host-owned
+ * Dispatches a mounted `canvas.widget.v1` `PaneInstance` to its host-owned
  * bundled preset renderer (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`,
  * `axe.browser`, `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`,
  * `axe.services`, `axe.fleet`, `axe.goals`).
  *
- * Non-bundled (`source: "store"`) components are schema-validated by the
+ * Non-bundled (`source: "store"`) widgets are schema-validated by the
  * shared contract in Phase 1, but generated execution is intentionally gated
  * until Phase 3.
  */
@@ -17,7 +17,7 @@ import { ChatPreset } from "./presets/chat-preset";
 import { CostPreset } from "./presets/cost-preset";
 import { DocPreset } from "./presets/doc-preset";
 import { FleetPreset } from "./presets/fleet-preset";
-import { GeneratedComponentPane } from "./presets/generated-component-pane";
+import { GeneratedWidgetPane } from "./presets/generated-widget-pane";
 import { GoalsPreset } from "./presets/goals-preset";
 import { RunsPreset } from "./presets/runs-preset";
 import { ServicesPreset } from "./presets/services-preset";
@@ -27,7 +27,7 @@ import styles from "./canvas-workspace.module.css";
 
 export function PaneContent({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const workspace = useWorkspaceStore();
-  switch (pane.componentId) {
+  switch (pane.widgetId) {
     case "axe.doc":
       return <DocPreset pane={pane} host={host} />;
     case "axe.blob":
@@ -53,13 +53,13 @@ export function PaneContent({ pane, host }: { pane: PaneInstance; host: CanvasBo
     case "axe.goals":
       return <GoalsPreset pane={pane} host={host} />;
     default: {
-      const reg = workspace.getState().registry.get(pane.componentId);
+      const reg = workspace.getState().registry.get(pane.widgetId);
       if (reg && reg.manifest.source === "store" && reg.trustTier === 2) {
-        return <GeneratedComponentPane pane={pane} host={host} />;
+        return <GeneratedWidgetPane pane={pane} host={host} />;
       }
       return (
         <div className={styles.unsupported} role="status">
-          Component <code>{pane.componentId}</code> is not registered.
+          Widget <code>{pane.widgetId}</code> is not registered.
         </div>
       );
     }

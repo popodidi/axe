@@ -1,6 +1,6 @@
 /**
- * Electron check of the `axe component` CLI (canvas components plan PR 6):
- * `axe component init` writes the starter, `axe component dev` publishes it,
+ * Electron check of the `axe widget` CLI (canvas widgets plan PR 6):
+ * `axe widget init` writes the starter, `axe widget dev` publishes it,
  * opens it in a canvas pane through remote control, and on each save
  * republishes and remounts the same pane; a bundle with imports is refused
  * before upload and the pane keeps the last good one.
@@ -38,7 +38,7 @@ async function shot(name: string) {
     return;
   }
   // Without a framebuffer: Desktop's own composite of the window, native
-  // component views included (`workspace.screenshot`).
+  // widget views included (`workspace.screenshot`).
   const r = rc("do", "workspace.screenshot", "target=app", "format=png", "scale=2", "--json");
   expect(r.ok, r.err).toBe(true);
   const sha = (JSON.parse(r.out) as { blob: string }).blob.slice("blob:".length);
@@ -63,20 +63,20 @@ test.beforeAll(async () => {
   await axe.start();
   axe.cli("bot", "add", "cos");
   await axe.api("POST", "/api/chats/pair", { with: "cos" });
-  for (const title of ["Ship the component CLI", "Review canvas tokens", "Draft release notes", "Rotate node keys"]) {
+  for (const title of ["Ship the widget CLI", "Review canvas tokens", "Draft release notes", "Rotate node keys"]) {
     axe.cli("task", "add", "--owner", "bot:cos", "--title", title, "--label", "demo");
   }
 });
 
 test.afterAll(() => axe.stop());
 
-test("axe component dev opens a store component and remounts it on save", async () => {
+test("axe widget dev opens a store widget and remounts it on save", async () => {
   test.setTimeout(180_000);
-  const work = mkdtempSync(join(tmpdir(), "axe-component-cli-"));
+  const work = mkdtempSync(join(tmpdir(), "axe-widget-cli-"));
   const comp = join(work, "ops-pulse");
-  axe.cli("component", "init", comp, "--title", "Active tasks");
+  axe.cli("widget", "init", comp, "--title", "Active tasks");
 
-  const userData = mkdtempSync(join(tmpdir(), "axe-component-cli-userdata-"));
+  const userData = mkdtempSync(join(tmpdir(), "axe-widget-cli-userdata-"));
   const scale = process.env.AXE_LIVE_DEV_SCALE;
   const app = await electron.launch({
     args: [
@@ -107,18 +107,18 @@ test("axe component dev opens a store component and remounts it on save", async 
     if (await notNow.isVisible().catch(() => false)) await notNow.click();
 
     let log = "";
-    dev = spawn(axeBinary(), ["component", "dev", comp, "--interval", "200"], {
+    dev = spawn(axeBinary(), ["widget", "dev", comp, "--interval", "200"], {
       env: { HOME: join(axe.dir, "home"), PATH: "/usr/bin:/bin", AXE_SERVER: axe.url, AXE_RETRY_SECS: "0" },
     });
     dev.stdout?.on("data", (d) => (log += String(d)));
     dev.stderr?.on("data", (d) => (log += String(d)));
     await expect.poll(() => log, { timeout: 30_000 }).toMatch(/pane (\S+): watching/);
     const paneId = /pane (\S+): watching/.exec(log)![1];
-    expect(log).toContain("doc:components/ops-pulse/manifest.json");
+    expect(log).toContain("doc:widgets/ops-pulse/manifest.json");
 
     // The starter: the store's active tasks, live, in Quiet tokens.
     await expect.poll(() => sandboxText(app, "#meta"), { timeout: 15_000 }).toBe("4 active");
-    expect(await sandboxText(app, "#rows")).toContain("Ship the component CLI");
+    expect(await sandboxText(app, "#rows")).toContain("Ship the widget CLI");
     await expect(page.getByTestId(`pane-header-${paneId}`)).toContainText("Active tasks");
     await hideRcToasts(page);
     await page.waitForTimeout(400);
@@ -130,8 +130,8 @@ test("axe component dev opens a store component and remounts it on save", async 
     await expect.poll(() => sandboxText(app, "#meta"), { timeout: 20_000 }).toBe("4 open");
     await expect.poll(() => log, { timeout: 10_000 }).toContain(`pane ${paneId}: remount`);
     const inspected = JSON.parse(rc("do", "workspace.pane.inspect", `paneId=${paneId}`, "--json").out) as Record<string, unknown>;
-    expect(inspected).toMatchObject({ componentId: "ops-pulse", status: "ready", manifestRef: "doc:components/ops-pulse/manifest.json" });
-    const listed = JSON.parse(axe.cli("component", "list", "--json")) as { id: string; entry: string }[];
+    expect(inspected).toMatchObject({ widgetId: "ops-pulse", status: "ready", manifestRef: "doc:widgets/ops-pulse/manifest.json" });
+    const listed = JSON.parse(axe.cli("widget", "list", "--json")) as { id: string; entry: string }[];
     expect(listed.map((c) => c.id)).toEqual(["ops-pulse"]);
     expect(inspected.entryRef).toBe(listed[0].entry);
 
